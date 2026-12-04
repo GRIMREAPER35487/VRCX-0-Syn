@@ -12,7 +12,8 @@ use vrcx_0_application::profile::{
 };
 use vrcx_0_application::social::{
     GroupBanImportStatus, GroupMembershipBatchProgress, GroupModerationBatchProgress,
-    MutualGraphFetchStatus, NoteExportStatus, PrintAutoCleanupEvent,
+    MutualGraphFetchStatus, NoteExportStatus, NotificationMarkAllSeenProgress,
+    PrintAutoCleanupEvent,
 };
 use vrcx_0_application_core::{
     BackendRuntimeTelemetry, FavoritesChangedPayload, FriendProfileLoadStatusPayload,
@@ -68,6 +69,7 @@ struct BackendRuntimeEventPayloadMap {
     runtime_group_instances_projection: RuntimeGroupInstancesProjection,
     prints_auto_cleanup: PrintAutoCleanupEvent,
     database_upgrade_progress: DatabaseUpgradeProgress,
+    notification_mark_all_seen_progress: NotificationMarkAllSeenProgress,
     profile_backup_status: ProfileBackupStatus,
     profile_restore_progress: ProfileRestoreProgress,
     data_dir_migration: DataDirMigrationStatus,
@@ -222,6 +224,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::application::frontend_batch::app__group_membership_batch,
             commands::application::frontend_batch::app__group_moderation_batch,
             commands::application::frontend_batch::app__notification_mark_seen_batch,
+            commands::application::frontend_batch::app__notification_mark_all_seen,
             commands::application::frontend_batch::app__instance_invite_batch,
             commands::application::frontend_batch::app__notification_sync,
             commands::application::my_avatars::app__my_avatars_get,

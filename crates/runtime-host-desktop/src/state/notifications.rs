@@ -38,6 +38,120 @@ impl DesktopRuntimeHostState {
         Ok(result)
     }
 
+    /// "Mark all as seen" in the notification center: over the same rows the
+    /// center loaded (`limit`), dismisses unseen and recent notifications
+    /// that have a dismiss button and marks the rest seen. Pushes
+    /// `notificationMarkAllSeenProgress` while it runs.
+    pub async fn mark_all_notifications_seen(
+        &self,
+        limit: i64,
+    ) -> Result<vrcx_0_application::social::NotificationMarkAllSeenResult> {
+        use vrcx_0_application::social::{
+            plan_mark_all_seen, NotificationActionStatus, NotificationMarkAllSeenProgress,
+            NotificationMarkAllSeenResult, NotificationMarkSeenBatchInput,
+            NotificationMarkSeenItemState, NotificationRespondInput,
+        };
+
+        let scope = self.require_active_scope("Notification action")?;
+        let owner = scope.current_user_id.clone();
+        let limit = limit.clamp(1, 5000);
+        let rows = self.local_data.notification_list_query(
+            vrcx_0_contracts::notifications::NotificationListQueryInput {
+                user_id: owner.clone(),
+                search: String::new(),
+                filters: Vec::new(),
+                per_table_limit: limit * 2,
+                limit,
+                include_unseen: true,
+                cursor: None,
+            },
+        )?;
+        let plan = plan_mark_all_seen(&rows, chrono::Utc::now().timestamp_millis());
+        let event_bus = self.runtime.desktop_assembly().event_bus().clone();
+        let mut progress = NotificationMarkAllSeenProgress {
+            total: (plan.read.len() + plan.dismiss.len()) as u32,
+            done: 0,
+            active_id: String::new(),
+            queued_ids: plan.dismiss.iter().map(|d| d.target.id.clone()).collect(),
+        };
+        event_bus.emit(progress.clone());
+
+        let mut failed_ids = Vec::new();
+        let collect_failures =
+            |result: vrcx_0_application::social::NotificationMarkSeenBatchResult,
+             failed_ids: &mut Vec<String>| {
+                for item in result.items {
+                    if item.state == NotificationMarkSeenItemState::RemoteFailed {
+                        tracing::warn!(id = %item.id, message = %item.message, "failed to mark notification seen");
+                        failed_ids.push(item.id);
+                    }
+                }
+            };
+
+        if !plan.read.is_empty() {
+            let count = plan.read.len() as u32;
+            let result = self
+                .mark_notifications_seen_batch(NotificationMarkSeenBatchInput { items: plan.read })
+                .await?;
+            collect_failures(result, &mut failed_ids);
+            progress.done += count;
+            event_bus.emit(progress.clone());
+        }
+
+        let mut fallback = Vec::new();
+        for dismiss in plan.dismiss {
+            let still_signed_in = self.auth_scope_snapshot().current_user_id.eq(&owner);
+            if !still_signed_in {
+                break;
+            }
+            let id = dismiss.target.id.clone();
+            progress.active_id = id.clone();
+            progress.queued_ids.retain(|queued| queued != &id);
+            event_bus.emit(progress.clone());
+            let outcome = self
+                .social()
+                .respond_and_expire_notification(NotificationRespondInput {
+                    owner_user_id: vrcx_0_core::owner::OwnerId::new(owner.clone()),
+                    endpoint: String::new(),
+                    target: dismiss.target.clone(),
+                    response_type: "delete".to_string(),
+                    response_data: vrcx_0_core::json::RawJson(dismiss.response_data),
+                })
+                .await;
+            let failed = match outcome {
+                Ok(outcome) => matches!(
+                    outcome.status,
+                    NotificationActionStatus::RemoteFailed
+                        | NotificationActionStatus::RemoteOkLocalFailed
+                ),
+                Err(_) => true,
+            };
+            if failed {
+                tracing::warn!(%id, "failed to dismiss notification");
+                if dismiss.unseen {
+                    fallback.push(vrcx_0_application::social::NotificationMarkSeenBatchItem {
+                        id: dismiss.target.id,
+                        version: dismiss.target.version,
+                    });
+                } else {
+                    failed_ids.push(id);
+                }
+            }
+            progress.active_id.clear();
+            progress.done += 1;
+            event_bus.emit(progress.clone());
+        }
+
+        if !fallback.is_empty() {
+            let result = self
+                .mark_notifications_seen_batch(NotificationMarkSeenBatchInput { items: fallback })
+                .await?;
+            collect_failures(result, &mut failed_ids);
+        }
+        self.refresh_tray_notification();
+        Ok(NotificationMarkAllSeenResult { failed_ids })
+    }
+
     pub async fn sync_notifications(
         &self,
     ) -> Result<vrcx_0_application::social::NotificationSyncOutcome> {

@@ -10,7 +10,7 @@ use crate::profile::{
 };
 use crate::social::{
     GroupBanImportStatus, GroupMembershipBatchProgress, GroupModerationBatchProgress,
-    MutualGraphFetchStatus, NoteExportStatus,
+    MutualGraphFetchStatus, NoteExportStatus, NotificationMarkAllSeenProgress,
 };
 
 impl RuntimeEventPayload for AuthenticatedRuntimePhaseSnapshot {
@@ -75,4 +75,8 @@ impl RuntimeEventPayload for BackgroundImageProjection {
 
 impl RuntimeEventPayload for CommunityThemeProjection {
     const EVENT_NAME: &'static str = "communityThemeState";
+}
+
+impl RuntimeEventPayload for NotificationMarkAllSeenProgress {
+    const EVENT_NAME: &'static str = "notificationMarkAllSeenProgress";
 }

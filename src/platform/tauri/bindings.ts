@@ -279,6 +279,15 @@ export const commands = {
             'app__notification_mark_seen_batch',
             { input }
         ),
+    /**
+     *  Marks everything in the notification center as seen (see
+     *  `mark_all_notifications_seen`); progress arrives as events.
+     */
+    appNotificationMarkAllSeen: (limit: number) =>
+        __TAURI_INVOKE<NotificationMarkAllSeenResult>(
+            'app__notification_mark_all_seen',
+            { limit }
+        ),
     appInstanceInviteBatch: (input: InstanceInviteBatchInput) =>
         __TAURI_INVOKE<InstanceInviteBatchResult>(
             'app__instance_invite_batch',
@@ -3410,6 +3419,7 @@ export type BackendRuntimeEventPayloadMap = {
     runtimeGroupInstancesProjection: RuntimeGroupInstancesProjection;
     printsAutoCleanup: PrintAutoCleanupEvent;
     databaseUpgradeProgress: DatabaseUpgradeProgress;
+    notificationMarkAllSeenProgress: NotificationMarkAllSeenProgress;
     profileBackupStatus: ProfileBackupStatus;
     profileRestoreProgress: ProfileRestoreProgress;
     dataDirMigration: DataDirMigrationStatus;
@@ -6586,6 +6596,20 @@ export type NotificationListQueryInput = {
     limit?: number;
     includeUnseen?: boolean;
     cursor?: NotificationListCursor | null;
+};
+
+/**  Progress of a running "mark all as seen", pushed as an event. */
+export type NotificationMarkAllSeenProgress = {
+    total: number;
+    done: number;
+    /**  The notification being dismissed right now, or empty. */
+    activeId: string;
+    /**  Dismisses still to run. */
+    queuedIds: string[];
+};
+
+export type NotificationMarkAllSeenResult = {
+    failedIds: string[];
 };
 
 export type NotificationMarkSeenBatchInput = {
