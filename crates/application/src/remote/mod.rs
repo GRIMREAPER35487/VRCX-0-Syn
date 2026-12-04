@@ -25,3 +25,15 @@ pub use worlds::{
     deserialize_nonnegative_i32, WorldRemoteFuture, WorldRemoteOperation, WorldRemotePort,
     WorldRemoteRuntime, WorldRemoteScope, WorldResponseProjectionPort,
 };
+
+/// Shapes successful world responses (one world or a list) for the UI.
+pub fn shape_worlds(
+    mut response: vrcx_0_contracts::vrchat_api::VrchatResponse,
+) -> vrcx_0_contracts::vrchat_api::VrchatResponse {
+    if (200..300).contains(&response.status) {
+        if let Some(data) = vrcx_0_core::entity_profile::shape_world_response_body(&response.data) {
+            response.data = data;
+        }
+    }
+    response
+}

@@ -174,9 +174,11 @@ impl LocalDataRuntime {
         } else {
             auth_scope.endpoint.as_str()
         };
-        self.world_cache
+        let response = self
+            .world_cache
             .get(endpoint, &input.world_id, input.force, input.full)
-            .await
+            .await?;
+        Ok(vrcx_0_application::remote::shape_worlds(response))
     }
 
     pub async fn file_metadata_get(&self, file_url_or_id: String) -> Option<FileMetadataOutput> {

@@ -137,8 +137,8 @@ export function useSearchResults({
                     return;
                 }
                 setWorldResults(
-                    dedupeById(response.json).map((world) =>
-                        worldProfileRepository.normalize(world)
+                    dedupeById(response.json).map(
+                        worldProfileRepository.asShapedProfile
                     )
                 );
             } catch (error) {

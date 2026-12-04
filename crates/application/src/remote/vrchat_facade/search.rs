@@ -15,13 +15,15 @@ impl VrchatRemoteFacade {
         params: WorldSearchParams,
         option: Option<String>,
     ) -> Result<VrchatResponse> {
-        self.execute(
-            "app__vrchat_search_worlds_get",
-            "Searching worlds.",
-            search_worlds_get_input(VRCHAT_API_DEFAULT_ENDPOINT.into(), params, option),
-            VrchatScope::Vrchat,
-        )
-        .await
+        let response = self
+            .execute(
+                "app__vrchat_search_worlds_get",
+                "Searching worlds.",
+                search_worlds_get_input(VRCHAT_API_DEFAULT_ENDPOINT.into(), params, option),
+                VrchatScope::Vrchat,
+            )
+            .await?;
+        Ok(crate::remote::shape_worlds(response))
     }
 
     pub async fn search_users(&self, params: UserSearchParams) -> Result<VrchatResponse> {

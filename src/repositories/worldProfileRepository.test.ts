@@ -189,10 +189,12 @@ describe('WorldProfileRepository', () => {
     it('requests the full world payload for dialog reads', async () => {
         tauriMock.commands.appWorldGet.mockResolvedValue({
             status: 200,
+            // The backend returns shaped worlds (isLabs derived in Rust).
             data: JSON.stringify({
                 id: 'wrld_dialog',
                 name: 'Remote Dialog World',
-                tags: ['system_labs']
+                tags: ['system_labs'],
+                isLabs: true
             })
         });
 

@@ -132,15 +132,17 @@ impl WorldRemoteRuntime {
         let user_id = require_text(user_id, "VrchatWorldListByUserGet requires userId.")?;
         require_nonnegative(n)?;
         require_nonnegative(offset)?;
-        self.execute_read(WorldRemoteOperation::ListByUser {
-            user_id,
-            n,
-            offset,
-            sort,
-            order,
-            release_status,
-        })
-        .await
+        let response = self
+            .execute_read(WorldRemoteOperation::ListByUser {
+                user_id,
+                n,
+                offset,
+                sort,
+                order,
+                release_status,
+            })
+            .await?;
+        Ok(crate::remote::shape_worlds(response))
     }
 
     pub async fn persistent_data_exists(

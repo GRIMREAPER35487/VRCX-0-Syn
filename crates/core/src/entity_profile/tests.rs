@@ -1,0 +1,97 @@
+use super::*;
+use serde_json::json;
+
+fn world(value: Value) -> Map<String, Value> {
+    let Value::Object(mut object) = value else {
+        panic!("object expected")
+    };
+    shape_world_profile(&mut object);
+    object
+}
+
+#[test]
+fn shapes_raw_world_payloads() {
+    let shaped = world(json!({
+        "id": " wrld_123 ",
+        "name": " Test  World ",
+        "description": "  A world ＠home  ",
+        "authorId": " usr_author ",
+        "authorName": "",
+        "releaseStatus": "",
+        "thumbnailImageUrl": " thumb.png ",
+        "imageUrl": " image.png ",
+        "occupants": "12",
+        "capacity": 40,
+        "recommendedCapacity": "24 people",
+        "favorites": 100.7,
+        "visits": "2000",
+        "popularity": "-7",
+        "heat": "x",
+        "tags": [" system_labs ", "", null],
+        "created_at": "2026-01-01",
+        "updatedAt": "2026-01-02",
+        "platforms": ["standalonewindows", "quest"],
+        "unityPackages": [
+            { "platform": "android" },
+            { "platformName": "ios" },
+            { "assetVersion": { "platform": "windows" } }
+        ],
+        "instances": [["123", 4]]
+    }));
+    assert_eq!(shaped["id"], "wrld_123");
+    assert_eq!(shaped["name"], "Test World");
+    assert_eq!(shaped["description"], "A world @home");
+    assert_eq!(shaped["authorId"], "usr_author");
+    assert_eq!(shaped["authorName"], "usr_author");
+    assert_eq!(shaped["releaseStatus"], "unknown");
+    assert_eq!(shaped["thumbnailImageUrl"], "thumb.png");
+    assert_eq!(shaped["imageUrl"], "image.png");
+    assert_eq!(shaped["occupants"], 12);
+    assert_eq!(shaped["capacity"], 40);
+    assert_eq!(shaped["recommendedCapacity"], 24);
+    assert_eq!(shaped["favorites"], 100);
+    assert_eq!(shaped["visits"], 2000);
+    assert_eq!(shaped["popularity"], -7);
+    assert_eq!(shaped["heat"], 0);
+    assert_eq!(shaped["tags"], json!(["system_labs"]));
+    assert_eq!(shaped["isLabs"], true);
+    assert_eq!(shaped["createdAt"], "2026-01-01");
+    assert_eq!(shaped["updatedAt"], "2026-01-02");
+    assert_eq!(shaped["publicationDate"], "");
+    assert_eq!(shaped["platforms"], json!(["PC", "Quest", "iOS"]));
+    assert_eq!(shaped["instances"], json!([["123", 4]]));
+}
+
+#[test]
+fn keeps_null_publication_date_and_unknown_author_default() {
+    let shaped = world(json!({ "publicationDate": null, "previewYoutubeId": null }));
+    assert_eq!(shaped["publicationDate"], Value::Null);
+    assert_eq!(shaped["previewYoutubeId"], Value::Null);
+    assert_eq!(shaped["authorName"], "Unknown author");
+    assert_eq!(shaped["platforms"], json!([]));
+}
+
+#[test]
+fn shaping_twice_is_stable() {
+    let once = world(json!({
+        "id": "wrld_1",
+        "name": "A ＃1",
+        "unityPackages": [{ "platform": "android" }],
+        "created_at": "2026-01-01"
+    }));
+    let twice = world(Value::Object(once.clone()));
+    assert_eq!(once, twice);
+}
+
+#[test]
+fn bio_symbols_match_vrcx() {
+    assert_eq!(replace_bio_symbols("a＠b  c ⁄ d \n"), "a@b c / d");
+}
+
+#[test]
+fn shapes_world_lists() {
+    let body = shape_world_response_body(r#"[{"id":"wrld_a"}]"#).unwrap();
+    let value: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(value[0]["releaseStatus"], "unknown");
+    assert!(shape_world_response_body("nope").is_none());
+}
