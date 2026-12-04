@@ -1,5 +1,4 @@
 import type {
-    FavoriteCachedGroup,
     FavoriteGroup,
     FavoriteGroupMap,
     FavoriteLimits,
@@ -57,7 +56,7 @@ function normalizeLimitRecord(source: unknown): Record<string, number> {
     return next;
 }
 
-export function cloneFavoriteLimits(
+function cloneFavoriteLimits(
     limits: unknown = DEFAULT_FAVORITE_LIMITS
 ): FavoriteLimits {
     const source = isObjectRecord(limits) ? limits : {};
@@ -122,22 +121,6 @@ export function flattenFavoriteGroups(
     );
 }
 
-export function normalizeLocalFavoriteGroups(
-    source: unknown
-): LocalFavoriteGroup[] {
-    if (!Array.isArray(source)) {
-        return [];
-    }
-    return source.filter(
-        (group): group is LocalFavoriteGroup =>
-            isObjectRecord(group) &&
-            typeof group.id === 'number' &&
-            typeof group.name === 'string' &&
-            typeof group.kind === 'string' &&
-            typeof group.shared === 'boolean'
-    );
-}
-
 export function withLocalFavoriteGroupKeys(
     groups: readonly LocalFavoriteGroup[],
     source: FavoriteGroupMap | null | undefined
@@ -161,25 +144,6 @@ function normalizeStringArrayField(value: unknown): string[] | undefined {
         : undefined;
 }
 
-const FAVORITE_CACHED_GROUP_FIELDS = new Set([
-    'displayName',
-    'id',
-    'name',
-    'ownerDisplayName',
-    'ownerId',
-    'tags',
-    'type',
-    'visibility'
-]);
-
-const FAVORITE_RECORD_FIELDS = new Set([
-    '$groupKey',
-    'favoriteId',
-    'id',
-    'tags',
-    'type'
-]);
-
 const FAVORITE_GROUP_FIELDS = new Set([
     'assign',
     'capacity',
@@ -191,107 +155,6 @@ const FAVORITE_GROUP_FIELDS = new Set([
     'type',
     'visibility'
 ]);
-
-export function normalizeFavoriteGroupMap(source: unknown): FavoriteGroupMap {
-    if (!isObjectRecord(source)) {
-        return {};
-    }
-
-    const next: FavoriteGroupMap = {};
-    for (const [key, values] of Object.entries(source)) {
-        const groupKey = normalizeFavoriteStoreId(key);
-        if (!groupKey) {
-            continue;
-        }
-        next[groupKey] = normalizeStringArray(values);
-    }
-    return next;
-}
-
-export function normalizeRecord(
-    source: unknown
-): Record<string, FavoriteCachedGroup> {
-    if (!isObjectRecord(source)) {
-        return {};
-    }
-
-    const next: Record<string, FavoriteCachedGroup> = {};
-    for (const [key, value] of Object.entries(source)) {
-        const normalizedKey = normalizeFavoriteStoreId(key);
-        if (!normalizedKey || !isObjectRecord(value)) {
-            continue;
-        }
-        const record: FavoriteCachedGroup = copyUnknownFields(
-            value,
-            FAVORITE_CACHED_GROUP_FIELDS
-        );
-        if (typeof value.displayName === 'string') {
-            record.displayName = value.displayName;
-        }
-        if (typeof value.id === 'string') {
-            record.id = value.id;
-        }
-        if (typeof value.name === 'string') {
-            record.name = value.name;
-        }
-        if (typeof value.ownerDisplayName === 'string') {
-            record.ownerDisplayName = value.ownerDisplayName;
-        }
-        if (typeof value.ownerId === 'string') {
-            record.ownerId = value.ownerId;
-        }
-        const tags = normalizeStringArrayField(value.tags);
-        if (tags) {
-            record.tags = tags;
-        }
-        if (typeof value.type === 'string') {
-            record.type = value.type;
-        }
-        if (typeof value.visibility === 'string') {
-            record.visibility = value.visibility;
-        }
-        next[normalizedKey] = record;
-    }
-    return next;
-}
-
-export function normalizeFavoriteRecordMap(
-    source: unknown
-): Record<string, FavoriteRecord> {
-    if (!isObjectRecord(source)) {
-        return {};
-    }
-
-    const next: Record<string, FavoriteRecord> = {};
-    for (const [key, value] of Object.entries(source)) {
-        const recordKey = normalizeFavoriteStoreId(key);
-        if (!recordKey || !isObjectRecord(value)) {
-            continue;
-        }
-        const record: FavoriteRecord = copyUnknownFields(
-            value,
-            FAVORITE_RECORD_FIELDS
-        );
-        if (typeof value.id === 'string') {
-            record.id = value.id;
-        }
-        if (typeof value.type === 'string') {
-            record.type = value.type;
-        }
-        if (typeof value.favoriteId === 'string') {
-            record.favoriteId = value.favoriteId;
-        }
-        if (typeof value.$groupKey === 'string') {
-            record.$groupKey = value.$groupKey;
-        }
-        const tags = normalizeStringArrayField(value.tags);
-        if (tags) {
-            record.tags = tags;
-        }
-        next[recordKey] = record;
-    }
-    return next;
-}
 
 export function normalizeFavoriteGroups(source: unknown): FavoriteGroup[] {
     return Array.isArray(source)
@@ -351,20 +214,6 @@ export function recomputeGroupCounts(
         return {
             ...groupRecord,
             count: counts[normalizeFavoriteStoreId(groupRecord.key)] || 0
-        };
-    });
-}
-
-export function recomputeGroupCountsFromMap(
-    groups: unknown,
-    groupedIdsByGroupKey: FavoriteGroupMap
-): FavoriteGroup[] {
-    return normalizeFavoriteGroups(groups).map((groupRecord) => {
-        return {
-            ...groupRecord,
-            count:
-                groupedIdsByGroupKey[normalizeFavoriteStoreId(groupRecord.key)]
-                    ?.length || 0
         };
     });
 }

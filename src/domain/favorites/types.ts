@@ -54,10 +54,30 @@ export type FavoriteEntityDetail = Record<string, unknown> & {
     tags?: string[];
     thumbnailImageUrl?: string;
 };
-type FavoriteSnapshot = Partial<Record<keyof FavoriteStoreState, unknown>> &
-    Record<string, unknown> & {
-        favoriteLimits?: unknown;
-    };
+/** The favorites baseline the backend sends (already grouped and counted). */
+export type FavoriteBaselineInput = Pick<
+    FavoriteStoreState,
+    | 'favoritesSortOrder'
+    | 'favoriteFriendIds'
+    | 'groupedFavoriteFriendIdsByGroupKey'
+    | 'favoriteWorldIds'
+    | 'favoriteAvatarIds'
+    | 'favoriteFriendGroups'
+    | 'favoriteWorldGroups'
+    | 'favoriteAvatarGroups'
+    | 'localAvatarFavorites'
+    | 'localFriendFavorites'
+    | 'localAvatarFavoriteGroups'
+    | 'localFriendFavoriteGroups'
+    | 'localAvatarFavoritesList'
+    | 'localFriendFavoritesList'
+> & {
+    currentUserId: string;
+    detail: string;
+    favoriteLimits: unknown;
+    remoteFavoritesById: Record<string, unknown>;
+    cachedFavoriteGroupsById: Record<string, unknown>;
+};
 type LocalFavoriteGroupAction = {
     kind: StoredLocalFavoriteKind;
     groupId: number;
@@ -107,7 +127,7 @@ export type FavoriteStoreState = {
 };
 export type FavoriteStore = FavoriteStoreState & {
     setFavoritesLoading(currentUserId: string | null, detail?: string): void;
-    setFavoritesSnapshot(snapshot?: FavoriteSnapshot): void;
+    setFavoritesSnapshot(snapshot: FavoriteBaselineInput): void;
     setFavoritesError(detail: string): void;
     resetFavorites(): void;
     addLocalFavorite(action: LocalFavoriteAction): void;

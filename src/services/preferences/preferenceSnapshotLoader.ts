@@ -60,7 +60,7 @@ export async function loadPreferenceSnapshot() {
     shell.setSidebarOpen(!snapshot.navIsCollapsed);
     shell.setNavWidth(snapshot.navPanelWidth);
     shell.setRightSidebarOpen(rightSidebarOpen);
-    setShellNotificationLayout(snapshot.notificationLayout);
+    setShellNotificationLayout(loaded.notificationLayout);
     setShellNotificationIconDot(snapshot.notificationIconDot);
     setShellTaskbarIconDot(snapshot.taskbarIconDot);
     shell.setAppearancePreferences({ hideNicknames: snapshot.hideNicknames });
