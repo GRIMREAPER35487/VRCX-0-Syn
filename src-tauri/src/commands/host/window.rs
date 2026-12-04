@@ -207,6 +207,56 @@ pub fn app__language_changed(app_handle: AppHandle, language: String) -> Result<
     Ok(())
 }
 
+/// Called by the frontend idle tracker. While the window is idle (unfocused
+/// or untouched for a while) WebView2 is asked to trim its memory, which
+/// drops caches and GPU resources it no longer needs; the normal level is
+/// restored as soon as the window is used again. Scripts keep running, so
+/// live data still updates.
+#[tauri::command]
+#[specta::specta]
+pub fn app__set_window_idle(app_handle: AppHandle, idle: bool) -> Result<(), AppError> {
+    #[cfg(windows)]
+    set_webview_memory_target(&app_handle, idle);
+    #[cfg(not(windows))]
+    drop((app_handle, idle));
+    Ok(())
+}
+
+#[cfg(windows)]
+fn set_webview_memory_target(app_handle: &AppHandle, low: bool) {
+    use tauri::Manager as _;
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+    };
+    use windows_core::Interface as _;
+
+    let Some(window) = app_handle.get_webview_window("main") else {
+        return;
+    };
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    if let Err(error) = window.with_webview(move |platform_webview| {
+        // SAFETY: called on the WebView2 UI thread by `with_webview`; the
+        // controller and its CoreWebView2 stay alive for the callback.
+        let result = unsafe {
+            platform_webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|webview| webview.cast::<ICoreWebView2_19>())
+                .and_then(|webview| webview.SetMemoryUsageTargetLevel(level))
+        };
+        if let Err(error) = result {
+            tracing::debug!(?error, "WebView2 memory usage target not applied");
+        }
+    }) {
+        tracing::debug!(?error, "failed to access WebView2 for memory usage target");
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn app__set_tray_icon_notification(state: State<'_, AppState>, notify: Option<bool>) {

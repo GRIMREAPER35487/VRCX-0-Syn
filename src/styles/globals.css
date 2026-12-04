@@ -1235,6 +1235,14 @@
         scroll-behavior: auto !important;
     }
 
+    /* Idle (see appIdleService): nobody is using the window, so stop
+       anything that would keep Chromium painting frames. */
+    html.app-idle *,
+    html.app-idle *::before,
+    html.app-idle *::after {
+        animation-play-state: paused !important;
+    }
+
     .reduce-effects [data-profile-decoration-asset='animation'] {
         display: none !important;
     }

@@ -1,10 +1,23 @@
 import { useEffect, useState } from 'react';
 
+import { isAppIdle, subscribeAppIdle } from '@/services/appIdleService';
+
 let tickerNowMs = Date.now();
 let tickerTimer: number | null = null;
 const tickerListeners = new Set<(nowMs: number) => void>();
 
+// Nobody is looking at the clock while the app is idle; skip the per-second
+// re-render and catch up as soon as it wakes.
+subscribeAppIdle((idle) => {
+    if (!idle && tickerListeners.size > 0) {
+        emitTicker();
+    }
+});
+
 function emitTicker() {
+    if (isAppIdle()) {
+        return;
+    }
     tickerNowMs = Date.now();
     for (const listener of tickerListeners) {
         listener(tickerNowMs);

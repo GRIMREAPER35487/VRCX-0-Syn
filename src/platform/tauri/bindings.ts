@@ -2198,6 +2198,8 @@ export const commands = {
         __TAURI_INVOKE<null>('app__devkit_panic', { message }),
     appLanguageChanged: (language: string) =>
         __TAURI_INVOKE<null>('app__language_changed', { language }),
+    appSetWindowIdle: (idle: boolean) =>
+        __TAURI_INVOKE<null>('app__set_window_idle', { idle }),
     appSetTrayIconNotification: (notify: boolean | null) =>
         __TAURI_INVOKE<void>('app__set_tray_icon_notification', { notify }),
     appSetTaskbarOverlayNotification: (notify: boolean | null) =>

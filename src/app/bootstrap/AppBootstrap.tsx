@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 
+import { startAppIdleTracking } from '@/services/appIdleService';
 import {
     startI18nLanguageSync,
     startReactRuntimeServices,
@@ -10,5 +11,6 @@ export function AppBootstrap(): null {
     useEffect(() => startReactRuntimeServices(), []);
     useEffect(() => startI18nLanguageSync(), []);
     useEffect(() => startThemeModeSync(), []);
+    useEffect(() => startAppIdleTracking(), []);
     return null;
 }
