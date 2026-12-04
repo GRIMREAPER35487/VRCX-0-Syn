@@ -16,6 +16,8 @@ compact_str = { workspace = true }
 futures-util = "0.3"
 # Same Unicode collation as the browser's localeCompare, for friend name order.
 icu_collator = "2.1"
+icu_locale_core = "2.1"
+sys-locale = { workspace = true }
 moka = { version = "0.12", features = ["future"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

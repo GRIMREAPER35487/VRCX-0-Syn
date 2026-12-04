@@ -2,8 +2,8 @@
 //! instead of every client re-sorting the roster on each realtime batch.
 //!
 //! Order inside each section: friends with a friend number first (ascending),
-//! then by display name (case-insensitive, Unicode collation like the
-//! browser's `localeCompare`), then by user id.
+//! then by display name (case-insensitive, collated in the Windows language
+//! like the browser's `localeCompare`), then by user id.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use icu_collator::options::CollatorOptions;
 use icu_collator::{Collator, CollatorBorrowed};
+use icu_locale_core::Locale;
 
 use vrcx_0_core::derived_keys;
 use vrcx_0_core::friends::FriendRecord;
@@ -35,12 +36,21 @@ fn friend_number(record: &FriendRecord) -> i64 {
         .unwrap_or(0)
 }
 
-/// Root-locale collation, the order `localeCompare` gives for most locales:
-/// accented letters sort next to their base letter, not after "z".
-static NAME_COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
-    Collator::try_new(Default::default(), CollatorOptions::default())
-        .expect("compiled root collation data")
-});
+/// Collation in the system language, the same default `localeCompare` uses in
+/// WebView2. Swedish, for example, sorts å/ä/ö after z; English keeps them next
+/// to a/o. Unknown or unparsable locales fall back to the root (Unicode) order.
+static NAME_COLLATOR: LazyLock<CollatorBorrowed<'static>> =
+    LazyLock::new(|| collator_for(sys_locale::get_locale().as_deref().unwrap_or("")));
+
+fn collator_for(locale: &str) -> CollatorBorrowed<'static> {
+    Locale::try_from_str(&locale.replace('_', "-"))
+        .ok()
+        .and_then(|locale| Collator::try_new((&locale).into(), CollatorOptions::default()).ok())
+        .unwrap_or_else(|| {
+            Collator::try_new(Default::default(), CollatorOptions::default())
+                .expect("compiled root collation data")
+        })
+}
 
 struct SortKey {
     id: String,
@@ -59,7 +69,7 @@ impl SortKey {
         }
     }
 
-    fn cmp(&self, other: &Self) -> Ordering {
+    fn cmp(&self, other: &Self, collator: &CollatorBorrowed<'_>) -> Ordering {
         match (self.number > 0, other.number > 0) {
             (true, false) => return Ordering::Less,
             (false, true) => return Ordering::Greater,
@@ -68,7 +78,7 @@ impl SortKey {
             }
             _ => {}
         }
-        NAME_COLLATOR
+        collator
             .compare(&self.name, &other.name)
             .then_with(|| self.id.cmp(&other.id))
     }
@@ -77,12 +87,19 @@ impl SortKey {
 pub(crate) fn build_ordering<'a>(
     entries: impl IntoIterator<Item = (&'a str, &'a FriendRecord, PresenceView)>,
 ) -> FriendRosterOrdering {
+    build_ordering_with(&NAME_COLLATOR, entries)
+}
+
+fn build_ordering_with<'a>(
+    collator: &CollatorBorrowed<'_>,
+    entries: impl IntoIterator<Item = (&'a str, &'a FriendRecord, PresenceView)>,
+) -> FriendRosterOrdering {
     let mut sections: [Vec<SortKey>; 3] = Default::default();
     for (id, record, view) in entries {
         sections[section(&view)].push(SortKey::new(id, record));
     }
     let [online, active, offline] = sections.map(|mut keys| {
-        keys.sort_by(SortKey::cmp);
+        keys.sort_by(|left, right| left.cmp(right, collator));
         keys.into_iter().map(|key| key.id).collect::<Vec<_>>()
     });
     FriendRosterOrdering {
@@ -156,34 +173,61 @@ mod tests {
         assert_eq!(ordering.offline_ids, ["usr_a", "usr_b"]);
     }
 
-    #[test]
-    fn names_match_browser_locale_compare() {
-        // Expected order taken from V8's `localeCompare` on the lowercased names.
-        let names = [
-            "zoe", "Émile", "eve", "_dash", "Ärger", "aaron", "Ölaf", "oscar", "1player", "Ünal",
-            "ugo",
-        ];
+    fn sorted_names(locale: &str, names: &[&'static str]) -> Vec<&'static str> {
         let records: Vec<_> = names
             .iter()
             .enumerate()
             .map(|(index, name)| record(&format!("usr_{index:02}"), name, None))
             .collect();
-        let ordering = build_ordering(
+        let ordering = build_ordering_with(
+            &collator_for(locale),
             records
                 .iter()
                 .map(|record| (record.id.as_str(), record, PresenceView::Offline)),
         );
-        let sorted: Vec<&str> = ordering
+        ordering
             .offline_ids
             .iter()
             .map(|id| names[id[4..].parse::<usize>().unwrap()])
-            .collect();
+            .collect()
+    }
+
+    // Expected orders taken from V8's `localeCompare(other, locale)` on the
+    // lowercased names.
+    const NAMES: &[&str] = &[
+        "zoe", "Émile", "eve", "Ärger", "aaron", "Ölaf", "oscar", "Åsa", "Ünal", "ugo", "Yvonne",
+    ];
+
+    #[test]
+    fn english_keeps_accents_next_to_base_letters() {
         assert_eq!(
-            sorted,
+            sorted_names("en-US", NAMES),
             [
-                "_dash", "1player", "aaron", "Ärger", "Émile", "eve", "Ölaf", "oscar", "ugo",
-                "Ünal", "zoe",
+                "aaron", "Ärger", "Åsa", "Émile", "eve", "Ölaf", "oscar", "ugo", "Ünal", "Yvonne",
+                "zoe",
             ]
+        );
+    }
+
+    #[test]
+    fn swedish_sorts_a_ring_a_umlaut_o_umlaut_after_z() {
+        assert_eq!(
+            sorted_names("sv-SE", NAMES),
+            [
+                "aaron", "Émile", "eve", "oscar", "ugo", "Ünal", "Yvonne", "zoe", "Åsa", "Ärger",
+                "Ölaf",
+            ]
+        );
+    }
+
+    #[test]
+    fn unknown_locale_falls_back_to_unicode_order() {
+        assert_eq!(
+            sorted_names(
+                "not a locale!",
+                &["_dash", "zoe", "1player", "Émile", "aaron"]
+            ),
+            ["_dash", "1player", "aaron", "Émile", "zoe"]
         );
     }
 
