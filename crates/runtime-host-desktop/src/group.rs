@@ -111,11 +111,15 @@ impl DesktopGroupRuntime {
     }
 
     pub async fn get(&self, input: VrchatGroupProfileInput) -> Result<VrchatResponse> {
-        Ok(application::get_group(self.api_deps(), input).await?)
+        Ok(shape_groups(
+            application::get_group(self.api_deps(), input).await?,
+        ))
     }
 
     pub async fn user_groups(&self, input: VrchatGroupUserGroupsInput) -> Result<VrchatResponse> {
-        Ok(application::get_user_groups(self.api_deps(), input).await?)
+        Ok(shape_groups(
+            application::get_user_groups(self.api_deps(), input).await?,
+        ))
     }
 
     pub async fn posts(&self, input: VrchatGroupPagedInput) -> Result<VrchatResponse> {
@@ -331,4 +335,14 @@ impl DesktopGroupRuntime {
     pub async fn delete_role(&self, input: VrchatGroupRoleInput) -> Result<VrchatResponse> {
         Ok(application::delete_role(self.api_deps(), input).await?)
     }
+}
+
+/// Shapes successful group responses (one group or a list) for the UI.
+fn shape_groups(mut response: VrchatResponse) -> VrchatResponse {
+    if (200..300).contains(&response.status) {
+        if let Some(data) = vrcx_0_core::entity_profile::shape_group_response_body(&response.data) {
+            response.data = data;
+        }
+    }
+    response
 }

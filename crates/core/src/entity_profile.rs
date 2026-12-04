@@ -369,5 +369,249 @@ pub fn shape_avatar_response_body(body: &str) -> Option<String> {
     serde_json::to_string(&value).ok()
 }
 
+fn group_default_fields() -> Vec<(&'static str, Value)> {
+    let empty = || Value::String(String::new());
+    let list = || Value::Array(Vec::new());
+    let my_member = serde_json::json!({
+        "bannedAt": null,
+        "groupId": "",
+        "has2FA": false,
+        "id": "",
+        "isRepresenting": false,
+        "isSubscribedToAnnouncements": false,
+        "joinedAt": "",
+        "managerNotes": "",
+        "membershipStatus": "",
+        "permissions": [],
+        "roleIds": [],
+        "userId": "",
+        "visibility": "",
+        "_created_at": "",
+        "_id": "",
+        "_updated_at": ""
+    });
+    vec![
+        ("id", empty()),
+        ("name", empty()),
+        ("shortCode", empty()),
+        ("description", empty()),
+        ("bannerId", empty()),
+        ("bannerUrl", empty()),
+        ("createdAt", empty()),
+        ("discriminator", empty()),
+        ("galleries", list()),
+        ("iconId", empty()),
+        ("iconUrl", empty()),
+        ("isVerified", false.into()),
+        ("joinState", empty()),
+        ("languages", list()),
+        ("links", list()),
+        ("memberCount", 0.into()),
+        ("memberCountSyncedAt", empty()),
+        ("membershipStatus", empty()),
+        ("onlineMemberCount", 0.into()),
+        ("ownerId", empty()),
+        ("privacy", empty()),
+        ("rules", Value::Null),
+        ("tags", list()),
+        ("initialRoleIds", list()),
+        ("myMember", my_member),
+        ("updatedAt", empty()),
+        ("roles", list()),
+        ("$memberId", empty()),
+        ("groupId", empty()),
+        ("isRepresenting", false.into()),
+        ("memberVisibility", false.into()),
+        ("mutualGroup", false.into()),
+        ("$languages", list()),
+    ]
+}
+
+/// Group ids: trimmed strings or numbers; anything else is empty.
+fn group_id(value: Option<&Value>) -> String {
+    let text = match value {
+        Some(Value::String(text)) => text.trim().to_string(),
+        Some(Value::Number(number)) => number.to_string(),
+        _ => return String::new(),
+    };
+    if text == "[object Object]" {
+        String::new()
+    } else {
+        text
+    }
+}
+
+/// Display text: trimmed, look-alike symbols restored.
+fn group_text(value: Option<&Value>) -> String {
+    let Some(text) = value.and_then(Value::as_str) else {
+        return String::new();
+    };
+    let text = text.trim();
+    if text == "[object Object]" {
+        return String::new();
+    }
+    replace_bio_symbols(text).trim().to_string()
+}
+
+/// JS truthiness, for `a || b` between JSON values.
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(_) => true,
+    }
+}
+
+fn either_truthy<'a>(
+    object: &'a Map<String, Value>,
+    first: &str,
+    second: &str,
+) -> Option<&'a Value> {
+    let value = object.get(first);
+    if truthy(value) {
+        value
+    } else {
+        object.get(second)
+    }
+}
+
+fn first_text(candidates: impl IntoIterator<Item = String>) -> String {
+    candidates
+        .into_iter()
+        .find(|text| !text.is_empty())
+        .unwrap_or_default()
+}
+
+fn group_roles(value: Option<&Value>) -> Value {
+    let roles = value
+        .and_then(Value::as_array)
+        .map(|roles| {
+            roles
+                .iter()
+                .filter_map(Value::as_object)
+                .map(|role| {
+                    let mut role = role.clone();
+                    let id = group_id(role.get("id"));
+                    let name = group_text(role.get("name"));
+                    let description = group_text(role.get("description"));
+                    let permissions = string_array(role.get("permissions"));
+                    let is_management = role.get("isManagementRole") == Some(&Value::Bool(true));
+                    if !role.get("order").is_some_and(Value::is_number) {
+                        role.remove("order");
+                    }
+                    role.insert("id".into(), id.into());
+                    role.insert("name".into(), name.into());
+                    role.insert("description".into(), description.into());
+                    role.insert("isManagementRole".into(), is_management.into());
+                    role.insert("permissions".into(), permissions.into());
+                    Value::Object(role)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Value::Array(roles)
+}
+
+pub fn shape_group_profile(object: &mut Map<String, Value>) {
+    for (key, value) in group_default_fields() {
+        object.entry(key).or_insert(value);
+    }
+    let owner = object
+        .get("owner")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let short_code = trimmed_string(object.get("shortCode"));
+    let discriminator = trimmed_string(object.get("discriminator"));
+    let owner_id = first_text([
+        group_id(object.get("ownerId")),
+        group_id(owner.get("id")),
+        group_id(owner.get("userId")),
+        group_id(owner.get("user_id")),
+    ]);
+    let owner_display_name = first_text([
+        group_text(object.get("ownerDisplayName")),
+        group_text(object.get("ownerName")),
+        group_text(owner.get("displayName")),
+        group_text(owner.get("username")),
+        group_text(owner.get("name")),
+    ]);
+    let url = if !short_code.is_empty() && !discriminator.is_empty() {
+        format!("https://vrc.group/{short_code}.{discriminator}")
+    } else {
+        String::new()
+    };
+    let string_or_empty = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+
+    let shaped: [(&str, Value); 23] = [
+        (
+            "id",
+            group_id(either_truthy(object, "groupId", "id")).into(),
+        ),
+        ("name", group_text(object.get("name")).into()),
+        (
+            "displayName",
+            group_text(either_truthy(object, "displayName", "name")).into(),
+        ),
+        ("description", group_text(object.get("description")).into()),
+        ("rules", group_text(object.get("rules")).into()),
+        ("bannerUrl", trimmed_string(object.get("bannerUrl")).into()),
+        ("iconUrl", trimmed_string(object.get("iconUrl")).into()),
+        ("createdAt", string_or_empty("createdAt").into()),
+        ("updatedAt", string_or_empty("updatedAt").into()),
+        ("memberCount", parse_int(object.get("memberCount")).into()),
+        (
+            "onlineMemberCount",
+            parse_int(object.get("onlineMemberCount")).into(),
+        ),
+        ("privacy", trimmed_string(object.get("privacy")).into()),
+        (
+            "membershipStatus",
+            trimmed_string(object.get("membershipStatus")).into(),
+        ),
+        (
+            "memberCountSyncedAt",
+            string_or_empty("memberCountSyncedAt").into(),
+        ),
+        ("languages", string_array(object.get("languages")).into()),
+        ("links", string_array(object.get("links")).into()),
+        ("tags", string_array(object.get("tags")).into()),
+        ("roles", group_roles(object.get("roles"))),
+        ("shortCode", short_code.into()),
+        ("discriminator", discriminator.into()),
+        ("ownerId", owner_id.into()),
+        ("ownerDisplayName", owner_display_name.into()),
+        ("url", url.into()),
+    ];
+    for (key, value) in shaped {
+        object.insert(key.into(), value);
+    }
+}
+
+/// Shapes a group, or each group in a list, inside a JSON response body.
+pub fn shape_group_response_body(body: &str) -> Option<String> {
+    let mut value = serde_json::from_str::<Value>(body).ok()?;
+    match &mut value {
+        Value::Object(object) => shape_group_profile(object),
+        Value::Array(items) => {
+            for item in items {
+                if let Value::Object(object) = item {
+                    shape_group_profile(object);
+                }
+            }
+        }
+        _ => return None,
+    }
+    serde_json::to_string(&value).ok()
+}
+
 #[cfg(test)]
 mod tests;

@@ -175,3 +175,117 @@ fn applies_local_avatar_metadata() {
     assert_eq!(plain["$memo"], "");
     assert_eq!(plain["$timeSpent"], 0);
 }
+
+fn group(value: Value) -> Map<String, Value> {
+    let Value::Object(mut object) = value else {
+        panic!("object expected")
+    };
+    shape_group_profile(&mut object);
+    object
+}
+
+#[test]
+fn shapes_group_fields_counts_roles_and_url() {
+    let shaped = group(json!({
+        "groupId": " grp_123 ",
+        "name": " Test Group ",
+        "description": "  Description ＃1  ",
+        "rules": "  Rules  ",
+        "shortCode": "VRCX",
+        "discriminator": "1234",
+        "bannerUrl": " banner.png ",
+        "iconUrl": " icon.png ",
+        "memberCount": "42",
+        "onlineMemberCount": 7,
+        "ownerId": " usr_owner ",
+        "privacy": " public ",
+        "membershipStatus": " member ",
+        "languages": [" eng ", "", null],
+        "links": [" https://example.test "],
+        "tags": [" tag ", ""],
+        "roles": [
+            {
+                "id": " role_1 ",
+                "name": " Admin ",
+                "description": " Full access ",
+                "order": "1",
+                "permissions": [" group-members-manage ", null, ""]
+            },
+            { "id": "role_2", "order": 2, "isManagementRole": true },
+            null
+        ]
+    }));
+    assert_eq!(shaped["id"], "grp_123");
+    assert_eq!(shaped["name"], "Test Group");
+    assert_eq!(shaped["displayName"], "Test Group");
+    assert_eq!(shaped["description"], "Description #1");
+    assert_eq!(shaped["rules"], "Rules");
+    assert_eq!(shaped["url"], "https://vrc.group/VRCX.1234");
+    assert_eq!(shaped["bannerUrl"], "banner.png");
+    assert_eq!(shaped["memberCount"], 42);
+    assert_eq!(shaped["onlineMemberCount"], 7);
+    assert_eq!(shaped["ownerId"], "usr_owner");
+    assert_eq!(shaped["ownerDisplayName"], "");
+    assert_eq!(shaped["privacy"], "public");
+    assert_eq!(shaped["membershipStatus"], "member");
+    assert_eq!(shaped["languages"], json!(["eng"]));
+    assert_eq!(shaped["links"], json!(["https://example.test"]));
+    assert_eq!(shaped["tags"], json!(["tag"]));
+    assert_eq!(
+        shaped["roles"],
+        json!([
+            {
+                "id": "role_1",
+                "name": "Admin",
+                "description": "Full access",
+                "isManagementRole": false,
+                "permissions": ["group-members-manage"]
+            },
+            {
+                "id": "role_2",
+                "name": "",
+                "description": "",
+                "order": 2,
+                "isManagementRole": true,
+                "permissions": []
+            }
+        ])
+    );
+    assert_eq!(shaped["isVerified"], false);
+    assert_eq!(shaped["myMember"]["roleIds"], json!([]));
+}
+
+#[test]
+fn keeps_nullable_group_membership_and_owner_fallbacks() {
+    let shaped = group(json!({
+        "id": "grp_redacted",
+        "createdAt": { "malformed": true },
+        "updatedAt": 42,
+        "myMember": null,
+        "memberCountSyncedAt": null,
+        "owner": { "userId": "usr_owner", "username": " owner ＠name " },
+        "galleries": [{ "id": "gal_redacted", "roleIdsToView": null }]
+    }));
+    assert_eq!(shaped["id"], "grp_redacted");
+    assert_eq!(shaped["createdAt"], "");
+    assert_eq!(shaped["updatedAt"], "");
+    assert_eq!(shaped["myMember"], Value::Null);
+    assert_eq!(shaped["memberCountSyncedAt"], "");
+    assert_eq!(shaped["ownerId"], "usr_owner");
+    assert_eq!(shaped["ownerDisplayName"], "owner @name");
+    assert_eq!(shaped["galleries"][0]["roleIdsToView"], Value::Null);
+}
+
+#[test]
+fn user_group_rows_use_the_group_id_not_the_membership_id() {
+    let body = shape_group_response_body(
+        r#"[{"id":"gmem_membership_1","groupId":"grp_real_1","name":"Real Group"}]"#,
+    )
+    .unwrap();
+    let rows: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(rows[0]["id"], "grp_real_1");
+
+    let once =
+        group(json!({ "groupId": "grp_1", "name": "G", "shortCode": "A", "discriminator": "1" }));
+    assert_eq!(group(Value::Object(once.clone())), once);
+}
