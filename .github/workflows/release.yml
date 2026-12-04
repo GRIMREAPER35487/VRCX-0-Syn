@@ -166,6 +166,10 @@ jobs:
                       fi
                   fi
 
+                  if [[ "$RUNNER_OS" == "Windows" ]]; then
+                      export CARGO_BUILD_JOBS=2
+                  fi
+
                   if [[ "$RUNNER_OS" == "Linux" ]]; then
                       VRCX_0_WEBKIT_BUILD_TARGET=safari17.4 \
                           npm run tauri:build -- \
