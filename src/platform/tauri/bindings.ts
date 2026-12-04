@@ -724,6 +724,9 @@ export const commands = {
         __TAURI_INVOKE<null>('app__config_set_values', { entries }),
     appConfigListValues: () =>
         __TAURI_INVOKE<ConfigReadEntry[]>('app__config_list_values'),
+    /**  Every preference, with defaults and value ranges applied, in one call. */
+    appPreferencesLoad: () =>
+        __TAURI_INVOKE<PreferencesSnapshot>('app__preferences_load'),
     appConfigRemoveValue: (key: string) =>
         __TAURI_INVOKE<number>('app__config_remove_value', { key }),
     appBrowseHistoryRecord: (input: BrowseHistoryRecordInput) =>
@@ -3264,6 +3267,8 @@ export type AutoLoginTerminalOutcome =
     | { status: 'throttled'; snapshot: SavedAuthSnapshot }
     | { status: 'expired'; snapshot: SavedAuthSnapshot };
 
+export type AvatarAutoCleanup = 'Off' | '30' | '90' | '180' | '365';
+
 export type AvatarCacheOutput = {
     id: string;
     authorId: string;
@@ -4816,6 +4821,8 @@ export type FeedSearchQueryInput = {
     maxRows: number;
 };
 
+export type FeedTimeDisplayMode = 'relative' | 'exact';
+
 export type FileMetadataOutput = {
     id: string;
     name: string;
@@ -5736,6 +5743,10 @@ export type HeartRateStatus = {
     sendParameters: boolean;
 };
 
+export type HmdNotificationPosition = 'top' | 'center' | 'bottom';
+
+export type HmdNotificationStyle = 'standard' | 'compact';
+
 export type HostArchitecture = 'x86_64' | 'aarch64' | 'unknown';
 
 export type HostCapabilities = {
@@ -6535,6 +6546,8 @@ export type NotificationInviteResponseInput = {
     imageData?: string;
 };
 
+export type NotificationLayout = 'notification-center' | 'table';
+
 export type NotificationListCursor = {
     createdAt: string;
     id: string;
@@ -6631,6 +6644,8 @@ export type NotificationTarget = {
     senderUserId?: string;
 };
 
+export type NotificationTtsNameMode = 'username' | 'note' | 'usernameAndNote';
+
 export type NotificationWebhookFormat = 'generic' | 'discord';
 
 export type NowPlayingPayload = {
@@ -6674,6 +6689,8 @@ export type NowPlayingSnapshot = {
     videoId?: string | null;
     updatedAt: string | null;
 };
+
+export type OverlayStartMode = 'vrchatVrMode' | 'steamvr';
 
 export type OwnerId = string;
 
@@ -6741,6 +6758,174 @@ export type PlayerState = {
     userId: string;
     displayName: string;
     joinTimeMs: number | null;
+};
+
+export type PreferencesSnapshot = {
+    notificationLayout: NotificationLayout;
+    dataTableStriped: boolean;
+    tableDensity: TableDensity;
+    reducedMotionAndBlur: boolean;
+    ctrlWheelZoom: boolean;
+    accessibleStatusIndicators: boolean;
+    showNewDashboardButton: boolean;
+    recentActionCooldownEnabled: boolean;
+    autoDeclineFriendRequests: boolean;
+    recentActionCooldownMinutes: number;
+    screenshotHelper: boolean;
+    screenshotHelperModifyFilename: boolean;
+    screenshotHelperCopyToClipboard: boolean;
+    saveInstancePrints: boolean;
+    cropInstancePrints: boolean;
+    autoDeleteOldPrints: boolean;
+    autoDeletePrintsLimit: number;
+    saveInstanceStickers: boolean;
+    saveInstanceEmoji: boolean;
+    userGeneratedContentPath: string;
+    showInstanceIdInLocation: boolean;
+    isAgeGatedInstancesVisible: boolean;
+    hideNicknames: boolean;
+    showUserDialogProfileBackground: boolean;
+    showUserDialogAvatarFrame: boolean;
+    showUserDialogProfileEffect: boolean;
+    showUserDialogNameplateEffect: boolean;
+    showSidebarAvatarFrame: boolean;
+    showSidebarNameplate: boolean;
+    showHoverCardAvatarFrame: boolean;
+    showHoverCardProfileEffect: boolean;
+    showHoverCardNameplate: boolean;
+    showFriendsLocationsPeopleAvatarFrame: boolean;
+    showFriendsLocationsPeopleNameplate: boolean;
+    showFriendsLocationsWorldsAvatarFrame: boolean;
+    showFriendsLocationsWorldsNameplate: boolean;
+    showActivityJourneyAvatarFrame: boolean;
+    showActivityJourneyNameplate: boolean;
+    /**  0 (Sunday), 1 (Monday) or 6 (Saturday). */
+    weekStartsOn: number;
+    dtIsoFormat: boolean;
+    dtHour12: boolean;
+    hideUserNotes: boolean;
+    hideUserMemos: boolean;
+    friendLogNotificationDot: boolean;
+    hideUnfriends: boolean;
+    profileBioScanEnabled: boolean;
+    randomUserColours: boolean;
+    randomUserColourStyle: UserNameColourStyle;
+    notificationIconDot: boolean;
+    taskbarIconDot: boolean;
+    showPostUpdateChangelogToast: boolean;
+    autoInstallUpdatesOnStartup: boolean;
+    desktopToast: string;
+    afkDesktopToast: boolean;
+    overlayToast: string;
+    desktopNotificationSound: boolean;
+    desktopNotificationAvatars: boolean;
+    notificationDoNotDisturbEndOnGameStart: boolean;
+    busyStatusDoNotDisturb: boolean;
+    hideVideoErrorNotifications: boolean;
+    notificationTTS: string;
+    notificationTTSNameMode: NotificationTtsNameMode;
+    notificationTTSNickName: boolean;
+    notificationTTSVoiceNative: string;
+    notificationTTSVolume: number;
+    xsNotifications: boolean;
+    ovrtHudNotifications: boolean;
+    ovrtWristNotifications: boolean;
+    imageNotifications: boolean;
+    notificationTimeout: number;
+    notificationOpacity: number;
+    hmdNotificationsEnabled: boolean;
+    hmdNotificationStartMode: OverlayStartMode;
+    hmdNotificationTimeout: number;
+    hmdNotificationOpacity: number;
+    hmdNotificationPosition: HmdNotificationPosition;
+    hmdNotificationStyle: HmdNotificationStyle;
+    hmdNotificationAvatars: boolean;
+    hmdNotificationTrackerDisconnect: boolean;
+    desktopWidgetOpacity: number;
+    desktopWidgetNewestOnTop: boolean;
+    webhookEnabled: boolean;
+    webhookAuthEventsEnabled: boolean;
+    webhookPauseWithDoNotDisturb: boolean;
+    webhookUrl: string;
+    webhookFormat: WebhookFormat;
+    webhookFields: string;
+    wristOverlayEnabled: boolean;
+    wristOverlayStartMode: OverlayStartMode;
+    wristOverlayButton: WristOverlayButton;
+    wristOverlayHand: WristOverlayHand;
+    wristOverlaySize: WristOverlaySize;
+    wristOverlayHidePrivateWorlds: boolean;
+    wristOverlayDarkBackground: boolean;
+    wristOverlayShowDevices: boolean;
+    wristOverlayShowBatteryPercent: boolean;
+    wristOverlayShowSeconds: boolean;
+    relaunchVRChatAfterCrash: boolean;
+    vrcQuitFix: boolean;
+    focusVrchatOnJoin: boolean;
+    autoSweepVRChatCache: boolean;
+    gameLogDisabled: boolean;
+    feedPersistenceDisabled: boolean;
+    avatarAutoCleanup: AvatarAutoCleanup;
+    anonymousUsageTelemetry: boolean;
+    udonExceptionLogging: boolean;
+    logResourceLoad: boolean;
+    autoLoginDelayEnabled: boolean;
+    autoLoginDelaySeconds: number;
+    backgroundModeEnabled: boolean;
+    backgroundModeDelayEnabled: boolean;
+    backgroundModeDelayMinutes: number;
+    isStartAtWindowsStartup: boolean;
+    isStartAsMinimizedState: boolean;
+    isCloseToTray: boolean;
+    systemWindowFrame: boolean;
+    navIsCollapsed: boolean;
+    proxyEnabled: boolean;
+    proxyServer: string;
+    tablePageSize: number;
+    tablePageSizes: number[];
+    tableLimits: TableLimits;
+    localFavoriteFriendsGroups: string[];
+    feedHiddenUsers: string[];
+    feedHiddenUsersHideNotifications: boolean;
+    feedHiddenUsersHideAll: boolean;
+    hidePrivateFromFeed: boolean;
+    overlayActivityFilters: ActivityFilterProfile;
+    vrNotificationActivityFilters: ActivityFilterProfile;
+    hmdNotificationActivityFilters: ActivityFilterProfile;
+    desktopNotificationActivityFilters: ActivityFilterProfile;
+    desktopWidgetActivityFilters: ActivityFilterProfile;
+    webhookActivityFilters: ActivityFilterProfile;
+    ttsNotificationActivityFilters: ActivityFilterProfile;
+    feedTimeDisplayMode: FeedTimeDisplayMode;
+    trustColor: TrustColors;
+    youtubeAPI: boolean;
+    translationAPI: boolean;
+    /**  As stored; the UI maps it onto its language list. */
+    bioLanguage: string;
+    translationAPIType: TranslationApiType;
+    translationEndpointId: string;
+    translationAPIModel: string;
+    translationAPIPrompt: string;
+    translationAPIReasoningEffort: string;
+    /**  As stored; the UI maps it onto its font list. */
+    appFontFamily: string;
+    /**  As stored; the UI maps it onto its font list. */
+    appCjkFontPack: string;
+    customFontFamily: string;
+    customFontPrimary: string;
+    customFontSecondary: string;
+    customFontOverride: string;
+    discordActive: boolean;
+    discordInstance: boolean;
+    discordHidePlayerCount: boolean;
+    discordListeningMode: boolean;
+    discordListeningText: string;
+    discordHideInvite: boolean;
+    discordJoinButton: boolean;
+    discordHideImage: boolean;
+    discordShowPlatform: boolean;
+    discordWorldIntegration: boolean;
+    discordWorldNameAsDiscordStatus: boolean;
 };
 
 export type PresenceAutomationRuleKind = 'time' | 'context';
@@ -7740,6 +7925,13 @@ export type StartupBootstrapSnapshot = {
     systemCulture: string;
 };
 
+export type TableDensity = 'standard' | 'compact';
+
+export type TableLimits = {
+    maxTableSize: number;
+    searchLimit: number;
+};
+
 export type ToolCallRecord = {
     id: string;
     name: string;
@@ -7758,6 +7950,8 @@ export type ToolResultRecord = {
     denied?: boolean;
     screenshots?: AssistantScreenshots | null;
 };
+
+export type TranslationApiType = 'google' | 'openai' | 'deepl';
 
 export type TranslationOverrides = {
     enabled: boolean | null;
@@ -7815,6 +8009,16 @@ export type TrayShortcutUpdate =
           error: TrayShortcutError;
           snapshot: TrayShortcutSnapshot;
       };
+
+export type TrustColors = {
+    untrusted: string;
+    basic: string;
+    known: string;
+    trusted: string;
+    veteran: string;
+    vip: string;
+    troll: string;
+};
 
 export type TtsVoice = {
     id: string;
@@ -7886,6 +8090,8 @@ export type UserMutualFriendsListOutput = {
     rows: RawJson[];
     persisted: boolean;
 };
+
+export type UserNameColourStyle = 'classic' | 'pastel' | 'warm' | 'cool';
 
 export type UserNoteOutput = {
     userId: string;
@@ -8586,6 +8792,8 @@ export type WebhookDeliverySnapshot = {
     auth: WebhookDeliveryChannelSnapshot;
 };
 
+export type WebhookFormat = 'generic' | 'discord';
+
 export type WorldDetail = {
     id?: string;
     name?: string | null;
@@ -8689,3 +8897,9 @@ export type WorldUpdateRequest = {
     urlList?: string[] | null;
     disabledPropAbilities?: string[] | null;
 };
+
+export type WristOverlayButton = 'grip' | 'menu';
+
+export type WristOverlayHand = 'left' | 'right' | 'both';
+
+export type WristOverlaySize = 'compact' | 'normal' | 'large';

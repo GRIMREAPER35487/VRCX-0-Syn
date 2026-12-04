@@ -331,6 +331,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::application::profile_backup::app__profile_restore_clear_rollback,
             commands::local::config::app__config_set_values,
             commands::local::config::app__config_list_values,
+            commands::local::config::app__preferences_load,
             commands::local::config::app__config_remove_value,
             commands::local::browse_history::app__browse_history_record,
             commands::local::browse_history::app__browse_history_query,

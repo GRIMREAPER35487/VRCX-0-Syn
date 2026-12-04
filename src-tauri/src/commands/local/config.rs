@@ -7,6 +7,7 @@ use crate::error::AppError;
 use crate::state::AppState;
 
 use vrcx_0_contracts::{ConfigReadEntry, ConfigWriteEntry};
+use vrcx_0_runtime_host_desktop::PreferencesSnapshot;
 
 #[tauri::command]
 #[specta::specta]
@@ -39,6 +40,16 @@ pub async fn app__config_set_values(
         app.state::<AppState>()
             .runtime_host()
             .config_set_values(entries)
+    })
+    .await
+}
+
+/// Every preference, with defaults and value ranges applied, in one call.
+#[tauri::command]
+#[specta::specta]
+pub async fn app__preferences_load(app: AppHandle) -> Result<PreferencesSnapshot, AppError> {
+    run_blocking("preferences load", move || {
+        app.state::<AppState>().runtime_host().preferences_load()
     })
     .await
 }

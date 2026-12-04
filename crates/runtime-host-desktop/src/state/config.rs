@@ -1,4 +1,5 @@
 use crate::desktop_widget::is_desktop_widget_config_key;
+use crate::preferences::{load_preferences, PreferencesSnapshot};
 use vrcx_0_composition::Result;
 
 use super::DesktopRuntimeHostState;
@@ -50,6 +51,29 @@ impl DesktopRuntimeHostState {
             .config_store()
             .get_bool(key, fallback)
             .unwrap_or(fallback)
+    }
+
+    /// All preferences in one typed snapshot. Rewrites the stored table
+    /// density when it was missing or came from the legacy compact flag.
+    pub fn preferences_load(&self) -> Result<PreferencesSnapshot> {
+        let config = self
+            .local_data
+            .config_list_values()?
+            .into_iter()
+            .map(|entry| (entry.key, entry.value))
+            .collect();
+        let loaded = load_preferences(
+            &config,
+            &self.storage_snapshot(),
+            &self.notification_activity_filter_profiles(),
+        );
+        if loaded.table_density_needs_write {
+            self.config_set_values(vec![vrcx_0_contracts::ConfigWriteEntry {
+                key: "VRCX_tableDensity".to_string(),
+                value: loaded.snapshot.table_density.as_str().to_string(),
+            }])?;
+        }
+        Ok(loaded.snapshot)
     }
 
     pub fn config_set_values(

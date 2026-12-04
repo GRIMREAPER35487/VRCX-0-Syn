@@ -1,58 +1,23 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+    appPreferencesLoad: vi.fn(),
     appSystemCulture: vi.fn(),
-    getRawValue: vi.fn(),
     getBool: vi.fn(),
-    getString: vi.fn(),
-    getInt: vi.fn(),
-    getArray: vi.fn(),
-    getObject: vi.fn(),
-    setString: vi.fn(),
-    storageGetString: vi.fn(),
     configureRecentActionCooldown: vi.fn(),
     applyTrustColorClasses: vi.fn()
 }));
 
 vi.mock('@/platform/tauri/bindings', () => ({
     commands: {
-        appSystemCulture: mocks.appSystemCulture,
-        appNotificationActivityFiltersGet: () =>
-            Promise.resolve({
-                wrist: { version: 1, types: {} },
-                vr: { version: 1, types: {} },
-                hmd: { version: 1, types: {} },
-                desktop: { version: 1, types: {} },
-                webhook: { version: 1, types: {} },
-                tts: { version: 1, types: {} },
-                widget: {
-                    version: 1,
-                    types: {
-                        Online: {
-                            scope: 'allFavorites',
-                            favoriteGroupKeys: 'all'
-                        }
-                    }
-                }
-            })
+        appPreferencesLoad: mocks.appPreferencesLoad,
+        appSystemCulture: mocks.appSystemCulture
     }
 }));
 
 vi.mock('@/repositories/configRepository', () => ({
     default: {
-        getRawValue: mocks.getRawValue,
-        getBool: mocks.getBool,
-        getString: mocks.getString,
-        getInt: mocks.getInt,
-        getArray: mocks.getArray,
-        getObject: mocks.getObject,
-        setString: mocks.setString
-    }
-}));
-
-vi.mock('@/repositories/storageRepository', () => ({
-    default: {
-        getString: mocks.storageGetString
+        getBool: mocks.getBool
     }
 }));
 
@@ -65,6 +30,7 @@ vi.mock('../trustColorService', () => ({
 }));
 
 import { STORAGE_KEYS, writeStoredText } from '@/lib/browserStorage';
+import { normalizeLanguageCode } from '@/localization/locales';
 import {
     DEFAULT_PREFERENCES,
     usePreferencesStore
@@ -72,6 +38,12 @@ import {
 import { useShellStore } from '@/state/shellStore';
 
 import { loadPreferenceSnapshot } from './preferenceSnapshotLoader';
+
+/** What `app__preferences_load` returns: final values, no nav width. */
+function backendSnapshot(overrides: Record<string, unknown> = {}) {
+    const { navPanelWidth: _navPanelWidth, ...rest } = DEFAULT_PREFERENCES;
+    return { ...rest, ...overrides };
+}
 
 function installDocumentStub() {
     const classes = new Set<string>();
@@ -115,224 +87,102 @@ describe('preferenceSnapshotLoader', () => {
             navWidth: 240,
             rightSidebarOpen: true
         } as Partial<ReturnType<typeof useShellStore.getState>>);
-
-        mocks.getRawValue.mockResolvedValue(null);
+        mocks.appPreferencesLoad.mockResolvedValue(backendSnapshot());
         mocks.getBool.mockImplementation((_key: string, fallback = false) =>
             Promise.resolve(Boolean(fallback))
-        );
-        mocks.getString.mockImplementation((_key: string, fallback = '') =>
-            Promise.resolve(String(fallback ?? ''))
-        );
-        mocks.getInt.mockImplementation((_key: string, fallback = 0) =>
-            Promise.resolve(Number(fallback))
-        );
-        mocks.getArray.mockImplementation((_key: string, fallback: unknown[]) =>
-            Promise.resolve(fallback)
-        );
-        mocks.getObject.mockImplementation((_key: string, fallback: unknown) =>
-            Promise.resolve(fallback)
-        );
-        mocks.setString.mockResolvedValue(undefined);
-        mocks.storageGetString.mockImplementation(
-            (_key: string, fallback = '') =>
-                Promise.resolve(String(fallback ?? ''))
         );
         mocks.appSystemCulture.mockResolvedValue('ja-JP');
     });
 
-    it('loads and normalizes shell, proxy, table, and notification preferences', async () => {
+    it('applies the backend snapshot to the shell, the page and the store', async () => {
         const classes = installDocumentStub();
-        mocks.getString.mockImplementation((key: string, fallback = '') => {
-            const values: Record<string, string> = {
-                tableDensity: '',
+        mocks.appPreferencesLoad.mockResolvedValue(
+            backendSnapshot({
                 notificationLayout: 'table',
-                hmdNotificationStartMode: 'steamvr',
-                hmdNotificationPosition: 'center',
-                hmdNotificationStyle: 'wide',
-                webhookFields: 'event,displayName',
-                VRCX_fontFamily: 'invalid-font',
-                VRCX_cjkFontPack: 'invalid-cjk',
-                customFontFamily: 'Custom Font'
-            };
-            return Promise.resolve(values[key] ?? String(fallback ?? ''));
-        });
+                tableDensity: 'compact',
+                dataTableStriped: true,
+                reducedMotionAndBlur: true,
+                recentActionCooldownEnabled: true,
+                recentActionCooldownMinutes: 30,
+                hideNicknames: true,
+                navIsCollapsed: true,
+                proxyEnabled: true,
+                proxyServer: '127.0.0.1:7890'
+            })
+        );
+        mocks.getBool.mockResolvedValue(false);
         writeStoredText(STORAGE_KEYS.navPanelWidth, '9999');
-        mocks.getInt.mockImplementation((key: string, fallback = 0) => {
-            const values: Record<string, number> = {
-                recentActionCooldownMinutes: 9999,
-                hmdNotificationTimeout: 999999,
-                hmdNotificationOpacity: -1,
-                VRCX_tablePageSize: 25,
-                maxTableSize_v2: 5,
-                searchLimit: 999999
-            };
-            return Promise.resolve(values[key] ?? Number(fallback));
-        });
-        mocks.getBool.mockImplementation((key: string, fallback = false) =>
-            Promise.resolve(
-                key === 'compactTableMode' ||
-                    key === 'dataTableStriped' ||
-                    key === 'reducedMotionAndBlur'
-                    ? true
-                    : Boolean(fallback)
-            )
-        );
-        mocks.getArray.mockImplementation((key: string, fallback: unknown[]) =>
-            Promise.resolve(
-                key === 'VRCX_tablePageSizes'
-                    ? ['50', '10', 'bad', '25', '10']
-                    : fallback
-            )
-        );
-        mocks.storageGetString.mockImplementation(
-            (key: string, fallback = '') => {
-                if (key === 'VRCX_ProxyEnabled') {
-                    return Promise.resolve('');
-                }
-                if (key === 'VRCX_ProxyServer') {
-                    return Promise.resolve('127.0.0.1:7890');
-                }
-                return Promise.resolve(String(fallback ?? ''));
-            }
-        );
 
         const snapshot = await loadPreferenceSnapshot();
 
         expect(snapshot).toMatchObject({
             notificationLayout: 'table',
             tableDensity: 'compact',
-            reducedMotionAndBlur: true,
-            recentActionCooldownMinutes: 1440,
-            hmdNotificationStartMode: 'steamvr',
-            hmdNotificationTimeout: 30000,
-            hmdNotificationOpacity: 0,
-            hmdNotificationPosition: 'center',
-            hmdNotificationStyle: 'standard',
-            webhookFields: 'event,displayName',
-            appFontFamily: 'geist',
-            appCjkFontPack: 'noto',
-            customFontFamily: 'Custom Font',
-            proxyEnabled: true,
-            proxyServer: '127.0.0.1:7890',
-            tablePageSize: 25,
-            tablePageSizes: [10, 25, 50],
-            tableLimits: {
-                maxTableSize: 100,
-                searchLimit: 100000
-            }
+            navPanelWidth: 480,
+            proxyEnabled: true
         });
         expect(usePreferencesStore.getState()).toMatchObject({
             preferencesHydrated: true,
             notificationLayout: 'table',
             tableDensity: 'compact',
-            proxyEnabled: true
+            proxyServer: '127.0.0.1:7890'
         });
         expect(useShellStore.getState()).toMatchObject({
             notificationLayout: 'table',
             tableDensity: 'compact',
             navWidth: 480,
+            sidebarOpen: false,
+            rightSidebarOpen: false,
             dateCulture: 'ja-JP'
         });
         expect(classes.has('is-compact-table')).toBe(true);
         expect(classes.has('is-striped-table')).toBe(true);
         expect(classes.has('reduce-effects')).toBe(true);
         expect(mocks.configureRecentActionCooldown).toHaveBeenCalledWith({
-            enabled: false,
-            minutes: 1440
+            enabled: true,
+            minutes: 30
         });
-        expect(mocks.setString).toHaveBeenCalledWith(
-            'VRCX_tableDensity',
-            'compact'
+        expect(mocks.applyTrustColorClasses).toHaveBeenCalledWith(
+            DEFAULT_PREFERENCES.trustColor
         );
+        expect(mocks.appPreferencesLoad).toHaveBeenCalledOnce();
     });
 
-    it('loads the user dialog appearance visibility preferences', async () => {
-        const disabledKeys = new Set([
-            'showUserDialogProfileBackground',
-            'showUserDialogAvatarFrame',
-            'showUserDialogProfileEffect',
-            'showUserDialogNameplateEffect'
-        ]);
-        mocks.getBool.mockImplementation((key: string, fallback = false) =>
-            Promise.resolve(disabledKeys.has(key) ? false : Boolean(fallback))
+    it('maps stored language and font values onto the UI catalogues', async () => {
+        mocks.appPreferencesLoad.mockResolvedValue(
+            backendSnapshot({
+                bioLanguage: 'zh_Hant',
+                appFontFamily: 'invalid-font',
+                appCjkFontPack: 'invalid-cjk',
+                customFontFamily: 'Custom Font'
+            })
         );
 
         const snapshot = await loadPreferenceSnapshot();
 
-        for (const key of disabledKeys) {
-            expect(mocks.getBool).toHaveBeenCalledWith(key, true);
-        }
         expect(snapshot).toMatchObject({
-            showUserDialogProfileBackground: false,
-            showUserDialogAvatarFrame: false,
-            showUserDialogProfileEffect: false,
-            showUserDialogNameplateEffect: false
-        });
-        expect(usePreferencesStore.getState()).toMatchObject({
-            showUserDialogProfileBackground: false,
-            showUserDialogAvatarFrame: false,
-            showUserDialogProfileEffect: false,
-            showUserDialogNameplateEffect: false
+            bioLanguage: normalizeLanguageCode('zh_Hant'),
+            appFontFamily: 'geist',
+            appCjkFontPack: 'noto',
+            customFontFamily: 'Custom Font'
         });
     });
 
-    it('shows HMD notifications at 90% opacity and desktop and HMD icons until the user changes them', async () => {
-        const snapshot = await loadPreferenceSnapshot();
-
-        expect(snapshot.hmdNotificationOpacity).toBe(90);
-        expect(snapshot.hmdNotificationAvatars).toBe(true);
-        expect(snapshot.hmdNotificationTrackerDisconnect).toBe(true);
-        expect(snapshot.desktopNotificationAvatars).toBe(true);
-    });
-
-    it('loads the desktop overlay opacity at 55% by default and keeps saved values within 0-100%', async () => {
-        const defaults = await loadPreferenceSnapshot();
-
-        expect(mocks.getInt).toHaveBeenCalledWith('desktopWidgetOpacity', 55);
-        expect(defaults.desktopWidgetOpacity).toBe(55);
-
-        mocks.getInt.mockImplementation((key: string, fallback = 0) =>
-            Promise.resolve(
-                key === 'desktopWidgetOpacity' ? 250 : Number(fallback)
-            )
-        );
-        const clamped = await loadPreferenceSnapshot();
-
-        expect(clamped.desktopWidgetOpacity).toBe(100);
-        expect(usePreferencesStore.getState().desktopWidgetOpacity).toBe(100);
-    });
-
-    it('loads the activity shown in the desktop overlay from its own filter profile', async () => {
-        const snapshot = await loadPreferenceSnapshot();
-
-        expect(snapshot.desktopWidgetActivityFilters).toEqual({
+    it('passes activity filter profiles through to the store', async () => {
+        const widget = {
             version: 1,
             types: {
                 Online: { scope: 'allFavorites', favoriteGroupKeys: 'all' }
             }
-        });
-        expect(snapshot.desktopNotificationActivityFilters).toEqual({
-            version: 1,
-            types: {}
-        });
-    });
-
-    it('loads an explicit Friend Log notification dot opt-out', async () => {
-        mocks.getBool.mockImplementation((key: string, fallback = false) =>
-            Promise.resolve(
-                key === 'friendLogNotificationDot' ? false : Boolean(fallback)
-            )
+        };
+        mocks.appPreferencesLoad.mockResolvedValue(
+            backendSnapshot({ desktopWidgetActivityFilters: widget })
         );
 
-        const snapshot = await loadPreferenceSnapshot();
+        await loadPreferenceSnapshot();
 
-        expect(mocks.getBool).toHaveBeenCalledWith(
-            'friendLogNotificationDot',
-            true
-        );
-        expect(snapshot.friendLogNotificationDot).toBe(false);
-        expect(usePreferencesStore.getState().friendLogNotificationDot).toBe(
-            false
-        );
+        expect(
+            usePreferencesStore.getState().desktopWidgetActivityFilters
+        ).toEqual(widget);
     });
 });
