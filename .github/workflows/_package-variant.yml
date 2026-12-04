@@ -188,9 +188,6 @@ jobs:
                       --no-sign
                       --no-bundle
                   )
-                  if [[ "$PACKAGE_VARIANT" == "preview" ]]; then
-                      args=(--debug "${args[@]}")
-                  fi
                   npm run "$BUILD_SCRIPT" -- "${args[@]}"
 
             - name: Build Linux AppImage
@@ -237,11 +234,9 @@ jobs:
 
                   case "${{ matrix.platform }}" in
                       windows_x86_64)
-                          if [[ "$PACKAGE_VARIANT" == "preview" ]]; then
-                              source="target/debug/vrcx-0.exe"
-                          else
-                              source="target/release/vrcx-0.exe"
-                          fi
+                          # Preview builds are release builds too, so their memory use
+                          # matches what users actually run.
+                          source="target/release/vrcx-0.exe"
                           cp "$source" "package-assets/${stem}_windows_x86_64.exe"
                           ;;
                       linux_x86_64)
