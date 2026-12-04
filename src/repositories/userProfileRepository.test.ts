@@ -46,15 +46,18 @@ describe('UserProfileRepository', () => {
         vi.mocked(tauriMock.commands.appUserMutualFriendsListGet).mockReset();
     });
 
-    it('stores the normalized mutation result in the shared user query', async () => {
+    it('stores the backend-shaped mutation result with cached badges in the shared user query', async () => {
         const key = queryKeys.user('usr_current', DEFAULT_VRCHAT_API_ENDPOINT);
         setCachedQueryData(key, { badges: [{ badgeId: 'badge_one' }] });
+        // The backend fills sent fields and derives trust before returning.
         tauriMock.commands.appVrchatCurrentUserUpdate.mockResolvedValue({
             status: 200,
             data: JSON.stringify({
                 id: 'usr_current',
                 displayName: 'Current',
-                tags: ['system_trust_basic']
+                tags: ['system_trust_basic'],
+                statusDescription: 'updated',
+                $trustClass: 'x-tag-basic'
             })
         });
         const user = await userProfileRepository.updateCurrentUser({

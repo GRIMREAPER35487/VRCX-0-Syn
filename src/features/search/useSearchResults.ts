@@ -97,8 +97,8 @@ export function useSearchResults({
                     return;
                 }
                 setUserResults(
-                    dedupeById(response.json).map((user) =>
-                        userProfileRepository.normalize(user)
+                    dedupeById(response.json).map(
+                        userProfileRepository.asShapedProfile
                     )
                 );
             } catch (error) {

@@ -329,6 +329,7 @@ impl RealtimeHostRuntime {
                     }
                     if let Some(object) = profile.as_object_mut() {
                         vrcx_0_core::user_facts::apply_derived_fields(object);
+                        vrcx_0_core::user_profile::shape_user_profile(object);
                         if let Ok(data) = serde_json::to_string(&profile) {
                             value.data = data;
                         }

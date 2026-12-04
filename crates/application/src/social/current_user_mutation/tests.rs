@@ -196,3 +196,27 @@ async fn scope_change_during_remote_call_rejects_result_and_skips_invalidation()
     );
     assert!(port.invalidations.is_empty());
 }
+
+#[test]
+fn user_responses_are_shaped_and_filled_from_sent_fields() {
+    let response = super::runtime::shape_user_response(
+        VrchatResponse {
+            status: 200,
+            data: r#"{"id":"usr_self","statusDescription":"from api"}"#.into(),
+        },
+        Some(&serde_json::json!({ "statusDescription": "sent", "pronouns": "they/them" })),
+    );
+    let user: serde_json::Value = serde_json::from_str(&response.data).unwrap();
+    assert_eq!(user["statusDescription"], "from api");
+    assert_eq!(user["pronouns"], "they/them");
+    assert_eq!(user["$trustLevel"], "Visitor");
+
+    let failed = super::runtime::shape_user_response(
+        VrchatResponse {
+            status: 400,
+            data: "{}".into(),
+        },
+        None,
+    );
+    assert_eq!(failed.data, "{}");
+}

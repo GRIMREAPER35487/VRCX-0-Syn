@@ -25,13 +25,21 @@ impl VrchatRemoteFacade {
     }
 
     pub async fn search_users(&self, params: UserSearchParams) -> Result<VrchatResponse> {
-        self.execute(
-            "app__vrchat_search_users_get",
-            "Searching users.",
-            search_users_get_input(VRCHAT_API_DEFAULT_ENDPOINT.into(), params),
-            VrchatScope::Vrchat,
-        )
-        .await
+        let mut response = self
+            .execute(
+                "app__vrchat_search_users_get",
+                "Searching users.",
+                search_users_get_input(VRCHAT_API_DEFAULT_ENDPOINT.into(), params),
+                VrchatScope::Vrchat,
+            )
+            .await?;
+        if (200..300).contains(&response.status) {
+            if let Some(data) = vrcx_0_core::user_profile::shape_user_response_body(&response.data)
+            {
+                response.data = data;
+            }
+        }
+        Ok(response)
     }
 
     pub async fn search_groups(&self, params: GroupSearchParams) -> Result<VrchatResponse> {

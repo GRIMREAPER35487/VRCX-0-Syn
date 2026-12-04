@@ -29,6 +29,7 @@ pub mod time;
 pub mod trust;
 pub mod two_factor_method;
 pub mod user_facts;
+pub mod user_profile;
 pub mod vrchat_endpoints;
 pub mod vrchat_ids;
 pub mod vrchat_json;
