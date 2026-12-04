@@ -2,10 +2,15 @@
 //! instead of every client re-sorting the roster on each realtime batch.
 //!
 //! Order inside each section: friends with a friend number first (ascending),
-//! then by display name (case-insensitive), then by user id.
+//! then by display name (case-insensitive, Unicode collation like the
+//! browser's `localeCompare`), then by user id.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use icu_collator::options::CollatorOptions;
+use icu_collator::{Collator, CollatorBorrowed};
 
 use vrcx_0_core::derived_keys;
 use vrcx_0_core::friends::FriendRecord;
@@ -29,6 +34,13 @@ fn friend_number(record: &FriendRecord) -> i64 {
         .or_else(|| record.extra.i64_field("friendNumber"))
         .unwrap_or(0)
 }
+
+/// Root-locale collation, the order `localeCompare` gives for most locales:
+/// accented letters sort next to their base letter, not after "z".
+static NAME_COLLATOR: LazyLock<CollatorBorrowed<'static>> = LazyLock::new(|| {
+    Collator::try_new(Default::default(), CollatorOptions::default())
+        .expect("compiled root collation data")
+});
 
 struct SortKey {
     id: String,
@@ -56,8 +68,8 @@ impl SortKey {
             }
             _ => {}
         }
-        self.name
-            .cmp(&other.name)
+        NAME_COLLATOR
+            .compare(&self.name, &other.name)
             .then_with(|| self.id.cmp(&other.id))
     }
 }
@@ -142,6 +154,37 @@ mod tests {
             ("usr_a", &b, PresenceView::Offline),
         ]);
         assert_eq!(ordering.offline_ids, ["usr_a", "usr_b"]);
+    }
+
+    #[test]
+    fn names_match_browser_locale_compare() {
+        // Expected order taken from V8's `localeCompare` on the lowercased names.
+        let names = [
+            "zoe", "Émile", "eve", "_dash", "Ärger", "aaron", "Ölaf", "oscar", "1player", "Ünal",
+            "ugo",
+        ];
+        let records: Vec<_> = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| record(&format!("usr_{index:02}"), name, None))
+            .collect();
+        let ordering = build_ordering(
+            records
+                .iter()
+                .map(|record| (record.id.as_str(), record, PresenceView::Offline)),
+        );
+        let sorted: Vec<&str> = ordering
+            .offline_ids
+            .iter()
+            .map(|id| names[id[4..].parse::<usize>().unwrap()])
+            .collect();
+        assert_eq!(
+            sorted,
+            [
+                "_dash", "1player", "aaron", "Ärger", "Émile", "eve", "Ölaf", "oscar", "ugo",
+                "Ünal", "zoe",
+            ]
+        );
     }
 
     #[test]

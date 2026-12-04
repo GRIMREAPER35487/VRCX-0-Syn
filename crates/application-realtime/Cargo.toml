@@ -14,6 +14,8 @@ test-utils = [
 chrono = { workspace = true }
 compact_str = { workspace = true }
 futures-util = "0.3"
+# Same Unicode collation as the browser's localeCompare, for friend name order.
+icu_collator = "2.1"
 moka = { version = "0.12", features = ["future"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
