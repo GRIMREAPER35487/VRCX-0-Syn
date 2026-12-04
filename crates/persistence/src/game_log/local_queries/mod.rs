@@ -11,12 +11,11 @@ use crate::database::DatabaseService;
 use crate::ownership::owner_id_for_filter;
 use crate::Error;
 use vrcx_0_contracts::game_log_query::{
-    GameLogAllUserStatsOutput, GameLogInstanceJoinOutput, GameLogInstancePlayerEventOutput,
-    GameLogInstanceTimeOutput, GameLogJoinCountOutput, GameLogJoinLeaveRangeOutput,
-    GameLogLastGroupVisitOutput, GameLogLastSeenOutput, GameLogLastVisitOutput,
-    GameLogLocationBeforeOutput, GameLogOnlineSessionOutput, GameLogPlayerDetailOutput,
-    GameLogPreviousDisplayNameOutput, GameLogQuery, GameLogQueryOutput, GameLogRowOutput,
-    GameLogUserStatsOutput, GameLogUserTimeSpentOutput, GameLogVisitCountOutput,
+    GameLogAllUserStatsOutput, GameLogInstanceJoinOutput, GameLogJoinCountOutput,
+    GameLogJoinLeaveRangeOutput, GameLogLastGroupVisitOutput, GameLogLastSeenOutput,
+    GameLogLastVisitOutput, GameLogLocationBeforeOutput, GameLogOnlineSessionOutput,
+    GameLogPlayerDetailOutput, GameLogPreviousDisplayNameOutput, GameLogQuery, GameLogQueryOutput,
+    GameLogRowOutput, GameLogUserStatsOutput, GameLogUserTimeSpentOutput, GameLogVisitCountOutput,
     GameLogWorldTimeSpentOutput,
 };
 
@@ -30,6 +29,7 @@ use super::{
 
 mod mutations;
 mod params;
+mod players;
 mod query;
 mod rows;
 mod sql;

@@ -116,7 +116,7 @@ pub enum GameLogQuery {
     },
     LastDate {},
     #[serde(rename_all = "camelCase")]
-    PlayersFromInstanceRows {
+    PlayersFromInstance {
         #[serde(default)]
         location: String,
     },
@@ -139,12 +139,6 @@ pub enum GameLogQuery {
         #[serde(default)]
         location: String,
     },
-    #[serde(rename_all = "camelCase")]
-    PreviousDisplayNamesByUserId {
-        #[serde(default)]
-        user_id: String,
-    },
-    InstanceTimes {},
     #[serde(rename_all = "camelCase")]
     OnlineSessions {
         #[serde(default)]
@@ -205,12 +199,10 @@ pub enum GameLogQueryOutput {
     UserStats(GameLogUserStatsOutput),
     AllUserStats(Vec<GameLogAllUserStatsOutput>),
     LastDate(String),
-    PlayersFromInstanceRows(Vec<GameLogInstancePlayerEventOutput>),
+    PlayersFromInstance(Vec<GameLogInstancePlayerOutput>),
     LocationBeforeOrAt(Option<GameLogLocationBeforeOutput>),
     JoinLeaveRange(Vec<GameLogJoinLeaveRangeOutput>),
     PlayerDetailFromInstance(Vec<GameLogPlayerDetailOutput>),
-    PreviousDisplayNamesByUserId(Vec<GameLogPreviousDisplayNameOutput>),
-    InstanceTimes(Vec<GameLogInstanceTimeOutput>),
     OnlineSessions(Vec<GameLogOnlineSessionOutput>),
     OnlineSessionsAfter(Vec<GameLogOnlineSessionOutput>),
     InstanceJoinHistory(Vec<GameLogInstanceJoinOutput>),
@@ -338,14 +330,18 @@ pub struct GameLogAllUserStatsOutput {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub struct GameLogInstancePlayerEventOutput {
+/// One player's visits to an instance: first join, last leave, total time
+/// and number of joins.
+pub struct GameLogInstancePlayerOutput {
     pub row_id: i64,
     #[serde(rename = "created_at")]
     pub created_at: String,
+    #[serde(rename = "left_at")]
+    pub left_at: String,
     pub display_name: String,
     pub user_id: String,
     pub time: i64,
-    pub r#type: String,
+    pub count: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, specta::Type)]
@@ -374,13 +370,6 @@ pub struct GameLogPlayerDetailOutput {
     pub created_at: String,
     pub display_name: String,
     pub user_id: String,
-    pub time: i64,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct GameLogInstanceTimeOutput {
-    pub location: String,
     pub time: i64,
 }
 

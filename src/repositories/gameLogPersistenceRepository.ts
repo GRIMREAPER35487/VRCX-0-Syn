@@ -38,16 +38,6 @@ type GameLogWorldCacheEntry = {
     expiresAt: number;
 };
 
-type InstancePlayerAggregate = {
-    rowId: number;
-    created_at: string;
-    left_at: string;
-    displayName: string;
-    userId: string;
-    time: number;
-    count: number;
-};
-
 export type GameLogDatabaseRow = GameLogRowOutput;
 
 export type GameLogAllUserStatsRow = GameLogAllUserStatsOutput;
@@ -383,52 +373,9 @@ const gameLog = {
         );
     },
 
+    /** One row per player, first join to last leave, longest stay first. */
     async getPlayersFromInstance(location: string) {
-        var players = new Map<string, InstancePlayerAggregate>();
-        const rows = await queryGameLog('playersFromInstanceRows', {
-            location
-        });
-        for (const rowData of rows) {
-            var time = 0;
-            var count = 0;
-            var rowId = rowData.rowId;
-            var created_at = rowData.created_at;
-            var left_at =
-                rowData.type === 'OnPlayerLeft' ? rowData.created_at : '';
-            var displayName = normalizeGameLogIdentifier(rowData.displayName);
-            var userId = normalizeGameLogIdentifier(rowData.userId);
-            var playerKey = userId || `${displayName || 'anonymous'}:${rowId}`;
-            if (rowData.time) {
-                time = rowData.time;
-            }
-            var ref = players.get(playerKey);
-            if (typeof ref !== 'undefined') {
-                time += ref.time;
-                count = ref.count;
-                created_at = ref.created_at;
-                left_at =
-                    rowData.type === 'OnPlayerLeft'
-                        ? rowData.created_at
-                        : ref.left_at;
-            }
-            if (rowData.type === 'OnPlayerJoined') {
-                if (count === 0) {
-                    created_at = rowData.created_at;
-                }
-                count++;
-            }
-            var row: InstancePlayerAggregate = {
-                rowId,
-                created_at,
-                left_at,
-                displayName: ref?.displayName || displayName,
-                userId,
-                time,
-                count
-            };
-            players.set(playerKey, row);
-        }
-        return players;
+        return queryGameLog('playersFromInstance', { location });
     },
 
     async getLocationBeforeOrAt(createdAt: string) {
@@ -453,39 +400,6 @@ const gameLog = {
             location
         });
         return rows;
-    },
-
-    async getPreviousDisplayNamesByUserId(ref: GameLogUserIdentity) {
-        var data = new Map<string, string>();
-        const rows = await queryGameLog('previousDisplayNamesByUserId', {
-            userId: ref.id
-        });
-        for (const row of rows) {
-            const displayName = normalizeGameLogIdentifier(row.displayName);
-            const createdAt = normalizeGameLogIdentifier(row.created_at);
-            if (ref.displayName !== displayName) {
-                data.set(displayName, createdAt);
-            }
-        }
-        return data;
-    },
-
-    async getGameLogInstancesTime() {
-        var instances = new Map<string, number>();
-        const rows = await queryGameLog('instanceTimes', {});
-        for (const dbRow of rows) {
-            var time = 0;
-            var location = dbRow.location;
-            if (dbRow.time) {
-                time = dbRow.time;
-            }
-            var ref = instances.get(location);
-            if (typeof ref !== 'undefined') {
-                time += ref;
-            }
-            instances.set(location, time);
-        }
-        return instances;
     },
 
     async getCurrentUserOnlineSessions(
@@ -524,20 +438,19 @@ const gameLog = {
         return queryGameLog('userIdFromDisplayName', { displayName });
     },
 
+    /** Latest join time (epoch ms) per instance over the past week. */
     async getInstanceJoinHistory(currentUserId: string = '') {
-        var oneWeekAgo = new Date(Date.now() - 604800000).toJSON();
-        var instances = new Map<string, number>();
+        const oneWeekAgo = new Date(Date.now() - 604800000).toJSON();
         const rows = await queryGameLog('instanceJoinHistory', {
             userId: normalizeCurrentUserId(currentUserId),
             createdAt: oneWeekAgo
         });
-        for (const row of rows) {
-            if (!instances.has(row.location)) {
-                var epoch = new Date(row.created_at).getTime();
-                instances.set(row.location, epoch);
-            }
-        }
-        return instances;
+        return new Map(
+            rows.map((row) => [
+                row.location,
+                new Date(row.created_at).getTime()
+            ])
+        );
     },
 
     deleteGameLogInstanceByInstanceId(input: GameLogInstanceDeleteInput) {

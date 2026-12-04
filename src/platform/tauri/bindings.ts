@@ -5002,18 +5002,18 @@ export type GameLogInstanceJoinOutput = {
     location: string;
 };
 
-export type GameLogInstancePlayerEventOutput = {
+/**
+ *  One player's visits to an instance: first join, last leave, total time
+ *  and number of joins.
+ */
+export type GameLogInstancePlayerOutput = {
     rowId: number;
     created_at: string;
+    left_at: string;
     displayName: string;
     userId: string;
     time: number;
-    type: string;
-};
-
-export type GameLogInstanceTimeOutput = {
-    location: string;
-    time: number;
+    count: number;
 };
 
 export type GameLogJoinCountOutput = {
@@ -5204,7 +5204,7 @@ export type GameLogQuery =
       }
     | { kind: 'lastDate'; params: Record<string, never> }
     | {
-          kind: 'playersFromInstanceRows';
+          kind: 'playersFromInstance';
           params: {
               location?: string;
           };
@@ -5229,13 +5229,6 @@ export type GameLogQuery =
               location?: string;
           };
       }
-    | {
-          kind: 'previousDisplayNamesByUserId';
-          params: {
-              userId?: string;
-          };
-      }
-    | { kind: 'instanceTimes'; params: Record<string, never> }
     | {
           kind: 'onlineSessions';
           params: {
@@ -5297,18 +5290,10 @@ export type GameLogQueryOutput =
     | { kind: 'userStats'; value: GameLogUserStatsOutput }
     | { kind: 'allUserStats'; value: GameLogAllUserStatsOutput[] }
     | { kind: 'lastDate'; value: string }
-    | {
-          kind: 'playersFromInstanceRows';
-          value: GameLogInstancePlayerEventOutput[];
-      }
+    | { kind: 'playersFromInstance'; value: GameLogInstancePlayerOutput[] }
     | { kind: 'locationBeforeOrAt'; value?: GameLogLocationBeforeOutput | null }
     | { kind: 'joinLeaveRange'; value: GameLogJoinLeaveRangeOutput[] }
     | { kind: 'playerDetailFromInstance'; value: GameLogPlayerDetailOutput[] }
-    | {
-          kind: 'previousDisplayNamesByUserId';
-          value: GameLogPreviousDisplayNameOutput[];
-      }
-    | { kind: 'instanceTimes'; value: GameLogInstanceTimeOutput[] }
     | { kind: 'onlineSessions'; value: GameLogOnlineSessionOutput[] }
     | { kind: 'onlineSessionsAfter'; value: GameLogOnlineSessionOutput[] }
     | { kind: 'instanceJoinHistory'; value: GameLogInstanceJoinOutput[] }
