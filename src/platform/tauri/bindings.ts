@@ -4948,9 +4948,9 @@ export type FriendRecord = {
     last_login?: string | null;
     last_mobile?: string | null;
 } & ({
-    lastPlatform?: string;
-} & {
     last_platform?: string;
+} & {
+    lastPlatform?: string;
 }) & { [key in string]: JsonValue };
 
 /**  Friend ids per sidebar section, already sorted by the backend. */

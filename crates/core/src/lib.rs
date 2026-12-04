@@ -23,6 +23,7 @@ pub mod presence;
 pub mod proxy;
 pub mod realtime;
 pub mod release_status;
+pub mod roster_entry;
 pub mod screenshots;
 pub mod social_circles;
 pub mod text;

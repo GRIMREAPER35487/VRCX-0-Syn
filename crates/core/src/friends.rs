@@ -95,7 +95,7 @@ pub struct FriendRecord {
     pub display_name: CompactString,
     #[serde(default)]
     pub username: String,
-    #[serde(default, alias = "last_platform")]
+    #[serde(default, rename = "last_platform", alias = "lastPlatform")]
     #[specta(type = String)]
     pub last_platform: CompactString,
     #[serde(default)]
@@ -448,7 +448,7 @@ mod tests {
 
         let serialized = serde_json::to_value(record).unwrap();
         assert_eq!(serialized["displayName"], "Friend");
-        assert_eq!(serialized["lastPlatform"], "android");
+        assert_eq!(serialized["last_platform"], "android");
         assert_eq!(serialized["status"], "join me");
         assert_eq!(serialized["statusDescription"], status_description);
         assert_eq!(serialized["futureField"], "preserved");

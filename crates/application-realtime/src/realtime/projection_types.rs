@@ -3,6 +3,7 @@ use vrcx_0_contracts::RuntimeEventPayload;
 use vrcx_0_core::friends::FriendRecord;
 use vrcx_0_core::json::{RawJson, RawJsonObject};
 use vrcx_0_core::presence::PresenceEntry;
+use vrcx_0_core::roster_entry::finish_roster_record;
 
 use crate::FriendLocationTime;
 
@@ -48,6 +49,13 @@ pub struct FriendProjection {
 }
 
 impl FriendProjection {
+    /// Fills the derived roster fields the UI reads (`finish_roster_record`).
+    pub fn finish_records(&mut self) {
+        for patch in &mut self.patches {
+            finish_roster_record(&mut patch.record, &patch.user_id, &patch.presence.view);
+        }
+    }
+
     pub fn new(generation: u64, baseline_revision: u64) -> Self {
         Self {
             generation,

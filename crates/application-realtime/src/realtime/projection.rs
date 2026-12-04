@@ -59,7 +59,8 @@ impl FriendProjectionSink {
         }
     }
 
-    pub fn emit(&self, projection: FriendProjection) {
+    pub fn emit(&self, mut projection: FriendProjection) {
+        projection.finish_records();
         if let Some(observer) = &self.observer {
             observer.on_friend_projection(&projection);
         }

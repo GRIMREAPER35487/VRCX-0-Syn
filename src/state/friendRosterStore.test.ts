@@ -104,8 +104,11 @@ describe('friendRosterStore', () => {
                     patch: {
                         id: 'usr_b',
                         displayName: 'Bravo',
-                        friendNumber: 2,
-                        tags: ['system_trust_basic']
+                        $friendNumber: 2,
+                        tags: ['system_trust_basic'],
+                        // derived in Rust (finish_roster_record)
+                        $trustClass: 'x-tag-basic',
+                        $platform: 'android'
                     }
                 },
                 {
@@ -162,7 +165,7 @@ describe('friendRosterStore', () => {
         expect(state.friendsById.usr_b).toMatchObject({
             id: 'usr_b',
             displayName: 'Bravo',
-            friendNumber: 2,
+            $friendNumber: 2,
             $trustClass: 'x-tag-basic',
             $platform: 'android'
         });
@@ -196,7 +199,7 @@ describe('friendRosterStore', () => {
 
         expect(
             useFriendRosterStore.getState().friendsById.usr_new
-        ).toMatchObject({ friendNumber: 42, $friendNumber: 42 });
+        ).toMatchObject({ $friendNumber: 42 });
     });
 
     it('creates a ready fallback entry when a patch arrives before bootstrap', () => {
