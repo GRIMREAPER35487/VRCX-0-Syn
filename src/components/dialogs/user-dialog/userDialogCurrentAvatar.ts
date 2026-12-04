@@ -11,7 +11,6 @@ import { normalizeUserId } from './userProfileFields';
 
 type CurrentAvatarDetailsInput = {
     avatarId: string;
-    currentUserId: string;
     profile: UserDialogProfileSnapshot;
 };
 
@@ -132,7 +131,6 @@ export function mergeCurrentUserAvatarFields(
 
 export async function getCurrentAvatarDetails({
     avatarId,
-    currentUserId,
     profile
 }: CurrentAvatarDetailsInput) {
     let avatarProfile: UserDialogAvatarRecord | null = null;
@@ -141,8 +139,7 @@ export async function getCurrentAvatarDetails({
             avatarId,
             force: true,
             dialog: true,
-            allowLocalFallback: true,
-            currentUserId
+            allowLocalFallback: true
         });
     } catch {
         avatarProfile = null;

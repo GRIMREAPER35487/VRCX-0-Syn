@@ -46,13 +46,22 @@ impl VrchatRemoteFacade {
             order: query.order,
             release_status: query.release_status,
         })?;
-        self.execute(
-            "app__vrchat_avatar_list_by_user_get",
-            format!("Getting avatars for {display_user}."),
-            request,
-            VrchatScope::Vrchat,
-        )
-        .await
+        let mut response = self
+            .execute(
+                "app__vrchat_avatar_list_by_user_get",
+                format!("Getting avatars for {display_user}."),
+                request,
+                VrchatScope::Vrchat,
+            )
+            .await?;
+        if (200..300).contains(&response.status) {
+            if let Some(data) =
+                vrcx_0_core::entity_profile::shape_avatar_response_body(&response.data)
+            {
+                response.data = data;
+            }
+        }
+        Ok(response)
     }
 
     pub async fn avatar_styles(&self) -> Result<VrchatResponse> {

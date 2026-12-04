@@ -11,84 +11,32 @@ import {
 import { VRCHAT_API_DEFAULT_PAGE_SIZE } from '@/shared/constants/pagination';
 import { DEFAULT_VRCHAT_API_ENDPOINT } from '@/shared/vrchatEndpoint';
 
-import avatarLocalRepository from '../avatarLocalRepository';
-import memoPersistenceRepository from '../memoPersistenceRepository';
-import { normalize, normalizeLocalTags } from './normalization';
 import {
     collectPages,
     isRecord,
     normalizeEntityId,
     normalizeString,
-    parseInteger,
     unwrapVrchatAvatarResponse
 } from './shared';
 import type {
     AvatarListOptions,
-    AvatarProfileExtras,
     AvatarProfileInput,
     AvatarRecord,
     AvatarStyleRecord,
     AvatarStylesInput
 } from './types';
 
-async function getLocalMetadata(
-    avatarId: string,
-    currentUserId: string | null
-): Promise<AvatarProfileExtras> {
-    const [localTags, timeSpentEntry, memoEntry] = await Promise.all([
-        avatarLocalRepository
-            .getAvatarTags(avatarId)
-            .catch(
-                (): Awaited<
-                    ReturnType<typeof avatarLocalRepository.getAvatarTags>
-                > => []
-            ),
-        currentUserId
-            ? avatarLocalRepository
-                  .getAvatarTimeSpent(currentUserId, avatarId)
-                  .catch(
-                      (): Awaited<
-                          ReturnType<
-                              typeof avatarLocalRepository.getAvatarTimeSpent
-                          >
-                      > | null => null
-                  )
-            : Promise.resolve(null),
-        memoPersistenceRepository
-            .getAvatarMemo(avatarId)
-            .catch(
-                (): Awaited<
-                    ReturnType<typeof memoPersistenceRepository.getAvatarMemo>
-                > | null => null
-            )
-    ]);
-
-    return {
-        cachedAvatar: false,
-        localTags: normalizeLocalTags(localTags),
-        timeSpent: parseInteger(timeSpentEntry?.timeSpent),
-        memo: normalizeString(memoEntry?.memo)
-    };
+function asShapedProfile(avatar: unknown): AvatarProfileRecord {
+    return (isRecord(avatar) ? avatar : {}) as AvatarProfileRecord;
 }
 
-async function requestAvatar(
-    avatarId: string,
-    full: boolean,
-    fresh: boolean
-): Promise<AvatarRecord> {
-    const avatar = await commands.appAvatarGet({ avatarId, full, fresh });
-    if (!isRecord(avatar)) {
-        throw new Error(`Avatar request failed: ${avatarId}`);
-    }
-    return avatar;
-}
-
+/** One backend call returns the avatar shaped, with local tags, memo and
+ * time spent merged for dialogs and the cached copy as fallback. */
 export async function getAvatarProfile({
     avatarId,
     force = false,
     dialog = false,
-    allowLocalFallback = true,
-    currentUserId = ''
+    allowLocalFallback = true
 }: AvatarProfileInput): Promise<AvatarProfileRecord> {
     const normalizedAvatarId = normalizeEntityId(avatarId);
     if (!normalizedAvatarId) {
@@ -97,43 +45,17 @@ export async function getAvatarProfile({
         );
     }
 
-    const localMetadataPromise = dialog
-        ? getLocalMetadata(normalizedAvatarId, currentUserId)
-        : Promise.resolve<AvatarProfileExtras>({
-              cachedAvatar: false,
-              localTags: [],
-              timeSpent: 0,
-              memo: ''
-          });
-
-    try {
-        const [json, localMetadata] = await Promise.all([
-            requestAvatar(normalizedAvatarId, dialog || force, force),
-            localMetadataPromise
-        ]);
-
-        return normalize(json, {
-            ...localMetadata,
-            cachedAvatar: true
-        });
-    } catch (error) {
-        if (allowLocalFallback) {
-            const [cachedAvatar, localMetadata] = await Promise.all([
-                requestAvatar(normalizedAvatarId, false, false).catch(
-                    () => null
-                ),
-                localMetadataPromise
-            ]);
-            if (cachedAvatar) {
-                return normalize(cachedAvatar, {
-                    ...localMetadata,
-                    cachedAvatar: true
-                });
-            }
-        }
-
-        throw error;
+    const avatar = await commands.appAvatarGet({
+        avatarId: normalizedAvatarId,
+        full: dialog || force,
+        fresh: force,
+        withLocalData: dialog,
+        allowCachedFallback: allowLocalFallback
+    });
+    if (!isRecord(avatar)) {
+        throw new Error(`Avatar request failed: ${normalizedAvatarId}`);
     }
+    return asShapedProfile(avatar);
 }
 
 export async function getCachedAvatarProfiles(
@@ -143,7 +65,7 @@ export async function getCachedAvatarProfiles(
     const profiles: Record<string, AvatarProfileRecord> = {};
     for (const [avatarId, avatar] of Object.entries(avatars)) {
         if (isRecord(avatar)) {
-            profiles[avatarId] = normalize(avatar, { cachedAvatar: true });
+            profiles[avatarId] = asShapedProfile(avatar);
         }
     }
     return profiles;
@@ -160,7 +82,7 @@ export async function findAvatarByImageUrl(
     if (!isRecord(avatar)) {
         return null;
     }
-    return normalize(avatar);
+    return asShapedProfile(avatar);
 }
 
 export async function getAvatarsByUser({
@@ -193,7 +115,7 @@ export async function getAvatarsByUser({
         'avatars'
     );
     return Array.isArray(response.json)
-        ? response.json.map((avatar) => normalize(avatar))
+        ? response.json.map(asShapedProfile)
         : [];
 }
 

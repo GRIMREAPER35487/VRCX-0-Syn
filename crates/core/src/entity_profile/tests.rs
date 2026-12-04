@@ -95,3 +95,83 @@ fn shapes_world_lists() {
     assert_eq!(value[0]["releaseStatus"], "unknown");
     assert!(shape_world_response_body("nope").is_none());
 }
+
+fn avatar(value: Value, extras: &AvatarExtras) -> Map<String, Value> {
+    let Value::Object(mut object) = value else {
+        panic!("object expected")
+    };
+    shape_avatar_profile(&mut object, extras);
+    object
+}
+
+#[test]
+fn shapes_avatars_and_keeps_nullable_metadata() {
+    let shaped = avatar(
+        json!({
+            "id": "avtr_redacted",
+            "name": " Avatar ＃1 ",
+            "acknowledgements": null,
+            "author_id": "usr_redacted",
+            "author_name": "Author",
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "image_url": " img ",
+            "listingDate": null,
+            "styles": { "primary": "classic" },
+            "unityPackages": [{ "platform": "standalonewindows" }, "junk", null],
+            "version": "3",
+            "$tags": [{ "tag": "kept" }]
+        }),
+        &AvatarExtras::default(),
+    );
+    assert_eq!(shaped["name"], "Avatar #1");
+    assert_eq!(shaped["acknowledgements"], Value::Null);
+    assert_eq!(shaped["listingDate"], Value::Null);
+    assert_eq!(shaped["authorId"], "usr_redacted");
+    assert_eq!(shaped["authorName"], "Author");
+    assert_eq!(shaped["releaseStatus"], "unknown");
+    assert_eq!(shaped["imageUrl"], "img");
+    assert_eq!(shaped["thumbnailImageUrl"], "");
+    assert_eq!(shaped["created_at"], "2026-01-01T00:00:00.000Z");
+    assert_eq!(shaped["updated_at"], "");
+    assert_eq!(shaped["version"], 3);
+    assert_eq!(
+        shaped["unityPackages"],
+        json!([{ "platform": "standalonewindows" }])
+    );
+    assert_eq!(shaped["$tags"], json!([{ "tag": "kept", "color": null }]));
+    assert_eq!(shaped["$timeSpent"], 0);
+    assert_eq!(shaped["$memo"], "");
+    assert_eq!(shaped["$isCached"], false);
+}
+
+#[test]
+fn applies_local_avatar_metadata() {
+    let shaped = avatar(
+        json!({ "id": " avtr_local ", "authorId": " usr_author ", "$memo": "stale" }),
+        &AvatarExtras {
+            local_tags: Some(json!([
+                { "tag": " favorite ", "color": " #123456 " },
+                { "tag": "", "color": "ignored" }
+            ])),
+            time_spent: Some(42),
+            memo: Some(" local memo ".into()),
+            cached: true,
+        },
+    );
+    assert_eq!(shaped["id"], "avtr_local");
+    assert_eq!(shaped["authorName"], "usr_author");
+    assert_eq!(
+        shaped["$tags"],
+        json!([{ "tag": "favorite", "color": "#123456" }])
+    );
+    assert_eq!(shaped["$timeSpent"], 42);
+    assert_eq!(shaped["$memo"], " local memo ");
+    assert_eq!(shaped["$isCached"], true);
+
+    let plain = avatar(
+        json!({ "$memo": "stale", "$timeSpent": 9 }),
+        &AvatarExtras::empty(false),
+    );
+    assert_eq!(plain["$memo"], "");
+    assert_eq!(plain["$timeSpent"], 0);
+}

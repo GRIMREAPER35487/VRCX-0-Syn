@@ -3295,6 +3295,10 @@ export type AvatarGetInput = {
     avatarId: string;
     full?: boolean;
     fresh?: boolean;
+    /**  Merge the avatar's local tags, memo and the current user's time spent. */
+    withLocalData?: boolean;
+    /**  When the read fails, return the cached copy instead. */
+    allowCachedFallback?: boolean;
 };
 
 export type AvatarListSort =

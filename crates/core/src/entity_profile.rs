@@ -215,5 +215,159 @@ pub fn shape_world_response_body(body: &str) -> Option<String> {
     serde_json::to_string(&value).ok()
 }
 
+/// Local data merged into an avatar. `None` falls back to the avatar's own
+/// `$tags` / `$timeSpent` / `$memo` (JS `??`).
+#[derive(Clone, Debug, Default)]
+pub struct AvatarExtras {
+    pub local_tags: Option<Value>,
+    pub time_spent: Option<i64>,
+    pub memo: Option<String>,
+    pub cached: bool,
+}
+
+impl AvatarExtras {
+    /// Extras for a plain read: no local data, which hides any stale values.
+    pub fn empty(cached: bool) -> Self {
+        Self {
+            local_tags: Some(Value::Array(Vec::new())),
+            time_spent: Some(0),
+            memo: Some(String::new()),
+            cached,
+        }
+    }
+}
+
+/// JS `a ?? b` on two keys.
+fn either<'a>(object: &'a Map<String, Value>, first: &str, second: &str) -> Option<&'a Value> {
+    object
+        .get(first)
+        .filter(|value| !value.is_null())
+        .or_else(|| object.get(second))
+}
+
+/// `[{ tag, color }]` with trimmed tags, empty colours as null, blank tags dropped.
+pub fn local_tags(value: Option<&Value>) -> Value {
+    let tags = value
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    let entry = entry.as_object();
+                    let field = |key: &str| trimmed_string(entry.and_then(|entry| entry.get(key)));
+                    let tag = field("tag");
+                    let color = field("color");
+                    (!tag.is_empty()).then(|| {
+                        serde_json::json!({
+                            "tag": tag,
+                            "color": if color.is_empty() { Value::Null } else { Value::String(color) },
+                        })
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Value::Array(tags)
+}
+
+pub fn shape_avatar_profile(object: &mut Map<String, Value>, extras: &AvatarExtras) {
+    let author_id = entity_id(either(object, "authorId", "author_id"));
+    let author_name = [
+        entity_id(either(object, "authorName", "author_name")),
+        author_id.clone(),
+    ]
+    .into_iter()
+    .find(|name| !name.is_empty())
+    .unwrap_or_else(|| "Unknown author".into());
+    let release_status = Some(entity_id(either(object, "releaseStatus", "release_status")))
+        .filter(|status| !status.is_empty())
+        .unwrap_or_else(|| "unknown".into());
+    let unity_packages = object
+        .get("unityPackages")
+        .and_then(Value::as_array)
+        .map(|packages| {
+            packages
+                .iter()
+                .filter(|package| package.is_object() || package.is_array())
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let tags = match &extras.local_tags {
+        Some(tags) => local_tags(Some(tags)),
+        None => local_tags(object.get("$tags")),
+    };
+    let time_spent = extras
+        .time_spent
+        .unwrap_or_else(|| parse_int(object.get("$timeSpent")))
+        .max(0);
+    let memo = extras.memo.clone().unwrap_or_else(|| {
+        object
+            .get("$memo")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    });
+
+    let shaped: [(&str, Value); 17] = [
+        ("id", entity_id(object.get("id")).into()),
+        (
+            "name",
+            replace_bio_symbols(&trimmed_string(object.get("name"))).into(),
+        ),
+        (
+            "description",
+            replace_bio_symbols(&trimmed_string(object.get("description"))).into(),
+        ),
+        ("authorId", author_id.into()),
+        ("authorName", author_name.into()),
+        ("releaseStatus", release_status.into()),
+        (
+            "thumbnailImageUrl",
+            trimmed_string(either(object, "thumbnailImageUrl", "thumbnail_image_url")).into(),
+        ),
+        (
+            "imageUrl",
+            trimmed_string(either(object, "imageUrl", "image_url")).into(),
+        ),
+        (
+            "created_at",
+            timestamp(object, "created_at", "createdAt").into(),
+        ),
+        (
+            "updated_at",
+            timestamp(object, "updated_at", "updatedAt").into(),
+        ),
+        ("version", parse_int(object.get("version")).into()),
+        ("tags", string_array(object.get("tags")).into()),
+        ("unityPackages", Value::Array(unity_packages)),
+        ("$tags", tags),
+        ("$timeSpent", time_spent.into()),
+        ("$memo", memo.into()),
+        ("$isCached", extras.cached.into()),
+    ];
+    for (key, value) in shaped {
+        object.insert(key.into(), value);
+    }
+}
+
+/// Shapes an avatar, or each avatar in a list, inside a JSON response body.
+pub fn shape_avatar_response_body(body: &str) -> Option<String> {
+    let mut value = serde_json::from_str::<Value>(body).ok()?;
+    let extras = AvatarExtras::default();
+    match &mut value {
+        Value::Object(object) => shape_avatar_profile(object, &extras),
+        Value::Array(items) => {
+            for item in items {
+                if let Value::Object(object) = item {
+                    shape_avatar_profile(object, &extras);
+                }
+            }
+        }
+        _ => return None,
+    }
+    serde_json::to_string(&value).ok()
+}
+
 #[cfg(test)]
 mod tests;

@@ -342,7 +342,6 @@ export function useUserDialogProfileResource({
         let active = true;
         getCurrentAvatarDetails({
             avatarId: currentAvatar,
-            currentUserId: normalizedUserId,
             profile: profileRef.current
         })
             .then((avatar) => {

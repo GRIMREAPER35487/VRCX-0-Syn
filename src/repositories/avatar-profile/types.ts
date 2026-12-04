@@ -71,7 +71,6 @@ export interface AvatarProfileInput extends AvatarIdInput {
     force?: boolean;
     dialog?: boolean;
     allowLocalFallback?: boolean;
-    currentUserId?: string | null;
 }
 
 export type AvatarModerationInput = AvatarIdInput;
