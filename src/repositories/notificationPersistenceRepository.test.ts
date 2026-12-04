@@ -24,12 +24,13 @@ describe('notificationPersistenceRepository', () => {
     });
 
     it('loads a fixed default page that ignores the table limit setting', async () => {
+        // Rust returns clean rows (see notifications/query.rs tests).
         commandMocks.appNotificationListQuery.mockResolvedValueOnce([
             {
                 id: 'notification_1',
-                details: null,
-                data: 'invalid',
-                responses: [{ type: 'accept' }, null, 'invalid']
+                details: {},
+                data: {},
+                responses: [{ type: 'accept' }]
             }
         ]);
 
