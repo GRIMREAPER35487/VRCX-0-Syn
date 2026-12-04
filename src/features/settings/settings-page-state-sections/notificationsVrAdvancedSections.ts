@@ -214,13 +214,6 @@ export function buildAdvancedSection({
         cleanupAppDataDir,
         dismissAppDataDirCleanup,
         setConfigTreeData,
-        migrateLegacyVrcxData,
-        onAnonymousUsageTelemetryChange: (checked: boolean) => {
-            saveBoolPreference(
-                'anonymousUsageTelemetry',
-                'anonymousUsageTelemetry',
-                checked
-            );
-        }
+        migrateLegacyVrcxData
     };
 }

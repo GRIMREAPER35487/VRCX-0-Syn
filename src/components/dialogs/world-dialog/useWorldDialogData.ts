@@ -18,7 +18,10 @@ import memoPersistenceRepository from '@/repositories/memoPersistenceRepository'
 import worldProfileRepository from '@/repositories/worldProfileRepository';
 import { persistFavoriteWorldDetails } from '@/services/favoriteWorldCacheService';
 import { normalizeString } from '@/shared/utils/string';
-import { useVrchatConfigStore } from '@/state/vrchatConfigStore';
+import {
+    selectPackageUnityVersion,
+    useVrchatConfigStore
+} from '@/state/vrchatConfigStore';
 
 import {
     defaultWorldSideData,
@@ -63,9 +66,7 @@ export function useWorldDialogData({
     memoRevisionRef
 }: UseWorldDialogDataInput) {
     const { t } = useTranslation();
-    const sdkUnityVersion = useVrchatConfigStore((state) =>
-        String(state.snapshot?.sdkUnityVersion || '')
-    );
+    const sdkUnityVersion = useVrchatConfigStore(selectPackageUnityVersion);
     const [world, setWorld] = useState(() =>
         seedData ? worldProfileRepository.normalize(seedData) : null
     );

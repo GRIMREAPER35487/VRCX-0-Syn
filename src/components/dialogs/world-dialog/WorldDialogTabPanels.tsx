@@ -9,6 +9,7 @@ import {
 } from '@/components/layout/ToolbarControls';
 import { ScreenshotThumbnailCard } from '@/components/media/ScreenshotThumbnailCard';
 import { useScreenshotGalleryGrid } from '@/components/media/useScreenshotGalleryGrid';
+import { worldJsonView } from '@/shared/utils/entityJson';
 import { useAssistantChatStore } from '@/state/assistantChatStore';
 import { Button } from '@/ui/shadcn/button';
 import {
@@ -296,7 +297,14 @@ export function WorldDialogTabPanels({
                 </EntityDialogTabContent>
             ) : null}
             <EntityDialogTabContent value="json">
-                <EntityRawJson value={world} />
+                <EntityRawJson
+                    value={worldJsonView(world)}
+                    fileAnalysis={
+                        world.fileAnalysis as
+                            | Record<string, unknown>
+                            | undefined
+                    }
+                />
             </EntityDialogTabContent>
         </EntityDialogTabs>
     );

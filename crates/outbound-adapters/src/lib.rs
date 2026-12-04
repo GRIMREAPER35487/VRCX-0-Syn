@@ -108,7 +108,7 @@ pub use realtime_store::PersistenceRealtimeStore;
 pub use realtime_transport::VrchatRealtimeTransport;
 pub use saved_group_favorites::LocalSavedGroupFavoritesAdapter;
 pub use secret_startup::LocalSecretStartup;
-pub use telemetry::{HttpTelemetryTransport, LocalTelemetryEnvironment};
+pub use telemetry::{DisabledTelemetryTransport, LocalTelemetryEnvironment};
 pub use translation::LocalTranslationAdapter;
 pub use user_dialog_tab_counts::LocalUserDialogTabCountsSource;
 pub use vrc_status::VrcStatusRemoteAdapter;

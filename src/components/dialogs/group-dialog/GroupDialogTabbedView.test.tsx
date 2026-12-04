@@ -24,16 +24,11 @@ const mocks = vi.hoisted(() => ({
     getFollowingGroupCalendars: vi.fn(),
     getGroupCalendar: vi.fn(),
     getAllGroupPosts: vi.fn(),
-    navigate: vi.fn(),
-    recordToolOpen: vi.fn()
+    navigate: vi.fn()
 }));
 
 vi.mock('react-router', () => ({
     useNavigate: () => mocks.navigate
-}));
-
-vi.mock('@/services/telemetry/telemetryToolUsage', () => ({
-    recordToolOpen: mocks.recordToolOpen
 }));
 
 vi.mock('@/repositories/vrchatToolsRepository', () => ({
@@ -315,7 +310,7 @@ describe('GroupDialogTabbedView profile editing', () => {
         expect(screen.getByText('Group details editor')).not.toBeNull();
     });
 
-    it('records a group moderation tool open when opening moderation from the dialog', () => {
+    it('opens group moderation from the dialog', () => {
         render(
             <GroupDialogTabbedView
                 groupControls={groupControls}
@@ -328,9 +323,6 @@ describe('GroupDialogTabbedView profile editing', () => {
             screen.getByRole('button', { name: 'Open moderation' })
         );
 
-        expect(mocks.recordToolOpen).toHaveBeenCalledExactlyOnceWith(
-            'group-moderation'
-        );
         expect(mocks.navigate).toHaveBeenCalledWith(
             '/tools/group-moderation/grp_test'
         );

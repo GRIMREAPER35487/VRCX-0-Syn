@@ -126,7 +126,9 @@ function formatFileAnalysis(json: unknown): FileAnalysisRecord | null {
         return null;
     }
     const avatarStats = pickAvatarStats(json.avatarStats);
+    // Keep the whole reply, as VRCX does: the JSON tab shows it.
     return {
+        ...json,
         _fileSize:
             typeof json.fileSize === 'undefined'
                 ? ''
@@ -141,8 +143,7 @@ function formatFileAnalysis(json: unknown): FileAnalysisRecord | null {
             : {}),
         ...(typeof json.performanceRating === 'string'
             ? { performanceRating: json.performanceRating }
-            : {}),
-        ...(avatarStats ? { avatarStats } : {})
+            : {})
     };
 }
 

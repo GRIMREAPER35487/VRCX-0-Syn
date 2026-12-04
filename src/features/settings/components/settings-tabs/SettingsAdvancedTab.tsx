@@ -85,8 +85,7 @@ export function SettingsAdvancedTabContent({
         onResetAppDataDir,
         onCleanupAppDataDir,
         onDismissAppDataDirCleanup,
-        onClearConfigTreeData,
-        onAnonymousUsageTelemetryChange
+        onClearConfigTreeData
     } = advanced;
     const { t, i18n } = useTranslation();
     const appDataDirSourceLabel = appDataDirState
@@ -410,32 +409,6 @@ export function SettingsAdvancedTabContent({
                     </Button>
                 </Field>
                 {gameLogPersistenceSupported ? <GameLogImportField /> : null}
-            </SettingsCard>
-            <SettingsCard
-                cardId="advanced.usage-data"
-                title={t(
-                    'view.settings.advanced.advanced_ui.usage_data.header'
-                )}
-            >
-                <Field
-                    settingId="advanced.usage-data.share"
-                    onReset={() =>
-                        onAnonymousUsageTelemetryChange(
-                            SETTINGS_DEFAULT_VALUES.anonymousUsageTelemetry
-                        )
-                    }
-                    label={t(
-                        'view.settings.advanced.advanced_ui.usage_data.share'
-                    )}
-                    description={t(
-                        'view.settings.advanced.advanced_ui.usage_data.description'
-                    )}
-                >
-                    <Switch
-                        checked={prefs.anonymousUsageTelemetry}
-                        onCheckedChange={onAnonymousUsageTelemetryChange}
-                    />
-                </Field>
             </SettingsCard>
             {/* Danger zone: destructive, irreversible actions kept visually separate at the bottom. */}
             <section className="border-destructive/30 flex shrink-0 flex-col rounded-lg border">

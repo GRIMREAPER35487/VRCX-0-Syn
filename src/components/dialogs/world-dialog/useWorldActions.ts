@@ -17,7 +17,10 @@ import { toast } from '@/services/toastService';
 import { mergeCurrentUserPresenceFields } from '@/shared/utils/currentUserPresence';
 import { normalizeString } from '@/shared/utils/string';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import { useVrchatConfigStore } from '@/state/vrchatConfigStore';
+import {
+    selectPackageUnityVersion,
+    useVrchatConfigStore
+} from '@/state/vrchatConfigStore';
 
 import type { WorldWorldSideData } from './useWorldDialogData';
 import type { useWorldDialogRuntimeState } from './useWorldDialogRuntimeState';
@@ -78,9 +81,7 @@ export function useWorldActions({
     setAuthBootstrap
 }: UseWorldActionsInput) {
     const { t } = useTranslation();
-    const sdkUnityVersion = useVrchatConfigStore((state) =>
-        String(state.snapshot?.sdkUnityVersion || '')
-    );
+    const sdkUnityVersion = useVrchatConfigStore(selectPackageUnityVersion);
 
     async function copyUnavailableWorldId() {
         if (!profileWorldId) {

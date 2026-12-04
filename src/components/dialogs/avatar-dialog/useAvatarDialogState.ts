@@ -11,7 +11,10 @@ import { getAvailablePlatforms } from '@/shared/utils/avatarPlatform';
 import { useDialogStore } from '@/state/dialogStore';
 import { useModalStore } from '@/state/modalStore';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import { useVrchatConfigStore } from '@/state/vrchatConfigStore';
+import {
+    selectPackageUnityVersion,
+    useVrchatConfigStore
+} from '@/state/vrchatConfigStore';
 
 import { createAvatarDialogActions } from './avatarDialogActions';
 import type {
@@ -36,9 +39,7 @@ export function useAvatarDialogState({
     seedData = null
 }: AvatarDialogInput) {
     const { t } = useTranslation();
-    const sdkUnityVersion = useVrchatConfigStore((state) =>
-        String(state.snapshot?.sdkUnityVersion || '')
-    );
+    const sdkUnityVersion = useVrchatConfigStore(selectPackageUnityVersion);
 
     const normalizedAvatarId = avatarId?.trim() ?? '';
     const currentEndpoint = useRuntimeStore(

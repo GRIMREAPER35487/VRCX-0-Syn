@@ -120,7 +120,7 @@ pub(crate) fn build_desktop_runtime(
                     .to_string()
             }),
         )),
-        transport: Arc::new(vrcx_0_outbound_adapters::HttpTelemetryTransport::production()),
+        transport: Arc::new(vrcx_0_outbound_adapters::DisabledTelemetryTransport),
         tasks: context.tasks().clone(),
         auth_scope: context.auth_scope().clone(),
         session: context.session().clone(),

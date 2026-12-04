@@ -8115,6 +8115,13 @@
             "chatbox_description": "Show your status and send messages in the in-game chatbox."
         }
     },
+    "software_rendering": {
+        "title": "Software rendering",
+        "description": "Draws the window on the CPU instead of the graphics card, leaving about 160 MB more video memory for VR. Scrolling uses a little more CPU. Applies after restarting VRCX-0.",
+        "saved": "Saved. Restart VRCX-0 to apply.",
+        "restart_now": "Restart now",
+        "failed": "Could not change the rendering setting. Please try again."
+    },
     "linux_rendering": {
         "title": "Hardware acceleration (experimental)",
         "description": "Applies after restarting VRCX-0. After enabling, confirm within 30 seconds of startup; otherwise acceleration is turned off and VRCX-0 restarts.",

@@ -22,6 +22,7 @@ import { userFacingErrorMessage } from '@/lib/errorDisplay';
 import { cn } from '@/lib/utils';
 import { copyTextToClipboard } from '@/services/clipboardService';
 import { toast } from '@/services/toastService';
+import { formatJsonVars } from '@/shared/utils/entityJson';
 import { HintTooltip } from '@/ui/hint-tooltip';
 import { Button } from '@/ui/shadcn/button';
 import { Card, CardContent, CardHeader } from '@/ui/shadcn/card';
@@ -405,6 +406,8 @@ function EntityActionSub({
 
 type EntityRawJsonProps = {
     value: Record<string, unknown>;
+    /** Shown below the entity, as VRCX's JSON tab does for avatars/worlds. */
+    fileAnalysis?: Record<string, unknown> | null;
 };
 
 const entityJsonViewStyles = {
@@ -427,11 +430,9 @@ const entityJsonViewStyles = {
     stringifyStringValues: true
 };
 
-function EntityRawJson({ value }: EntityRawJsonProps) {
+function EntityRawJson({ value, fileAnalysis }: EntityRawJsonProps) {
     const { t } = useTranslation();
-    const rawValue = Object.fromEntries(
-        Object.entries(value).filter(([key]) => !key.startsWith('$'))
-    );
+    const rawValue = formatJsonVars(value);
 
     return (
         <div className="flex flex-col gap-2">
@@ -441,9 +442,11 @@ function EntityRawJson({ value }: EntityRawJsonProps) {
                     size="sm"
                     variant="outline"
                     onClick={async () => {
-                        await copyTextToClipboard(
-                            JSON.stringify(rawValue, null, 2)
-                        );
+                        const parts = [JSON.stringify(rawValue, null, 2)];
+                        if (fileAnalysis && Object.keys(fileAnalysis).length) {
+                            parts.push(JSON.stringify(fileAnalysis, null, 2));
+                        }
+                        await copyTextToClipboard(parts.join('\n\n'));
                     }}
                 >
                     <CopyIcon data-icon="inline-start" />
@@ -457,6 +460,16 @@ function EntityRawJson({ value }: EntityRawJsonProps) {
                     shouldExpandNode={collapseAllNested}
                     clickToExpandNode
                 />
+                {fileAnalysis && Object.keys(fileAnalysis).length ? (
+                    <div className="mt-3">
+                        <JsonView
+                            data={fileAnalysis}
+                            style={entityJsonViewStyles}
+                            shouldExpandNode={collapseAllNested}
+                            clickToExpandNode
+                        />
+                    </div>
+                ) : null}
             </div>
         </div>
     );

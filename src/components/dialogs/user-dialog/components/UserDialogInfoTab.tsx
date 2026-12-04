@@ -622,6 +622,14 @@ function UserDialogProfileLinksPanel({
                 imageUrl: profile?.iconUrl
             }
           : null;
+    const avatarThumbnailUrl = avatarInfo
+        ? convertFileUrlToImageUrl(
+              profile?.currentAvatarThumbnailImageUrl ||
+                  profile?.currentAvatarImageUrl ||
+                  avatarInfo.imageUrl,
+              128
+          )
+        : '';
 
     const representedGroupIconFallback = (
         <span className="bg-muted text-muted-foreground flex size-10 shrink-0 items-center justify-center rounded-md">
@@ -634,11 +642,22 @@ function UserDialogProfileLinksPanel({
             {avatarInfo ? (
                 <>
                     <InfoStat label={t('dialog.user.info.avatar_info')}>
-                        <AvatarInfoLine
-                            {...avatarInfo}
-                            compact
-                            userId={profile?.id}
-                        />
+                        <span className="flex min-w-0 items-center gap-2">
+                            {avatarThumbnailUrl ? (
+                                <FadeInImage
+                                    src={avatarThumbnailUrl}
+                                    alt=""
+                                    className="size-10 shrink-0 rounded-md object-cover"
+                                />
+                            ) : null}
+                            <span className="min-w-0 flex-1">
+                                <AvatarInfoLine
+                                    {...avatarInfo}
+                                    compact
+                                    userId={profile?.id}
+                                />
+                            </span>
+                        </span>
                     </InfoStat>
                 </>
             ) : null}

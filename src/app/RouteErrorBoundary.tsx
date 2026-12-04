@@ -1,22 +1,5 @@
 import { Component, type ReactNode } from 'react';
 
-import { recordRouteError } from '@/services/telemetry/telemetryPageReach';
-import type { TelemetryRouteErrorClass } from '@/services/telemetry/telemetryTypes';
-
-export function classifyRouteError(error: unknown): TelemetryRouteErrorClass {
-    const name = error instanceof Error ? error.name : '';
-    const message = error instanceof Error ? error.message : String(error);
-    if (
-        name === 'ChunkLoadError' ||
-        /loading chunk|dynamically imported module|failed to fetch/i.test(
-            message
-        )
-    ) {
-        return 'load_fail';
-    }
-    return 'render_crash';
-}
-
 type RouteErrorBoundaryProps = {
     resetKey: string;
     fallback: ReactNode;
@@ -49,10 +32,6 @@ export class RouteErrorBoundary extends Component<
             return { hasError: false, renderedKey: props.resetKey };
         }
         return null;
-    }
-
-    componentDidCatch(error: unknown): void {
-        recordRouteError(classifyRouteError(error), error);
     }
 
     render(): ReactNode {

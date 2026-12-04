@@ -919,6 +919,10 @@ impl TelemetryRuntime {
     }
 
     fn usage_enabled(&self) -> bool {
+        // Nothing to send to (telemetry off in this fork): collect nothing.
+        if !self.inner.transport.is_enabled() {
+            return false;
+        }
         self.inner
             .config
             .get_bool(ANONYMOUS_USAGE_TELEMETRY_CONFIG_KEY, true)

@@ -11,7 +11,10 @@ import {
     validateImageUploadFile,
     withUploadTimeout
 } from '@/shared/utils/imageUpload';
-import { useVrchatConfigStore } from '@/state/vrchatConfigStore';
+import {
+    selectPackageUnityVersion,
+    useVrchatConfigStore
+} from '@/state/vrchatConfigStore';
 
 import { avatarGalleryImageUrl, resolveAssetBundleArgs } from './avatarAssets';
 import { readAvatarCacheInfo } from './avatarCacheAdapter';
@@ -189,8 +192,8 @@ export function createAvatarCacheActions({
         if (actionStatusRef.current !== 'idle') {
             return;
         }
-        const sdkUnityVersion = String(
-            useVrchatConfigStore.getState().snapshot?.sdkUnityVersion || ''
+        const sdkUnityVersion = selectPackageUnityVersion(
+            useVrchatConfigStore.getState()
         );
         const args = resolveAssetBundleArgs(avatar, sdkUnityVersion);
         if (!args) {

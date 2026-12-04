@@ -12,6 +12,7 @@ import type { ProfileDecorationEquipSlot } from '@/platform/tauri/bindings';
 import vrchatMediaRepository, {
     type InventoryItemRecord
 } from '@/repositories/vrchatMediaRepository';
+import { convertFileUrlToImageUrl } from '@/services/entityMediaService';
 import { usePreferencesStore } from '@/state/preferencesStore';
 
 const DECORATION_FADE_OUT_MS = 500;
@@ -39,12 +40,15 @@ function DecorationImage({
     item,
     animated,
     className,
-    imageClassName
+    imageClassName,
+    resolution = 256
 }: {
     item: InventoryItemRecord | undefined;
     animated: boolean;
     className: string;
     imageClassName: string;
+    /** Width to fetch the still image at; the raw assets are up to 1024px. */
+    resolution?: number;
 }) {
     const [failedAnimatedUrl, setFailedAnimatedUrl] = useState('');
     const reduceEffects = usePreferencesStore(
@@ -73,14 +77,19 @@ function DecorationImage({
         return () => clearTimeout(timer);
     }, [fadingOut]);
     const { animatedUrl, staticUrl } = resolveProfileDecorationAssetUrls(item);
-    const src = staticUrl || animatedUrl;
-    if (!src) {
+    const rawSrc = staticUrl || animatedUrl;
+    // Ask VRChat for a resized still so a 1024px frame shown at ~55px is not
+    // decoded at full size. The animation stays as is: it plays only on hover.
+    const src = staticUrl
+        ? convertFileUrlToImageUrl(staticUrl, resolution)
+        : animatedUrl;
+    if (!rawSrc) {
         return null;
     }
     const showAnimation =
         (playing || fadingOut) &&
         Boolean(animatedUrl) &&
-        animatedUrl !== src &&
+        animatedUrl !== rawSrc &&
         animatedUrl !== failedAnimatedUrl;
     return (
         <span
@@ -184,6 +193,7 @@ export function ProfileEffect({
             animated={active}
             className="absolute inset-x-0 top-0 z-20 aspect-[4/5]"
             imageClassName="object-cover"
+            resolution={512}
         />
     );
 }

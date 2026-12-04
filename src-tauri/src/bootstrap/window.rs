@@ -270,6 +270,7 @@ pub(super) fn create_main_window(
     let mut builder = WebviewWindowBuilder::from_config(app, window_config)?;
     let state = app.state::<AppState>();
     super::linux_rendering::resolve(app, &state);
+    super::software_rendering::apply(&state);
     #[cfg(target_os = "windows")]
     {
         let system_frame = state
@@ -278,7 +279,10 @@ pub(super) fn create_main_window(
             .as_deref()
             == Some("true");
         if !system_frame {
-            builder = builder.transparent(true).shadow(false);
+            // Opaque window: a transparent one makes the compositor keep
+            // extra alpha buffers. Windows draws the shadow (and, on
+            // Windows 11, the rounded corners) for the custom frame.
+            builder = builder.transparent(false).shadow(true);
         }
         builder = builder
             .initialization_script(format!(

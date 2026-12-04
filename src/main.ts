@@ -10,19 +10,10 @@ installDevPerformanceTimelineGuard();
 installErrorLogging();
 
 async function bootstrap() {
-    const [
-        ,
-        { App },
-        { installLongFrameTelemetry },
-        { installPageDwellTelemetry }
-    ] = await Promise.all([
+    const [, { App }] = await Promise.all([
         import('@/services/i18nService'),
-        import('./app/App'),
-        import('@/services/telemetry/telemetryLongFrames'),
-        import('@/services/telemetry/telemetryPageReach')
+        import('./app/App')
     ]);
-    installLongFrameTelemetry();
-    installPageDwellTelemetry();
 
     const rootElement = document.getElementById('root');
 

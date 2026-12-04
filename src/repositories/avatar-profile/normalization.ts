@@ -4,6 +4,7 @@ import type {
 } from '@/domain/entities/avatar';
 import type { EntityRecord } from '@/domain/entities/shared';
 import type { UnityPackageRecord } from '@/domain/entities/world';
+import { replaceBioSymbols } from '@/shared/utils/string';
 
 import {
     isRecord,
@@ -50,8 +51,9 @@ function normalizeAvatarProfile(
     return {
         ...source,
         id: normalizeEntityId(source.id),
-        name: normalizeString(source.name),
-        description: normalizeString(source.description),
+        // VRCX sanitizeEntityJson: undo VRChat's look-alike symbols.
+        name: replaceBioSymbols(normalizeString(source.name)),
+        description: replaceBioSymbols(normalizeString(source.description)),
         authorId: normalizeEntityId(source.authorId ?? source.author_id),
         authorName:
             normalizeEntityId(source.authorName ?? source.author_name) ||

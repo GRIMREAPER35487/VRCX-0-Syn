@@ -7,8 +7,7 @@ export const SETTINGS_TABS = [
     ['media', 'view.settings.category.media'],
     ['ai', 'view.settings.category.ai'],
     ['integrations', 'view.settings.category.integrations'],
-    ['advanced', 'view.settings.category.advanced'],
-    ['feedback', 'view.settings.category.feedback']
+    ['advanced', 'view.settings.category.advanced']
 ] as const;
 
 export type SettingsTabId = (typeof SETTINGS_TABS)[number][0];
@@ -120,6 +119,13 @@ defineCard(
             labelKey: 'linux_rendering.title',
             platforms: ['linux'],
             descriptionKey: 'linux_rendering.description',
+            requiresRestart: true
+        },
+        {
+            key: 'software-rendering',
+            labelKey: 'software_rendering.title',
+            platforms: ['windows'],
+            descriptionKey: 'software_rendering.description',
             requiresRestart: true
         },
         {
@@ -1452,13 +1458,6 @@ defineCard(
     'usage-data',
     'view.settings.advanced.advanced_ui.usage_data.header',
     [
-        {
-            key: 'share',
-            labelKey: 'view.settings.advanced.advanced_ui.usage_data.share',
-            descriptionKey:
-                'view.settings.advanced.advanced_ui.usage_data.description',
-            prefKey: 'anonymousUsageTelemetry'
-        },
         {
             key: 'purge-avatar-history',
             labelKey:

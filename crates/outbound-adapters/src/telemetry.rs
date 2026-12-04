@@ -4,7 +4,6 @@ use vrcx_0_application::telemetry::{
     TelemetryClientErrorInput, TelemetryDatabaseScale, TelemetryEnvironment, TelemetryPostFuture,
     TelemetryTransport,
 };
-use vrcx_0_integrations::telemetry::TelemetryClient;
 use vrcx_0_persistence::{database_scale_estimate, DatabaseService};
 
 pub struct LocalTelemetryEnvironment {
@@ -93,33 +92,16 @@ impl TelemetryEnvironment for LocalTelemetryEnvironment {
     }
 }
 
-pub struct HttpTelemetryTransport {
-    client: TelemetryClient,
-}
+/// Telemetry is removed from this fork: there is no sender. The runtime sees
+/// a disabled transport, so it collects nothing and posts nothing.
+pub struct DisabledTelemetryTransport;
 
-impl HttpTelemetryTransport {
-    pub fn new(endpoint: String) -> Self {
-        Self {
-            client: TelemetryClient::new(endpoint),
-        }
-    }
-
-    pub fn production() -> Self {
-        Self::new(vrcx_0_integrations::telemetry::resolve_endpoint())
-    }
-}
-
-impl TelemetryTransport for HttpTelemetryTransport {
+impl TelemetryTransport for DisabledTelemetryTransport {
     fn is_enabled(&self) -> bool {
-        self.client.is_enabled()
+        false
     }
 
-    fn post<'a>(&'a self, path: &'a str, payload: serde_json::Value) -> TelemetryPostFuture<'a> {
-        Box::pin(async move {
-            self.client
-                .post(path, &payload)
-                .await
-                .map_err(|error| error.to_string())
-        })
+    fn post<'a>(&'a self, _path: &'a str, _payload: serde_json::Value) -> TelemetryPostFuture<'a> {
+        Box::pin(async { Err("telemetry is disabled".to_string()) })
     }
 }

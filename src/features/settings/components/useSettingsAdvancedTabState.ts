@@ -13,7 +13,6 @@ export function useSettingsAdvancedTabState() {
             avatarAutoCleanup: state.avatarAutoCleanup,
             gameLogDisabled: state.gameLogDisabled,
             feedPersistenceDisabled: state.feedPersistenceDisabled,
-            anonymousUsageTelemetry: state.anonymousUsageTelemetry,
             udonExceptionLogging: state.udonExceptionLogging,
             logResourceLoad: state.logResourceLoad
         }))
@@ -65,13 +64,6 @@ export function useSettingsAdvancedTabState() {
         },
         onLogResourceLoadChange: (checked: boolean) => {
             saveBoolPreference('logResourceLoad', 'logResourceLoad', checked);
-        },
-        onAnonymousUsageTelemetryChange: (checked: boolean) => {
-            saveBoolPreference(
-                'anonymousUsageTelemetry',
-                'anonymousUsageTelemetry',
-                checked
-            );
         },
         onGameLogDisabledChange: (checked: boolean) => {
             handleGameLogDisabledChange(checked);

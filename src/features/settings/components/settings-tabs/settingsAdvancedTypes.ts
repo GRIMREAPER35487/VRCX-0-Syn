@@ -2,7 +2,6 @@ import type { AppDataDirState } from '@/platform/tauri/bindings';
 import type { AvatarAutoCleanupPreference } from '@/shared/constants/settings';
 
 export type SettingsAdvancedPrefs = {
-    anonymousUsageTelemetry?: boolean;
     autoSweepVRChatCache?: boolean;
     avatarAutoCleanup?: AvatarAutoCleanupPreference;
     gameLogDisabled?: boolean;
@@ -17,7 +16,6 @@ export type SettingsAdvancedModel = {
     appDataDirState?: AppDataDirState | null;
     avatarAutoCleanupOptions: readonly AvatarAutoCleanupPreference[];
     configTreeData: Record<string, unknown>;
-    onAnonymousUsageTelemetryChange: (checked: boolean) => void;
     onAutoSweepVRChatCacheChange: (checked: boolean) => void;
     onAvatarAutoCleanupChange: (value: AvatarAutoCleanupPreference) => void;
     onClearConfigTreeData: () => void;

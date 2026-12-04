@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 
 import { ToolbarIconButton } from '@/components/layout/ToolbarControls';
-import { recordToolOpen } from '@/services/telemetry/telemetryToolUsage';
 import { useDialogStore } from '@/state/dialogStore';
 
 import {
@@ -94,7 +93,6 @@ export function UserDialogGroupsTab({
                             icon={Settings2Icon}
                             label={t('dialog.user.groups.manage')}
                             onClick={() => {
-                                recordToolOpen('my-groups');
                                 closeDialog();
                                 navigate('/tools/my-groups');
                             }}

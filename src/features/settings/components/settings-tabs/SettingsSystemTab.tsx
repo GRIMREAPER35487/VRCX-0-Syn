@@ -11,6 +11,7 @@ import { LinuxRenderingSetting } from '../LinuxRenderingSetting';
 import { PrivacyLockSetting } from '../PrivacyLockSetting';
 import { Field } from '../SettingsField';
 import { SettingsTabContent } from '../SettingsViewParts';
+import { SoftwareRenderingSetting } from '../SoftwareRenderingSetting';
 import { TrayShortcutSetting } from '../TrayShortcutSetting';
 import { useSettingsSystemTabState } from '../useSettingsSystemTabState';
 
@@ -166,6 +167,7 @@ export function SettingsSystemTabContent({
                 {isWindows ? <TrayShortcutSetting /> : null}
                 <PrivacyLockSetting />
                 {hostPlatform === 'linux' ? <LinuxRenderingSetting /> : null}
+                {isWindows ? <SoftwareRenderingSetting /> : null}
                 <Field
                     settingId="system.window.background-mode"
                     onReset={() =>

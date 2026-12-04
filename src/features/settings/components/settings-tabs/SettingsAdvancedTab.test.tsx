@@ -66,7 +66,6 @@ function createModel(
         appDataDirState: appDataDirState(),
         avatarAutoCleanupOptions: ['Off'],
         configTreeData: {},
-        onAnonymousUsageTelemetryChange: vi.fn(),
         onAutoSweepVRChatCacheChange: vi.fn(),
         onAvatarAutoCleanupChange: vi.fn(),
         onClearConfigTreeData: vi.fn(),
@@ -85,7 +84,6 @@ function createModel(
         onUdonExceptionLoggingChange: vi.fn(),
         onlineVisitCount: null,
         prefs: {
-            anonymousUsageTelemetry: false,
             autoSweepVRChatCache: false,
             avatarAutoCleanup: 'Off',
             gameLogDisabled: false,

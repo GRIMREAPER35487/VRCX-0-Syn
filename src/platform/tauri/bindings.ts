@@ -409,10 +409,6 @@ export const commands = {
     appFeedLoggerUnpair: () => __TAURI_INVOKE<null>('app__feed_logger_unpair'),
     appFeedLoggerSync: () =>
         __TAURI_INVOKE<FeedLoggerSyncReport>('app__feed_logger_sync'),
-    appTelemetryRecordEvents: (events: TelemetryClientEvent[]) =>
-        __TAURI_INVOKE<null>('app__telemetry_record_events', { events }),
-    appTelemetrySubmitFeedback: (content: string) =>
-        __TAURI_INVOKE<null>('app__telemetry_submit_feedback', { content }),
     appProxySettingsTest: (input: ProxySettingsTestInput) =>
         __TAURI_INVOKE<ProxySettingsTestResult>('app__proxy_settings_test', {
             input
@@ -2242,6 +2238,10 @@ export const commands = {
         }),
     appConfirmLinuxRendering: () =>
         __TAURI_INVOKE<LinuxRenderingSnapshot>('app__confirm_linux_rendering'),
+    appGetSoftwareRendering: () =>
+        __TAURI_INVOKE<boolean | null>('app__get_software_rendering'),
+    appSetSoftwareRendering: (enabled: boolean) =>
+        __TAURI_INVOKE<boolean>('app__set_software_rendering', { enabled }),
     appExitApplication: () => __TAURI_INVOKE<null>('app__exit_application'),
     appAppUpdateCheckRun: () =>
         __TAURI_INVOKE<AppUpdateStatusSnapshot>('app__app_update_check_run'),
@@ -7738,31 +7738,6 @@ export type StartupBootstrapSnapshot = {
     systemLanguage: string;
     systemCulture: string;
 };
-
-export type TelemetryClientEvent =
-    | { type: 'pageVisit'; route: string; landing: boolean }
-    | { type: 'pageDwell'; route: string; duration_ms: number }
-    | { type: 'toolOpen'; tool: string }
-    | { type: 'dialogTabView'; dialog: string; tab: string; landing: boolean }
-    | {
-          type: 'longFrame';
-          route: string;
-          dialog: string | null;
-          duration_ms: number;
-      }
-    | { type: 'slowCommand'; command: string; duration_ms: number }
-    | {
-          type: 'routeError';
-          error_class: string;
-          name: string | null;
-          summary: string | null;
-      }
-    | {
-          type: 'assistantToolError';
-          source: string | null;
-          summary: string | null;
-      }
-    | { type: 'assistantTurnError'; code: string; summary: string | null };
 
 export type ToolCallRecord = {
     id: string;

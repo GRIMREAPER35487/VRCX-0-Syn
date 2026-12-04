@@ -8,9 +8,8 @@ use vrcx_0_composition::{BackendRuntimeCombinedSnapshot, Result};
 use super::{DesktopRuntimeHostState, RuntimeJobRecordInput};
 
 impl DesktopRuntimeHostState {
-    pub fn start_telemetry_runtime(&self) {
-        self.desktop.telemetry.start();
-    }
+    /// Telemetry is off in this fork: the collect/heartbeat loop never runs.
+    pub fn start_telemetry_runtime(&self) {}
 
     pub fn start_game_services(&self) {
         self.extension.start_game_services(&self.runtime);

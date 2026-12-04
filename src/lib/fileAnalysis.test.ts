@@ -163,7 +163,7 @@ describe('getFileAnalysisForUnityPackages', () => {
         ).toBe(false);
     });
 
-    it('caches only display-safe analysis and shares a request across callers', async () => {
+    it('keeps the full analysis reply, as VRCX does, and shares a request across callers', async () => {
         getFileAnalysis.mockResolvedValue({
             json: {
                 success: true,
@@ -183,9 +183,16 @@ describe('getFileAnalysisForUnityPackages', () => {
             getFileAnalysisForUnityPackages(options),
             getFileAnalysisForUnityPackages(options)
         ]);
+        const analysis = {
+            success: true,
+            fileSize: 1_572_864,
+            encryptionKey: 'not-needed-by-the-view',
+            avatarStats: { textures: [{ name: 'unused', size: 123 }] },
+            _fileSize: '1.50 MB'
+        };
         expect(first).toEqual({
-            standalonewindows: { _fileSize: '1.50 MB' },
-            android: { _fileSize: '1.50 MB' }
+            standalonewindows: analysis,
+            android: analysis
         });
         expect(second).toEqual(first);
         expect(getFileAnalysis).toHaveBeenCalledTimes(1);
@@ -196,7 +203,7 @@ describe('getFileAnalysisForUnityPackages', () => {
                     options.endpoint
                 )
             )
-        ).toEqual({ _fileSize: '1.50 MB' });
+        ).toEqual(analysis);
         expect(await getFileAnalysisForUnityPackages(options)).toEqual(first);
         expect(getFileAnalysis).toHaveBeenCalledTimes(1);
     });
@@ -224,7 +231,7 @@ describe('getFileAnalysisForUnityPackages', () => {
                 unityPackages: [unityPackage]
             })
         ).toEqual({
-            standalonewindows: { _fileSize: expected }
+            standalonewindows: { ...json, _fileSize: expected }
         });
     });
 

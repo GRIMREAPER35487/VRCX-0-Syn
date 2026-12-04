@@ -52,7 +52,7 @@ export type AvatarStatsRecord = EntityRecord & {
     writeDefaultsUsed?: boolean;
 };
 
-export type FileAnalysisRecord = {
+export type FileAnalysisRecord = Record<string, unknown> & {
     avatarStats?: AvatarStatsRecord;
     performanceRating?: string;
     _fileSize?: string;

@@ -3,7 +3,6 @@ import {
     BotIcon,
     ImageIcon,
     type LucideIcon,
-    MessageSquareIcon,
     MonitorIcon,
     PaletteIcon,
     PlugIcon,
@@ -31,7 +30,6 @@ import { Tabs, TabsList, TabsTrigger } from '@/ui/shadcn/tabs';
 import { RestartPendingNotice } from './components/RestartPendingNotice';
 import { SettingsAdvancedTab } from './components/settings-tabs/SettingsAdvancedTab';
 import { SettingsAiTab } from './components/settings-tabs/SettingsAiTab';
-import { SettingsFeedbackTab } from './components/settings-tabs/SettingsFeedbackTab';
 import { SettingsIntegrationsTab } from './components/settings-tabs/SettingsIntegrationsTab';
 import { SettingsInterfaceTab } from './components/settings-tabs/SettingsInterfaceTab';
 import { SettingsMediaTab } from './components/settings-tabs/SettingsMediaTab';
@@ -57,8 +55,7 @@ const SETTINGS_TAB_ICONS: Record<string, LucideIcon> = {
     vr: RectangleGogglesIcon,
     media: ImageIcon,
     integrations: PlugIcon,
-    advanced: TerminalIcon,
-    feedback: MessageSquareIcon
+    advanced: TerminalIcon
 };
 
 const MemoSettingsSystemTab = memo(SettingsSystemTab);
@@ -70,7 +67,6 @@ const MemoSettingsMediaTab = memo(SettingsMediaTab);
 const MemoSettingsAiTab = memo(SettingsAiTab);
 const MemoSettingsIntegrationsTab = memo(SettingsIntegrationsTab);
 const MemoSettingsAdvancedTab = memo(SettingsAdvancedTab);
-const MemoSettingsFeedbackTab = memo(SettingsFeedbackTab);
 
 export function SettingsPage() {
     return (
@@ -186,7 +182,6 @@ function SettingsPageContent() {
                         <MemoSettingsAiTab active={activeTab === 'ai'} />
                         <MemoSettingsIntegrationsTab />
                         <MemoSettingsAdvancedTab />
-                        <MemoSettingsFeedbackTab />
                     </SettingsTabsVisibilityContext>
                 </div>
             </Tabs>

@@ -4,13 +4,7 @@ import {
     LockIcon,
     PersonStandingIcon
 } from 'lucide-react';
-import {
-    type ReactNode,
-    useEffect,
-    useEffectEvent,
-    useMemo,
-    useState
-} from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AvatarPlatformDots } from '@/components/avatars/AvatarPlatformDots';
@@ -22,16 +16,13 @@ import {
     convertFileUrlToImageUrl,
     openExternalLink
 } from '@/services/entityMediaService';
-import {
-    recordDialogTabLanding,
-    recordDialogTabSwitch
-} from '@/services/telemetry/telemetryDialogTabs';
 import { vrchatAvatarUrl } from '@/shared/constants/vrchatWebUrls';
 import { vrcxAvatarDeepLink } from '@/shared/constants/vrcxDeepLinks';
 import {
     getPlatformInfo,
     hasAvatarPerformanceDetails
 } from '@/shared/utils/avatarPlatform';
+import { avatarJsonView } from '@/shared/utils/entityJson';
 import { replaceVrcPackageUrl } from '@/shared/utils/urlUtils';
 import { HintTooltip } from '@/ui/hint-tooltip';
 import { Button } from '@/ui/shadcn/button';
@@ -540,21 +531,7 @@ export function AvatarDialogTabbedView({
     function changeTab(tab: string) {
         const nextTab = resolveAvatarDialogTab(tabs, tab);
         onActiveTabChange(nextTab);
-        recordDialogTabSwitch('avatar', nextTab);
     }
-
-    const recordAvatarTabLanding = useEffectEvent(() => {
-        recordDialogTabLanding(
-            'avatar',
-            resolveAvatarDialogTab(tabs, activeTab)
-        );
-    });
-
-    useEffect(() => {
-        if (avatar.id) {
-            recordAvatarTabLanding();
-        }
-    }, [avatar.id]);
 
     useEffect(() => {
         setGalleryIndex((index) =>
@@ -766,7 +743,10 @@ export function AvatarDialogTabbedView({
                         }
                     />
                     <EntityDialogTabContent value="json">
-                        <EntityRawJson value={avatar} />
+                        <EntityRawJson
+                            value={avatarJsonView(avatar)}
+                            fileAnalysis={fileAnalysis}
+                        />
                     </EntityDialogTabContent>
                 </EntityDialogTabs>
             </EntityDialogTwoColumnLayout>
