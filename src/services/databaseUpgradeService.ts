@@ -6,6 +6,7 @@ import {
     type DatabaseUpgradeRunResult,
     type DatabaseUpgradeStatus
 } from '@/platform/tauri/bindings';
+import { tauriEvents } from '@/platform/tauri/events';
 import configRepository from '@/repositories/configRepository';
 import i18n from '@/services/i18nService';
 import { confirmLegacyVrcxProcessState } from '@/services/legacyVrcxMigrationService';
@@ -31,7 +32,6 @@ type FailureRecoveryOptions = {
 };
 
 const DATABASE_UPGRADE_ISSUE_URL = `${links.issues}/new?template=bug_report.yml`;
-const DATABASE_UPGRADE_PROGRESS_POLL_INTERVAL_MS = 100;
 const DATABASE_UPGRADE_DIALOG_OPEN_DELAY_MS = 400;
 const DATABASE_UPGRADE_DIALOG_MIN_VISIBLE_MS = 600;
 
@@ -92,33 +92,45 @@ function applyDatabaseUpgradeProgress(progress: DatabaseUpgradeProgress): void {
     });
 }
 
+/**
+ * The backend pushes `databaseUpgradeProgress` events while an upgrade runs
+ * (throttled in Rust). One initial read covers progress made before the
+ * listener was attached.
+ */
 function startDatabaseUpgradeProgressPolling(): () => void {
-    let requestInFlight = false;
     let stopped = false;
-    async function refresh(): Promise<void> {
-        if (requestInFlight || stopped) {
-            return;
+    let unsubscribe: (() => void) | null = null;
+    const apply = (progress: DatabaseUpgradeProgress) => {
+        if (!stopped) {
+            applyDatabaseUpgradeProgress(progress);
         }
-        requestInFlight = true;
-        try {
-            const progress = await commands.appDatabaseUpgradeProgress();
-            if (!stopped) {
-                applyDatabaseUpgradeProgress(progress);
-            }
-        } catch (error) {
-            console.warn('Database upgrade progress unavailable:', error);
-        } finally {
-            requestInFlight = false;
-        }
-    }
+    };
 
-    void refresh();
-    const timer = globalThis.setInterval(() => {
-        void refresh();
-    }, DATABASE_UPGRADE_PROGRESS_POLL_INTERVAL_MS);
+    tauriEvents
+        .subscribe<DatabaseUpgradeProgress>('databaseUpgradeProgress', apply)
+        .then((stop) => {
+            if (stopped) {
+                stop();
+            } else {
+                unsubscribe = stop;
+            }
+        })
+        .catch((error: unknown) => {
+            console.warn(
+                'Database upgrade progress events unavailable:',
+                error
+            );
+        });
+    commands
+        .appDatabaseUpgradeProgress()
+        .then(apply)
+        .catch((error: unknown) => {
+            console.warn('Database upgrade progress unavailable:', error);
+        });
     return () => {
         stopped = true;
-        globalThis.clearInterval(timer);
+        unsubscribe?.();
+        unsubscribe = null;
     };
 }
 

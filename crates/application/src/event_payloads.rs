@@ -5,8 +5,8 @@ use crate::collections::SharedCollectionImportStatus;
 use crate::favorites::FavoriteImportStatus;
 use crate::profile::{
     AppUpdateDownloadProgressPayload, AppUpdateInstalledPayload, AppUpdateStatusSnapshot,
-    BackgroundImageProjection, CommunityThemeProjection, ProfileBackupStatus,
-    ProfileRestoreProgress,
+    BackgroundImageProjection, CommunityThemeProjection, DatabaseUpgradeProgress,
+    ProfileBackupStatus, ProfileRestoreProgress,
 };
 use crate::social::{
     GroupBanImportStatus, GroupMembershipBatchProgress, GroupModerationBatchProgress,
@@ -27,6 +27,10 @@ impl RuntimeEventPayload for AppUpdateDownloadProgressPayload {
 
 impl RuntimeEventPayload for AppUpdateInstalledPayload {
     const EVENT_NAME: &'static str = "appUpdateInstalled";
+}
+
+impl RuntimeEventPayload for DatabaseUpgradeProgress {
+    const EVENT_NAME: &'static str = "databaseUpgradeProgress";
 }
 
 impl RuntimeEventPayload for ProfileBackupStatus {

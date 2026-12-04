@@ -8,7 +8,7 @@ use vrcx_0_application::game::RuntimeGroupInstancesProjection;
 use vrcx_0_application::profile::{
     AppUpdateDownloadProgressPayload, AppUpdateInstalledPayload, AppUpdateStatusSnapshot,
     BackgroundImageProjection, CommunityThemeProjection, DataDirMigrationStatus,
-    ProfileBackupStatus, ProfileRestoreProgress,
+    DatabaseUpgradeProgress, ProfileBackupStatus, ProfileRestoreProgress,
 };
 use vrcx_0_application::social::{
     GroupBanImportStatus, GroupMembershipBatchProgress, GroupModerationBatchProgress,
@@ -67,6 +67,7 @@ struct BackendRuntimeEventPayloadMap {
     runtime_vrchat_auth_failure: RuntimeVrchatAuthFailurePayload,
     runtime_group_instances_projection: RuntimeGroupInstancesProjection,
     prints_auto_cleanup: PrintAutoCleanupEvent,
+    database_upgrade_progress: DatabaseUpgradeProgress,
     profile_backup_status: ProfileBackupStatus,
     profile_restore_progress: ProfileRestoreProgress,
     data_dir_migration: DataDirMigrationStatus,

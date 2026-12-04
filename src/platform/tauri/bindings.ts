@@ -3404,6 +3404,7 @@ export type BackendRuntimeEventPayloadMap = {
     runtimeVrchatAuthFailure: RuntimeVrchatAuthFailurePayload;
     runtimeGroupInstancesProjection: RuntimeGroupInstancesProjection;
     printsAutoCleanup: PrintAutoCleanupEvent;
+    databaseUpgradeProgress: DatabaseUpgradeProgress;
     profileBackupStatus: ProfileBackupStatus;
     profileRestoreProgress: ProfileRestoreProgress;
     dataDirMigration: DataDirMigrationStatus;
