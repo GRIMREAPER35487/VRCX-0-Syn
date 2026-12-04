@@ -112,6 +112,12 @@ function compareByStatus(a: ComparableRecord, b: ComparableRecord): number {
     if (!aOffline && bOffline) {
         return -1;
     }
+    // An offline friend's status is whatever they last had; sorting by it
+    // groups the offline list arbitrarily and moves people when a profile
+    // load refreshes it. Offline friends tie here and fall to the next sort.
+    if (aOffline && bOffline) {
+        return 0;
+    }
     if (a.status === b.status) {
         return 0;
     }

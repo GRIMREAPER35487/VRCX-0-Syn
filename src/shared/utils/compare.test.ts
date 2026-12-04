@@ -44,26 +44,14 @@ describe('compareByStatus', () => {
         expect(compareByStatus(busy, joinMe)).toBeGreaterThan(0);
     });
 
-    it('orders two offline friends by status priority', () => {
+    it('ignores the stale status of offline friends', () => {
         const joinMe = { $presence: offlinePresence, status: 'join me' };
         const busy = { $presence: offlinePresence, status: 'busy' };
-        expect(compareByStatus(joinMe, busy)).toBeLessThan(0);
-        expect(compareByStatus(busy, joinMe)).toBeGreaterThan(0);
+        expect(compareByStatus(joinMe, busy)).toBe(0);
+        expect(compareByStatus(busy, joinMe)).toBe(0);
     });
 
-    it('is antisymmetric for two offline friends with differing status', () => {
-        const a = { $presence: offlinePresence, status: 'ask me' };
-        const b = { $presence: offlinePresence, status: 'active' };
-        expect(compareByStatus(a, b)).toBe(-compareByStatus(b, a));
-    });
-
-    it('returns 0 for two offline friends with identical status', () => {
-        const a = { $presence: offlinePresence, status: 'busy' };
-        const b = { $presence: offlinePresence, status: 'busy' };
-        expect(compareByStatus(a, b)).toBe(0);
-    });
-
-    it('sorts an all-offline list stably and idempotently', () => {
+    it('leaves an all-offline list in its incoming order', () => {
         const rows = [
             { id: 'busy', $presence: offlinePresence, status: 'busy' },
             {
@@ -71,28 +59,16 @@ describe('compareByStatus', () => {
                 $presence: offlinePresence,
                 status: 'join me'
             },
-            {
-                id: 'askMe',
-                $presence: offlinePresence,
-                status: 'ask me'
-            },
-            {
-                id: 'active',
-                $presence: offlinePresence,
-                status: 'active'
-            }
+            { id: 'askMe', $presence: offlinePresence, status: 'ask me' },
+            { id: 'active', $presence: offlinePresence, status: 'active' }
         ];
         const sorted = [...rows].sort(compareByStatus);
         expect(sorted.map((row) => row.id)).toEqual([
+            'busy',
             'joinMe',
-            'active',
             'askMe',
-            'busy'
+            'active'
         ]);
-        const resorted = [...sorted].sort(compareByStatus);
-        expect(resorted.map((row) => row.id)).toEqual(
-            sorted.map((row) => row.id)
-        );
     });
 });
 
