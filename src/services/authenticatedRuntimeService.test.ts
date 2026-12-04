@@ -64,7 +64,8 @@ function phaseSnapshot(
                 },
                 presenceById: {},
                 currentUserId: 'usr_self',
-                generation: 1
+                generation: 1,
+                ordering: { onlineIds: [], activeIds: [], offlineIds: [] }
             },
             friendLogChanged: false
         },
@@ -183,7 +184,12 @@ describe('authenticatedRuntimeService', () => {
                         },
                         presenceById: {},
                         currentUserId: 'usr_self',
-                        generation: 1
+                        generation: 1,
+                        ordering: {
+                            onlineIds: [],
+                            activeIds: [],
+                            offlineIds: []
+                        }
                     },
                     friendLogChanged: false
                 }

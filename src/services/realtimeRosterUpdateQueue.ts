@@ -1,4 +1,7 @@
-import type { FriendPatchEntry } from '@/domain/friends/types';
+import type {
+    FriendPatchEntry,
+    FriendRosterSections
+} from '@/domain/friends/types';
 import type { FriendLocationTime } from '@/platform/tauri/bindings';
 import { signalFriendLogChanged } from '@/services/friendLogMutationService';
 import type { RealtimeUserRecord } from '@/services/runtime-event-bridge/realtimeProjectionTypes';
@@ -12,6 +15,7 @@ let pendingPatches: FriendPatchEntry[] = [];
 let pendingUsers: RealtimeUserRecord[] = [];
 let pendingFriendLogChanged = false;
 let pendingLocationTimeSnapshot: FriendLocationTime[] | undefined;
+let pendingOrdering: FriendRosterSections | undefined;
 let pendingOwnerUserId: string | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let lastFlushAt = 0;
@@ -25,7 +29,8 @@ function hasPendingRosterUpdates(): boolean {
         pendingPatches.length > 0 ||
         pendingUsers.length > 0 ||
         pendingFriendLogChanged ||
-        pendingLocationTimeSnapshot !== undefined
+        pendingLocationTimeSnapshot !== undefined ||
+        pendingOrdering !== undefined
     );
 }
 
@@ -42,6 +47,7 @@ function clearPendingRosterUpdates(): void {
     pendingUsers = [];
     pendingFriendLogChanged = false;
     pendingLocationTimeSnapshot = undefined;
+    pendingOrdering = undefined;
     pendingOwnerUserId = null;
 }
 
@@ -49,14 +55,17 @@ function applyRosterUpdates(
     patches: FriendPatchEntry[],
     users: RealtimeUserRecord[],
     friendLogChanged: boolean,
-    locationTimeSnapshot?: FriendLocationTime[]
+    locationTimeSnapshot?: FriendLocationTime[],
+    ordering?: FriendRosterSections
 ): void {
     lastFlushAt = Date.now();
     if (users.length) {
         useUserFactsStore.getState().replaceUserFacts(users);
     }
-    if (patches.length) {
-        useFriendRosterStore.getState().applyFriendPatches(patches);
+    if (patches.length || ordering) {
+        useFriendRosterStore
+            .getState()
+            .applyFriendPatches(patches, '', ordering);
     }
     if (locationTimeSnapshot !== undefined) {
         useFriendLocationTimeStore
@@ -84,13 +93,15 @@ function enqueueRosterUpdate(
     patches: FriendPatchEntry[],
     users: RealtimeUserRecord[],
     friendLogChanged: boolean,
-    locationTimeSnapshot?: FriendLocationTime[]
+    locationTimeSnapshot?: FriendLocationTime[],
+    ordering?: FriendRosterSections
 ): void {
     if (
         !patches.length &&
         !users.length &&
         !friendLogChanged &&
-        locationTimeSnapshot === undefined
+        locationTimeSnapshot === undefined &&
+        ordering === undefined
     ) {
         return;
     }
@@ -103,7 +114,8 @@ function enqueueRosterUpdate(
             patches,
             users,
             friendLogChanged,
-            locationTimeSnapshot
+            locationTimeSnapshot,
+            ordering
         );
         return;
     }
@@ -117,15 +129,25 @@ function enqueueRosterUpdate(
     if (locationTimeSnapshot !== undefined) {
         pendingLocationTimeSnapshot = locationTimeSnapshot;
     }
+    if (ordering !== undefined) {
+        pendingOrdering = ordering;
+    }
     scheduleFlush();
 }
 
 export function queueRealtimeFriendRosterUpdate(
     patches: FriendPatchEntry[],
     friendLogChanged: boolean,
-    locationTimeSnapshot?: FriendLocationTime[]
+    locationTimeSnapshot?: FriendLocationTime[],
+    ordering?: FriendRosterSections
 ): void {
-    enqueueRosterUpdate(patches, [], friendLogChanged, locationTimeSnapshot);
+    enqueueRosterUpdate(
+        patches,
+        [],
+        friendLogChanged,
+        locationTimeSnapshot,
+        ordering
+    );
 }
 
 export function queueRealtimeUserFactsUpdate(
@@ -143,12 +165,19 @@ export function flushRealtimeRosterUpdates(): void {
     const users = pendingUsers;
     const friendLogChanged = pendingFriendLogChanged;
     const locationTimeSnapshot = pendingLocationTimeSnapshot;
+    const ordering = pendingOrdering;
     const ownerUserId = pendingOwnerUserId;
     clearPendingRosterUpdates();
     if (ownerUserId !== rosterOwnerUserId()) {
         return;
     }
-    applyRosterUpdates(patches, users, friendLogChanged, locationTimeSnapshot);
+    applyRosterUpdates(
+        patches,
+        users,
+        friendLogChanged,
+        locationTimeSnapshot,
+        ordering
+    );
 }
 
 export function hydrateFriendLocationTimes(

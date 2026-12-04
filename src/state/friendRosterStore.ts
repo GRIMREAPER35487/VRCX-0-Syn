@@ -13,6 +13,7 @@ import {
     type FriendRosterById,
     type FriendRosterInputById,
     type FriendRosterOrdering,
+    type FriendRosterSections,
     type FriendRosterSnapshotInput,
     type FriendRosterState,
     type FriendRosterStore
@@ -201,72 +202,47 @@ function normalizeFriendEntry(
     });
 }
 
-function compareFriendEntries(
-    left: FriendRecord | null | undefined,
-    right: FriendRecord | null | undefined
-): number {
-    const leftNumber =
-        Number.parseInt(
-            String(left?.friendNumber ?? left?.$friendNumber ?? 0),
-            10
-        ) || 0;
-    const rightNumber =
-        Number.parseInt(
-            String(right?.friendNumber ?? right?.$friendNumber ?? 0),
-            10
-        ) || 0;
-    const leftHasNumber = leftNumber > 0;
-    const rightHasNumber = rightNumber > 0;
-
-    if (leftHasNumber !== rightHasNumber) {
-        return leftHasNumber ? -1 : 1;
-    }
-
-    if (leftHasNumber && rightHasNumber && leftNumber !== rightNumber) {
-        return leftNumber - rightNumber;
-    }
-
-    const leftName = String(left?.displayName || left?.id || '').toLowerCase();
-    const rightName = String(
-        right?.displayName || right?.id || ''
-    ).toLowerCase();
-    const nameComparison = leftName.localeCompare(rightName);
-    if (nameComparison !== 0) {
-        return nameComparison;
-    }
-
-    return String(left?.id || '').localeCompare(String(right?.id || ''));
-}
-
-function buildBucketIds(
-    friendIds: string[],
+/**
+ * The backend sorts the roster (friend number, then name, then id) and sends
+ * the sections; this only drops ids the store does not hold. Without a backend
+ * order (tests, local-only patches) friends keep their insertion order.
+ */
+function rosterOrdering(
     friendsById: FriendRosterById,
-    stateBucket: FriendRosterBucket
-): string[] {
-    return friendIds
-        .filter(
-            (friendId) =>
-                presenceSection(friendsById[friendId].$presence) === stateBucket
-        )
-        .sort((leftId, rightId) =>
-            compareFriendEntries(friendsById[leftId], friendsById[rightId])
-        );
+    sections?: FriendRosterSections | null
+): FriendRosterOrdering {
+    const buckets: Record<FriendRosterBucket, string[]> = {
+        online: [],
+        active: [],
+        offline: []
+    };
+    const placed = new Set<string>();
+    const place = (id: string) => {
+        const friend = friendsById[id];
+        if (friend && !placed.has(id)) {
+            placed.add(id);
+            buckets[presenceSection(friend.$presence)].push(id);
+        }
+    };
+    if (sections) {
+        // Backend order; a friend whose presence moved since then goes to the
+        // end of its new section until the next backend order arrives.
+        sections.onlineIds.forEach(place);
+        sections.activeIds.forEach(place);
+        sections.offlineIds.forEach(place);
+    }
+    Object.keys(friendsById).forEach(place);
+    const { online, active, offline } = buckets;
+    return {
+        onlineIds: online,
+        activeIds: active,
+        offlineIds: offline,
+        orderedFriendIds: [...online, ...active, ...offline]
+    };
 }
 
-function buildRosterOrdering(
-    friendsById: FriendRosterById
-): FriendRosterOrdering {
-    const friendIds = Object.keys(friendsById);
-    const onlineIds = buildBucketIds(friendIds, friendsById, 'online');
-    const activeIds = buildBucketIds(friendIds, friendsById, 'active');
-    const offlineIds = buildBucketIds(friendIds, friendsById, 'offline');
-
-    return {
-        onlineIds,
-        activeIds,
-        offlineIds,
-        orderedFriendIds: [...onlineIds, ...activeIds, ...offlineIds]
-    };
+function withoutId(ids: string[], userId: string): string[] {
+    return ids.includes(userId) ? ids.filter((id) => id !== userId) : ids;
 }
 
 function normalizeRosterSnapshotFriends(
@@ -288,23 +264,6 @@ function normalizeRosterSnapshotFriends(
         });
     }
     return normalizedFriendsById;
-}
-
-function friendEntryNeedsOrderingUpdate(
-    existingEntry: FriendRecord | null | undefined,
-    nextEntry: FriendRecord
-): boolean {
-    if (!existingEntry) {
-        return true;
-    }
-    if (
-        presenceSection(existingEntry.$presence) !==
-        presenceSection(nextEntry.$presence)
-    ) {
-        return true;
-    }
-
-    return compareFriendEntries(existingEntry, nextEntry) !== 0;
 }
 
 const initialState: FriendRosterState = {
@@ -390,6 +349,7 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
         friendsById,
         presenceById,
         generation,
+        ordering,
         detail = ''
     }: FriendRosterSnapshotInput) {
         set((state) => {
@@ -442,7 +402,7 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
                 friendsById: nextFriendsById,
                 presenceRevById: nextPresenceRevById,
                 presenceGeneration: generation ?? state.presenceGeneration,
-                ...buildRosterOrdering(nextFriendsById)
+                ...rosterOrdering(nextFriendsById, ordering)
             };
         });
     },
@@ -460,14 +420,21 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
     }: FriendPatchEntry & { detail?: string }) {
         useFriendRosterStore.getState().applyFriendPatches([entry], detail);
     },
-    applyFriendPatches(patches: FriendPatchEntry[] = [], detail = '') {
+    applyFriendPatches(
+        patches: FriendPatchEntry[] = [],
+        detail = '',
+        ordering?: FriendRosterSections | null
+    ) {
         set((state) => {
-            if (!Array.isArray(patches) || patches.length === 0) {
+            if (
+                (!Array.isArray(patches) || patches.length === 0) &&
+                !ordering
+            ) {
                 return state;
             }
 
-            let changed = false;
-            let orderingDirty = false;
+            let changed = Boolean(ordering);
+            let sectionsDirty = false;
             let friendsById = state.friendsById;
             let presenceRevById = state.presenceRevById;
             let presenceGeneration = state.presenceGeneration;
@@ -524,18 +491,18 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
                         friendNumber: 0
                     }
                 );
-                const entryOrderingDirty = friendEntryNeedsOrderingUpdate(
-                    existingEntry,
-                    normalizedEntry
-                );
-                if (!entryOrderingDirty && existingEntry === normalizedEntry) {
+                if (existingEntry === normalizedEntry) {
                     continue;
                 }
                 if (friendsById === state.friendsById) {
                     friendsById = { ...friendsById };
                 }
-                if (entryOrderingDirty) {
-                    orderingDirty = true;
+                if (
+                    !existingEntry ||
+                    presenceSection(existingEntry.$presence) !==
+                        presenceSection(normalizedEntry.$presence)
+                ) {
+                    sectionsDirty = true;
                 }
                 friendsById[normalizedUserId] = normalizedEntry;
                 changed = true;
@@ -545,9 +512,20 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
                 return state;
             }
 
+            const nextOrdering =
+                ordering || sectionsDirty
+                    ? rosterOrdering(
+                          friendsById,
+                          ordering ?? {
+                              onlineIds: state.onlineIds,
+                              activeIds: state.activeIds,
+                              offlineIds: state.offlineIds
+                          }
+                      )
+                    : {};
             const nextState = {
                 ...state,
-                ...(orderingDirty ? buildRosterOrdering(friendsById) : {}),
+                ...nextOrdering,
                 friendsById,
                 presenceRevById,
                 presenceGeneration,
@@ -573,7 +551,13 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
 
             const nextState = {
                 ...state,
-                ...buildRosterOrdering(friendsById),
+                onlineIds: withoutId(state.onlineIds, normalizedUserId),
+                activeIds: withoutId(state.activeIds, normalizedUserId),
+                offlineIds: withoutId(state.offlineIds, normalizedUserId),
+                orderedFriendIds: withoutId(
+                    state.orderedFriendIds,
+                    normalizedUserId
+                ),
                 friendsById,
                 presenceRevById,
                 detail: detail || state.detail,

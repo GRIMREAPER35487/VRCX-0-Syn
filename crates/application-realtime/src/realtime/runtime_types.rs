@@ -8,6 +8,7 @@ pub use vrcx_0_core::realtime::{
 };
 
 use super::output::RealtimeFriendOutput;
+use super::FriendRosterOrdering;
 
 pub const PENDING_OFFLINE_DELAY_MS: i64 = 170_000;
 
@@ -27,6 +28,7 @@ pub struct RealtimeFriendSnapshot {
     pub baseline_revision: u64,
     pub friends_by_id: HashMap<String, FriendRecord>,
     pub presence_by_id: HashMap<String, PresenceEntry>,
+    pub ordering: FriendRosterOrdering,
 }
 
 impl RealtimeFriendSnapshot {
@@ -36,6 +38,7 @@ impl RealtimeFriendSnapshot {
             friends_by_id: self.friends_by_id.clone(),
             presence_by_id: self.presence_by_id.clone(),
             generation: self.generation,
+            ordering: self.ordering.clone(),
         }
     }
 }
@@ -47,6 +50,7 @@ pub struct FriendRosterSnapshot {
     pub friends_by_id: HashMap<String, FriendRecord>,
     pub presence_by_id: HashMap<String, PresenceEntry>,
     pub generation: u64,
+    pub ordering: FriendRosterOrdering,
 }
 
 #[derive(Clone, Debug, PartialEq)]

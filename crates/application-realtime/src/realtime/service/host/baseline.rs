@@ -226,6 +226,7 @@ impl RealtimeHostRuntime {
                     baseline_revision: 0,
                     presence_by_id,
                     friends_by_id: snapshot_friends_by_id,
+                    ordering: Default::default(),
                 };
                 state.friend_baseline.queued = Some(QueuedFriendBaseline {
                     session: requested_session.clone(),
@@ -276,6 +277,10 @@ impl RealtimeHostRuntime {
                         apply_friend_number(user_id, record, &numbers);
                     }
                 }
+                pending_snapshot.ordering = crate::realtime::friends::snapshot_ordering(
+                    &pending_snapshot.friends_by_id,
+                    &pending_snapshot.presence_by_id,
+                );
                 return Ok(FriendBaselineSyncOutcome::accepted(
                     FriendBaselineResult {
                         accepted: true,

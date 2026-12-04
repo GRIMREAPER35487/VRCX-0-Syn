@@ -2238,6 +2238,7 @@ export const commands = {
         }),
     appConfirmLinuxRendering: () =>
         __TAURI_INVOKE<LinuxRenderingSnapshot>('app__confirm_linux_rendering'),
+    /**  `None` where the setting does not apply (anything but Windows). */
     appGetSoftwareRendering: () =>
         __TAURI_INVOKE<boolean | null>('app__get_software_rendering'),
     appSetSoftwareRendering: (enabled: boolean) =>
@@ -4903,6 +4904,8 @@ export type FriendProjection = {
     removals?: string[];
     locationTimeSnapshot?: FriendLocationTime[] | null;
     friendLogChanged: boolean;
+    /**  Set only when the sidebar order changed since the last projection. */
+    ordering?: FriendRosterOrdering | null;
 };
 
 export type FriendProjectionPatch = {
@@ -4928,11 +4931,19 @@ export type FriendRecord = {
     last_platform?: string;
 }) & { [key in string]: JsonValue };
 
+/**  Friend ids per sidebar section, already sorted by the backend. */
+export type FriendRosterOrdering = {
+    onlineIds: string[];
+    activeIds: string[];
+    offlineIds: string[];
+};
+
 export type FriendRosterSnapshot = {
     currentUserId: string;
     friendsById: { [key in string]: FriendRecord };
     presenceById: { [key in string]: PresenceEntry };
     generation: number;
+    ordering: FriendRosterOrdering;
 };
 
 export type GameClientEvent =

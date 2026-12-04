@@ -33,7 +33,7 @@ pub use projection::{
     RealtimeFeedUpsert,
 };
 pub use projection_types::{
-    FriendProjection, FriendProjectionPatch, RealtimeCurrentUserProjection,
+    FriendProjection, FriendProjectionPatch, FriendRosterOrdering, RealtimeCurrentUserProjection,
     RealtimeEntryCorrection, RealtimeEntryCorrectionFields, RealtimeEntryCorrectionStream,
     RealtimeInstanceClosedProjection, RealtimeInstanceQueueKind, RealtimeInstanceQueueProjection,
     RealtimeNotificationProjection, RealtimeNotificationUpsert, RealtimeUserProjection,

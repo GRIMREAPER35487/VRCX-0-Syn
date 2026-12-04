@@ -25,7 +25,9 @@ use crate::realtime::{
 use vrcx_0_core::json::JsonExt;
 
 use super::apply::{apply_friend_event, apply_wake};
+use super::ordering::build_ordering;
 use crate::realtime::event_time::EventTime;
+use crate::realtime::FriendRosterOrdering;
 
 #[derive(Clone, Debug)]
 pub(super) struct FriendEntry {
@@ -86,6 +88,8 @@ pub(super) struct RealtimeFriendState {
     pub(super) roster: Option<Roster>,
     pub(super) friend_user_ids_snapshot: Option<Arc<HashSet<String>>>,
     pub(super) instance_dwell: Arc<InstanceDwellRegistry>,
+    /// Sidebar order last sent to the UI, so projections carry it only on change.
+    pub(super) last_ordering: Option<FriendRosterOrdering>,
 }
 
 impl RealtimeFriendState {
@@ -95,6 +99,19 @@ impl RealtimeFriendState {
 
     pub(super) fn entry(&self, user_id: &str) -> Option<&FriendEntry> {
         self.roster.as_ref()?.entries.get(user_id)
+    }
+
+    fn ordering(&self) -> Option<FriendRosterOrdering> {
+        let roster = self.roster.as_ref()?;
+        Some(build_ordering(roster.entries.iter().map(
+            |(user_id, entry)| {
+                (
+                    user_id.as_str(),
+                    &entry.record,
+                    presence_view(&entry.presence),
+                )
+            },
+        )))
     }
 
     fn rev_of(&self, user_id: &str) -> u64 {
@@ -385,8 +402,21 @@ impl RealtimeFriendsRuntime {
         Some((friend_user_ids, schedules))
     }
 
+    /// The current sidebar order when it differs from the one last sent.
+    pub(crate) fn take_ordering_change(&self) -> Option<FriendRosterOrdering> {
+        let mut state = self.lock_state();
+        let ordering = state.ordering()?;
+        if state.last_ordering.as_ref() == Some(&ordering) {
+            return None;
+        }
+        state.last_ordering = Some(ordering.clone());
+        Some(ordering)
+    }
+
     pub fn snapshot(&self) -> Option<RealtimeFriendSnapshot> {
-        let state = self.lock_state();
+        let mut state = self.lock_state();
+        let ordering = state.ordering()?;
+        state.last_ordering = Some(ordering.clone());
         let roster = state.roster.as_ref()?;
         Some(RealtimeFriendSnapshot {
             current_user_id: roster.session.user_id.clone(),
@@ -400,6 +430,7 @@ impl RealtimeFriendsRuntime {
                 .map(|(user_id, entry)| (user_id.clone(), entry.record.clone()))
                 .collect(),
             presence_by_id: presence_entries(&state, roster),
+            ordering,
         })
     }
 

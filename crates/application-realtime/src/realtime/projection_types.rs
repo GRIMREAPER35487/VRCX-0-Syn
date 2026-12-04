@@ -20,6 +20,15 @@ pub struct FriendProjectionPatch {
     pub presence: PresenceEntry,
 }
 
+/// Friend ids per sidebar section, already sorted by the backend.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendRosterOrdering {
+    pub online_ids: Vec<String>,
+    pub active_ids: Vec<String>,
+    pub offline_ids: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendProjection {
@@ -32,6 +41,10 @@ pub struct FriendProjection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location_time_snapshot: Option<Vec<FriendLocationTime>>,
     pub friend_log_changed: bool,
+    /// Set only when the sidebar order changed since the last projection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub ordering: Option<FriendRosterOrdering>,
 }
 
 impl FriendProjection {
@@ -43,6 +56,7 @@ impl FriendProjection {
             removals: Vec::new(),
             location_time_snapshot: None,
             friend_log_changed: false,
+            ordering: None,
         }
     }
 }

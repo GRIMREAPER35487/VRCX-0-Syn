@@ -329,6 +329,7 @@ fn canonical_records_replace_roster_snapshot_and_presence() -> Result<()> {
                 },
             )]),
             generation: 0,
+            ordering: Default::default(),
         }),
         friend_log_changed: false,
     };
@@ -497,6 +498,7 @@ fn rejected_sync_outcome_clears_roster_snapshot() -> Result<()> {
                 },
             )]),
             generation: 0,
+            ordering: Default::default(),
         }),
         friend_log_changed: true,
     };

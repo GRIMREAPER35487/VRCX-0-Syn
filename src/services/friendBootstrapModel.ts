@@ -47,6 +47,7 @@ export function rosterSnapshotInput(
         friendsById: definedById(snapshot.friendsById),
         presenceById: definedById(snapshot.presenceById),
         generation: snapshot.generation,
+        ordering: snapshot.ordering,
         detail
     };
 }
