@@ -97,7 +97,7 @@ impl Ring {
     }
 }
 
-type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(crate) type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The focus handle kept for `key`, a Tab stop when first made.
 fn focus_for(key: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
@@ -1158,6 +1158,7 @@ pub struct SelectTrigger {
     value: SharedString,
     width: f32,
     small: bool,
+    fg: Option<Hsla>,
     on_click: Option<ClickHandler>,
 }
 
@@ -1168,11 +1169,17 @@ impl SelectTrigger {
             value: value.into(),
             width,
             small: false,
+            fg: None,
             on_click: None,
         }
     }
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+    /// The value's colour (default `foreground`).
+    pub fn text_color(mut self, color: Hsla) -> Self {
+        self.fg = Some(color);
         self
     }
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -1204,7 +1211,7 @@ impl RenderOnce for SelectTrigger {
                 .border_1()
                 .border_color(p.get("input"))
                 .when(dark, |el| el.bg(p.get("input/30")))
-                .text_color(p.get("foreground"))
+                .text_color(self.fg.unwrap_or(p.get("foreground")))
                 .whitespace_nowrap()
                 .cursor_pointer(),
         )

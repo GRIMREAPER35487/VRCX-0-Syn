@@ -774,6 +774,7 @@ pub struct Select {
     selected: usize,
     width: f32,
     small: bool,
+    fg: Option<Hsla>,
     default_open: bool,
     on_change: Option<ChangeFn>,
 }
@@ -791,12 +792,18 @@ impl Select {
             selected,
             width,
             small: false,
+            fg: None,
             default_open: false,
             on_change: None,
         }
     }
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+    /// The trigger's text colour (default `foreground`).
+    pub fn text_color(mut self, color: Hsla) -> Self {
+        self.fg = Some(color);
         self
     }
     pub fn default_open(mut self, open: bool) -> Self {
@@ -819,6 +826,9 @@ impl RenderOnce for Select {
             crate::components::SelectTrigger::new((self.id.clone(), "trigger"), value, self.width);
         if self.small {
             trigger = trigger.small();
+        }
+        if let Some(fg) = self.fg {
+            trigger = trigger.text_color(fg);
         }
         let trigger_h = if self.small { 28. } else { 32. };
         let entries: Vec<MenuEntry> = self

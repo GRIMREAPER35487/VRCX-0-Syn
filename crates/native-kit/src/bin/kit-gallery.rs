@@ -2,7 +2,7 @@
 //! `/kit-gallery.html`, so the two can be compared side by side.
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
-//!       [--page menus|dialog|alert|forms|layout] [--tab N]
+//!       [--page menus|dialog|alert|forms|layout|table|long] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
@@ -14,6 +14,7 @@ use gpui::{
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::Root;
 use vrcx_0_native_kit::components::*;
+use vrcx_0_native_kit::data_table::{Column, DataTable, DataTableState};
 use vrcx_0_native_kit::forms::{
     field, field_description, field_error, field_group, field_row, label, NumberField, Slider,
 };
@@ -44,6 +45,52 @@ struct Gallery {
     alert: DialogHandle,
     form: [Entity<InputState>; 6],
     start_with_windows: bool,
+    log: Entity<DataTableState<LogRow>>,
+    long: Entity<DataTableState<LogRow>>,
+}
+
+/// A game-log row: date, type, name, detail.
+struct LogRow([SharedString; 4]);
+
+const NAMES: [&str; 8] = ["Ayla", "Bram", "Cyra", "Dax", "Eli", "Fen", "Gus", "Hana"];
+const TYPES: [&str; 4] = ["Joined", "Left", "Location", "Avatar change"];
+const WORLDS: [&str; 4] = ["The Great Pug", "Midnight Rooftop", "Black Cat", "Home"];
+
+/// The web specimen's `LOG_ROWS` (`src/kit-gallery/table.tsx`) for 30
+/// rows; longer logs go back a minute a row.
+fn log_rows(n: usize) -> Vec<LogRow> {
+    (0..n)
+        .map(|i| {
+            let date = if n <= 30 {
+                format!("12/05 {:02}:{:02}", 23 - i / 2, (i * 7) % 60)
+            } else {
+                let m = 5 * 24 * 60 - 1 - i;
+                format!("12/{:02} {:02}:{:02}", m / 1440 + 1, m / 60 % 24, m % 60)
+            };
+            LogRow([
+                date.into(),
+                TYPES[i % 4].into(),
+                NAMES[(i * 3) % 8].into(),
+                WORLDS[(i * 5) % 4].into(),
+            ])
+        })
+        .collect()
+}
+
+fn log_table(n: usize) -> DataTableState<LogRow> {
+    let col = |i: usize| move |r: &LogRow| r.0[i].clone();
+    DataTableState::new(
+        vec![
+            Column::new("date", "Date", 120., col(0)),
+            Column::new("type", "Type", 110., col(1)),
+            Column::new("name", "Name", 100., col(2)).primary(),
+            Column::new("detail", "Detail", 150., col(3))
+                .min(120.)
+                .unsortable(),
+        ],
+        log_rows(n),
+    )
+    .sort_by("date", true)
 }
 
 const STATUSES: [&str; 5] = ["Online", "Join me", "Ask me", "Busy", "Offline"];
@@ -219,6 +266,8 @@ impl Gallery {
                 input_state("", "16", window, cx),
             ],
             start_with_windows: true,
+            log: cx.new(|_| log_table(30)),
+            long: cx.new(|_| log_table(10_000)),
         }
     }
 }
@@ -245,6 +294,22 @@ impl Gallery {
         match page {
             "forms" => self.forms(cx).into_any_element(),
             "layout" => layout_page(cx).into_any_element(),
+            // `src/kit-gallery/table.tsx`: `flex h-[600px] flex-col gap-3`.
+            "table" => div()
+                .h(px(600.))
+                .flex()
+                .child(
+                    DataTable::new("log", &self.log)
+                        .page_sizes([10, 25, 50])
+                        .size_full(),
+                )
+                .into_any_element(),
+            // Native only: 10,000 rows in one virtual list.
+            "long" => div()
+                .h(px(600.))
+                .flex()
+                .child(DataTable::new("long", &self.long).virtualized().size_full())
+                .into_any_element(),
             "dialog" => edit_note(&self.dialog).into_any_element(),
             "alert" => unfriend(&self.alert).into_any_element(),
             _ => div()

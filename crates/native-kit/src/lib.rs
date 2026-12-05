@@ -6,6 +6,7 @@
 //! Run `cargo run -p vrcx-0-native-kit --bin kit-gallery` to see them.
 
 pub mod components;
+pub mod data_table;
 pub mod forms;
 pub mod input;
 pub mod layout;
@@ -24,6 +25,11 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "icons/arrow-down.svg" => Some(include_bytes!("../assets/icons/arrow-down.svg")),
+            "icons/arrow-up.svg" => Some(include_bytes!("../assets/icons/arrow-up.svg")),
+            "icons/arrow-up-down.svg" => Some(include_bytes!("../assets/icons/arrow-up-down.svg")),
+            "icons/chevron-left.svg" => Some(include_bytes!("../assets/icons/chevron-left.svg")),
+            "icons/chevron-right.svg" => Some(include_bytes!("../assets/icons/chevron-right.svg")),
             "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/check.svg" => Some(include_bytes!("../assets/icons/check.svg")),
             "icons/chevron-down.svg" => Some(include_bytes!("../assets/icons/chevron-down.svg")),
