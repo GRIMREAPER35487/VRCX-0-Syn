@@ -58,6 +58,8 @@ import {
     TooltipTrigger
 } from '@/ui/shadcn/tooltip';
 
+import { FormSpecimens } from './forms';
+
 const STATUSES = ['Online', 'Join me', 'Ask me', 'Busy', 'Offline'];
 
 function At({
@@ -210,5 +212,6 @@ function AlertPage() {
 export function OverlaySpecimens({ page }: { page: string }) {
     if (page === 'dialog') return <DialogPage />;
     if (page === 'alert') return <AlertPage />;
+    if (page === 'forms') return <FormSpecimens />;
     return <Menus />;
 }

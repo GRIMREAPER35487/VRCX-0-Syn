@@ -2,7 +2,7 @@
 //! `/kit-gallery.html`, so the two can be compared side by side.
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
-//!       [--page menus|dialog|alert] [--tab N]
+//!       [--page menus|dialog|alert|forms] [--tab N]
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
 
@@ -13,7 +13,12 @@ use gpui::{
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::Root;
 use vrcx_0_native_kit::components::*;
-use vrcx_0_native_kit::input::{input_state, text_area, text_input, textarea_state};
+use vrcx_0_native_kit::forms::{
+    field, field_description, field_error, field_group, field_row, label, number_field, Slider,
+};
+use vrcx_0_native_kit::input::{
+    addon_icon, addon_text, input_state, text_area, text_input, textarea_state, TextInput,
+};
 use vrcx_0_native_kit::overlay::{
     popover_header, Align, ContextMenu, Dialog, DialogHandle, DropdownMenu, HoverCard, MenuItem,
     Popover, Select, Tooltip,
@@ -35,6 +40,8 @@ struct Gallery {
     status: usize,
     dialog: DialogHandle,
     alert: DialogHandle,
+    form: [Entity<InputState>; 5],
+    start_with_windows: bool,
 }
 
 const STATUSES: [&str; 5] = ["Online", "Join me", "Ask me", "Busy", "Offline"];
@@ -133,6 +140,14 @@ impl Gallery {
             disabled: input_state("Disabled", "", window, cx),
             note: textarea_state("Write a note", window, cx),
             scroll: ScrollHandle::new(),
+            form: [
+                input_state("", "Ayla", window, cx),
+                input_state("", "99999", window, cx),
+                input_state("Search friends", "", window, cx),
+                input_state("", "vrchat.com/home", window, cx),
+                input_state("", "4", window, cx),
+            ],
+            start_with_windows: true,
         }
     }
 }
@@ -155,8 +170,9 @@ fn row() -> gpui::Div {
 
 impl Gallery {
     /// The web page's `?page=` layouts, overlays held open.
-    fn page(&self, page: &str) -> AnyElement {
+    fn page(&self, page: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match page {
+            "forms" => self.forms(window, cx).into_any_element(),
             "dialog" => edit_note(&self.dialog).into_any_element(),
             "alert" => unfriend(&self.alert).into_any_element(),
             _ => div()
@@ -206,6 +222,72 @@ impl Gallery {
                 ))
                 .into_any_element(),
         }
+    }
+
+    /// `?page=forms`: field, input group, number field, slider.
+    fn forms(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let view = cx.entity();
+        let [name, port, search, url, count] = &self.form;
+        let muted = theme(cx).palette().get("muted-foreground");
+        div()
+            .flex()
+            .flex_col()
+            .w(px(320.))
+            .gap(px(32.))
+            .child(
+                field_group()
+                    .child(
+                        field()
+                            .child(label("Display name", cx))
+                            .child(TextInput::new(name))
+                            .child(field_description("Shown to your friends.", cx)),
+                    )
+                    .child(
+                        field()
+                            .child(label("Port", cx))
+                            .child(TextInput::new(port).invalid(true))
+                            .child(field_error("Use a port below 65536.", cx)),
+                    )
+                    .child(
+                        field_row()
+                            .child(Switch::new("f-start", self.start_with_windows).on_change(
+                                move |on, _, cx| {
+                                    view.update(cx, |g, cx| {
+                                        g.start_with_windows = on;
+                                        cx.notify();
+                                    })
+                                },
+                            ))
+                            .child(label("Start with Windows", cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.))
+                    .child(TextInput::new(search).prefix(addon_icon("search", cx)))
+                    .child(
+                        TextInput::new(url)
+                            .prefix(addon_text("https://", cx))
+                            .suffix(
+                                Button::new("copy", "")
+                                    .variant(ButtonVariant::Ghost)
+                                    .size(ButtonSize::IconXs)
+                                    .icon("copy")
+                                    .text_color(muted),
+                            ),
+                    ),
+            )
+            .child(number_field("count", count, 128., window, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.))
+                    .child(Slider::new("volume", [40.]))
+                    .child(Slider::new("range", [20., 80.])),
+            )
     }
 
     /// Overlays to try: hover, click, right-click, keyboard.
@@ -480,7 +562,12 @@ impl Render for Gallery {
                 .text_size(px(text::BASE))
                 .bg(p.get("background"))
                 .text_color(p.get("foreground"))
-                .child(div().w(px(560.)).p(px(24.)).child(self.page(&page)))
+                .child(
+                    div()
+                        .w(px(560.))
+                        .p(px(24.))
+                        .child(self.page(&page, window, cx)),
+                )
                 .into_any_element();
         }
 

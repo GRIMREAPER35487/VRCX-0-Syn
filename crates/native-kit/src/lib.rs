@@ -6,6 +6,7 @@
 //! Run `cargo run -p vrcx-0-native-kit --bin kit-gallery` to see them.
 
 pub mod components;
+pub mod forms;
 pub mod input;
 pub mod overlay;
 pub mod theme;
@@ -25,6 +26,10 @@ impl AssetSource for Assets {
             "icons/check.svg" => Some(include_bytes!("../assets/icons/check.svg")),
             "icons/chevron-down.svg" => Some(include_bytes!("../assets/icons/chevron-down.svg")),
             "icons/loader-circle.svg" => Some(include_bytes!("../assets/icons/loader-circle.svg")),
+            "icons/copy.svg" => Some(include_bytes!("../assets/icons/copy.svg")),
+            "icons/minus.svg" => Some(include_bytes!("../assets/icons/minus.svg")),
+            "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
+            "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
             "icons/x.svg" => Some(include_bytes!("../assets/icons/x.svg")),
             _ => None,
         };

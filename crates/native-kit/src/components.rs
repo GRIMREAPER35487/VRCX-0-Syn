@@ -68,18 +68,30 @@ impl Ring {
     /// border and corner radius `radius`. (A box shadow would also paint
     /// under the control, which shows through transparent ones.)
     pub fn outline(&self, radius: Pixels) -> gpui::Div {
-        let (color, width, offset) = match self {
-            Ring::Outer { ring, .. } => (*ring, 3., 4.),
-            Ring::Inset(color) => (*color, 2., 1.),
-        };
-        let outward = offset - 1.;
+        match self {
+            Ring::Outer { ring, .. } => Self::frame(*ring, 3., 4., radius + px(3.)),
+            Ring::Inset(color) => Self::frame(*color, 2., 1., radius),
+        }
+    }
+
+    /// The same ring for a parent without a border of its own: a frame
+    /// wrapped around a bordered control (text fields).
+    pub fn outline_around(&self, radius: Pixels) -> gpui::Div {
+        match self {
+            Ring::Outer { ring, .. } => Self::frame(*ring, 3., 3., radius + px(3.)),
+            Ring::Inset(color) => Self::frame(*color, 2., 0., radius),
+        }
+    }
+
+    /// `offset` is how far the frame reaches outside the parent's padding box.
+    fn frame(color: Hsla, width: f32, offset: f32, radius: Pixels) -> gpui::Div {
         div()
             .absolute()
             .top(px(-offset))
             .left(px(-offset))
             .right(px(-offset))
             .bottom(px(-offset))
-            .rounded(radius + px(outward.max(0.)))
+            .rounded(radius)
             .border(px(width))
             .border_color(color)
     }
@@ -172,6 +184,9 @@ pub enum ButtonSize {
     #[default]
     Default,
     Lg,
+    /// `InputGroupButton size="icon-xs"`: `size-6 p-0`,
+    /// `rounded-[calc(var(--radius)-3px)]`.
+    IconXs,
 }
 
 /// `button.tsx`: `rounded-lg border border-transparent text-sm font-medium`,
@@ -184,6 +199,8 @@ pub struct Button {
     size: ButtonSize,
     disabled: bool,
     expanded: bool,
+    icon: Option<SharedString>,
+    fg: Option<Hsla>,
     on_click: Option<ClickHandler>,
 }
 
@@ -208,8 +225,21 @@ impl Button {
             size: ButtonSize::Default,
             disabled: false,
             expanded: false,
+            icon: None,
+            fg: None,
             on_click: None,
         }
+    }
+    /// A `size-4` icon before the label (or alone, with an empty label).
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some(name.into());
+        self
+    }
+    /// Text and icon colour instead of the variant's (inherited colour on the
+    /// web, e.g. `text-muted-foreground` inside an input group).
+    pub fn text_color(mut self, color: Hsla) -> Self {
+        self.fg = Some(color);
+        self
     }
     pub fn variant(mut self, variant: ButtonVariant) -> Self {
         self.variant = variant;
@@ -307,7 +337,10 @@ impl RenderOnce for Button {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = theme(cx);
         let p = t.palette();
-        let look = button_look(self.variant, p, t.is_dark());
+        let mut look = button_look(self.variant, p, t.is_dark());
+        if let Some(fg) = self.fg {
+            look.fg = fg;
+        }
         let ring = if self.variant == ButtonVariant::Destructive {
             Ring::Outer {
                 border: p.alpha("destructive", 40.),
@@ -323,6 +356,7 @@ impl RenderOnce for Button {
             ButtonSize::Sm => (28., 10., 4., radius_md(), 12.8),
             ButtonSize::Default => (32., 10., 6., radius_lg(), text::SM),
             ButtonSize::Lg => (36., 10., 6., radius_lg(), text::SM),
+            ButtonSize::IconXs => (24., 0., 4., radius_lg() - px(3.), text::SM),
         };
         let mut el = div()
             .id(self.id)
@@ -352,7 +386,9 @@ impl RenderOnce for Button {
             }))
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
-            .child(self.label);
+            .when(self.size == ButtonSize::IconXs, |el| el.w(px(h)))
+            .when_some(self.icon, |el, name| el.child(icon(&name, 16., look.fg)))
+            .when(!self.label.is_empty(), |el| el.child(self.label));
         if self.disabled {
             el = el.opacity(0.5);
         } else {
