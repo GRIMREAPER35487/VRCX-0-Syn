@@ -40,7 +40,7 @@ const mocks = vi.hoisted(() => ({
     bindDesktopNotificationActivationEvents: vi.fn<() => Promise<() => void>>(),
     takePendingDesktopNotificationActivation: vi.fn<() => Promise<void>>(),
     desktopNotificationActivationUnsubscribe: vi.fn(),
-    handleRuntimeAuthFailure: vi.fn(),
+    handleAuthSessionExpired: vi.fn(),
     applyAuthenticatedSessionProjection:
         vi.fn<(projection: unknown) => Promise<boolean>>()
 }));
@@ -128,7 +128,7 @@ vi.mock('./desktopNotificationActivationService', () => ({
 }));
 
 vi.mock('./authSessionRecoveryService', () => ({
-    handleRuntimeAuthFailure: mocks.handleRuntimeAuthFailure
+    handleAuthSessionExpired: mocks.handleAuthSessionExpired
 }));
 
 import { getCachedQueryData, queryKeys } from '@/lib/entityQueryCache';
@@ -639,180 +639,22 @@ describe('runtimeEventBridgeService', () => {
         ).toHaveBeenLastCalledWith(projection);
     });
 
-    it('routes only current-scope structured VRChat 401 events to auth recovery', async () => {
+    it('routes backend session expiry events to the auth UI', async () => {
         const { handlers } = await bindCapturedRuntimeEvents();
-        setBackendRealtimeOwner();
-        handlers.get('authenticatedRuntimePhase')?.(
-            createAuthenticatedRuntimePhaseSnapshot()
-        );
-        const handler = handlers.get('runtimeVrchatAuthFailure');
-        expect(handler).toBeTypeOf('function');
-
-        handler?.({
-            ownerUserId: 'usr_owner',
-            endpoint: 'https://api.vrchat.cloud/api/1/',
-            path: 'user/usr_target/friendRequest',
-            reason: 'Missing Credentials (401)',
-            statusCode: 401,
-            authScopeGeneration: 7
-        });
-
-        await vi.waitFor(() => {
-            expect(mocks.handleRuntimeAuthFailure).toHaveBeenCalledTimes(1);
-        });
-        expect(mocks.handleRuntimeAuthFailure).toHaveBeenCalledWith(
-            expect.objectContaining({
-                reason: 'Missing Credentials (401)',
-                statusCode: 401,
-                path: 'user/usr_target/friendRequest',
-                authScopeGeneration: 7
-            })
-        );
-
-        handler?.({
-            ownerUserId: 'usr_owner',
-            endpoint: 'https://api.vrchat.cloud/api/1',
-            path: 'user/usr_target/friendRequest',
-            reason: 'Missing Credentials (401)',
-            statusCode: 401,
-            authScopeGeneration: 6
-        });
-        await Promise.resolve();
-        expect(mocks.handleRuntimeAuthFailure).toHaveBeenCalledTimes(1);
-    });
-
-    it('ignores raw backend realtime auth failure telemetry', async () => {
-        const { handlers } = await bindCapturedRuntimeEvents();
-        const snapshot = setBackendRealtimeOwner();
-
-        handlers.get('backendRuntimeTelemetry')?.({
-            snapshot: {
-                ...snapshot,
-                wsStatus: 'authFailure'
-            }
-        });
-
-        await Promise.resolve();
-        await Promise.resolve();
-        expect(mocks.handleRuntimeAuthFailure).not.toHaveBeenCalled();
-    });
-
-    it('routes a current typed realtime auth failure without waiting for WS status', async () => {
-        const { handlers } = await bindCapturedRuntimeEvents();
-        setBackendRealtimeOwner();
-        handlers.get('authenticatedRuntimePhase')?.(
-            createAuthenticatedRuntimePhaseSnapshot()
-        );
-
-        handlers.get('runtimeVrchatAuthFailure')?.({
-            ownerUserId: 'usr_owner',
-            endpoint: 'https://api.vrchat.cloud/api/1',
-            path: 'auth',
-            reason: 'Forbidden',
-            statusCode: 403,
-            authScopeGeneration: 7,
-            realtimeTransport: {
-                clientRunId: 9,
-                generation: 12,
-                sessionGeneration: 14
-            }
-        });
-
-        await vi.waitFor(() => {
-            expect(mocks.handleRuntimeAuthFailure).toHaveBeenCalledTimes(1);
-        });
-        expect(mocks.handleRuntimeAuthFailure).toHaveBeenCalledWith(
-            expect.objectContaining({
-                reason: 'Forbidden',
-                statusCode: 403,
-                path: 'auth',
-                authScopeGeneration: 7
-            })
-        );
-
-        handlers.get('runtimeVrchatAuthFailure')?.({
-            ownerUserId: 'usr_owner',
-            endpoint: 'https://api.vrchat.cloud/api/1',
-            path: 'auth',
-            reason: 'stale',
-            statusCode: 401,
-            authScopeGeneration: 7,
-            realtimeTransport: {
-                clientRunId: 9,
-                generation: 11,
-                sessionGeneration: 14
-            }
-        });
-        await Promise.resolve();
-        expect(mocks.handleRuntimeAuthFailure).toHaveBeenCalledTimes(1);
-    });
-
-    it('ignores auth failures until their current runtime authority arrives', async () => {
-        const { handlers } = await bindCapturedRuntimeEvents();
-        setBackendRealtimeOwner();
-        const failure = {
-            ownerUserId: 'usr_owner',
-            endpoint: 'https://api.vrchat.cloud/api/1',
-            path: 'auth',
-            reason: 'Forbidden',
-            statusCode: 403,
-            authScopeGeneration: 7,
-            realtimeTransport: {
-                clientRunId: 9,
-                generation: 12,
-                sessionGeneration: 14
-            }
+        const payload = {
+            status: 'started',
+            userId: 'usr_owner',
+            requiresLogin: false
         } as const;
 
-        handlers.get('runtimeVrchatAuthFailure')?.(failure);
-        await Promise.resolve();
-        expect(mocks.handleRuntimeAuthFailure).not.toHaveBeenCalled();
-
-        handlers.get('authenticatedRuntimePhase')?.(
-            createAuthenticatedRuntimePhaseSnapshot()
-        );
-        handlers.get('runtimeVrchatAuthFailure')?.(failure);
+        handlers.get('authSessionExpired')?.(payload);
 
         await vi.waitFor(() => {
-            expect(mocks.handleRuntimeAuthFailure).toHaveBeenCalledTimes(1);
+            expect(mocks.handleAuthSessionExpired).toHaveBeenCalledWith(
+                payload
+            );
         });
-    });
-
-    it('does not let an out-of-order stale phase authorize an old auth failure', async () => {
-        const { handlers } = await bindCapturedRuntimeEvents();
-        setBackendRealtimeOwner();
-        handlers.get('authenticatedRuntimePhase')?.(
-            createAuthenticatedRuntimePhaseSnapshot()
-        );
-        handlers.get('authenticatedRuntimePhase')?.(
-            createAuthenticatedRuntimePhaseSnapshot({
-                runId: 8,
-                authScopeGeneration: 6,
-                realtimeTransport: {
-                    clientRunId: 8,
-                    generation: 11,
-                    sessionGeneration: 13
-                },
-                updatedAt: '2026-07-19T23:59:59.000Z'
-            })
-        );
-
-        handlers.get('runtimeVrchatAuthFailure')?.({
-            ownerUserId: 'usr_owner',
-            endpoint: 'https://api.vrchat.cloud/api/1',
-            path: 'auth',
-            reason: 'stale',
-            statusCode: 403,
-            authScopeGeneration: 6,
-            realtimeTransport: {
-                clientRunId: 8,
-                generation: 11,
-                sessionGeneration: 13
-            }
-        });
-        await Promise.resolve();
-
-        expect(mocks.handleRuntimeAuthFailure).not.toHaveBeenCalled();
+        expect(handlers.has('runtimeVrchatAuthFailure')).toBe(false);
     });
 
     it('drains pending shell actions after backend runtime snapshot hydration', async () => {

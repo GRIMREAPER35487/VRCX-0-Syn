@@ -112,3 +112,46 @@ impl DesktopRuntimeHostState {
         self.runtime.desktop_assembly().auth_scope().snapshot()
     }
 }
+
+impl DesktopRuntimeHostState {
+    /// Ends the session the window is showing when VRChat rejects it, once
+    /// per session, and tells the UI through `authSessionExpired`.
+    pub async fn end_expired_session(
+        &self,
+        failure: &vrcx_0_application_core::RuntimeVrchatAuthFailurePayload,
+    ) {
+        use crate::session_expiry::{
+            expired_session_end, requires_login, session_end_key, AuthSessionExpiredPayload,
+        };
+
+        let Some(end) = expired_session_end(
+            failure,
+            &self.backend_runtime_snapshot(),
+            self.runtime.authenticated_runtime().snapshot().phase,
+        ) else {
+            return;
+        };
+        let Some(_claim) = self.session_expiry.try_claim(session_end_key(&end)) else {
+            return;
+        };
+        let user_id = failure.owner_user_id.as_str().trim().to_string();
+        let event_bus = self.runtime.desktop_assembly().event_bus().clone();
+        let saved = self.saved_auth_snapshot().ok();
+        event_bus.emit(AuthSessionExpiredPayload::Started {
+            user_id: user_id.clone(),
+            requires_login: requires_login(saved.as_ref(), &user_id),
+        });
+        let outcome = match self.end_login_session(end).await {
+            Ok(Some(snapshot)) => AuthSessionExpiredPayload::Ended { user_id, snapshot },
+            Ok(None) => AuthSessionExpiredPayload::Unchanged { user_id },
+            Err(error) => {
+                tracing::warn!(error = %error, "failed to end the expired VRChat session");
+                AuthSessionExpiredPayload::Failed {
+                    user_id,
+                    message: error.to_string(),
+                }
+            }
+        };
+        event_bus.emit(outcome);
+    }
+}

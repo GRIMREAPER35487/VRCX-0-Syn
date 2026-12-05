@@ -64,6 +64,7 @@ pub(super) fn handle_runtime_auth_failure_recovery(
         if !runtime_auth_failure_matches_scope(&state, &failure) {
             return;
         }
+        state.runtime_host().end_expired_session(&failure).await;
         state
             .runtime_host()
             .recover_background_auth_after_failure(failure.reason)

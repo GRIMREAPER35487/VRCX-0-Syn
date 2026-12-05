@@ -14,10 +14,9 @@ import { handleAppLauncherSnapshotEvent } from './appLauncherSnapshotService';
 import {
     applyAuthenticatedRuntimePhaseSnapshot,
     handleAuthenticatedRuntimeRealtimeStatus,
-    matchesAuthenticatedRuntimeAuthFailure,
     resetAuthenticatedRuntimeMirror
 } from './authenticatedRuntimeService';
-import { handleRuntimeAuthFailure } from './authSessionRecoveryService';
+import { handleAuthSessionExpired } from './authSessionRecoveryService';
 import {
     applyBackgroundImageProjectionEvent,
     initializeBackgroundImage
@@ -82,8 +81,7 @@ import {
 import { subscribeRuntimeEvent as subscribeTypedRuntimeEvent } from './runtime-event-bridge/subscription';
 import type {
     RuntimeEvent,
-    RuntimeEventName,
-    RuntimeEventPayloadMap
+    RuntimeEventName
 } from './runtime-event-bridge/types';
 import { handleScreenshotExportProgressEvent } from './screenshotExportService';
 import { handleScreenshotLibraryScanStatusEvent } from './screenshotLibraryScanService';
@@ -100,15 +98,6 @@ function reconcilePendingBackendRealtimeProjectionEvents(): void {
 }
 
 type RuntimeEventUnsubscribe = () => void;
-
-function handleRuntimeVrchatAuthFailureEvent(
-    failure: RuntimeEventPayloadMap['runtimeVrchatAuthFailure']
-): void {
-    if (!matchesAuthenticatedRuntimeAuthFailure(failure)) {
-        return;
-    }
-    void handleRuntimeAuthFailure(failure);
-}
 
 function handleRuntimeEvent(event: RuntimeEvent): void {
     const runtimeStore = useRuntimeStore.getState();
@@ -320,8 +309,8 @@ function handleRuntimeEvent(event: RuntimeEvent): void {
         return;
     }
 
-    if (event.name === 'runtimeVrchatAuthFailure') {
-        handleRuntimeVrchatAuthFailureEvent(event.payload);
+    if (event.name === 'authSessionExpired') {
+        void handleAuthSessionExpired(event.payload);
         return;
     }
 
@@ -542,7 +531,7 @@ export async function bindRuntimeEvents(): Promise<() => void> {
         'friendProfileLoadStatus',
         'gameClientEvent',
         'runtimeWorkerError',
-        'runtimeVrchatAuthFailure',
+        'authSessionExpired',
         'vrcStatus',
         'realtimeFriendProjection',
         'realtimeFeedProjection',

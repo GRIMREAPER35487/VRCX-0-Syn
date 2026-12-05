@@ -81,7 +81,7 @@ pub enum LoginRuntimeTransition {
     Unauthenticated(String),
 }
 
-#[derive(Clone, Debug, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum LoginSessionEnd {
     Logout,

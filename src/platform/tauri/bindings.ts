@@ -3219,6 +3219,17 @@ export type AssistantTurnEntitiesEvent = {
     entities: Entity[];
 };
 
+export type AuthSessionExpiredPayload =
+    /**
+     *  The session is being ended. `requires_login` is true when the saved
+     *  account has no stored login, so it cannot be restored silently.
+     */
+    | { status: 'started'; userId: string; requiresLogin: boolean }
+    | { status: 'ended'; userId: string; snapshot: SavedAuthSnapshot }
+    /**  The session had already moved on, so nothing was ended. */
+    | { status: 'unchanged'; userId: string }
+    | { status: 'failed'; userId: string; message: string };
+
 export type AuthenticatedRuntimePhase =
     | 'idle'
     | 'starting'
@@ -3442,6 +3453,7 @@ export type BackendRuntimeEventPayloadMap = {
     gameClientEvent: GameClientEvent;
     runtimeWorkerError: RuntimeWorkerErrorPayload;
     runtimeVrchatAuthFailure: RuntimeVrchatAuthFailurePayload;
+    authSessionExpired: AuthSessionExpiredPayload;
     runtimeGroupInstancesProjection: RuntimeGroupInstancesProjection;
     printsAutoCleanup: PrintAutoCleanupEvent;
     databaseUpgradeProgress: DatabaseUpgradeProgress;

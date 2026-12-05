@@ -66,6 +66,7 @@ struct BackendRuntimeEventPayloadMap {
     game_client_event: GameClientEvent,
     runtime_worker_error: RuntimeWorkerErrorPayload,
     runtime_vrchat_auth_failure: RuntimeVrchatAuthFailurePayload,
+    auth_session_expired: vrcx_0_runtime_host_desktop::session_expiry::AuthSessionExpiredPayload,
     runtime_group_instances_projection: RuntimeGroupInstancesProjection,
     prints_auto_cleanup: PrintAutoCleanupEvent,
     database_upgrade_progress: DatabaseUpgradeProgress,

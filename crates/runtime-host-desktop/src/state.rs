@@ -205,6 +205,7 @@ pub struct DesktopRuntimeHostState {
     world_names: vrcx_0_outbound_adapters::CachedWorldNameResolver,
     translation: vrcx_0_outbound_adapters::LocalTranslationAdapter,
     webhook_transport: vrcx_0_outbound_adapters::LocalNotificationWebhookTransport,
+    session_expiry: Arc<crate::session_expiry::SessionExpiryGuard>,
 }
 
 struct DesktopRuntimeProfileExtension {
@@ -343,6 +344,7 @@ impl DesktopRuntimeHostState {
             world_names: remote.world_names,
             translation: local.translation,
             webhook_transport: remote.webhook_transport,
+            session_expiry: Arc::default(),
         })
     }
 

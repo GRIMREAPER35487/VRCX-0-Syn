@@ -42,6 +42,7 @@ mod profile_backup;
 mod proxy_connectivity;
 mod registry_backup;
 mod screenshot;
+pub mod session_expiry;
 pub mod sidebar_auto_hide;
 pub mod single_instance;
 mod social;
