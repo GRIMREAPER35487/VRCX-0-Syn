@@ -2,7 +2,7 @@
 //! `/kit-gallery.html`, so the two can be compared side by side.
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
-//!       [--page menus|dialog|alert|forms] [--tab N]
+//!       [--page menus|dialog|alert|forms|layout] [--tab N]
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
 
@@ -19,6 +19,7 @@ use vrcx_0_native_kit::forms::{
 use vrcx_0_native_kit::input::{
     addon_icon, addon_text, input_state, text_area, text_input, textarea_state, TextInput,
 };
+use vrcx_0_native_kit::layout::{Empty, ScrollArea, Table};
 use vrcx_0_native_kit::overlay::{
     popover_header, Align, ContextMenu, Dialog, DialogHandle, DropdownMenu, HoverCard, MenuItem,
     Popover, Select, Tooltip,
@@ -118,6 +119,49 @@ fn unfriend(handle: &DialogHandle) -> Dialog {
         )
 }
 
+const FRIENDS: [&str; 12] = [
+    "Ayla", "Bram", "Cyra", "Dax", "Eli", "Fen", "Gus", "Hana", "Ivo", "Juno", "Kai", "Lumi",
+];
+
+/// `?page=layout`: scroll area, empty state, table.
+fn layout_page() -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(32.))
+        .child(
+            ScrollArea::new("friends")
+                .h(px(160.))
+                .w(px(320.))
+                .rounded(px(10.))
+                .border_1()
+                .child(
+                    div()
+                        .p(px(8.))
+                        .text_size(px(text::SM))
+                        .line_height(px(text::SM_LINE))
+                        .children(FRIENDS.map(|name| div().px(px(8.)).py(px(6.)).child(name))),
+                ),
+        )
+        .child(
+            Empty::new("No events")
+                .icon("calendar")
+                .description("This group has no upcoming events.")
+                .bordered()
+                .w(px(320.))
+                .min_h(px(128.)),
+        )
+        .child(
+            Table::new("table", ["Name", "Status", "World"])
+                .strong_column(0)
+                .row(["Ayla", "Online", "The Great Pug"])
+                .row(["Bram", "Join me", "Midnight Rooftop"])
+                .row(["Cyra", "Busy", "Private"])
+                .row(["Dax", "Offline", ""])
+                .selected(Some(1)),
+        )
+}
+
 fn at(x: f32, y: f32, child: impl IntoElement) -> gpui::Div {
     div().absolute().left(px(x)).top(px(y)).child(child)
 }
@@ -173,6 +217,7 @@ impl Gallery {
     fn page(&self, page: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         match page {
             "forms" => self.forms(window, cx).into_any_element(),
+            "layout" => layout_page().into_any_element(),
             "dialog" => edit_note(&self.dialog).into_any_element(),
             "alert" => unfriend(&self.alert).into_any_element(),
             _ => div()

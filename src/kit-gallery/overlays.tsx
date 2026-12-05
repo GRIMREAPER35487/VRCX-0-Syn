@@ -59,6 +59,7 @@ import {
 } from '@/ui/shadcn/tooltip';
 
 import { FormSpecimens } from './forms';
+import { LayoutSpecimens } from './layout';
 
 const STATUSES = ['Online', 'Join me', 'Ask me', 'Busy', 'Offline'];
 
@@ -213,5 +214,6 @@ export function OverlaySpecimens({ page }: { page: string }) {
     if (page === 'dialog') return <DialogPage />;
     if (page === 'alert') return <AlertPage />;
     if (page === 'forms') return <FormSpecimens />;
+    if (page === 'layout') return <LayoutSpecimens />;
     return <Menus />;
 }

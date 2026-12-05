@@ -441,3 +441,20 @@ impl RenderOnce for Slider {
         root
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, size};
+
+    #[test]
+    fn slider_thumbs_travel_inside_the_track() {
+        // `thumbAlignment="edge"`: 0 and 100 put the thumb's centre 6px in.
+        let b = Bounds::new(point(px(10.), px(0.)), size(px(320.), px(4.)));
+        assert_eq!(value_at(b, px(16.), (0., 100.)), 0.);
+        assert_eq!(value_at(b, px(0.), (0., 100.)), 0.);
+        assert_eq!(value_at(b, px(324.), (0., 100.)), 100.);
+        assert_eq!(value_at(b, px(170.), (0., 100.)), 50.);
+        assert_eq!(value_at(b, px(170.), (20., 40.)), 30.);
+    }
+}

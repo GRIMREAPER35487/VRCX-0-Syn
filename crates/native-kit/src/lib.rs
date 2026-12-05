@@ -8,6 +8,7 @@
 pub mod components;
 pub mod forms;
 pub mod input;
+pub mod layout;
 pub mod overlay;
 pub mod theme;
 
@@ -23,6 +24,7 @@ pub struct Assets;
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
         let bytes: Option<&'static [u8]> = match path {
+            "icons/calendar.svg" => Some(include_bytes!("../assets/icons/calendar.svg")),
             "icons/check.svg" => Some(include_bytes!("../assets/icons/check.svg")),
             "icons/chevron-down.svg" => Some(include_bytes!("../assets/icons/chevron-down.svg")),
             "icons/loader-circle.svg" => Some(include_bytes!("../assets/icons/loader-circle.svg")),
