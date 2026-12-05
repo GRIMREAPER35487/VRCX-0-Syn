@@ -57,14 +57,15 @@ const TYPES: [&str; 4] = ["Joined", "Left", "Location", "Avatar change"];
 const WORLDS: [&str; 4] = ["The Great Pug", "Midnight Rooftop", "Black Cat", "Home"];
 
 /// The web specimen's `LOG_ROWS` (`src/kit-gallery/table.tsx`) for 30
-/// rows; longer logs go back a minute a row.
+/// rows; longer logs are a minute a row, from 12/01 00:00.
 fn log_rows(n: usize) -> Vec<LogRow> {
     (0..n)
         .map(|i| {
             let date = if n <= 30 {
                 format!("12/05 {:02}:{:02}", 23 - i / 2, (i * 7) % 60)
             } else {
-                let m = 5 * 24 * 60 - 1 - i;
+                // Minutes since 12/01 00:00, newest first.
+                let m = n - 1 - i;
                 format!("12/{:02} {:02}:{:02}", m / 1440 + 1, m / 60 % 24, m % 60)
             };
             LogRow([

@@ -547,7 +547,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             .horizontal()
             .flex_1()
             .min_h(px(0.))
-            .bg(p.get("background"))
+            .bg(p.get("vrcx-0-main-content-surface"))
             .overflow_hidden()
             .child(
                 div()
