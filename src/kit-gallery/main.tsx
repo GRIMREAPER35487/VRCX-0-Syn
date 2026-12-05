@@ -171,7 +171,7 @@ const params = new URLSearchParams(location.search);
 const theme = params.get('theme');
 /** `?scroll=PX` opens the panel scrolled, for screenshots. */
 const initialScroll = Number(params.get('scroll') ?? 0);
-/** `?page=menus|dialog|alert|forms|layout|table`: overlays held open instead of the specimens. */
+/** `?page=menus|dialog|alert|forms|layout|table|table-states`: overlays held open instead of the specimens. */
 const page = params.get('page');
 
 /** One theme per document, like the app: VRCX-0's derived colours are

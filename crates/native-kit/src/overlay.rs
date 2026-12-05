@@ -347,6 +347,8 @@ pub struct MenuItem {
     checked: Option<bool>,
     destructive: bool,
     disabled: bool,
+    inset: bool,
+    keep_open: bool,
     on_select: Option<Action>,
 }
 
@@ -358,6 +360,8 @@ impl MenuItem {
             checked: None,
             destructive: false,
             disabled: false,
+            inset: false,
+            keep_open: false,
             on_select: None,
         }
     }
@@ -380,6 +384,16 @@ impl MenuItem {
     }
     pub fn on_select(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
+        self
+    }
+    /// `inset`: lined up with the text of checkbox rows (`pl-7`).
+    pub fn inset(mut self) -> Self {
+        self.inset = true;
+        self
+    }
+    /// Choosing it leaves the menu open (`closeOnClick={false}`).
+    pub fn keep_open(mut self) -> Self {
+        self.keep_open = true;
         self
     }
 }
@@ -482,7 +496,7 @@ fn menu_surface(
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .pl(px(6.))
+                        .pl(px(if item.inset { 28. } else { 6. }))
                         .pr(px(if item.checked.is_some() { 32. } else { 6. }))
                         .py(px(4.))
                         .rounded(radius_md())
@@ -526,6 +540,9 @@ fn menu_surface(
                         if let Some(MenuEntry::Item(item)) = entries.get(i) {
                             if let Some(on_select) = &item.on_select {
                                 on_select(window, cx);
+                            }
+                            if item.keep_open {
+                                return;
                             }
                         }
                         close(window, cx);
@@ -576,11 +593,16 @@ fn menu_surface(
                                 if let Some(on_select) = &item.on_select {
                                     on_select(window, cx);
                                 }
+                                if item.keep_open {
+                                    return;
+                                }
                             }
                             close(window, cx);
                         }
                     }
                     "escape" => close(window, cx),
+                    // Kept by the menu (`role="menu"` blocks page keys).
+                    "left" | "right" => {}
                     _ => return,
                 }
                 cx.stop_propagation();

@@ -2,8 +2,10 @@
 //! `/kit-gallery.html`, so the two can be compared side by side.
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
-//!       [--page menus|dialog|alert|forms|layout|table|long] [--tab N]
+//!       [--page menus|dialog|alert|forms|layout|table|table-states|long] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
+//!
+//! A drag ending in `!` is held (no release); `r:x,y` is a right click.
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
 
@@ -47,6 +49,8 @@ struct Gallery {
     start_with_windows: bool,
     log: Entity<DataTableState<LogRow>>,
     long: Entity<DataTableState<LogRow>>,
+    /// `table-states`: selected and expanded rows, striped rows, empty.
+    states: [Entity<DataTableState<LogRow>>; 3],
 }
 
 /// A game-log row: date, type, name, detail.
@@ -76,6 +80,13 @@ fn log_rows(n: usize) -> Vec<LogRow> {
             ])
         })
         .collect()
+}
+
+/// `StatesTable` in `src/kit-gallery/table.tsx`: the first four rows, unsorted.
+fn states_table(n: usize) -> DataTableState<LogRow> {
+    let mut t = log_table(n);
+    t.set_sort(0, None);
+    t
 }
 
 fn log_table(n: usize) -> DataTableState<LogRow> {
@@ -269,6 +280,15 @@ impl Gallery {
             start_with_windows: true,
             log: cx.new(|_| log_table(30)),
             long: cx.new(|_| log_table(10_000)),
+            states: [
+                cx.new(|_| {
+                    let mut t = states_table(4);
+                    t.toggle_expanded(2);
+                    t
+                }),
+                cx.new(|_| states_table(4)),
+                cx.new(|_| states_table(0)),
+            ],
         }
     }
 }
@@ -305,6 +325,32 @@ impl Gallery {
                         .size_full(),
                 )
                 .into_any_element(),
+            "table-states" => {
+                let selected = log_rows(2)[1].0[0].clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.))
+                    .child(
+                        DataTable::new("states-a", &self.states[0])
+                            .unpaginated()
+                            .selected(move |r| r.0[0] == selected)
+                            .expandable(|r, _, _| {
+                                format!("Joined from {}", r.0[3]).into_any_element()
+                            }),
+                    )
+                    .child(
+                        DataTable::new("states-b", &self.states[1])
+                            .unpaginated()
+                            .striped(true),
+                    )
+                    .child(
+                        DataTable::new("states-c", &self.states[2])
+                            .unpaginated()
+                            .empty_text("No entries"),
+                    )
+                    .into_any_element()
+            }
             // Native only: 10,000 rows in one virtual list.
             "long" => div()
                 .h(px(600.))
@@ -770,19 +816,29 @@ fn main() {
     }
     // `--drag "200,400>240,400"`: left-button drags in window pixels, after
     // the keys, to check scrubbing and sliders without a mouse.
-    let drags: Vec<((f32, f32), (f32, f32))> = args
+    // (right click, held, from, to)
+    type Drag = (bool, bool, (f32, f32), (f32, f32));
+    let drags: Vec<Drag> = args
         .iter()
         .position(|a| a == "--drag")
         .and_then(|i| args.get(i + 1))
         .map(|list| {
             list.split(';')
                 .filter_map(|d| {
-                    let (a, b) = d.split_once('>')?;
                     let pt = |s: &str| -> Option<(f32, f32)> {
                         let (x, y) = s.split_once(',')?;
                         Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
                     };
-                    Some((pt(a)?, pt(b)?))
+                    if let Some(at) = d.trim().strip_prefix("r:") {
+                        let at = pt(at)?;
+                        return Some((true, false, at, at));
+                    }
+                    let (held, d) = match d.trim().strip_suffix('!') {
+                        Some(d) => (true, d),
+                        None => (false, d),
+                    };
+                    let (a, b) = d.split_once('>')?;
+                    Some((false, held, pt(a)?, pt(b)?))
                 })
                 .collect()
         })
@@ -848,11 +904,16 @@ fn main() {
                             .timer(std::time::Duration::from_millis(60))
                             .await;
                     }
-                    for ((x0, y0), (x1, y1)) in drags {
+                    for (right, held, (x0, y0), (x1, y1)) in drags {
                         let any: gpui::AnyWindowHandle = window.into();
+                        let button = if right {
+                            gpui::MouseButton::Right
+                        } else {
+                            gpui::MouseButton::Left
+                        };
                         let mut events =
                             vec![gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
-                                button: gpui::MouseButton::Left,
+                                button,
                                 position: point(px(x0), px(y0)),
                                 click_count: 1,
                                 ..Default::default()
@@ -861,16 +922,18 @@ fn main() {
                             let t = step as f32 / 10.;
                             events.push(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
                                 position: point(px(x0 + (x1 - x0) * t), px(y0 + (y1 - y0) * t)),
-                                pressed_button: Some(gpui::MouseButton::Left),
+                                pressed_button: Some(button),
                                 ..Default::default()
                             }));
                         }
-                        events.push(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                            button: gpui::MouseButton::Left,
-                            position: point(px(x1), px(y1)),
-                            click_count: 1,
-                            ..Default::default()
-                        }));
+                        if !held {
+                            events.push(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                button,
+                                position: point(px(x1), px(y1)),
+                                click_count: 1,
+                                ..Default::default()
+                            }));
+                        }
                         for event in events {
                             let _ = any.update(cx, move |_, window, cx| {
                                 window.dispatch_event(event, cx);

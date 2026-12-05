@@ -60,7 +60,7 @@ import {
 
 import { FormSpecimens } from './forms';
 import { LayoutSpecimens } from './layout';
-import { TableSpecimen } from './table';
+import { TableSpecimen, TableStatesSpecimen } from './table';
 
 const STATUSES = ['Online', 'Join me', 'Ask me', 'Busy', 'Offline'];
 
@@ -217,5 +217,6 @@ export function OverlaySpecimens({ page }: { page: string }) {
     if (page === 'forms') return <FormSpecimens />;
     if (page === 'layout') return <LayoutSpecimens />;
     if (page === 'table') return <TableSpecimen />;
+    if (page === 'table-states') return <TableStatesSpecimen />;
     return <Menus />;
 }

@@ -100,7 +100,7 @@ impl Ring {
 pub(crate) type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The focus handle kept for `key`, a Tab stop when first made.
-fn focus_for(key: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+pub(crate) fn focus_for(key: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
     window
         .use_keyed_state(
             ElementId::NamedChild(Arc::new(key.clone()), "focus".into()),
@@ -1223,6 +1223,12 @@ impl RenderOnce for SelectTrigger {
         if let Some(on_click) = self.on_click {
             el = el.on_click(move |e, w, cx| on_click(e, w, cx));
         }
+        // A combobox keeps ←/→ (they do not turn a table's pages).
+        el = el.on_key_down(|e: &KeyDownEvent, _, cx| {
+            if matches!(e.keystroke.key.as_str(), "left" | "right") {
+                cx.stop_propagation();
+            }
+        });
         // Opened from the keyboard by the select around it (Enter, Space).
         let ring = Ring::standard(theme(cx).palette());
         tab_stop(

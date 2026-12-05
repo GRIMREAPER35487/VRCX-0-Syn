@@ -1,7 +1,11 @@
-// Data table specimen: `?theme=light&page=table`, built from the app's own
-// data-table pieces the way the game log is. The native gallery draws the
-// same table (`kit-gallery -- --page table`).
-import { useState } from 'react';
+// Data table specimens, built from the app's own data-table pieces the way
+// the game log and feed are. The native gallery draws the same tables
+// (`kit-gallery -- --page table|table-states`).
+//
+// `?page=table`: sorting, resizing, column drag, column menu, pagination.
+// `?page=table-states`: a selected row, an expanded row, striped rows
+// (`is-striped-table`) and an empty table.
+import { Fragment, useState } from 'react';
 
 import type { AppColumnDef } from '@/components/data-table/appTable';
 import { useAppTable } from '@/components/data-table/appTable';
@@ -9,7 +13,11 @@ import { DataTableSortButton } from '@/components/data-table/DataTableSortButton
 import {
     DATA_TABLE_METADATA_CELL_CLASS_NAME,
     DATA_TABLE_PRIMARY_CELL_CLASS_NAME,
+    DataTableCell,
+    DataTableColumnDndProvider,
     DataTableColumnSizeColGroup,
+    DataTableColumnSortableContext,
+    DataTableEmptyRow,
     DataTableHeader,
     DataTablePagination,
     DataTableRow,
@@ -105,25 +113,33 @@ export function TableSpecimen() {
         <div className="flex h-[600px] flex-col gap-3">
             <DataTableSurface>
                 <DataTableScrollArea>
-                    <Table
-                        className="table-fixed"
-                        style={getDataTableSizingStyle(table)}
-                    >
-                        <DataTableColumnSizeColGroup table={table} />
-                        <DataTableHeader table={table} />
-                        <TableBody>
-                            {table.getRowModel().rows.map((row) => (
-                                <DataTableRow key={row.id}>
-                                    {row.getVisibleCells().map((cell) => (
-                                        <ResizableTableCell
-                                            key={cell.id}
-                                            cell={cell}
-                                        />
-                                    ))}
-                                </DataTableRow>
-                            ))}
-                        </TableBody>
-                    </Table>
+                    <DataTableColumnDndProvider table={table}>
+                        <Table
+                            className="table-fixed"
+                            style={getDataTableSizingStyle(table)}
+                        >
+                            <DataTableColumnSizeColGroup table={table} />
+                            <DataTableHeader table={table} />
+                            <TableBody>
+                                {table.getRowModel().rows.map((row) => (
+                                    <DataTableRow key={row.id}>
+                                        <DataTableColumnSortableContext
+                                            table={table}
+                                        >
+                                            {row
+                                                .getVisibleCells()
+                                                .map((cell) => (
+                                                    <ResizableTableCell
+                                                        key={cell.id}
+                                                        cell={cell}
+                                                    />
+                                                ))}
+                                        </DataTableColumnSortableContext>
+                                    </DataTableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    </DataTableColumnDndProvider>
                 </DataTableScrollArea>
             </DataTableSurface>
             <DataTablePagination
@@ -139,6 +155,86 @@ export function TableSpecimen() {
                     setPagination({ pageIndex: 0, pageSize: Number(value) })
                 }
             />
+        </div>
+    );
+}
+
+/** A small table: row 1 selected, row 2 expanded, optionally striped. */
+function StatesTable({
+    rows,
+    striped = false
+}: {
+    rows: LogRow[];
+    striped?: boolean;
+}) {
+    const table = useAppTable<LogRow>({
+        columns: COLUMNS,
+        data: rows,
+        enableColumnResizing: true,
+        columnResizeMode: 'onChange'
+    });
+    return (
+        <div className={striped ? 'is-striped-table flex' : 'flex'}>
+            <DataTableSurface>
+                <DataTableScrollArea>
+                    <Table
+                        className="table-fixed"
+                        style={getDataTableSizingStyle(table)}
+                    >
+                        <DataTableColumnSizeColGroup table={table} />
+                        <DataTableHeader table={table} />
+                        <TableBody>
+                            {table.getRowModel().rows.length ? (
+                                table.getRowModel().rows.map((row, index) => (
+                                    <Fragment key={row.id}>
+                                        <DataTableRow
+                                            data-state={
+                                                !striped && index === 1
+                                                    ? 'selected'
+                                                    : undefined
+                                            }
+                                            className={
+                                                striped ? '' : 'cursor-pointer'
+                                            }
+                                        >
+                                            {row
+                                                .getVisibleCells()
+                                                .map((cell) => (
+                                                    <ResizableTableCell
+                                                        key={cell.id}
+                                                        cell={cell}
+                                                    />
+                                                ))}
+                                        </DataTableRow>
+                                        {!striped && index === 2 ? (
+                                            <DataTableRow data-state="expanded">
+                                                <DataTableCell colSpan={4}>
+                                                    Joined from{' '}
+                                                    {row.original.detail}
+                                                </DataTableCell>
+                                            </DataTableRow>
+                                        ) : null}
+                                    </Fragment>
+                                ))
+                            ) : (
+                                <DataTableEmptyRow colSpan={4}>
+                                    No entries
+                                </DataTableEmptyRow>
+                            )}
+                        </TableBody>
+                    </Table>
+                </DataTableScrollArea>
+            </DataTableSurface>
+        </div>
+    );
+}
+
+export function TableStatesSpecimen() {
+    return (
+        <div className="flex flex-col gap-6">
+            <StatesTable rows={LOG_ROWS.slice(0, 4)} />
+            <StatesTable rows={LOG_ROWS.slice(0, 4)} striped />
+            <StatesTable rows={[]} />
         </div>
     );
 }
