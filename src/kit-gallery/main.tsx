@@ -31,6 +31,7 @@ import { Textarea } from '@/ui/shadcn/textarea';
 import { ToggleGroup, ToggleGroupItem } from '@/ui/shadcn/toggle-group';
 
 import { exportNativeTheme } from './exportTheme';
+import { OverlaySpecimens } from './overlays';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
     return (
@@ -170,6 +171,8 @@ const params = new URLSearchParams(location.search);
 const theme = params.get('theme');
 /** `?scroll=PX` opens the panel scrolled, for screenshots. */
 const initialScroll = Number(params.get('scroll') ?? 0);
+/** `?page=menus|dialog|alert`: overlays held open instead of the specimens. */
+const page = params.get('page');
 
 /** One theme per document, like the app: VRCX-0's derived colours are
  * resolved at the root, so a dark area inside a light page would be wrong. */
@@ -183,7 +186,7 @@ function Panel() {
             className="bg-background text-foreground h-full w-[560px] overflow-auto p-6"
             style={{ fontFamily: "'Geist Variable', system-ui" }}
         >
-            <Specimens />
+            {page ? <OverlaySpecimens page={page} /> : <Specimens />}
         </div>
     );
 }

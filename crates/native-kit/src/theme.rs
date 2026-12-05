@@ -119,6 +119,12 @@ impl KitTheme {
         }
     }
 
+    /// The dark palette whatever the mode: menus and the select list are
+    /// always dark in VRCX-0 (`dark` on their popups).
+    pub fn dark_palette(&self) -> &Palette {
+        &self.dark
+    }
+
     pub fn is_dark(&self) -> bool {
         self.mode == Mode::Dark
     }

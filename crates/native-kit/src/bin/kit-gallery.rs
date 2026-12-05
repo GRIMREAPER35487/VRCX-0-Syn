@@ -2,15 +2,22 @@
 //! `/kit-gallery.html`, so the two can be compared side by side.
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
+//!       [--page menus|dialog|alert]
+//!
+//! `--page` shows overlays held open, laid out like `?page=` on the web page.
 
 use gpui::{
-    div, point, prelude::*, px, size, App, Bounds, Context, Entity, FontWeight, ScrollHandle,
-    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
+    div, point, prelude::*, px, size, AnyElement, App, Bounds, Context, Entity, FontWeight,
+    ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::Root;
 use vrcx_0_native_kit::components::*;
 use vrcx_0_native_kit::input::{input_state, text_area, text_input, textarea_state};
+use vrcx_0_native_kit::overlay::{
+    popover_header, Align, ContextMenu, Dialog, DialogHandle, DropdownMenu, HoverCard, MenuItem,
+    Popover, Select, Tooltip,
+};
 use vrcx_0_native_kit::theme::{text, FONT};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
 
@@ -24,11 +31,99 @@ struct Gallery {
     disabled: Entity<InputState>,
     note: Entity<TextareaState>,
     scroll: ScrollHandle,
+    page: Option<String>,
+    status: usize,
+    dialog: DialogHandle,
+    alert: DialogHandle,
+}
+
+const STATUSES: [&str; 5] = ["Online", "Join me", "Ask me", "Busy", "Offline"];
+
+fn friend_menu(menu: DropdownMenu) -> DropdownMenu {
+    menu.width(192.)
+        .label("Friend")
+        .entry(MenuItem::new("View profile").shortcut("Ctrl P"))
+        .entry(MenuItem::new("Invite"))
+        .entry(MenuItem::new("Request invite"))
+        .entry(MenuItem::new("Favorite").checked(true))
+        .entry(MenuItem::new("Join").disabled(true))
+        .separator()
+        .entry(MenuItem::new("Unfriend").destructive())
+}
+
+fn instance_popover(popover: Popover) -> Popover {
+    popover.align(Align::Start).content(|close, _, cx| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(popover_header("Instance", "Friends+ · 12 / 32 players", cx))
+            .child(
+                Button::new("join", "Join")
+                    .size(ButtonSize::Sm)
+                    .on_click(move |_, w, cx| close(w, cx)),
+            )
+    })
+}
+
+fn friend_card(card: HoverCard) -> HoverCard {
+    card.content(|_, cx| {
+        let p = theme(cx).palette().clone();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(div().font_weight(FontWeight::MEDIUM).child("Ayla"))
+            .child(
+                div()
+                    .text_color(p.get("muted-foreground"))
+                    .child("In The Great Pug · 4 friends here"),
+            )
+    })
+}
+
+fn edit_note(handle: &DialogHandle) -> Dialog {
+    let (cancel, save) = (handle.clone(), handle.clone());
+    Dialog::new(handle, "Edit note")
+        .description("Notes are stored on this computer only.")
+        .body(div().child("Met at the meetup on Saturday."))
+        .footer(
+            Button::new("cancel", "Cancel")
+                .variant(ButtonVariant::Outline)
+                .on_click(move |_, w, cx| cancel.close(w, cx)),
+        )
+        .footer(Button::new("save", "Save").on_click(move |_, w, cx| save.close(w, cx)))
+}
+
+fn unfriend(handle: &DialogHandle) -> Dialog {
+    let (cancel, ok) = (handle.clone(), handle.clone());
+    Dialog::alert(handle, "Unfriend Ayla?")
+        .description("You can send a new friend request later.")
+        .footer(
+            Button::new("a-cancel", "Cancel")
+                .variant(ButtonVariant::Outline)
+                .on_click(move |_, w, cx| cancel.close(w, cx)),
+        )
+        .footer(
+            Button::new("a-ok", "Unfriend")
+                .variant(ButtonVariant::Destructive)
+                .on_click(move |_, w, cx| ok.close(w, cx)),
+        )
+}
+
+fn at(x: f32, y: f32, child: impl IntoElement) -> gpui::Div {
+    div().absolute().left(px(x)).top(px(y)).child(child)
 }
 
 impl Gallery {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(page: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let dialog = DialogHandle::new(page.as_deref() == Some("dialog"));
+        let alert = DialogHandle::new(page.as_deref() == Some("alert"));
         Self {
+            page,
+            status: 2,
+            dialog,
+            alert,
             switches: [false, true, true, true],
             checks: [false, true, true],
             tab: 0,
@@ -58,10 +153,138 @@ fn row() -> gpui::Div {
     div().flex().flex_wrap().items_center().gap(px(8.))
 }
 
+impl Gallery {
+    /// The web page's `?page=` layouts, overlays held open.
+    fn page(&self, page: &str) -> AnyElement {
+        match page {
+            "dialog" => edit_note(&self.dialog).into_any_element(),
+            "alert" => unfriend(&self.alert).into_any_element(),
+            _ => div()
+                .relative()
+                .h(px(940.))
+                .child(at(
+                    24.,
+                    56.,
+                    Tooltip::new(
+                        "tip",
+                        Button::new("tip-b", "Tooltip").variant(ButtonVariant::Outline),
+                        "Copy the world link",
+                    )
+                    .open(true),
+                ))
+                .child(at(
+                    24.,
+                    120.,
+                    friend_menu(DropdownMenu::new(
+                        "menu",
+                        Button::new("menu-b", "Menu").variant(ButtonVariant::Outline),
+                    ))
+                    .default_open(true),
+                ))
+                .child(at(
+                    300.,
+                    120.,
+                    Select::new("status", STATUSES, 2, 160.).default_open(true),
+                ))
+                .child(at(
+                    24.,
+                    480.,
+                    instance_popover(Popover::new(
+                        "pop",
+                        Button::new("pop-b", "Popover").variant(ButtonVariant::Outline),
+                    ))
+                    .default_open(true),
+                ))
+                .child(at(
+                    24.,
+                    700.,
+                    friend_card(HoverCard::new(
+                        "card",
+                        Button::new("card-b", "Hover card").variant(ButtonVariant::Link),
+                    ))
+                    .open(true),
+                ))
+                .into_any_element(),
+        }
+    }
+
+    /// Overlays to try: hover, click, right-click, keyboard.
+    fn overlays(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let view = cx.entity();
+        let (dialog, alert) = (self.dialog.clone(), self.alert.clone());
+        let p = theme(cx).palette().clone();
+        section("Overlays (try them)", cx)
+            .child(
+                row()
+                    .child(Tooltip::new(
+                        "i-tip",
+                        Button::new("i-tip-b", "Tooltip").variant(ButtonVariant::Outline),
+                        "Copy the world link",
+                    ))
+                    .child(friend_menu(DropdownMenu::new(
+                        "i-menu",
+                        Button::new("i-menu-b", "Menu").variant(ButtonVariant::Outline),
+                    )))
+                    .child(
+                        Select::new("i-status", STATUSES, self.status, 160.).on_change(
+                            move |i, _, cx| {
+                                view.update(cx, |g, cx| {
+                                    g.status = i;
+                                    cx.notify();
+                                })
+                            },
+                        ),
+                    )
+                    .child(instance_popover(Popover::new(
+                        "i-pop",
+                        Button::new("i-pop-b", "Popover").variant(ButtonVariant::Outline),
+                    )))
+                    .child(friend_card(HoverCard::new(
+                        "i-card",
+                        Button::new("i-card-b", "Hover card").variant(ButtonVariant::Link),
+                    )))
+                    .child(
+                        Button::new("i-dialog", "Dialog")
+                            .variant(ButtonVariant::Outline)
+                            .on_click(move |_, w, cx| dialog.open(w, cx)),
+                    )
+                    .child(
+                        Button::new("i-alert", "Alert dialog")
+                            .variant(ButtonVariant::Outline)
+                            .on_click(move |_, w, cx| alert.open(w, cx)),
+                    ),
+            )
+            .child(
+                ContextMenu::new(
+                    "i-context",
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(72.))
+                        .rounded(px(10.))
+                        .border_1()
+                        .border_dashed()
+                        .border_color(p.get("border"))
+                        .text_color(p.get("muted-foreground"))
+                        .child("Right-click here"),
+                )
+                .label("World")
+                .entry(MenuItem::new("Copy link").shortcut("Ctrl C"))
+                .entry(MenuItem::new("Open in browser"))
+                .separator()
+                .entry(MenuItem::new("Remove from favorites").destructive()),
+            )
+            .child(edit_note(&self.dialog))
+            .child(unfriend(&self.alert))
+    }
+}
+
 impl Render for Gallery {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let p = t.palette().clone();
+        let _ = &p;
         let dark = t.is_dark();
         let view = cx.entity();
 
@@ -247,7 +470,19 @@ impl Render for Gallery {
                         AlertVariant::Destructive,
                         cx,
                     )),
-            );
+            )
+            .child(self.overlays(cx));
+
+        if let Some(page) = self.page.clone() {
+            return div()
+                .size_full()
+                .font_family(FONT)
+                .text_size(px(text::BASE))
+                .bg(p.get("background"))
+                .text_color(p.get("foreground"))
+                .child(div().w(px(560.)).p(px(24.)).child(self.page(&page)))
+                .into_any_element();
+        }
 
         div()
             .size_full()
@@ -266,6 +501,7 @@ impl Render for Gallery {
                     .track_scroll(&self.scroll)
                     .child(div().w(px(560.)).p(px(24.)).child(specimens)),
             )
+            .into_any_element()
     }
 }
 
@@ -282,13 +518,24 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0.);
+    let page = args
+        .iter()
+        .position(|a| a == "--page")
+        .and_then(|i| args.get(i + 1))
+        .cloned();
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             vrcx_0_native_kit::init(mode, cx);
+            // `--page` matches the web capture's window (820x1000 outside, Chrome).
+            let (w, h) = if page.is_some() {
+                (806., 962.)
+            } else {
+                (580., 1000.)
+            };
             let bounds = Bounds {
                 origin: point(px(80.), px(10.)),
-                size: size(px(580.), px(1000.)),
+                size: size(px(w), px(h)),
             };
             cx.open_window(
                 WindowOptions {
@@ -300,7 +547,7 @@ fn main() {
                     ..Default::default()
                 },
                 |window, cx| {
-                    let gallery = cx.new(|cx| Gallery::new(window, cx));
+                    let gallery = cx.new(|cx| Gallery::new(page, window, cx));
                     gallery
                         .read(cx)
                         .scroll

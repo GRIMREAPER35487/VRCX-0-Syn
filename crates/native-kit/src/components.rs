@@ -29,7 +29,7 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-fn corners<E: Styled>(mut el: E, tl: Pixels, tr: Pixels, br: Pixels, bl: Pixels) -> E {
+pub(crate) fn corners<E: Styled>(mut el: E, tl: Pixels, tr: Pixels, br: Pixels, bl: Pixels) -> E {
     let style = el.style();
     style.corner_radii.top_left = Some(tl.into());
     style.corner_radii.top_right = Some(tr.into());
@@ -38,11 +38,11 @@ fn corners<E: Styled>(mut el: E, tl: Pixels, tr: Pixels, br: Pixels, bl: Pixels)
     el
 }
 
-fn text_xs<E: Styled>(el: E) -> E {
+pub(crate) fn text_xs<E: Styled>(el: E) -> E {
     el.text_size(px(text::XS)).line_height(px(text::XS_LINE))
 }
 
-fn text_sm<E: Styled>(el: E) -> E {
+pub(crate) fn text_sm<E: Styled>(el: E) -> E {
     el.text_size(px(text::SM)).line_height(px(text::SM_LINE))
 }
 
@@ -103,7 +103,20 @@ pub struct Button {
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
+    expanded: bool,
     on_click: Option<ClickHandler>,
+}
+
+/// A trigger that shows when its menu or popover is open (`aria-expanded`).
+pub trait Expandable: IntoElement + 'static {
+    fn expanded(self, expanded: bool) -> Self;
+}
+
+impl Expandable for Button {
+    fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = expanded;
+        self
+    }
 }
 
 impl Button {
@@ -114,6 +127,7 @@ impl Button {
             variant: ButtonVariant::Default,
             size: ButtonSize::Default,
             disabled: false,
+            expanded: false,
             on_click: None,
         }
     }
@@ -232,7 +246,13 @@ impl RenderOnce for Button {
             .rounded(radius)
             .border_1()
             .border_color(look.border)
-            .bg(look.bg)
+            // `aria-expanded` takes the hover colour (`bg-muted`, ghost's
+            // pressed surface) while the trigger's popup is open.
+            .bg(if self.expanded {
+                look.hover_bg
+            } else {
+                look.bg
+            })
             .text_color(look.fg)
             .text_size(px(size))
             .line_height(px(if size < text::SM {

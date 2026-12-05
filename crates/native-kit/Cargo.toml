@@ -13,5 +13,6 @@ path = "src/bin/kit-gallery.rs"
 gpui = { package = "gpui-pre", version = "=0.3.15" }
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15" }
 gpui-component = "=0.12.0"
+gpui-base = "=0.12.0"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
