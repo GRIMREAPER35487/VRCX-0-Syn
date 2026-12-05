@@ -555,3 +555,106 @@ fn gate_batch_allows_join_for_non_online_presence_but_not_request_invite() {
     assert!(output.targets[0].can_open_in_game);
     assert!(!output.targets[0].can_request_invite);
 }
+
+const DETAILS_WORLD: &str = "wrld_12345678-1234-1234-1234-1234567890ab";
+const DETAILS_INSTANCE: &str = "12345~hidden(usr_owner)~region(jp)";
+
+fn details_location() -> String {
+    format!("{DETAILS_WORLD}:{DETAILS_INSTANCE}")
+}
+
+#[tokio::test]
+async fn launch_details_do_not_fabricate_a_short_url_for_a_secure_token() {
+    let api = MockApi::default();
+    let details =
+        resolve_instance_launch_details(&api, &details_location(), "", "secureToken").await;
+    assert_eq!(details.short_name, "");
+    assert_eq!(details.short_url, "");
+    assert_eq!(details.launch_token, "secureToken");
+    assert_eq!(
+        details.vrc_url,
+        format!(
+            "vrchat://launch?id={}&shortName=secureToken",
+            details_location()
+        )
+    );
+    assert!(api.short_name_calls.is_empty());
+}
+
+#[tokio::test]
+async fn launch_details_fetch_the_short_name_once_when_none_is_given() {
+    let api = MockApi::default();
+    let details = resolve_instance_launch_details(&api, &details_location(), "", "").await;
+    assert_eq!(details.location, details_location());
+    assert_eq!(details.short_name, "resolvedTok");
+    assert_eq!(details.launch_token, "resolvedTok");
+    assert_eq!(details.short_url, "https://vrch.at/resolvedTok");
+    assert!(details.url.ends_with("&shortName=resolvedTok"));
+    assert_eq!(
+        details.vrc_url,
+        format!(
+            "vrchat://launch?id={}&shortName=resolvedTok",
+            details_location()
+        )
+    );
+    assert_eq!(api.short_name_calls.len(), 1);
+}
+
+#[tokio::test]
+async fn launch_details_keep_the_location_when_the_lookup_fails() {
+    let api = MockApi {
+        short_name_status: 500,
+        short_name_body: r#"{"error":{"message":"unavailable"}}"#.to_string(),
+        ..MockApi::default()
+    };
+    let details = resolve_instance_launch_details(&api, &details_location(), "", "").await;
+    assert_eq!(details.tag, details_location());
+    assert_eq!(details.location, details_location());
+    assert_eq!(details.short_name, "");
+    assert_eq!(details.launch_token, "");
+    assert_eq!(
+        details.vrc_url,
+        format!("vrchat://launch?id={}", details_location())
+    );
+}
+
+#[tokio::test]
+async fn launch_details_read_web_launch_urls() {
+    let api = MockApi::default();
+    let url = format!(
+        "https://vrchat.com/home/launch?worldId={DETAILS_WORLD}&instanceId=12345~hidden%28usr_owner%29~region%28jp%29&shortName=freshTok"
+    );
+    let details = resolve_instance_launch_details(&api, &url, "", "").await;
+    assert_eq!(details.tag, url);
+    assert_eq!(details.location, details_location());
+    assert_eq!(details.short_name, "freshTok");
+    assert_eq!(details.launch_token, "freshTok");
+    assert!(api.short_name_calls.is_empty());
+}
+
+#[tokio::test]
+async fn launch_details_are_empty_for_non_instances() {
+    let api = MockApi::default();
+    let details = resolve_instance_launch_details(&api, " offline ", "", "").await;
+    assert_eq!(details.tag, "offline");
+    assert_eq!(details.location, "offline");
+    assert_eq!(details.vrc_url, "");
+}
+
+#[tokio::test]
+async fn vrc_launch_url_refreshes_public_short_names_and_keeps_private_tokens() {
+    let api = MockApi::default();
+    let public = format!("{DETAILS_WORLD}:12345~region(eu)");
+    assert_eq!(
+        resolve_vrc_launch_url(&api, &public, "stale").await,
+        format!("vrchat://launch?id={public}&shortName=resolvedTok")
+    );
+    assert_eq!(
+        resolve_vrc_launch_url(&api, &details_location(), "privateTok").await,
+        format!(
+            "vrchat://launch?id={}&shortName=privateTok",
+            details_location()
+        )
+    );
+    assert_eq!(api.short_name_calls.len(), 1);
+}

@@ -1,7 +1,7 @@
 #![allow(non_snake_case)]
 
 use tauri::State;
-use vrcx_0_application::game::{InstanceLaunchInput, InstanceLaunchOutcome};
+use vrcx_0_application::game::{InstanceLaunchDetails, InstanceLaunchInput, InstanceLaunchOutcome};
 
 use crate::error::AppError;
 use crate::state::AppState;
@@ -96,6 +96,37 @@ pub async fn app__vrchat_instance_join(
         .join(input)
         .await
         .map_err(AppError::from)
+}
+
+/// What the launch dialog shows for an instance (links, short name, token).
+#[tauri::command]
+#[specta::specta]
+pub async fn app__vrchat_instance_launch_details(
+    state: State<'_, AppState>,
+    tag: String,
+    short_name: String,
+    launch_token: String,
+) -> Result<InstanceLaunchDetails, AppError> {
+    Ok(state
+        .runtime_host()
+        .instance_launch()
+        .launch_details(&tag, &short_name, &launch_token)
+        .await)
+}
+
+/// The `vrchat://launch` URL to start the game into an instance.
+#[tauri::command]
+#[specta::specta]
+pub async fn app__vrchat_instance_launch_url(
+    state: State<'_, AppState>,
+    location: String,
+    short_name: String,
+) -> Result<String, AppError> {
+    Ok(state
+        .runtime_host()
+        .instance_launch()
+        .vrc_launch_url(&location, &short_name)
+        .await)
 }
 
 #[tauri::command]

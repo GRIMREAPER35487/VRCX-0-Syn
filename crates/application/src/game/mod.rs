@@ -11,6 +11,7 @@ pub use background_capabilities::{
 pub use instance_launch::{
     evaluate_instance_action_gates, join_instance_launch, InstanceActionGateTarget,
     InstanceActionGates, InstanceActionGatesBatchInput, InstanceActionGatesBatchOutput,
-    InstanceLaunchApiFuture, InstanceLaunchDeps, InstanceLaunchHttpClient, InstanceLaunchInput,
-    InstanceLaunchMode, InstanceLaunchOutcome, InstanceLaunchPipe, InstanceLaunchRuntime,
+    InstanceLaunchApiFuture, InstanceLaunchDeps, InstanceLaunchDetails, InstanceLaunchHttpClient,
+    InstanceLaunchInput, InstanceLaunchMode, InstanceLaunchOutcome, InstanceLaunchPipe,
+    InstanceLaunchRuntime,
 };

@@ -543,6 +543,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::vrchat::instances::service::app__vrchat_instance_create_options_get,
             commands::vrchat::instances::service::app__vrchat_instance_get,
             commands::vrchat::instances::service::app__vrchat_instance_join,
+            commands::vrchat::instances::service::app__vrchat_instance_launch_details,
+            commands::vrchat::instances::service::app__vrchat_instance_launch_url,
             commands::vrchat::instances::service::app__vrchat_instance_self_invite,
             commands::vrchat::instances::service::app__vrchat_instance_short_name_get,
             commands::vrchat::media::service::app__vrchat_media_avatar_gallery_image_upload,

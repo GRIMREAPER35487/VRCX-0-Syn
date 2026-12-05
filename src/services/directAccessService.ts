@@ -1,5 +1,4 @@
 import { commands, type DirectAccessTarget } from '@/platform/tauri/bindings';
-import vrchatInstanceRepository from '@/repositories/vrchatInstanceRepository';
 import {
     openAvatarDialog,
     openGroupDialog,
@@ -13,18 +12,6 @@ import { normalizeString } from '@/shared/utils/string';
 import { useLaunchStore } from '@/state/launchStore';
 
 export type DirectAccessMode = 'open' | 'detect';
-type ParsedLocation = ReturnType<typeof parseLocation>;
-
-function buildVrcLaunchUrl(location: string, shortName = '') {
-    const normalizedLocation = normalizeString(location);
-    const normalizedShortName = normalizeString(shortName);
-    let launchUrl = `vrchat://launch?id=${normalizedLocation}`;
-    if (normalizedShortName) {
-        launchUrl += `&shortName=${normalizedShortName}`;
-    }
-    return launchUrl;
-}
-
 function normalizeLaunchLocation(location: string) {
     const normalizedLocation = normalizeString(location);
     const parsed = parseLocation(normalizedLocation);
@@ -38,56 +25,6 @@ function normalizeLaunchLocation(location: string) {
         location: normalizedLocation,
         parsed
     };
-}
-
-function shouldUseProvidedLaunchToken(
-    parsed: ParsedLocation,
-    shortName: string
-) {
-    return Boolean(
-        shortName &&
-        parsed.accessType !== 'public' &&
-        parsed.groupAccessType !== 'public'
-    );
-}
-
-async function resolveInstanceLaunchToken(location: string, shortName = '') {
-    const { parsed } = normalizeLaunchLocation(location);
-    let launchToken = normalizeString(shortName || parsed.shortName);
-
-    if (shouldUseProvidedLaunchToken(parsed, launchToken)) {
-        return launchToken;
-    }
-
-    if (parsed.worldId && parsed.instanceId) {
-        try {
-            const response =
-                await vrchatInstanceRepository.getInstanceShortName({
-                    worldId: parsed.worldId,
-                    instanceId: parsed.instanceId
-                });
-            launchToken = normalizeString(
-                response.json?.shortName || response.json?.secureName
-            );
-        } catch (error) {
-            console.warn(
-                'Failed to resolve VRChat launch shortName, falling back to worldId and instanceId:',
-                error
-            );
-        }
-    }
-
-    return launchToken;
-}
-
-export async function resolveVrcLaunchUrl(location: string, shortName = '') {
-    const { location: normalizedLocation, parsed } =
-        normalizeLaunchLocation(location);
-    const launchToken = await resolveInstanceLaunchToken(
-        normalizedLocation,
-        shortName || parsed.shortName
-    );
-    return buildVrcLaunchUrl(normalizedLocation, launchToken);
 }
 
 export async function tryOpenLaunchLocation(location: string, shortName = '') {

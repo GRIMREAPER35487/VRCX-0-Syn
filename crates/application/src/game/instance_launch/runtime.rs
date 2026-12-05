@@ -3,7 +3,8 @@ use std::sync::Arc;
 use vrcx_0_application_core::Result;
 
 use super::{
-    join_instance_launch, InstanceLaunchDeps, InstanceLaunchHttpClient, InstanceLaunchInput,
+    join_instance_launch, resolve_instance_launch_details, resolve_vrc_launch_url,
+    InstanceLaunchDeps, InstanceLaunchDetails, InstanceLaunchHttpClient, InstanceLaunchInput,
     InstanceLaunchOutcome, InstanceLaunchPipe,
 };
 
@@ -30,5 +31,18 @@ impl InstanceLaunchRuntime {
             input,
         )
         .await
+    }
+
+    pub async fn launch_details(
+        &self,
+        tag: &str,
+        short_name: &str,
+        launch_token: &str,
+    ) -> InstanceLaunchDetails {
+        resolve_instance_launch_details(self.api.as_ref(), tag, short_name, launch_token).await
+    }
+
+    pub async fn vrc_launch_url(&self, location: &str, short_name: &str) -> String {
+        resolve_vrc_launch_url(self.api.as_ref(), location, short_name).await
     }
 }

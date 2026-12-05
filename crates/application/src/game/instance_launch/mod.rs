@@ -1,3 +1,4 @@
+mod details;
 mod runtime;
 mod service;
 mod types;
@@ -11,6 +12,7 @@ use std::collections::HashSet;
 #[cfg(test)]
 use vrcx_0_core::location::parse_location;
 
+pub use details::{resolve_instance_launch_details, resolve_vrc_launch_url, InstanceLaunchDetails};
 pub use runtime::InstanceLaunchRuntime;
 pub use service::{evaluate_instance_action_gates, join_instance_launch};
 pub use types::{

@@ -1586,6 +1586,22 @@ export const commands = {
         __TAURI_INVOKE<InstanceLaunchOutcome>('app__vrchat_instance_join', {
             input
         }),
+    /**  What the launch dialog shows for an instance (links, short name, token). */
+    appVrchatInstanceLaunchDetails: (
+        tag: string,
+        shortName: string,
+        launchToken: string
+    ) =>
+        __TAURI_INVOKE<InstanceLaunchDetails>(
+            'app__vrchat_instance_launch_details',
+            { tag, shortName, launchToken }
+        ),
+    /**  The `vrchat://launch` URL to start the game into an instance. */
+    appVrchatInstanceLaunchUrl: (location: string, shortName: string) =>
+        __TAURI_INVOKE<string>('app__vrchat_instance_launch_url', {
+            location,
+            shortName
+        }),
     appVrchatInstanceSelfInvite: (input: VrchatInstanceSelfInviteInput) =>
         __TAURI_INVOKE<HttpApiExecuteResponse>(
             'app__vrchat_instance_self_invite',
@@ -5965,6 +5981,21 @@ export type InstanceInviteItemResult = {
 };
 
 export type InstanceInviteItemState = 'succeeded' | 'failed';
+
+export type InstanceLaunchDetails = {
+    tag: string;
+    /**  `worldId:instanceId`, or the tag when it is not a concrete instance. */
+    location: string;
+    /**  vrchat.com launch page. */
+    url: string;
+    /**  `vrchat://launch?...` to start the game into the instance. */
+    vrcUrl: string;
+    shortName: string;
+    /**  Short name or secure name used to launch. */
+    launchToken: string;
+    /**  `https://vrch.at/<shortName>`, or empty. */
+    shortUrl: string;
+};
 
 export type InstanceLaunchInput = {
     location?: string;
