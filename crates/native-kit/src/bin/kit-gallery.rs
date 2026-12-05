@@ -103,6 +103,7 @@ fn log_table(n: usize) -> DataTableState<LogRow> {
         log_rows(n),
     )
     .sort_by("date", true)
+    .order_lock(false)
 }
 
 const STATUSES: [&str; 5] = ["Online", "Join me", "Ask me", "Busy", "Offline"];

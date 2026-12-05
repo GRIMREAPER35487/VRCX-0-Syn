@@ -15,8 +15,9 @@
 //! Not drawn: the slide of neighbouring columns while one is dragged (they
 //! jump into place) and the column-order lock.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -49,6 +50,8 @@ const DRAG_START: f32 = 6.;
 /// var(--ease-out-ui)`, `transition-delay: 100ms` on hover.
 const LINE_FADE: Duration = Duration::from_millis(160);
 const LINE_DELAY: Duration = Duration::from_millis(100);
+/// dnd-kit's sortable transition: `transform 200ms ease`.
+const SLIDE: Duration = Duration::from_millis(200);
 
 /// GPUI sets `text-xs` (13/18) 1px lower in its line than Chrome does;
 /// this lifts it back (without moving the layout).
@@ -186,13 +189,21 @@ struct LineFade {
 
 /// `cubic-bezier(0.23, 1, 0.32, 1)` (`--ease-out-ui`) at `t`.
 fn ease_out_ui(t: f32) -> f32 {
+    cubic_bezier((0.23, 1., 0.32, 1.), t)
+}
+
+/// CSS `ease` (`cubic-bezier(0.25, 0.1, 0.25, 1)`) at `t`.
+fn ease(t: f32) -> f32 {
+    cubic_bezier((0.25, 0.1, 0.25, 1.), t)
+}
+
+fn cubic_bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
     if t <= 0. {
         return 0.;
     }
     if t >= 1. {
         return 1.;
     }
-    let (x1, y1, x2, y2) = (0.23_f32, 1_f32, 0.32_f32, 1_f32);
     let bez = |a: f32, b: f32, s: f32| {
         3. * a * s * (1. - s).powi(2) + 3. * b * s * s * (1. - s) + s.powi(3)
     };
@@ -207,6 +218,26 @@ fn ease_out_ui(t: f32) -> f32 {
         }
     }
     bez(y1, y2, (lo + hi) / 2.)
+}
+
+/// A column sliding from one drag offset to another.
+#[derive(Clone, Copy)]
+struct Slide {
+    from: f32,
+    to: f32,
+    since: Instant,
+}
+
+impl Slide {
+    /// The offset now, and whether it is still moving.
+    fn at(&self) -> (f32, bool) {
+        let t = self.since.elapsed().as_secs_f32() / SLIDE.as_secs_f32();
+        if t >= 1. {
+            (self.to, false)
+        } else {
+            (self.from + (self.to - self.from) * ease(t), true)
+        }
+    }
 }
 
 impl LineFade {
@@ -242,6 +273,10 @@ pub struct DataTableState<T> {
     /// A resize drag: column, pointer x and width when it began.
     resizing: Option<(usize, Pixels, f32)>,
     dragging: Option<ColumnDrag>,
+    /// Columns sliding aside (or settling after a drop), by column.
+    slides: RefCell<HashMap<usize, Slide>>,
+    /// `meta.columnOrderLocked`; `None` when the table offers no lock.
+    order_lock: Option<bool>,
     fade: Option<LineFade>,
     /// The virtual list's rows (variable height: expanded rows grow).
     list: ListState,
@@ -268,6 +303,8 @@ impl<T: 'static> DataTableState<T> {
             page_size: 10,
             resizing: None,
             dragging: None,
+            slides: RefCell::new(HashMap::new()),
+            order_lock: None,
             fade: None,
             list: ListState::new(0, ListAlignment::Top, px(ROW_H * 4.)),
             hinted_width: std::cell::Cell::new(None),
@@ -283,6 +320,33 @@ impl<T: 'static> DataTableState<T> {
             .map(|c| (c, if desc { Sort::Desc } else { Sort::Asc }));
         self.reorder();
         self
+    }
+
+    /// Offers "Lock column order" in the header menu (the web shows it
+    /// when the table keeps `columnOrderLocked`), starting `locked`.
+    pub fn order_lock(mut self, locked: bool) -> Self {
+        self.order_lock = Some(locked);
+        self
+    }
+    pub fn order_locked(&self) -> bool {
+        self.order_lock == Some(true)
+    }
+    pub fn set_order_locked(&mut self, locked: bool) {
+        if self.order_lock.is_some() {
+            self.order_lock = Some(locked);
+            self.dragging = None;
+        }
+    }
+
+    /// `canReorder`: not locked and more than one movable visible column.
+    fn can_reorder(&self) -> bool {
+        !self.order_locked()
+            && self
+                .visible()
+                .iter()
+                .filter(|&&c| self.columns[c].movable)
+                .count()
+                > 1
     }
 
     pub fn page_size(mut self, size: usize) -> Self {
@@ -422,6 +486,7 @@ impl<T: 'static> DataTableState<T> {
         self.widths = self.columns.iter().map(|c| c.size).collect();
         self.hidden.iter_mut().for_each(|h| *h = false);
         self.column_order = (0..self.columns.len()).collect();
+        self.slides.borrow_mut().clear();
     }
 
     /// Opens or closes the detail row under `row` (an index into `rows`).
@@ -493,15 +558,90 @@ impl<T: 'static> DataTableState<T> {
         center(to) - center(a)
     }
 
-    /// Ends a column drag, moving the column where it was dropped.
+    /// Each visible column's drawn offset now, which one (by visible
+    /// position) is lifted, and whether any is still sliding. Columns ease
+    /// to their drag offsets over 200ms; the one under the pointer follows
+    /// it at once (a keyboard-moved one slides too).
+    fn offsets(&self, visible: &[usize]) -> (Option<usize>, Vec<f32>, bool) {
+        let drag = self.drag_layout(visible);
+        let pointer = self.dragging.is_some_and(|d| d.active && !d.keyboard);
+        let mut slides = self.slides.borrow_mut();
+        let mut moving = false;
+        let offsets = visible
+            .iter()
+            .enumerate()
+            .map(|(i, &c)| {
+                let target = drag.as_ref().map_or(0., |d| d.2[i]);
+                if pointer && drag.as_ref().is_some_and(|d| d.0 == i) {
+                    slides.remove(&c);
+                    return target;
+                }
+                match slides.get(&c) {
+                    Some(s) if s.to == target => {}
+                    None if target == 0. => return 0.,
+                    current => {
+                        let from = current.map_or(0., |s| s.at().0);
+                        slides.insert(
+                            c,
+                            Slide {
+                                from,
+                                to: target,
+                                since: Instant::now(),
+                            },
+                        );
+                    }
+                }
+                let (x, m) = slides[&c].at();
+                moving |= m;
+                if !m && x == 0. {
+                    slides.remove(&c);
+                }
+                x
+            })
+            .collect();
+        (drag.map(|d| d.0), offsets, moving)
+    }
+
+    /// Ends a column drag, moving the column where it was dropped; every
+    /// column then eases from where it was drawn into its new place.
     fn drop_column(&mut self) {
         let visible = self.visible();
+        let (_, offsets, _) = self.offsets(&visible);
+        let lefts = |visible: &[usize], widths: &[f32]| {
+            let mut x = 0.;
+            visible
+                .iter()
+                .map(|&c| {
+                    let l = x;
+                    x += widths[c];
+                    (c, l)
+                })
+                .collect::<HashMap<usize, f32>>()
+        };
+        let before = lefts(&visible, &self.widths);
         if let Some((a, target, _)) = self.drag_layout(&visible) {
             if a != target {
                 self.move_column(visible[a], visible[target]);
             }
         }
         self.dragging = None;
+        let after = lefts(&self.visible(), &self.widths);
+        let now = Instant::now();
+        let mut slides = self.slides.borrow_mut();
+        slides.clear();
+        for (i, &c) in visible.iter().enumerate() {
+            let from = before[&c] + offsets[i] - after[&c];
+            if from != 0. {
+                slides.insert(
+                    c,
+                    Slide {
+                        from,
+                        to: 0.,
+                        since: now,
+                    },
+                );
+            }
+        }
     }
 
     fn line_alpha(&self, column: usize) -> (f32, bool) {
@@ -709,16 +849,16 @@ fn fit_text(text: SharedString, width: f32, weight: FontWeight, window: &Window)
 /// at 60% (`opacity-60 z-10`), with an empty slot where it was.
 fn lay_out_cells(
     cells: Vec<(f32, AnyElement)>,
-    drag: &Option<(usize, usize, Vec<f32>)>,
+    (dragged, offsets): &(Option<usize>, Vec<f32>),
 ) -> Vec<AnyElement> {
-    let Some((dragged, _, offsets)) = drag else {
+    if dragged.is_none() && offsets.iter().all(|&x| x == 0.) {
         return cells.into_iter().map(|(_, el)| el).collect();
-    };
+    }
     let mut out = Vec::with_capacity(cells.len() + 1);
     let mut lifted = None;
     let mut left = 0.;
     for (i, (width, el)) in cells.into_iter().enumerate() {
-        if i == *dragged {
+        if Some(i) == *dragged {
             out.push(div().flex_none().w(px(width)).into_any_element());
             lifted = Some(
                 div()
@@ -759,18 +899,23 @@ struct View<T> {
     order: Rc<Vec<usize>>,
     widths: Vec<f32>,
     visible: Vec<usize>,
-    drag: Option<(usize, usize, Vec<f32>)>,
+    /// The lifted column (visible position) and every column's offset.
+    drag: (Option<usize>, Vec<f32>),
+    /// A column is sliding: draw again next frame.
+    sliding: bool,
 }
 
 impl<T: 'static> DataTableState<T> {
     fn view(&self) -> View<T> {
         let visible = self.visible();
+        let (lifted, offsets, sliding) = self.offsets(&visible);
         View {
             columns: self.columns.clone(),
             rows: self.rows.clone(),
             order: self.order.clone(),
             widths: self.widths.clone(),
-            drag: self.drag_layout(&visible),
+            drag: (lifted, offsets),
+            sliding,
             visible,
         }
     }
@@ -971,7 +1116,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
         let fades: Vec<(f32, bool)> = (0..v.columns.len())
             .map(|c| entity.read(cx).line_alpha(c))
             .collect();
-        if fades.iter().any(|f| f.1) {
+        if v.sliding || fades.iter().any(|f| f.1) {
             window.request_animation_frame();
         }
         let total = v.total();
@@ -993,6 +1138,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
 
         // ---- Header: `h-8`, `text-xs font-medium`, sticky above the rows.
         let mut header_cells = Vec::new();
+        let can_reorder = entity.read(cx).can_reorder();
         for &c in &v.visible {
             let col = &v.columns[c];
             let content = if col.sortable {
@@ -1002,7 +1148,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 div().child(col.label.clone()).into_any_element()
             };
             let group: SharedString = format!("{id}-head-{c}").into();
-            let grip = (col.movable && v.visible.len() > 1).then(|| {
+            let grip = (col.movable && can_reorder).then(|| {
                 let lifted = dragging.is_some_and(|d| d.column == c && d.active);
                 grip(&id, c, &group, lifted, &entity, &p, window, cx).into_any_element()
             });
@@ -1317,6 +1463,27 @@ fn layout_menu<T: 'static>(
     if any {
         menu = menu.separator();
     }
+    // "Lock column order" (a checkbox; unlike the column list, choosing
+    // it closes the menu, as the web's does), then
+    // "Reset columns", inset beside it.
+    if let Some(locked) = s.order_lock {
+        let e = state.clone();
+        let label = if locked {
+            "Unlock column order"
+        } else {
+            "Lock column order"
+        };
+        menu = menu.entry(
+            MenuItem::new(label)
+                .checked(locked)
+                .on_select(move |_, cx| {
+                    e.update(cx, |s, cx| {
+                        s.set_order_locked(!locked);
+                        cx.notify();
+                    })
+                }),
+        );
+    }
     let e = state.clone();
     menu.width(224.).entry(
         MenuItem::new("Reset columns")
@@ -1404,16 +1571,18 @@ impl<T: 'static> RenderOnce for ContextMenuHolder<T> {
                 );
             groups += 1;
         }
-        let (left, right) = if col.movable {
+        // `canMove`: Move left/right only while the order can change.
+        let movable = col.movable && s.can_reorder();
+        let (left, right) = if movable {
             (s.adjacent(c, -1), s.adjacent(c, 1))
         } else {
             (None, None)
         };
-        if col.movable || col.hideable {
+        if movable || col.hideable {
             if groups > 0 {
                 menu = menu.separator();
             }
-            if col.movable {
+            if movable {
                 for (label, to) in [("Move left", left), ("Move right", right)] {
                     let e = state.clone();
                     menu = menu.entry(MenuItem::new(label).disabled(to.is_none()).on_select(
@@ -2017,6 +2186,43 @@ mod tests {
         t.drop_column();
         assert_eq!(t.visible(), [1, 0, 2]);
         assert!(t.dragging.is_none());
+    }
+
+    #[test]
+    fn locking_the_order_stops_reordering() {
+        let mut t = table();
+        assert!(t.can_reorder());
+        t.set_order_locked(true);
+        // No lock offered: nothing to lock.
+        assert!(t.can_reorder() && !t.order_locked());
+        let mut t = table().order_lock(true);
+        assert!(!t.can_reorder());
+        t.set_order_locked(false);
+        assert!(t.can_reorder());
+    }
+
+    #[test]
+    fn neighbours_slide_and_a_drop_settles() {
+        let mut t = table();
+        let visible = t.visible();
+        t.dragging = Some(ColumnDrag {
+            column: 0,
+            x0: px(0.),
+            dx: 100.,
+            active: true,
+            keyboard: false,
+        });
+        let (lifted, offsets, sliding) = t.offsets(&visible);
+        // The dragged column follows the pointer; Name starts sliding left.
+        assert_eq!((lifted, offsets[0], sliding), (Some(0), 100., true));
+        assert!(offsets[1] > -80. && offsets[1] <= 0.);
+        t.drop_column();
+        assert_eq!(t.visible(), [1, 0, 2]);
+        // Dropped at x 100, its new place is 100: N needs no slide; Name
+        // eases from where it was drawn into its new place.
+        let slides = t.slides.borrow();
+        assert!(!slides.contains_key(&0));
+        assert!(slides.contains_key(&1));
     }
 
     #[test]

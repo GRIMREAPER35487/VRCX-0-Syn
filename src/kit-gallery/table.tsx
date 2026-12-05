@@ -100,9 +100,11 @@ export function TableSpecimen() {
         pageSize: 10
     });
     const [sorting, setSorting] = useState([{ id: 'date', desc: true }]);
+    const [columnOrderLocked, setColumnOrderLocked] = useState(false);
     const table = useAppTable<LogRow>({
         columns: COLUMNS,
         data: LOG_ROWS,
+        meta: { columnOrderLocked, setColumnOrderLocked },
         state: { pagination, sorting },
         onPaginationChange: setPagination,
         onSortingChange: setSorting,
