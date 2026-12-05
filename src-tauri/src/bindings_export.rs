@@ -582,6 +582,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::vrchat::notifications::service::app__vrchat_boop_send,
             commands::vrchat::notifications::service::app__vrchat_request_invite_photo_send,
             commands::vrchat::notifications::service::app__vrchat_request_invite_send,
+            commands::vrchat::search::service::app__direct_access_resolve,
             commands::vrchat::search::service::app__vrchat_search_groups_get,
             commands::vrchat::search::service::app__vrchat_search_groups_strict_get,
             commands::vrchat::search::service::app__vrchat_search_instance_short_name_get,

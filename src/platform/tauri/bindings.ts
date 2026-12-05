@@ -1797,6 +1797,16 @@ export const commands = {
             'app__vrchat_request_invite_send',
             { input }
         ),
+    /**
+     *  Direct access ("open by ID or link"): what the pasted text opens. With
+     *  `lookup`, short names and group codes are resolved through the API;
+     *  without it nothing is fetched (paste detection).
+     */
+    appDirectAccessResolve: (input: string, lookup: boolean) =>
+        __TAURI_INVOKE<DirectAccessResolution>('app__direct_access_resolve', {
+            input,
+            lookup
+        }),
     appVrchatSearchGroupsGet: (input: VrchatSearchGroupsInput) =>
         __TAURI_INVOKE<HttpApiExecuteResponse>(
             'app__vrchat_search_groups_get',
@@ -4155,6 +4165,37 @@ export type DesktopWidgetSnapshot = {
     clickThrough: boolean;
 };
 
+export type DirectAccessResolution = {
+    /**
+     *  Whether the text looks openable without opening it (paste detection).
+     *  Bare short names and bare 10-character ids are not offered.
+     */
+    detected: boolean;
+    target: DirectAccessTarget | null;
+};
+
+export type DirectAccessTarget =
+    | { kind: 'user'; userId: string }
+    | { kind: 'avatar'; avatarId: string }
+    | {
+          kind: 'group';
+          groupId: string;
+          title: string;
+          /**  The group as found by a short code search, to seed the dialog. */
+          seed: JsonValue | null;
+      }
+    | {
+          kind: 'world';
+          /**  World id, or a full location for the world dialog. */
+          worldId: string;
+          title: string;
+          launch: InstanceLaunchTarget | null;
+      }
+    /**  An 8-character instance short name; needs a lookup. */
+    | { kind: 'instanceShortName'; shortName: string }
+    /**  A group code like `ABC.1234`; needs a lookup. */
+    | { kind: 'groupShortCode'; shortCode: string };
+
 export type EmojiLoopStyle = 'pingpong';
 
 export type EmojiUploadParams =
@@ -5937,6 +5978,14 @@ export type InstanceLaunchOutcome =
     | { status: 'opened' }
     | { status: 'selfInvited' }
     | { status: 'failed'; reason: string };
+
+/**  The launch dialog to show next to the world dialog. */
+export type InstanceLaunchTarget = {
+    /**  `worldId:instanceId` */
+    location: string;
+    shortName: string;
+    launchToken: string;
+};
 
 export type IntegrationApiFailure = {
     code: IntegrationApiFailureCode;

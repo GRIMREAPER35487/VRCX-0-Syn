@@ -3,6 +3,7 @@ pub mod activity_heatmap;
 pub mod activity_sessions;
 pub mod avatar;
 pub mod derived_keys;
+pub mod direct_access;
 pub mod entity_profile;
 pub mod favorite_kind;
 pub mod friend_log;

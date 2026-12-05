@@ -39,13 +39,6 @@ export type SearchGroupJson = SearchEntityJson & {
     tags?: unknown[];
 };
 
-type SearchInstanceJson = Record<string, unknown> & {
-    location?: unknown;
-    shortName?: unknown;
-    world?: unknown;
-    worldName?: unknown;
-};
-
 function normalizeParams<TParams extends object>(params: TParams): TParams {
     return { ...params };
 }
@@ -127,37 +120,11 @@ async function getGroups(params: GroupSearchParams = {}) {
     );
 }
 
-async function getGroupsStrictSearch(params: GroupSearchParams = {}) {
-    const normalizedParams = normalizeParams(params);
-    const response = await commands.appVrchatSearchGroupsStrictGet({
-        params: normalizedParams
-    });
-    return unwrapVrchatSearchResponse<SearchGroupJson[]>(
-        response,
-        'groups/strictsearch',
-        normalizedParams
-    );
-}
-
-async function getInstanceFromShortName(shortName: string) {
-    const normalizedShortName = shortName.trim();
-    const response = await commands.appVrchatSearchInstanceShortNameGet({
-        shortName: normalizedShortName
-    });
-    return unwrapVrchatSearchResponse<SearchInstanceJson>(
-        response,
-        `instances/s/${encodeURIComponent(normalizedShortName)}`,
-        {}
-    );
-}
-
 const vrchatSearchRepository = Object.freeze({
     getWorlds,
     getWorldById,
     getUsers,
-    getGroups,
-    getGroupsStrictSearch,
-    getInstanceFromShortName
+    getGroups
 });
 
 export default vrchatSearchRepository;

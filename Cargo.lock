@@ -9605,6 +9605,7 @@ dependencies = [
  "serde",
  "serde_json",
  "specta",
+ "url",
  "vrchat-location",
 ]
 
