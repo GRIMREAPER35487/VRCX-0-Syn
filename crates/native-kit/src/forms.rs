@@ -6,14 +6,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, prelude::*, px, relative, App, Bounds, BoxShadow, ElementId, Entity, Focusable,
-    FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    SharedString, TextAlign, Window,
+    canvas, div, prelude::*, px, relative, App, Bounds, BoxShadow, CursorStyle, ElementId, Entity,
+    Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, SharedString, TextAlign, Window,
 };
 use gpui_component::input::{Input, InputState};
 
 use crate::components::{corners, icon, tab_stop, Ring};
-use crate::theme::{radius_lg, text, theme};
+use crate::theme::{radius_lg, text, text_features, theme};
 
 fn sm<E: Styled>(el: E) -> E {
     el.text_size(px(text::SM))
@@ -72,105 +72,263 @@ fn shadow_xs_5() -> Vec<BoxShadow> {
     }]
 }
 
-fn step_value(state: &Entity<InputState>, by: f64, window: &mut Window, cx: &mut App) {
-    let current = state.read(cx).value().trim().parse::<f64>().unwrap_or(0.);
-    let next = current + by;
-    let text = if next.fract() == 0. {
-        format!("{next:.0}")
-    } else {
-        format!("{next}")
-    };
-    state.update(cx, |s, cx| s.set_value(text, window, cx));
+/// The value, step and bounds of a number field.
+#[derive(Clone, Copy)]
+struct Bounds1 {
+    min: Option<f64>,
+    max: Option<f64>,
+    step: f64,
 }
 
-/// `number-field.tsx`: `NumberFieldGroup` with decrement, input, increment.
-/// Arrow Up / Down step the value too. `state` holds the text, as for a
-/// [`crate::input::TextInput`].
-pub fn number_field(
-    id: impl Into<ElementId>,
-    state: &Entity<InputState>,
-    width: f32,
-    window: &Window,
-    cx: &App,
-) -> impl IntoElement {
-    let t = theme(cx);
-    let p = t.palette();
-    let focused = state.read(cx).focus_handle(cx).is_focused(window);
-    // bg-background, dark:bg-input/32; focus-within: border-ring
-    // ring-[3px] ring-ring/24.
-    let bg = if t.is_dark() {
-        p.alpha("input", 32.)
+impl Bounds1 {
+    fn clamp(&self, v: f64) -> f64 {
+        let v = self.min.map_or(v, |m| v.max(m));
+        self.max.map_or(v, |m| v.min(m))
+    }
+}
+
+fn format_number(v: f64) -> String {
+    if v.fract() == 0. {
+        format!("{v:.0}")
     } else {
-        p.get("background")
-    };
-    let hover = p.get("accent");
-    let fg = p.get("foreground");
-    // rounded-s/e-[calc(var(--radius-lg)-1px)], px-[calc(--spacing(3)-1px)]
-    let inner = radius_lg() - px(1.);
-    let stepper = |id: &'static str, name: &'static str, by: f64, start: bool| {
-        let state = state.clone();
-        let el = div()
-            .id(id)
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .h_full()
-            .px(px(11.))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .child(icon(name, 16., fg))
-            .on_click(move |_, window, cx| step_value(&state, by, window, cx));
-        if start {
-            corners(el, inner, px(0.), px(0.), inner)
-        } else {
-            corners(el, px(0.), inner, inner, px(0.))
+        // Trim float noise from steps like 0.1.
+        let s = format!("{v:.6}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn read_number(state: &Entity<InputState>, cx: &App) -> f64 {
+    state.read(cx).value().trim().parse::<f64>().unwrap_or(0.)
+}
+
+fn set_number(state: &Entity<InputState>, v: f64, window: &mut Window, cx: &mut App) {
+    let text = format_number(v);
+    if state.read(cx).value().as_ref() != text {
+        state.update(cx, |s, cx| s.set_value(text, window, cx));
+    }
+}
+
+fn step_value(
+    state: &Entity<InputState>,
+    steps: f64,
+    b: Bounds1,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let next = b.clamp(read_number(state, cx) + steps * b.step);
+    set_number(state, next, window, cx);
+}
+
+/// `number-field.tsx`: `NumberFieldGroup` with decrement, input and
+/// increment, digits in `tabular-nums`. Arrow Up / Down step the value.
+/// With `scrub_label`, a `NumberFieldScrubArea` label above it changes the
+/// value by one step per 2px dragged sideways. `state` holds the text, as
+/// for a [`crate::input::TextInput`].
+#[derive(IntoElement)]
+pub struct NumberField {
+    id: ElementId,
+    state: Entity<InputState>,
+    width: f32,
+    bounds: Bounds1,
+    label: Option<SharedString>,
+}
+
+impl NumberField {
+    pub fn new(id: impl Into<ElementId>, state: &Entity<InputState>) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            width: 128.,
+            bounds: Bounds1 {
+                min: None,
+                max: None,
+                step: 1.,
+            },
+            label: None,
         }
-    };
-    let keys = state.clone();
-    div()
-        .id(id.into())
-        .relative()
-        .flex()
-        .w(px(width))
-        .h(px(32.))
-        .rounded(radius_lg())
-        .border_1()
-        .border_color(if focused {
-            p.get("ring")
+    }
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+    pub fn min(mut self, min: f64) -> Self {
+        self.bounds.min = Some(min);
+        self
+    }
+    pub fn max(mut self, max: f64) -> Self {
+        self.bounds.max = Some(max);
+        self
+    }
+    pub fn step(mut self, step: f64) -> Self {
+        self.bounds.step = step;
+        self
+    }
+    pub fn scrub_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
+        self
+    }
+}
+
+/// Pixels of sideways drag per step (`pixelSensitivity`).
+const SCRUB_PX: f32 = 2.;
+
+/// A scrub in progress: where it started and the value then.
+#[derive(Clone, Copy, Default)]
+struct Scrub {
+    from: Option<(Pixels, f64)>,
+}
+
+impl RenderOnce for NumberField {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let p = t.palette();
+        let state = &self.state;
+        let b = self.bounds;
+        let focused = state.read(cx).focus_handle(cx).is_focused(window);
+        // bg-background, dark:bg-input/32; focus-within: border-ring
+        // ring-[3px] ring-ring/24.
+        let bg = if t.is_dark() {
+            p.alpha("input", 32.)
         } else {
-            p.get("input")
-        })
-        .bg(bg)
-        .when(!focused, |el| el.shadow(shadow_xs_5()))
-        .when(focused, |el| {
-            el.child(
-                Ring::Outer {
-                    border: p.get("ring"),
-                    ring: p.alpha("ring", 24.),
-                }
-                .outline(radius_lg()),
-            )
-        })
-        .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-            let by = match event.keystroke.key.as_str() {
-                "up" => 1.,
-                "down" => -1.,
-                _ => return,
-            };
-            step_value(&keys, by, window, cx);
-            cx.stop_propagation();
-        })
-        .child(stepper("dec", "minus", -1., true))
-        .child(
-            Input::new(state)
-                .appearance(false)
-                .flex_1()
-                .h(px(30.))
+            p.get("background")
+        };
+        let hover = p.get("accent");
+        let fg = p.get("foreground");
+        // rounded-s/e-[calc(var(--radius-lg)-1px)], px-[calc(--spacing(3)-1px)]
+        let inner = radius_lg() - px(1.);
+        let stepper = |id: &'static str, name: &'static str, steps: f64, start: bool| {
+            let state = state.clone();
+            let el = div()
+                .id(id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .h_full()
                 .px(px(11.))
-                .text_align(TextAlign::Center),
-        )
-        .child(stepper("inc", "plus", 1., false))
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .child(icon(name, 16., fg))
+                .on_click(move |_, window, cx| step_value(&state, steps, b, window, cx));
+            if start {
+                corners(el, inner, px(0.), px(0.), inner)
+            } else {
+                corners(el, px(0.), inner, inner, px(0.))
+            }
+        };
+        let keys = state.clone();
+        // Leaving the field puts an out-of-range or unparsable value back
+        // in range, as Base UI does on blur.
+        let blur = state.clone();
+        let tnum = text_features(&["tnum"]);
+        let group = div()
+            .id(self.id.clone())
+            .relative()
+            .flex()
+            .w(px(self.width))
+            .h(px(32.))
+            .rounded(radius_lg())
+            .border_1()
+            .border_color(if focused {
+                p.get("ring")
+            } else {
+                p.get("input")
+            })
+            .bg(bg)
+            .when(!focused, |el| el.shadow(shadow_xs_5()))
+            .when(focused, |el| {
+                el.child(
+                    Ring::Outer {
+                        border: p.get("ring"),
+                        ring: p.alpha("ring", 24.),
+                    }
+                    .outline(radius_lg()),
+                )
+            })
+            .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+                let steps = match event.keystroke.key.as_str() {
+                    "up" => 1.,
+                    "down" => -1.,
+                    _ => return,
+                };
+                step_value(&keys, steps, b, window, cx);
+                cx.stop_propagation();
+            })
+            .on_mouse_down_out(move |_, window, cx| {
+                let v = b.clamp(read_number(&blur, cx));
+                set_number(&blur, v, window, cx);
+            })
+            .child(stepper("dec", "minus", -1., true))
+            .child(
+                Input::new(state)
+                    .appearance(false)
+                    .flex_1()
+                    .h(px(30.))
+                    .px(px(11.))
+                    // Chrome sets the digits a pixel higher; the editor has
+                    // no background, so moving it shows nowhere else.
+                    .mt(px(-1.))
+                    .text_align(TextAlign::Center)
+                    .font_features(tnum),
+            )
+            .child(stepper("inc", "plus", 1., false));
+
+        let Some(text) = self.label else {
+            return div().child(group);
+        };
+        // NumberField root: `flex flex-col items-start gap-2`.
+        let scrub = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(self.id.clone()), "scrub".into()),
+            cx,
+            |_, _| Scrub::default(),
+        );
+        let down = (scrub.clone(), state.clone());
+        let paint = (scrub.clone(), state.clone());
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(8.))
+            .child(
+                div()
+                    .id(ElementId::NamedChild(Arc::new(self.id), "label".into()))
+                    .relative()
+                    .flex()
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .child(label(text, cx))
+                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                        let value = read_number(&down.1, cx);
+                        down.0
+                            .update(cx, |s, _| s.from = Some((e.position.x, value)));
+                    })
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |_, _, window, _| {
+                                let (scrub, state) = paint.clone();
+                                window.on_mouse_event(move |e: &MouseMoveEvent, _, window, cx| {
+                                    let Some((x0, v0)) = scrub.read(cx).from else {
+                                        return;
+                                    };
+                                    let steps =
+                                        (f32::from(e.position.x - x0) / SCRUB_PX).trunc() as f64;
+                                    let v = b.clamp(v0 + steps * b.step);
+                                    set_number(&state, v, window, cx);
+                                });
+                                let (up, _) = paint.clone();
+                                window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                                    if up.read(cx).from.is_some() {
+                                        up.update(cx, |s, _| s.from = None);
+                                    }
+                                });
+                            },
+                        )
+                        .absolute()
+                        .size_full(),
+                    ),
+            )
+            .child(group)
+    }
 }
 
 // ------------------------------------------------------------ Slider
@@ -456,5 +614,23 @@ mod tests {
         assert_eq!(value_at(b, px(324.), (0., 100.)), 100.);
         assert_eq!(value_at(b, px(170.), (0., 100.)), 50.);
         assert_eq!(value_at(b, px(170.), (20., 40.)), 30.);
+    }
+}
+
+#[cfg(test)]
+mod number_tests {
+    use super::*;
+
+    #[test]
+    fn number_field_clamps_and_formats() {
+        let b = Bounds1 {
+            min: Some(1.),
+            max: Some(80.),
+            step: 1.,
+        };
+        assert_eq!(b.clamp(0.), 1.);
+        assert_eq!(b.clamp(99.), 80.);
+        assert_eq!(format_number(16.), "16");
+        assert_eq!(format_number(0.1 + 0.2), "0.3");
     }
 }

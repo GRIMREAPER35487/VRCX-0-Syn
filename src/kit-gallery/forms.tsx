@@ -22,7 +22,8 @@ import {
     NumberFieldDecrement,
     NumberFieldGroup,
     NumberFieldIncrement,
-    NumberFieldInput
+    NumberFieldInput,
+    NumberFieldScrubArea
 } from '@/ui/shadcn/number-field';
 import { Slider } from '@/ui/shadcn/slider';
 import { Switch } from '@/ui/shadcn/switch';
@@ -67,13 +68,28 @@ export function FormSpecimens() {
                     </InputGroupAddon>
                 </InputGroup>
             </div>
-            <NumberField defaultValue={4} className="w-32">
-                <NumberFieldGroup>
-                    <NumberFieldDecrement />
-                    <NumberFieldInput />
-                    <NumberFieldIncrement />
-                </NumberFieldGroup>
-            </NumberField>
+            <div className="flex items-end gap-6">
+                <NumberField defaultValue={4} className="w-32">
+                    <NumberFieldGroup>
+                        <NumberFieldDecrement />
+                        <NumberFieldInput />
+                        <NumberFieldIncrement />
+                    </NumberFieldGroup>
+                </NumberField>
+                <NumberField
+                    defaultValue={16}
+                    min={1}
+                    max={80}
+                    className="w-32"
+                >
+                    <NumberFieldScrubArea label="Players" />
+                    <NumberFieldGroup>
+                        <NumberFieldDecrement />
+                        <NumberFieldInput />
+                        <NumberFieldIncrement />
+                    </NumberFieldGroup>
+                </NumberField>
+            </div>
             <div className="flex flex-col gap-6">
                 <Slider defaultValue={[40]} />
                 <Slider defaultValue={[20, 80]} />

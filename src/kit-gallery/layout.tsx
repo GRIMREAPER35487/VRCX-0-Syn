@@ -9,7 +9,7 @@ import {
     EmptyMedia,
     EmptyTitle
 } from '@/ui/shadcn/empty';
-import { ScrollArea } from '@/ui/shadcn/scroll-area';
+import { ScrollArea, ScrollBar } from '@/ui/shadcn/scroll-area';
 import {
     Table,
     TableBody,
@@ -52,6 +52,19 @@ export function LayoutSpecimens() {
                         </div>
                     ))}
                 </div>
+            </ScrollArea>
+            <ScrollArea className="w-80 rounded-lg border">
+                <div className="flex w-max gap-2 p-2">
+                    {FRIENDS.map((name) => (
+                        <div
+                            key={name}
+                            className="bg-muted rounded-md px-3 py-1.5 text-sm"
+                        >
+                            {name}
+                        </div>
+                    ))}
+                </div>
+                <ScrollBar orientation="horizontal" />
             </ScrollArea>
             <Empty className="min-h-32 w-80 border">
                 <EmptyHeader>

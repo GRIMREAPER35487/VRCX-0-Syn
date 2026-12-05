@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use gpui::{
     div, percentage, point, prelude::*, px, svg, Animation, AnimationExt, App, BoxShadow,
-    ClickEvent, Div, ElementId, FontWeight, Hsla, KeyDownEvent, Pixels, SharedString, Stateful,
-    Styled, Transformation, Window,
+    ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels,
+    SharedString, Stateful, Styled, Transformation, Window,
 };
 
 use crate::theme::{radius_lg, radius_md, radius_sm, radius_xl, text, theme, Palette};
@@ -99,6 +99,80 @@ impl Ring {
 
 type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// The focus handle kept for `key`, a Tab stop when first made.
+fn focus_for(key: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(
+            ElementId::NamedChild(Arc::new(key.clone()), "focus".into()),
+            cx,
+            |_, cx| cx.focus_handle().tab_stop(true),
+        )
+        .read(cx)
+        .clone()
+}
+
+/// Base UI's composite focus (tabs list, toggle group): the group is one Tab
+/// stop, the item focused last (else `fallback`, the selected one). Arrow
+/// keys move focus between items and loop, Home and End jump to the ends.
+/// Moving does not select; Enter or Space does (`activateOnFocus={false}`).
+pub(crate) struct Roving {
+    handles: Rc<Vec<FocusHandle>>,
+    last: gpui::Entity<Option<usize>>,
+}
+
+impl Roving {
+    /// `keys` are the items' focus keys, as later given to [`tab_stop`].
+    pub(crate) fn new(
+        group: &ElementId,
+        keys: &[ElementId],
+        fallback: usize,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let handles: Vec<FocusHandle> = keys.iter().map(|k| focus_for(k, window, cx)).collect();
+        let last = window.use_keyed_state(
+            ElementId::NamedChild(Arc::new(group.clone()), "roving".into()),
+            cx,
+            |_, _| None::<usize>,
+        );
+        let stop = handles
+            .iter()
+            .position(|h| h.is_focused(window))
+            .or(*last.read(cx))
+            .unwrap_or(fallback)
+            .min(handles.len().saturating_sub(1));
+        for (i, h) in handles.iter().enumerate() {
+            let _ = h.clone().tab_stop(i == stop);
+        }
+        Self {
+            handles: Rc::new(handles),
+            last,
+        }
+    }
+
+    /// Arrow-key handling for item `index`.
+    pub(crate) fn item(&self, el: Stateful<Div>, index: usize) -> Stateful<Div> {
+        let (handles, last) = (self.handles.clone(), self.last.clone());
+        let clicked = self.last.clone();
+        el.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            clicked.update(cx, |l, _| *l = Some(index));
+        })
+        .on_key_down(move |event: &KeyDownEvent, window, cx| {
+            let n = handles.len();
+            let to = match event.keystroke.key.as_str() {
+                "right" | "down" => (index + 1) % n,
+                "left" | "up" => (index + n - 1) % n,
+                "home" => 0,
+                "end" => n - 1,
+                _ => return,
+            };
+            last.update(cx, |l, _| *l = Some(to));
+            handles[to].focus(window, cx);
+            cx.stop_propagation();
+        })
+    }
+}
+
 /// Makes `el` a Tab stop (Tab and Shift+Tab come from the root view) that
 /// shows `ring` when focused from the keyboard, and runs `activate` on Enter
 /// or Space. `key` names its focus state; it must be unique among siblings.
@@ -111,14 +185,7 @@ pub(crate) fn tab_stop(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let focus = window
-        .use_keyed_state(
-            ElementId::NamedChild(Arc::new(key.clone()), "focus".into()),
-            cx,
-            |_, cx| cx.focus_handle().tab_stop(true),
-        )
-        .read(cx)
-        .clone();
+    let focus = focus_for(key, window, cx);
     let visible = focus.is_focused(window) && window.last_input_was_keyboard();
     let mut el = el.track_focus(&focus);
     if visible {
@@ -719,6 +786,10 @@ impl RenderOnce for Tabs {
         let p = t.palette().clone();
         let active_bg = p.get(if t.is_dark() { "input" } else { "background" });
         let hover_fg = p.get("muted-foreground");
+        let keys: Vec<ElementId> = (0..self.items.len())
+            .map(|i| ElementId::NamedChild(Arc::new(list_id.clone()), format!("tab-{i}").into()))
+            .collect();
+        let roving = Roving::new(&list_id, &keys, self.selected, window, cx);
         let mut list = div()
             .id(self.id)
             .flex()
@@ -761,10 +832,9 @@ impl RenderOnce for Tabs {
                     tab = tab.on_click(move |_, w, cx| on_select(index, w, cx));
                 }
             }
-            let key =
-                ElementId::NamedChild(Arc::new(list_id.clone()), format!("tab-{index}").into());
             let ring = Ring::Inset(p.get("ring"));
-            tab = tab_stop(tab, &key, ring, radius_md(), activate, window, cx);
+            tab = tab_stop(tab, &keys[index], ring, radius_md(), activate, window, cx);
+            tab = roving.item(tab, index);
             list = list.child(tab);
         }
         list
@@ -818,6 +888,10 @@ impl RenderOnce for ToggleGroup {
             (p.get("background"), p.alpha("input", 64.), p.get("accent"))
         };
         let last = self.items.len().saturating_sub(1);
+        let keys: Vec<ElementId> = (0..self.items.len())
+            .map(|i| ElementId::NamedChild(Arc::new(group_id.clone()), format!("item-{i}").into()))
+            .collect();
+        let roving = Roving::new(&group_id, &keys, self.selected.unwrap_or(0), window, cx);
         let mut group = div().id(self.id).flex().flex_none();
         for (index, label) in self.items.into_iter().enumerate() {
             let first = index == 0;
@@ -861,18 +935,17 @@ impl RenderOnce for ToggleGroup {
                 activate = Some(Rc::new(move |w, cx| select(index, w, cx)));
                 item = item.on_click(move |_, w, cx| on_select(index, w, cx));
             }
-            let key =
-                ElementId::NamedChild(Arc::new(group_id.clone()), format!("item-{index}").into());
             let ring = Ring::Inset(p.get("ring"));
             item = tab_stop(
                 item,
-                &key,
+                &keys[index],
                 ring,
                 if first || end { r } else { zero },
                 activate,
                 window,
                 cx,
             );
+            item = roving.item(item, index);
             group = group.child(item);
         }
         group

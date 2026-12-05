@@ -7,10 +7,10 @@ use gpui::{
     canvas, div, font, point, prelude::*, px, AnyElement, App, ElementId, FontWeight, Hsla,
     PathBuilder, Pixels, ScrollHandle, SharedString, StyleRefinement, TextRun, Window,
 };
-use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 
 use crate::components::icon;
-use crate::theme::{radius_lg, radius_xl, text, theme, FONT};
+use crate::theme::{radius_lg, radius_xl, text, text_features, theme, FONT};
 
 // ------------------------------------------------------------ Scroll area
 
@@ -20,6 +20,7 @@ use crate::theme::{radius_lg, radius_xl, text, theme, FONT};
 #[derive(IntoElement)]
 pub struct ScrollArea {
     id: ElementId,
+    axis: ScrollbarAxis,
     style: StyleRefinement,
     children: Vec<AnyElement>,
 }
@@ -28,9 +29,21 @@ impl ScrollArea {
     pub fn new(id: impl Into<ElementId>) -> Self {
         Self {
             id: id.into(),
+            axis: ScrollbarAxis::Vertical,
             style: StyleRefinement::default(),
             children: Vec::new(),
         }
+    }
+    /// Scroll sideways instead (`<ScrollBar orientation="horizontal" />`):
+    /// the content keeps its own width.
+    pub fn horizontal(mut self) -> Self {
+        self.axis = ScrollbarAxis::Horizontal;
+        self
+    }
+    /// Scroll both ways.
+    pub fn both(mut self) -> Self {
+        self.axis = ScrollbarAxis::Both;
+        self
     }
 }
 
@@ -67,13 +80,19 @@ impl RenderOnce for ScrollArea {
             div()
                 .id(ElementId::NamedChild(id.clone(), "viewport".into()))
                 .size_full()
-                .overflow_y_scroll()
+                .map(|el| match self.axis {
+                    ScrollbarAxis::Vertical => el.overflow_y_scroll(),
+                    // A flex row lets the content take its own width.
+                    ScrollbarAxis::Horizontal => el.flex().overflow_x_scroll(),
+                    ScrollbarAxis::Both => el.flex().overflow_scroll(),
+                })
                 .track_scroll(&handle)
                 .children(self.children),
         )
         .child(
             div().absolute().inset_0().child(
-                Scrollbar::vertical(&handle)
+                Scrollbar::new(&handle)
+                    .axis(self.axis)
                     .id(ElementId::NamedChild(id, "bar".into()))
                     .mode(ScrollbarMode::Always)
                     .viewport_from_layout()
@@ -302,6 +321,7 @@ fn measure(text: &SharedString, weight: FontWeight, window: &Window) -> f32 {
     }
     let mut f = font(FONT);
     f.weight = weight;
+    f.features = text_features(&[]);
     let run = TextRun {
         len: text.len(),
         font: f,

@@ -3,6 +3,7 @@
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
 //!       [--page menus|dialog|alert|forms|layout] [--tab N]
+//!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
 
@@ -14,7 +15,7 @@ use gpui_component::input::{InputState, TextareaState};
 use gpui_component::Root;
 use vrcx_0_native_kit::components::*;
 use vrcx_0_native_kit::forms::{
-    field, field_description, field_error, field_group, field_row, label, number_field, Slider,
+    field, field_description, field_error, field_group, field_row, label, NumberField, Slider,
 };
 use vrcx_0_native_kit::input::{
     addon_icon, addon_text, input_state, text_area, text_input, textarea_state, TextInput,
@@ -24,7 +25,7 @@ use vrcx_0_native_kit::overlay::{
     popover_header, Align, ContextMenu, Dialog, DialogHandle, DropdownMenu, HoverCard, MenuItem,
     Popover, Select, Tooltip,
 };
-use vrcx_0_native_kit::theme::{text, FONT};
+use vrcx_0_native_kit::theme::{text, text_features, FONT};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
 
 struct Gallery {
@@ -41,7 +42,7 @@ struct Gallery {
     status: usize,
     dialog: DialogHandle,
     alert: DialogHandle,
-    form: [Entity<InputState>; 5],
+    form: [Entity<InputState>; 6],
     start_with_windows: bool,
 }
 
@@ -124,7 +125,7 @@ const FRIENDS: [&str; 12] = [
 ];
 
 /// `?page=layout`: scroll area, empty state, table.
-fn layout_page() -> gpui::Div {
+fn layout_page(cx: &App) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -141,6 +142,31 @@ fn layout_page() -> gpui::Div {
                         .text_size(px(text::SM))
                         .line_height(px(text::SM_LINE))
                         .children(FRIENDS.map(|name| div().px(px(8.)).py(px(6.)).child(name))),
+                ),
+        )
+        .child(
+            ScrollArea::new("chips")
+                .horizontal()
+                .w(px(320.))
+                .rounded(px(10.))
+                .border_1()
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .gap(px(8.))
+                        .p(px(8.))
+                        .text_size(px(text::SM))
+                        .line_height(px(text::SM_LINE))
+                        .children(FRIENDS.map(|name| {
+                            div()
+                                .flex_none()
+                                .px(px(12.))
+                                .py(px(6.))
+                                .rounded(px(8.))
+                                .bg(theme(cx).palette().get("muted"))
+                                .child(name)
+                        })),
                 ),
         )
         .child(
@@ -190,6 +216,7 @@ impl Gallery {
                 input_state("Search friends", "", window, cx),
                 input_state("", "vrchat.com/home", window, cx),
                 input_state("", "4", window, cx),
+                input_state("", "16", window, cx),
             ],
             start_with_windows: true,
         }
@@ -214,10 +241,10 @@ fn row() -> gpui::Div {
 
 impl Gallery {
     /// The web page's `?page=` layouts, overlays held open.
-    fn page(&self, page: &str, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn page(&self, page: &str, cx: &mut Context<Self>) -> AnyElement {
         match page {
-            "forms" => self.forms(window, cx).into_any_element(),
-            "layout" => layout_page().into_any_element(),
+            "forms" => self.forms(cx).into_any_element(),
+            "layout" => layout_page(cx).into_any_element(),
             "dialog" => edit_note(&self.dialog).into_any_element(),
             "alert" => unfriend(&self.alert).into_any_element(),
             _ => div()
@@ -270,9 +297,9 @@ impl Gallery {
     }
 
     /// `?page=forms`: field, input group, number field, slider.
-    fn forms(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn forms(&self, cx: &mut Context<Self>) -> gpui::Div {
         let view = cx.entity();
-        let [name, port, search, url, count] = &self.form;
+        let [name, port, search, url, count, players] = &self.form;
         let muted = theme(cx).palette().get("muted-foreground");
         div()
             .flex()
@@ -324,7 +351,19 @@ impl Gallery {
                             ),
                     ),
             )
-            .child(number_field("count", count, 128., window, cx))
+            .child(
+                div()
+                    .flex()
+                    .items_end()
+                    .gap(px(24.))
+                    .child(NumberField::new("count", count))
+                    .child(
+                        NumberField::new("players", players)
+                            .min(1.)
+                            .max(80.)
+                            .scrub_label("Players"),
+                    ),
+            )
             .child(
                 div()
                     .flex()
@@ -604,15 +643,11 @@ impl Render for Gallery {
             return div()
                 .size_full()
                 .font_family(FONT)
+                .font_features(text_features(&[]))
                 .text_size(px(text::BASE))
                 .bg(p.get("background"))
                 .text_color(p.get("foreground"))
-                .child(
-                    div()
-                        .w(px(560.))
-                        .p(px(24.))
-                        .child(self.page(&page, window, cx)),
-                )
+                .child(div().w(px(560.)).p(px(24.)).child(self.page(&page, cx)))
                 .into_any_element();
         }
 
@@ -621,6 +656,7 @@ impl Render for Gallery {
             .flex()
             .flex_col()
             .font_family(FONT)
+            .font_features(text_features(&[]))
             .text_size(px(text::BASE))
             .bg(p.get("background"))
             .text_color(p.get("foreground"))
@@ -656,6 +692,35 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
+    // `--tab N` and `--keys "tab right enter"`: keystrokes pressed after the
+    // first frame, one per frame, to see focus states in a screenshot.
+    let mut keys: Vec<String> = vec!["tab".to_string(); tabs];
+    if let Some(list) = args
+        .iter()
+        .position(|a| a == "--keys")
+        .and_then(|i| args.get(i + 1))
+    {
+        keys.extend(list.split_whitespace().map(str::to_string));
+    }
+    // `--drag "200,400>240,400"`: left-button drags in window pixels, after
+    // the keys, to check scrubbing and sliders without a mouse.
+    let drags: Vec<((f32, f32), (f32, f32))> = args
+        .iter()
+        .position(|a| a == "--drag")
+        .and_then(|i| args.get(i + 1))
+        .map(|list| {
+            list.split(';')
+                .filter_map(|d| {
+                    let (a, b) = d.split_once('>')?;
+                    let pt = |s: &str| -> Option<(f32, f32)> {
+                        let (x, y) = s.split_once(',')?;
+                        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+                    };
+                    Some((pt(a)?, pt(b)?))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     let page = args
         .iter()
         .position(|a| a == "--page")
@@ -695,21 +760,60 @@ fn main() {
                     },
                 )
                 .expect("window");
-            // `--tab N`: press Tab N times after the first frame, to see the
-            // keyboard focus ring in a screenshot.
-            if tabs > 0 {
+            let keys: Vec<gpui::Keystroke> = keys
+                .iter()
+                .filter_map(|k| {
+                    gpui::Keystroke::parse_with_os(k, gpui::OperatingSystem::Windows).ok()
+                })
+                .collect();
+            if !keys.is_empty() || !drags.is_empty() {
                 cx.spawn(async move |cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_millis(600))
                         .await;
-                    // Through the untyped handle: the typed one would hold
-                    // the root view, which handles Tab itself.
-                    let any: gpui::AnyWindowHandle = window.into();
-                    let _ = any.update(cx, |_, window, cx| {
-                        for _ in 0..tabs {
-                            window.dispatch_keystroke(gpui::Keystroke::parse("tab").unwrap(), cx);
+                    for stroke in keys {
+                        // Through the untyped handle: the typed one would
+                        // hold the root view, which handles Tab itself.
+                        let any: gpui::AnyWindowHandle = window.into();
+                        let _ = any.update(cx, move |_, window, cx| {
+                            window.dispatch_keystroke(stroke, cx);
+                        });
+                        cx.background_executor()
+                            .timer(std::time::Duration::from_millis(60))
+                            .await;
+                    }
+                    for ((x0, y0), (x1, y1)) in drags {
+                        let any: gpui::AnyWindowHandle = window.into();
+                        let mut events =
+                            vec![gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                                button: gpui::MouseButton::Left,
+                                position: point(px(x0), px(y0)),
+                                click_count: 1,
+                                ..Default::default()
+                            })];
+                        for step in 1..=10 {
+                            let t = step as f32 / 10.;
+                            events.push(gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                position: point(px(x0 + (x1 - x0) * t), px(y0 + (y1 - y0) * t)),
+                                pressed_button: Some(gpui::MouseButton::Left),
+                                ..Default::default()
+                            }));
                         }
-                    });
+                        events.push(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            button: gpui::MouseButton::Left,
+                            position: point(px(x1), px(y1)),
+                            click_count: 1,
+                            ..Default::default()
+                        }));
+                        for event in events {
+                            let _ = any.update(cx, move |_, window, cx| {
+                                window.dispatch_event(event, cx);
+                            });
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(30))
+                                .await;
+                        }
+                    }
                 })
                 .detach();
             }

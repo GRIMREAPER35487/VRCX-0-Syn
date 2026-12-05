@@ -37,6 +37,16 @@ pub mod text {
 
 pub const FONT: &str = "Geist";
 
+/// OpenType features for UI text: kerning (Chrome's default; GPUI's
+/// DirectWrite path leaves it off, which makes text 1-3% wider), plus any
+/// `extra` such as `tnum`. Set it on the window's root element
+/// (`.font_features(text_features(&[]))`) so all text inherits it.
+pub fn text_features(extra: &[&str]) -> gpui::FontFeatures {
+    let mut list = vec![("kern".to_string(), 1)];
+    list.extend(extra.iter().map(|tag| (tag.to_string(), 1)));
+    gpui::FontFeatures(std::sync::Arc::new(list))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Light,
