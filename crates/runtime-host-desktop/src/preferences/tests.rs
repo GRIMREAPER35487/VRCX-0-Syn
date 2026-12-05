@@ -252,3 +252,72 @@ fn parse_int_matches_javascript() {
     assert_eq!(js_parse_int("-"), None);
     assert_eq!(js_parse_int("abc"), None);
 }
+
+#[test]
+fn ranges_and_choices_match_the_former_ui_normaliser() {
+    let value = snapshot(&[
+        ("backgroundModeDelayEnabled", "true"),
+        ("backgroundModeDelayMinutes", "5"),
+        ("desktopWidgetOpacity", "140"),
+        ("autoLoginDelaySeconds", "99"),
+        ("hmdNotificationTimeout", "999999"),
+        ("hmdNotificationOpacity", "-1"),
+        ("hmdNotificationPosition", "right"),
+        ("wristOverlayStartMode", "invalid"),
+        ("wristOverlayButton", "trigger"),
+    ]);
+    assert_eq!(value["backgroundModeDelayEnabled"], true);
+    assert_eq!(value["backgroundModeDelayMinutes"], 10);
+    assert_eq!(value["desktopWidgetOpacity"], 100);
+    assert_eq!(value["autoLoginDelaySeconds"], 10);
+    assert_eq!(value["hmdNotificationTimeout"], 30000);
+    assert_eq!(value["hmdNotificationOpacity"], 0);
+    assert_eq!(value["hmdNotificationPosition"], "bottom");
+    assert_eq!(value["wristOverlayStartMode"], "vrchatVrMode");
+    assert_eq!(value["wristOverlayButton"], "grip");
+
+    let low = snapshot(&[
+        ("backgroundModeDelayMinutes", "9999"),
+        ("desktopWidgetOpacity", "-5"),
+    ]);
+    assert_eq!(low["backgroundModeDelayMinutes"], 600);
+    assert_eq!(low["desktopWidgetOpacity"], 0);
+    let bad = snapshot(&[
+        ("backgroundModeDelayMinutes", "bad"),
+        ("desktopWidgetOpacity", "bad"),
+    ]);
+    assert_eq!(bad["backgroundModeDelayMinutes"], 60);
+    assert_eq!(bad["desktopWidgetOpacity"], 55);
+
+    for kept in ["Off", "30", "90", "180", "365"] {
+        assert_eq!(
+            snapshot(&[("avatarAutoCleanup", kept)])["avatarAutoCleanup"],
+            kept
+        );
+    }
+    for dropped in ["0", "31", " 30 ", "invalid"] {
+        assert_eq!(
+            snapshot(&[("avatarAutoCleanup", dropped)])["avatarAutoCleanup"],
+            "Off",
+            "{dropped}"
+        );
+    }
+}
+
+#[test]
+fn defaults_the_ui_relies_on() {
+    let value = snapshot(&[]);
+    assert_eq!(value["friendLogNotificationDot"], true);
+    assert_eq!(value["showUserDialogProfileBackground"], true);
+    assert_eq!(value["showUserDialogAvatarFrame"], true);
+    assert_eq!(value["autoInstallUpdatesOnStartup"], true);
+    assert_eq!(value["backgroundModeDelayEnabled"], false);
+    assert_eq!(value["desktopWidgetNewestOnTop"], true);
+    assert_eq!(value["desktopWidgetOpacity"], 55);
+    assert_eq!(value["webhookAuthEventsEnabled"], true);
+    assert_eq!(value["reducedMotionAndBlur"], false);
+    assert_eq!(
+        value["desktopWidgetActivityFilters"],
+        json!({ "version": 1, "types": {} })
+    );
+}

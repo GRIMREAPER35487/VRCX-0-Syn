@@ -45,7 +45,7 @@ import {
 } from '@/shared/constants/settings';
 import { useModalStore } from '@/state/modalStore';
 import {
-    normalizePreferenceSnapshot,
+    pickPreferenceSnapshot,
     usePreferencesStore
 } from '@/state/preferencesStore';
 import { useRuntimeStore } from '@/state/runtimeStore';
@@ -161,7 +161,7 @@ export function useSettingsActions(deps: SettingsActionsDeps) {
         getUgcPhotoLocation: commands.appGetUgcPhotoLocation,
         normalizeAppCjkFontPack,
         normalizeAppFontFamily,
-        normalizePreferenceSnapshot,
+        pickPreferenceSnapshot,
         parseIntegerInput,
         prompt,
         resetTrustColorsPreference,

@@ -1,8 +1,8 @@
 import {
     DEFAULT_PREFERENCES,
-    normalizePreferenceSnapshot
+    pickPreferenceSnapshot
 } from '@/state/preferencesStore';
 
 export function createDefaultSettingsPrefs() {
-    return normalizePreferenceSnapshot(DEFAULT_PREFERENCES);
+    return pickPreferenceSnapshot(DEFAULT_PREFERENCES);
 }

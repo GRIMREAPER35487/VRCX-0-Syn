@@ -36,7 +36,7 @@ import { MINUTES_PER_DAY } from '@/shared/constants/time';
 import { useFavoriteStore } from '@/state/favoriteStore';
 import {
     DEFAULT_PREFERENCES,
-    normalizePreferenceSnapshot,
+    pickPreferenceSnapshot,
     usePreferencesStore,
     type PreferencesSnapshot
 } from '@/state/preferencesStore';
@@ -96,7 +96,7 @@ export function useSettingsPageState() {
         })
     );
     const prefs = useMemo(
-        () => normalizePreferenceSnapshot(preferenceState),
+        () => pickPreferenceSnapshot(preferenceState),
         [preferenceState]
     );
     const setPrefs = useCallback(
@@ -106,9 +106,9 @@ export function useSettingsPageState() {
                 | ((current: PreferencesSnapshot) => Record<string, unknown>)
         ) => {
             const store = usePreferencesStore.getState();
-            const current = normalizePreferenceSnapshot(store);
+            const current = pickPreferenceSnapshot(store);
             const next = typeof value === 'function' ? value(current) : value;
-            store.patchPreferences(normalizePreferenceSnapshot(next));
+            store.patchPreferences(pickPreferenceSnapshot(next, current));
         },
         []
     );
