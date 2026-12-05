@@ -32,7 +32,8 @@ members = [
     "crates/logger",
     "crates/mcp",
     "crates/integration-api",
-    "crates/assistant"
+    "crates/assistant",
+    "crates/native-kit"
 ]
 default-members = [
     "src-tauri",

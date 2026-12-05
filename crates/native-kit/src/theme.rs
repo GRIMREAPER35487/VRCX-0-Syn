@@ -1,0 +1,199 @@
+//! VRCX-0's colours, read from `assets/vrcx-0-colors.json`: the exact values
+//! the WebView paints, exported from the web gallery (`/kit-gallery.html`,
+//! `exportNativeTheme()`).
+
+use std::collections::HashMap;
+
+use gpui::{px, App, Global, Hsla, Pixels, Window};
+use serde::Deserialize;
+
+const COLORS_JSON: &str = include_str!("../assets/vrcx-0-colors.json");
+
+/// `--radius` (0.625rem at 16px) and the Tailwind scale built on it.
+pub const RADIUS: f32 = 10.;
+
+pub fn radius_sm() -> Pixels {
+    px(RADIUS - 4.)
+}
+pub fn radius_md() -> Pixels {
+    px(RADIUS - 2.)
+}
+pub fn radius_lg() -> Pixels {
+    px(RADIUS)
+}
+pub fn radius_xl() -> Pixels {
+    px(RADIUS + 4.)
+}
+
+/// Font sizes as the app sets them (`text-xs` is 13px in VRCX-0, not 12px).
+pub mod text {
+    pub const XS: f32 = 13.;
+    pub const XS_LINE: f32 = 18.;
+    pub const SM: f32 = 14.;
+    pub const SM_LINE: f32 = 20.;
+    pub const BASE: f32 = 16.;
+    pub const BASE_LINE: f32 = 24.;
+}
+
+pub const FONT: &str = "Geist";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Palette(HashMap<String, Hsla>);
+
+impl Palette {
+    /// A colour by its CSS variable name without `--` (`"primary"`), or a
+    /// derived entry from the export (`"primary/80"`).
+    pub fn get(&self, name: &str) -> Hsla {
+        match self.0.get(name) {
+            Some(color) => *color,
+            None => {
+                debug_assert!(false, "unknown colour {name}");
+                gpui::red()
+            }
+        }
+    }
+
+    /// `name/NN` in Tailwind: the colour at NN% of its own alpha.
+    pub fn alpha(&self, name: &str, percent: f32) -> Hsla {
+        let mut color = self.get(name);
+        color.a *= percent / 100.;
+        color
+    }
+}
+
+#[derive(Deserialize)]
+struct ColorsFile {
+    light: HashMap<String, String>,
+    dark: HashMap<String, String>,
+}
+
+fn parse_hex(hex: &str) -> Option<Hsla> {
+    let digits = hex.strip_prefix('#')?;
+    let value = u32::from_str_radix(digits, 16).ok()?;
+    let rgba = match digits.len() {
+        6 => (value << 8) | 0xff,
+        8 => value,
+        _ => return None,
+    };
+    Some(gpui::rgba(rgba).into())
+}
+
+fn palette(colors: &HashMap<String, String>) -> Palette {
+    Palette(
+        colors
+            .iter()
+            .filter_map(|(name, hex)| parse_hex(hex).map(|color| (name.clone(), color)))
+            .collect(),
+    )
+}
+
+pub struct KitTheme {
+    pub mode: Mode,
+    light: Palette,
+    dark: Palette,
+}
+
+impl Global for KitTheme {}
+
+impl KitTheme {
+    pub fn load(mode: Mode) -> Self {
+        let file: ColorsFile =
+            serde_json::from_str(COLORS_JSON).expect("assets/vrcx-0-colors.json");
+        Self {
+            mode,
+            light: palette(&file.light),
+            dark: palette(&file.dark),
+        }
+    }
+
+    pub fn palette(&self) -> &Palette {
+        match self.mode {
+            Mode::Light => &self.light,
+            Mode::Dark => &self.dark,
+        }
+    }
+
+    pub fn is_dark(&self) -> bool {
+        self.mode == Mode::Dark
+    }
+}
+
+/// The active theme.
+pub fn theme(cx: &App) -> &KitTheme {
+    cx.global::<KitTheme>()
+}
+
+/// Switches light/dark for the kit and for gpui-component (text inputs).
+pub fn set_mode(mode: Mode, window: Option<&mut Window>, cx: &mut App) {
+    cx.global_mut::<KitTheme>().mode = mode;
+    apply_component_theme(window, cx);
+}
+
+/// Points gpui-component's theme at the same colours, for the parts the kit
+/// takes from it (text editing: caret, selection, placeholder).
+pub(crate) fn apply_component_theme(window: Option<&mut Window>, cx: &mut App) {
+    let kit = theme(cx);
+    let dark = kit.is_dark();
+    let p = kit.palette().clone();
+    gpui_component::Theme::change(
+        if dark {
+            gpui_component::ThemeMode::Dark
+        } else {
+            gpui_component::ThemeMode::Light
+        },
+        window,
+        cx,
+    );
+    gpui_component::Theme::update(cx, |t| {
+        t.font_family = FONT.into();
+        // The rem size: gpui-component sizes text in rems, like Tailwind (16px).
+        t.font_size = px(text::BASE);
+        t.radius = radius_lg();
+        t.radius_lg = radius_lg();
+        t.shadow = false;
+        let c = &mut t.colors;
+        c.background = p.get("background");
+        c.foreground = p.get("foreground");
+        c.border = p.get("border");
+        c.input = p.get("input");
+        c.ring = p.get("ring");
+        c.muted = p.get("muted");
+        c.muted_foreground = p.get("muted-foreground");
+        c.primary = p.get("primary");
+        c.primary_foreground = p.get("primary-foreground");
+        c.caret = p.get("foreground");
+        c.selection = p.alpha("ring", 40.);
+        c.popover = p.get("popover");
+        c.popover_foreground = p.get("popover-foreground");
+        c.accent = p.get("accent");
+        c.accent_foreground = p.get("accent-foreground");
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_colour_in_the_export_parses() {
+        let file: ColorsFile = serde_json::from_str(COLORS_JSON).unwrap();
+        for (name, hex) in file.light.iter().chain(file.dark.iter()) {
+            assert!(parse_hex(hex).is_some(), "{name} = {hex}");
+        }
+        assert_eq!(file.light.len(), file.dark.len());
+    }
+
+    #[test]
+    fn hex_with_and_without_alpha() {
+        let white = parse_hex("#ffffff").unwrap();
+        assert_eq!(white.a, 1.);
+        let faint = parse_hex("#0e0e0e12").unwrap();
+        assert!((faint.a - 0x12 as f32 / 255.).abs() < 1e-4);
+    }
+}

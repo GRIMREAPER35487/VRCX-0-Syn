@@ -1,0 +1,948 @@
+//! The shadcn components VRCX-0 uses most, drawn to match `src/ui/shadcn`.
+//! Each one notes the classes it translates; sizes are Tailwind's (1 unit =
+//! 4px) at the app's breakpoint (`sm:` applies).
+
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    div, percentage, point, prelude::*, px, svg, Animation, AnimationExt, App, BoxShadow,
+    ClickEvent, ElementId, FontWeight, Hsla, Pixels, SharedString, Styled, Transformation, Window,
+};
+
+use crate::theme::{radius_lg, radius_md, radius_sm, radius_xl, text, theme, Palette};
+
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+type ToggleHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+type SelectHandler = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+fn transparent() -> Hsla {
+    gpui::transparent_black()
+}
+
+/// Lucide icon from `assets/icons`, coloured like `currentColor`.
+pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
+    svg()
+        .path(SharedString::from(format!("icons/{name}.svg")))
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+}
+
+fn corners<E: Styled>(mut el: E, tl: Pixels, tr: Pixels, br: Pixels, bl: Pixels) -> E {
+    let style = el.style();
+    style.corner_radii.top_left = Some(tl.into());
+    style.corner_radii.top_right = Some(tr.into());
+    style.corner_radii.bottom_right = Some(br.into());
+    style.corner_radii.bottom_left = Some(bl.into());
+    el
+}
+
+fn text_xs<E: Styled>(el: E) -> E {
+    el.text_size(px(text::XS)).line_height(px(text::XS_LINE))
+}
+
+fn text_sm<E: Styled>(el: E) -> E {
+    el.text_size(px(text::SM)).line_height(px(text::SM_LINE))
+}
+
+/// `shadow-sm/5`.
+fn shadow_sm_5() -> Vec<BoxShadow> {
+    let black = |a: f32| Hsla {
+        h: 0.,
+        s: 0.,
+        l: 0.,
+        a,
+    };
+    vec![
+        BoxShadow {
+            color: black(0.05),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(3.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        BoxShadow {
+            color: black(0.05),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(2.),
+            spread_radius: px(-1.),
+            inset: false,
+        },
+    ]
+}
+
+// ---------------------------------------------------------------- Button
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonVariant {
+    #[default]
+    Default,
+    Outline,
+    Secondary,
+    Ghost,
+    Destructive,
+    Link,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ButtonSize {
+    Xs,
+    Sm,
+    #[default]
+    Default,
+    Lg,
+}
+
+/// `button.tsx`: `rounded-lg border border-transparent text-sm font-medium`,
+/// sizes `h-6/7/8/9`, hover per variant, `disabled:opacity-50`.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    label: SharedString,
+    variant: ButtonVariant,
+    size: ButtonSize,
+    disabled: bool,
+    on_click: Option<ClickHandler>,
+}
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            variant: ButtonVariant::Default,
+            size: ButtonSize::Default,
+            disabled: false,
+            on_click: None,
+        }
+    }
+    pub fn variant(mut self, variant: ButtonVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+    pub fn size(mut self, size: ButtonSize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
+        self
+    }
+}
+
+struct ButtonLook {
+    bg: Hsla,
+    fg: Hsla,
+    border: Hsla,
+    hover_bg: Hsla,
+    hover_underline: bool,
+}
+
+fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
+    let fg = p.get("foreground");
+    match variant {
+        ButtonVariant::Default => ButtonLook {
+            bg: p.get("primary"),
+            fg: p.get("primary-foreground"),
+            border: transparent(),
+            hover_bg: p.get("primary/80"),
+            hover_underline: false,
+        },
+        // border-border bg-background hover:bg-muted
+        // dark:border-input dark:bg-input/30 dark:hover:bg-input/50
+        ButtonVariant::Outline if dark => ButtonLook {
+            bg: p.get("input/30"),
+            fg,
+            border: p.get("input"),
+            hover_bg: p.get("input/50"),
+            hover_underline: false,
+        },
+        ButtonVariant::Outline => ButtonLook {
+            bg: p.get("background"),
+            fg,
+            border: p.get("border"),
+            hover_bg: p.get("muted"),
+            hover_underline: false,
+        },
+        ButtonVariant::Secondary => ButtonLook {
+            bg: p.get("secondary"),
+            fg: p.get("secondary-foreground"),
+            border: transparent(),
+            hover_bg: p.get("secondary-hover"),
+            hover_underline: false,
+        },
+        ButtonVariant::Ghost => ButtonLook {
+            bg: transparent(),
+            fg,
+            border: transparent(),
+            hover_bg: p.get("state-hover-surface"),
+            hover_underline: false,
+        },
+        // bg-destructive/10 hover:bg-destructive/20, dark: /20 and /30
+        ButtonVariant::Destructive => ButtonLook {
+            bg: p.get(if dark {
+                "destructive/20"
+            } else {
+                "destructive/10"
+            }),
+            fg: p.get("destructive"),
+            border: transparent(),
+            hover_bg: p.get(if dark {
+                "destructive/30"
+            } else {
+                "destructive/20"
+            }),
+            hover_underline: false,
+        },
+        ButtonVariant::Link => ButtonLook {
+            bg: transparent(),
+            fg: p.get("primary"),
+            border: transparent(),
+            hover_bg: transparent(),
+            hover_underline: true,
+        },
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let look = button_look(self.variant, t.palette(), t.is_dark());
+        // (height, padding x, gap, radius, font size)
+        let (h, pad, gap, radius, size) = match self.size {
+            ButtonSize::Xs => (24., 8., 4., radius_md(), text::XS),
+            ButtonSize::Sm => (28., 10., 4., radius_md(), 12.8),
+            ButtonSize::Default => (32., 10., 6., radius_lg(), text::SM),
+            ButtonSize::Lg => (36., 10., 6., radius_lg(), text::SM),
+        };
+        let mut el = div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(h))
+            .px(px(pad))
+            .gap(px(gap))
+            .rounded(radius)
+            .border_1()
+            .border_color(look.border)
+            .bg(look.bg)
+            .text_color(look.fg)
+            .text_size(px(size))
+            .line_height(px(if size < text::SM {
+                text::XS_LINE
+            } else {
+                text::SM_LINE
+            }))
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .child(self.label);
+        if self.disabled {
+            el = el.opacity(0.5);
+        } else {
+            let hover_bg = look.hover_bg;
+            let underline = look.hover_underline;
+            el = el.cursor_pointer().hover(move |s| {
+                let s = if underline { s.underline() } else { s };
+                if hover_bg.a > 0. {
+                    s.bg(hover_bg)
+                } else {
+                    s
+                }
+            });
+            if let Some(on_click) = self.on_click {
+                el = el.on_click(move |e, w, cx| on_click(e, w, cx));
+            }
+        }
+        el
+    }
+}
+
+// ---------------------------------------------------------------- Badge
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BadgeVariant {
+    #[default]
+    Default,
+    Secondary,
+    Destructive,
+    Outline,
+}
+
+/// `badge.tsx`: `h-5 rounded-4xl border px-2 py-0.5 text-xs font-medium`.
+#[derive(IntoElement)]
+pub struct Badge {
+    label: SharedString,
+    variant: BadgeVariant,
+}
+
+impl Badge {
+    pub fn new(label: impl Into<SharedString>) -> Self {
+        Self {
+            label: label.into(),
+            variant: BadgeVariant::Default,
+        }
+    }
+    pub fn variant(mut self, variant: BadgeVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+}
+
+impl RenderOnce for Badge {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let p = t.palette();
+        let (bg, fg, border) = match self.variant {
+            BadgeVariant::Default => (p.get("primary"), p.get("primary-foreground"), transparent()),
+            BadgeVariant::Secondary => (
+                p.get("secondary"),
+                p.get("secondary-foreground"),
+                transparent(),
+            ),
+            BadgeVariant::Destructive => (
+                p.get(if t.is_dark() {
+                    "destructive/20"
+                } else {
+                    "destructive/10"
+                }),
+                p.get("destructive"),
+                transparent(),
+            ),
+            BadgeVariant::Outline => (transparent(), p.get("foreground"), p.get("border")),
+        };
+        text_xs(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .h(px(20.))
+                .px(px(8.))
+                .rounded(px(super::theme::RADIUS * 2.6))
+                .border_1()
+                .border_color(border)
+                .bg(bg)
+                .text_color(fg)
+                .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap(),
+        )
+        .child(self.label)
+    }
+}
+
+// ---------------------------------------------------------------- Switch
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwitchSize {
+    Sm,
+    #[default]
+    Default,
+}
+
+/// `switch.tsx`: 32x18.4 (sm 24x14) pill, `data-checked:bg-primary`,
+/// `data-unchecked:bg-input` (dark `/80`), thumb `size-4` (sm `size-3`).
+#[derive(IntoElement)]
+pub struct Switch {
+    id: ElementId,
+    checked: bool,
+    disabled: bool,
+    size: SwitchSize,
+    on_change: Option<ToggleHandler>,
+}
+
+impl Switch {
+    pub fn new(id: impl Into<ElementId>, checked: bool) -> Self {
+        Self {
+            id: id.into(),
+            checked,
+            disabled: false,
+            size: SwitchSize::Default,
+            on_change: None,
+        }
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn size(mut self, size: SwitchSize) -> Self {
+        self.size = size;
+        self
+    }
+    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Switch {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let p = t.palette();
+        let dark = t.is_dark();
+        let (w, h, thumb) = match self.size {
+            SwitchSize::Default => (32., 18.4, 16.),
+            SwitchSize::Sm => (24., 14., 12.),
+        };
+        let track = if self.checked {
+            p.get("primary")
+        } else if dark {
+            p.get("input/80")
+        } else {
+            p.get("input")
+        };
+        let thumb_color = match (dark, self.checked) {
+            (true, true) => p.get("primary-foreground"),
+            (true, false) => p.get("foreground"),
+            _ => p.get("background"),
+        };
+        let mut el = div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .w(px(w))
+            .h(px(h))
+            .rounded_full()
+            .border_1()
+            .border_color(transparent())
+            .bg(track)
+            .child(
+                div()
+                    .size(px(thumb))
+                    .rounded_full()
+                    .bg(thumb_color)
+                    .ml(px(if self.checked { thumb - 2. } else { 0. })),
+            );
+        if self.disabled {
+            el = el.opacity(0.5);
+        } else if let Some(on_change) = self.on_change {
+            let checked = self.checked;
+            el = el
+                .cursor_pointer()
+                .on_click(move |_, w, cx| on_change(!checked, w, cx));
+        }
+        el
+    }
+}
+
+// ---------------------------------------------------------------- Checkbox
+
+/// `checkbox.tsx`: `size-4 rounded-[4px] border border-input`
+/// (dark `bg-input/30`), checked `bg-primary` with a 14px check.
+#[derive(IntoElement)]
+pub struct Checkbox {
+    id: ElementId,
+    checked: bool,
+    disabled: bool,
+    on_change: Option<ToggleHandler>,
+}
+
+impl Checkbox {
+    pub fn new(id: impl Into<ElementId>, checked: bool) -> Self {
+        Self {
+            id: id.into(),
+            checked,
+            disabled: false,
+            on_change: None,
+        }
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn on_change(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
+        self.on_change = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Checkbox {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let p = t.palette();
+        let (bg, border) = if self.checked {
+            (p.get("primary"), p.get("primary"))
+        } else if t.is_dark() {
+            (p.get("input/30"), p.get("input"))
+        } else {
+            (transparent(), p.get("input"))
+        };
+        let mut el = div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(16.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(border)
+            .bg(bg)
+            .when(self.checked, |el| {
+                el.child(icon("check", 14., p.get("primary-foreground")))
+            });
+        // No dimming when disabled: base-ui renders a span, so the web's
+        // `disabled:opacity-50` never applies.
+        if !self.disabled {
+            if let Some(on_change) = self.on_change {
+                let checked = self.checked;
+                el = el
+                    .cursor_pointer()
+                    .on_click(move |_, w, cx| on_change(!checked, w, cx));
+            }
+        }
+        el
+    }
+}
+
+// ---------------------------------------------------------------- Tabs
+
+/// `tabs.tsx` (default variant): list `rounded-lg bg-(--state-pressed-surface)
+/// p-0.5`, tabs `h-7.5 rounded-md text-sm font-medium`, the active one on
+/// `bg-background` (dark `bg-input`) with `shadow-sm/5`.
+#[derive(IntoElement)]
+pub struct Tabs {
+    id: ElementId,
+    items: Vec<SharedString>,
+    selected: usize,
+    on_select: Option<SelectHandler>,
+}
+
+impl Tabs {
+    pub fn new(
+        id: impl Into<ElementId>,
+        items: impl IntoIterator<Item = impl Into<SharedString>>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            items: items.into_iter().map(Into::into).collect(),
+            selected: 0,
+            on_select: None,
+        }
+    }
+    pub fn selected(mut self, index: usize) -> Self {
+        self.selected = index;
+        self
+    }
+    pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Tabs {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let p = t.palette();
+        let active_bg = p.get(if t.is_dark() { "input" } else { "background" });
+        let hover_fg = p.get("muted-foreground");
+        let mut list = div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(radius_lg())
+            .bg(p.get("state-pressed-surface"))
+            .text_color(p.get("muted-foreground/72"));
+        for (index, label) in self.items.into_iter().enumerate() {
+            let active = index == self.selected;
+            let mut tab = text_sm(
+                div()
+                    .id(index)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(30.))
+                    .px(px(9.))
+                    .rounded(radius_md())
+                    .border_1()
+                    .border_color(transparent())
+                    .font_weight(FontWeight::MEDIUM)
+                    .whitespace_nowrap()
+                    .cursor_pointer(),
+            )
+            .child(label);
+            if active {
+                tab = tab
+                    .bg(active_bg)
+                    .text_color(p.get("foreground"))
+                    .shadow(shadow_sm_5());
+            } else {
+                tab = tab.hover(move |s| s.text_color(hover_fg));
+                if let Some(on_select) = self.on_select.clone() {
+                    tab = tab.on_click(move |_, w, cx| on_select(index, w, cx));
+                }
+            }
+            list = list.child(tab);
+        }
+        list
+    }
+}
+
+// ---------------------------------------------------------------- ToggleGroup
+
+/// `toggle-group.tsx` + `toggle.tsx`, outline variant: joined `h-8` items,
+/// `border-input bg-background` (dark `bg-input/32`), pressed `bg-input/64`
+/// (dark `bg-input`), hover `bg-accent` (dark `bg-input/64`).
+#[derive(IntoElement)]
+pub struct ToggleGroup {
+    id: ElementId,
+    items: Vec<SharedString>,
+    selected: Option<usize>,
+    on_select: Option<SelectHandler>,
+}
+
+impl ToggleGroup {
+    pub fn new(
+        id: impl Into<ElementId>,
+        items: impl IntoIterator<Item = impl Into<SharedString>>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            items: items.into_iter().map(Into::into).collect(),
+            selected: None,
+            on_select: None,
+        }
+    }
+    pub fn selected(mut self, index: Option<usize>) -> Self {
+        self.selected = index;
+        self
+    }
+    pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for ToggleGroup {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let p = t.palette();
+        let dark = t.is_dark();
+        let (bg, pressed, hover) = if dark {
+            (p.alpha("input", 32.), p.get("input"), p.alpha("input", 64.))
+        } else {
+            (p.get("background"), p.alpha("input", 64.), p.get("accent"))
+        };
+        let last = self.items.len().saturating_sub(1);
+        let mut group = div().id(self.id).flex().flex_none();
+        for (index, label) in self.items.into_iter().enumerate() {
+            let first = index == 0;
+            let end = index == last;
+            let r = radius_lg();
+            let zero = px(0.);
+            let mut item = corners(
+                text_sm(
+                    div()
+                        .id(index)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(32.))
+                        .min_w(px(32.))
+                        .px(px(7.))
+                        .border_t_1()
+                        .border_b_1()
+                        .when(first, |el| el.border_l_1())
+                        .when(end, |el| el.border_r_1())
+                        .border_color(p.get("input"))
+                        .text_color(p.get("foreground"))
+                        .font_weight(FontWeight::MEDIUM)
+                        .whitespace_nowrap()
+                        .cursor_pointer(),
+                ),
+                if first { r } else { zero },
+                if end { r } else { zero },
+                if end { r } else { zero },
+                if first { r } else { zero },
+            )
+            .child(label);
+            if self.selected == Some(index) {
+                item = item.bg(pressed);
+            } else {
+                item = item.bg(bg).hover(move |s| s.bg(hover));
+            }
+            if let Some(on_select) = self.on_select.clone() {
+                item = item.on_click(move |_, w, cx| on_select(index, w, cx));
+            }
+            group = group.child(item);
+        }
+        group
+    }
+}
+
+// ---------------------------------------------------------------- Small pieces
+
+/// `progress.tsx`: track `h-1 rounded-full bg-muted`, indicator `bg-primary`.
+pub fn progress(value: f32, width: f32, cx: &App) -> impl IntoElement {
+    let p = theme(cx).palette();
+    div()
+        .w(px(width))
+        .h(px(4.))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(p.get("muted"))
+        .child(
+            div()
+                .h_full()
+                .w(px(width * value.clamp(0., 100.) / 100.))
+                .bg(p.get("primary")),
+        )
+}
+
+/// `spinner.tsx`: `Loader2Icon size-4 animate-spin` (1s linear).
+pub fn spinner(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
+    icon("loader-circle", 16., theme(cx).palette().get("foreground")).with_animation(
+        id,
+        Animation::new(Duration::from_secs(1)).repeat(),
+        |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
+    )
+}
+
+/// `skeleton.tsx`: `bg-muted rounded-md animate-pulse` (2s, opacity 1 to .5).
+pub fn skeleton(
+    id: impl Into<ElementId>,
+    w: f32,
+    h: f32,
+    round: bool,
+    cx: &App,
+) -> impl IntoElement {
+    let p = theme(cx).palette();
+    div()
+        .w(px(w))
+        .h(px(h))
+        .bg(p.get("muted"))
+        .when(round, |el| el.rounded_full())
+        .when(!round, |el| el.rounded(radius_md()))
+        .with_animation(
+            id,
+            Animation::new(Duration::from_secs(2)).repeat(),
+            |el, delta| {
+                // cubic-bezier(.4,0,.6,1) 0%,100% opacity 1; 50% opacity .5
+                let wave = (delta * std::f32::consts::TAU).cos() * 0.25 + 0.75;
+                el.opacity(wave)
+            },
+        )
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AvatarSize {
+    Sm,
+    #[default]
+    Default,
+    Lg,
+}
+
+/// `avatar.tsx` with `AvatarFallback`: `size-8` (sm 6, lg 10) circle,
+/// `bg-muted text-muted-foreground text-sm`, 1px `border-border` ring.
+pub fn avatar_fallback(
+    initials: impl Into<SharedString>,
+    size: AvatarSize,
+    cx: &App,
+) -> impl IntoElement {
+    let p = theme(cx).palette();
+    let (d, small) = match size {
+        AvatarSize::Sm => (24., true),
+        AvatarSize::Default => (32., false),
+        AvatarSize::Lg => (40., false),
+    };
+    let el = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(d))
+        .rounded_full()
+        .border_1()
+        .border_color(p.get("border"))
+        .bg(p.get("muted"))
+        .text_color(p.get("muted-foreground"));
+    if small { text_xs(el) } else { text_sm(el) }.child(initials.into())
+}
+
+/// `kbd.tsx`: `h-5 min-w-5 rounded-sm px-1 bg-muted text-xs font-medium`.
+pub fn kbd(label: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let p = theme(cx).palette();
+    text_xs(
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h(px(20.))
+            .min_w(px(20.))
+            .px(px(4.))
+            .rounded(radius_sm())
+            .bg(p.get("muted"))
+            .text_color(p.get("muted-foreground"))
+            .font_weight(FontWeight::MEDIUM),
+    )
+    .child(label.into())
+}
+
+/// `separator.tsx`: `h-px w-full bg-border`.
+pub fn separator(cx: &App) -> impl IntoElement {
+    div()
+        .h(px(1.))
+        .w_full()
+        .flex_none()
+        .bg(theme(cx).palette().get("border"))
+}
+
+/// `card.tsx` with header (title, description) and content: `rounded-xl
+/// py-4 gap-4 ring-1 ring-foreground/10 bg-card text-sm`.
+pub fn card(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    content: impl IntoElement,
+    cx: &App,
+) -> impl IntoElement {
+    let p = theme(cx).palette();
+    text_sm(
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(16.))
+            .py(px(16.))
+            .rounded(radius_xl())
+            .border_1()
+            .border_color(p.get("foreground/10"))
+            .bg(p.get("card"))
+            .text_color(p.get("card-foreground")),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .px(px(16.))
+            .child(
+                div()
+                    .text_size(px(text::BASE))
+                    .line_height(px(22.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title.into()),
+            )
+            .child(text_sm(div().text_color(p.get("muted-foreground"))).child(description.into())),
+    )
+    .child(div().px(px(16.)).child(content))
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AlertVariant {
+    #[default]
+    Default,
+    Destructive,
+}
+
+/// `alert.tsx`: `rounded-lg border px-2.5 py-2 text-sm bg-card gap-0.5`,
+/// title `font-medium`, description `text-muted-foreground` (destructive:
+/// `text-destructive`, description `/90`).
+pub fn alert(
+    title: impl Into<SharedString>,
+    description: impl Into<SharedString>,
+    variant: AlertVariant,
+    cx: &App,
+) -> impl IntoElement {
+    let p = theme(cx).palette();
+    let (fg, description_fg) = match variant {
+        AlertVariant::Default => (p.get("card-foreground"), p.get("muted-foreground")),
+        AlertVariant::Destructive => (p.get("destructive"), p.get("destructive/90")),
+    };
+    text_sm(
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .gap(px(2.))
+            .px(px(10.))
+            .py(px(8.))
+            .rounded(radius_lg())
+            .border_1()
+            .border_color(p.get("border"))
+            .bg(p.get("card"))
+            .text_color(fg),
+    )
+    .child(div().font_weight(FontWeight::MEDIUM).child(title.into()))
+    .child(div().text_color(description_fg).child(description.into()))
+}
+
+/// `select.tsx` trigger (closed): `h-8 (sm h-7) rounded-lg border-input
+/// pl-2.5 pr-2 gap-1.5 text-sm`, dark `bg-input/30 hover:bg-input/50`,
+/// chevron `size-4 text-muted-foreground`.
+#[derive(IntoElement)]
+pub struct SelectTrigger {
+    id: ElementId,
+    value: SharedString,
+    width: f32,
+    small: bool,
+    on_click: Option<ClickHandler>,
+}
+
+impl SelectTrigger {
+    pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>, width: f32) -> Self {
+        Self {
+            id: id.into(),
+            value: value.into(),
+            width,
+            small: false,
+            on_click: None,
+        }
+    }
+    pub fn small(mut self) -> Self {
+        self.small = true;
+        self
+    }
+    pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for SelectTrigger {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let p = t.palette();
+        let dark = t.is_dark();
+        let hover = p.get("input/50");
+        let mut el = text_sm(
+            div()
+                .id(self.id)
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .gap(px(6.))
+                .w(px(self.width))
+                .h(px(if self.small { 28. } else { 32. }))
+                .pl(px(10.))
+                .pr(px(8.))
+                .rounded(if self.small { radius_md() } else { radius_lg() })
+                .border_1()
+                .border_color(p.get("input"))
+                .when(dark, |el| el.bg(p.get("input/30")))
+                .text_color(p.get("foreground"))
+                .whitespace_nowrap()
+                .cursor_pointer(),
+        )
+        .child(div().flex_1().child(self.value))
+        .child(icon("chevron-down", 16., p.get("muted-foreground")));
+        if dark {
+            el = el.hover(move |s| s.bg(hover));
+        }
+        if let Some(on_click) = self.on_click {
+            el = el.on_click(move |e, w, cx| on_click(e, w, cx));
+        }
+        el
+    }
+}
