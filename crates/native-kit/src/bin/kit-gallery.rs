@@ -2,7 +2,7 @@
 //! `/kit-gallery.html`, so the two can be compared side by side.
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
-//!       [--page menus|dialog|alert]
+//!       [--page menus|dialog|alert] [--tab N]
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
 
@@ -281,7 +281,7 @@ impl Gallery {
 }
 
 impl Render for Gallery {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let p = t.palette().clone();
         let _ = &p;
@@ -381,12 +381,12 @@ impl Render for Gallery {
             .child(
                 section("Input", cx).child(
                     row()
-                        .child(text_input(&self.search, Some(176.), false, cx))
-                        .child(text_input(&self.filled, Some(176.), false, cx))
-                        .child(text_input(&self.disabled, Some(176.), true, cx)),
+                        .child(text_input(&self.search, Some(176.), false, window, cx))
+                        .child(text_input(&self.filled, Some(176.), false, window, cx))
+                        .child(text_input(&self.disabled, Some(176.), true, window, cx)),
                 ),
             )
-            .child(section("Textarea", cx).child(text_area(&self.note, cx)))
+            .child(section("Textarea", cx).child(text_area(&self.note, window, cx)))
             .child(
                 section("Switch and checkbox", cx).child(row().children(switches).children(checks)),
             )
@@ -518,6 +518,12 @@ fn main() {
         .and_then(|i| args.get(i + 1))
         .and_then(|v| v.parse().ok())
         .unwrap_or(0.);
+    let tabs: usize = args
+        .iter()
+        .position(|a| a == "--tab")
+        .and_then(|i| args.get(i + 1))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
     let page = args
         .iter()
         .position(|a| a == "--page")
@@ -537,25 +543,44 @@ fn main() {
                 origin: point(px(80.), px(10.)),
                 size: size(px(w), px(h)),
             };
-            cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    titlebar: Some(TitlebarOptions {
-                        title: Some("VRCX-0 kit gallery (native)".into()),
+            let window = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        titlebar: Some(TitlebarOptions {
+                            title: Some("VRCX-0 kit gallery (native)".into()),
+                            ..Default::default()
+                        }),
                         ..Default::default()
-                    }),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    let gallery = cx.new(|cx| Gallery::new(page, window, cx));
-                    gallery
-                        .read(cx)
-                        .scroll
-                        .set_offset(point(px(0.), px(-scroll)));
-                    cx.new(|cx| Root::new(gallery, window, cx))
-                },
-            )
-            .expect("window");
+                    },
+                    |window, cx| {
+                        let gallery = cx.new(|cx| Gallery::new(page, window, cx));
+                        gallery
+                            .read(cx)
+                            .scroll
+                            .set_offset(point(px(0.), px(-scroll)));
+                        cx.new(|cx| Root::new(gallery, window, cx))
+                    },
+                )
+                .expect("window");
+            // `--tab N`: press Tab N times after the first frame, to see the
+            // keyboard focus ring in a screenshot.
+            if tabs > 0 {
+                cx.spawn(async move |cx| {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_millis(600))
+                        .await;
+                    // Through the untyped handle: the typed one would hold
+                    // the root view, which handles Tab itself.
+                    let any: gpui::AnyWindowHandle = window.into();
+                    let _ = any.update(cx, |_, window, cx| {
+                        for _ in 0..tabs {
+                            window.dispatch_keystroke(gpui::Keystroke::parse("tab").unwrap(), cx);
+                        }
+                    });
+                })
+                .detach();
+            }
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

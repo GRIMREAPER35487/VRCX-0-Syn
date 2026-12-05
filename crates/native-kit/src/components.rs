@@ -3,11 +3,13 @@
 //! 4px) at the app's breakpoint (`sm:` applies).
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
     div, percentage, point, prelude::*, px, svg, Animation, AnimationExt, App, BoxShadow,
-    ClickEvent, ElementId, FontWeight, Hsla, Pixels, SharedString, Styled, Transformation, Window,
+    ClickEvent, Div, ElementId, FontWeight, Hsla, KeyDownEvent, Pixels, SharedString, Stateful,
+    Styled, Transformation, Window,
 };
 
 use crate::theme::{radius_lg, radius_md, radius_sm, radius_xl, text, theme, Palette};
@@ -44,6 +46,84 @@ pub(crate) fn text_xs<E: Styled>(el: E) -> E {
 
 pub(crate) fn text_sm<E: Styled>(el: E) -> E {
     el.text_size(px(text::SM)).line_height(px(text::SM_LINE))
+}
+
+/// How a control shows keyboard focus (`focus-visible:`).
+pub enum Ring {
+    /// `border-ring ring-3 ring-ring/50`: buttons, switches, fields.
+    Outer { border: Hsla, ring: Hsla },
+    /// `ring-2 ring-inset ring-ring`: tabs and toggles.
+    Inset(Hsla),
+}
+
+impl Ring {
+    pub fn standard(p: &Palette) -> Self {
+        Ring::Outer {
+            border: p.get("ring"),
+            ring: p.get("ring/50"),
+        }
+    }
+
+    /// The ring as an absolutely placed outline over a control with a 1px
+    /// border and corner radius `radius`. (A box shadow would also paint
+    /// under the control, which shows through transparent ones.)
+    pub fn outline(&self, radius: Pixels) -> gpui::Div {
+        let (color, width, offset) = match self {
+            Ring::Outer { ring, .. } => (*ring, 3., 4.),
+            Ring::Inset(color) => (*color, 2., 1.),
+        };
+        let outward = offset - 1.;
+        div()
+            .absolute()
+            .top(px(-offset))
+            .left(px(-offset))
+            .right(px(-offset))
+            .bottom(px(-offset))
+            .rounded(radius + px(outward.max(0.)))
+            .border(px(width))
+            .border_color(color)
+    }
+}
+
+type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// Makes `el` a Tab stop (Tab and Shift+Tab come from the root view) that
+/// shows `ring` when focused from the keyboard, and runs `activate` on Enter
+/// or Space. `key` names its focus state; it must be unique among siblings.
+pub(crate) fn tab_stop(
+    el: Stateful<Div>,
+    key: &ElementId,
+    ring: Ring,
+    radius: Pixels,
+    activate: Option<Activate>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let focus = window
+        .use_keyed_state(
+            ElementId::NamedChild(Arc::new(key.clone()), "focus".into()),
+            cx,
+            |_, cx| cx.focus_handle().tab_stop(true),
+        )
+        .read(cx)
+        .clone();
+    let visible = focus.is_focused(window) && window.last_input_was_keyboard();
+    let mut el = el.track_focus(&focus);
+    if visible {
+        if let Ring::Outer { border, .. } = ring {
+            el = el.border_color(border);
+        }
+        el = el.child(ring.outline(radius));
+    }
+    match activate {
+        Some(activate) => el.on_key_down(move |event: &KeyDownEvent, window, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                activate(window, cx);
+                cx.stop_propagation();
+            }
+        }),
+        None => el,
+    }
 }
 
 /// `shadow-sm/5`.
@@ -224,9 +304,19 @@ fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = theme(cx);
-        let look = button_look(self.variant, t.palette(), t.is_dark());
+        let p = t.palette();
+        let look = button_look(self.variant, p, t.is_dark());
+        let ring = if self.variant == ButtonVariant::Destructive {
+            Ring::Outer {
+                border: p.alpha("destructive", 40.),
+                ring: p.alpha("destructive", if t.is_dark() { 40. } else { 20. }),
+            }
+        } else {
+            Ring::standard(p)
+        };
+        let key = self.id.clone();
         // (height, padding x, gap, radius, font size)
         let (h, pad, gap, radius, size) = match self.size {
             ButtonSize::Xs => (24., 8., 4., radius_md(), text::XS),
@@ -276,9 +366,14 @@ impl RenderOnce for Button {
                     s
                 }
             });
+            let activate = self
+                .on_click
+                .clone()
+                .map(|f| -> Activate { Rc::new(move |w, cx| f(&ClickEvent::default(), w, cx)) });
             if let Some(on_click) = self.on_click {
                 el = el.on_click(move |e, w, cx| on_click(e, w, cx));
             }
+            el = tab_stop(el, &key, ring, radius, activate, window, cx);
         }
         el
     }
@@ -402,7 +497,8 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = self.id.clone();
         let t = theme(cx);
         let p = t.palette();
         let dark = t.is_dark();
@@ -444,9 +540,20 @@ impl RenderOnce for Switch {
             el = el.opacity(0.5);
         } else if let Some(on_change) = self.on_change {
             let checked = self.checked;
+            let toggle = on_change.clone();
             el = el
                 .cursor_pointer()
                 .on_click(move |_, w, cx| on_change(!checked, w, cx));
+            let ring = Ring::standard(theme(cx).palette());
+            el = tab_stop(
+                el,
+                &key,
+                ring,
+                px(h / 2.),
+                Some(Rc::new(move |w, cx| toggle(!checked, w, cx))),
+                window,
+                cx,
+            );
         }
         el
     }
@@ -484,7 +591,8 @@ impl Checkbox {
 }
 
 impl RenderOnce for Checkbox {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = self.id.clone();
         let t = theme(cx);
         let p = t.palette();
         let (bg, border) = if self.checked {
@@ -513,9 +621,20 @@ impl RenderOnce for Checkbox {
         if !self.disabled {
             if let Some(on_change) = self.on_change {
                 let checked = self.checked;
+                let toggle = on_change.clone();
                 el = el
                     .cursor_pointer()
                     .on_click(move |_, w, cx| on_change(!checked, w, cx));
+                let ring = Ring::standard(theme(cx).palette());
+                el = tab_stop(
+                    el,
+                    &key,
+                    ring,
+                    px(4.),
+                    Some(Rc::new(move |w, cx| toggle(!checked, w, cx))),
+                    window,
+                    cx,
+                );
             }
         }
         el
@@ -558,9 +677,10 @@ impl Tabs {
 }
 
 impl RenderOnce for Tabs {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let list_id = self.id.clone();
         let t = theme(cx);
-        let p = t.palette();
+        let p = t.palette().clone();
         let active_bg = p.get(if t.is_dark() { "input" } else { "background" });
         let hover_fg = p.get("muted-foreground");
         let mut list = div()
@@ -591,6 +711,7 @@ impl RenderOnce for Tabs {
                     .cursor_pointer(),
             )
             .child(label);
+            let mut activate: Option<Activate> = None;
             if active {
                 tab = tab
                     .bg(active_bg)
@@ -599,9 +720,15 @@ impl RenderOnce for Tabs {
             } else {
                 tab = tab.hover(move |s| s.text_color(hover_fg));
                 if let Some(on_select) = self.on_select.clone() {
+                    let select = on_select.clone();
+                    activate = Some(Rc::new(move |w, cx| select(index, w, cx)));
                     tab = tab.on_click(move |_, w, cx| on_select(index, w, cx));
                 }
             }
+            let key =
+                ElementId::NamedChild(Arc::new(list_id.clone()), format!("tab-{index}").into());
+            let ring = Ring::Inset(p.get("ring"));
+            tab = tab_stop(tab, &key, ring, radius_md(), activate, window, cx);
             list = list.child(tab);
         }
         list
@@ -644,9 +771,10 @@ impl ToggleGroup {
 }
 
 impl RenderOnce for ToggleGroup {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let group_id = self.id.clone();
         let t = theme(cx);
-        let p = t.palette();
+        let p = t.palette().clone();
         let dark = t.is_dark();
         let (bg, pressed, hover) = if dark {
             (p.alpha("input", 32.), p.get("input"), p.alpha("input", 64.))
@@ -691,9 +819,24 @@ impl RenderOnce for ToggleGroup {
             } else {
                 item = item.bg(bg).hover(move |s| s.bg(hover));
             }
+            let mut activate: Option<Activate> = None;
             if let Some(on_select) = self.on_select.clone() {
+                let select = on_select.clone();
+                activate = Some(Rc::new(move |w, cx| select(index, w, cx)));
                 item = item.on_click(move |_, w, cx| on_select(index, w, cx));
             }
+            let key =
+                ElementId::NamedChild(Arc::new(group_id.clone()), format!("item-{index}").into());
+            let ring = Ring::Inset(p.get("ring"));
+            item = tab_stop(
+                item,
+                &key,
+                ring,
+                if first || end { r } else { zero },
+                activate,
+                window,
+                cx,
+            );
             group = group.child(item);
         }
         group
@@ -930,7 +1073,8 @@ impl SelectTrigger {
 }
 
 impl RenderOnce for SelectTrigger {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let key = self.id.clone();
         let t = theme(cx);
         let p = t.palette();
         let dark = t.is_dark();
@@ -963,6 +1107,16 @@ impl RenderOnce for SelectTrigger {
         if let Some(on_click) = self.on_click {
             el = el.on_click(move |e, w, cx| on_click(e, w, cx));
         }
-        el
+        // Opened from the keyboard by the select around it (Enter, Space).
+        let ring = Ring::standard(theme(cx).palette());
+        tab_stop(
+            el,
+            &key,
+            ring,
+            if self.small { radius_md() } else { radius_lg() },
+            None,
+            window,
+            cx,
+        )
     }
 }

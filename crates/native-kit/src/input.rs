@@ -4,10 +4,11 @@
 //! VRCX-0's backgrounds are set here. Create the state once per field and keep
 //! it in the view.
 
-use gpui::{prelude::*, px, App, Entity, Hsla, Window};
+use gpui::{div, prelude::*, px, App, Entity, FocusHandle, Focusable, Hsla, Window};
 use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 
-use crate::theme::theme;
+use crate::components::Ring;
+use crate::theme::{radius_lg, theme};
 
 /// State for a one-line field.
 pub fn input_state(
@@ -57,10 +58,35 @@ fn field_bg(disabled: bool, cx: &App) -> Hsla {
     bg
 }
 
-fn field_border(disabled: bool, cx: &App) -> Hsla {
-    theme(cx)
-        .palette()
-        .alpha("input", if disabled { 50. } else { 100. })
+fn field_border(disabled: bool, focused: bool, cx: &App) -> Hsla {
+    let p = theme(cx).palette();
+    if focused {
+        p.get("ring")
+    } else {
+        p.alpha("input", if disabled { 50. } else { 100. })
+    }
+}
+
+/// The ring a text field shows while it has focus. A text field matches
+/// `:focus-visible` on any focus, mouse included, so this is not
+/// keyboard-only like the buttons' ring.
+fn ring_frame(
+    focus: &FocusHandle,
+    width: Option<f32>,
+    window: &Window,
+    cx: &App,
+) -> (gpui::Div, bool) {
+    let focused = focus.is_focused(window);
+    let frame = div()
+        .relative()
+        .when(focused, |el| {
+            el.child(Ring::standard(theme(cx).palette()).outline(radius_lg()))
+        })
+        .map(|el| match width {
+            Some(w) => el.w(px(w)),
+            None => el.w_full(),
+        });
+    (frame, focused)
 }
 
 /// `input.tsx`.
@@ -68,22 +94,30 @@ pub fn text_input(
     state: &Entity<InputState>,
     width: Option<f32>,
     disabled: bool,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
-    let input = Input::new(state)
-        .disabled(disabled)
-        .bg(field_bg(disabled, cx))
-        .border_color(field_border(disabled, cx));
-    match width {
-        Some(w) => input.w(px(w)),
-        None => input.w_full(),
-    }
+    // A disabled field is out of the Tab order, as on the web.
+    let focus = state.read(cx).focus_handle(cx).tab_stop(!disabled);
+    let (frame, focused) = ring_frame(&focus, width, window, cx);
+    frame.child(
+        Input::new(state)
+            .disabled(disabled)
+            .focus_bordered(false)
+            .w_full()
+            .bg(field_bg(disabled, cx))
+            .border_color(field_border(disabled, focused, cx)),
+    )
 }
 
 /// `textarea.tsx`: `min-h-16`.
-pub fn text_area(state: &Entity<TextareaState>, cx: &App) -> impl IntoElement {
-    Textarea::new(state)
-        .w_full()
-        .min_h(px(64.))
-        .bg(field_bg(false, cx))
+pub fn text_area(state: &Entity<TextareaState>, window: &Window, cx: &App) -> impl IntoElement {
+    let (frame, focused) = ring_frame(&state.read(cx).focus_handle(cx), None, window, cx);
+    frame.child(
+        Textarea::new(state)
+            .w_full()
+            .min_h(px(64.))
+            .bg(field_bg(false, cx))
+            .border_color(field_border(false, focused, cx)),
+    )
 }
