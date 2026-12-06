@@ -26,6 +26,7 @@ pub mod sidebar;
 pub mod sidebar_list;
 pub mod sortable;
 pub mod theme;
+pub mod tile;
 pub mod virtual_list;
 
 use std::borrow::Cow;

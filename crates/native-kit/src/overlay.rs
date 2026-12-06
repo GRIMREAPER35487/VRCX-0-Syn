@@ -1816,8 +1816,13 @@ pub struct ContextMenu {
     id: ElementId,
     child: AnyElement,
     entries: Vec<MenuEntry>,
+    build: Option<BuildEntries>,
     width: f32,
+    fill: bool,
 }
+
+/// Builds a menu's rows when it opens ([`ContextMenu::deferred`]).
+pub type BuildEntries = Rc<dyn Fn(&mut Window, &mut App) -> Vec<MenuEntry>>;
 
 impl ContextMenu {
     pub fn new(id: impl Into<ElementId>, child: impl IntoElement) -> Self {
@@ -1825,8 +1830,28 @@ impl ContextMenu {
             id: id.into(),
             child: child.into_any_element(),
             entries: Vec::new(),
+            build: None,
             width: 144.,
+            fill: false,
         }
+    }
+    /// The trigger area fills its parent (a tile in a grid cell), as the
+    /// web's `render={child}` puts the menu on the child itself.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+    /// `DeferredContextMenu`: the rows are built only once the menu opens
+    /// (`MountOnIntent trigger="contextmenu"`), so a long list of rows
+    /// costs nothing until someone right-clicks one.
+    pub fn deferred(
+        id: impl Into<ElementId>,
+        child: impl IntoElement,
+        build: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
+    ) -> Self {
+        let mut menu = Self::new(id, child);
+        menu.build = Some(Rc::new(build));
+        menu
     }
     pub fn entry(mut self, entry: impl Into<MenuEntry>) -> Self {
         self.entries.push(entry.into());
@@ -1855,17 +1880,18 @@ impl RenderOnce for ContextMenu {
         let position = *at.read(cx);
         let open_at = at.clone();
         let open_focus = focus.clone();
-        let mut root = div().id(self.id.clone()).child(self.child).on_mouse_down(
-            MouseButton::Right,
-            move |event, window, cx| {
+        let mut root = div()
+            .id(self.id.clone())
+            .when(self.fill, |el| el.size_full())
+            .child(self.child)
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 open_at.update(cx, |p, cx| {
                     *p = Some(event.position);
                     cx.notify();
                 });
                 open_focus.focus(window, cx);
                 cx.stop_propagation();
-            },
-        );
+            });
         if let Some(position) = position {
             let close_at = at.clone();
             let close: Action = Rc::new(move |_, cx| {
@@ -1884,7 +1910,10 @@ impl RenderOnce for ContextMenu {
             let menu = menu_surface(
                 list_id,
                 MenuLayout::new(4., px(self.width)),
-                Rc::new(self.entries),
+                Rc::new(match &self.build {
+                    Some(build) => build(window, cx),
+                    None => self.entries,
+                }),
                 focus,
                 close,
                 window,

@@ -6,7 +6,8 @@
 //!        collapsible|sheet|resizable|toast|command|combobox|misc|otp|
 //!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list|
 //!        tooltips|secret-input|text-menu|toolbar|table-parts|table-filter|
-//!        table-compact|entity-dialog|entity-actions|entity-json] [--tab N]
+//!        table-compact|entity-dialog|entity-actions|entity-json|
+//!        tiles] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click;
@@ -2128,6 +2129,76 @@ impl Gallery {
                             .actions(actions)
                             .child(body),
                     ).rail_width(260.))
+                    .into_any_element()
+            }
+            // Tiles: plain and selected shells, selectable tiles in each
+            // state, a deferred context menu, and a dialog error.
+            "tiles" => {
+                use vrcx_0_native_kit::tile::{
+                    dialog_error_state, tile_label, SelectableTile, TilePreview, TileShell,
+                };
+                let shell = |id: &'static str, selected: bool, cx: &App| {
+                    div().w(px(160.)).h(px(110.)).child(
+                        TileShell::new(id, selected, cx)
+                            .on_activate(|_, _| {})
+                            .flex()
+                            .flex_col()
+                            .p(px(10.))
+                            .gap(px(4.))
+                            .child(div().text_size(px(14.)).child("World"))
+                            .child(tile_label("Midnight Rooftop")),
+                    )
+                };
+                let st = |id: &'static str, label: &'static str| {
+                    SelectableTile::new(id, label, TilePreview::Icon("palette".into()))
+                        .on_click(|_, _| {})
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(20.))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(16.))
+                            .child(shell("shell-a", false, cx))
+                            .child(shell("shell-b", true, cx))
+                            .child(div().w(px(160.)).h(px(110.)).child(
+                                vrcx_0_native_kit::overlay::ContextMenu::deferred(
+                                    "deferred",
+                                    TileShell::new("shell-c", false, cx)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child("Right-click"),
+                                    |_, _| {
+                                        vec![
+                                            MenuItem::new("Built on open").into(),
+                                            MenuItem::new("Remove").destructive().into(),
+                                        ]
+                                    },
+                                )
+                                .fill()
+                                .width(180.),
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(12.))
+                            .children([
+                                div().w(px(96.)).child(st("t1", "Default")).into_any_element(),
+                                div().w(px(96.)).child(st("t2", "Current").current(true)).into_any_element(),
+                                div().w(px(96.)).child(st("t3", "Locked").locked(true, true).hint("Supporter")).into_any_element(),
+                                div().w(px(96.)).child(st("t4", "Busy").busy(true)).into_any_element(),
+                                div().w(px(96.)).child(st("t5", "Labelled").show_label(true).badge("NEW")).into_any_element(),
+                                div().w(px(96.)).child(SelectableTile::new("t6", "Empty", TilePreview::Empty { fallback_icon: true }).on_click(|_, _| {})).into_any_element(),
+                            ]),
+                    )
+                    .child(div().w(px(420.)).child(dialog_error_state(
+                        "Couldn't load previous instances. Try again later.",
+                        cx,
+                    )))
                     .into_any_element()
             }
             // The log filter menu on each row (right-click a row with
