@@ -183,7 +183,9 @@ function ToastPage() {
             title: 'Ayla is online',
             description: 'In The Great Pug',
             type: 'info',
-            timeout: 0
+            timeout: 0,
+            actionProps: { children: 'View' },
+            data: { closeButton: true }
         });
         return () => toasts.closeAll?.();
     }, []);

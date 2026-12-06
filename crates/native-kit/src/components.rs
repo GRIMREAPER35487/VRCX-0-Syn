@@ -48,6 +48,34 @@ pub(crate) fn text_sm<E: Styled>(el: E) -> E {
     el.text_size(px(text::SM)).line_height(px(text::SM_LINE))
 }
 
+/// `tracking-widest` (`letter-spacing: 0.1em`) for 13px text.
+pub(crate) const TRACKING_WIDEST_XS: f32 = 1.3;
+
+/// Text with CSS `letter-spacing`, which GPUI lacks: one box per
+/// character, each followed by `spacing`. A character Geist lacks is set in
+/// the font Chrome falls back to on Windows ([`fallback_family`]).
+pub(crate) fn tracked(text: &str, spacing: f32) -> Div {
+    div().flex().flex_none().children(text.chars().map(|c| {
+        let el = div()
+            .mr(px(spacing))
+            .child(SharedString::from(c.to_string()));
+        match fallback_family(c) {
+            Some(family) => el.font_family(family),
+            None => el,
+        }
+    }))
+}
+
+/// The font Chrome draws `c` in when Geist has no glyph for it (measured
+/// in the web app on Windows 11): `⌘` comes from Cambria Math. GPUI's own
+/// fallback picks Segoe UI Symbol, which is a quarter narrower.
+pub fn fallback_family(c: char) -> Option<&'static str> {
+    match c {
+        '\u{2318}' => Some("Cambria Math"),
+        _ => None,
+    }
+}
+
 /// How a control shows keyboard focus (`focus-visible:`).
 pub enum Ring {
     /// `border-ring ring-3 ring-ring/50`: buttons, switches, fields.
@@ -254,6 +282,8 @@ pub enum ButtonSize {
     /// `InputGroupButton size="icon-xs"`: `size-6 p-0`,
     /// `rounded-[calc(var(--radius)-3px)]`.
     IconXs,
+    /// `button.tsx`'s `icon-xs`: `size-6 rounded-[min(var(--radius-md),10px)]`.
+    IconXsMd,
 }
 
 /// `button.tsx`: `rounded-lg border border-transparent text-sm font-medium`,
@@ -424,6 +454,7 @@ impl RenderOnce for Button {
             ButtonSize::Default => (32., 10., 6., radius_lg(), text::SM),
             ButtonSize::Lg => (36., 10., 6., radius_lg(), text::SM),
             ButtonSize::IconXs => (24., 0., 4., radius_lg() - px(3.), text::SM),
+            ButtonSize::IconXsMd => (24., 0., 4., radius_md(), text::SM),
         };
         let mut el = div()
             .id(self.id)
@@ -453,7 +484,10 @@ impl RenderOnce for Button {
             }))
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
-            .when(self.size == ButtonSize::IconXs, |el| el.w(px(h)))
+            .when(
+                matches!(self.size, ButtonSize::IconXs | ButtonSize::IconXsMd),
+                |el| el.w(px(h)),
+            )
             .when_some(self.icon, |el, name| el.child(icon(&name, 16., look.fg)))
             .when(!self.label.is_empty(), |el| el.child(self.label));
         if self.disabled {

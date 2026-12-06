@@ -31,7 +31,7 @@ use vrcx_0_native_kit::overlay::{
 };
 use vrcx_0_native_kit::panels::{
     CollapsibleSection, Combobox, ComboboxState, Command, CommandItem, CommandState,
-    ResizablePanelGroup, ResizableState, Sheet, ToastKind, Toaster, Toasts,
+    ResizablePanelGroup, ResizableState, Sheet, ToastKind, ToastOptions, Toaster, Toasts,
 };
 use vrcx_0_native_kit::theme::{text, text_features, FONT};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
@@ -279,11 +279,12 @@ impl Gallery {
                     None,
                     cx,
                 );
-                t.add_with_timeout(
-                    ToastKind::Info,
-                    "Ayla is online",
-                    Some("In The Great Pug"),
-                    None,
+                t.show(
+                    ToastOptions::new(ToastKind::Info, "Ayla is online")
+                        .description("In The Great Pug")
+                        .timeout(None)
+                        .action("View", |_, _| {})
+                        .close_button(),
                     cx,
                 );
             });

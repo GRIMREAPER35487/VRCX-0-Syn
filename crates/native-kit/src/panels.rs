@@ -2,30 +2,30 @@
 //! command list and the combobox. Behaviour follows the web app's Base UI /
 //! cmdk / react-resizable-panels components; the look follows `src/ui/shadcn`.
 //!
-//! Not drawn: backdrop blur, swipe-to-dismiss on toasts, cmdk's fuzzy
-//! ranking (the command list matches substrings, in list order), and the
-//! letter spacing of command shortcuts (`tracking-widest`).
+//! Not drawn: backdrop blur.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, AnyElement, App, Axis, BoxShadow,
-    Context, CursorStyle, Div, ElementId, Entity, Focusable, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Radians, SharedString,
+    Context, CursorStyle, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Radians, SharedString,
     StyleRefinement, Subscription, Task, Transformation, Window,
 };
 use gpui_base::{DialogHandle, MotionReveal};
 use gpui_component::input::{InputEvent, InputState};
 
 use crate::components::{
-    icon, tab_stop, text_sm, text_xs, Activate, Button, ButtonSize, ButtonVariant, Ring,
+    focus_for, icon, tab_stop, text_sm, text_xs, tracked, Activate, Button, ButtonSize,
+    ButtonVariant, Ring, TRACKING_WIDEST_XS,
 };
 use crate::data_table::cubic_bezier;
 use crate::input::TextInput;
+use crate::overlay::focus_first_on_open;
 use crate::theme::{radius_lg, radius_md, radius_sm, text, text_features, theme, Palette};
 
 type Curve = (f32, f32, f32, f32);
@@ -129,6 +129,12 @@ impl Tween {
                 true,
             )
         }
+    }
+    /// Moves to `to` at once.
+    fn jump(&mut self, to: f32) {
+        self.from = to;
+        self.to = to;
+        self.since = None;
     }
     fn set(&mut self, to: f32) {
         if to != self.to {
@@ -418,6 +424,7 @@ impl RenderOnce for Sheet {
             .use_keyed_state("kit-sheet-focus", cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
+        focus_first_on_open("kit-sheet", &self.handle, &focus, window, cx);
         let t = theme(cx);
         let dark = t.is_dark();
         let p = t.palette().clone();
@@ -624,20 +631,33 @@ impl Styled for ResizablePanelGroup {
 }
 
 impl RenderOnce for ResizablePanelGroup {
-    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let vertical = self.axis == Axis::Vertical;
+        let handle_count = self
+            .items
+            .iter()
+            .filter(|i| matches!(i, ResizableItem::Handle(_)))
+            .count();
+        // Every handle is a Tab stop; F6 and Shift+F6 cycle among them.
+        let focuses: Rc<Vec<FocusHandle>> = Rc::new(
+            (0..handle_count)
+                .map(|i| {
+                    let key = ElementId::NamedChild(
+                        Arc::new(self.id.clone()),
+                        format!("handle-{i}").into(),
+                    );
+                    focus_for(&key, window, cx)
+                })
+                .collect(),
+        );
         // Fills its parent (a panel, when nested) unless given a size.
         let sized = self.base.style().size.width.is_some();
         let (sizes, length, dragging) = {
             let s = self.state.read(cx);
             (s.sizes.clone(), s.length.clone(), s.drag.is_some())
         };
-        let handles = self
-            .items
-            .iter()
-            .filter(|i| matches!(i, ResizableItem::Handle(_)))
-            .count() as f32;
+        let handles = handle_count as f32;
         let mut panel_ix = 0;
         let mut handle_ix = 0;
         let mut children = Vec::new();
@@ -676,6 +696,7 @@ impl RenderOnce for ResizablePanelGroup {
                             })
                     });
                     // The handle is 1px; the hit area spreads 5px either side.
+                    let hit_focus = focuses[ix].clone();
                     let hit = div()
                         .id(("resize-hit", ix))
                         .absolute()
@@ -691,7 +712,8 @@ impl RenderOnce for ResizablePanelGroup {
                         } else {
                             CursorStyle::ResizeColumn
                         })
-                        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
+                            hit_focus.focus(window, cx);
                             let pos = if vertical { e.position.y } else { e.position.x };
                             state.update(cx, |s, cx| {
                                 s.drag = Some((ix, f32::from(pos), s.sizes.clone()));
@@ -699,8 +721,55 @@ impl RenderOnce for ResizablePanelGroup {
                             });
                             cx.stop_propagation();
                         });
+                    let focus = focuses[ix].clone();
+                    let ring =
+                        (focus.is_focused(window) && window.last_input_was_keyboard()).then(|| {
+                            div()
+                                .absolute()
+                                .top(px(-1.))
+                                .bottom(px(-1.))
+                                .left(px(-1.))
+                                .right(px(-1.))
+                                .border_1()
+                                .border_color(p.get("ring"))
+                        });
+                    let keys = {
+                        let (state, focuses) = (self.state.clone(), focuses.clone());
+                        move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+                            let key = e.keystroke.key.as_str();
+                            let shift = e.keystroke.modifiers.shift;
+                            // react-resizable-panels: 5% a press, Home and End to the limits.
+                            let delta = match (key, vertical) {
+                                ("left", false) | ("up", true) => -0.05,
+                                ("right", false) | ("down", true) => 0.05,
+                                ("home", _) => -1.,
+                                ("end", _) => 1.,
+                                ("f6", _) => {
+                                    let n = focuses.len();
+                                    let to = if shift {
+                                        (ix + n - 1) % n
+                                    } else {
+                                        (ix + 1) % n
+                                    };
+                                    focuses[to].focus(window, cx);
+                                    cx.stop_propagation();
+                                    return;
+                                }
+                                _ => return,
+                            };
+                            state.update(cx, |s, cx| {
+                                let start = s.sizes.clone();
+                                s.resize(ix, &start, delta);
+                                cx.notify();
+                            });
+                            cx.stop_propagation();
+                        }
+                    };
                     children.push(
                         div()
+                            .id(("resize-handle", ix))
+                            .track_focus(&focus)
+                            .on_key_down(keys)
                             .relative()
                             .flex_none()
                             .flex()
@@ -716,6 +785,7 @@ impl RenderOnce for ResizablePanelGroup {
                             })
                             .children(grip_el)
                             .child(hit)
+                            .children(ring)
                             .into_any_element(),
                     );
                 }
@@ -821,7 +891,96 @@ struct ToastItem {
     h: Tween,
     opacity: Tween,
     content: Tween,
+    action: Option<(SharedString, ToastAction)>,
+    close_button: bool,
+    /// The swipe offset (right and down positive).
+    dx: Tween,
+    dy: Tween,
+    swipe: Option<Swipe>,
+    /// Closed by a swipe to the right: it leaves sideways.
+    swiped_right: bool,
 }
+
+type ToastAction = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// What [`Toaster::show`] adds: `toastManager.add`'s options.
+pub struct ToastOptions {
+    kind: ToastKind,
+    title: SharedString,
+    description: Option<SharedString>,
+    timeout: Option<Duration>,
+    action: Option<(SharedString, ToastAction)>,
+    close_button: bool,
+}
+
+impl ToastOptions {
+    /// A toast with the app's timeout (none for `Loading`).
+    pub fn new(kind: ToastKind, title: impl Into<SharedString>) -> Self {
+        Self {
+            kind,
+            title: title.into(),
+            description: None,
+            timeout: (kind != ToastKind::Loading).then_some(TOAST_TIMEOUT),
+            action: None,
+            close_button: false,
+        }
+    }
+    pub fn description(mut self, description: impl Into<SharedString>) -> Self {
+        self.description = Some(description.into());
+        self
+    }
+    /// Closes after `timeout`; `None` stays until dismissed.
+    pub fn timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.timeout = timeout;
+        self
+    }
+    /// `actionProps`: an `xs` button; the toast closes after `f` runs.
+    pub fn action(
+        mut self,
+        label: impl Into<SharedString>,
+        f: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.action = Some((label.into(), Rc::new(f)));
+        self
+    }
+    /// `data.closeButton`: a ghost `icon-xs` X.
+    pub fn close_button(mut self) -> Self {
+        self.close_button = true;
+        self
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SwipeDir {
+    Right,
+    Down,
+}
+
+impl SwipeDir {
+    fn displacement(self, dx: f32, dy: f32) -> f32 {
+        match self {
+            SwipeDir::Right => dx,
+            SwipeDir::Down => dy,
+        }
+    }
+}
+
+/// A pointer drag on a toast (Base UI's swipe-to-dismiss, `bottom-right`:
+/// right and down dismiss, up and left are damped).
+struct Swipe {
+    start: (f32, f32),
+    last: (f32, f32),
+    baseline: (f32, f32),
+    first: bool,
+    real: bool,
+    lock: Option<Axis>,
+    intended: Option<SwipeDir>,
+    max: f32,
+    cancelled: bool,
+}
+
+const SWIPE_THRESHOLD: f32 = 40.;
+const REVERSE_CANCEL_THRESHOLD: f32 = 10.;
 
 /// The toasts of one corner (`toastManager`): add with [`Toaster::add`],
 /// draw with [`Toasts`]. Timers pause while the stack is hovered.
@@ -872,15 +1031,28 @@ impl Toaster {
         timeout: Option<Duration>,
         cx: &mut Context<Self>,
     ) -> u64 {
+        let mut options = ToastOptions::new(kind, title).timeout(timeout);
+        options.description = description.map(|d| SharedString::from(d.to_string()));
+        self.show(options, cx)
+    }
+
+    /// Adds a toast. Returns its id.
+    pub fn show(&mut self, options: ToastOptions, cx: &mut Context<Self>) -> u64 {
         let id = self.next;
         self.next += 1;
         let start = -(68. + TOAST_INSET);
         self.items.push(ToastItem {
             id,
-            kind,
-            title: title.into(),
-            description: description.map(|d| SharedString::from(d.to_string())),
-            left: timeout,
+            kind: options.kind,
+            title: options.title,
+            description: options.description,
+            action: options.action,
+            close_button: options.close_button,
+            dx: Tween::new(0., TOAST_MOVE, EASE_TOAST),
+            dy: Tween::new(0., TOAST_MOVE, EASE_TOAST),
+            swipe: None,
+            swiped_right: false,
+            left: options.timeout,
             closing: None,
             height: Rc::new(Cell::new(0.)),
             bottom: Tween::new(start, TOAST_MOVE, EASE_TOAST),
@@ -908,6 +1080,128 @@ impl Toaster {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    fn swipe_start(&mut self, id: u64, x: f32, y: f32) {
+        if let Some(t) = self
+            .items
+            .iter_mut()
+            .find(|t| t.id == id && t.closing.is_none())
+        {
+            t.swipe = Some(Swipe {
+                start: (x, y),
+                last: (x, y),
+                baseline: (x, y),
+                first: true,
+                real: false,
+                lock: None,
+                intended: None,
+                max: 0.,
+                cancelled: false,
+            });
+            t.dx.jump(t.dx.at().0);
+            t.dy.jump(t.dy.at().0);
+            // A press opens the stack, as hovering does.
+            self.hovered.insert(id);
+        }
+    }
+
+    fn swiping(&self) -> bool {
+        self.items.iter().any(|t| t.swipe.is_some())
+    }
+
+    fn swipe_move(&mut self, x: f32, y: f32) {
+        for t in &mut self.items {
+            let Some(s) = t.swipe.as_mut() else {
+                continue;
+            };
+            if s.first {
+                s.start = (x, y);
+                s.first = false;
+            }
+            let (mx, my) = (x - s.last.0, y - s.last.1);
+            s.last = (x, y);
+            if (my < 0. && y > s.baseline.1) || (my > 0. && y < s.baseline.1) {
+                s.baseline.1 = y;
+            }
+            if (mx < 0. && x > s.baseline.0) || (mx > 0. && x < s.baseline.0) {
+                s.baseline.0 = x;
+            }
+            let (dx, dy) = (x - s.start.0, y - s.start.1);
+            let (cx, cy) = (x - s.baseline.0, y - s.baseline.1);
+            if !s.real && (dx * dx + dy * dy).sqrt() >= 1. {
+                s.real = true;
+                s.lock = Some(if dx.abs() > dy.abs() {
+                    Axis::Horizontal
+                } else {
+                    Axis::Vertical
+                });
+            }
+            match s.intended {
+                None => {
+                    let candidate = match s.lock {
+                        Some(Axis::Vertical) => (dy > 0.).then_some(SwipeDir::Down),
+                        Some(Axis::Horizontal) => (dx > 0.).then_some(SwipeDir::Right),
+                        None if dx.abs() >= dy.abs() => (dx > 0.).then_some(SwipeDir::Right),
+                        None => (dy > 0.).then_some(SwipeDir::Down),
+                    };
+                    if let Some(dir) = candidate {
+                        s.intended = Some(dir);
+                        s.max = dir.displacement(dx, dy);
+                    }
+                }
+                Some(dir) => {
+                    let now = dir.displacement(cx, cy);
+                    if now > SWIPE_THRESHOLD {
+                        s.cancelled = false;
+                    } else if s.max - now >= REVERSE_CANCEL_THRESHOLD {
+                        s.cancelled = true;
+                    }
+                }
+            }
+            // Up and left are not dismiss directions: damped.
+            let damp = |d: f32| if d < 0. { -(d.abs().sqrt()) } else { d };
+            t.dx.jump(if s.lock == Some(Axis::Vertical) {
+                0.
+            } else {
+                damp(dx)
+            });
+            t.dy.jump(if s.lock == Some(Axis::Horizontal) {
+                0.
+            } else {
+                damp(dy)
+            });
+        }
+    }
+
+    fn swipe_end(&mut self) {
+        let now = Instant::now();
+        for t in &mut self.items {
+            let Some(s) = t.swipe.take() else {
+                continue;
+            };
+            let (dx, dy) = (t.dx.at().0, t.dy.at().0);
+            let dir = (!s.cancelled)
+                .then(|| {
+                    [SwipeDir::Right, SwipeDir::Down]
+                        .into_iter()
+                        .find(|d| d.displacement(dx, dy) > SWIPE_THRESHOLD)
+                })
+                .flatten();
+            match dir {
+                Some(dir) => {
+                    t.closing = Some(now);
+                    if dir == SwipeDir::Right {
+                        t.swiped_right = true;
+                        t.dx.set(dx + TOAST_WIDTH + TOAST_INSET);
+                    }
+                }
+                None => {
+                    t.dx.set(0.);
+                    t.dy.set(0.);
+                }
+            }
+        }
     }
 
     fn expanded(&self) -> bool {
@@ -1000,9 +1294,14 @@ impl Toaster {
             if t.closing.is_some() {
                 t.opacity.set(0.);
                 let own = height(t);
-                t.bottom.set(-(own + TOAST_INSET));
+                // A swipe right leaves sideways (set in `swipe_end`).
+                if !t.swiped_right {
+                    t.bottom.set(-(own + TOAST_INSET));
+                }
             }
-            for tw in [&t.bottom, &t.scale, &t.h, &t.opacity, &t.content] {
+            for tw in [
+                &t.bottom, &t.scale, &t.h, &t.opacity, &t.content, &t.dx, &t.dy,
+            ] {
                 moving |= tw.at().1;
             }
         }
@@ -1073,6 +1372,8 @@ impl RenderOnce for Toasts {
             let (h, _) = item.h.at();
             let (opacity, _) = item.opacity.at();
             let (content_opacity, _) = item.content.at();
+            let (dx, _) = item.dx.at();
+            let (dy, _) = item.dy.at();
             // `color-mix(popover, black N%)` behind the front toast.
             let mut bg = popover;
             if !expanded && item.closing.is_none() {
@@ -1150,13 +1451,38 @@ impl RenderOnce for Toasts {
                                     })),
                             ),
                     )
+                    .children(item.action.clone().map(|(label, f)| {
+                        let toaster = self.toaster.clone();
+                        swipe_ignored(
+                            Button::new(("toast-action", id), label)
+                                .size(ButtonSize::Xs)
+                                .on_click(move |_, window, cx| {
+                                    f(window, cx);
+                                    toaster.update(cx, |s, cx| s.dismiss(id, cx));
+                                }),
+                        )
+                    }))
+                    .children(item.close_button.then(|| {
+                        let toaster = self.toaster.clone();
+                        swipe_ignored(
+                            Button::new(("toast-close", id), "")
+                                .icon("x")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::IconXsMd)
+                                .on_click(move |_, _, cx| {
+                                    toaster.update(cx, |s, cx| s.dismiss(id, cx));
+                                }),
+                        )
+                    }))
                     .child(measure);
+            let press = self.toaster.clone();
+            let escape = self.toaster.clone();
             cards.push(
                 div()
                     .id(("toast", id))
                     .absolute()
-                    .left(px((width - w) / 2.))
-                    .bottom(px(bottom))
+                    .left(px((width - w) / 2. + dx))
+                    .bottom(px(bottom - dy))
                     .w(px(w))
                     .h(px(h * scale))
                     .opacity(opacity)
@@ -1170,6 +1496,22 @@ impl RenderOnce for Toasts {
                     .text_color(p.get("popover-foreground"))
                     .shadow(shadow_lg_5(dark))
                     .on_hover(hover(&self.toaster))
+                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                        let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+                        press.update(cx, |s, cx| {
+                            s.swipe_start(id, x, y);
+                            cx.notify();
+                        });
+                        // Only the toast on top: the stack overlaps.
+                        cx.stop_propagation();
+                    })
+                    // Escape closes the toast that holds the focus.
+                    .on_key_down(move |e: &KeyDownEvent, _, cx| {
+                        if e.keystroke.key == "escape" {
+                            escape.update(cx, |s, cx| s.dismiss(id, cx));
+                            cx.stop_propagation();
+                        }
+                    })
                     .child(content)
                     .into_any_element(),
             );
@@ -1179,9 +1521,9 @@ impl RenderOnce for Toasts {
                 div()
                     .id(("toast-gap", id))
                     .absolute()
-                    .left_0()
+                    .left(px(dx))
                     .w(px(width))
-                    .bottom(px(bottom + h * scale))
+                    .bottom(px(bottom - dy + h * scale))
                     .h(px(TOAST_GAP + 1.))
                     .on_hover({
                         let toaster = self.toaster.clone();
@@ -1200,16 +1542,201 @@ impl RenderOnce for Toasts {
                     .into_any_element(),
             );
         }
+        // Follows the pointer during a swipe, anywhere in the window.
+        let swiping = s.swiping();
+        // A toast that left under the pointer stays "hovered" until the
+        // pointer moves (Base UI's hover belongs to the whole viewport).
+        let stale = s
+            .hovered
+            .iter()
+            .any(|&h| !s.items.iter().any(|t| t.id == h || u64::MAX - t.id == h));
+        let track = {
+            let toaster = self.toaster.clone();
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    if stale {
+                        let e = toaster.clone();
+                        window.on_mouse_event(move |_: &MouseMoveEvent, _, _, cx| {
+                            e.update(cx, |s, cx| {
+                                let live: HashSet<u64> = s
+                                    .items
+                                    .iter()
+                                    .flat_map(|t| [t.id, u64::MAX - t.id])
+                                    .collect();
+                                s.hovered.retain(|h| live.contains(h));
+                                cx.notify();
+                            });
+                        });
+                    }
+                    if !swiping {
+                        return;
+                    }
+                    let e = toaster.clone();
+                    window.on_mouse_event(move |ev: &MouseMoveEvent, _, _, cx| {
+                        let (x, y) = (f32::from(ev.position.x), f32::from(ev.position.y));
+                        e.update(cx, |s, cx| {
+                            s.swipe_move(x, y);
+                            cx.notify();
+                        });
+                    });
+                    let e = toaster.clone();
+                    window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                        e.update(cx, |s, cx| {
+                            s.swipe_end();
+                            s.start_ticking(cx);
+                            cx.notify();
+                        });
+                    });
+                },
+            )
+            .absolute()
+            .size_0()
+        };
         deferred(
-            anchored()
-                .position(origin)
-                .child(div().relative().w(px(width)).h(px(0.)).children(cards)),
+            anchored().position(origin).child(
+                div()
+                    .relative()
+                    .w(px(width))
+                    .h(px(0.))
+                    .children(cards)
+                    .child(track),
+            ),
         )
         .with_priority(2)
     }
 }
 
+/// Base UI starts no swipe from a press on a button.
+fn swipe_ignored(button: Button) -> Div {
+    div()
+        .flex_none()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(button)
+}
+
 // ---------------------------------------------------------------- Command
+
+/// cmdk's `command-score` (1.1.1): how well `search` matches `value`, from
+/// 0 (no match) to 1. Characters must appear in order; a match at the
+/// start of a word scores higher than one in the middle, and skipped
+/// characters cost a little each.
+pub fn command_score(value: &str, search: &str) -> f64 {
+    fn is_gap(c: Option<char>) -> bool {
+        matches!(
+            c,
+            Some('\\' | '/' | '_' | '+' | '.' | '#' | '"' | '@' | '[' | '(' | '{' | '&')
+        )
+    }
+    fn is_space(c: Option<char>) -> bool {
+        matches!(c, Some(c) if c.is_whitespace() || c == '-')
+    }
+    fn normalize(s: &str) -> Vec<char> {
+        s.to_lowercase()
+            .chars()
+            .map(|c| {
+                if c.is_whitespace() || c == '-' {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect()
+    }
+    struct Ctx<'a> {
+        string: &'a [char],
+        abbr: &'a [char],
+        lower_s: &'a [char],
+        lower_a: &'a [char],
+        memo: HashMap<(usize, usize), f64>,
+    }
+    fn at(v: &[char], i: isize) -> Option<char> {
+        (i >= 0).then(|| v.get(i as usize).copied()).flatten()
+    }
+    fn find(v: &[char], c: char, from: usize) -> Option<usize> {
+        (from..v.len()).find(|&i| v[i] == c)
+    }
+    fn inner(cx: &mut Ctx, si: usize, ai: usize) -> f64 {
+        if ai == cx.abbr.len() {
+            return if si == cx.string.len() { 1. } else { 0.99 };
+        }
+        if let Some(&v) = cx.memo.get(&(si, ai)) {
+            return v;
+        }
+        let ch = cx.lower_a[ai];
+        let mut index = find(cx.lower_s, ch, si);
+        let mut high = 0.;
+        while let Some(c) = index {
+            let mut score = inner(cx, c + 1, ai + 1);
+            if score > high {
+                let prev = at(cx.string, c as isize - 1);
+                let skipped = || cx.string[si..c.saturating_sub(1).max(si)].iter().copied();
+                if c == si {
+                    score *= 1.;
+                } else if is_gap(prev) {
+                    score *= 0.8;
+                    let breaks = skipped().filter(|&ch| is_gap(Some(ch))).count();
+                    if breaks > 0 && si > 0 {
+                        score *= 0.999_f64.powi(breaks as i32);
+                    }
+                } else if is_space(prev) {
+                    score *= 0.9;
+                    let breaks = skipped().filter(|&ch| is_space(Some(ch))).count();
+                    if breaks > 0 && si > 0 {
+                        score *= 0.999_f64.powi(breaks as i32);
+                    }
+                } else {
+                    score *= 0.17;
+                    if si > 0 {
+                        score *= 0.999_f64.powi((c - si) as i32);
+                    }
+                }
+                if cx.string[c] != cx.abbr[ai] {
+                    score *= 0.9999;
+                }
+            }
+            let next_a = at(cx.lower_a, ai as isize + 1);
+            let prev_s = at(cx.lower_s, c as isize - 1);
+            if ai + 2 <= cx.abbr.len()
+                && ((score < 0.1 && prev_s == next_a)
+                    || (next_a == Some(cx.lower_a[ai]) && prev_s != Some(cx.lower_a[ai])))
+            {
+                let transposed = inner(cx, c + 1, ai + 2);
+                if transposed * 0.1 > score {
+                    score = transposed * 0.1;
+                }
+            }
+            if score > high {
+                high = score;
+            }
+            index = find(cx.lower_s, ch, c + 1);
+        }
+        cx.memo.insert((si, ai), high);
+        high
+    }
+    let string: Vec<char> = value.chars().collect();
+    let abbr: Vec<char> = search.chars().collect();
+    let (lower_s, lower_a) = (normalize(value), normalize(search));
+    if lower_s.len() != string.len() || lower_a.len() != abbr.len() {
+        // Lower-casing changed the length (rare letters): match plainly.
+        return if value.to_lowercase().contains(&search.to_lowercase()) {
+            0.5
+        } else {
+            0.
+        };
+    }
+    inner(
+        &mut Ctx {
+            string: &string,
+            abbr: &abbr,
+            lower_s: &lower_s,
+            lower_a: &lower_a,
+            memo: HashMap::new(),
+        },
+        0,
+        0,
+    )
+}
 
 /// One row of a [`CommandState`] list.
 pub struct CommandItem {
@@ -1271,18 +1798,51 @@ impl CommandState {
         }
     }
 
+    /// What the list shows, as cmdk orders it: with a search, only rows
+    /// scoring above 0 ([`command_score`] of the row's text, label then
+    /// shortcut), best first within each group, and groups by their best
+    /// row; without one, everything in its own order.
+    fn layout(&self) -> Vec<(usize, Vec<usize>)> {
+        let search = self.query.as_str();
+        let mut groups: Vec<(usize, Vec<usize>, f64)> = Vec::new();
+        for (g, (_, items)) in self.groups.iter().enumerate() {
+            let mut scored: Vec<(usize, f64)> = items
+                .iter()
+                .enumerate()
+                .map(|(i, item)| {
+                    if search.is_empty() {
+                        return (i, 1.);
+                    }
+                    let value = match &item.shortcut {
+                        Some(keys) => format!("{}{}", item.label, keys),
+                        None => item.label.to_string(),
+                    };
+                    (i, command_score(value.trim(), search))
+                })
+                .filter(|&(_, score)| score > 0.)
+                .collect();
+            if scored.is_empty() {
+                continue;
+            }
+            if !search.is_empty() {
+                // `Array.prototype.sort` is stable, as `sort_by` is.
+                scored.sort_by(|a, b| b.1.total_cmp(&a.1));
+            }
+            let best = scored.iter().map(|s| s.1).fold(0., f64::max);
+            groups.push((g, scored.into_iter().map(|s| s.0).collect(), best));
+        }
+        if !search.is_empty() {
+            groups.sort_by(|a, b| b.2.total_cmp(&a.2));
+        }
+        groups.into_iter().map(|(g, items, _)| (g, items)).collect()
+    }
+
     /// Visible rows: (group, item) pairs, in order.
     fn rows(&self) -> Vec<(usize, usize)> {
-        let q = self.query.trim().to_lowercase();
-        let mut out = Vec::new();
-        for (g, (_, items)) in self.groups.iter().enumerate() {
-            for (i, item) in items.iter().enumerate() {
-                if q.is_empty() || item.label.to_lowercase().contains(&q) {
-                    out.push((g, i));
-                }
-            }
-        }
-        out
+        self.layout()
+            .into_iter()
+            .flat_map(|(g, items)| items.into_iter().map(move |i| (g, i)))
+            .collect()
     }
 
     fn step(&mut self, down: bool) {
@@ -1360,17 +1920,11 @@ impl RenderOnce for Command {
 
         let mut list = Vec::new();
         let mut row = 0;
-        let mut shown_groups = 0;
-        for (g, (heading, items)) in state.groups.iter().enumerate() {
-            let visible: Vec<usize> = rows
-                .iter()
-                .filter(|(rg, _)| *rg == g)
-                .map(|&(_, i)| i)
-                .collect();
-            if visible.is_empty() {
-                continue;
-            }
-            if shown_groups > 0 {
+        let searching = !state.query.is_empty();
+        for (shown_groups, (g, visible)) in state.layout().into_iter().enumerate() {
+            let (heading, items) = &state.groups[g];
+            // `CommandSeparator` is hidden while searching (no `alwaysRender`).
+            if shown_groups > 0 && !searching {
                 list.push(
                     div()
                         .mx(px(-4.))
@@ -1379,7 +1933,6 @@ impl RenderOnce for Command {
                         .into_any_element(),
                 );
             }
-            shown_groups += 1;
             let mut group = div().flex().flex_col().p(px(4.)).child(
                 text_xs(div())
                     .px(px(8.))
@@ -1410,14 +1963,13 @@ impl RenderOnce for Command {
                         .when(on, |el| el.bg(p.get("muted")))
                         .child(item.label.clone())
                         .children(item.shortcut.clone().map(|keys| {
-                            text_xs(div())
+                            text_xs(tracked(&keys, TRACKING_WIDEST_XS))
                                 .ml_auto()
                                 .text_color(if on {
                                     p.get("foreground")
                                 } else {
                                     p.get("muted-foreground")
                                 })
-                                .child(keys)
                         }))
                         .on_hover(move |hovered, _, cx| {
                             if *hovered {
@@ -1784,6 +2336,37 @@ impl RenderOnce for Combobox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_score_matches_cmdk() {
+        // Expected values from cmdk 1.1.1's `commandScore` in node.
+        for (value, search, expected) in [
+            ("Feed⌘F", "f", 0.989901),
+            ("Game log⌘G", "gl", 0.8909109000000001),
+            ("Game log⌘G", "g", 0.989901),
+            ("Ayla", "ay", 0.989901),
+            ("Ayla", "la", 0.17),
+            ("Dax", "x", 0.17),
+            ("Midnight Rooftop", "mr", 0.8908218089100001),
+            ("Midnight Rooftop", "roof", 0.8909109000000001),
+            ("The Great Pug", "tgp", 0.8016594540561981),
+            ("The Great Pug", "pug", 0.89991),
+            ("Just B Club", "jbc", 0.8016594540561981),
+            ("Black Cat", "ca", 0.8909109000000001),
+            ("friend-list", "fl", 0.891),
+            ("a_b.c", "bc", 0.6400000000000001),
+            ("Settings", "stetings", 0.09999000000000001),
+            ("Feed⌘F", "zz", 0.0),
+            ("Home", "hmoe", 0.09999000000000001),
+            ("Game log⌘G", "⌘g", 0.16998300000000002),
+        ] {
+            let got = command_score(value, search);
+            assert!(
+                (got - expected).abs() < 1e-9,
+                "{value:?} / {search:?}: {got} != {expected}"
+            );
+        }
+    }
 
     #[test]
     fn panels_resize_within_their_minimum() {

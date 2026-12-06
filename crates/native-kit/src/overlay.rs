@@ -4,7 +4,7 @@
 //! components come from Base UI; the look follows `src/ui/shadcn`.
 //!
 //! Not drawn: backdrop blur (`backdrop-blur-*`) and the open/close
-//! animations. Menu shortcuts have no `tracking-widest`.
+//! animations.
 
 use std::rc::Rc;
 
@@ -17,7 +17,7 @@ use gpui_base::{Popover as BasePopover, Popup};
 
 pub use gpui_base::DialogHandle;
 
-use crate::components::{icon, text_sm, text_xs, Expandable};
+use crate::components::{icon, text_sm, text_xs, tracked, Expandable, TRACKING_WIDEST_XS};
 use crate::theme::{radius_lg, radius_md, radius_xl, text, theme, Palette};
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -509,10 +509,9 @@ fn menu_surface(
                 .child(div().flex_1().child(item.label.clone()))
                 .when_some(item.shortcut.clone(), |el, keys| {
                     el.child(
-                        text_xs(div())
+                        text_xs(tracked(&keys, TRACKING_WIDEST_XS))
                             .ml_auto()
-                            .text_color(p.get("muted-foreground"))
-                            .child(keys),
+                            .text_color(p.get("muted-foreground")),
                     )
                 })
                 .when(item.checked == Some(true), |el| {
@@ -909,6 +908,34 @@ impl RenderOnce for Select {
 // ---------------------------------------------------------------- Dialog
 
 /// The `ghost` `icon-sm` close button in the dialog's corner.
+/// Base UI's `initialFocus`: when the dialog `key` opens, focus moves to
+/// its first Tab stop (its ring shows only after keyboard input).
+pub(crate) fn focus_first_on_open(
+    key: &'static str,
+    handle: &DialogHandle,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let was_open = window.use_keyed_state(
+        ElementId::NamedChild(std::sync::Arc::new(key.into()), "was-open".into()),
+        cx,
+        |_, _| false,
+    );
+    let open = handle.is_open();
+    if *was_open.read(cx) == open {
+        return;
+    }
+    was_open.update(cx, |w, _| *w = open);
+    if open {
+        let focus = focus.clone();
+        window.on_next_frame(move |window, cx| {
+            focus.focus(window, cx);
+            window.focus_next(cx);
+        });
+    }
+}
+
 fn close_button(handle: DialogHandle, cx: &App) -> impl IntoElement {
     let t = theme(cx);
     let p = t.palette();
@@ -986,6 +1013,7 @@ impl RenderOnce for Dialog {
             .use_keyed_state("kit-dialog-focus", cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
+        focus_first_on_open("kit-dialog", &self.handle, &focus, window, cx);
         let p = theme(cx).palette().clone();
         let radius = radius_xl();
         let header = div()
