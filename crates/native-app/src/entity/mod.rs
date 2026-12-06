@@ -8,6 +8,7 @@ pub mod decorations;
 pub mod hover_card;
 pub mod instance;
 pub mod location;
+pub mod memo;
 pub mod modal;
 pub mod text;
 pub mod user;

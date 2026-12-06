@@ -604,6 +604,17 @@ mod tests {
     }
 
     #[test]
+    fn decodes_ico_favicons() {
+        // DuckDuckGo's favicons (`BioLinkFavicon`) are `.ico` files.
+        let rgba = image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]));
+        let mut ico = Vec::new();
+        image::DynamicImage::ImageRgba8(rgba)
+            .write_to(&mut std::io::Cursor::new(&mut ico), image::ImageFormat::Ico)
+            .unwrap();
+        assert_eq!(decode(&ico).unwrap().frame_count(), 1);
+    }
+
+    #[test]
     fn disk_cache_names_are_stable_and_prune_keeps_newest() {
         assert_eq!(cache_name("https://a/b"), cache_name("https://a/b"));
         assert_ne!(cache_name("https://a/b"), cache_name("https://a/c"));

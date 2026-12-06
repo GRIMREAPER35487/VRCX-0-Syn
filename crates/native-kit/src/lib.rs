@@ -11,6 +11,7 @@ pub mod code;
 pub mod components;
 pub mod data_table;
 pub mod dates;
+pub mod entity_dialog;
 pub mod extras;
 pub mod forms;
 pub mod i18n;

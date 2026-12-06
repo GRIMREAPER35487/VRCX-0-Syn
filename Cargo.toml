@@ -90,6 +90,7 @@ image = { version = "0.25", default-features = false, features = [
     "gif",
     "jpeg",
     "png",
+    "ico",
     "webp"
 ] }
 machine-uid = "0.6"

@@ -6,7 +6,7 @@
 //!        collapsible|sheet|resizable|toast|command|combobox|misc|otp|
 //!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list|
 //!        tooltips|secret-input|text-menu|toolbar|table-parts|table-filter|
-//!        table-compact] [--tab N]
+//!        table-compact|entity-dialog|entity-actions|entity-json] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click;
@@ -34,6 +34,12 @@ use vrcx_0_native_kit::data_table::{
     LogFilterCommands, LogFilterTarget, Pagination, TableDensity,
 };
 use vrcx_0_native_kit::dates::CalendarLocale;
+use vrcx_0_native_kit::entity_dialog::{
+    entity_action_item, entity_action_sub, entity_dialog_scaffold, entity_dialog_tab_content,
+    entity_fact_list, entity_info_section, entity_info_sections, entity_link_fact_row,
+    EntityActionDropdown, EntityDialogTabs, EntityDialogTwoColumnLayout, EntityFactRow,
+    EntityInfoBlock, EntityInfoGrid, EntityOverviewCard, EntityRawJson,
+};
 use vrcx_0_native_kit::extras::{
     field_list, focus_otp, Breadcrumb, InputOtp, Item, ItemSize, ItemVariant, OtpPattern, OtpState,
     Toggle, ToggleSize,
@@ -1983,6 +1989,145 @@ impl Gallery {
                             .on_previous(|_, _| {})
                             .on_next(|_, _| {}),
                     )
+                    .into_any_element()
+            }
+            // Entity dialog scaffold: the overview rail, underline tabs with
+            // the actions menu, an info grid and fact rows; `entity-json`
+            // shows the raw JSON tab.
+            "entity-dialog" | "entity-actions" | "entity-json" => {
+                let tab = if page == "entity-json" { "json" } else { "info" };
+                let open = page == "entity-actions";
+                let rail = EntityOverviewCard::new()
+                    .media(
+                        div()
+                            .h(px(120.))
+                            .rounded(px(8.))
+                            .bg(theme(cx).palette().get("muted")),
+                    )
+                    .child(
+                        entity_fact_list(cx)
+                            .child(EntityFactRow::new("Joined").value("2021-04-02"))
+                            .child(EntityFactRow::new("Language").value(""))
+                            .child(entity_link_fact_row(
+                                "link",
+                                "https://www.twitter.com/someone/status/12345678",
+                                |_, _, _| {},
+                                |_, _, _| {},
+                                cx,
+                            )),
+                    );
+                let actions = EntityActionDropdown::new("more")
+                    .indicator(true)
+                    .default_open(open)
+                    .entry(entity_action_item("Refresh").icon("refresh-cw"))
+                    .entry(
+                        entity_action_item("Open cache")
+                            .icon("folder-open")
+                            .trailing_text("12.4 MB"),
+                    )
+                    .entry(entity_action_item("Invite").icon("send").trailing_icon("clock"))
+                    .entry(vrcx_0_native_kit::overlay::MenuEntry::Separator)
+                    .entry(entity_action_sub(
+                        "Moderation",
+                        [
+                            entity_action_item("Block").icon("ban").destructive(),
+                            entity_action_item("Mute").icon("eye-off"),
+                        ],
+                    ).icon("shield"))
+                    .entry(entity_action_item("Delete").icon("trash-2").destructive());
+                let body = if tab == "json" {
+                    entity_dialog_tab_content("json").child(EntityRawJson::new(
+                        "raw",
+                        serde_json::json!({
+                            "displayName": "Ayla",
+                            "id": "usr_00000000-0000-0000-0000-000000000000",
+                            "$online": true,
+                            "tags": ["system_trust_basic", "language_eng"],
+                            "badges": [],
+                            "bio": "Hello",
+                            "isFriend": true,
+                            "last_login": 1.5e9,
+                            "note": null,
+                            "presence": { "status": "active", "world": "wrld_1" }
+                        }),
+                    ))
+                } else {
+                    entity_dialog_tab_content("info").child(
+                        entity_info_sections()
+                            .child(entity_info_section(
+                                "Profile",
+                                EntityInfoGrid::new("grid-a")
+                                    .block(EntityInfoBlock::new("b1", "Status").value("Active"))
+                                    .block(
+                                        EntityInfoBlock::new("b2", "Last seen")
+                                            .value("2 hours ago")
+                                            .hint("12/05 21:03"),
+                                    )
+                                    .block(EntityInfoBlock::new("b3", "Pronouns").value(""))
+                                    .block(
+                                        EntityInfoBlock::new("b4", "Home world")
+                                            .value("The Great Pug")
+                                            .on_click(|_, _| {}),
+                                    )
+                                    .block(
+                                        EntityInfoBlock::new("b5", "User ID")
+                                            .value("usr_00000000-0000-0000-0000-000000000000")
+                                            .mono(true)
+                                            .wide(),
+                                    )
+                                    .item(vrcx_0_native_kit::entity_dialog::GridSpan::Full, {
+                                        let memo = window.use_keyed_state("memo", cx, |w, cx| {
+                                            vrcx_0_native_kit::input::quiet_textarea_state(
+                                                "Click to add a memo",
+                                                "Met at the rooftop event",
+                                                w,
+                                                cx,
+                                            )
+                                        });
+                                        let memo = memo.read(cx).clone();
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(2.))
+                                            .py(px(6.))
+                                            .child(
+                                                div()
+                                                    .text_size(px(13.))
+                                                    .text_color(theme(cx).palette().get("muted-foreground"))
+                                                    .child("Memo"),
+                                            )
+                                            .child(vrcx_0_native_kit::input::quiet_text_area(
+                                                &memo, false, window, cx,
+                                            ))
+                                    })
+                                    .block(
+                                        EntityInfoBlock::new("b6", "Bio")
+                                            .value("A long bio that takes the whole row of the grid.")
+                                            .full(),
+                                    ),
+                                cx,
+                            ))
+                            .child(entity_info_section(
+                                "Activity",
+                                EntityInfoGrid::new("grid-b")
+                                    .block(EntityInfoBlock::new("c1", "Time together").value("31h"))
+                                    .block(EntityInfoBlock::new("c2", "Joins").value("128")),
+                                cx,
+                            )),
+                    )
+                };
+                entity_dialog_scaffold()
+                    .h(px(640.))
+                    .child(EntityDialogTwoColumnLayout::new(
+                        "two",
+                        rail,
+                        EntityDialogTabs::new("tabs", tab)
+                            .tab("info", "Info")
+                            .tab("worlds", "Worlds")
+                            .tab("json", "JSON")
+                            .actions(actions)
+                            .child(body),
+                    ).rail_width(260.))
                     .into_any_element()
             }
             // The log filter menu on each row (right-click a row with

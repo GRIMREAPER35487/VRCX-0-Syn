@@ -229,6 +229,7 @@ pub struct Tipped<T: Expandable> {
     text: SharedString,
     side: Side,
     expanded: bool,
+    intent: bool,
 }
 
 impl<T: Expandable> Tipped<T> {
@@ -239,10 +240,16 @@ impl<T: Expandable> Tipped<T> {
             text: text.into(),
             side: Side::Top,
             expanded: false,
+            intent: false,
         }
     }
     pub fn side(mut self, side: Side) -> Self {
         self.side = side;
+        self
+    }
+    /// `HintTooltip`: opens once the pointer rests (see [`hint_tooltip`]).
+    pub fn intent(mut self) -> Self {
+        self.intent = true;
         self
     }
 }
@@ -257,7 +264,10 @@ impl<T: Expandable> Expandable for Tipped<T> {
 
 impl<T: Expandable> RenderOnce for Tipped<T> {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let tip = Tooltip::new(self.id, self.trigger, self.text).side(self.side);
+        let mut tip = Tooltip::new(self.id, self.trigger, self.text).side(self.side);
+        if self.intent {
+            tip = tip.intent();
+        }
         if self.expanded {
             tip.open(false)
         } else {
@@ -1006,6 +1016,8 @@ pub enum MenuEntry {
     Item(MenuItem),
     /// `DropdownMenuSeparator`.
     Separator,
+    /// `DropdownMenuSub`: a row that opens a menu beside it.
+    Sub(SubMenu),
 }
 
 /// `DropdownMenuItem` / `DropdownMenuCheckboxItem`.
@@ -1018,7 +1030,17 @@ pub struct MenuItem {
     inset: bool,
     keep_open: bool,
     icon: Option<SharedString>,
+    trailing: Option<Trailing>,
     on_select: Option<Action>,
+}
+
+/// What an item shows at its right end besides a shortcut
+/// (`EntityActionItem shortcut`): a muted `size-3.5` icon, or muted
+/// `text-xs tabular-nums` text.
+#[derive(Clone)]
+enum Trailing {
+    Icon(SharedString),
+    Text(SharedString),
 }
 
 impl MenuItem {
@@ -1032,8 +1054,19 @@ impl MenuItem {
             inset: false,
             keep_open: false,
             icon: None,
+            trailing: None,
             on_select: None,
         }
+    }
+    /// A muted `size-3.5` icon at the row's right end.
+    pub fn trailing_icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.trailing = Some(Trailing::Icon(name.into()));
+        self
+    }
+    /// Muted `text-xs tabular-nums` text at the row's right end.
+    pub fn trailing_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.trailing = Some(Trailing::Text(text.into()));
+        self
     }
     /// A `size-4` icon before the label, in the item's colour.
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
@@ -1079,13 +1112,82 @@ impl From<MenuItem> for MenuEntry {
     }
 }
 
+/// `DropdownMenuSub` (`EntityActionSub`): a row with a chevron that opens
+/// its own menu to the right (`side="right" align="start" alignOffset={-3}`,
+/// `min-w-[96px] shadow-lg`). It opens on hover, click, Enter, Space or the
+/// right arrow; the left arrow closes it.
+pub struct SubMenu {
+    label: SharedString,
+    icon: Option<SharedString>,
+    disabled: bool,
+    inset: bool,
+    width: f32,
+    entries: Rc<Vec<MenuEntry>>,
+}
+
+impl SubMenu {
+    pub fn new(
+        label: impl Into<SharedString>,
+        entries: impl IntoIterator<Item = impl Into<MenuEntry>>,
+    ) -> Self {
+        Self {
+            label: label.into(),
+            icon: None,
+            disabled: false,
+            inset: false,
+            width: 96.,
+            entries: Rc::new(entries.into_iter().map(Into::into).collect()),
+        }
+    }
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some(name.into());
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+    pub fn inset(mut self) -> Self {
+        self.inset = true;
+        self
+    }
+    /// `min-w-*` on the sub content (`EntityActionSub`: `min-w-56`).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+}
+
+impl From<SubMenu> for MenuEntry {
+    fn from(sub: SubMenu) -> Self {
+        MenuEntry::Sub(sub)
+    }
+}
+
+/// An open submenu: which row, a fresh id per opening (so its highlight
+/// starts over), its focus, and its registration as a popup nested in the
+/// menu, which keeps a press inside it from closing the menu.
+struct OpenSub {
+    index: usize,
+    generation: usize,
+    keyboard: bool,
+    focus: FocusHandle,
+    _nested: gpui_base::DeferredPopover,
+}
+
 #[derive(Default)]
 struct MenuState {
     highlighted: Option<usize>,
+    sub: Option<OpenSub>,
+    generation: usize,
 }
 
 fn selectable(entries: &[MenuEntry], index: usize) -> bool {
-    matches!(entries.get(index), Some(MenuEntry::Item(item)) if !item.disabled)
+    match entries.get(index) {
+        Some(MenuEntry::Item(item)) => !item.disabled,
+        Some(MenuEntry::Sub(sub)) => !sub.disabled,
+        _ => false,
+    }
 }
 
 fn step(entries: &[MenuEntry], from: Option<usize>, down: bool) -> Option<usize> {
@@ -1107,6 +1209,49 @@ fn step(entries: &[MenuEntry], from: Option<usize>, down: bool) -> Option<usize>
     from
 }
 
+/// Opens row `index`'s submenu; from the keyboard it also takes focus, with
+/// its first row highlighted.
+fn open_sub(
+    state: &gpui::Entity<MenuState>,
+    index: usize,
+    keyboard: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let focus = state.update(cx, |s, cx| {
+        if s.sub.as_ref().is_none_or(|open| open.index != index) {
+            s.generation += 1;
+            s.sub = Some(OpenSub {
+                index,
+                generation: s.generation,
+                keyboard,
+                focus: cx.focus_handle(),
+                _nested: gpui_base::GlobalState::register_deferred_popover(cx),
+            });
+        }
+        s.highlighted = Some(index);
+        cx.notify();
+        s.sub.as_ref().map(|open| open.focus.clone())
+    });
+    if keyboard {
+        if let Some(focus) = focus {
+            focus.focus(window, cx);
+        }
+    }
+}
+
+fn close_sub(state: &gpui::Entity<MenuState>, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        if s.sub.take().is_some() {
+            cx.notify();
+        }
+    });
+}
+
+fn sub_open(state: &gpui::Entity<MenuState>, cx: &App) -> bool {
+    state.read(cx).sub.is_some()
+}
+
 /// The list inside every VRCX-0 menu (`dropdown-menu.tsx`, `context-menu.tsx`,
 /// `select.tsx`): always on the dark palette, `bg-popover/70` (drawn opaque:
 /// there is no backdrop blur), `rounded-lg p-1 shadow-md ring-1`, rows `px-1.5
@@ -1122,8 +1267,71 @@ struct MenuLayout {
     /// `text-[11px] uppercase px-2 py-1.5` group labels, monospace shortcuts,
     /// and `alignOffset={-4}`.
     compact: bool,
+    /// A submenu's list: `min-w-[96px] shadow-lg`, and `back` (the left
+    /// arrow) closes it and returns focus to its parent.
+    back: Option<Action>,
 }
 
+impl MenuLayout {
+    fn new(padding: f32, width: Pixels) -> Self {
+        Self {
+            padding,
+            width,
+            initial: None,
+            compact: false,
+            back: None,
+        }
+    }
+}
+
+/// `shadow-lg` with the menu's ring, for submenus.
+fn ring_shadow_lg(p: &Palette) -> Vec<BoxShadow> {
+    let mut shadows = vec![
+        BoxShadow {
+            color: black(0.1),
+            offset: point(px(0.), px(10.)),
+            blur_radius: crate::theme::css_blur(15.),
+            spread_radius: px(-3.),
+            inset: false,
+        },
+        BoxShadow {
+            color: black(0.1),
+            offset: point(px(0.), px(4.)),
+            blur_radius: crate::theme::css_blur(6.),
+            spread_radius: px(-4.),
+            inset: false,
+        },
+    ];
+    shadows.extend(ring_shadow_md(p, false));
+    shadows
+}
+
+/// Runs row `i`: an item's action (then closes the menu unless it keeps it
+/// open), or opens a submenu.
+fn choose(
+    entries: &[MenuEntry],
+    i: usize,
+    state: &gpui::Entity<MenuState>,
+    close: &Action,
+    keyboard: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    match entries.get(i) {
+        Some(MenuEntry::Sub(_)) => open_sub(state, i, keyboard, window, cx),
+        Some(MenuEntry::Item(item)) => {
+            if let Some(on_select) = &item.on_select {
+                on_select(window, cx);
+            }
+            if !item.keep_open {
+                close(window, cx);
+            }
+        }
+        _ => close(window, cx),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn menu_surface(
     id: ElementId,
     layout: MenuLayout,
@@ -1138,17 +1346,24 @@ fn menu_surface(
         width,
         initial,
         compact,
+        back,
     } = layout;
+    let is_sub = back.is_some();
     let state = window.use_keyed_state((id.clone(), "menu"), cx, move |_, _| MenuState {
         highlighted: initial,
+        ..Default::default()
     });
     let highlighted = state.read(cx).highlighted;
+    let open = state
+        .read(cx)
+        .sub
+        .as_ref()
+        .map(|o| (o.index, o.generation, o.keyboard, o.focus.clone()));
     let p = theme(cx).dark_palette().clone();
 
-    let rows: Vec<AnyElement> = entries
-        .iter()
-        .enumerate()
-        .map(|(i, entry)| match entry {
+    let mut rows: Vec<AnyElement> = Vec::with_capacity(entries.len());
+    for (i, entry) in entries.iter().enumerate() {
+        let row = match entry {
             MenuEntry::Label(label) if compact => div()
                 .px(px(8.))
                 .py(px(6.))
@@ -1169,6 +1384,91 @@ fn menu_surface(
                 .h(px(1.))
                 .bg(p.alpha("foreground", 5.))
                 .into_any_element(),
+            MenuEntry::Sub(sub) => {
+                let fg = p.get("popover-foreground");
+                let opened = open.as_ref().filter(|o| o.0 == i);
+                let row = if compact {
+                    text_xs(div()).min_h(px(28.))
+                } else {
+                    text_sm(div())
+                };
+                let mut row = row
+                    .id(("item", i))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pl(px(if sub.inset { 28. } else { 6. }))
+                    .pr(px(6.))
+                    .py(px(4.))
+                    .rounded(radius_md())
+                    .text_color(fg)
+                    .when(
+                        (highlighted == Some(i) || opened.is_some()) && !sub.disabled,
+                        |el| el.bg(p.alpha("foreground", 10.)),
+                    )
+                    .when(sub.disabled, |el| el.opacity(0.5))
+                    .when_some(sub.icon.clone(), |el, name| el.child(icon(&name, 16., fg)))
+                    .child(div().flex_1().min_w_0().child(sub.label.clone()))
+                    .child(icon("chevron-right", 16., fg));
+                if !sub.disabled {
+                    let hover_state = state.clone();
+                    let click_state = state.clone();
+                    row = row
+                        .on_hover(move |hovered, window, cx| {
+                            if *hovered {
+                                open_sub(&hover_state, i, false, window, cx);
+                            }
+                        })
+                        .on_click(move |_, window, cx| {
+                            open_sub(&click_state, i, false, window, cx)
+                        });
+                }
+                if let Some((_, generation, keyboard, sub_focus)) = opened.cloned() {
+                    let back_state = state.clone();
+                    let parent_focus = focus.clone();
+                    let back: Action = Rc::new(move |window, cx| {
+                        close_sub(&back_state, cx);
+                        parent_focus.focus(window, cx);
+                    });
+                    let out_state = state.clone();
+                    let first = step(&sub.entries, None, false);
+                    let list = menu_surface(
+                        ElementId::NamedChild(
+                            std::sync::Arc::new(id.clone()),
+                            format!("sub-{i}-{generation}").into(),
+                        ),
+                        MenuLayout {
+                            padding: 4.,
+                            width: px(sub.width),
+                            initial: if keyboard { first } else { None },
+                            compact,
+                            back: Some(back),
+                        },
+                        sub.entries.clone(),
+                        sub_focus,
+                        close.clone(),
+                        window,
+                        cx,
+                    )
+                    .occlude()
+                    .on_mouse_down_out(move |_, _, cx| close_sub(&out_state, cx));
+                    // Its top 3px above the row's, its left edge on the
+                    // list's right edge (the row sits `padding` inside it).
+                    row = row.child(
+                        div()
+                            .absolute()
+                            .top(px(-3.))
+                            .right(px(-padding))
+                            .size_0()
+                            .child(
+                                deferred(anchored().snap_to_window_with_margin(px(8.)).child(list))
+                                    .with_priority(2),
+                            ),
+                    );
+                }
+                row.into_any_element()
+            }
             MenuEntry::Item(item) => {
                 let fg = if item.destructive {
                     p.get("destructive")
@@ -1176,6 +1476,7 @@ fn menu_surface(
                     p.get("popover-foreground")
                 };
                 let hover_state = state.clone();
+                let click_state = state.clone();
                 let entries = entries.clone();
                 let close = close.clone();
                 let row = div();
@@ -1199,7 +1500,7 @@ fn menu_surface(
                     })
                     .when(item.disabled, |el| el.opacity(0.5)))
                 .when_some(item.icon.clone(), |el, name| el.child(icon(&name, 16., fg)))
-                .child(div().flex_1().child(item.label.clone()))
+                .child(div().flex_1().min_w_0().child(item.label.clone()))
                 .when_some(item.shortcut.clone(), |el, keys| {
                     el.child(if compact {
                         text_xs(div())
@@ -1211,6 +1512,20 @@ fn menu_surface(
                         text_xs(tracked(&keys, TRACKING_WIDEST_XS))
                             .ml_auto()
                             .text_color(p.get("muted-foreground"))
+                    })
+                })
+                .when_some(item.trailing.clone(), |el, trailing| {
+                    let muted = p.get("muted-foreground");
+                    el.child(match trailing {
+                        Trailing::Icon(name) => {
+                            div().ml_auto().flex_none().child(icon(&name, 14., muted))
+                        }
+                        Trailing::Text(text) => text_xs(div())
+                            .ml_auto()
+                            .flex_none()
+                            .font_features(crate::theme::text_features(&["tnum"]))
+                            .text_color(muted)
+                            .child(text),
                     })
                 })
                 .when(item.checked == Some(true), |el| {
@@ -1230,26 +1545,21 @@ fn menu_surface(
                         if *hovered {
                             hover_state.update(cx, |s, cx| {
                                 s.highlighted = Some(i);
+                                // Pointing at another row closes a submenu.
+                                s.sub = None;
                                 cx.notify();
                             });
                         }
                     })
                     .on_click(move |_, window, cx| {
-                        if let Some(MenuEntry::Item(item)) = entries.get(i) {
-                            if let Some(on_select) = &item.on_select {
-                                on_select(window, cx);
-                            }
-                            if item.keep_open {
-                                return;
-                            }
-                        }
-                        close(window, cx);
+                        choose(&entries, i, &click_state, &close, false, window, cx)
                     })
                 })
                 .into_any_element()
             }
-        })
-        .collect();
+        };
+        rows.push(row);
+    }
 
     let key_state = state.clone();
     let leave_state = state;
@@ -1259,13 +1569,17 @@ fn menu_surface(
         .flex()
         .flex_col()
         .w(width)
-        .min_w(px(128.))
-        .when(compact, |el| el.relative().left(px(-4.)))
+        .min_w(px(if is_sub { 96. } else { 128. }))
+        .when(compact && !is_sub, |el| el.relative().left(px(-4.)))
         .p(px(padding))
         .rounded(radius_lg())
         .bg(p.get("popover"))
         .text_color(p.get("popover-foreground"))
-        .shadow(ring_shadow_md(&p, true))
+        .shadow(if is_sub {
+            ring_shadow_lg(&p)
+        } else {
+            ring_shadow_md(&p, true)
+        })
         .on_hover(move |hovered, _, cx| {
             if !*hovered {
                 leave_state.update(cx, |s, cx| {
@@ -1288,20 +1602,22 @@ fn menu_surface(
                     }
                     "enter" | "space" => {
                         if let Some(i) = current.filter(|&i| selectable(&entries, i)) {
-                            if let Some(MenuEntry::Item(item)) = entries.get(i) {
-                                if let Some(on_select) = &item.on_select {
-                                    on_select(window, cx);
-                                }
-                                if item.keep_open {
-                                    return;
-                                }
+                            choose(&entries, i, &key_state, &close, true, window, cx);
+                        }
+                    }
+                    "right" => {
+                        if let Some(i) = current.filter(|&i| selectable(&entries, i)) {
+                            if matches!(entries.get(i), Some(MenuEntry::Sub(_))) {
+                                open_sub(&key_state, i, true, window, cx);
                             }
-                            close(window, cx);
+                        }
+                    }
+                    "left" => {
+                        if let Some(back) = &back {
+                            back(window, cx);
                         }
                     }
                     "escape" => close(window, cx),
-                    // Kept by the menu (`role="menu"` blocks page keys).
-                    "left" | "right" => {}
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -1412,10 +1728,8 @@ impl RenderOnce for DropdownMenu {
                 menu_surface(
                     id,
                     MenuLayout {
-                        padding: 4.,
-                        width,
-                        initial: None,
                         compact,
+                        ..MenuLayout::new(4., width)
                     },
                     entries,
                     focus,
@@ -1561,14 +1875,15 @@ impl RenderOnce for ContextMenu {
                 });
             });
             let outside = close.clone();
+            let list_id: ElementId = (self.id, "list").into();
+            // The list's own state (`menu_surface` keys it the same way), to
+            // tell whether a submenu is open: a press inside one lies outside
+            // the list but must not close the menu.
+            let list_state =
+                window.use_keyed_state((list_id.clone(), "menu"), cx, |_, _| MenuState::default());
             let menu = menu_surface(
-                (self.id, "list").into(),
-                MenuLayout {
-                    padding: 4.,
-                    width: px(self.width),
-                    initial: None,
-                    compact: false,
-                },
+                list_id,
+                MenuLayout::new(4., px(self.width)),
                 Rc::new(self.entries),
                 focus,
                 close,
@@ -1576,7 +1891,21 @@ impl RenderOnce for ContextMenu {
                 cx,
             )
             .occlude()
-            .on_mouse_down_out(move |_, window, cx| outside(window, cx));
+            .on_mouse_down_out(move |_, window, cx| {
+                if !sub_open(&list_state, cx) {
+                    outside(window, cx);
+                    return;
+                }
+                // The submenu sees this press after the list: one outside
+                // it closes it, and then the menu too.
+                let list_state = list_state.clone();
+                let outside = outside.clone();
+                window.defer(cx, move |window, cx| {
+                    if !sub_open(&list_state, cx) {
+                        outside(window, cx);
+                    }
+                });
+            });
             root = root.child(
                 deferred(
                     anchored()
@@ -1698,10 +2027,8 @@ impl RenderOnce for Select {
                 menu_surface(
                     id,
                     MenuLayout {
-                        padding: 0.,
-                        width,
                         initial: Some(selected),
-                        compact: false,
+                        ..MenuLayout::new(0., width)
                     },
                     entries,
                     focus,

@@ -16,6 +16,7 @@ use gpui_base::input::InputContextMenuCapabilities;
 use gpui_component::input::{
     Copy, Cut, Input, InputState, Paste, SelectAll, Textarea, TextareaState,
 };
+use gpui_component::Sizable as _;
 
 use crate::components::{icon, text_sm, Button, ButtonSize, ButtonVariant, Ring};
 use crate::i18n::t;
@@ -315,6 +316,80 @@ pub fn text_input(
         Some(w) => input.width(w),
         None => input,
     }
+}
+
+/// State for [`quiet_text_area`]: one row to start (`rows={1}`), growing
+/// with its text (`field-sizing-content`), filled with `value`.
+pub fn quiet_textarea_state(
+    placeholder: &str,
+    value: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<TextareaState> {
+    let placeholder = placeholder.to_string();
+    let value = value.to_string();
+    cx.new(|cx| {
+        TextareaState::new(window, cx)
+            .placeholder(placeholder)
+            .default_value(value)
+            .auto_grow(1, 20)
+    })
+}
+
+/// `EntityMemoTextarea`'s field: a textarea that reads as text until
+/// pointed at (`border-transparent bg-transparent shadow-none`, `hover:bg-
+/// (--state-hover-surface)`), `px-2 py-1 text-sm`, sticking out 8px each
+/// side (`-mx-2 w-[calc(100%+1rem)]`) so its text lines up with a label
+/// above it. Focused, it shows the field ring and border on no fill.
+pub fn quiet_text_area(
+    state: &Entity<TextareaState>,
+    disabled: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let focus = state.read(cx).focus_handle(cx);
+    let focused = focus.is_focused(window);
+    let p = theme(cx).palette().clone();
+    let hover = p.get("state-hover-surface");
+    let slot = text_menu_slot(state.entity_id(), window, cx);
+    let menu_state = state.clone();
+    let open_slot = slot.clone();
+    let menu = text_menu(&slot, &focus, window, cx);
+    div()
+        .id(("quiet-text-area", state.entity_id().as_u64() as usize))
+        .relative()
+        .mx(px(-8.))
+        .rounded(radius_lg())
+        .when(!focused && !disabled, |el| el.hover(move |s| s.bg(hover)))
+        .when(focused, |el| {
+            el.child(Ring::standard(&p).outline_around(radius_lg()))
+        })
+        .when(disabled, |el| el.opacity(0.5))
+        .children(menu)
+        .child(
+            Textarea::new(state)
+                .context_menu(move |menu, window, cx| {
+                    let field = menu_state.read(cx);
+                    let (caps, empty) =
+                        (field.context_menu_capabilities(), field.value().is_empty());
+                    open_text_menu(&open_slot, caps, empty, window, cx);
+                    menu
+                })
+                .disabled(disabled)
+                // The small size pads the text 8px across and 2px down;
+                // 2px more makes `py-1`.
+                .with_size(gpui_component::Size::Small)
+                .w_full()
+                .min_h(px(0.))
+                .py(px(2.))
+                .text_size(px(crate::theme::text::SM))
+                .bg(gpui::transparent_black())
+                .border_color(if focused {
+                    p.get("ring")
+                } else {
+                    gpui::transparent_black()
+                }),
+        )
 }
 
 /// `textarea.tsx`: `min-h-16`.
