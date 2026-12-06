@@ -52,7 +52,12 @@ impl Shell {
         side: AnyElementFactory,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        sync_table_density(&session, cx);
+        cx.observe(&session, |_, session, cx| {
+            sync_table_density(&session, cx);
+            cx.notify()
+        })
+        .detach();
         let toaster = cx.new(|_| vrcx_0_native_kit::panels::Toaster::new());
         cx.set_global(crate::entity::AppSession(session.clone()));
         let modals = cx.new(|_| crate::entity::modal::Modals::default());
@@ -70,6 +75,17 @@ impl Shell {
             main,
             side,
         }
+    }
+}
+
+/// `tableDensity`: every kit table reads the `TableDensity` global.
+fn sync_table_density(session: &Entity<Session>, cx: &mut App) {
+    let compact = session.read(cx).pref_str("tableDensity") == "compact";
+    let current = cx
+        .try_global::<vrcx_0_native_kit::data_table::TableDensity>()
+        .map(|d| d.compact);
+    if current != Some(compact) {
+        cx.set_global(vrcx_0_native_kit::data_table::TableDensity { compact });
     }
 }
 

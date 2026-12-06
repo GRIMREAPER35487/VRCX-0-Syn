@@ -1518,6 +1518,10 @@ impl ContextMenu {
         self.entries.push(entry.into());
         self
     }
+    pub fn entries(mut self, entries: impl IntoIterator<Item = impl Into<MenuEntry>>) -> Self {
+        self.entries.extend(entries.into_iter().map(Into::into));
+        self
+    }
     pub fn label(self, label: impl Into<SharedString>) -> Self {
         self.entry(MenuEntry::Label(label.into()))
     }

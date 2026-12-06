@@ -5,7 +5,8 @@
 //!       [--page menus|dialog|alert|forms|layout|table|table-states|long|
 //!        collapsible|sheet|resizable|toast|command|combobox|misc|otp|
 //!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list|
-//!        tooltips|secret-input|text-menu|toolbar] [--tab N]
+//!        tooltips|secret-input|text-menu|toolbar|table-parts|table-filter|
+//!        table-compact] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click;
@@ -27,7 +28,11 @@ use vrcx_0_native_kit::calendar::{Calendar, CalendarState, DateRange, Selection}
 use vrcx_0_native_kit::chat::{message, Bubble, BubbleVariant};
 use vrcx_0_native_kit::code::CodeBlock;
 use vrcx_0_native_kit::components::*;
-use vrcx_0_native_kit::data_table::{Column, DataTable, DataTableState};
+use vrcx_0_native_kit::data_table::{
+    header_label, log_filter_entries, table_cell, table_column_visibility_menu, table_empty_row,
+    table_head, table_header_row, table_row, table_surface, Column, DataTable, DataTableState,
+    LogFilterCommands, LogFilterTarget, Pagination, TableDensity,
+};
 use vrcx_0_native_kit::dates::CalendarLocale;
 use vrcx_0_native_kit::extras::{
     field_list, focus_otp, Breadcrumb, InputOtp, Item, ItemSize, ItemVariant, OtpPattern, OtpState,
@@ -1938,6 +1943,78 @@ impl Gallery {
                     )
                     .into_any_element()
             }
+            // Table parts: the toolbar's column menu (held open), a table
+            // built from the plain parts, and pagination on its own.
+            "table-parts" => {
+                let widths = [120., 110., 160.];
+                let heads = ["Date", "Type", "User"];
+                let rows = log_rows(3);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(16.))
+                    .child(
+                        div().flex().justify_end().children(
+                            table_column_visibility_menu("cols", &self.log, cx)
+                                .map(|m| m.default_open(true)),
+                        ),
+                    )
+                    .child(
+                        table_surface()
+                            .border_1()
+                            .border_color(theme(cx).palette().get("border"))
+                            .rounded(px(8.))
+                            .child(table_header_row(cx).children(heads.iter().zip(widths).map(
+                                |(h, w)| table_head(cx).w(px(w)).child(header_label(*h, cx)),
+                            )))
+                            .children(rows.iter().enumerate().map(|(i, r)| {
+                                table_row(("part-row", i), i == 1, cx).children(
+                                    widths
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(c, w)| table_cell(cx).w(px(*w)).child(r.0[c].clone())),
+                                )
+                            }))
+                            .child(table_empty_row("No entries", cx)),
+                    )
+                    .child(
+                        Pagination::new("pages", 1, 7)
+                            .page_size(25, vec![10, 25, 50], |_, _, _| {})
+                            .on_previous(|_, _| {})
+                            .on_next(|_, _| {}),
+                    )
+                    .into_any_element()
+            }
+            // The log filter menu on each row (right-click a row with
+            // `--drag "r:x,y"`).
+            "table-filter" | "table-compact" => div()
+                .h(px(600.))
+                .flex()
+                .child(
+                    DataTable::new("log", &self.log)
+                        .page_sizes([10, 25, 50])
+                        .row_menu(|r: &LogRow, cx| {
+                            let commands = LogFilterCommands {
+                                only_user: Some(Rc::new(|_, _, _| {})),
+                                add_user_to_scope: Some(Rc::new(|_, _, _| {})),
+                                only_type: Some(Rc::new(|_, _, _| {})),
+                                exclude_type: Some(Rc::new(|_, _, _| {})),
+                                ..LogFilterCommands::default()
+                            };
+                            log_filter_entries(
+                                &LogFilterTarget {
+                                    user_id: format!("usr_{}", r.0[2]),
+                                    user_name: r.0[2].to_string(),
+                                    kind: r.0[1].to_string(),
+                                    ..LogFilterTarget::default()
+                                },
+                                &commands,
+                                cx,
+                            )
+                        })
+                        .size_full(),
+                )
+                .into_any_element(),
             // Native only: 10,000 rows in one virtual list.
             "long" => div()
                 .h(px(600.))
@@ -2615,6 +2692,9 @@ fn main() {
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             vrcx_0_native_kit::init(mode, cx);
+            if page.as_deref() == Some("table-compact") {
+                cx.set_global(TableDensity { compact: true });
+            }
             // `--page` matches the web capture's window (820x1000 outside, Chrome).
             let (w, h) = if page.as_deref() == Some("toolbar") {
                 (1150., 620.)

@@ -32,8 +32,9 @@ use gpui::{
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 
 use crate::components::{icon, tab_stop, text_xs, Activate, Ring};
+use crate::i18n::t;
 use crate::layout::ScrollArea;
-use crate::overlay::{ContextMenu, MenuItem, Select};
+use crate::overlay::{ContextMenu, MenuEntry, MenuItem, Select};
 use crate::theme::{radius_lg, radius_md, radius_sm, text, text_features, theme, Palette, FONT};
 
 /// `--vrcx-0-table-header-height`; its `border-b` comes after it, as the
@@ -41,6 +42,36 @@ use crate::theme::{radius_lg, radius_md, radius_sm, text, text_features, theme, 
 const HEADER_H: f32 = 32.;
 /// `--vrcx-0-table-row-height`, the row with its border.
 const ROW_H: f32 = 40.;
+
+/// The table's sizes (`tableDensity`): `standard`, or `compact`
+/// (`.is-compact-table`: 28px header, 32px rows, `px-2 py-1` cells).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Density {
+    header: f32,
+    row: f32,
+    pad_x: f32,
+    pad_y: f32,
+}
+
+impl Density {
+    fn of(compact: bool) -> Self {
+        if compact {
+            Self {
+                header: 28.,
+                row: 32.,
+                pad_x: 8.,
+                pad_y: 4.,
+            }
+        } else {
+            Self {
+                header: HEADER_H,
+                row: ROW_H,
+                pad_x: 12.,
+                pad_y: 8.,
+            }
+        }
+    }
+}
 /// `DataTableEmptyRow`: `h-24`.
 const EMPTY_H: f32 = 96.;
 /// `DataTableColumnResizeHandle`: ←/→ step (Shift doubles it).
@@ -67,6 +98,7 @@ type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
 type RowClick<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 type RowTest<T> = Rc<dyn Fn(&T) -> bool>;
 type RowDetail<T> = Rc<dyn Fn(&T, &mut Window, &mut App) -> AnyElement>;
+type RowMenu<T> = Rc<dyn Fn(&T, &App) -> Vec<MenuEntry>>;
 
 /// How a column's cells are set (`dataTableStyles.ts`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -284,6 +316,8 @@ pub struct DataTableState<T> {
     /// The list width its row-height hints were given for (GPUI drops
     /// them whenever the list's width changes).
     hinted_width: std::cell::Cell<Option<Pixels>>,
+    /// `tableDensity === 'compact'`.
+    compact: bool,
 }
 
 impl<T: 'static> DataTableState<T> {
@@ -309,9 +343,26 @@ impl<T: 'static> DataTableState<T> {
             fade: None,
             list: ListState::new(0, ListAlignment::Top, px(ROW_H * 4.)),
             hinted_width: std::cell::Cell::new(None),
+            compact: false,
         };
         s.reorder();
         s
+    }
+
+    /// The compact density (`tableDensity` `compact`).
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.set_compact(compact);
+        self
+    }
+    pub fn set_compact(&mut self, compact: bool) {
+        if self.compact != compact {
+            self.compact = compact;
+            self.hinted_width.set(None);
+            self.reorder();
+        }
+    }
+    fn density(&self) -> Density {
+        Density::of(self.compact)
     }
 
     /// Starts sorted by column `id`.
@@ -412,7 +463,8 @@ impl<T: 'static> DataTableState<T> {
                 }
             });
         }
-        self.list.reset_with_uniform_height(order.len(), px(ROW_H));
+        self.list
+            .reset_with_uniform_height(order.len(), px(Density::of(self.compact).row));
         self.order = Rc::new(order);
     }
 
@@ -667,6 +719,7 @@ struct RowLook<T> {
     on_click: Option<RowClick<T>>,
     selected: Option<RowTest<T>>,
     detail: Option<RowDetail<T>>,
+    menu: Option<RowMenu<T>>,
     striped: bool,
 }
 
@@ -676,6 +729,7 @@ impl<T> Clone for RowLook<T> {
             on_click: self.on_click.clone(),
             selected: self.selected.clone(),
             detail: self.detail.clone(),
+            menu: self.menu.clone(),
             striped: self.striped,
         }
     }
@@ -708,9 +762,10 @@ impl<T: 'static> DataTable<T> {
                 on_click: None,
                 selected: None,
                 detail: None,
+                menu: None,
                 striped: false,
             },
-            empty: "No data".into(),
+            empty: SharedString::default(),
             keys_scope: None,
             style: StyleRefinement::default(),
         }
@@ -756,6 +811,12 @@ impl<T: 'static> DataTable<T> {
         self.look.striped = striped;
         self
     }
+    /// A context menu on each row (`LogFilterContextMenu` and the row
+    /// menus); rows with no entries get none.
+    pub fn row_menu(mut self, f: impl Fn(&T, &App) -> Vec<MenuEntry> + 'static) -> Self {
+        self.look.menu = Some(Rc::new(f));
+        self
+    }
     /// `DataTableEmptyRow`'s text when there are no rows.
     pub fn empty_text(mut self, text: impl Into<SharedString>) -> Self {
         self.empty = text.into();
@@ -780,12 +841,13 @@ fn keyed(id: &ElementId, name: &'static str) -> ElementId {
     ElementId::NamedChild(Arc::new(id.clone()), name.into())
 }
 
-/// A body cell or header cell box: fixed width, `px-3`, clipped.
-fn cell_box(width: f32) -> gpui::Div {
+/// A body cell or header cell box: fixed width, `px-3` (`px-2` compact),
+/// clipped.
+fn cell_box(width: f32, pad_x: f32) -> gpui::Div {
     div()
         .flex_none()
         .w(px(width))
-        .px(px(12.))
+        .px(px(pad_x))
         .overflow_hidden()
         .whitespace_nowrap()
 }
@@ -904,6 +966,7 @@ struct View<T> {
     drag: (Option<usize>, Vec<f32>),
     /// A column is sliding: draw again next frame.
     sliding: bool,
+    density: Density,
 }
 
 impl<T: 'static> DataTableState<T> {
@@ -918,6 +981,7 @@ impl<T: 'static> DataTableState<T> {
             drag: (lifted, offsets),
             sliding,
             visible,
+            density: self.density(),
         }
     }
 }
@@ -955,7 +1019,7 @@ fn body_item<T: 'static>(
     let total = v.total();
     // The header's border is counted in its 32px, so every row, the last
     // too, is 39px over its border.
-    let h = ROW_H - 1.;
+    let h = v.density.row - 1.;
     let line = match item {
         BodyItem::Row(position) => {
             let index = v.order[position];
@@ -972,8 +1036,9 @@ fn body_item<T: 'static>(
                         FontWeight::NORMAL
                     };
                     let width = v.widths[c];
-                    let text = fit_text((col.text)(row), width - 24., weight, window);
-                    let cell = cell_box(width)
+                    let pad = v.density.pad_x;
+                    let text = fit_text((col.text)(row), width - pad * 2., weight, window);
+                    let cell = cell_box(width, pad)
                         .font_weight(weight)
                         .child(text)
                         .into_any_element();
@@ -994,8 +1059,13 @@ fn body_item<T: 'static>(
             };
             let on_click = look.on_click.clone();
             let expands = look.detail.is_some();
+            let menu = look
+                .menu
+                .as_ref()
+                .map(|f| f(row, cx))
+                .filter(|m| !m.is_empty());
             let e = state.clone();
-            div()
+            let line = div()
                 .id(("row", index))
                 .relative()
                 .flex()
@@ -1018,8 +1088,14 @@ fn body_item<T: 'static>(
                         }
                     })
                 })
-                .children(lay_out_cells(cells, &v.drag))
-                .into_any_element()
+                .children(lay_out_cells(cells, &v.drag));
+            match menu {
+                Some(entries) => ContextMenu::new(("row-menu", index), line)
+                    .width(224.)
+                    .entries(entries)
+                    .into_any_element(),
+                None => line.into_any_element(),
+            }
         }
         BodyItem::Detail(position) => {
             let index = v.order[position];
@@ -1031,8 +1107,8 @@ fn body_item<T: 'static>(
                 .items_center()
                 .w(px(total))
                 .min_h(px(h))
-                .px(px(12.))
-                .py(px(8.))
+                .px(px(v.density.pad_x))
+                .py(px(v.density.pad_y))
                 .bg(p.get("vrcx-0-table-row-expanded-surface"))
                 .children(content)
                 .into_any_element()
@@ -1101,6 +1177,10 @@ impl<T: 'static> RenderOnce for DataTable<T> {
         let p = theme(cx).palette().clone();
         let id = self.id.clone();
         let entity = self.state.clone();
+        let compact = table_compact(cx);
+        if entity.read(cx).compact != compact {
+            entity.update(cx, |s, _| s.set_compact(compact));
+        }
         let look = self.look.clone();
         let v = entity.read(cx).view();
         let (sort, resizing, dragging, page, page_size, list_state) = {
@@ -1153,14 +1233,14 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 let lifted = dragging.is_some_and(|d| d.column == c && d.active);
                 grip(&id, c, &group, lifted, &entity, &p, window, cx).into_any_element()
             });
-            let cell = cell_box(v.widths[c])
+            let cell = cell_box(v.widths[c], v.density.pad_x)
                 .id(ElementId::NamedChild(
                     Arc::new(id.clone()),
                     format!("head-{c}").into(),
                 ))
                 .group(group.clone())
                 .relative()
-                .h(px(HEADER_H))
+                .h(px(v.density.header))
                 .flex()
                 .items_center()
                 .child(
@@ -1206,7 +1286,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                     .relative()
                     .flex()
                     .w(px(total))
-                    .h(px(HEADER_H))
+                    .h(px(v.density.header))
                     .text_color(p.get("vrcx-0-table-header-foreground"))
                     .font_weight(FontWeight::MEDIUM)
                     .map(text_xs)
@@ -1232,9 +1312,13 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                     .justify_center()
                     .w(px(total))
                     .h(px(EMPTY_H - 1.))
-                    .px(px(12.))
+                    .px(px(v.density.pad_x))
                     .text_color(p.get("muted-foreground"))
-                    .child(self.empty.clone())
+                    .child(if self.empty.is_empty() {
+                        t("table.empty.no_rows_yet", cx)
+                    } else {
+                        self.empty.clone()
+                    })
                     .into_any_element(),
                 div().into_any_element(),
             )
@@ -1246,7 +1330,9 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             if width <= px(0.) || hinted.get() != Some(width) {
                 if width > px(0.) {
                     hinted.set(Some(width));
-                    list_state.clone().with_uniform_item_height(px(ROW_H));
+                    list_state
+                        .clone()
+                        .with_uniform_item_height(px(v.density.row));
                 }
                 window.request_animation_frame();
             }
@@ -1470,9 +1556,9 @@ fn layout_menu<T: 'static>(
     if let Some(locked) = s.order_lock {
         let e = state.clone();
         let label = if locked {
-            "Unlock column order"
+            t("table.label.unlock_column_order", cx)
         } else {
-            "Lock column order"
+            t("table.label.lock_column_order", cx)
         };
         menu = menu.entry(
             MenuItem::new(label)
@@ -1487,7 +1573,7 @@ fn layout_menu<T: 'static>(
     }
     let e = state.clone();
     menu.width(224.).entry(
-        MenuItem::new("Reset columns")
+        MenuItem::new(t("table.action.reset_columns", cx))
             .inset()
             .on_select(move |_, cx| {
                 e.update(cx, |s, cx| {
@@ -1548,7 +1634,7 @@ impl<T: 'static> RenderOnce for ContextMenuHolder<T> {
         let mut groups = 0;
         if col.sortable {
             let sorted = s.sort.filter(|(sc, _)| *sc == c).map(|(_, d)| d);
-            let item = |label: &'static str, to: Option<Sort>, e: Entity<DataTableState<T>>| {
+            let item = |label: SharedString, to: Option<Sort>, e: Entity<DataTableState<T>>| {
                 MenuItem::new(label).on_select(move |_, cx| {
                     e.update(cx, |s, cx| {
                         s.set_sort(c, to);
@@ -1558,15 +1644,23 @@ impl<T: 'static> RenderOnce for ContextMenuHolder<T> {
             };
             menu = menu
                 .entry(
-                    item("Sort ascending", Some(Sort::Asc), state.clone())
-                        .checked(sorted == Some(Sort::Asc)),
+                    item(
+                        t("table.action.sort_ascending", cx),
+                        Some(Sort::Asc),
+                        state.clone(),
+                    )
+                    .checked(sorted == Some(Sort::Asc)),
                 )
                 .entry(
-                    item("Sort descending", Some(Sort::Desc), state.clone())
-                        .checked(sorted == Some(Sort::Desc)),
+                    item(
+                        t("table.action.sort_descending", cx),
+                        Some(Sort::Desc),
+                        state.clone(),
+                    )
+                    .checked(sorted == Some(Sort::Desc)),
                 )
                 .entry(
-                    item("Clear sorting", None, state.clone())
+                    item(t("table.action.clear_sort", cx), None, state.clone())
                         .inset()
                         .disabled(sorted.is_none()),
                 );
@@ -1584,7 +1678,10 @@ impl<T: 'static> RenderOnce for ContextMenuHolder<T> {
                 menu = menu.separator();
             }
             if movable {
-                for (label, to) in [("Move left", left), ("Move right", right)] {
+                for (label, to) in [
+                    (t("table.action.move_column_left", cx), left),
+                    (t("table.action.move_column_right", cx), right),
+                ] {
                     let e = state.clone();
                     menu = menu.entry(MenuItem::new(label).disabled(to.is_none()).on_select(
                         move |_, cx| {
@@ -1600,12 +1697,14 @@ impl<T: 'static> RenderOnce for ContextMenuHolder<T> {
             }
             if col.hideable {
                 let e = state.clone();
-                menu = menu.entry(MenuItem::new("Hide column").on_select(move |_, cx| {
-                    e.update(cx, |s, cx| {
-                        s.set_hidden(c, true);
-                        cx.notify();
-                    })
-                }));
+                menu = menu.entry(MenuItem::new(t("table.action.hide_column", cx)).on_select(
+                    move |_, cx| {
+                        e.update(cx, |s, cx| {
+                            s.set_hidden(c, true);
+                            cx.notify();
+                        })
+                    },
+                ));
             }
             groups += 1;
         }
@@ -1904,12 +2003,11 @@ fn resize_handle<T: 'static>(
 /// A `ghost sm` `vrcx-0-quiet-control` page button: chevron, label and the
 /// arrow key it answers to.
 #[allow(clippy::too_many_arguments)]
-fn page_button<T: 'static>(
+fn page_button(
     key: ElementId,
-    label: &'static str,
+    label: SharedString,
     next: bool,
-    enabled: bool,
-    state: &Entity<DataTableState<T>>,
+    activate: Option<Activate>,
     p: &Palette,
     window: &mut Window,
     cx: &mut App,
@@ -1919,7 +2017,8 @@ fn page_button<T: 'static>(
         p.get("control-quiet-hover-foreground"),
         p.get("control-quiet-hover-surface"),
     );
-    let group: SharedString = format!("page-{label}").into();
+    let enabled = activate.is_some();
+    let group: SharedString = format!("page-{}", if next { "next" } else { "prev" }).into();
     let chevron = icon(
         if next {
             "chevron-right"
@@ -1954,25 +2053,18 @@ fn page_button<T: 'static>(
         .text_color(fg)
         .map(|el| {
             if next {
-                el.child(nudged(label)).child(shortcut).child(chevron)
+                el.child(nudged(label.clone()))
+                    .child(shortcut)
+                    .child(chevron)
             } else {
-                el.child(chevron).child(nudged(label)).child(shortcut)
+                el.child(chevron)
+                    .child(nudged(label.clone()))
+                    .child(shortcut)
             }
         });
-    if !enabled {
+    let Some(activate) = activate.filter(|_| enabled) else {
         return el.opacity(0.5).into_any_element();
-    }
-    let s = state.clone();
-    let activate: Activate = Rc::new(move |_, cx| {
-        s.update(cx, |s, cx| {
-            if next {
-                s.next_page()
-            } else {
-                s.previous_page()
-            };
-            cx.notify();
-        })
-    });
+    };
     let click = activate.clone();
     el = el
         .cursor_pointer()
@@ -2010,89 +2102,505 @@ fn kbd_arrow(glyph: &'static str, p: &Palette) -> impl IntoElement {
     .child(glyph)
 }
 
-/// `DataTablePagination`: "Rows per page" and its select, then Previous,
-/// "page / pages" and Next, in `text-xs text-content-tertiary`.
+// ------------------------------------------------------------ Density and parts
+
+/// `tableDensity`: the app sets it from its preference; every table and
+/// table part reads it (`.is-compact-table` on the root).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TableDensity {
+    pub compact: bool,
+}
+impl gpui::Global for TableDensity {}
+
+fn table_compact(cx: &App) -> bool {
+    cx.try_global::<TableDensity>().is_some_and(|d| d.compact)
+}
+
+/// `DataTableHeaderLabel`: `text-xs font-medium text-muted-foreground`.
+pub fn header_label(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    div()
+        .text_color(theme(cx).palette().get("muted-foreground"))
+        .map(text_xs)
+        .font_weight(FontWeight::MEDIUM)
+        .child(label.into())
+}
+
+/// `DataTableSurface`: the table's `flex-1 min-h-0 min-w-0
+/// overflow-hidden` frame.
+pub fn table_surface() -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h(px(0.))
+        .min_w(px(0.))
+        .overflow_hidden()
+}
+
+/// `DataTableScrollArea`: `h-full min-h-0 overflow-auto` around a table.
+pub fn table_scroll_area(id: impl Into<ElementId>) -> ScrollArea {
+    ScrollArea::new(id).both()
+}
+
+/// `DataTableHeaderRow` (`border-b border-table-divider`, no hover).
+pub fn table_header_row(cx: &App) -> gpui::Div {
+    div()
+        .flex()
+        .w_full()
+        .border_b_1()
+        .border_color(theme(cx).palette().get("vrcx-0-table-divider"))
+}
+
+/// `DataTableHead`: `h-[header-height] px-[cell-padding] text-xs
+/// text-table-header-foreground font-medium`, left aligned.
+pub fn table_head(cx: &App) -> gpui::Div {
+    let d = Density::of(table_compact(cx));
+    div()
+        .flex()
+        .items_center()
+        .h(px(d.header))
+        .px(px(d.pad_x))
+        .text_color(theme(cx).palette().get("vrcx-0-table-header-foreground"))
+        .font_weight(FontWeight::MEDIUM)
+        .map(text_xs)
+        .whitespace_nowrap()
+}
+
+/// `DataTableRow`: `h-[row-height] border-b border-table-divider`,
+/// `hover:bg-table-row-hover-surface`, `selected` on the selected surface.
+pub fn table_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
+    let p = theme(cx).palette();
+    let d = Density::of(table_compact(cx));
+    let (bg, hover) = if selected {
+        (
+            p.get("vrcx-0-table-row-selected-surface"),
+            p.get("vrcx-0-table-row-selected-hover-surface"),
+        )
+    } else {
+        (
+            gpui::transparent_black(),
+            p.get("vrcx-0-table-row-hover-surface"),
+        )
+    };
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .w_full()
+        .min_h(px(d.row))
+        .border_b_1()
+        .border_color(p.get("vrcx-0-table-divider"))
+        .bg(bg)
+        .hover(move |s| s.bg(hover))
+}
+
+/// `DataTableCell`: `px-[cell-padding] py-[cell-padding-block]
+/// text-content-primary font-normal`, `text-sm`.
+pub fn table_cell(cx: &App) -> gpui::Div {
+    let d = Density::of(table_compact(cx));
+    div()
+        .flex()
+        .items_center()
+        .min_w(px(0.))
+        .px(px(d.pad_x))
+        .py(px(d.pad_y))
+        .text_color(theme(cx).palette().get("content-primary"))
+        .text_size(px(text::SM))
+        .line_height(px(text::SM_LINE))
+}
+
+/// `DataTableEmptyRow`: one `h-24` centred `text-muted-foreground` cell.
+pub fn table_empty_row(content: impl IntoElement, cx: &App) -> gpui::Div {
+    let p = theme(cx).palette();
+    div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .w_full()
+        .h(px(EMPTY_H))
+        .border_b_1()
+        .border_color(p.get("vrcx-0-table-divider"))
+        .text_color(p.get("muted-foreground"))
+        .text_size(px(text::SM))
+        .child(content)
+}
+
+/// `TableColumnVisibilityMenu`: the toolbar's view menu with "Table
+/// layout" (reset columns, lock column order) and "Columns" (a checkbox
+/// per column that can be hidden). Nothing when the table has neither.
+pub fn table_column_visibility_menu<T: 'static>(
+    id: impl Into<ElementId>,
+    state: &Entity<DataTableState<T>>,
+    cx: &App,
+) -> Option<crate::overlay::DropdownMenu> {
+    let s = state.read(cx);
+    let columns: Vec<(usize, SharedString)> = s
+        .columns
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.hideable)
+        .map(|(i, c)| (i, c.label.clone()))
+        .collect();
+    let lock = s.order_lock;
+    if columns.is_empty() && lock.is_none() {
+        return None;
+    }
+    let reset = state.clone();
+    let mut menu = crate::page::toolbar_view_menu(id, cx)
+        .label(t("table.label.table_layout", cx))
+        .entry(
+            MenuItem::new(t("table.action.reset_columns", cx))
+                .keep_open()
+                .on_select(move |_, cx| {
+                    reset.update(cx, |s, cx| {
+                        s.reset_layout();
+                        cx.notify();
+                    })
+                }),
+        );
+    if let Some(locked) = lock {
+        let e = state.clone();
+        menu = menu.entry(
+            MenuItem::new(if locked {
+                t("table.label.unlock_column_order", cx)
+            } else {
+                t("table.label.lock_column_order", cx)
+            })
+            .keep_open()
+            .on_select(move |_, cx| {
+                e.update(cx, |s, cx| {
+                    s.set_order_locked(!locked);
+                    cx.notify();
+                })
+            }),
+        );
+    }
+    if !columns.is_empty() {
+        menu = menu.separator().label(t("table.label.columns", cx));
+        for (c, label) in columns {
+            let shown = !s.hidden[c];
+            let e = state.clone();
+            menu = menu.entry(MenuItem::new(label).checked(shown).keep_open().on_select(
+                move |_, cx| {
+                    e.update(cx, |s, cx| {
+                        s.set_hidden(c, shown);
+                        cx.notify();
+                    })
+                },
+            ));
+        }
+    }
+    Some(menu)
+}
+
+// ------------------------------------------------------------ Log filter menu
+
+/// `LogFilterTarget`: what a log row is about.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LogFilterTarget {
+    pub user_id: String,
+    pub user_name: String,
+    pub kind: String,
+    pub kind_label: String,
+    pub world_id: String,
+    pub world_name: String,
+}
+
+type FilterAction<A> = Option<Rc<dyn Fn(A, &mut Window, &mut App)>>;
+type FilterTest = Option<Rc<dyn Fn(&str) -> bool>>;
+
+/// `LogFilterCommands`: what the page's filters can do. Missing commands
+/// leave their items out.
+#[derive(Clone, Default)]
+pub struct LogFilterCommands {
+    /// User id and name.
+    pub only_user: FilterAction<(String, String)>,
+    pub add_user_to_scope: FilterAction<String>,
+    pub can_filter_type: FilterTest,
+    pub only_type: FilterAction<String>,
+    pub can_exclude_type: FilterTest,
+    pub exclude_type: FilterAction<String>,
+    pub only_world: FilterAction<String>,
+}
+
+/// `buildLogFilterItems` under `LogFilterMenuGroup`'s label
+/// (`table.filter_action.label`); empty when nothing applies.
+pub fn log_filter_entries(
+    target: &LogFilterTarget,
+    commands: &LogFilterCommands,
+    cx: &App,
+) -> Vec<MenuEntry> {
+    let mut items: Vec<MenuEntry> = Vec::new();
+    let with = |key: &str, value: &str, cx: &App| -> SharedString {
+        crate::i18n::t_with(key, &[("value", value.to_string())], cx)
+    };
+    if !target.user_id.is_empty() {
+        let name = if target.user_name.is_empty() {
+            target.user_id.clone()
+        } else {
+            target.user_name.clone()
+        };
+        if let Some(f) = commands.only_user.clone() {
+            let (id, n) = (target.user_id.clone(), name.clone());
+            items.push(
+                MenuItem::new(with("table.filter_action.only_user", &name, cx))
+                    .on_select(move |w, cx| f((id.clone(), n.clone()), w, cx))
+                    .into(),
+            );
+        }
+        if let Some(f) = commands.add_user_to_scope.clone() {
+            let id = target.user_id.clone();
+            items.push(
+                MenuItem::new(with("table.filter_action.add_user_to_scope", &name, cx))
+                    .on_select(move |w, cx| f(id.clone(), w, cx))
+                    .into(),
+            );
+        }
+    }
+    let kind = target.kind.as_str();
+    if !kind.is_empty() && commands.can_filter_type.as_ref().is_none_or(|f| f(kind)) {
+        let label = if target.kind_label.is_empty() {
+            kind
+        } else {
+            target.kind_label.as_str()
+        };
+        if let Some(f) = commands.only_type.clone() {
+            let k = kind.to_string();
+            items.push(
+                MenuItem::new(with("table.filter_action.only_type", label, cx))
+                    .on_select(move |w, cx| f(k.clone(), w, cx))
+                    .into(),
+            );
+        }
+        if let Some(f) = commands
+            .exclude_type
+            .clone()
+            .filter(|_| commands.can_exclude_type.as_ref().is_none_or(|f| f(kind)))
+        {
+            let k = kind.to_string();
+            items.push(
+                MenuItem::new(with("table.filter_action.exclude_type", label, cx))
+                    .on_select(move |w, cx| f(k.clone(), w, cx))
+                    .into(),
+            );
+        }
+    }
+    if !target.world_id.is_empty() {
+        if let Some(f) = commands.only_world.clone() {
+            let name = if target.world_name.is_empty() {
+                target.world_id.as_str()
+            } else {
+                target.world_name.as_str()
+            };
+            let id = target.world_id.clone();
+            items.push(
+                MenuItem::new(with("table.filter_action.only_world", name, cx))
+                    .on_select(move |w, cx| f(id.clone(), w, cx))
+                    .into(),
+            );
+        }
+    }
+    if items.is_empty() {
+        return items;
+    }
+    let mut entries = vec![MenuEntry::Label(t("table.filter_action.label", cx))];
+    entries.extend(items);
+    entries
+}
+
+/// `LogFilterMenuItems`: the filter group after a separator, to append to
+/// another menu.
+pub fn log_filter_menu_items(
+    target: &LogFilterTarget,
+    commands: &LogFilterCommands,
+    cx: &App,
+) -> Vec<MenuEntry> {
+    let entries = log_filter_entries(target, commands, cx);
+    if entries.is_empty() {
+        return entries;
+    }
+    let mut all = vec![MenuEntry::Separator];
+    all.extend(entries);
+    all
+}
+
+/// `DataTablePagination` for a [`DataTableState`].
 fn pagination<T: 'static>(
     table: &ElementId,
     state: &Entity<DataTableState<T>>,
     sizes: &[usize],
-    p: &Palette,
-    window: &mut Window,
+    _: &Palette,
+    _: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement {
     let s = state.read(cx);
     let (page, pages, size) = (s.page, s.page_count(), s.page_size);
-    let selected = sizes.iter().position(|&n| n == size).unwrap_or(0);
-    let sizes_owned: Vec<usize> = sizes.to_vec();
+    let step = |next: bool| {
+        let e = state.clone();
+        move |_: &mut Window, cx: &mut App| {
+            e.update(cx, |s, cx| {
+                if next {
+                    s.next_page()
+                } else {
+                    s.previous_page()
+                };
+                cx.notify();
+            })
+        }
+    };
     let e = state.clone();
-    let select = Select::new(
-        keyed(table, "page-size"),
-        sizes.iter().map(|n| SharedString::from(n.to_string())),
-        selected,
-        80.,
-    )
-    .small()
-    .text_color(p.get("content-secondary"))
-    .on_change(move |i, _, cx| {
-        let n = sizes_owned[i];
-        e.update(cx, |s, cx| {
-            s.set_page_size(n);
-            cx.notify();
+    Pagination::new(table.clone(), page, pages)
+        .page_size(size, sizes.to_vec(), move |n, _, cx| {
+            e.update(cx, |s, cx| {
+                s.set_page_size(n);
+                cx.notify();
+            })
         })
-    });
-    let prev = page_button(
-        keyed(table, "prev"),
-        "Previous",
-        false,
-        page > 0,
-        state,
-        p,
-        window,
-        cx,
-    );
-    let next = page_button(
-        keyed(table, "next"),
-        "Next",
-        true,
-        page + 1 < pages,
-        state,
-        p,
-        window,
-        cx,
-    );
-    div()
-        .flex()
-        .flex_wrap()
-        .flex_none()
-        .items_center()
-        .gap(px(8.))
-        .text_color(p.get("content-tertiary"))
-        .map(text_xs)
-        .child(
+        .on_previous(step(false))
+        .on_next(step(true))
+}
+
+type PageSizeChange = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+
+/// `DataTablePagination`: "Rows per page" and its select (when sizes and a
+/// handler are given), then Previous, "page / pages" and Next, in `text-xs
+/// text-content-tertiary`. On its own for tables paged elsewhere (the
+/// server's pages); [`DataTable`] draws one for its state.
+#[derive(IntoElement)]
+pub struct Pagination {
+    id: ElementId,
+    page: usize,
+    pages: usize,
+    size: Option<(usize, Vec<usize>, PageSizeChange)>,
+    previous: Option<Activate>,
+    next: Option<Activate>,
+    labels: Option<(SharedString, SharedString, SharedString)>,
+}
+
+impl Pagination {
+    /// `page` counts from 0; `pages` is at least 1.
+    pub fn new(id: impl Into<ElementId>, page: usize, pages: usize) -> Self {
+        Self {
+            id: id.into(),
+            page,
+            pages: pages.max(1),
+            size: None,
+            previous: None,
+            next: None,
+            labels: None,
+        }
+    }
+    /// The page size and its choices (`pageSizes`, `onPageSizeChange`).
+    pub fn page_size(
+        mut self,
+        size: usize,
+        sizes: Vec<usize>,
+        on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let sizes: Vec<usize> = sizes.into_iter().filter(|n| *n > 0).collect();
+        if !sizes.is_empty() {
+            self.size = Some((size, sizes, Rc::new(on_change)));
+        }
+        self
+    }
+    /// Previous page; the button is disabled on the first page.
+    pub fn on_previous(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.previous = Some(Rc::new(f));
+        self
+    }
+    /// Next page; disabled on the last.
+    pub fn on_next(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.next = Some(Rc::new(f));
+        self
+    }
+    /// `pageSizeLabel`, `previousLabel`, `nextLabel`.
+    pub fn labels(
+        mut self,
+        rows: impl Into<SharedString>,
+        previous: impl Into<SharedString>,
+        next: impl Into<SharedString>,
+    ) -> Self {
+        self.labels = Some((rows.into(), previous.into(), next.into()));
+        self
+    }
+}
+
+impl RenderOnce for Pagination {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme(cx).palette().clone();
+        let (rows_label, prev_label, next_label) = self.labels.clone().unwrap_or_else(|| {
+            (
+                t("table.pagination.rows_per_page", cx),
+                t("table.pagination.previous", cx),
+                t("table.pagination.next", cx),
+            )
+        });
+        let table = &self.id;
+        let size_select = self.size.as_ref().map(|(size, sizes, on_change)| {
+            let selected = sizes.iter().position(|n| n == size).unwrap_or(0);
+            let (sizes_owned, on_change) = (sizes.clone(), on_change.clone());
             div()
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(nudged("Rows per page"))
-                .child(select),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(2.))
-                .child(prev)
+                .child(nudged(rows_label.clone()))
                 .child(
-                    div()
-                        .relative()
-                        .top(px(XS_NUDGE))
-                        .mx(px(4.))
-                        .text_color(p.get("content-secondary"))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(format!("{} / {}", page + 1, pages)),
+                    Select::new(
+                        keyed(table, "page-size"),
+                        sizes.iter().map(|n| SharedString::from(n.to_string())),
+                        selected,
+                        80.,
+                    )
+                    .small()
+                    .text_color(p.get("content-secondary"))
+                    .on_change(move |i, w, cx| on_change(sizes_owned[i], w, cx)),
                 )
-                .child(next),
-        )
+        });
+        let prev = page_button(
+            keyed(table, "prev"),
+            prev_label,
+            false,
+            self.previous.clone().filter(|_| self.page > 0),
+            &p,
+            window,
+            cx,
+        );
+        let next = page_button(
+            keyed(table, "next"),
+            next_label,
+            true,
+            self.next.clone().filter(|_| self.page + 1 < self.pages),
+            &p,
+            window,
+            cx,
+        );
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .text_color(p.get("content-tertiary"))
+            .map(text_xs)
+            .children(size_select)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(prev)
+                    .child(
+                        div()
+                            .relative()
+                            .top(px(XS_NUDGE))
+                            .mx(px(4.))
+                            .text_color(p.get("content-secondary"))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(format!("{} / {}", self.page + 1, self.pages)),
+                    )
+                    .child(next),
+            )
+    }
 }
 
 #[cfg(test)]
