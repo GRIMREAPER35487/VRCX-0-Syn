@@ -268,14 +268,14 @@ fn shadow_sm_5() -> Vec<BoxShadow> {
         BoxShadow {
             color: black(0.05),
             offset: point(px(0.), px(1.)),
-            blur_radius: px(3.),
+            blur_radius: crate::theme::css_blur(3.),
             spread_radius: px(0.),
             inset: false,
         },
         BoxShadow {
             color: black(0.05),
             offset: point(px(0.), px(1.)),
-            blur_radius: px(2.),
+            blur_radius: crate::theme::css_blur(2.),
             spread_radius: px(-1.),
             inset: false,
         },
@@ -326,6 +326,7 @@ pub struct Button {
     icon: Option<SharedString>,
     icon_size: Option<f32>,
     fg: Option<Hsla>,
+    title: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -353,8 +354,15 @@ impl Button {
             icon: None,
             icon_size: None,
             fg: None,
+            title: None,
             on_click: None,
         }
+    }
+    /// The `title` attribute: a tip by the pointer after it rests on the
+    /// button ([`title_tip`]).
+    pub fn title(mut self, title: impl Into<SharedString>) -> Self {
+        self.title = Some(title.into());
+        self
     }
     /// A `size-4` icon before the label (or alone, with an empty label).
     /// The icon's size where the web gives it a `size-*` class; otherwise
@@ -539,7 +547,8 @@ impl RenderOnce for Button {
                 };
                 el.child(icon(&name, self.icon_size.unwrap_or(default), look.fg))
             })
-            .when(!self.label.is_empty(), |el| el.child(self.label));
+            .when(!self.label.is_empty(), |el| el.child(self.label))
+            .when_some(self.title, |el, title| el.tooltip(title_tip(title)));
         if self.disabled {
             el = el.opacity(0.5);
         } else {
@@ -1330,4 +1339,48 @@ impl RenderOnce for SelectTrigger {
             cx,
         )
     }
+}
+
+// ---------------------------------------------------------------- Title tip
+
+/// What the browser shows for a `title` attribute: on Windows, the system
+/// tooltip under the pointer after it rests half a second (GPUI's tooltip
+/// delay), `Segoe UI` 12px on a light box. The OS draws it on the web, so
+/// it follows the Windows 11 tooltip rather than the page's theme.
+pub struct TitleTip(SharedString);
+
+impl Render for TitleTip {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        // Below the pointer's arrow, as the system places it.
+        div().pt(px(19.)).pl(px(1.)).child(
+            div()
+                .px(px(7.))
+                .py(px(3.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(gpui::rgb(0xd9d9d9))
+                .bg(gpui::rgb(0xf9f9f9))
+                .text_color(gpui::rgb(0x1a1a1a))
+                .font_family("Segoe UI")
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .max_w(px(480.))
+                .shadow(vec![gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., 0.12),
+                    offset: gpui::point(px(0.), px(2.)),
+                    blur_radius: crate::theme::css_blur(4.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .child(self.0.clone()),
+        )
+    }
+}
+
+/// A `title` attribute for any element with an id: `.tooltip(title_tip(..))`.
+pub fn title_tip(
+    title: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let title = title.into();
+    move |_, cx| cx.new(|_| TitleTip(title.clone())).into()
 }

@@ -8,11 +8,12 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    anchored, canvas, deferred, div, point, prelude::*, px, Anchor, AnyElement, App, BoxShadow,
-    ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, PathBuilder, Pixels,
-    Point, SharedString, Window,
+    anchored, canvas, deferred, div, point, prelude::*, px, Anchor, AnyElement, App, Bounds,
+    BoxShadow, DispatchPhase, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    PathBuilder, Pixels, Point, SharedString, Task, Window,
 };
 use gpui_base::{Popover as BasePopover, Popup};
 
@@ -42,14 +43,14 @@ pub(crate) fn ring_shadow_md(p: &Palette, shadow: bool) -> Vec<BoxShadow> {
         shadows.push(BoxShadow {
             color: black(0.1),
             offset: point(px(0.), px(4.)),
-            blur_radius: px(6.),
+            blur_radius: crate::theme::css_blur(6.),
             spread_radius: px(-1.),
             inset: false,
         });
         shadows.push(BoxShadow {
             color: black(0.1),
             offset: point(px(0.), px(2.)),
-            blur_radius: px(4.),
+            blur_radius: crate::theme::css_blur(4.),
             spread_radius: px(-2.),
             inset: false,
         });
@@ -66,15 +67,76 @@ pub(crate) fn ring_shadow_md(p: &Palette, shadow: bool) -> Vec<BoxShadow> {
 
 // ---------------------------------------------------------------- Tooltip
 
-/// `tooltip.tsx`: `bg-foreground text-background rounded-md px-3 py-1.5
-/// text-xs`, above the trigger (`side=top`, 4px) with a 10px arrow. Shown
-/// while the trigger is hovered (the app's provider has no delay).
+/// Which side of its trigger a tooltip sits on (`side`); it flips to the
+/// other side when there is no room.
+pub use gpui_base::Placement as Side;
+
+/// Base UI's `Tooltip.Arrow` padding from the popup's corners.
+const ARROW_PADDING: f32 = 5.;
+/// How long the pointer must rest on an [`intent`](Tooltip::intent)
+/// tooltip's trigger before it first opens (`MountOnIntent`).
+const INTENT_REST: Duration = Duration::from_millis(60);
+/// How long a tooltip stays open after the pointer leaves its trigger, to
+/// cross the 4px gap into the popup (Base UI's `safePolygon`).
+const LEAVE_GRACE: Duration = Duration::from_millis(60);
+/// Above dialogs and popovers.
+const TOOLTIP_PRIORITY: usize = 200;
+
+#[derive(Default)]
+struct TooltipState {
+    trigger_bounds: Option<Bounds<Pixels>>,
+    trigger_hovered: bool,
+    popup_hovered: bool,
+    /// Closed by a press or Escape until the pointer leaves the trigger.
+    dismissed: bool,
+    /// An intent tooltip mounts once the pointer rests (or focus arrives).
+    activated: bool,
+    /// Pressed since the pointer entered: no intent until it leaves.
+    pressed: bool,
+    rest: Option<Task<()>>,
+    grace: Option<Task<()>>,
+}
+
+type TooltipContentFn = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+enum TooltipContent {
+    Text(SharedString),
+    Element(TooltipContentFn),
+}
+
+/// `tooltip.tsx`: `bg-foreground text-background inline-flex w-fit
+/// max-w-xs items-center gap-1.5 rounded-md px-3 py-1.5 text-xs`, 4px from
+/// the trigger on `side` (top by default, flipping when there is no room,
+/// 40px clear of the title bar), with Base UI's arrow: a 10px square turned
+/// 45° with 2px corners, centred on the trigger.
+///
+/// Behaviour follows Base UI with the app's provider (no delay): it opens
+/// when the pointer enters the trigger or keyboard focus lands in it, stays
+/// open while the pointer is over the trigger or the popup, and closes on a
+/// press of the trigger or Escape until the pointer leaves.
+/// [`intent`](Self::intent) is `IntentTooltip` / `HintTooltip`: the first
+/// opening waits for the pointer to rest 60ms ([`hint_tooltip`]).
 #[derive(IntoElement)]
 pub struct Tooltip {
     id: ElementId,
     trigger: AnyElement,
-    text: SharedString,
+    content: TooltipContent,
+    side: Side,
+    align: Align,
     open: Option<bool>,
+    intent: bool,
+    width: Option<f32>,
+    max_width: Option<f32>,
+    padding: (f32, f32),
+    whitespace: Whitespace,
+}
+
+/// How a tooltip's text treats spaces and line breaks (`white-space`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whitespace {
+    Normal,
+    PreLine,
+    PreWrap,
 }
 
 impl Tooltip {
@@ -86,67 +148,370 @@ impl Tooltip {
         Self {
             id: id.into(),
             trigger: trigger.into_any_element(),
-            text: text.into(),
+            content: TooltipContent::Text(text.into()),
+            side: Side::Top,
+            align: Align::Center,
             open: None,
+            intent: false,
+            width: None,
+            max_width: Some(320.),
+            padding: (12., 6.),
+            whitespace: Whitespace::Normal,
         }
+    }
+    /// Content other than plain text (`TooltipContent`'s children), laid
+    /// out in the surface's `items-center gap-1.5` row; set its text with
+    /// [`tooltip_text`].
+    pub fn content<E: IntoElement>(
+        mut self,
+        f: impl Fn(&mut Window, &mut App) -> E + 'static,
+    ) -> Self {
+        self.content =
+            TooltipContent::Element(Rc::new(move |window, cx| f(window, cx).into_any_element()));
+        self
+    }
+    /// `side`.
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
+        self
+    }
+    /// `align` along the side (centred by default).
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
     }
     /// Hold it open (or closed), whatever the pointer does.
     pub fn open(mut self, open: bool) -> Self {
         self.open = Some(open);
         self
     }
+    /// `IntentTooltip`: open the first time only once the pointer rests.
+    pub fn intent(mut self) -> Self {
+        self.intent = true;
+        self
+    }
+    /// A fixed width (`w-72`, `w-80`).
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+    /// `max-w-*` in place of `max-w-xs`; `None` for no limit.
+    pub fn max_width(mut self, width: Option<f32>) -> Self {
+        self.max_width = width;
+        self
+    }
+    /// Padding in place of `px-3 py-1.5` (`p-3`).
+    pub fn padding(mut self, x: f32, y: f32) -> Self {
+        self.padding = (x, y);
+        self
+    }
+    /// `whitespace-pre-line`: line breaks in the text are kept, runs of
+    /// spaces still fold (by default line breaks fold into spaces too).
+    pub fn pre_line(mut self) -> Self {
+        self.whitespace = Whitespace::PreLine;
+        self
+    }
+    /// `whitespace-pre-wrap`: the text's spaces and line breaks are kept.
+    pub fn pre_wrap(mut self) -> Self {
+        self.whitespace = Whitespace::PreWrap;
+        self
+    }
+}
+
+/// Text inside a tooltip's [`content`](Tooltip::content): 13px text sits
+/// 1px higher in Chrome's line box, and it may wrap.
+pub fn tooltip_text(text: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .min_w(px(0.))
+        .relative()
+        .top(px(-1.))
+        .child(text.into())
+}
+
+/// `HintTooltip`: a text hint on a trigger, opening once the pointer rests.
+pub fn hint_tooltip(
+    id: impl Into<ElementId>,
+    trigger: impl IntoElement,
+    label: impl Into<SharedString>,
+) -> Tooltip {
+    Tooltip::new(id, trigger, label).intent()
+}
+
+/// Base UI's arrow: a `size` square with `radius` corners turned 45° about
+/// `center`.
+fn tooltip_arrow(center: Point<Pixels>, size: f32, radius: f32) -> Option<gpui::Path> {
+    let h = size / 2.;
+    let r = radius.min(h);
+    // The square's outline, corners rounded, before turning.
+    let corners = [(h, -h), (h, h), (-h, h), (-h, -h)];
+    let turn = |(x, y): (f32, f32)| {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        point(center.x + px((x - y) * s), center.y + px((x + y) * s))
+    };
+    let mut path = PathBuilder::fill();
+    for (i, &(cx, cy)) in corners.iter().enumerate() {
+        let (px0, py0) = corners[(i + 3) % 4];
+        let (nx, ny) = corners[(i + 1) % 4];
+        let toward = |(ax, ay): (f32, f32), (bx, by): (f32, f32)| {
+            let len = ((bx - ax).powi(2) + (by - ay).powi(2)).sqrt();
+            (ax + (bx - ax) / len * r, ay + (by - ay) / len * r)
+        };
+        let start = toward((cx, cy), (px0, py0));
+        let end = toward((cx, cy), (nx, ny));
+        if i == 0 {
+            path.move_to(turn(start));
+        } else {
+            path.line_to(turn(start));
+        }
+        path.curve_to(turn(end), turn((cx, cy)));
+    }
+    path.close();
+    path.build().ok()
+}
+
+/// Where the arrow's centre goes for a popup at `popup` on `side` of
+/// `trigger` (`tooltip.tsx`'s arrow classes).
+fn arrow_center(side: Side, popup: Bounds<Pixels>, trigger: Bounds<Pixels>) -> Point<Pixels> {
+    let pad = px(ARROW_PADDING + 5.);
+    let clamp_x = |x: Pixels| x.max(popup.left() + pad).min(popup.right() - pad);
+    match side {
+        // `-bottom-2.5` and `translate-y-[calc(-50%-2px)]`.
+        Side::Top => point(clamp_x(trigger.center().x), popup.bottom() - px(2.)),
+        // `top-1` and the same translate.
+        Side::Bottom => point(clamp_x(trigger.center().x), popup.top() + px(2.)),
+        // `top-1/2! -right-1 -translate-y-1/2`.
+        Side::Left => point(popup.right() - px(1.), popup.center().y),
+        Side::Right => point(popup.left() + px(1.), popup.center().y),
+    }
 }
 
 impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
-        let open = self.open.unwrap_or(*hovered.read(cx));
+        let state = window.use_keyed_state((self.id.clone(), "tooltip"), cx, |_, _| {
+            TooltipState::default()
+        });
+        let focus = window
+            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
+            .read(cx)
+            .clone();
+        let intent = self.intent;
+        let s = state.read(cx);
+        // Keyboard focus inside the trigger opens it (Base UI's useFocus).
+        let focus_visible = focus.contains_focused(window, cx) && window.last_input_was_keyboard();
+        let hovered = s.trigger_hovered || s.popup_hovered || s.grace.is_some();
+        let open = self
+            .open
+            .unwrap_or((hovered && !s.dismissed && (s.activated || !intent)) || focus_visible);
+        let trigger_bounds = s.trigger_bounds;
+
+        let mut root = div()
+            .id(self.id.clone())
+            .track_focus(&focus)
+            .child(self.trigger)
+            .child(
+                canvas(
+                    {
+                        let state = state.clone();
+                        move |bounds, window, cx| {
+                            let first = state.update(cx, |s, _| {
+                                let first = s.trigger_bounds.is_none();
+                                s.trigger_bounds = Some(bounds);
+                                first
+                            });
+                            if first && open {
+                                window.request_animation_frame();
+                            }
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .on_hover({
+                let state = state.clone();
+                move |hovered, _, cx| {
+                    let hovered = *hovered;
+                    state.update(cx, |s, cx| {
+                        s.trigger_hovered = hovered;
+                        if hovered {
+                            s.grace = None;
+                            if intent && !s.activated && !s.pressed {
+                                s.rest = Some(rest_timer(cx));
+                            }
+                        } else {
+                            s.dismissed = false;
+                            s.pressed = false;
+                            s.rest = None;
+                            s.grace = Some(cx.spawn(async move |this, cx| {
+                                cx.background_executor().timer(LEAVE_GRACE).await;
+                                let _ = this.update(cx, |s, cx| {
+                                    s.grace = None;
+                                    cx.notify();
+                                });
+                            }));
+                        }
+                        cx.notify();
+                    });
+                }
+            })
+            .on_mouse_move({
+                let state = state.clone();
+                move |_, _, cx| {
+                    state.update(cx, |s, cx| {
+                        // The rest timer restarts while the pointer moves.
+                        if intent && !s.activated && !s.pressed && s.trigger_hovered {
+                            s.rest = Some(rest_timer(cx));
+                        }
+                    });
+                }
+            })
+            .capture_any_mouse_down({
+                let state = state.clone();
+                move |_, _, cx| {
+                    state.update(cx, |s, cx| {
+                        s.pressed = true;
+                        s.rest = None;
+                        s.dismissed = true;
+                        cx.notify();
+                    });
+                }
+            });
+
+        // Focus arriving activates an intent tooltip too.
+        if intent && focus_visible && !state.read(cx).activated {
+            state.update(cx, |s, _| s.activated = true);
+        }
+
+        let Some(trigger_bounds) = trigger_bounds.filter(|_| open) else {
+            return root;
+        };
+
         let p = theme(cx).palette().clone();
         let bg = p.get("foreground");
-        let arrow = canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let mut path = PathBuilder::fill();
-                path.move_to(bounds.origin);
-                path.line_to(point(bounds.right(), bounds.top()));
-                path.line_to(point(bounds.center().x, bounds.bottom()));
-                path.close();
-                if let Ok(path) = path.build() {
+        let side = Rc::new(Cell::new(self.side));
+        let popup_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let arrow = canvas(|_, _, _| {}, {
+            let (side, popup_bounds) = (side.clone(), popup_bounds.clone());
+            move |_, _, window, _| {
+                let Some(popup) = popup_bounds.get() else {
+                    return;
+                };
+                let center = arrow_center(side.get(), popup, trigger_bounds);
+                if let Some(path) = tooltip_arrow(center, 10., 2.) {
                     window.paint_path(path, bg);
                 }
-            },
-        )
+            }
+        })
         .absolute()
-        .bottom(px(-5.))
-        .left_1_2()
-        .ml(px(-5.))
-        .w(px(10.))
-        .h(px(5.));
+        .top_0()
+        .left_0()
+        .size_full();
+        let body: AnyElement = match &self.content {
+            TooltipContent::Text(text) => {
+                let fold = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
+                let text = match self.whitespace {
+                    Whitespace::Normal => SharedString::from(fold(text)),
+                    Whitespace::PreLine => SharedString::from(
+                        text.split('\n').map(fold).collect::<Vec<_>>().join("\n"),
+                    ),
+                    Whitespace::PreWrap => text.clone(),
+                };
+                tooltip_text(text).into_any_element()
+            }
+            TooltipContent::Element(f) => f(window, cx),
+        };
         let surface = text_xs(
             div()
+                .id((self.id.clone(), "popup"))
                 .relative()
                 .flex()
                 .items_center()
-                .px(px(12.))
-                .py(px(6.))
+                .gap(px(6.))
+                .when_some(self.width, |el, w| el.w(px(w)))
+                .when_some(self.max_width, |el, w| el.max_w(px(w)))
+                .px(px(self.padding.0))
+                .py(px(self.padding.1))
                 .rounded(radius_md())
                 .bg(bg)
                 .text_color(p.get("background"))
-                .whitespace_nowrap(),
+                .on_hover({
+                    let state = state.clone();
+                    move |hovered, _, cx| {
+                        let hovered = *hovered;
+                        state.update(cx, |s, cx| {
+                            s.popup_hovered = hovered;
+                            cx.notify();
+                        });
+                    }
+                }),
         )
-        .child(self.text)
+        .child(body)
         .child(arrow);
-        Popup::new(self.id, self.trigger)
-            .anchor(Anchor::BottomCenter)
-            .offset(px(4.))
-            .on_hover(move |is_hovered, _, cx| {
-                hovered.update(cx, |h, cx| {
-                    *h = *is_hovered;
-                    cx.notify();
+
+        // Escape closes it until the pointer leaves.
+        let escape = canvas(|_, _, _| {}, {
+            let state = state.clone();
+            move |_, _, window, _| {
+                let state = state.clone();
+                window.on_key_event(move |e: &KeyDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && e.keystroke.key == "escape" {
+                        state.update(cx, |s, cx| {
+                            s.dismissed = true;
+                            s.grace = None;
+                            cx.notify();
+                        });
+                    }
                 });
-            })
-            .when(open, |popup| popup.content(surface))
+            }
+        });
+
+        // `collisionPadding`: 40px under the title bar, 8px elsewhere.
+        let viewport = window.viewport_size();
+        let boundary = Bounds::from_corners(
+            point(px(8.), px(40.)),
+            point(viewport.width - px(8.), viewport.height - px(8.)),
+        );
+        root = root.child(escape).child(
+            deferred(
+                gpui_base::Positioner::side(trigger_bounds)
+                    .placement(self.side)
+                    .align(match self.align {
+                        Align::Start => gpui_base::Align::Start,
+                        Align::Center => gpui_base::Align::Center,
+                        Align::End => gpui_base::Align::End,
+                    })
+                    .offset(px(4.))
+                    .margin(px(0.))
+                    .boundary(boundary)
+                    .on_position(move |resolved| {
+                        if let Some(placement) = resolved.placement {
+                            side.set(placement);
+                        }
+                        popup_bounds.set(Some(resolved.bounds));
+                    })
+                    .occlude()
+                    .child(surface),
+            )
+            .with_priority(TOOLTIP_PRIORITY),
+        );
+        root
     }
+}
+
+/// Activates an intent tooltip once the pointer has rested.
+fn rest_timer(cx: &mut gpui::Context<TooltipState>) -> Task<()> {
+    cx.spawn(async move |this, cx| {
+        cx.background_executor().timer(INTENT_REST).await;
+        let _ = this.update(cx, |s, cx| {
+            if s.trigger_hovered && !s.pressed {
+                s.activated = true;
+                cx.notify();
+            }
+        });
+    })
 }
 
 // ---------------------------------------------------------------- Popover and hover card
@@ -1239,7 +1604,16 @@ impl RenderOnce for Dialog {
             .handle(self.handle)
             .focus_handle(focus)
             .close_on_backdrop_press(!self.alert)
-            .backdrop(div().size_full().bg(black(0.4)))
+            // `.vrcx-0-app-overlay`: below the 2rem title bar.
+            .backdrop(
+                div()
+                    .absolute()
+                    .top(px(32.))
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .bg(black(0.4)),
+            )
             .popup(surface)
             .pt(px(32.))
     }

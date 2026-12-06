@@ -66,7 +66,7 @@ fn shadow(color: Hsla, x: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
     BoxShadow {
         color,
         offset: point(px(x), px(y)),
-        blur_radius: px(blur),
+        blur_radius: crate::theme::css_blur(blur),
         spread_radius: px(spread),
         inset: false,
     }

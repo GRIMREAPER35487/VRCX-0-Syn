@@ -71,6 +71,7 @@ import { SIDEBAR_PAGES, SidebarSpecimens } from './sidebar';
 import { SIDEBAR_LIST_PAGES, SidebarListSpecimens } from './sidebarList';
 import { TableSpecimen, TableStatesSpecimen } from './table';
 import { VIRTUAL_LIST_PAGES, VirtualListSpecimens } from './virtualList';
+import { WRAPPER_PAGES, WrapperSpecimens } from './wrappers';
 
 const STATUSES = ['Online', 'Join me', 'Ask me', 'Busy', 'Offline'];
 
@@ -238,5 +239,6 @@ export function OverlaySpecimens({ page }: { page: string }) {
     if (IMAGES_PAGES.includes(page)) return <ImagesSpecimens />;
     if (VIRTUAL_LIST_PAGES.includes(page)) return <VirtualListSpecimens />;
     if (SIDEBAR_LIST_PAGES.includes(page)) return <SidebarListSpecimens />;
+    if (WRAPPER_PAGES.includes(page)) return <WrapperSpecimens page={page} />;
     return <Menus />;
 }

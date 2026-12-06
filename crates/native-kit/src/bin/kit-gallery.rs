@@ -4,10 +4,12 @@
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
 //!       [--page menus|dialog|alert|forms|layout|table|table-states|long|
 //!        collapsible|sheet|resizable|toast|command|combobox|misc|otp|
-//!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list] [--tab N]
+//!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list|
+//!        tooltips|secret-input|text-menu] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
-//! A drag ending in `!` is held (no release); `r:x,y` is a right click.
+//! A drag ending in `!` is held (no release); `r:x,y` is a right click;
+//! `m:x,y` moves the pointer there.
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
 
@@ -38,12 +40,13 @@ use vrcx_0_native_kit::forms::{
 use vrcx_0_native_kit::i18n;
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, EntitySize};
 use vrcx_0_native_kit::input::{
-    addon_icon, addon_text, input_state, text_area, text_input, textarea_state, TextInput,
+    addon_icon, addon_text, input_state, secret_input_state, text_area, text_input, textarea_state,
+    SecretInput, TextInput,
 };
 use vrcx_0_native_kit::layout::{Empty, ScrollArea, Table};
 use vrcx_0_native_kit::overlay::{
-    menubar, popover_header, Align, ContextMenu, Dialog, DialogHandle, DropdownMenu, HoverCard,
-    MenuItem, MenubarTrigger, Popover, Select, Tooltip,
+    hint_tooltip, menubar, popover_header, tooltip_text, Align, ContextMenu, Dialog, DialogHandle,
+    DropdownMenu, HoverCard, MenuItem, MenubarTrigger, Popover, Select, Side, Tooltip,
 };
 use vrcx_0_native_kit::panels::{
     CollapsibleSection, Combobox, ComboboxState, Command, CommandItem, CommandState,
@@ -76,6 +79,9 @@ struct Gallery {
     dialog: DialogHandle,
     alert: DialogHandle,
     form: [Entity<InputState>; 6],
+    /// `secret-input` (masked, revealed, empty, disabled) and `text-menu`
+    /// (a field, then a masked one).
+    secrets: [Entity<InputState>; 6],
     start_with_windows: bool,
     log: Entity<DataTableState<LogRow>>,
     long: Entity<DataTableState<LogRow>>,
@@ -517,6 +523,112 @@ fn at(x: f32, y: f32, child: impl IntoElement) -> gpui::Div {
     div().absolute().left(px(x)).top(px(y)).child(child)
 }
 
+/// `page=tooltips`: tooltips held open on each side and alignment, wrapping,
+/// `whitespace-pre-line`, mixed content, a narrower `max-w-40`, and one at
+/// the top that flips below the title bar.
+fn tooltips_page(cx: &App) -> AnyElement {
+    let tip = |id: &'static str, label: &'static str, text: &'static str| {
+        Tooltip::new(
+            id,
+            Button::new((id, 1usize), label).variant(ButtonVariant::Outline),
+            text,
+        )
+        .open(true)
+    };
+    let fg = theme(cx).palette().get("background");
+    div()
+        .relative()
+        .h(px(900.))
+        .child(at(
+            0.,
+            0.,
+            tip("t-edge", "Edge", "Flips below the title bar"),
+        ))
+        .child(at(200., 100., tip("t-top", "Top", "Copy the world link")))
+        .child(at(
+            200.,
+            180.,
+            tip("t-bottom", "Bottom", "Open in VRChat").side(Side::Bottom),
+        ))
+        .child(at(
+            110.,
+            300.,
+            tip("t-left", "Left", "Previous").side(Side::Left),
+        ))
+        .child(at(
+            300.,
+            300.,
+            tip("t-right", "Right", "Next").side(Side::Right),
+        ))
+        .child(at(
+            0.,
+            400.,
+            tip("t-start", "Start", "Aligned to the start")
+                .side(Side::Bottom)
+                .align(Align::Start),
+        ))
+        .child(at(
+            380.,
+            400.,
+            tip("t-end", "End", "Aligned to the end")
+                .side(Side::Bottom)
+                .align(Align::End),
+        ))
+        .child(at(
+            0.,
+            520.,
+            tip(
+                "t-long",
+                "Long",
+                "A longer hint that wraps onto more than one line once it \
+                 reaches the tooltip's maximum width.",
+            )
+            .side(Side::Bottom),
+        ))
+        .child(at(
+            360.,
+            520.,
+            tip("t-lines", "Lines", "First line\nSecond   line")
+                .side(Side::Bottom)
+                .pre_line(),
+        ))
+        .child(at(
+            0.,
+            720.,
+            tip("t-rich", "Rich", "")
+                .side(Side::Bottom)
+                .content(move |_, _| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(icon("info", 14., fg))
+                        .child(tooltip_text("Friends only"))
+                }),
+        ))
+        .child(at(
+            200.,
+            720.,
+            tip(
+                "t-narrow",
+                "Narrow",
+                "Wraps sooner with a smaller maximum width",
+            )
+            .side(Side::Bottom)
+            .max_width(Some(160.)),
+        ))
+        .child(at(
+            400.,
+            720.,
+            hint_tooltip(
+                "t-hint",
+                Button::new("t-hint-b", "Hint").variant(ButtonVariant::Outline),
+                "Opens once the pointer rests",
+            ),
+        ))
+        .into_any_element()
+}
+
 impl Gallery {
     fn new(page: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let dialog = DialogHandle::new(page.as_deref() == Some("dialog"));
@@ -645,7 +757,17 @@ impl Gallery {
         let side_rows: Rc<RefCell<Vec<SideRow>>> = Default::default();
         let side_open = Rc::new(Cell::new([true, false, true, true]));
         set_side_rows(&side, &side_rows, side_open.get());
+        let secrets = [
+            secret_input_state("", "vrc-api-key-1234", window, cx),
+            secret_input_state("", "vrc-api-key-1234", window, cx),
+            secret_input_state("Paste your key", "", window, cx),
+            secret_input_state("", "vrc-api-key-1234", window, cx),
+            input_state("", "Ayla's world link", window, cx),
+            secret_input_state("", "vrc-api-key-1234", window, cx),
+        ];
+        secrets[1].update(cx, |s, cx| s.set_masked(false, window, cx));
         Self {
+            secrets,
             calendars,
             nav_open: [true, false],
             lists: {
@@ -1383,6 +1505,25 @@ impl Gallery {
             "misc" => self.misc_page(cx),
             "calendar" => self.range_filter_page(cx),
             "calendar-locales" => self.calendar_locales_page(cx),
+            "tooltips" => tooltips_page(cx),
+            "secret-input" => div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .w(px(256.))
+                .child(SecretInput::new("secret-0", &self.secrets[0]))
+                .child(SecretInput::new("secret-1", &self.secrets[1]))
+                .child(SecretInput::new("secret-2", &self.secrets[2]))
+                .child(SecretInput::new("secret-3", &self.secrets[3]).disabled(true))
+                .into_any_element(),
+            "text-menu" => div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .w(px(256.))
+                .child(TextInput::new(&self.secrets[4]))
+                .child(SecretInput::new("secret-5", &self.secrets[5]))
+                .into_any_element(),
             "sidebar" => self.sidebar_page(cx),
             "code" => code_page(cx),
             "images" => images_page(cx),
@@ -1908,6 +2049,11 @@ fn main() {
                         let at = pt(at)?;
                         return Some((true, false, at, at));
                     }
+                    // `m:x,y`: the pointer moves there, no button.
+                    if let Some(at) = d.trim().strip_prefix("m:") {
+                        let at = pt(at)?;
+                        return Some((false, true, at, (f32::NAN, f32::NAN)));
+                    }
                     let (held, d) = match d.trim().strip_suffix('!') {
                         Some(d) => (true, d),
                         None => (false, d),
@@ -1981,6 +2127,19 @@ fn main() {
                     }
                     for (right, held, (x0, y0), (x1, y1)) in drags {
                         let any: gpui::AnyWindowHandle = window.into();
+                        if x1.is_nan() {
+                            let event = gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                                position: point(px(x0), px(y0)),
+                                ..Default::default()
+                            });
+                            let _ = any.update(cx, move |_, window, cx| {
+                                window.dispatch_event(event, cx);
+                            });
+                            cx.background_executor()
+                                .timer(std::time::Duration::from_millis(300))
+                                .await;
+                            continue;
+                        }
                         let button = if right {
                             gpui::MouseButton::Right
                         } else {

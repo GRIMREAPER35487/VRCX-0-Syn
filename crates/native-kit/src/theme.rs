@@ -153,6 +153,12 @@ pub fn set_mode(mode: Mode, window: Option<&mut Window>, cx: &mut App) {
 
 /// Points gpui-component's theme at the same colours, for the parts the kit
 /// takes from it (text editing: caret, selection, placeholder).
+/// A CSS `box-shadow` blur radius as GPUI's: the browser blurs with a
+/// Gaussian of half the radius, GPUI takes the deviation itself.
+pub(crate) fn css_blur(radius: f32) -> gpui::Pixels {
+    px(radius / 2.)
+}
+
 pub(crate) fn apply_component_theme(window: Option<&mut Window>, cx: &mut App) {
     let kit = theme(cx);
     let dark = kit.is_dark();
@@ -184,7 +190,14 @@ pub(crate) fn apply_component_theme(window: Option<&mut Window>, cx: &mut App) {
         c.primary = p.get("primary");
         c.primary_foreground = p.get("primary-foreground");
         c.caret = p.get("foreground");
-        c.selection = p.alpha("ring", 40.);
+        // Chrome's own selection colour (the app sets no `::selection`):
+        // measured over light and dark fields, `rgba(0, 65, 198, 0.8)`.
+        c.selection = gpui::Hsla::from(gpui::Rgba {
+            r: 0.,
+            g: 65. / 255.,
+            b: 198. / 255.,
+            a: 0.8,
+        });
         c.popover = p.get("popover");
         c.popover_foreground = p.get("popover-foreground");
         c.accent = p.get("accent");

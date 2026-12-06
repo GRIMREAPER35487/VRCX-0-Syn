@@ -4,14 +4,23 @@
 //! VRCX-0's backgrounds are set here. Create the state once per field and keep
 //! it in the view.
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    SharedString, Window,
-};
-use gpui_component::input::{Input, InputState, Textarea, TextareaState};
+use std::cell::Cell;
+use std::rc::Rc;
 
-use crate::components::{icon, Ring};
-use crate::theme::{radius_lg, theme};
+use gpui::{
+    anchored, canvas, deferred, div, prelude::*, px, Action, AnyElement, App, Bounds,
+    DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, Hsla,
+    KeyDownEvent, MouseDownEvent, Pixels, Point, ScrollEvent, SharedString, Size, Window,
+};
+use gpui_base::input::InputContextMenuCapabilities;
+use gpui_component::input::{
+    Copy, Cut, Input, InputState, Paste, SelectAll, Textarea, TextareaState,
+};
+
+use crate::components::{icon, text_sm, Button, ButtonSize, ButtonVariant, Ring};
+use crate::i18n::t;
+use crate::overlay::ring_shadow_md;
+use crate::theme::{radius_lg, radius_md, theme};
 
 /// State for a one-line field.
 pub fn input_state(
@@ -153,6 +162,7 @@ impl TextInput {
 
 impl RenderOnce for TextInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let slot = text_menu_slot(self.state.entity_id(), window, cx);
         // A disabled field is out of the Tab order, as on the web.
         let focus = self
             .state
@@ -181,15 +191,33 @@ impl RenderOnce for TextInput {
             Some((bg, _)) => (bg, border),
             None => (field_bg(self.disabled, cx), border),
         };
+        // A disabled input group is `opacity-50` as a whole and its input
+        // `opacity-50` again. The editor already halves the frame (above),
+        // the addons and the text; the text is halved once more here, to a
+        // quarter. (Its placeholder stays at half: the editor takes that
+        // colour from the theme on every render.)
+        let group_dim = self.disabled && (self.prefix.is_some() || self.suffix.is_some());
+        let menu_state = self.state.clone();
+        let open_slot = slot.clone();
         let mut input = Input::new(&self.state)
+            .context_menu(move |menu, window, cx| {
+                let field = menu_state.read(cx);
+                let (caps, empty) = (field.context_menu_capabilities(), field.value().is_empty());
+                open_text_menu(&open_slot, caps, empty, window, cx);
+                menu
+            })
             .disabled(self.disabled)
             .focus_bordered(false)
             .w_full()
             .bg(bg)
-            .border_color(border);
+            .border_color(border)
+            .when(group_dim && !self.invalid, |el| {
+                el.text_color(p.alpha("foreground", 50.))
+            });
         // An invalid field's text takes the field's `text-destructive`.
         if self.invalid {
-            input = input.text_color(p.get("destructive"));
+            let fg = p.get("destructive");
+            input = input.text_color(if group_dim { fg.opacity(0.5) } else { fg });
         }
         // Addon `pl-2`, then the control's `pl-1.5` (the editor's 6px gap).
         if let Some(prefix) = self.prefix {
@@ -208,6 +236,7 @@ impl RenderOnce for TextInput {
             })
             .when_some(ring, |el, ring| el.child(ring.outline_around(radius_lg())))
             .child(input)
+            .children(text_menu(&slot, &focus, window, cx))
     }
 }
 
@@ -242,13 +271,296 @@ pub fn text_input(
 }
 
 /// `textarea.tsx`: `min-h-16`.
-pub fn text_area(state: &Entity<TextareaState>, window: &Window, cx: &App) -> impl IntoElement {
-    let (frame, focused) = ring_frame(&state.read(cx).focus_handle(cx), None, window, cx);
-    frame.child(
+pub fn text_area(
+    state: &Entity<TextareaState>,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let focus = state.read(cx).focus_handle(cx);
+    let (frame, focused) = ring_frame(&focus, None, window, cx);
+    let slot = text_menu_slot(state.entity_id(), window, cx);
+    let menu_state = state.clone();
+    let open_slot = slot.clone();
+    let menu = text_menu(&slot, &focus, window, cx);
+    frame.children(menu).child(
         Textarea::new(state)
+            .context_menu(move |menu, window, cx| {
+                let field = menu_state.read(cx);
+                let (caps, empty) = (field.context_menu_capabilities(), field.value().is_empty());
+                open_text_menu(&open_slot, caps, empty, window, cx);
+                menu
+            })
             .w_full()
             .min_h(px(64.))
             .bg(field_bg(false, cx))
             .border_color(field_border(false, focused, cx)),
     )
+}
+
+// ------------------------------------------------------- Right-click menu
+
+/// An open `text-input-context-menu.tsx` menu: where it opened, and what the
+/// field allowed then.
+#[derive(Clone, Copy)]
+struct TextMenu {
+    at: Point<Pixels>,
+    caps: InputContextMenuCapabilities,
+    empty: bool,
+    viewport: Size<Pixels>,
+}
+
+type MenuSlot = Entity<Option<TextMenu>>;
+
+fn text_menu_slot(field: EntityId, window: &mut Window, cx: &mut App) -> MenuSlot {
+    window.use_keyed_state(
+        ElementId::NamedInteger("text-menu".into(), field.as_u64()),
+        cx,
+        |_, _| None,
+    )
+}
+
+fn close_text_menu(slot: &MenuSlot, cx: &mut App) {
+    slot.update(cx, |menu, cx| {
+        if menu.take().is_some() {
+            cx.notify();
+        }
+    });
+}
+
+/// Opens the menu where the field was right-clicked. The field has already
+/// taken focus and moved the caret there unless the click was inside the
+/// selection, as the browser does.
+fn open_text_menu(
+    slot: &MenuSlot,
+    caps: InputContextMenuCapabilities,
+    empty: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let menu = TextMenu {
+        at: window.mouse_position(),
+        caps,
+        empty,
+        viewport: window.viewport_size(),
+    };
+    slot.update(cx, |slot, cx| {
+        *slot = Some(menu);
+        cx.notify();
+    });
+}
+
+/// `text-input-context-menu.tsx`, the menu every `Input` and `Textarea` opens
+/// on a right click: Cut, Copy, Paste, Select all, drawn on the page's own
+/// palette (`bg-popover rounded-lg p-1 shadow-md ring-1 min-w-32`, rows
+/// `rounded-md px-1.5 py-1 text-sm`, hovered `bg-accent`). Copy needs a
+/// selection and a field that is not masked; Cut and Paste need an editable
+/// field; Select all needs text. The field keeps focus (the menu prevents
+/// its mousedown); any key, a press outside, a scroll, a resize, the window
+/// losing focus or the field losing focus closes it, and Escape goes no
+/// further.
+fn text_menu(
+    slot: &MenuSlot,
+    focus: &FocusHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let menu = (*slot.read(cx))?;
+    if !focus.is_focused(window)
+        || !window.is_window_active()
+        || window.viewport_size() != menu.viewport
+    {
+        slot.update(cx, |menu, _| *menu = None);
+        return None;
+    }
+    let p = theme(cx).palette().clone();
+    let caps = menu.caps;
+    let copyable = caps.is_copyable();
+    let editable = caps.is_editable();
+    let items: [(&str, bool, Box<dyn Action>); 4] = [
+        ("common.actions.cut", editable && copyable, Box::new(Cut)),
+        ("common.actions.copy", copyable, Box::new(Copy)),
+        ("common.actions.paste", editable, Box::new(Paste)),
+        (
+            "common.actions.select_all",
+            !menu.empty,
+            Box::new(SelectAll),
+        ),
+    ];
+    let rows = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (key, enabled, action))| {
+            let slot = slot.clone();
+            let focus = focus.clone();
+            text_sm(div())
+                .id(("text-menu-item", i))
+                .flex()
+                .w_full()
+                .items_center()
+                .px(px(6.))
+                .py(px(4.))
+                .rounded(radius_md())
+                .child(t(key, cx))
+                .map(|el| {
+                    if enabled {
+                        let hover_bg = p.get("accent");
+                        let hover_fg = p.get("accent-foreground");
+                        el.hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                            .on_click(move |_, window, cx| {
+                                close_text_menu(&slot, cx);
+                                focus.focus(window, cx);
+                                window.dispatch_action(action.boxed_clone(), cx);
+                            })
+                    } else {
+                        el.opacity(0.5)
+                    }
+                })
+        });
+    let bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
+    let watch = {
+        let set = bounds.clone();
+        let slot = slot.clone();
+        canvas(
+            move |b, _, _| set.set(b),
+            move |_, _, window, _| {
+                let on_key = slot.clone();
+                window.on_key_event(move |event: &KeyDownEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    close_text_menu(&on_key, cx);
+                    if event.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                    }
+                });
+                let on_press = slot.clone();
+                let inside = bounds.clone();
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture && !inside.get().contains(&event.position) {
+                        close_text_menu(&on_press, cx);
+                    }
+                });
+                let on_scroll = slot.clone();
+                window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        close_text_menu(&on_scroll, cx);
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    };
+    let surface = div()
+        .id("text-menu")
+        .occlude()
+        .relative()
+        .flex()
+        .flex_col()
+        .min_w(px(128.))
+        .p(px(4.))
+        .rounded(radius_lg())
+        .bg(p.get("popover"))
+        .text_color(p.get("popover-foreground"))
+        .shadow(ring_shadow_md(&p, true))
+        // The menu keeps the field's focus: a press on it moves nothing.
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.prevent_default()
+        })
+        .child(watch)
+        .children(rows);
+    Some(
+        deferred(
+            anchored()
+                .position(menu.at)
+                .snap_to_window_with_margin(px(8.))
+                .child(surface),
+        )
+        .with_priority(1)
+        .into_any_element(),
+    )
+}
+
+// ------------------------------------------------------------ SecretInput
+
+/// State for a [`SecretInput`]: a one-line field that starts masked.
+pub fn secret_input_state(
+    placeholder: &str,
+    value: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<InputState> {
+    let placeholder = placeholder.to_string();
+    let value = value.to_string();
+    cx.new(|cx| {
+        InputState::new(window, cx)
+            .masked(true)
+            .placeholder(placeholder)
+            .default_value(value)
+    })
+}
+
+/// `secret-input.tsx`: an input group whose text is masked until the eye
+/// button (`InputGroupButton size="icon-xs"`, ghost, inheriting the addon's
+/// `text-muted-foreground`) shows it; the button is labelled and titled
+/// `common.actions.show_secret` / `hide_secret`. A masked field keeps its
+/// value out of the clipboard (no Copy or Cut in its menu).
+#[derive(IntoElement)]
+pub struct SecretInput {
+    id: ElementId,
+    state: Entity<InputState>,
+    width: Option<f32>,
+    disabled: bool,
+}
+
+impl SecretInput {
+    /// `state` from [`secret_input_state`].
+    pub fn new(id: impl Into<ElementId>, state: &Entity<InputState>) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+            width: None,
+            disabled: false,
+        }
+    }
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
+    }
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl RenderOnce for SecretInput {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let revealed = !self.state.read(cx).context_menu_capabilities().is_masked();
+        let label = t(
+            if revealed {
+                "common.actions.hide_secret"
+            } else {
+                "common.actions.show_secret"
+            },
+            cx,
+        );
+        let state = self.state.clone();
+        let toggle = Button::new(self.id, "")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconXs)
+            .icon(if revealed { "eye-off" } else { "eye" })
+            .text_color(theme(cx).palette().get("muted-foreground"))
+            .title(label)
+            .disabled(self.disabled)
+            .on_click(move |_, window, cx| {
+                state.update(cx, |state, cx| state.set_masked(revealed, window, cx));
+            });
+        let input = TextInput::new(&self.state)
+            .disabled(self.disabled)
+            .suffix(toggle);
+        match self.width {
+            Some(w) => input.width(w),
+            None => input,
+        }
+    }
 }

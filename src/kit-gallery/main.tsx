@@ -167,6 +167,13 @@ function Specimens() {
     );
 }
 
+// The app's default font, set where `themeService` sets it, so portalled
+// popups (tooltips, menus) get it too rather than `body`'s `system-ui`.
+document.documentElement.style.setProperty(
+    '--vrcx-app-font-family',
+    "'Geist Variable', 'Geist', system-ui"
+);
+
 const params = new URLSearchParams(location.search);
 const theme = params.get('theme');
 /** `?scroll=PX` opens the panel scrolled, for screenshots. */

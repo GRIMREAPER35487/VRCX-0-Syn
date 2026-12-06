@@ -66,7 +66,7 @@ fn shadow_xs_5() -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: gpui::hsla(0., 0., 0., 0.05),
         offset: gpui::point(px(0.), px(1.)),
-        blur_radius: px(2.),
+        blur_radius: crate::theme::css_blur(2.),
         spread_radius: px(0.),
         inset: false,
     }]
