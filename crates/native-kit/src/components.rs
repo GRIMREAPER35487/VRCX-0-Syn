@@ -1384,3 +1384,113 @@ pub fn title_tip(
     let title = title.into();
     move |_, cx| cx.new(|_| TitleTip(title.clone())).into()
 }
+
+/// `border-dashed` / `outline-dashed` as Chrome draws them (GPUI's own dashed
+/// border is a fixed 2:1 pattern): dashes 3x the width with gaps near 2x
+/// (2x and 1x from 3px up), the gap stretched so the dashes fit
+/// (`SelectBestDashGap`). A square box dashes each side from corner to
+/// corner; a rounded one dashes its centre line all round, starting where
+/// the top edge leaves the top-left corner.
+///
+/// Put it last in a `relative` element. It covers the element's padding box
+/// grown by `outset`: the border width for `border border-dashed` (give the
+/// element a transparent border of that width to keep its layout), or
+/// `width + outline-offset` for an outline. `radius` is the drawn box's
+/// outer radius.
+pub fn dashed_border(width: f32, color: Hsla, radius: f32, outset: f32) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| paint_dashed(bounds, width, color, radius, window),
+    )
+    .absolute()
+    .top(px(-outset))
+    .left(px(-outset))
+    .right(px(-outset))
+    .bottom(px(-outset))
+}
+
+/// Chromium's `StrokeData::SelectBestDashGap`.
+fn best_dash_gap(length: f32, dash: f32, gap: f32, closed: bool) -> f32 {
+    let available = if closed { length } else { length + gap };
+    let min_dashes = (available / (dash + gap)).floor();
+    let max_dashes = min_dashes + 1.;
+    let gaps = |n: f32| if closed { n } else { n - 1. };
+    let min_gap = if gaps(min_dashes) > 0. {
+        (length - min_dashes * dash) / gaps(min_dashes)
+    } else {
+        f32::INFINITY
+    };
+    let max_gap = (length - max_dashes * dash) / gaps(max_dashes);
+    if max_gap <= 0. || (min_gap - gap).abs() < (max_gap - gap).abs() {
+        min_gap
+    } else {
+        max_gap
+    }
+}
+
+fn paint_dashed(
+    b: gpui::Bounds<Pixels>,
+    width: f32,
+    color: Hsla,
+    radius: f32,
+    window: &mut Window,
+) {
+    let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
+    let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+    if width <= 0. || w <= 0. || h <= 0. {
+        return;
+    }
+    let (dash, gap) = if width >= 3. {
+        (2. * width, width)
+    } else {
+        (3. * width, 2. * width)
+    };
+    let p = |x: f32, y: f32| point(px(x), px(y));
+    let stroke = |path: gpui::PathBuilder, length: f32, closed: bool, window: &mut Window| {
+        let path = if length > 2. * dash {
+            let gap = best_dash_gap(length, dash, gap, closed);
+            path.dash_array(&[px(dash), px(gap)])
+        } else {
+            path
+        };
+        if let Ok(path) = path.build() {
+            window.paint_path(path, color);
+        }
+    };
+    let half = width / 2.;
+    let radius = radius.min(w / 2.).min(h / 2.);
+    if radius <= half {
+        // Square corners: one open path per side, corner to corner.
+        let sides = [
+            (p(x0, y0 + half), p(x0 + w, y0 + half), w),
+            (p(x0 + w - half, y0), p(x0 + w - half, y0 + h), h),
+            (p(x0 + w, y0 + h - half), p(x0, y0 + h - half), w),
+            (p(x0 + half, y0 + h), p(x0 + half, y0), h),
+        ];
+        for (from, to, length) in sides {
+            let mut path = gpui::PathBuilder::stroke(px(width));
+            path.move_to(from);
+            path.line_to(to);
+            stroke(path, length, false, window);
+        }
+        return;
+    }
+    // The centre line: a rounded rect inset by half the width.
+    let (l, t, r, bt) = (x0 + half, y0 + half, x0 + w - half, y0 + h - half);
+    let rc = radius - half;
+    let k = rc * 0.552_284_8;
+    let mut path = gpui::PathBuilder::stroke(px(width));
+    path.move_to(p(l + rc, t));
+    path.line_to(p(r - rc, t));
+    path.cubic_bezier_to(p(r, t + rc), p(r - rc + k, t), p(r, t + rc - k));
+    path.line_to(p(r, bt - rc));
+    path.cubic_bezier_to(p(r - rc, bt), p(r, bt - rc + k), p(r - rc + k, bt));
+    path.line_to(p(l + rc, bt));
+    path.cubic_bezier_to(p(l, bt - rc), p(l + rc - k, bt), p(l, bt - rc + k));
+    path.line_to(p(l, t + rc));
+    path.cubic_bezier_to(p(l + rc, t), p(l, t + rc - k), p(l + rc - k, t));
+    path.close();
+    let perimeter =
+        2. * (r - l - 2. * rc) + 2. * (bt - t - 2. * rc) + 2. * std::f32::consts::PI * rc;
+    stroke(path, perimeter, true, window);
+}

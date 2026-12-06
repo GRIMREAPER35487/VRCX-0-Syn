@@ -12,8 +12,9 @@
 //! DataTable::new("log", &state).page_sizes([10, 25, 50])
 //! ```
 //!
-//! Not drawn: the slide of neighbouring columns while one is dragged (they
-//! jump into place) and the column-order lock.
+//! A dragged column's neighbours slide aside as it passes them (200ms, like
+//! the header's `horizontalListSortingStrategy`), and
+//! [`DataTableState::order_lock`] keeps `columnOrderLocked`.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;

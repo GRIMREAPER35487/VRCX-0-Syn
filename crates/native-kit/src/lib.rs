@@ -22,6 +22,7 @@ pub mod overlay;
 pub mod panels;
 pub mod sidebar;
 pub mod sidebar_list;
+pub mod sortable;
 pub mod theme;
 pub mod virtual_list;
 

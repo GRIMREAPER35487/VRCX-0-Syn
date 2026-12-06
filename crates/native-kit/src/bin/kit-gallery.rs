@@ -60,7 +60,11 @@ use vrcx_0_native_kit::sidebar_list::{
     sidebar_section, sidebar_section_label, sidebar_skeleton, sidebar_spacer, SidebarLinkRow,
     SidebarList, SkeletonShape,
 };
-use vrcx_0_native_kit::theme::{radius_md, text, text_features, FONT};
+use vrcx_0_native_kit::sortable::{
+    array_move, Axis, DragHandle, Draggable, Droppable, SortableArea, SortableItem, SortableState,
+    Strategy,
+};
+use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, text_features, FONT};
 use vrcx_0_native_kit::virtual_list::{row_content, VirtualList, VirtualListState};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
 
@@ -82,6 +86,10 @@ struct Gallery {
     /// `secret-input` (masked, revealed, empty, disabled) and `text-menu`
     /// (a field, then a masked one).
     secrets: [Entity<InputState>; 6],
+    /// The sortable pages' states and orders: list, grid, columns, drop, keys.
+    sorts: Vec<(Entity<SortableState>, Order)>,
+    /// The auto-scroll page's list.
+    sort_scroll: gpui::ScrollHandle,
     start_with_windows: bool,
     log: Entity<DataTableState<LogRow>>,
     long: Entity<DataTableState<LogRow>>,
@@ -526,6 +534,315 @@ fn at(x: f32, y: f32, child: impl IntoElement) -> gpui::Div {
 /// `page=tooltips`: tooltips held open on each side and alignment, wrapping,
 /// `whitespace-pre-line`, mixed content, a narrower `max-w-40`, and one at
 /// the top that flips below the title bar.
+type Order = Rc<RefCell<Vec<SharedString>>>;
+
+const ROLES: [&str; 5] = ["Owner", "Moderators", "Event staff", "Members", "Visitors"];
+const MANY_ROLES: [&str; 20] = [
+    "Role 1", "Role 2", "Role 3", "Role 4", "Role 5", "Role 6", "Role 7", "Role 8", "Role 9",
+    "Role 10", "Role 11", "Role 12", "Role 13", "Role 14", "Role 15", "Role 16", "Role 17",
+    "Role 18", "Role 19", "Role 20",
+];
+const TILES: [&str; 6] = ["Ayla", "Bram", "Cass", "Dov", "Esme", "Finn"];
+const COLUMNS: [&str; 3] = ["Friends", "Notifications", "Moderation"];
+
+/// A sortable page's state, reordering its list on drop like the
+/// consumers' `onDragEnd` (`arrayMove`).
+fn sortable(
+    strategy: Strategy,
+    ids: &[&str],
+    f: impl FnOnce(SortableState) -> SortableState,
+    cx: &mut App,
+) -> (Entity<SortableState>, Order) {
+    let order: Order = Rc::new(RefCell::new(
+        ids.iter().map(|id| SharedString::from(*id)).collect(),
+    ));
+    let o = order.clone();
+    let state = cx.new(|_| {
+        f(SortableState::new(strategy).distance(6.)).on_drag_end(move |end, window, _| {
+            let mut list = o.borrow_mut();
+            if let Some((from, to)) = end.moved(&list) {
+                array_move(&mut list, from, to);
+                window.refresh();
+            }
+        })
+    });
+    (state, order)
+}
+
+/// `GroupRolesDialog`'s rows: a grip handle, the name, `opacity-50` while
+/// dragged; `Members` selected (`bg-accent`).
+fn role_list((state, order): &(Entity<SortableState>, Order), cx: &App) -> AnyElement {
+    let p = theme(cx).palette();
+    let ids = order.borrow().clone();
+    let s = state.read(cx);
+    let rows: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let row = div()
+                .flex()
+                .items_start()
+                .gap(px(4.))
+                .rounded(radius_md())
+                .px(px(4.))
+                .py(px(6.))
+                .when(id.as_ref() == "Members", |el| el.bg(p.get("accent")))
+                .when(s.is_dragging(id), |el| el.opacity(0.5))
+                .child(DragHandle::new(
+                    state,
+                    id.clone(),
+                    div().mt(px(2.)).flex_shrink_0().child(icon(
+                        "grip-vertical",
+                        16.,
+                        p.get("muted-foreground"),
+                    )),
+                ))
+                .child(
+                    div().min_w_0().flex_1().child(
+                        div()
+                            .truncate()
+                            .text_size(px(text::SM))
+                            .line_height(px(text::SM_LINE))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child(id.clone()),
+                    ),
+                );
+            SortableItem::new(state, id.clone(), row)
+        })
+        .collect();
+    SortableArea::new(state, ids)
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .w(px(288.))
+        .children(rows)
+        .into_any_element()
+}
+
+/// tailwind `shadow-md`.
+fn shadow_md() -> Vec<gpui::BoxShadow> {
+    let c = gpui::hsla(0., 0., 0., 0.1);
+    vec![
+        gpui::BoxShadow {
+            color: c,
+            offset: point(px(0.), px(4.)),
+            blur_radius: px(3.),
+            spread_radius: px(-1.),
+            inset: false,
+        },
+        gpui::BoxShadow {
+            color: c,
+            offset: point(px(0.), px(2.)),
+            blur_radius: px(2.),
+            spread_radius: px(-2.),
+            inset: false,
+        },
+    ]
+}
+
+/// A favorites tile.
+fn tile(id: &SharedString, ghost: bool, cx: &App) -> gpui::Div {
+    let p = theme(cx).palette();
+    div()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .h(px(64.))
+        .rounded(radius_lg())
+        .border_1()
+        .border_color(p.get("border"))
+        .bg(p.get("card"))
+        .text_color(p.get("card-foreground"))
+        .px(px(12.))
+        .text_size(px(text::SM))
+        .line_height(px(text::SM_LINE))
+        .when(ghost, |el| el.shadow(shadow_md()))
+        .child(
+            div()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(id.clone()),
+        )
+        .child(
+            div()
+                .text_size(px(text::XS))
+                .line_height(px(text::XS_LINE))
+                .text_color(p.get("muted-foreground"))
+                .child("Online"),
+        )
+}
+
+/// `FavoritesPanels`: tiles in a grid with a drag overlay, the item left at
+/// `opacity-40`.
+fn tile_grid((state, order): &(Entity<SortableState>, Order), cx: &App) -> AnyElement {
+    let ids = order.borrow().clone();
+    let s = state.read(cx);
+    let tiles: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let cell = div()
+                .min_w_0()
+                .p(px(4.))
+                .when(s.is_dragging(id), |el| el.opacity(0.4))
+                .child(tile(id, false, cx));
+            SortableItem::new(state, id.clone(), cell).whole()
+        })
+        .collect();
+    SortableArea::new(state, ids)
+        .grid()
+        .grid_cols(3)
+        .w(px(408.))
+        .overlay(|id, _, cx| {
+            div()
+                .p(px(4.))
+                .cursor(gpui::CursorStyle::ClosedHand)
+                .child(tile(id, true, cx))
+                .into_any_element()
+        })
+        .children(tiles)
+        .into_any_element()
+}
+
+/// `FeedColumnsMode`: columns dragged by their headers along the row,
+/// `opacity-60`.
+fn columns_row((state, order): &(Entity<SortableState>, Order), cx: &App) -> AnyElement {
+    let p = theme(cx).palette();
+    let ids = order.borrow().clone();
+    let s = state.read(cx);
+    let cols: Vec<_> = ids
+        .iter()
+        .map(|id| {
+            let col = div()
+                .flex()
+                .flex_col()
+                .flex_shrink_0()
+                .w(px(160.))
+                .h(px(128.))
+                .rounded(radius_md())
+                .border_1()
+                .border_color(p.get("border"))
+                .bg(p.get("card"))
+                .when(s.is_dragging(id), |el| el.opacity(0.6))
+                .child(DragHandle::new(
+                    state,
+                    id.clone(),
+                    div()
+                        .flex()
+                        .items_center()
+                        .h(px(36.))
+                        .border_b_1()
+                        .border_color(p.get("border"))
+                        .px(px(8.))
+                        .text_size(px(text::SM))
+                        .line_height(px(text::SM_LINE))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .child(id.clone()),
+                ));
+            SortableItem::new(state, id.clone(), col)
+        })
+        .collect();
+    SortableArea::new(state, ids)
+        .flex()
+        .gap(px(8.))
+        .children(cols)
+        .into_any_element()
+}
+
+/// `ToolsPageContent`: catalog chips dragged onto the quick-access zone,
+/// whose dashed outline lights up while one is over it.
+fn drop_page((state, _): &(Entity<SortableState>, Order), cx: &App) -> AnyElement {
+    let p = theme(cx).palette();
+    let s = state.read(cx);
+    let over = s.is_over("quick-access");
+    let chip = |id: &'static str| {
+        Draggable::new(
+            state,
+            id,
+            div()
+                .bg(p.get("background"))
+                .rounded(radius_md())
+                .border_1()
+                .border_color(p.get("border"))
+                .px(px(8.))
+                .py(px(4.))
+                .text_size(px(text::SM))
+                .line_height(px(text::SM_LINE))
+                .when(s.is_dragging(id), |el| el.opacity(0.5))
+                .child(id),
+        )
+    };
+    let outline = if over {
+        p.alpha("primary", 70.)
+    } else {
+        p.alpha("muted-foreground", 50.)
+    };
+    let zone = div()
+        .relative()
+        .h(px(96.))
+        .w(px(288.))
+        .rounded(radius_lg())
+        .when(over, |el| el.bg(p.alpha("primary", 5.)))
+        .child(
+            div()
+                .p(px(12.))
+                .text_size(px(text::SM))
+                .line_height(px(text::SM_LINE))
+                .text_color(p.get("muted-foreground"))
+                .child("Quick access"),
+        )
+        // `outline-2 -outline-offset-1 outline-dashed`.
+        .child(dashed_border(2., outline, f32::from(radius_lg()) + 1., 1.));
+    SortableArea::new(state, Vec::<SharedString>::new())
+        .flex()
+        .flex_col()
+        .gap(px(24.))
+        .child(
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(chip("Screenshots"))
+                .child(chip("Gallery")),
+        )
+        .child(Droppable::new(state, "quick-access", zone))
+        .into_any_element()
+}
+
+/// `border-dashed` and `outline-dashed`, as `sortable.tsx`'s dashed page.
+fn dashed_page(cx: &App) -> AnyElement {
+    let p = theme(cx).palette();
+    let boxed = |w: f32, h: f32, width: f32, color: gpui::Hsla, radius: f32| {
+        div()
+            .relative()
+            .w(px(w))
+            .h(px(h))
+            .border(px(width))
+            .border_color(gpui::transparent_black())
+            .child(dashed_border(width, color, radius, width))
+    };
+    let black = gpui::black();
+    let soft = p.alpha("muted-foreground", 50.);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(20.))
+        .child(boxed(
+            288.,
+            56.,
+            1.,
+            p.get("border"),
+            f32::from(radius_md()),
+        ))
+        .child(boxed(288., 56., 2., soft, f32::from(radius_lg())))
+        .child(boxed(288., 56., 1., black, 0.))
+        .child(boxed(288., 56., 2., black, 0.))
+        .child(boxed(48., 48., 2., soft, 9999.))
+        .child(div().relative().w(px(288.)).h(px(96.)).child(dashed_border(
+            2.,
+            soft,
+            f32::from(radius_lg()) + 1.,
+            1.,
+        )))
+        .into_any_element()
+}
+
 fn tooltips_page(cx: &App) -> AnyElement {
     let tip = |id: &'static str, label: &'static str, text: &'static str| {
         Tooltip::new(
@@ -766,8 +1083,29 @@ impl Gallery {
             secret_input_state("", "vrc-api-key-1234", window, cx),
         ];
         secrets[1].update(cx, |s, cx| s.set_masked(false, window, cx));
+        let sort_scroll = gpui::ScrollHandle::new();
+        let sorts = vec![
+            sortable(Strategy::VerticalList, &ROLES, |s| s, cx),
+            sortable(Strategy::Rect, &TILES, |s| s.overlay(), cx),
+            sortable(
+                Strategy::HorizontalList,
+                &COLUMNS,
+                |s| s.axis(Axis::Horizontal).keyboard(false),
+                cx,
+            ),
+            sortable(Strategy::VerticalList, &[], |s| s, cx),
+            sortable(Strategy::VerticalList, &ROLES, |s| s, cx),
+            sortable(
+                Strategy::VerticalList,
+                &MANY_ROLES,
+                |s| s.scroll(&sort_scroll),
+                cx,
+            ),
+        ];
         Self {
             secrets,
+            sorts,
+            sort_scroll,
             calendars,
             nav_open: [true, false],
             lists: {
@@ -1506,6 +1844,20 @@ impl Gallery {
             "calendar" => self.range_filter_page(cx),
             "calendar-locales" => self.calendar_locales_page(cx),
             "tooltips" => tooltips_page(cx),
+            "sortable-list" => role_list(&self.sorts[0], cx),
+            "sortable-keys" => role_list(&self.sorts[4], cx),
+            "sortable-grid" => tile_grid(&self.sorts[1], cx),
+            "sortable-columns" => columns_row(&self.sorts[2], cx),
+            "sortable-drop" => drop_page(&self.sorts[3], cx),
+            "dashed-borders" => dashed_page(cx),
+            "sortable-scroll" => div()
+                .id("sortable-scroll")
+                .h(px(200.))
+                .w(px(288.))
+                .overflow_y_scroll()
+                .track_scroll(&self.sort_scroll)
+                .child(role_list(&self.sorts[5], cx))
+                .into_any_element(),
             "secret-input" => div()
                 .flex()
                 .flex_col()
