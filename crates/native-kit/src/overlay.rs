@@ -218,6 +218,54 @@ impl Tooltip {
     }
 }
 
+/// A tooltip around a menu or popover trigger (`<Tooltip><TooltipTrigger
+/// render={<DropdownMenuTrigger render={<Button/>}/>}/>`): it passes the
+/// open state through to the trigger and stays closed while the menu is
+/// open. Use it where a [`DropdownMenu`] or [`Popover`] takes a trigger.
+#[derive(IntoElement)]
+pub struct Tipped<T: Expandable> {
+    id: ElementId,
+    trigger: T,
+    text: SharedString,
+    side: Side,
+    expanded: bool,
+}
+
+impl<T: Expandable> Tipped<T> {
+    pub fn new(id: impl Into<ElementId>, trigger: T, text: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            trigger,
+            text: text.into(),
+            side: Side::Top,
+            expanded: false,
+        }
+    }
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
+        self
+    }
+}
+
+impl<T: Expandable> Expandable for Tipped<T> {
+    fn expanded(mut self, expanded: bool) -> Self {
+        self.trigger = self.trigger.expanded(expanded);
+        self.expanded = expanded;
+        self
+    }
+}
+
+impl<T: Expandable> RenderOnce for Tipped<T> {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let tip = Tooltip::new(self.id, self.trigger, self.text).side(self.side);
+        if self.expanded {
+            tip.open(false)
+        } else {
+            tip
+        }
+    }
+}
+
 /// Text inside a tooltip's [`content`](Tooltip::content): 13px text sits
 /// 1px higher in Chrome's line box, and it may wrap.
 pub fn tooltip_text(text: impl Into<SharedString>) -> gpui::Div {
@@ -1075,6 +1123,8 @@ pub struct DropdownMenu {
     width: f32,
     default_open: bool,
     menubar: bool,
+    align: Align,
+    max_height: Option<f32>,
 }
 
 impl DropdownMenu {
@@ -1086,10 +1136,16 @@ impl DropdownMenu {
             width: 128.,
             default_open: false,
             menubar: false,
+            align: Align::Start,
+            max_height: None,
         }
     }
     pub fn entry(mut self, entry: impl Into<MenuEntry>) -> Self {
         self.entries.push(entry.into());
+        self
+    }
+    pub fn entries(mut self, entries: impl IntoIterator<Item = impl Into<MenuEntry>>) -> Self {
+        self.entries.extend(entries.into_iter().map(Into::into));
         self
     }
     pub fn label(self, label: impl Into<SharedString>) -> Self {
@@ -1097,6 +1153,16 @@ impl DropdownMenu {
     }
     pub fn separator(self) -> Self {
         self.entry(MenuEntry::Separator)
+    }
+    /// `align` on the content: which edge of the trigger the menu lines up with.
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+    /// `max-h-* overflow-y-auto` on the content.
+    pub fn max_height(mut self, height: f32) -> Self {
+        self.max_height = Some(height);
+        self
     }
     /// `w-*` on the content; the default is the shadcn minimum, `min-w-32`.
     pub fn width(mut self, width: f32) -> Self {
@@ -1124,8 +1190,13 @@ impl RenderOnce for DropdownMenu {
         let width = px(self.width);
         let id = self.id.clone();
         let compact = self.menubar;
+        let max_height = self.max_height;
         BasePopover::new(self.id)
-            .anchor(Anchor::TopLeft)
+            .anchor(match self.align {
+                Align::Start => Anchor::TopLeft,
+                Align::Center => Anchor::TopCenter,
+                Align::End => Anchor::TopRight,
+            })
             .offset(px(if compact { 8. } else { 4. }))
             .default_open(self.default_open)
             .track_focus(&focus)
@@ -1149,6 +1220,7 @@ impl RenderOnce for DropdownMenu {
                     window,
                     cx,
                 )
+                .when_some(max_height, |el, h| el.max_h(px(h)).overflow_y_scroll())
             })
     }
 }

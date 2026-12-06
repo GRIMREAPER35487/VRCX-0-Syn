@@ -19,6 +19,7 @@ pub mod images;
 pub mod input;
 pub mod layout;
 pub mod overlay;
+pub mod page;
 pub mod panels;
 pub mod sidebar;
 pub mod sidebar_list;

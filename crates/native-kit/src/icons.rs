@@ -259,6 +259,7 @@ pub fn get(path: &str) -> Option<&'static [u8]> {
         "icons/square-pen.svg" => include_bytes!("../assets/icons/square-pen.svg"),
         "icons/square-terminal.svg" => include_bytes!("../assets/icons/square-terminal.svg"),
         "icons/square.svg" => include_bytes!("../assets/icons/square.svg"),
+        "icons/star-filled.svg" => include_bytes!("../assets/icons/star-filled.svg"),
         "icons/star-off.svg" => include_bytes!("../assets/icons/star-off.svg"),
         "icons/star.svg" => include_bytes!("../assets/icons/star.svg"),
         "icons/sticky-note.svg" => include_bytes!("../assets/icons/sticky-note.svg"),
@@ -309,7 +310,7 @@ pub fn get(path: &str) -> Option<&'static [u8]> {
 }
 
 /// Every icon name, for checks and pickers.
-pub const NAMES: [&str; 278] = [
+pub const NAMES: [&str; 279] = [
     "activity",
     "alert-triangle",
     "app-window",
@@ -543,6 +544,7 @@ pub const NAMES: [&str; 278] = [
     "square-pen",
     "square-terminal",
     "square",
+    "star-filled",
     "star-off",
     "star",
     "sticky-note",

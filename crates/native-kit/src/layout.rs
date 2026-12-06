@@ -116,15 +116,36 @@ impl RenderOnce for ScrollArea {
 
 // ------------------------------------------------------------ Empty
 
+/// `EmptyState`'s `variant` (`PageScaffold.tsx`): the minimum height and
+/// padding around the centred block.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum EmptyVariant {
+    /// Plain `<Empty>`: `p-6`, no minimum height.
+    #[default]
+    Bare,
+    /// `min-h-72`.
+    Page,
+    /// `min-h-48 px-4`.
+    Panel,
+    /// `min-h-24 px-3`.
+    Table,
+    /// `min-h-0 py-4`.
+    Inline,
+}
+
 /// `empty.tsx`: a centred icon (`EmptyMedia variant="icon"`), title and
-/// description in a `rounded-xl p-6` block. `bordered()` adds the dashed
-/// border (`<Empty className="border">`). Size it like a div.
+/// description in a `rounded-xl p-6` block, then `EmptyContent` (buttons,
+/// a spinner) below. `bordered()` adds the dashed border (`<Empty
+/// className="border">`). An empty title is left out, as are icon and
+/// description when not given. Size it like a div.
 #[derive(IntoElement)]
 pub struct Empty {
     title: SharedString,
     icon: Option<SharedString>,
     description: Option<SharedString>,
     bordered: bool,
+    variant: EmptyVariant,
+    content: Vec<AnyElement>,
     style: StyleRefinement,
 }
 
@@ -135,6 +156,8 @@ impl Empty {
             icon: None,
             description: None,
             bordered: false,
+            variant: EmptyVariant::Bare,
+            content: Vec::new(),
             style: StyleRefinement::default(),
         }
     }
@@ -143,12 +166,27 @@ impl Empty {
         self
     }
     pub fn description(mut self, text: impl Into<SharedString>) -> Self {
-        self.description = Some(text.into());
+        let text = text.into();
+        if !text.is_empty() {
+            self.description = Some(text);
+        }
         self
     }
     pub fn bordered(mut self) -> Self {
         self.bordered = true;
         self
+    }
+    pub fn variant(mut self, variant: EmptyVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+}
+
+impl ParentElement for Empty {
+    /// `EmptyContent`: `flex w-full max-w-sm flex-col items-center gap-2.5
+    /// text-sm`.
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.content.extend(elements);
     }
 }
 
@@ -158,9 +196,32 @@ impl Styled for Empty {
     }
 }
 
+/// `userFacingErrorMessage` (`errorDisplay.ts`): internal database and
+/// command errors become `fallback`; other text is kept, trimmed.
+pub fn user_facing_error(text: &str, fallback: &str) -> String {
+    let text = text.trim();
+    let lower = text.to_lowercase();
+    let internal = [
+        "sqlite query failed",
+        "sqlite non-query failed",
+        "tauri command failed",
+        "database error",
+        "no such table",
+    ]
+    .iter()
+    .any(|pattern| lower.contains(pattern));
+    if text.is_empty() || internal {
+        fallback.trim().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
 impl RenderOnce for Empty {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette();
+        let has_header =
+            self.icon.is_some() || !self.title.is_empty() || self.description.is_some();
         let header = div()
             .flex()
             .flex_col()
@@ -181,13 +242,15 @@ impl RenderOnce for Empty {
                         .child(icon(&name, 16., p.get("foreground"))),
                 )
             })
-            .child(
-                div()
-                    .text_size(px(text::SM))
-                    .line_height(px(text::SM_LINE))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(self.title),
-            )
+            .when(!self.title.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_size(px(text::SM))
+                        .line_height(px(text::SM_LINE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(self.title),
+                )
+            })
             .when_some(self.description, |el, d| {
                 el.child(
                     div()
@@ -201,6 +264,8 @@ impl RenderOnce for Empty {
             .relative()
             .flex()
             .flex_col()
+            .flex_1()
+            .min_w(px(0.))
             .items_center()
             .justify_center()
             .gap(px(16.))
@@ -208,14 +273,35 @@ impl RenderOnce for Empty {
             .p(px(24.))
             .rounded(radius_xl())
             .text_center();
+        root = match self.variant {
+            EmptyVariant::Bare => root,
+            EmptyVariant::Page => root.min_h(px(288.)),
+            EmptyVariant::Panel => root.min_h(px(192.)).px(px(16.)),
+            EmptyVariant::Table => root.min_h(px(96.)).px(px(12.)),
+            EmptyVariant::Inline => root.min_h(px(0.)).py(px(16.)),
+        };
         root.style().refine(&self.style);
+        let content = (!self.content.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(10.))
+                .w_full()
+                .max_w(px(384.))
+                .min_w(px(0.))
+                .text_size(px(text::SM))
+                .line_height(px(text::SM_LINE))
+                .children(self.content)
+        });
         // The border takes its 1px on each side, as on the web.
         root.when(self.bordered, |el| {
             el.border_1().border_color(gpui::transparent_black()).child(
                 crate::components::dashed_border(1., p.get("border"), f32::from(radius_xl()), 1.),
             )
         })
-        .child(header)
+        .when(has_header, |el| el.child(header))
+        .children(content)
     }
 }
 

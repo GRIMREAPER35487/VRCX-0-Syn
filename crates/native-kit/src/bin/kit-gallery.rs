@@ -5,7 +5,7 @@
 //!       [--page menus|dialog|alert|forms|layout|table|table-states|long|
 //!        collapsible|sheet|resizable|toast|command|combobox|misc|otp|
 //!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list|
-//!        tooltips|secret-input|text-menu] [--tab N]
+//!        tooltips|secret-input|text-menu|toolbar] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click;
@@ -1193,6 +1193,190 @@ fn row() -> gpui::Div {
 }
 
 impl Gallery {
+    /// `page=toolbar`: `PageScaffold` and `ToolbarControls` pieces.
+    fn toolbar_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use vrcx_0_native_kit::layout::EmptyVariant;
+        use vrcx_0_native_kit::page::*;
+        let view = cx.entity();
+        let options = [
+            SegmentOption::new("All").icon("list").count(120),
+            SegmentOption::new("Online").icon("circle").count(14),
+            SegmentOption::new("Offline").icon("eye-off").dimmed(true),
+        ];
+        let v1 = view.clone();
+        let v2 = view.clone();
+        let v3 = view.clone();
+        let v4 = view.clone();
+        let v5 = view.clone();
+        let chips_value: Vec<usize> = (0..4).filter(|&i| self.chips[i]).collect();
+        page_scaffold(false)
+            .child(
+                page_toolbar()
+                    .child(
+                        page_header()
+                            .child(page_back_button("back", "Back", |_, _, _| {}, cx))
+                            .child(page_title("Game Log", cx))
+                            .child(page_description("Everything that happened in game.", cx)),
+                    )
+                    .child(
+                        page_toolbar_row()
+                            .child(
+                                toolbar_views()
+                                    .child(
+                                        ToolbarSearch::new("tsearch", &self.search)
+                                            .trailing(search_date_range_trigger(
+                                                "trange",
+                                                "Date range",
+                                                false,
+                                            ))
+                                            .trailing(search_scope_trigger(
+                                                "tscope",
+                                                "users",
+                                                "Search scope",
+                                                true,
+                                            )),
+                                    )
+                                    .child(toolbar_segmented(
+                                        "tseg",
+                                        &options,
+                                        self.toggle.or(Some(0)),
+                                        false,
+                                        move |i, _, cx| {
+                                            v1.update(cx, |g, cx| {
+                                                g.toggle = Some(i);
+                                                cx.notify();
+                                            })
+                                        },
+                                    ))
+                                    .child(toolbar_segmented(
+                                        "tseg-icons",
+                                        &options,
+                                        Some(1),
+                                        true,
+                                        |_, _, _| {},
+                                    )),
+                            )
+                            .child(
+                                toolbar_actions()
+                                    .child(toolbar_status("120 rows", cx))
+                                    .child(toolbar_toggle(
+                                        "ttoggle",
+                                        "star",
+                                        "Favorites",
+                                        self.chips[0],
+                                        move |on, _, cx| {
+                                            v2.update(cx, |g, cx| {
+                                                g.chips[0] = on;
+                                                cx.notify();
+                                            })
+                                        },
+                                    ))
+                                    .child(
+                                        toolbar_filter_menu("tfilter", 2, cx).entry(
+                                            MenuItem::new("Joins").checked(true).keep_open(),
+                                        ),
+                                    )
+                                    .child(toolbar_icon_button(
+                                        "tactive",
+                                        "list-filter",
+                                        "Active",
+                                        true,
+                                        false,
+                                        false,
+                                        |_, _, _| {},
+                                    ))
+                                    .child(toolbar_refresh_button(
+                                        "trefresh",
+                                        true,
+                                        false,
+                                        |_, _| {},
+                                        cx,
+                                    ))
+                                    .child(
+                                        toolbar_view_menu("tview", cx)
+                                            .entry(MenuItem::new("Compact rows").checked(true)),
+                                    )
+                                    .child(
+                                        toolbar_overflow_menu("tmore", cx)
+                                            .entry(MenuItem::new("Export")),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        page_toolbar_row()
+                            .child(toolbar_tabs(
+                                "ttabs",
+                                &options,
+                                self.tab.min(2),
+                                move |i, _, cx| {
+                                    v3.update(cx, |g, cx| {
+                                        g.tab = i;
+                                        cx.notify();
+                                    })
+                                },
+                            ))
+                            .child(
+                                ToolbarFilterChips::new(
+                                    "tchips",
+                                    ["Joins", "Leaves", "Status", "Avatar"],
+                                    chips_value,
+                                )
+                                .leading(LeadingChip {
+                                    label: "Favorites only".into(),
+                                    icon: "star-filled".into(),
+                                    pressed: true,
+                                    disabled: false,
+                                    on_pressed_change: std::rc::Rc::new(|_, _, _| {}),
+                                })
+                                .on_change(move |next, _, cx| {
+                                    v4.update(cx, |g, cx| {
+                                        for (i, on) in g.chips.iter_mut().enumerate() {
+                                            *on = next.contains(&i);
+                                        }
+                                        cx.notify();
+                                    })
+                                }),
+                            )
+                            .child(Button::new("tchip-reset", "Reset chips").on_click(
+                                move |_, _, cx| {
+                                    v5.update(cx, |g, cx| {
+                                        g.chips = [true, false, true, false];
+                                        cx.notify();
+                                    })
+                                },
+                            )),
+                    ),
+            )
+            .child(
+                page_body().child(
+                    div()
+                        .flex()
+                        .gap(px(12.))
+                        .child(
+                            empty_state(
+                                "No results",
+                                Some("sqlite query failed: no such table"),
+                                EmptyVariant::Table,
+                                cx,
+                            )
+                            .bordered()
+                            .flex_1(),
+                        )
+                        .child(
+                            loading_state("tload", "Loading…", EmptyVariant::Table, cx)
+                                .bordered()
+                                .flex_1(),
+                        ),
+                ),
+            )
+            .child(
+                page_footer(window, cx)
+                    .child("Page 1 of 3")
+                    .child("120 rows"),
+            )
+            .into_any_element()
+    }
+
     /// `page=misc`: toggle chips, the dialog breadcrumb, an approval item.
     /// `src/kit-gallery/sidebarList.tsx`.
     fn sidebar_list_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1714,7 +1898,7 @@ impl Gallery {
     }
 
     /// The web page's `?page=` layouts, overlays held open.
-    fn page(&self, page: &str, cx: &mut Context<Self>) -> AnyElement {
+    fn page(&self, page: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         match page {
             "forms" => self.forms(cx).into_any_element(),
             "layout" => layout_page(cx).into_any_element(),
@@ -1841,6 +2025,7 @@ impl Gallery {
                 .empty_text("No worlds found.")
                 .into_any_element(),
             "misc" => self.misc_page(cx),
+            "toolbar" => self.toolbar_page(window, cx),
             "calendar" => self.range_filter_page(cx),
             "calendar-locales" => self.calendar_locales_page(cx),
             "tooltips" => tooltips_page(cx),
@@ -2327,7 +2512,12 @@ impl Render for Gallery {
                 .text_size(px(text::BASE))
                 .bg(p.get("background"))
                 .text_color(p.get("foreground"))
-                .child(div().w(px(560.)).p(px(24.)).child(self.page(&page, cx)))
+                .child(
+                    div()
+                        .w(px(if page == "toolbar" { 1100. } else { 560. }))
+                        .p(px(24.))
+                        .child(self.page(&page, window, cx)),
+                )
                 .into_any_element();
         }
 
@@ -2426,7 +2616,9 @@ fn main() {
         .run(move |cx: &mut App| {
             vrcx_0_native_kit::init(mode, cx);
             // `--page` matches the web capture's window (820x1000 outside, Chrome).
-            let (w, h) = if page.is_some() {
+            let (w, h) = if page.as_deref() == Some("toolbar") {
+                (1150., 620.)
+            } else if page.is_some() {
                 (806., 962.)
             } else {
                 (580., 1000.)

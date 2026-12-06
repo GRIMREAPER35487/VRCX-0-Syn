@@ -293,6 +293,16 @@ pub enum ButtonVariant {
     Ghost,
     Destructive,
     Link,
+    /// `outline` + `vrcx-0-toolbar-control`: toolbar buttons and filter
+    /// triggers on `surface-interactive`, no visible border.
+    Toolbar,
+    /// `secondary` + `vrcx-0-toolbar-control-active`: a toolbar button that
+    /// is on (`ToolbarIconButton active`), on `state-selected-surface`.
+    ToolbarActive,
+    /// `ghost` + `vrcx-0-quiet-control`: quiet toolbar icons
+    /// (`control-quiet-*`), `control-quiet-active-surface` while its menu is
+    /// open.
+    Quiet,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -327,6 +337,9 @@ pub struct Button {
     icon_end: Option<SharedString>,
     icon_size: Option<f32>,
     fg: Option<Hsla>,
+    hover_fg: Option<Hsla>,
+    geometry: Option<(f32, f32, f32)>,
+    loading: bool,
     title: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
@@ -356,9 +369,29 @@ impl Button {
             icon_end: None,
             icon_size: None,
             fg: None,
+            hover_fg: None,
+            geometry: None,
+            loading: false,
             title: None,
             on_click: None,
         }
+    }
+    /// Text and icon colour on hover (`hover:text-foreground`).
+    pub fn hover_text_color(mut self, color: Hsla) -> Self {
+        self.hover_fg = Some(color);
+        self
+    }
+    /// Height, horizontal padding and gap in place of the size's
+    /// (`PageBackButton`: `size="sm"` with `h-8 px-1.5 gap-1.5`).
+    pub fn geometry(mut self, height: f32, padding_x: f32, gap: f32) -> Self {
+        self.geometry = Some((height, padding_x, gap));
+        self
+    }
+    /// A spinner in place of the icon, and disabled (`ToolbarIconButton
+    /// loading`).
+    pub fn loading(mut self, loading: bool) -> Self {
+        self.loading = loading;
+        self
     }
     /// The `title` attribute: a tip by the pointer after it rests on the
     /// button ([`title_tip`]).
@@ -408,12 +441,26 @@ impl Button {
     }
 }
 
+const BUTTON_GROUP: &str = "kit-button";
+
+fn button_icon(name: &str, size: f32, color: Hsla, hover: Option<Hsla>) -> gpui::Svg {
+    let svg = icon(name, size, color);
+    match hover {
+        Some(c) => svg.group_hover(BUTTON_GROUP, move |s| s.text_color(c)),
+        None => svg,
+    }
+}
+
 struct ButtonLook {
     bg: Hsla,
     fg: Hsla,
     border: Hsla,
     hover_bg: Hsla,
     hover_underline: bool,
+    hover_fg: Option<Hsla>,
+    /// Surface and text while the trigger's popup is open, when they differ
+    /// from the hover surface.
+    open: Option<(Hsla, Hsla)>,
 }
 
 fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
@@ -425,6 +472,8 @@ fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
             border: transparent(),
             hover_bg: p.get("primary/80"),
             hover_underline: false,
+            hover_fg: None,
+            open: None,
         },
         // border-border bg-background hover:bg-muted
         // dark:border-input dark:bg-input/30 dark:hover:bg-input/50
@@ -434,6 +483,8 @@ fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
             border: p.get("input"),
             hover_bg: p.get("input/50"),
             hover_underline: false,
+            hover_fg: None,
+            open: None,
         },
         ButtonVariant::Outline => ButtonLook {
             bg: p.get("background"),
@@ -441,6 +492,8 @@ fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
             border: p.get("border"),
             hover_bg: p.get("muted"),
             hover_underline: false,
+            hover_fg: None,
+            open: None,
         },
         ButtonVariant::Secondary => ButtonLook {
             bg: p.get("secondary"),
@@ -448,6 +501,8 @@ fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
             border: transparent(),
             hover_bg: p.get("secondary-hover"),
             hover_underline: false,
+            hover_fg: None,
+            open: None,
         },
         ButtonVariant::Ghost => ButtonLook {
             bg: transparent(),
@@ -455,6 +510,8 @@ fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
             border: transparent(),
             hover_bg: p.get("state-hover-surface"),
             hover_underline: false,
+            hover_fg: None,
+            open: None,
         },
         // bg-destructive/10 hover:bg-destructive/20, dark: /20 and /30
         ButtonVariant::Destructive => ButtonLook {
@@ -471,6 +528,8 @@ fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
                 "destructive/20"
             }),
             hover_underline: false,
+            hover_fg: None,
+            open: None,
         },
         ButtonVariant::Link => ButtonLook {
             bg: transparent(),
@@ -478,6 +537,38 @@ fn button_look(variant: ButtonVariant, p: &Palette, dark: bool) -> ButtonLook {
             border: transparent(),
             hover_bg: transparent(),
             hover_underline: true,
+            hover_fg: None,
+            open: None,
+        },
+        ButtonVariant::Toolbar => ButtonLook {
+            bg: p.get("surface-interactive"),
+            fg: p.get("content-primary"),
+            border: transparent(),
+            hover_bg: p.get("surface-interactive-hover"),
+            hover_underline: false,
+            hover_fg: None,
+            open: None,
+        },
+        ButtonVariant::ToolbarActive => ButtonLook {
+            bg: p.get("state-selected-surface"),
+            fg: p.get("content-primary"),
+            border: transparent(),
+            hover_bg: p.get("state-selected-hover-surface"),
+            hover_underline: false,
+            hover_fg: None,
+            open: None,
+        },
+        ButtonVariant::Quiet => ButtonLook {
+            bg: transparent(),
+            fg: p.get("control-quiet-foreground"),
+            border: transparent(),
+            hover_bg: p.get("control-quiet-hover-surface"),
+            hover_underline: false,
+            hover_fg: Some(p.get("control-quiet-hover-foreground")),
+            open: Some((
+                p.get("control-quiet-active-surface"),
+                p.get("content-primary"),
+            )),
         },
     }
 }
@@ -490,6 +581,17 @@ impl RenderOnce for Button {
         if let Some(fg) = self.fg {
             look.fg = fg;
         }
+        if let Some(fg) = self.hover_fg {
+            look.hover_fg = Some(fg);
+        }
+        let disabled = self.disabled || self.loading;
+        // Icons carry their own colour, so a hover text colour reaches them
+        // through the button's group.
+        let icon_hover = look
+            .hover_fg
+            .filter(|_| !self.expanded && !(self.disabled || self.loading));
+        let (open_bg, open_fg) = look.open.unwrap_or((look.hover_bg, look.fg));
+        let fg = if self.expanded { open_fg } else { look.fg };
         let ring = if self.variant == ButtonVariant::Destructive {
             Ring::Outer {
                 border: p.alpha("destructive", 40.),
@@ -510,8 +612,10 @@ impl RenderOnce for Button {
             ButtonSize::IconSm => (28., 0., 4., radius_md(), text::SM),
             ButtonSize::Icon => (32., 0., 6., radius_lg(), text::SM),
         };
+        let (h, pad, gap) = self.geometry.unwrap_or((h, pad, gap));
         let mut el = div()
             .id(self.id)
+            .group(BUTTON_GROUP)
             .flex()
             .flex_none()
             .items_center()
@@ -524,12 +628,8 @@ impl RenderOnce for Button {
             .border_color(look.border)
             // `aria-expanded` takes the hover colour (`bg-muted`, ghost's
             // pressed surface) while the trigger's popup is open.
-            .bg(if self.expanded {
-                look.hover_bg
-            } else {
-                look.bg
-            })
-            .text_color(look.fg)
+            .bg(if self.expanded { open_bg } else { look.bg })
+            .text_color(fg)
             .text_size(px(size))
             .line_height(px(if size < text::SM {
                 text::XS_LINE
@@ -554,21 +654,31 @@ impl RenderOnce for Button {
                 } else {
                     16.
                 };
-                el.child(icon(&name, self.icon_size.unwrap_or(default), look.fg))
+                let size = self.icon_size.unwrap_or(default);
+                if self.loading {
+                    el.child(spinner_sized((key.clone(), "spinner"), size, fg))
+                } else {
+                    el.child(button_icon(&name, size, fg, icon_hover))
+                }
             })
             .when(!self.label.is_empty(), |el| el.child(self.label))
             .when_some(self.icon_end, |el, name| {
                 el.pr(px((pad - 2.).max(0.)))
-                    .child(icon(&name, 16., look.fg))
+                    .child(button_icon(&name, 16., fg, icon_hover))
             })
             .when_some(self.title, |el, title| el.tooltip(title_tip(title)));
-        if self.disabled {
+        if disabled {
             el = el.opacity(0.5);
         } else {
             let hover_bg = look.hover_bg;
             let underline = look.hover_underline;
+            let hover_fg = look.hover_fg.filter(|_| !self.expanded);
             el = el.cursor_pointer().hover(move |s| {
                 let s = if underline { s.underline() } else { s };
+                let s = match hover_fg {
+                    Some(c) => s.text_color(c),
+                    None => s,
+                };
                 if hover_bg.a > 0. {
                     s.bg(hover_bg)
                 } else {
@@ -859,6 +969,9 @@ impl RenderOnce for Checkbox {
 pub struct Tabs {
     id: ElementId,
     items: Vec<SharedString>,
+    icons: Vec<SharedString>,
+    counts: Vec<Option<usize>>,
+    dimmed: Vec<bool>,
     selected: usize,
     on_select: Option<SelectHandler>,
 }
@@ -871,9 +984,30 @@ impl Tabs {
         Self {
             id: id.into(),
             items: items.into_iter().map(Into::into).collect(),
+            icons: Vec::new(),
+            counts: Vec::new(),
+            dimmed: Vec::new(),
             selected: 0,
             on_select: None,
         }
+    }
+    /// An icon before each label (`data-icon="inline-start"`); an empty
+    /// name skips it (`ToolbarTabs`).
+    pub fn icons(mut self, icons: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.icons = icons.into_iter().map(Into::into).collect();
+        self
+    }
+    /// A count after each label (`text-[11px] text-content-tertiary
+    /// tabular-nums`).
+    pub fn counts(mut self, counts: impl IntoIterator<Item = Option<usize>>) -> Self {
+        self.counts = counts.into_iter().collect();
+        self
+    }
+    /// Tabs at half opacity unless active or hovered (`option.dimmed`:
+    /// `not-data-active:not-hover:opacity-50`).
+    pub fn dimmed(mut self, dimmed: impl IntoIterator<Item = bool>) -> Self {
+        self.dimmed = dimmed.into_iter().collect();
+        self
     }
     pub fn selected(mut self, index: usize) -> Self {
         self.selected = index;
@@ -923,7 +1057,29 @@ impl RenderOnce for Tabs {
                     .whitespace_nowrap()
                     .cursor_pointer(),
             )
-            .child(label);
+            .when_some(
+                self.icons.get(index).cloned().filter(|n| !n.is_empty()),
+                |el, name| {
+                    let color = if active {
+                        p.get("foreground")
+                    } else {
+                        p.get("muted-foreground/72")
+                    };
+                    el.gap(px(6.)).child(icon(&name, 16., color))
+                },
+            )
+            .child(label)
+            .when_some(self.counts.get(index).copied().flatten(), |el, n| {
+                el.gap(px(6.)).child(
+                    div()
+                        .text_size(px(11.))
+                        .line_height(px(11.))
+                        .font_features(crate::theme::text_features(&["tnum"]))
+                        .text_color(p.get("content-tertiary"))
+                        .child(n.to_string()),
+                )
+            });
+            let dimmed = !active && self.dimmed.get(index).copied().unwrap_or(false);
             let mut activate: Option<Activate> = None;
             if active {
                 tab = tab
@@ -931,7 +1087,15 @@ impl RenderOnce for Tabs {
                     .text_color(p.get("foreground"))
                     .shadow(shadow_sm_5());
             } else {
-                tab = tab.hover(move |s| s.text_color(hover_fg));
+                // One `hover` call: a second would replace the first.
+                tab = tab.when(dimmed, |el| el.opacity(0.5)).hover(move |s| {
+                    let s = s.text_color(hover_fg);
+                    if dimmed {
+                        s.opacity(1.)
+                    } else {
+                        s
+                    }
+                });
                 if let Some(on_select) = self.on_select.clone() {
                     let select = on_select.clone();
                     activate = Some(Rc::new(move |w, cx| select(index, w, cx)));
@@ -949,15 +1113,31 @@ impl RenderOnce for Tabs {
 
 // ---------------------------------------------------------------- ToggleGroup
 
-/// `toggle-group.tsx` + `toggle.tsx`, outline variant: joined `h-8` items,
+/// `toggleVariants`' `variant`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToggleGroupVariant {
+    /// Joined items with a border (`ToolbarSegmented`).
+    #[default]
+    Outline,
+    /// Separate borderless chips `gap-0.5` apart (`ToolbarFilterChips`).
+    Default,
+}
+
+/// `toggle-group.tsx` + `toggle.tsx`. Outline: joined `h-8` items,
 /// `border-input bg-background` (dark `bg-input/32`), pressed `bg-input/64`
-/// (dark `bg-input`), hover `bg-accent` (dark `bg-input/64`).
+/// (dark `bg-input`), hover `bg-accent` (dark `bg-input/64`). Default:
+/// borderless chips, pressed `bg-input/64`, hover `bg-accent`.
 #[derive(IntoElement)]
 pub struct ToggleGroup {
     id: ElementId,
     items: Vec<SharedString>,
     icons: Vec<SharedString>,
-    selected: Option<usize>,
+    counts: Vec<Option<usize>>,
+    disabled: Vec<bool>,
+    selected: Vec<usize>,
+    variant: ToggleGroupVariant,
+    separators: bool,
+    icon_only: bool,
     on_select: Option<SelectHandler>,
 }
 
@@ -970,21 +1150,60 @@ impl ToggleGroup {
             id: id.into(),
             items: items.into_iter().map(Into::into).collect(),
             icons: Vec::new(),
-            selected: None,
+            counts: Vec::new(),
+            disabled: Vec::new(),
+            selected: Vec::new(),
+            variant: ToggleGroupVariant::Outline,
+            separators: false,
+            icon_only: false,
             on_select: None,
         }
     }
     /// A `size-4` icon before each item's label (`data-icon="inline-start"`);
-    /// items with an empty label show the icon alone (`ToolbarSegmented
-    /// iconOnly`, the label as its accessible name).
+    /// items with an empty label show the icon alone. An empty name skips
+    /// the icon for that item.
     pub fn icons(mut self, icons: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
         self.icons = icons.into_iter().map(Into::into).collect();
         self
     }
-    pub fn selected(mut self, index: Option<usize>) -> Self {
-        self.selected = index;
+    /// A count after each label (`text-[11px] font-medium tabular-nums
+    /// text-content-tertiary`), `None` for none.
+    pub fn counts(mut self, counts: impl IntoIterator<Item = Option<usize>>) -> Self {
+        self.counts = counts.into_iter().collect();
         self
     }
+    /// Per-item `disabled` (`opacity-64`, not clickable).
+    pub fn disabled_items(mut self, disabled: impl IntoIterator<Item = bool>) -> Self {
+        self.disabled = disabled.into_iter().collect();
+        self
+    }
+    /// The one pressed item.
+    pub fn selected(mut self, index: Option<usize>) -> Self {
+        self.selected = index.into_iter().collect();
+        self
+    }
+    /// Several pressed items (`multiple`).
+    pub fn selected_many(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
+        self.selected = indices.into_iter().collect();
+        self
+    }
+    pub fn variant(mut self, variant: ToggleGroupVariant) -> Self {
+        self.variant = variant;
+        self
+    }
+    /// A 1px `ToggleGroupSeparator` (`bg-input`) between items.
+    pub fn separators(mut self) -> Self {
+        self.separators = true;
+        self
+    }
+    /// Icons only, each label shown as the item's tooltip
+    /// (`ToolbarSegmented iconOnly`).
+    pub fn icon_only(mut self) -> Self {
+        self.icon_only = true;
+        self
+    }
+    /// Called with the clicked item's index; for `selected_many` the caller
+    /// toggles it.
     pub fn on_select(mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.on_select = Some(Rc::new(f));
         self
@@ -997,22 +1216,42 @@ impl RenderOnce for ToggleGroup {
         let t = theme(cx);
         let p = t.palette().clone();
         let dark = t.is_dark();
-        let (bg, pressed, hover) = if dark {
-            (p.alpha("input", 32.), p.get("input"), p.alpha("input", 64.))
-        } else {
-            (p.get("background"), p.alpha("input", 64.), p.get("accent"))
+        let outline = self.variant == ToggleGroupVariant::Outline;
+        let (bg, pressed, hover) = match (outline, dark) {
+            (true, true) => (p.alpha("input", 32.), p.get("input"), p.alpha("input", 64.)),
+            (true, false) => (p.get("background"), p.alpha("input", 64.), p.get("accent")),
+            (false, _) => (transparent(), p.alpha("input", 64.), p.get("accent")),
         };
         let last = self.items.len().saturating_sub(1);
         let keys: Vec<ElementId> = (0..self.items.len())
             .map(|i| ElementId::NamedChild(Arc::new(group_id.clone()), format!("item-{i}").into()))
             .collect();
-        let roving = Roving::new(&group_id, &keys, self.selected.unwrap_or(0), window, cx);
-        let mut group = div().id(self.id).flex().flex_none();
+        let focus_index = self.selected.first().copied().unwrap_or(0);
+        let roving = Roving::new(&group_id, &keys, focus_index, window, cx);
+        let mut group = div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .when(!outline, |el| el.gap(px(2.)));
         for (index, label) in self.items.into_iter().enumerate() {
             let first = index == 0;
             let end = index == last;
+            let is_pressed = self.selected.contains(&index);
+            let is_disabled = self.disabled.get(index).copied().unwrap_or(false);
             let r = radius_lg();
             let zero = px(0.);
+            let (tl, tr, br, bl) = if outline {
+                (
+                    if first { r } else { zero },
+                    if end { r } else { zero },
+                    if end { r } else { zero },
+                    if first { r } else { zero },
+                )
+            } else {
+                (r, r, r, r)
+            };
+            let icon_name = self.icons.get(index).cloned().filter(|n| !n.is_empty());
+            let show_label = !label.is_empty() && !self.icon_only;
             let mut item = corners(
                 text_sm(
                     div()
@@ -1020,51 +1259,91 @@ impl RenderOnce for ToggleGroup {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .gap(px(8.))
                         .h(px(32.))
                         .min_w(px(32.))
                         .px(px(7.))
-                        .border_t_1()
-                        .border_b_1()
-                        .when(first, |el| el.border_l_1())
-                        .when(end, |el| el.border_r_1())
-                        .border_color(p.get("input"))
+                        .when(outline, |el| {
+                            el.border_t_1()
+                                .border_b_1()
+                                .when(first, |el| el.border_l_1())
+                                .when(end, |el| el.border_r_1())
+                                .border_color(p.get("input"))
+                        })
+                        .when(!outline, |el| el.border_1().border_color(transparent()))
                         .text_color(p.get("foreground"))
                         .font_weight(FontWeight::MEDIUM)
-                        .whitespace_nowrap()
-                        .cursor_pointer(),
+                        .whitespace_nowrap(),
                 ),
-                if first { r } else { zero },
-                if end { r } else { zero },
-                if end { r } else { zero },
-                if first { r } else { zero },
+                tl,
+                tr,
+                br,
+                bl,
             )
-            .when_some(self.icons.get(index).cloned(), |el, name| {
-                el.gap(px(6.)).child(icon(&name, 16., p.get("foreground")))
+            .when_some(icon_name, |el, name| {
+                // `[&_svg:not([class*='opacity-'])]:opacity-80`, `-mx-0.5`
+                el.child(
+                    icon(&name, 16., p.get("foreground"))
+                        .mx(px(-2.))
+                        .opacity(0.8),
+                )
             })
-            .when(!label.is_empty(), |el| el.child(label));
-            if self.selected == Some(index) {
+            .when(show_label, |el| el.child(label.clone()))
+            .when_some(self.counts.get(index).copied().flatten(), |el, n| {
+                el.child(
+                    div()
+                        .text_size(px(11.))
+                        .line_height(px(11.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .font_features(crate::theme::text_features(&["tnum"]))
+                        .text_color(p.get("content-tertiary"))
+                        .child(n.to_string()),
+                )
+            });
+            if is_pressed {
                 item = item.bg(pressed);
             } else {
-                item = item.bg(bg).hover(move |s| s.bg(hover));
+                item = item.bg(bg);
+                if !is_disabled {
+                    item = item.hover(move |s| s.bg(hover));
+                }
             }
             let mut activate: Option<Activate> = None;
-            if let Some(on_select) = self.on_select.clone() {
-                let select = on_select.clone();
-                activate = Some(Rc::new(move |w, cx| select(index, w, cx)));
-                item = item.on_click(move |_, w, cx| on_select(index, w, cx));
+            if is_disabled {
+                item = item.opacity(0.64);
+            } else {
+                item = item.cursor_pointer();
+                if let Some(on_select) = self.on_select.clone() {
+                    let select = on_select.clone();
+                    activate = Some(Rc::new(move |w, cx| select(index, w, cx)));
+                    item = item.on_click(move |_, w, cx| on_select(index, w, cx));
+                }
             }
             let ring = Ring::Inset(p.get("ring"));
-            item = tab_stop(
-                item,
-                &keys[index],
-                ring,
-                if first || end { r } else { zero },
-                activate,
-                window,
-                cx,
-            );
+            let item_radius = if !outline || first || end { r } else { zero };
+            item = tab_stop(item, &keys[index], ring, item_radius, activate, window, cx);
             item = roving.item(item, index);
-            group = group.child(item);
+            if self.separators && index > 0 {
+                group = group.child(
+                    div()
+                        .w(px(1.))
+                        .flex_none()
+                        .self_stretch()
+                        .bg(p.get("input"))
+                        .when(dark, |el| {
+                            el.child(div().size_full().bg(p.alpha("input", 32.)))
+                        }),
+                );
+            }
+            if self.icon_only && !label.is_empty() {
+                group = group.child(crate::overlay::Tooltip::new(
+                    (group_id.clone(), format!("tip-{index}")),
+                    item,
+                    label,
+                ));
+            } else {
+                group = group.child(item);
+            }
         }
         group
     }
@@ -1091,7 +1370,13 @@ pub fn progress(value: f32, width: f32, cx: &App) -> impl IntoElement {
 
 /// `spinner.tsx`: `Loader2Icon size-4 animate-spin` (1s linear).
 pub fn spinner(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
-    icon("loader-circle", 16., theme(cx).palette().get("foreground")).with_animation(
+    spinner_sized(id, 16., theme(cx).palette().get("foreground"))
+}
+
+/// [`spinner`] at another size (`size-3`, `size-5`) or colour (it takes
+/// `currentColor` on the web: muted inside muted text).
+pub fn spinner_sized(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
+    icon("loader-circle", size, color).with_animation(
         id,
         Animation::new(Duration::from_secs(1)).repeat(),
         |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),

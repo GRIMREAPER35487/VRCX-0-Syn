@@ -28,6 +28,8 @@ pub enum ToggleSize {
     Default,
 }
 
+const TOGGLE_GROUP: &str = "kit-toggle";
+
 /// `toggle.tsx`, default variant: a transparent button that takes
 /// `bg-input/64` (dark `bg-input`) while pressed, `bg-accent` on hover.
 /// `muted` is the activity chips' `text-muted-foreground
@@ -39,6 +41,8 @@ pub struct Toggle {
     pressed: bool,
     size: ToggleSize,
     muted: bool,
+    icon: Option<SharedString>,
+    toolbar: bool,
     on_change: Option<ToggleHandler>,
 }
 
@@ -50,8 +54,22 @@ impl Toggle {
             pressed: false,
             size: ToggleSize::Default,
             muted: false,
+            icon: None,
+            toolbar: false,
             on_change: None,
         }
+    }
+    /// A `size-4` icon before the label (`opacity-80`, `-mx-0.5`, `gap-2`).
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some(name.into());
+        self
+    }
+    /// `ToolbarToggle`: muted text that turns `text-foreground` on hover and
+    /// while pressed, `px-2.5`, pressed on `state-pressed-surface`.
+    pub fn toolbar(mut self) -> Self {
+        self.toolbar = true;
+        self.muted = true;
+        self
     }
     pub fn pressed(mut self, pressed: bool) -> Self {
         self.pressed = pressed;
@@ -79,9 +97,11 @@ impl RenderOnce for Toggle {
         let dark = t.is_dark();
         let (h, pad) = match self.size {
             ToggleSize::Sm => (28., 5.),
-            ToggleSize::Default => (32., 7.),
+            ToggleSize::Default => (32., if self.toolbar { 9. } else { 7. }),
         };
-        let pressed_bg = if dark {
+        let pressed_bg = if self.toolbar {
+            p.get("state-pressed-surface")
+        } else if dark {
             p.get("input")
         } else {
             p.alpha("input", 64.)
@@ -120,8 +140,31 @@ impl RenderOnce for Toggle {
             .text_color(fg)
             .cursor_pointer()
             .when(pressed, |el| el.bg(pressed_bg))
-            .when(!pressed, |el| el.hover(move |s| s.bg(hover_bg)))
-            .child(self.label);
+            .when(!pressed, |el| {
+                // One `hover` call: a second would replace the first.
+                let hover_fg = self.toolbar.then(|| p.get("foreground"));
+                el.group(TOGGLE_GROUP).hover(move |s| {
+                    let s = s.bg(hover_bg);
+                    match hover_fg {
+                        Some(fg) => s.text_color(fg),
+                        None => s,
+                    }
+                })
+            })
+            .gap(px(8.))
+            .when_some(self.icon, |el, name| {
+                let hover = p.get("foreground");
+                let toolbar = self.toolbar && !pressed;
+                el.child(
+                    icon(&name, 16., fg)
+                        .mx(px(-2.))
+                        .opacity(0.8)
+                        .when(toolbar, |svg| {
+                            svg.group_hover(TOGGLE_GROUP, move |s| s.text_color(hover))
+                        }),
+                )
+            })
+            .when(!self.label.is_empty(), |el| el.child(self.label));
         if let Some(f) = self.on_change {
             el = el.on_click(move |_: &ClickEvent, w, cx| f(!pressed, w, cx));
         }

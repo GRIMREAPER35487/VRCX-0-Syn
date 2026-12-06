@@ -112,6 +112,7 @@ pub struct TextInput {
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
     fill: Option<(Hsla, Hsla)>,
+    hover_fill: Option<Hsla>,
     compact: Option<(f32, f32, f32)>,
 }
 
@@ -125,8 +126,16 @@ impl TextInput {
             prefix: None,
             suffix: None,
             fill: None,
+            hover_fill: None,
             compact: None,
         }
+    }
+    /// Background while the pointer is over the field and it is not focused
+    /// (`vrcx-0-toolbar-control`: `hover:not(:focus-within)` takes
+    /// `surface-interactive-hover`). Goes with [`fill`](Self::fill).
+    pub fn hover_fill(mut self, background: Hsla) -> Self {
+        self.hover_fill = Some(background);
+        self
     }
     /// A smaller field restyled by its parent: `height`, text size and line
     /// height (the side panel's filter: `h-7 text-xs`, 28 / 13 / 18).
@@ -177,6 +186,12 @@ impl RenderOnce for TextInput {
             .read(cx)
             .focus_handle(cx)
             .tab_stop(!self.disabled);
+        let hover_id = gpui::ElementId::NamedInteger(
+            "text-input-hover".into(),
+            self.state.entity_id().as_u64(),
+        );
+        let hovered = window.use_keyed_state(hover_id.clone(), cx, |_, _| false);
+        let is_hovered = *hovered.read(cx);
         let t = theme(cx);
         let p = t.palette();
         let dark = t.is_dark();
@@ -195,7 +210,13 @@ impl RenderOnce for TextInput {
             (field_border(self.disabled, false, cx), None)
         };
         let (bg, border) = match self.fill {
-            Some((bg, idle)) if !focused && !self.invalid => (bg, idle),
+            Some((bg, idle)) if !focused && !self.invalid => {
+                let bg = match self.hover_fill {
+                    Some(hover) if is_hovered && !self.disabled => hover,
+                    _ => bg,
+                };
+                (bg, idle)
+            }
             Some((bg, _)) => (bg, border),
             None => (field_bg(self.disabled, cx), border),
         };
@@ -242,8 +263,20 @@ impl RenderOnce for TextInput {
         if let Some(suffix) = self.suffix {
             input = input.suffix(div().mr(px(-6.8)).child(suffix));
         }
+        let track_hover = self.hover_fill.is_some();
         div()
+            .id(hover_id)
             .relative()
+            .when(track_hover, |el| {
+                el.on_hover(move |over, _, cx| {
+                    hovered.update(cx, |v, cx| {
+                        if *v != *over {
+                            *v = *over;
+                            cx.notify();
+                        }
+                    });
+                })
+            })
             .map(|el| match self.width {
                 Some(w) => el.w(px(w)),
                 None => el.w_full(),
