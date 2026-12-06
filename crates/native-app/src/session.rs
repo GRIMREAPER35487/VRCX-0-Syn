@@ -1,0 +1,406 @@
+//! The signed-in session as the WebView's `runtimeStore` / `sessionStore`
+//! track it: auto-login at start, then the runtime's
+//! `authenticatedRuntimePhase` snapshots (friend and favorites baselines).
+
+use gpui::{prelude::*, App, Entity, SharedString};
+use serde_json::Value;
+use tokio::sync::mpsc;
+use vrcx_0_application::auth::AutoLoginStartInput;
+use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
+use vrcx_0_native_kit::i18n::t;
+
+use crate::backend::{Backend, Event};
+use crate::nav::{self, MenuItem};
+use crate::roster::Roster;
+
+#[derive(Default)]
+pub struct Session {
+    pub backend: Option<Backend>,
+    /// `auth` startup task text: what the login is doing.
+    pub auth: SharedString,
+    pub user_id: SharedString,
+    /// `authenticatedRuntimePhase.phase`.
+    pub phase: SharedString,
+    pub friend_count: usize,
+    pub events: usize,
+    /// The latest `AuthenticatedRuntimePhaseSnapshot`.
+    pub phase_snapshot: Value,
+    /// `vrcStatus.indicator` ("none" when all is well).
+    pub vrc_indicator: String,
+    /// `transport.websocketConnected`.
+    pub ws_connected: bool,
+    /// `gameState.isGameRunning` / `isSteamVRRunning`.
+    pub game_running: bool,
+    pub steamvr_running: bool,
+    /// `AncillaryRuntimeSnapshot` (do-not-disturb, widgets, now playing...).
+    pub ancillary: Value,
+    /// `PreferencesSnapshot`.
+    pub preferences: Value,
+    /// The nav menu (`loadNavMenuModel`).
+    pub nav: Vec<MenuItem>,
+    /// Config: `navIsCollapsed`, `rightSidebarOpen`.
+    pub nav_collapsed: bool,
+    pub right_sidebar_open: bool,
+    /// `friendRosterStore` + `favoriteStore`.
+    pub roster: Roster,
+    /// `auth.currentUserSnapshot` with realtime patches applied.
+    pub current_user: Value,
+    /// `auth.currentUserEndpoint`.
+    pub endpoint: String,
+    /// Bumped on every roster change (row caches key on it).
+    pub roster_revision: u64,
+    /// `gameLog.currentLocation`: the instance the game is in.
+    pub current_location: String,
+    /// `groupInstances.instances.length` (the Groups tab count).
+    pub group_instance_count: usize,
+    /// Bumped when live feed entries arrive (`realtimeFeedProjection`).
+    pub feed_revision: u64,
+    /// World and group names for locations.
+    pub names: crate::names::Names,
+}
+
+impl Session {
+    /// `isSessionReady`: signed in with the runtime running.
+    pub fn ready(&self) -> bool {
+        !self.user_id.is_empty()
+    }
+
+    pub fn pref_bool(&self, key: &str, fallback: bool) -> bool {
+        self.preferences
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(fallback)
+    }
+
+    pub fn pref_str(&self, key: &str) -> &str {
+        self.preferences
+            .get(key)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    }
+
+    /// Writes config values (`configRepository.setString`), off the UI.
+    pub fn set_config(&self, entries: Vec<(&str, String)>, cx: &mut App) {
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        let entries: Vec<ConfigWriteEntry> = entries
+            .into_iter()
+            .map(|(key, value)| ConfigWriteEntry {
+                key: resolve_config_key(key),
+                value,
+            })
+            .collect();
+        cx.background_spawn(async move {
+            if let Some(Err(error)) = backend.call(move |h| h.config_set_values(entries)).await {
+                tracing::warn!("config write failed: {error}");
+            }
+        })
+        .detach();
+    }
+
+    /// Startup reads the WebView makes before its first paint: preferences,
+    /// the nav layout, and the runtime snapshots (`hydrateBackendRuntimeSnapshot`,
+    /// `hydrateVrcStatus`, `hydrateAncillaryRuntimeState`).
+    fn hydrate(this: &Entity<Self>, backend: &Backend, cx: &mut App) {
+        let session = this.downgrade();
+        let backend = backend.clone();
+        cx.spawn(async move |cx| {
+            let prefs = backend
+                .call(|h| {
+                    let prefs = h
+                        .preferences_load()
+                        .ok()
+                        .and_then(|p| serde_json::to_value(p).ok());
+                    let layout = h.config_string("VRCX_customNavMenuLayoutList", "");
+                    let dashboards = h.config_string("VRCX_dashboardConfigs", "");
+                    let collapsed = h.config_bool("navIsCollapsed", false);
+                    let right = h.config_bool("rightSidebarOpen", true);
+                    (prefs, layout, dashboards, collapsed, right)
+                })
+                .await;
+            if let Some((prefs, layout, dashboards, collapsed, right)) = prefs {
+                let _ = session.update(cx, |s, cx| {
+                    s.preferences = prefs.unwrap_or(Value::Null);
+                    let center = s.pref_str("notificationLayout") == "notification-center";
+                    s.nav = nav::load(&layout, &dashboards, center, |k| t(k, cx).to_string());
+                    s.nav_collapsed = collapsed;
+                    s.right_sidebar_open = right;
+                    cx.notify();
+                });
+            }
+            let snapshots = backend
+                .call(|h| {
+                    let combined = serde_json::to_value(h.backend_runtime_combined_snapshot()).ok();
+                    let status = serde_json::to_value(h.vrc_status_snapshot()).ok();
+                    (combined, status)
+                })
+                .await;
+            if let Some((combined, status)) = snapshots {
+                let _ = session.update(cx, |s, cx| {
+                    if let Some(phase) = combined
+                        .as_ref()
+                        .and_then(|c| c.get("authenticatedRuntimePhase"))
+                    {
+                        s.apply_phase(phase);
+                    }
+                    if let Some(session) = combined
+                        .as_ref()
+                        .and_then(|c| c.pointer("/authenticatedSession/session"))
+                    {
+                        s.apply_session(session);
+                    }
+                    if let Some(times) =
+                        combined.as_ref().and_then(|c| c.get("friendLocationTimes"))
+                    {
+                        s.roster.apply_projection(
+                            &serde_json::json!({ "locationTimeSnapshot": times }),
+                        );
+                    }
+                    if let Some(status) = status {
+                        s.apply_vrc_status(&status);
+                    }
+                    cx.notify();
+                });
+            }
+            let ancillary = backend
+                .call_async(|h| async move {
+                    serde_json::to_value(h.ancillary_runtime_snapshot().await).ok()
+                })
+                .await
+                .flatten();
+            if let Some(ancillary) = ancillary {
+                let _ = session.update(cx, |s, cx| {
+                    if let Some(game) = ancillary
+                        .get("gameProcessSnapshot")
+                        .filter(|g| g.is_object())
+                    {
+                        s.apply_game(game);
+                    }
+                    s.ancillary = ancillary;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn apply_phase(&mut self, payload: &Value) {
+        let str_of = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or_default();
+        self.user_id = str_of("userId").to_string().into();
+        self.phase = str_of("phase").to_string().into();
+        if let Some(friends) = payload
+            .pointer("/friendBaseline/snapshot/friendsById")
+            .and_then(Value::as_object)
+        {
+            self.friend_count = friends.len();
+        }
+        // `initializeRealtimeTransport`: connected once the realtime step is
+        // ready with a transport epoch.
+        let realtime = payload.pointer("/realtime/status").and_then(Value::as_str);
+        if payload
+            .get("realtimeTransport")
+            .is_some_and(|t| !t.is_null())
+            && realtime == Some("ready")
+        {
+            self.ws_connected = true;
+        }
+        if let Some(snapshot) = payload
+            .pointer("/friendBaseline/snapshot")
+            .filter(|v| v.is_object())
+        {
+            self.roster.apply_baseline(snapshot);
+            self.roster_revision += 1;
+        }
+        if let Some(snapshot) = payload
+            .pointer("/favoritesBaseline/snapshot")
+            .filter(|v| v.is_object())
+        {
+            self.roster.apply_favorites(snapshot);
+            self.roster_revision += 1;
+        }
+        if let Some(endpoint) = payload.get("endpoint").and_then(Value::as_str) {
+            self.endpoint = endpoint.to_string();
+        }
+        self.phase_snapshot = payload.clone();
+    }
+
+    /// `authenticatedSessionProjection` / the combined snapshot's
+    /// `authenticatedSession`.
+    fn apply_session(&mut self, session: &Value) {
+        if let Some(user) = session.get("currentUserSnapshot").filter(|u| u.is_object()) {
+            self.current_user = user.clone();
+        }
+        if let Some(endpoint) = session
+            .get("endpoint")
+            .and_then(Value::as_str)
+            .filter(|e| !e.is_empty())
+        {
+            self.endpoint = endpoint.to_string();
+        }
+    }
+
+    /// `realtimeCurrentUserProjection`: merges the patch into the user.
+    fn apply_current_user_patch(&mut self, patch: &Value) {
+        let (Some(user), Some(patch)) = (self.current_user.as_object_mut(), patch.as_object())
+        else {
+            return;
+        };
+        for (k, v) in patch {
+            user.insert(k.clone(), v.clone());
+        }
+    }
+
+    fn apply_vrc_status(&mut self, payload: &Value) {
+        self.vrc_indicator = payload
+            .get("indicator")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+    }
+
+    /// `handleGameRunningUpdate` with a `HostSessionProjection`.
+    fn apply_game(&mut self, payload: &Value) {
+        let flag = |k: &str| payload.get(k).and_then(Value::as_bool).unwrap_or(false);
+        self.game_running = flag("isGameRunning");
+        self.steamvr_running = flag("isSteamVRRunning");
+    }
+
+    /// Starts reading runtime events and logs in with the saved account
+    /// (`executeReactAutoLogin`).
+    pub fn start(
+        this: &Entity<Self>,
+        backend: Backend,
+        mut events: mpsc::UnboundedReceiver<Event>,
+        cx: &mut App,
+    ) {
+        this.update(cx, |s, _| s.backend = Some(backend.clone()));
+        Self::hydrate(this, &backend, cx);
+        let session = this.downgrade();
+        cx.spawn(async move |cx| {
+            while let Some((name, payload)) = events.recv().await {
+                let ok = session.update(cx, |s, cx| {
+                    s.apply(&name, &payload);
+                    cx.notify();
+                });
+                if ok.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        let session = this.downgrade();
+        cx.spawn(async move |cx| {
+            let saved = backend.call(|h| h.saved_auth_snapshot()).await;
+            let user = match saved {
+                Some(Ok(snapshot)) => snapshot.last_user_logged_in.unwrap_or_default(),
+                Some(Err(error)) => {
+                    let _ = session.update(cx, |s, cx| {
+                        s.auth = format!("Saved login unreadable: {error}").into();
+                        cx.notify();
+                    });
+                    return;
+                }
+                None => return,
+            };
+            if user.is_empty() {
+                let _ = session.update(cx, |s, cx| {
+                    s.auth = "No saved login.".into();
+                    cx.notify();
+                });
+                return;
+            }
+            let _ = session.update(cx, |s, cx| {
+                s.auth = format!("Logging in as {user}…").into();
+                cx.notify();
+            });
+            let outcome = backend
+                .call_async(move |h| async move {
+                    h.start_auto_login(AutoLoginStartInput { user_id: user })
+                        .await
+                })
+                .await;
+            let text: SharedString = match outcome {
+                Some(Ok(outcome)) => serde_json::to_value(&outcome)
+                    .ok()
+                    .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_string))
+                    .unwrap_or_else(|| "done".into())
+                    .into(),
+                Some(Err(error)) => format!("Login failed: {error}").into(),
+                None => "Login task stopped.".into(),
+            };
+            let _ = session.update(cx, |s, cx| {
+                s.auth = text;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn apply(&mut self, name: &str, payload: &Value) {
+        self.events += 1;
+        // Debug aid: `VRCX0_NATIVE_DUMP=<dir>` writes each event's latest
+        // payload there.
+        if let Ok(dir) = std::env::var("VRCX0_NATIVE_DUMP") {
+            let path = std::path::Path::new(&dir).join(format!("{name}.json"));
+            let _ = std::fs::write(
+                path,
+                serde_json::to_string_pretty(payload).unwrap_or_default(),
+            );
+        }
+        match name {
+            "authenticatedRuntimePhase" => self.apply_phase(payload),
+            "vrcStatus" => self.apply_vrc_status(payload),
+            "updateIsGameRunning" => self.apply_game(payload),
+            // `handleRealtimeFeedProjection`: the signed-in user's entries.
+            "realtimeFeedProjection" => {
+                let owner = payload
+                    .get("ownerUserId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let any = |k: &str| {
+                    payload
+                        .get(k)
+                        .and_then(Value::as_array)
+                        .is_some_and(|a| !a.is_empty())
+                };
+                if owner == self.user_id.as_ref() && (any("upserts") || any("patches")) {
+                    self.feed_revision += 1;
+                }
+            }
+            "runtimeGroupInstancesProjection" => {
+                if let Some(list) = payload.get("instances").and_then(Value::as_array) {
+                    self.group_instance_count = list.len();
+                }
+            }
+            "gameLogProjection" => {
+                if let Some(location) = payload.get("currentLocation").and_then(Value::as_str) {
+                    self.current_location = location.to_string();
+                }
+            }
+            "realtimeFriendProjection" => {
+                self.roster.apply_projection(payload);
+                self.roster_revision += 1;
+            }
+            "authenticatedSessionProjection" => {
+                if let Some(session) = payload.get("session") {
+                    self.apply_session(session);
+                }
+            }
+            "realtimeCurrentUserProjection" => {
+                if let Some(patch) = payload.get("patch") {
+                    self.apply_current_user_patch(patch);
+                }
+            }
+            // `applyRealtimeStatus` (the epoch checks are the WebView's
+            // guard against stale listeners; this process has one).
+            "realtimeWsStatus" => match payload.get("status").and_then(Value::as_str) {
+                Some("connected") => self.ws_connected = true,
+                Some("error" | "authFailure" | "disconnected") => self.ws_connected = false,
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}

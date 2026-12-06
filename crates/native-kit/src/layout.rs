@@ -4,8 +4,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, font, point, prelude::*, px, AnyElement, App, ElementId, FontWeight, Hsla,
-    PathBuilder, Pixels, ScrollHandle, SharedString, StyleRefinement, TextRun, Window,
+    div, font, prelude::*, px, AnyElement, App, ElementId, FontWeight, ScrollHandle, SharedString,
+    StyleRefinement, TextRun, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 
@@ -116,41 +116,6 @@ impl RenderOnce for ScrollArea {
 
 // ------------------------------------------------------------ Empty
 
-/// A 1px dashed rounded border drawn as Chrome draws `border-dashed` (3px
-/// dashes, 2px gaps); GPUI's own dashed border uses a 2:1 pattern. Paints
-/// over the 1px (transparent) border of its parent.
-pub fn dashed_border(radius: Pixels, color: Hsla) -> impl IntoElement {
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            // Stroke along the middle of the outermost pixel row.
-            let h = px(0.5);
-            let (l, t) = (bounds.left() + h, bounds.top() + h);
-            let (r, b) = (bounds.right() - h, bounds.bottom() - h);
-            let rad = radius - h;
-            let corner = point(rad, rad);
-            let mut path = PathBuilder::stroke(px(1.)).dash_array(&[px(3.), px(2.)]);
-            path.move_to(point(l + rad, t));
-            path.line_to(point(r - rad, t));
-            path.arc_to(corner, px(0.), false, true, point(r, t + rad));
-            path.line_to(point(r, b - rad));
-            path.arc_to(corner, px(0.), false, true, point(r - rad, b));
-            path.line_to(point(l + rad, b));
-            path.arc_to(corner, px(0.), false, true, point(l, b - rad));
-            path.line_to(point(l, t + rad));
-            path.arc_to(corner, px(0.), false, true, point(l + rad, t));
-            if let Ok(path) = path.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .absolute()
-    .top(px(-1.))
-    .left(px(-1.))
-    .right(px(-1.))
-    .bottom(px(-1.))
-}
-
 /// `empty.tsx`: a centred icon (`EmptyMedia variant="icon"`), title and
 /// description in a `rounded-xl p-6` block. `bordered()` adds the dashed
 /// border (`<Empty className="border">`). Size it like a div.
@@ -246,9 +211,9 @@ impl RenderOnce for Empty {
         root.style().refine(&self.style);
         // The border takes its 1px on each side, as on the web.
         root.when(self.bordered, |el| {
-            el.border_1()
-                .border_color(gpui::transparent_black())
-                .child(dashed_border(radius_xl(), p.get("border")))
+            el.border_1().border_color(gpui::transparent_black()).child(
+                crate::components::dashed_border(1., p.get("border"), f32::from(radius_xl()), 1.),
+            )
         })
         .child(header)
     }

@@ -33,7 +33,8 @@ members = [
     "crates/mcp",
     "crates/integration-api",
     "crates/assistant",
-    "crates/native-kit"
+    "crates/native-kit",
+    "crates/native-app"
 ]
 default-members = [
     "src-tauri",

@@ -112,6 +112,7 @@ pub struct TextInput {
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
     fill: Option<(Hsla, Hsla)>,
+    compact: Option<(f32, f32, f32)>,
 }
 
 impl TextInput {
@@ -124,7 +125,14 @@ impl TextInput {
             prefix: None,
             suffix: None,
             fill: None,
+            compact: None,
         }
+    }
+    /// A smaller field restyled by its parent: `height`, text size and line
+    /// height (the side panel's filter: `h-7 text-xs`, 28 / 13 / 18).
+    pub fn compact(mut self, height: f32, text: f32, line: f32) -> Self {
+        self.compact = Some((height, text, line));
+        self
     }
     /// Background and border instead of the field's own (an `InputGroup`
     /// restyled by its parent, e.g. the command list's `bg-input/30
@@ -211,6 +219,12 @@ impl RenderOnce for TextInput {
             .w_full()
             .bg(bg)
             .border_color(border)
+            .when_some(self.compact, |el, (h, size, line)| {
+                el.h(px(h))
+                    .text_size(px(size))
+                    .line_height(px(line))
+                    .rounded(radius_md())
+            })
             .when(group_dim && !self.invalid, |el| {
                 el.text_color(p.alpha("foreground", 50.))
             });

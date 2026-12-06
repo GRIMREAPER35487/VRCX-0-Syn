@@ -1,0 +1,32 @@
+[package]
+name = "vrcx-0-native-app"
+version = "0.1.0"
+edition = "2021"
+license.workspace = true
+description = "VRCX-0 with a native (GPUI) UI on the desktop runtime"
+
+[[bin]]
+name = "vrcx-0-native"
+path = "src/main.rs"
+
+[dependencies]
+async-trait = { workspace = true }
+chrono = { workspace = true }
+gpui = { package = "gpui-pre", version = "=0.3.15" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.15" }
+gpui-component = "=0.12.0"
+rustls = { version = "0.23", features = ["aws_lc_rs"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
+tracing = { workspace = true }
+vrcx-0-application = { path = "../application" }
+vrcx-0-application-core = { path = "../application-core" }
+vrcx-0-contracts = { path = "../contracts" }
+vrcx-0-core = { path = "../core" }
+vrcx-0-native-kit = { path = "../native-kit" }
+vrcx-0-platform = { path = "../platform" }
+vrcx-0-runtime-host-desktop = { path = "../runtime-host-desktop" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

@@ -6,11 +6,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, SharedString,
-    Window,
+    div, prelude::*, px, transparent_black, AnyElement, App, ClickEvent, ElementId, FontWeight,
+    Hsla, SharedString, Window,
 };
 
-use crate::components::{icon, tab_stop, text_sm, Activate, Ring};
+use crate::components::{dashed_border, icon, tab_stop, text_sm, Activate, Ring};
 use crate::theme::{radius_md, theme, Palette};
 
 type ClickHandler = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -79,6 +79,8 @@ pub struct SidebarMenuButton {
     notified: bool,
     collapsed: bool,
     folder: Option<bool>,
+    dashed: bool,
+    disabled: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -96,6 +98,8 @@ impl SidebarMenuButton {
             notified: false,
             collapsed: false,
             folder: None,
+            dashed: false,
+            disabled: false,
             on_click: None,
         }
     }
@@ -105,6 +109,16 @@ impl SidebarMenuButton {
     }
     pub fn notified(mut self, notified: bool) -> Self {
         self.notified = notified;
+        self
+    }
+    /// `border border-dashed`: the header's New Dashboard button.
+    pub fn dashed(mut self, dashed: bool) -> Self {
+        self.dashed = dashed;
+        self
+    }
+    /// `disabled:pointer-events-none disabled:opacity-50`.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
     pub fn collapsed(mut self, collapsed: bool) -> Self {
@@ -142,12 +156,17 @@ impl RenderOnce for SidebarMenuButton {
             .rounded(radius_md())
             .overflow_hidden()
             .whitespace_nowrap()
-            .cursor_pointer()
             .text_color(if active { on } else { rest })
             .when(active, |el| el.bg(fill).font_weight(FontWeight::MEDIUM))
-            .hover(move |s| s.bg(fill).text_color(on))
+            .when(!self.disabled, |el| {
+                el.cursor_pointer()
+                    .hover(move |s| s.bg(fill).text_color(on))
+            })
             .when(self.collapsed, |el| el.w(px(32.)))
             .when(!self.collapsed, |el| el.w_full())
+            .when(self.dashed, |el| {
+                el.border_1().border_color(transparent_black())
+            })
             .child(nav_icon(&self.icon, self.notified, &group, active, &p));
         if !self.collapsed {
             el = el.child(div().flex_1().min_w_0().truncate().child(self.label));
@@ -163,6 +182,18 @@ impl RenderOnce for SidebarMenuButton {
                 );
             }
         }
+        if self.dashed {
+            // The global `* { border-color: var(--border) }`.
+            el = el.child(dashed_border(
+                1.,
+                p.get("border"),
+                f32::from(radius_md()),
+                1.,
+            ));
+        }
+        if self.disabled {
+            return el.opacity(0.5).into_any_element();
+        }
         let activate: Option<Activate> = self.on_click.clone();
         if let Some(f) = self.on_click {
             el = el.on_click(move |_: &ClickEvent, w, cx| f(w, cx));
@@ -176,6 +207,7 @@ impl RenderOnce for SidebarMenuButton {
             window,
             cx,
         )
+        .into_any_element()
     }
 }
 
@@ -321,6 +353,7 @@ pub struct Sidebar {
     id: ElementId,
     width: f32,
     collapsed: bool,
+    header: Vec<AnyElement>,
     content: Vec<AnyElement>,
     footer: Vec<AnyElement>,
 }
@@ -331,6 +364,7 @@ impl Sidebar {
             id: id.into(),
             width: SIDEBAR_WIDTH,
             collapsed: false,
+            header: Vec::new(),
             content: Vec::new(),
             footer: Vec::new(),
         }
@@ -341,6 +375,11 @@ impl Sidebar {
     }
     pub fn collapsed(mut self, collapsed: bool) -> Self {
         self.collapsed = collapsed;
+        self
+    }
+    /// Menu items for the `SidebarHeader` (`px-2 py-2`) over the content.
+    pub fn header(mut self, items: impl IntoIterator<Item = AnyElement>) -> Self {
+        self.header.extend(items);
         self
     }
     /// Menu items for the content's `SidebarMenu`.
@@ -372,6 +411,9 @@ impl RenderOnce for Sidebar {
             .bg(p.get("vrcx-0-sidebar-surface"))
             .border_r_1()
             .border_color(gpui::transparent_black())
+            .when(!self.header.is_empty(), |el| {
+                el.child(div().p(px(8.)).child(sidebar_menu(self.header)))
+            })
             .child(
                 div()
                     .id(self.id)

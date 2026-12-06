@@ -324,6 +324,7 @@ pub struct Button {
     disabled: bool,
     expanded: bool,
     icon: Option<SharedString>,
+    icon_end: Option<SharedString>,
     icon_size: Option<f32>,
     fg: Option<Hsla>,
     title: Option<SharedString>,
@@ -352,6 +353,7 @@ impl Button {
             disabled: false,
             expanded: false,
             icon: None,
+            icon_end: None,
             icon_size: None,
             fg: None,
             title: None,
@@ -369,6 +371,13 @@ impl Button {
     /// 16px, 12px for `icon-xs` (`[&_svg]:size-3`).
     pub fn icon_size(mut self, size: f32) -> Self {
         self.icon_size = Some(size);
+        self
+    }
+    /// A `size-4` icon after the label (`data-icon="inline-end"`, the
+    /// trigger's chevron), with the right padding 2px narrower
+    /// (`has-data-[icon=inline-end]:pr-2`).
+    pub fn icon_end(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon_end = Some(name.into());
         self
     }
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
@@ -548,6 +557,10 @@ impl RenderOnce for Button {
                 el.child(icon(&name, self.icon_size.unwrap_or(default), look.fg))
             })
             .when(!self.label.is_empty(), |el| el.child(self.label))
+            .when_some(self.icon_end, |el, name| {
+                el.pr(px((pad - 2.).max(0.)))
+                    .child(icon(&name, 16., look.fg))
+            })
             .when_some(self.title, |el, title| el.tooltip(title_tip(title)));
         if self.disabled {
             el = el.opacity(0.5);
@@ -943,6 +956,7 @@ impl RenderOnce for Tabs {
 pub struct ToggleGroup {
     id: ElementId,
     items: Vec<SharedString>,
+    icons: Vec<SharedString>,
     selected: Option<usize>,
     on_select: Option<SelectHandler>,
 }
@@ -955,9 +969,17 @@ impl ToggleGroup {
         Self {
             id: id.into(),
             items: items.into_iter().map(Into::into).collect(),
+            icons: Vec::new(),
             selected: None,
             on_select: None,
         }
+    }
+    /// A `size-4` icon before each item's label (`data-icon="inline-start"`);
+    /// items with an empty label show the icon alone (`ToolbarSegmented
+    /// iconOnly`, the label as its accessible name).
+    pub fn icons(mut self, icons: impl IntoIterator<Item = impl Into<SharedString>>) -> Self {
+        self.icons = icons.into_iter().map(Into::into).collect();
+        self
     }
     pub fn selected(mut self, index: Option<usize>) -> Self {
         self.selected = index;
@@ -1016,7 +1038,10 @@ impl RenderOnce for ToggleGroup {
                 if end { r } else { zero },
                 if first { r } else { zero },
             )
-            .child(label);
+            .when_some(self.icons.get(index).cloned(), |el, name| {
+                el.gap(px(6.)).child(icon(&name, 16., p.get("foreground")))
+            })
+            .when(!label.is_empty(), |el| el.child(label));
             if self.selected == Some(index) {
                 item = item.bg(pressed);
             } else {

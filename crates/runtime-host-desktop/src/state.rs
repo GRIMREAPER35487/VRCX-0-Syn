@@ -388,6 +388,13 @@ impl DesktopRuntimeHostState {
         &self.local_data
     }
 
+    /// Downloads an image through the VRChat web client (its cookies, user
+    /// agent and proxy), as the WebView's `<img>` loads would. For hosts
+    /// that draw images themselves.
+    pub async fn fetch_image(&self, url: &str) -> vrcx_0_application_core::Result<Vec<u8>> {
+        self.runtime.web_client().fetch_image(url).await
+    }
+
     pub fn data_dir(&self) -> &DesktopDataDirRuntime {
         &self.data_dir
     }

@@ -1,0 +1,1056 @@
+//! The friend roster the side panel lists: `friendRosterStore` (records with
+//! their `$presence`, the backend's section order), the favourites from
+//! `favoriteStore`, and `FriendsSidebar`'s row building
+//! (`friendsSidebarModel.ts`, `friendsSidebarVirtualRowBuilder.ts`,
+//! `sameInstanceFriends.ts`, the comparators in `shared/utils/compare.ts`
+//! and `friend.ts`).
+
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet};
+
+use serde_json::Value;
+use vrcx_0_core::location::parse_location;
+
+/// `$presence.kind`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Online,
+    PendingOffline,
+    Active,
+    Offline,
+}
+
+/// A parsed location as the presence carries it (`ParsedLocation`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Place {
+    pub tag: String,
+    pub is_offline: bool,
+    pub is_private: bool,
+    pub is_traveling: bool,
+    pub is_real_instance: bool,
+    pub world_id: String,
+    pub instance_id: String,
+    pub access_type_name: String,
+    pub region: String,
+    pub group_id: String,
+    pub strict: bool,
+    pub age_gate: bool,
+}
+
+impl Place {
+    fn from_value(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        let s = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let b = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
+        Some(Self {
+            tag: s("tag"),
+            is_offline: b("isOffline"),
+            is_private: b("isPrivate"),
+            is_traveling: b("isTraveling"),
+            is_real_instance: b("isRealInstance"),
+            world_id: s("worldId"),
+            instance_id: s("instanceId"),
+            access_type_name: s("accessTypeName"),
+            region: s("region"),
+            group_id: s("groupId"),
+            strict: b("strict"),
+            age_gate: b("ageGate"),
+        })
+    }
+
+    /// `parseLocation(tag)`.
+    pub fn parse(tag: &str) -> Self {
+        let parsed = parse_location(tag);
+        let v = serde_json::to_value(&parsed).unwrap_or(Value::Null);
+        Self::from_value(&v).unwrap_or_default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Presence {
+    pub kind: Kind,
+    pub location: Option<Place>,
+    pub traveling_to: Option<Place>,
+    pub online_since_ms: Option<f64>,
+}
+
+impl Presence {
+    pub const OFFLINE: Presence = Presence {
+        kind: Kind::Offline,
+        location: None,
+        traveling_to: None,
+        online_since_ms: None,
+    };
+
+    fn from_view(view: &Value) -> Self {
+        let kind = match view.get("kind").and_then(Value::as_str) {
+            Some("online") => Kind::Online,
+            Some("pendingOffline") => Kind::PendingOffline,
+            Some("active") => Kind::Active,
+            _ => Kind::Offline,
+        };
+        let place = view.get("place");
+        Self {
+            kind,
+            location: place
+                .and_then(|p| p.get("location"))
+                .and_then(Place::from_value),
+            traveling_to: place
+                .and_then(|p| p.get("travelingTo"))
+                .and_then(Place::from_value),
+            online_since_ms: view.get("onlineSinceMs").and_then(Value::as_f64),
+        }
+    }
+
+    /// `presenceSection`.
+    pub fn section(&self) -> Section {
+        match self.kind {
+            Kind::Online | Kind::PendingOffline => Section::Online,
+            Kind::Active => Section::Active,
+            Kind::Offline => Section::Offline,
+        }
+    }
+
+    /// `presencePlace(view)?.location` (online and pending-offline only).
+    fn place(&self) -> Option<&Place> {
+        matches!(self.kind, Kind::Online | Kind::PendingOffline)
+            .then_some(self.location.as_ref())
+            .flatten()
+    }
+
+    /// `presenceLocationTag`.
+    pub fn location_tag(&self, prefer_traveling: bool, require_instance: bool) -> String {
+        let Some(location) = self.place() else {
+            return if require_instance { "" } else { "offline" }.into();
+        };
+        if location.is_private {
+            return if require_instance { "" } else { "private" }.into();
+        }
+        if location.is_traveling {
+            if let Some(to) = self
+                .traveling_to
+                .as_ref()
+                .filter(|t| prefer_traveling && t.is_real_instance)
+            {
+                return to.tag.clone();
+            }
+            return if require_instance { "" } else { "traveling" }.into();
+        }
+        if !location.is_real_instance {
+            return String::new();
+        }
+        if require_instance && (location.world_id.is_empty() || location.instance_id.is_empty()) {
+            return String::new();
+        }
+        location.tag.clone()
+    }
+
+    /// `presenceTravelingTag`.
+    pub fn traveling_tag(&self) -> String {
+        match (self.place(), &self.traveling_to) {
+            (Some(l), Some(to)) if l.is_traveling && to.is_real_instance => to.tag.clone(),
+            _ => String::new(),
+        }
+    }
+
+    /// `presenceLiveInstanceTag`.
+    pub fn live_instance_tag(&self, prefer_traveling: bool) -> String {
+        if self.kind == Kind::Online {
+            self.location_tag(prefer_traveling, true)
+        } else {
+            String::new()
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Section {
+    Online,
+    Active,
+    Offline,
+}
+
+/// `TrustColorKey`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trust {
+    Untrusted,
+    Basic,
+    Known,
+    Trusted,
+    Veteran,
+    Vip,
+    Troll,
+}
+
+impl Trust {
+    pub fn key(self) -> &'static str {
+        match self {
+            Trust::Untrusted => "untrusted",
+            Trust::Basic => "basic",
+            Trust::Known => "known",
+            Trust::Trusted => "trusted",
+            Trust::Veteran => "veteran",
+            Trust::Vip => "vip",
+            Trust::Troll => "troll",
+        }
+    }
+}
+
+/// A friend record (`FriendRecord` with `$presence`), the fields the side
+/// panel reads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Friend {
+    pub id: String,
+    pub display_name: String,
+    pub username: String,
+    pub status: String,
+    pub status_description: String,
+    pub icon_url: String,
+    pub last_activity: String,
+    pub last_login: String,
+    pub trust: Trust,
+    pub is_friend: bool,
+    pub nameplate: String,
+    pub presence: Presence,
+}
+
+fn str_field(v: &Value, k: &str) -> String {
+    v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+/// `resolveTrustColorKey`: moderators are vip, trolls troll, else the
+/// `$trustClass` (`x-tag-known` and so on).
+fn trust_of(record: &Value) -> Trust {
+    let flag = |k: &str| record.get(k).and_then(Value::as_bool).unwrap_or(false);
+    if flag("$isModerator") {
+        return Trust::Vip;
+    }
+    if flag("$isTroll") || flag("$isProbableTroll") {
+        return Trust::Troll;
+    }
+    let class = record
+        .get("$trustClass")
+        .or_else(|| record.get("trustClass"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    match class.strip_prefix("x-tag-").unwrap_or(class) {
+        "basic" => Trust::Basic,
+        "known" => Trust::Known,
+        "trusted" => Trust::Trusted,
+        "veteran" => Trust::Veteran,
+        "vip" => Trust::Vip,
+        "troll" => Trust::Troll,
+        _ => Trust::Untrusted,
+    }
+}
+
+impl Friend {
+    pub fn from_record(record: &Value, presence: Option<&Value>) -> Option<Self> {
+        let id = str_field(record, "id");
+        if id.is_empty() {
+            return None;
+        }
+        Some(Self {
+            display_name: str_field(record, "displayName"),
+            username: str_field(record, "username"),
+            status: str_field(record, "status"),
+            status_description: str_field(record, "statusDescription"),
+            icon_url: str_field(record, "iconUrl"),
+            last_activity: str_field(record, "last_activity"),
+            last_login: str_field(record, "last_login"),
+            trust: trust_of(record),
+            is_friend: record
+                .get("isFriend")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            nameplate: str_field(record, "nameplateEffect"),
+            presence: presence
+                .map(Presence::from_view)
+                .unwrap_or(Presence::OFFLINE),
+            id,
+        })
+    }
+
+    /// `friendName` in `getFriendsSortFunction`.
+    fn sort_name(&self) -> &str {
+        [
+            self.display_name.as_str(),
+            self.username.as_str(),
+            self.id.as_str(),
+        ]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+    }
+
+    /// The row's name: display name, username, id, or "Unknown".
+    pub fn shown_name(&self) -> &str {
+        let name = self.sort_name();
+        if name.is_empty() {
+            "Unknown"
+        } else {
+            name
+        }
+    }
+}
+
+// ---------------------------------------------------------------- Sorting
+
+/// `normalizeUserStatus` + `userStatusFromValue`.
+pub fn status_of(value: &str) -> &'static str {
+    match value.trim().to_lowercase().as_str() {
+        "join me" => "join me",
+        "active" => "active",
+        "ask me" => "ask me",
+        "busy" => "busy",
+        "offline" => "offline",
+        _ => "",
+    }
+}
+
+/// `sortStatus`: join me, active, ask me, busy, offline; unknowns tie.
+pub fn sort_status(a: &str, b: &str) -> Ordering {
+    let rank = |s: &str| match s {
+        "join me" => Some(0),
+        "active" => Some(1),
+        "ask me" => Some(2),
+        "busy" => Some(3),
+        "offline" => Some(4),
+        _ => None,
+    };
+    match (rank(a), rank(b)) {
+        (Some(x), Some(y)) => x.cmp(&y),
+        _ => Ordering::Equal,
+    }
+}
+
+/// `String.prototype.localeCompare` as ICU's root collation orders plain
+/// names: case-insensitively first, then lower case before upper.
+pub fn locale_compare(a: &str, b: &str) -> Ordering {
+    let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
+    fold(a).cmp(&fold(b)).then_with(|| b.cmp(a))
+}
+
+/// `compareActivityValues` on strings: later first, empty first of all.
+fn compare_activity(a: &str, b: &str) -> Ordering {
+    if a < b || (!a.is_empty() && b.is_empty()) {
+        return Ordering::Greater;
+    }
+    if a > b || (a.is_empty() && !b.is_empty()) {
+        return Ordering::Less;
+    }
+    Ordering::Equal
+}
+
+fn compare_activity_ms(a: f64, b: f64) -> Ordering {
+    if a < b {
+        Ordering::Greater
+    } else if a > b {
+        Ordering::Less
+    } else {
+        Ordering::Equal
+    }
+}
+
+/// The comparator `getFriendsSortFunction(methods, context)` builds.
+pub fn sort_friends(
+    rows: &mut [&Friend],
+    methods: &[String],
+    stay_since: &dyn Fn(&str) -> Option<f64>,
+) {
+    if methods.is_empty() {
+        return;
+    }
+    rows.sort_by(|a, b| {
+        for method in methods {
+            let res = compare_by(method, a, b, stay_since);
+            if res != Ordering::Equal {
+                return res;
+            }
+        }
+        Ordering::Equal
+    });
+}
+
+fn is_online(f: &Friend) -> bool {
+    f.presence.section() == Section::Online
+}
+
+fn compare_by(
+    method: &str,
+    a: &Friend,
+    b: &Friend,
+    stay_since: &dyn Fn(&str) -> Option<f64>,
+) -> Ordering {
+    match method {
+        "Sort Alphabetically" => locale_compare(a.sort_name(), b.sort_name()),
+        "Sort Private to Bottom" => {
+            let private = |f: &Friend| f.presence.place().is_some_and(|p| p.is_private);
+            match (private(a), private(b)) {
+                (x, y) if x == y => Ordering::Equal,
+                (true, _) => Ordering::Greater,
+                _ => Ordering::Less,
+            }
+        }
+        "Sort by Status" => {
+            let off = |f: &Friend| f.presence.kind == Kind::Offline;
+            match (off(a), off(b)) {
+                (true, false) => Ordering::Greater,
+                (false, true) => Ordering::Less,
+                (true, true) => Ordering::Equal,
+                _ if a.status == b.status => Ordering::Equal,
+                _ => sort_status(&a.status, &b.status),
+            }
+        }
+        "Sort by Last Active" => {
+            if is_online(a) && is_online(b) {
+                let since = |f: &Friend| f.presence.online_since_ms.unwrap_or(0.);
+                let (x, y) = (since(a), since(b));
+                if x != 0. && y != 0. && x == y {
+                    return compare_activity(&a.last_login, &b.last_login);
+                }
+                return compare_activity_ms(x, y);
+            }
+            compare_activity(&a.last_activity, &b.last_activity)
+        }
+        // `lastSeen` comes from the friend log; without it every friend
+        // ties, as the WebView does before that loads.
+        "Sort by Last Seen" => Ordering::Equal,
+        "Sort by Time in Instance" => {
+            let pending = |f: &Friend| f.presence.kind == Kind::PendingOffline;
+            if pending(a) != pending(b) {
+                return if pending(a) {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                };
+            }
+            if a.presence.kind != Kind::Online || b.presence.kind != Kind::Online {
+                return Ordering::Equal;
+            }
+            // `compareByLocationAt(b, a, stayStart(b), stayStart(a))`.
+            let traveling = |f: &Friend| f.presence.place().is_some_and(|p| p.is_traveling);
+            let (bt, at) = (traveling(b), traveling(a));
+            if bt != at {
+                return if bt {
+                    Ordering::Greater
+                } else {
+                    Ordering::Less
+                };
+            }
+            if bt {
+                return Ordering::Equal;
+            }
+            match (stay_since(&b.id), stay_since(&a.id)) {
+                (Some(x), Some(y)) if x < y => Ordering::Less,
+                (Some(x), Some(y)) if x > y => Ordering::Greater,
+                _ => Ordering::Equal,
+            }
+        }
+        "Sort by Location" => {
+            if !is_online(a) || !is_online(b) {
+                return Ordering::Equal;
+            }
+            let tag = |f: &Friend| {
+                f.presence
+                    .place()
+                    .map(|p| p.tag.clone())
+                    .unwrap_or_default()
+            };
+            locale_compare(&tag(a), &tag(b))
+        }
+        _ => Ordering::Equal,
+    }
+}
+
+/// `activeStatusRank` + `compareByActiveStatus`.
+fn compare_active_status(a: &Friend, b: &Friend) -> Ordering {
+    let rank = |f: &Friend| match status_of(&f.status) {
+        s @ ("join me" | "ask me" | "busy") => s,
+        _ => "active",
+    };
+    sort_status(rank(a), rank(b))
+}
+
+// ---------------------------------------------------------------- Roster
+
+/// `friendLocationTimeStore` entries: where a friend is and since when.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LocationTime {
+    pub location: String,
+    pub since_ms: Option<f64>,
+    /// `gameLog` (seen in our instance) or `realtime`.
+    pub source: String,
+}
+
+#[derive(Default)]
+pub struct Roster {
+    pub friends: HashMap<String, Friend>,
+    /// Insertion order (`Object.keys(friendsById)`).
+    order: Vec<String>,
+    /// The backend's section order.
+    sections: [Vec<String>; 3],
+    pub location_times: HashMap<String, LocationTime>,
+    /// `favoriteFriendIds` and the local favourites.
+    pub favorites: HashSet<String>,
+    /// `groupedFavoriteFriendIdsByGroupKey`.
+    pub favorite_groups: HashMap<String, Vec<String>>,
+    pub loaded: bool,
+}
+
+impl Roster {
+    /// `friendBaseline.snapshot`: replaces the roster.
+    pub fn apply_baseline(&mut self, snapshot: &Value) {
+        self.friends.clear();
+        self.order.clear();
+        let presence = snapshot.get("presenceById");
+        if let Some(map) = snapshot.get("friendsById").and_then(Value::as_object) {
+            for (raw_id, record) in map {
+                let view = presence
+                    .and_then(|p| p.get(raw_id))
+                    .and_then(|e| e.get("view"));
+                if let Some(friend) = Friend::from_record(record, view) {
+                    self.order.push(friend.id.clone());
+                    self.friends.insert(friend.id.clone(), friend);
+                }
+            }
+        }
+        let ids = |k: &str| -> Vec<String> {
+            snapshot
+                .pointer(&format!("/ordering/{k}"))
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        self.sections = [ids("onlineIds"), ids("activeIds"), ids("offlineIds")];
+        self.loaded = true;
+    }
+
+    /// `realtimeFriendProjection`: record/presence patches and removals.
+    pub fn apply_projection(&mut self, payload: &Value) {
+        for patch in payload
+            .get("patches")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let id = str_field(patch, "userId");
+            let record = patch.get("record");
+            let view = patch.get("presence").and_then(|p| p.get("view"));
+            let existing = self.friends.get(&id).cloned();
+            let next = match (record.filter(|r| r.is_object()), existing) {
+                (Some(record), prev) => Friend::from_record(record, view).map(|mut f| {
+                    if view.is_none() {
+                        if let Some(prev) = prev {
+                            f.presence = prev.presence;
+                        }
+                    }
+                    f
+                }),
+                (None, Some(mut prev)) => {
+                    if let Some(view) = view {
+                        prev.presence = Presence::from_view(view);
+                    }
+                    Some(prev)
+                }
+                (None, None) => None,
+            };
+            if let Some(friend) = next {
+                if !self.friends.contains_key(&friend.id) {
+                    self.order.push(friend.id.clone());
+                }
+                self.friends.insert(friend.id.clone(), friend);
+            }
+        }
+        for removal in payload
+            .get("removals")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let id = removal
+                .as_str()
+                .map(String::from)
+                .unwrap_or_else(|| str_field(removal, "userId"));
+            self.friends.remove(&id);
+            self.order.retain(|o| o != &id);
+        }
+        if let Some(times) = payload
+            .get("locationTimeSnapshot")
+            .and_then(Value::as_array)
+        {
+            for t in times {
+                self.location_times.insert(
+                    str_field(t, "userId"),
+                    LocationTime {
+                        location: str_field(t, "location"),
+                        since_ms: t.get("sinceMs").and_then(Value::as_f64),
+                        source: str_field(t, "source"),
+                    },
+                );
+            }
+        }
+        if payload
+            .get("patches")
+            .and_then(Value::as_array)
+            .is_some_and(|p| !p.is_empty())
+        {
+            self.loaded = true;
+        }
+    }
+
+    /// `favoritesBaseline.snapshot`.
+    pub fn apply_favorites(&mut self, snapshot: &Value) {
+        let ids = |v: Option<&Value>| -> Vec<String> {
+            v.and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .map(String::from)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut set: HashSet<String> = ids(snapshot.get("favoriteFriendIds")).into_iter().collect();
+        // `buildFavoriteIdSet`: the local favourite groups' members too.
+        if let Some(local) = snapshot
+            .get("localFriendFavorites")
+            .and_then(Value::as_object)
+        {
+            for members in local.values() {
+                set.extend(ids(Some(members)));
+            }
+        }
+        self.favorites = set;
+        self.favorite_groups = snapshot
+            .get("groupedFavoriteFriendIdsByGroupKey")
+            .and_then(Value::as_object)
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), ids(Some(v)))).collect())
+            .unwrap_or_default();
+    }
+
+    /// `rosterOrdering`: the backend's order, then anyone it missed, each in
+    /// the section their presence puts them now.
+    pub fn ordering(&self) -> [Vec<&Friend>; 3] {
+        let mut buckets: [Vec<&Friend>; 3] = [Vec::new(), Vec::new(), Vec::new()];
+        let mut placed: HashSet<&str> = HashSet::new();
+        let ids = self.sections.iter().flatten().chain(self.order.iter());
+        for id in ids {
+            if let Some(f) = self.friends.get(id) {
+                if placed.insert(f.id.as_str()) {
+                    let i = match f.presence.section() {
+                        Section::Online => 0,
+                        Section::Active => 1,
+                        Section::Offline => 2,
+                    };
+                    buckets[i].push(f);
+                }
+            }
+        }
+        buckets
+    }
+}
+
+// ---------------------------------------------------------------- Rows
+
+/// Side panel preferences (`SidebarPreferences`) and open sections.
+#[derive(Clone, Debug)]
+pub struct Prefs {
+    pub group_by_instance: bool,
+    pub hide_friends_in_same_instance: bool,
+    pub same_instance_above_favorites: bool,
+    pub compact_rows: bool,
+    pub sort_methods: Vec<String>,
+    /// `sidebarFavoriteGroups`: favourite group keys to show (all when
+    /// empty).
+    pub favorite_groups: Vec<String>,
+    pub open: HashMap<&'static str, bool>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self {
+            group_by_instance: true,
+            hide_friends_in_same_instance: true,
+            same_instance_above_favorites: false,
+            compact_rows: false,
+            sort_methods: vec!["Sort by Status".into(), "Sort Alphabetically".into()],
+            favorite_groups: Vec::new(),
+            open: [
+                ("favorites", true),
+                ("online", true),
+                ("active", false),
+                ("offline", true),
+                ("sameInstance", true),
+            ]
+            .into_iter()
+            .collect(),
+        }
+    }
+}
+
+impl Prefs {
+    pub fn is_open(&self, id: &str) -> bool {
+        self.open.get(id).copied().unwrap_or(true)
+    }
+}
+
+/// `SidebarVirtualRow`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Row {
+    Section {
+        id: &'static str,
+        title_key: &'static str,
+        count: Option<usize>,
+        open: bool,
+    },
+    InstanceHeader {
+        location: String,
+        count: usize,
+        current: bool,
+    },
+    Friend {
+        id: String,
+        section: &'static str,
+        grouped: bool,
+    },
+    Skeleton,
+    Footer,
+}
+
+/// `normalizeSidebarFilterQuery` + `friendMatchesSidebarFilterQuery`.
+fn matches_query(f: &Friend, query: &str) -> bool {
+    query.is_empty()
+        || [&f.display_name, &f.username]
+            .iter()
+            .any(|v| v.to_lowercase().contains(query))
+}
+
+/// `buildFriendsSidebarVirtualRows` for the Friends tab.
+pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location: &str) -> Vec<Row> {
+    let query = query.trim().to_lowercase();
+    let [online, active, offline] = roster.ordering();
+    fn keep<'a>(list: Vec<&'a Friend>, query: &str) -> Vec<&'a Friend> {
+        list.into_iter()
+            .filter(|f| matches_query(f, query))
+            .collect()
+    }
+    let (online, active, offline) = (
+        keep(online, &query),
+        keep(active, &query),
+        keep(offline, &query),
+    );
+    let all: Vec<&Friend> = online
+        .iter()
+        .chain(&active)
+        .chain(&offline)
+        .copied()
+        .collect();
+    fn sorted_by<'a>(mut list: Vec<&'a Friend>, roster: &Roster, prefs: &Prefs) -> Vec<&'a Friend> {
+        let stay = |id: &str| roster.location_times.get(id).and_then(|t| t.since_ms);
+        sort_friends(&mut list, &prefs.sort_methods, &stay);
+        list
+    }
+    let sorted = |list| sorted_by(list, roster, prefs);
+
+    if !roster.loaded && all.is_empty() {
+        let mut rows = vec![Row::Skeleton; 6];
+        rows.push(Row::Footer);
+        return rows;
+    }
+
+    // Same-instance groups (`buildSameInstanceFriendGroups`).
+    let groups = if prefs.group_by_instance {
+        same_instance_groups(&sorted(all.clone()), roster, current_location)
+    } else {
+        Vec::new()
+    };
+    let same_ids: HashSet<&str> = groups
+        .iter()
+        .flat_map(|(_, list, _)| list.iter().map(|f| f.id.as_str()))
+        .collect();
+    let hidden =
+        |f: &&Friend| prefs.hide_friends_in_same_instance && same_ids.contains(f.id.as_str());
+
+    // `sidebarFavoriteGroups` narrows the favourites when it names groups
+    // that exist.
+    let known: Vec<&String> = prefs
+        .favorite_groups
+        .iter()
+        .filter(|k| roster.favorite_groups.contains_key(*k))
+        .collect();
+    let selected: HashSet<String> = if known.is_empty() {
+        roster.favorites.clone()
+    } else {
+        known
+            .iter()
+            .flat_map(|k| roster.favorite_groups[*k].iter().cloned())
+            .collect()
+    };
+    let favorite_rows = sorted(
+        all.iter()
+            .copied()
+            .filter(|f| {
+                selected.contains(&f.id) && f.presence.section() == Section::Online && !hidden(f)
+            })
+            .collect(),
+    );
+    let online_rows = sorted(
+        online
+            .into_iter()
+            .filter(|f| !selected.contains(&f.id) && !hidden(f))
+            .collect(),
+    );
+    let mut active_rows = sorted(active.into_iter().filter(|f| !hidden(f)).collect());
+    active_rows.sort_by(|a, b| compare_active_status(a, b));
+    let offline_rows = sorted(offline.into_iter().filter(|f| !hidden(f)).collect());
+
+    let mut rows = Vec::new();
+    let friends = |rows: &mut Vec<Row>, section: &'static str, list: &[&Friend], grouped: bool| {
+        rows.extend(list.iter().map(|f| Row::Friend {
+            id: f.id.clone(),
+            section,
+            grouped,
+        }));
+    };
+    let push_same = |rows: &mut Vec<Row>| {
+        if groups.is_empty() {
+            return;
+        }
+        let open = prefs.is_open("sameInstance");
+        rows.push(Row::Section {
+            id: "sameInstance",
+            title_key: "side_panel.same_instance",
+            count: None,
+            open,
+        });
+        if open {
+            for (location, list, current) in &groups {
+                rows.push(Row::InstanceHeader {
+                    location: location.clone(),
+                    count: list.len(),
+                    current: *current,
+                });
+                friends(rows, "sameInstance", list, true);
+            }
+        }
+    };
+    let push_favorites = |rows: &mut Vec<Row>| {
+        if favorite_rows.is_empty() {
+            return;
+        }
+        let open = prefs.is_open("favorites");
+        rows.push(Row::Section {
+            id: "favorites",
+            title_key: "side_panel.favorite",
+            count: Some(favorite_rows.len()),
+            open,
+        });
+        if open {
+            friends(rows, "favorites", &favorite_rows, false);
+        }
+    };
+    if prefs.same_instance_above_favorites {
+        push_same(&mut rows);
+        push_favorites(&mut rows);
+    } else {
+        push_favorites(&mut rows);
+        push_same(&mut rows);
+    }
+    for (id, key, list) in [
+        ("online", "side_panel.online", &online_rows),
+        ("active", "side_panel.active", &active_rows),
+        ("offline", "side_panel.offline", &offline_rows),
+    ] {
+        let open = prefs.is_open(id);
+        rows.push(Row::Section {
+            id,
+            title_key: key,
+            count: Some(list.len()),
+            open,
+        });
+        if open {
+            friends(&mut rows, id, list, false);
+        }
+    }
+    if all.is_empty() && roster.loaded {
+        rows.extend(std::iter::repeat_n(Row::Skeleton, 4));
+    }
+    rows.push(Row::Footer);
+    rows
+}
+
+/// `buildSameInstanceFriendGroups` (without the current user, so another
+/// instance needs two friends; ours needs one).
+fn same_instance_groups<'a>(
+    sorted: &[&'a Friend],
+    roster: &Roster,
+    current_location: &str,
+) -> Vec<(String, Vec<&'a Friend>, bool)> {
+    let mut groups: Vec<(String, Vec<&'a Friend>)> = Vec::new();
+    for f in sorted {
+        let time = roster.location_times.get(&f.id);
+        let local = time
+            .filter(|t| t.source == "gameLog")
+            .map(|t| t.location.clone())
+            .unwrap_or_default();
+        if local.is_empty() && f.presence.kind != Kind::Online {
+            continue;
+        }
+        let location = if !local.is_empty() {
+            local
+        } else if let Some(t) = time {
+            t.location.clone()
+        } else {
+            f.presence.live_instance_tag(true)
+        };
+        if !Place::parse(&location).is_real_instance {
+            continue;
+        }
+        match groups.iter_mut().find(|(l, _)| *l == location) {
+            Some((_, list)) => list.push(f),
+            None => groups.push((location, vec![f])),
+        }
+    }
+    let mut out: Vec<(String, Vec<&Friend>, bool)> = groups
+        .into_iter()
+        .filter(|(location, list)| {
+            let min = if !current_location.is_empty() && location == current_location {
+                1
+            } else {
+                2
+            };
+            list.len() >= min
+        })
+        .map(|(location, list)| {
+            let current = !current_location.is_empty() && location == current_location;
+            (location, list, current)
+        })
+        .collect();
+    out.sort_by_key(|g| std::cmp::Reverse(g.1.len()));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn friend(id: &str, name: &str, status: &str, kind: &str, tag: &str) -> Value {
+        json!({ "userId": id, "record": { "id": id, "displayName": name, "status": status },
+            "presence": { "rev": 1, "view": if kind == "online" {
+                json!({ "kind": "online", "platform": "standalonewindows", "onlineSinceMs": null,
+                    "place": { "location": serde_json::to_value(parse_location(tag)).unwrap(), "travelingTo": null } })
+            } else { json!({ "kind": kind }) } } })
+    }
+
+    #[test]
+    fn sections_sort_and_favorites() {
+        let mut roster = Roster::default();
+        roster.apply_projection(&json!({ "patches": [
+            friend("usr_b", "bob", "busy", "online", "private"),
+            friend("usr_a", "Amy", "join me", "online", "private"),
+            friend("usr_c", "cat", "ask me", "active", ""),
+            friend("usr_d", "Dan", "active", "active", ""),
+            friend("usr_e", "eve", "offline", "offline", ""),
+            friend("usr_f", "Fay", "active", "online", "private"),
+        ]}));
+        roster.apply_favorites(&json!({ "favoriteFriendIds": ["usr_f"] }));
+        let rows = build_rows(&roster, &Prefs::default(), "", "");
+        let ids: Vec<String> = rows
+            .iter()
+            .map(|r| match r {
+                Row::Section { id, count, .. } => format!("[{id} {}]", count.unwrap_or(0)),
+                Row::Friend { id, .. } => id.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "[favorites 1]",
+                "usr_f",
+                "[online 2]",
+                "usr_a",
+                "usr_b",
+                "[active 2]",
+                "[offline 1]",
+                "usr_e",
+                "Footer"
+            ]
+        );
+        let filtered = build_rows(&roster, &Prefs::default(), "  AM ", "");
+        assert!(filtered.contains(&Row::Friend {
+            id: "usr_a".into(),
+            section: "online",
+            grouped: false
+        }));
+        assert!(!filtered
+            .iter()
+            .any(|r| matches!(r, Row::Friend { id, .. } if id == "usr_b")));
+    }
+
+    #[test]
+    fn active_rows_rank_by_status_and_same_instance_groups() {
+        let mut roster = Roster::default();
+        let tag = "wrld_1:123~region(us)";
+        roster.apply_projection(&json!({ "patches": [
+            friend("usr_c", "cat", "ask me", "active", ""),
+            friend("usr_d", "Dan", "join me", "active", ""),
+            friend("usr_x", "Xi", "active", "online", tag),
+            friend("usr_y", "Yu", "active", "online", tag),
+        ]}));
+        let mut prefs = Prefs::default();
+        prefs.open.insert("active", true);
+        let rows = build_rows(&roster, &prefs, "", "");
+        assert!(matches!(
+            &rows[0],
+            Row::Section {
+                id: "sameInstance",
+                ..
+            }
+        ));
+        assert!(matches!(
+            &rows[1],
+            Row::InstanceHeader {
+                count: 2,
+                current: false,
+                ..
+            }
+        ));
+        let active: Vec<&str> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Friend {
+                    id,
+                    section: "active",
+                    ..
+                } => Some(id.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(active, ["usr_d", "usr_c"]);
+        // Grouped friends leave the online list.
+        assert!(rows.contains(&Row::Section {
+            id: "online",
+            title_key: "side_panel.online",
+            count: Some(0),
+            open: true
+        }));
+    }
+
+    #[test]
+    fn location_tags() {
+        let p = Presence::from_view(&json!({ "kind": "online", "place": {
+            "location": serde_json::to_value(parse_location("traveling")).unwrap(),
+            "travelingTo": serde_json::to_value(parse_location("wrld_1:5")).unwrap() } }));
+        assert_eq!(p.location_tag(false, false), "traveling");
+        assert_eq!(p.traveling_tag(), "wrld_1:5");
+        assert_eq!(Presence::OFFLINE.location_tag(false, false), "offline");
+    }
+}

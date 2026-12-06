@@ -12004,6 +12004,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "vrcx-0-native-app"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "gpui-component",
+ "gpui-pre",
+ "gpui-pre-platform",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "vrcx-0-application",
+ "vrcx-0-application-core",
+ "vrcx-0-contracts",
+ "vrcx-0-core",
+ "vrcx-0-native-kit",
+ "vrcx-0-platform",
+ "vrcx-0-runtime-host-desktop",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "vrcx-0-native-kit"
 version = "0.1.0"
 dependencies = [
