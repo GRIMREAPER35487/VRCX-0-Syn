@@ -63,11 +63,13 @@ import { CHAT_PAGES, ChatSpecimens } from './chat';
 import { CODE_PAGES, CodeSpecimens } from './code';
 import { EXTRA_PAGES, ExtraSpecimens } from './extras';
 import { FormSpecimens } from './forms';
+import { IMAGES_PAGES, ImagesSpecimens } from './images';
 import { LayoutSpecimens } from './layout';
 import { MENUBAR_PAGES, MenubarSpecimens } from './menubar';
 import { PANEL_PAGES, PanelSpecimens } from './panels';
 import { SIDEBAR_PAGES, SidebarSpecimens } from './sidebar';
 import { TableSpecimen, TableStatesSpecimen } from './table';
+import { VIRTUAL_LIST_PAGES, VirtualListSpecimens } from './virtualList';
 
 const STATUSES = ['Online', 'Join me', 'Ask me', 'Busy', 'Offline'];
 
@@ -232,5 +234,7 @@ export function OverlaySpecimens({ page }: { page: string }) {
     if (MENUBAR_PAGES.includes(page)) return <MenubarSpecimens page={page} />;
     if (CODE_PAGES.includes(page)) return <CodeSpecimens />;
     if (CHAT_PAGES.includes(page)) return <ChatSpecimens />;
+    if (IMAGES_PAGES.includes(page)) return <ImagesSpecimens />;
+    if (VIRTUAL_LIST_PAGES.includes(page)) return <VirtualListSpecimens />;
     return <Menus />;
 }

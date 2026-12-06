@@ -1733,7 +1733,7 @@ fn grip<T: 'static>(
 }
 
 /// The 10px bar of `DataTableScrollArea` (a `bg-border` thumb).
-fn scrollbar(
+pub(crate) fn scrollbar(
     handle: &(impl gpui_component::scroll::ScrollbarHandle + Clone),
     id: ElementId,
     p: &Palette,

@@ -31,6 +31,8 @@ use vrcx_0_native_kit::forms::{
     field, field_description, field_error, field_group, field_row, label, label as label_el,
     NumberField, Slider,
 };
+use vrcx_0_native_kit::i18n;
+use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, EntitySize};
 use vrcx_0_native_kit::input::{
     addon_icon, addon_text, input_state, text_area, text_input, textarea_state, TextInput,
 };
@@ -47,6 +49,7 @@ use vrcx_0_native_kit::sidebar::{
     sidebar_folder, sidebar_menu_sub, Sidebar, SidebarMenuButton, SidebarMenuSubButton,
 };
 use vrcx_0_native_kit::theme::{text, text_features, FONT};
+use vrcx_0_native_kit::virtual_list::{VirtualList, VirtualListState};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
 
 struct Gallery {
@@ -81,6 +84,8 @@ struct Gallery {
     calendars: [Entity<CalendarState>; 2],
     /// The nav sidebar's folders (Favorites, Social): open or not.
     nav_open: [bool; 2],
+    /// `virtual-list`: 200 friend-log rows, and an empty list.
+    lists: [VirtualListState; 2],
 }
 
 /// A game-log row: date, type, name, detail.
@@ -151,6 +156,73 @@ fn friend_menu(menu: DropdownMenu) -> DropdownMenu {
 }
 
 /// `HighlightedCodeBlock`s (`size="sm"`): the web's `?page=code`.
+/// `src/kit-gallery/virtualList.tsx`: the friend log's rows (date, type,
+/// user) for row `i`.
+fn virtual_row(i: usize) -> [String; 3] {
+    const TYPES: [&str; 4] = ["Friend", "Unfriend", "Display name", "Trust level"];
+    const NAMES: [&str; 5] = ["Ayla", "Black Cat", "Mochi", "Rin", "Kestrel"];
+    [
+        format!(
+            "2026-12-{:02} {:02}:{:02}",
+            5 - i / 48,
+            23 - (i / 2) % 24,
+            (i * 7) % 60
+        ),
+        TYPES[i % 4].into(),
+        NAMES[i % 5].into(),
+    ]
+}
+
+/// `grid` of `140px 110px minmax(0, 1fr)` cells, `px-3 truncate`.
+fn virtual_cells(cells: [String; 3]) -> gpui::Div {
+    div().flex().items_center().size_full().children(
+        cells
+            .into_iter()
+            .zip([Some(140.), Some(110.), None])
+            .map(|(text, w)| {
+                div()
+                    .px(px(12.))
+                    .min_w(px(0.))
+                    .truncate()
+                    .map(|el| match w {
+                        Some(w) => el.w(px(w)).flex_none(),
+                        None => el.flex_1(),
+                    })
+                    .child(text)
+            }),
+    )
+}
+
+/// `src/kit-gallery/images.tsx`: entity avatars with images, without and
+/// with a broken one.
+fn images_page(cx: &App) -> AnyElement {
+    const WORLD: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAEAAAAAwCAIAAAAuKetIAAAAWElEQVR42u3VIQ0AIBRAQUpQgBSkoSkSRyCGogAW8cdtr8Cpl2pfoUsAAAAAAM8Be+ZrAAAAAAB/AJwYAAAAAAAAAADgDaCMFjoAAAAAAAAAAAAAAICwgAM+sSStMAUNPQAAAABJRU5ErkJggg==";
+    const AVATAR: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAIAAADYYG7QAAAAVElEQVR42u3WsQ0AIAgEQMZzAYdzA4ezt3UBLI0Fl1CScNXzsdpIZ/adzuv9AAICKgf6dfi2DwQEVA8kqYGAgPQhrwMISB+S1EBAQPqQ1wEEVBp0AM5x5XFIPEHRAAAAAElFTkSuQmCC";
+    const BROKEN: &str = "data:image/png;base64,AAAA";
+    let row = |caption: &str, size: EntitySize, url: Option<&'static str>| {
+        section(caption, cx).child(
+            div().flex().items_center().gap(px(12.)).children(
+                [
+                    (EntityKind::World, WORLD),
+                    (EntityKind::Avatar, AVATAR),
+                    (EntityKind::Group, AVATAR),
+                ]
+                .map(|(kind, image)| EntityAvatar::new(kind, url.unwrap_or(image)).size(size)),
+            ),
+        )
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(24.))
+        .w(px(460.))
+        .child(row("Images (lg)", EntitySize::Lg, None))
+        .child(row("Images (xl)", EntitySize::Xl, None))
+        .child(row("No image", EntitySize::Lg, Some("")))
+        .child(row("Broken image", EntitySize::Lg, Some(BROKEN)))
+        .into_any_element()
+}
+
 fn code_page(cx: &App) -> AnyElement {
     const JSON: &str = r#"{
   "id": "usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469",
@@ -476,6 +548,13 @@ impl Gallery {
         Self {
             calendars,
             nav_open: [true, false],
+            lists: {
+                let rows = VirtualListState::new(40.);
+                rows.set_rows((0..200).map(|i| format!("row-{i}").into()).collect(), "all");
+                let empty = VirtualListState::new(40.);
+                empty.set_rows(Vec::new(), "none");
+                [rows, empty]
+            },
             chips: [true, false, true, false],
             otp,
             sections: [true, false],
@@ -550,6 +629,63 @@ fn row() -> gpui::Div {
 
 impl Gallery {
     /// `page=misc`: toggle chips, the dialog breadcrumb, an approval item.
+    /// `src/kit-gallery/virtualList.tsx`.
+    fn virtual_list_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let header = || {
+            virtual_cells(["Date".into(), "Type".into(), "User".into()])
+                .h(px(32.))
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.get("vrcx-0-table-header-foreground"))
+        };
+        let frame = |h: f32| {
+            div()
+                .flex()
+                .flex_col()
+                .h(px(h))
+                .overflow_hidden()
+                .rounded(vrcx_0_native_kit::theme::radius_lg())
+                .border_1()
+                .border_color(p.get("border"))
+        };
+        let footer = format!(
+            "200 {} · {}",
+            i18n::t("view.friend_log.rows", cx),
+            i18n::t("common.no_more", cx)
+        );
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .w(px(480.))
+            .child(
+                frame(360.).child(
+                    VirtualList::new("vlist", &self.lists[0], |i, _, _| {
+                        virtual_cells(virtual_row(i))
+                            .h(px(40.))
+                            .text_sm()
+                            .into_any_element()
+                    })
+                    .header(32., header())
+                    .striped(true)
+                    .footer(footer)
+                    .latest(i18n::t("view.friend_log.latest", cx), 3, true),
+                ),
+            )
+            .child(
+                frame(140.).child(
+                    VirtualList::new("vlist-empty", &self.lists[1], |_, _, _| {
+                        div().into_any_element()
+                    })
+                    .header(32., header())
+                    .striped(true)
+                    .empty("No entries match the filters."),
+                ),
+            )
+            .into_any_element()
+    }
+
     fn misc_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let view = cx.entity();
         let chips = ["Joins", "Leaves", "Status", "Avatar"]
@@ -1023,6 +1159,8 @@ impl Gallery {
             "calendar" => self.range_filter_page(cx),
             "sidebar" => self.sidebar_page(cx),
             "code" => code_page(cx),
+            "images" => images_page(cx),
+            "virtual-list" => self.virtual_list_page(cx),
             "chat" => div()
                 .flex()
                 .flex_col()
