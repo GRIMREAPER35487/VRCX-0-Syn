@@ -23,12 +23,22 @@ fn transparent() -> Hsla {
 }
 
 /// Lucide icon from `assets/icons`, coloured like `currentColor`.
+/// `person-standing` follows the app's global
+/// `.lucide-person-standing { stroke-width: .1rem; transform: scale(1.45) }`
+/// (the stroke is in its SVG): drawn 1.45x larger about its centre, still
+/// taking `size` in layout.
 pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
-    svg()
+    let el = svg()
         .path(SharedString::from(format!("icons/{name}.svg")))
-        .size(px(size))
         .flex_none()
-        .text_color(color)
+        .text_color(color);
+    if name == "person-standing" {
+        let grown = size * 1.45;
+        let overhang = px((size - grown) / 2.);
+        el.size(px(grown)).m(overhang)
+    } else {
+        el.size(px(size))
+    }
 }
 
 pub(crate) fn corners<E: Styled>(mut el: E, tl: Pixels, tr: Pixels, br: Pixels, bl: Pixels) -> E {
@@ -284,6 +294,10 @@ pub enum ButtonSize {
     IconXs,
     /// `button.tsx`'s `icon-xs`: `size-6 rounded-[min(var(--radius-md),10px)]`.
     IconXsMd,
+    /// `icon-sm`: `size-7 rounded-[min(var(--radius-md),12px)]`.
+    IconSm,
+    /// `icon`: `size-8`.
+    Icon,
 }
 
 /// `button.tsx`: `rounded-lg border border-transparent text-sm font-medium`,
@@ -297,6 +311,7 @@ pub struct Button {
     disabled: bool,
     expanded: bool,
     icon: Option<SharedString>,
+    icon_size: Option<f32>,
     fg: Option<Hsla>,
     on_click: Option<ClickHandler>,
 }
@@ -323,11 +338,18 @@ impl Button {
             disabled: false,
             expanded: false,
             icon: None,
+            icon_size: None,
             fg: None,
             on_click: None,
         }
     }
     /// A `size-4` icon before the label (or alone, with an empty label).
+    /// The icon's size where the web gives it a `size-*` class; otherwise
+    /// 16px, 12px for `icon-xs` (`[&_svg]:size-3`).
+    pub fn icon_size(mut self, size: f32) -> Self {
+        self.icon_size = Some(size);
+        self
+    }
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
         self.icon = Some(name.into());
         self
@@ -455,6 +477,8 @@ impl RenderOnce for Button {
             ButtonSize::Lg => (36., 10., 6., radius_lg(), text::SM),
             ButtonSize::IconXs => (24., 0., 4., radius_lg() - px(3.), text::SM),
             ButtonSize::IconXsMd => (24., 0., 4., radius_md(), text::SM),
+            ButtonSize::IconSm => (28., 0., 4., radius_md(), text::SM),
+            ButtonSize::Icon => (32., 0., 6., radius_lg(), text::SM),
         };
         let mut el = div()
             .id(self.id)
@@ -485,10 +509,23 @@ impl RenderOnce for Button {
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
             .when(
-                matches!(self.size, ButtonSize::IconXs | ButtonSize::IconXsMd),
+                matches!(
+                    self.size,
+                    ButtonSize::IconXs
+                        | ButtonSize::IconXsMd
+                        | ButtonSize::IconSm
+                        | ButtonSize::Icon
+                ),
                 |el| el.w(px(h)),
             )
-            .when_some(self.icon, |el, name| el.child(icon(&name, 16., look.fg)))
+            .when_some(self.icon, |el, name| {
+                let default = if self.size == ButtonSize::IconXsMd {
+                    12.
+                } else {
+                    16.
+                };
+                el.child(icon(&name, self.icon_size.unwrap_or(default), look.fg))
+            })
             .when(!self.label.is_empty(), |el| el.child(self.label));
         if self.disabled {
             el = el.opacity(0.5);

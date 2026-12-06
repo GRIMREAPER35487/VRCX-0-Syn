@@ -1469,6 +1469,8 @@ impl RenderOnce for Toasts {
                                 .icon("x")
                                 .variant(ButtonVariant::Ghost)
                                 .size(ButtonSize::IconXsMd)
+                                // `<XIcon className="size-4" />`
+                                .icon_size(16.)
                                 .on_click(move |_, _, cx| {
                                     toaster.update(cx, |s, cx| s.dismiss(id, cx));
                                 }),

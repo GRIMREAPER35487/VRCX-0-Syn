@@ -6,6 +6,7 @@
 //! Not drawn: backdrop blur (`backdrop-blur-*`) and the open/close
 //! animations.
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -153,14 +154,20 @@ impl RenderOnce for Tooltip {
 /// The shared frame of `popover.tsx` / `hover-card.tsx`: `bg-popover
 /// text-popover-foreground rounded-lg p-2.5 text-sm shadow-md ring-1`.
 fn card_surface(width: f32, gap: f32, cx: &App) -> gpui::Div {
+    surface(Some(width), 10., gap, cx)
+}
+
+/// The popover card: `rounded-lg bg-popover shadow-md ring-1`, `width`
+/// (`None`: `w-auto`) and `padding`.
+fn surface(width: Option<f32>, padding: f32, gap: f32, cx: &App) -> gpui::Div {
     let p = theme(cx).palette();
     text_sm(
         div()
             .flex()
             .flex_col()
             .gap(px(gap))
-            .w(px(width))
-            .p(px(10.))
+            .when_some(width, |el, w| el.w(px(w)))
+            .p(px(padding))
             .rounded(radius_lg())
             .bg(p.get("popover"))
             .text_color(p.get("popover-foreground"))
@@ -191,6 +198,7 @@ pub fn popover_header(
 pub enum Align {
     Start,
     Center,
+    End,
 }
 
 type ContentFn = Box<dyn FnOnce(Action, &mut Window, &mut App) -> AnyElement>;
@@ -207,7 +215,8 @@ pub struct Popover {
     id: ElementId,
     trigger: TriggerFn,
     content: Option<ContentFn>,
-    width: f32,
+    width: Option<f32>,
+    padding: f32,
     align: Align,
     default_open: bool,
 }
@@ -218,7 +227,8 @@ impl Popover {
             id: id.into(),
             trigger: trigger_fn(trigger),
             content: None,
-            width: 288.,
+            width: Some(288.),
+            padding: 10.,
             align: Align::Center,
             default_open: false,
         }
@@ -233,7 +243,17 @@ impl Popover {
         self
     }
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
+        self.width = Some(width);
+        self
+    }
+    /// `w-auto`: as wide as the content.
+    pub fn fit(mut self) -> Self {
+        self.width = None;
+        self
+    }
+    /// `p-0`.
+    pub fn flush(mut self) -> Self {
+        self.padding = 0.;
         self
     }
     pub fn align(mut self, align: Align) -> Self {
@@ -247,25 +267,65 @@ impl Popover {
 }
 
 impl RenderOnce for Popover {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let trigger = self.trigger;
         let content = self.content;
         let width = self.width;
+        let padding = self.padding;
+        // Base UI's `initialFocus`: the first control inside takes focus
+        // when the popover opens. Shown last frame or not tells an opening
+        // apart from an open popover drawn again. Focus starts from a
+        // guard at the top of the popup (Base UI has focus guards too):
+        // the popup's own handle is not in the Tab order.
+        let key = |name: &'static str| {
+            ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), name.into())
+        };
+        let track = window
+            .use_keyed_state(key("open-focus"), cx, |_, _| {
+                Rc::new((Cell::new(false), Cell::new(false)))
+            })
+            .read(cx)
+            .clone();
+        let guard = window
+            .use_keyed_state(key("focus-guard"), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        if !track.0.get() {
+            track.1.set(false);
+        }
+        track.0.set(false);
         BasePopover::new(self.id)
             .anchor(match self.align {
                 Align::Start => Anchor::TopLeft,
                 Align::Center => Anchor::TopCenter,
+                Align::End => Anchor::TopRight,
             })
             .offset(px(4.))
             .default_open(self.default_open)
             .trigger_with(move |open, _, _| trigger(open))
             .content(move |_, window, cx| {
+                track.0.set(true);
+                if !track.1.replace(true) {
+                    let guard = guard.clone();
+                    // Two frames on: the guard must be in the rendered
+                    // frame's Tab order for `focus_next` to start from it.
+                    window.on_next_frame(move |window, _| {
+                        window.on_next_frame(move |window, cx| {
+                            guard.focus(window, cx);
+                            window.focus_next(cx);
+                        });
+                    });
+                }
                 let state = cx.entity();
                 let close: Action = Rc::new(move |window, cx| {
                     state.update(cx, |s, cx| s.dismiss(window, cx));
                 });
                 let body = content.map(|build| build(close, window, cx));
-                card_surface(width, 10., cx).children(body)
+                surface(width, padding, 10., cx)
+                    .child(div().absolute().size_0().track_focus(&guard))
+                    .children(body)
             })
     }
 }
@@ -443,6 +503,10 @@ struct MenuLayout {
     padding: f32,
     width: Pixels,
     initial: Option<usize>,
+    /// The title bar's menubar rows (`AppMenuBar`): `min-h-7 text-xs` items,
+    /// `text-[11px] uppercase px-2 py-1.5` group labels, monospace shortcuts,
+    /// and `alignOffset={-4}`.
+    compact: bool,
 }
 
 fn menu_surface(
@@ -458,6 +522,7 @@ fn menu_surface(
         padding,
         width,
         initial,
+        compact,
     } = layout;
     let state = window.use_keyed_state((id.clone(), "menu"), cx, move |_, _| MenuState {
         highlighted: initial,
@@ -469,6 +534,15 @@ fn menu_surface(
         .iter()
         .enumerate()
         .map(|(i, entry)| match entry {
+            MenuEntry::Label(label) if compact => div()
+                .px(px(8.))
+                .py(px(6.))
+                .text_size(px(11.))
+                .line_height(px(16.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.get("muted-foreground"))
+                .child(SharedString::from(label.to_uppercase()))
+                .into_any_element(),
             MenuEntry::Label(label) => text_xs(div().px(px(6.)).py(px(4.)))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.get("muted-foreground"))
@@ -489,30 +563,39 @@ fn menu_surface(
                 let hover_state = state.clone();
                 let entries = entries.clone();
                 let close = close.clone();
-                text_sm(
-                    div()
-                        .id(("item", i))
-                        .relative()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .pl(px(if item.inset { 28. } else { 6. }))
-                        .pr(px(if item.checked.is_some() { 32. } else { 6. }))
-                        .py(px(4.))
-                        .rounded(radius_md())
-                        .text_color(fg)
-                        .when(highlighted == Some(i) && !item.disabled, |el| {
-                            el.bg(p.alpha("foreground", 10.))
-                        })
-                        .when(item.disabled, |el| el.opacity(0.5)),
-                )
+                let row = div();
+                let row = if compact {
+                    text_xs(row).min_h(px(28.))
+                } else {
+                    text_sm(row)
+                };
+                (row.id(("item", i))
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pl(px(if item.inset { 28. } else { 6. }))
+                    .pr(px(if item.checked.is_some() { 32. } else { 6. }))
+                    .py(px(4.))
+                    .rounded(radius_md())
+                    .text_color(fg)
+                    .when(highlighted == Some(i) && !item.disabled, |el| {
+                        el.bg(p.alpha("foreground", 10.))
+                    })
+                    .when(item.disabled, |el| el.opacity(0.5)))
                 .child(div().flex_1().child(item.label.clone()))
                 .when_some(item.shortcut.clone(), |el, keys| {
-                    el.child(
+                    el.child(if compact {
+                        text_xs(div())
+                            .ml_auto()
+                            .font_family(crate::extras::MONO)
+                            .text_color(p.get("muted-foreground"))
+                            .child(keys)
+                    } else {
                         text_xs(tracked(&keys, TRACKING_WIDEST_XS))
                             .ml_auto()
-                            .text_color(p.get("muted-foreground")),
-                    )
+                            .text_color(p.get("muted-foreground"))
+                    })
                 })
                 .when(item.checked == Some(true), |el| {
                     el.child(
@@ -561,6 +644,7 @@ fn menu_surface(
         .flex_col()
         .w(width)
         .min_w(px(128.))
+        .when(compact, |el| el.relative().left(px(-4.)))
         .p(px(padding))
         .rounded(radius_lg())
         .bg(p.get("popover"))
@@ -625,6 +709,7 @@ pub struct DropdownMenu {
     entries: Vec<MenuEntry>,
     width: f32,
     default_open: bool,
+    menubar: bool,
 }
 
 impl DropdownMenu {
@@ -635,6 +720,7 @@ impl DropdownMenu {
             entries: Vec::new(),
             width: 128.,
             default_open: false,
+            menubar: false,
         }
     }
     pub fn entry(mut self, entry: impl Into<MenuEntry>) -> Self {
@@ -656,6 +742,13 @@ impl DropdownMenu {
         self.default_open = open;
         self
     }
+    /// `menubar.tsx` as the title bar uses it (`AppMenuBar`): 8px below a
+    /// [`MenubarTrigger`] and 4px left of it, compact rows `min-w-48`.
+    pub fn menubar(mut self) -> Self {
+        self.menubar = true;
+        self.width = self.width.max(200.);
+        self
+    }
 }
 
 impl RenderOnce for DropdownMenu {
@@ -665,9 +758,10 @@ impl RenderOnce for DropdownMenu {
         let trigger = self.trigger;
         let width = px(self.width);
         let id = self.id.clone();
+        let compact = self.menubar;
         BasePopover::new(self.id)
             .anchor(Anchor::TopLeft)
-            .offset(px(4.))
+            .offset(px(if compact { 8. } else { 4. }))
             .default_open(self.default_open)
             .track_focus(&focus)
             .trigger_with(move |open, _, _| trigger(open))
@@ -682,6 +776,7 @@ impl RenderOnce for DropdownMenu {
                         padding: 4.,
                         width,
                         initial: None,
+                        compact,
                     },
                     entries,
                     focus,
@@ -691,6 +786,74 @@ impl RenderOnce for DropdownMenu {
                 )
             })
     }
+}
+
+/// `MenubarTrigger` in the title bar: `h-full` (32px) `px-3` (`px-2` for the later
+/// menus, [`MenubarTrigger::narrow`]) `text-xs font-medium`, muted until
+/// hovered or open, and `bg-muted` while its menu is open.
+#[derive(IntoElement)]
+pub struct MenubarTrigger {
+    id: ElementId,
+    label: SharedString,
+    narrow: bool,
+    expanded: bool,
+}
+
+impl MenubarTrigger {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            narrow: false,
+            expanded: false,
+        }
+    }
+    pub fn narrow(mut self) -> Self {
+        self.narrow = true;
+        self
+    }
+}
+
+impl Expandable for MenubarTrigger {
+    fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = expanded;
+        self
+    }
+}
+
+impl RenderOnce for MenubarTrigger {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme(cx).palette();
+        let fg = p.get("foreground");
+        text_xs(div())
+            .id(self.id)
+            .flex()
+            .items_center()
+            // `h-full` of the 32px title bar (`h-8`).
+            .h(px(32.))
+            .px(px(if self.narrow { 8. } else { 12. }))
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .text_color(if self.expanded {
+                fg
+            } else {
+                p.get("muted-foreground")
+            })
+            .when(self.expanded, |el| el.bg(p.get("muted")))
+            .hover(move |s| s.text_color(fg))
+            // 13px text sits 1px low in GPUI.
+            .child(div().relative().top(px(-1.)).child(self.label))
+    }
+}
+
+/// `Menubar` (`flex gap-0.5`, the title bar's own: no border, `h-full`).
+pub fn menubar(menus: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
+    div()
+        .flex()
+        .h_full()
+        .items_center()
+        .gap(px(2.))
+        .children(menus)
 }
 
 /// `context-menu.tsx`: the same menu, opened by a right click at the pointer.
@@ -760,6 +923,7 @@ impl RenderOnce for ContextMenu {
                     padding: 4.,
                     width: px(self.width),
                     initial: None,
+                    compact: false,
                 },
                 Rc::new(self.entries),
                 focus,
@@ -893,6 +1057,7 @@ impl RenderOnce for Select {
                         padding: 0.,
                         width,
                         initial: Some(selected),
+                        compact: false,
                     },
                     entries,
                     focus,

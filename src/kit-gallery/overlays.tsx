@@ -58,9 +58,15 @@ import {
     TooltipTrigger
 } from '@/ui/shadcn/tooltip';
 
+import { CALENDAR_PAGES, CalendarSpecimens } from './calendar';
+import { CHAT_PAGES, ChatSpecimens } from './chat';
+import { CODE_PAGES, CodeSpecimens } from './code';
+import { EXTRA_PAGES, ExtraSpecimens } from './extras';
 import { FormSpecimens } from './forms';
 import { LayoutSpecimens } from './layout';
+import { MENUBAR_PAGES, MenubarSpecimens } from './menubar';
 import { PANEL_PAGES, PanelSpecimens } from './panels';
+import { SIDEBAR_PAGES, SidebarSpecimens } from './sidebar';
 import { TableSpecimen, TableStatesSpecimen } from './table';
 
 const STATUSES = ['Online', 'Join me', 'Ask me', 'Busy', 'Offline'];
@@ -220,5 +226,11 @@ export function OverlaySpecimens({ page }: { page: string }) {
     if (page === 'table') return <TableSpecimen />;
     if (page === 'table-states') return <TableStatesSpecimen />;
     if (PANEL_PAGES.includes(page)) return <PanelSpecimens page={page} />;
+    if (EXTRA_PAGES.includes(page)) return <ExtraSpecimens page={page} />;
+    if (CALENDAR_PAGES.includes(page)) return <CalendarSpecimens page={page} />;
+    if (SIDEBAR_PAGES.includes(page)) return <SidebarSpecimens />;
+    if (MENUBAR_PAGES.includes(page)) return <MenubarSpecimens page={page} />;
+    if (CODE_PAGES.includes(page)) return <CodeSpecimens />;
+    if (CHAT_PAGES.includes(page)) return <ChatSpecimens />;
     return <Menus />;
 }

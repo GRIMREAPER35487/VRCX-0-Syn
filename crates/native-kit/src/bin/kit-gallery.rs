@@ -3,35 +3,48 @@
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
 //!       [--page menus|dialog|alert|forms|layout|table|table-states|long|
-//!        collapsible|sheet|resizable|toast|command|combobox] [--tab N]
+//!        collapsible|sheet|resizable|toast|command|combobox|misc|otp|
+//!        calendar|datetime] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click.
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
 
+use chrono::NaiveDate;
 use gpui::{
     div, point, prelude::*, px, size, AnyElement, App, Bounds, Context, Entity, FontWeight,
     ScrollHandle, SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use gpui_component::input::{InputState, TextareaState};
 use gpui_component::Root;
+use vrcx_0_native_kit::calendar::{Calendar, CalendarState, DateRange, Selection};
+use vrcx_0_native_kit::chat::{message, Bubble, BubbleVariant};
+use vrcx_0_native_kit::code::CodeBlock;
 use vrcx_0_native_kit::components::*;
 use vrcx_0_native_kit::data_table::{Column, DataTable, DataTableState};
+use vrcx_0_native_kit::extras::{
+    field_list, focus_otp, Breadcrumb, InputOtp, Item, ItemSize, ItemVariant, OtpPattern, OtpState,
+    Toggle, ToggleSize,
+};
 use vrcx_0_native_kit::forms::{
-    field, field_description, field_error, field_group, field_row, label, NumberField, Slider,
+    field, field_description, field_error, field_group, field_row, label, label as label_el,
+    NumberField, Slider,
 };
 use vrcx_0_native_kit::input::{
     addon_icon, addon_text, input_state, text_area, text_input, textarea_state, TextInput,
 };
 use vrcx_0_native_kit::layout::{Empty, ScrollArea, Table};
 use vrcx_0_native_kit::overlay::{
-    popover_header, Align, ContextMenu, Dialog, DialogHandle, DropdownMenu, HoverCard, MenuItem,
-    Popover, Select, Tooltip,
+    menubar, popover_header, Align, ContextMenu, Dialog, DialogHandle, DropdownMenu, HoverCard,
+    MenuItem, MenubarTrigger, Popover, Select, Tooltip,
 };
 use vrcx_0_native_kit::panels::{
     CollapsibleSection, Combobox, ComboboxState, Command, CommandItem, CommandState,
     ResizablePanelGroup, ResizableState, Sheet, ToastKind, ToastOptions, Toaster, Toasts,
+};
+use vrcx_0_native_kit::sidebar::{
+    sidebar_folder, sidebar_menu_sub, Sidebar, SidebarMenuButton, SidebarMenuSubButton,
 };
 use vrcx_0_native_kit::theme::{text, text_features, FONT};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
@@ -62,6 +75,12 @@ struct Gallery {
     toaster: Entity<Toaster>,
     command: Entity<CommandState>,
     combobox: Entity<ComboboxState>,
+    chips: [bool; 4],
+    otp: [Entity<OtpState>; 3],
+    /// `calendar` (range filter) and `datetime` (date-time range picker).
+    calendars: [Entity<CalendarState>; 2],
+    /// The nav sidebar's folders (Favorites, Social): open or not.
+    nav_open: [bool; 2],
 }
 
 /// A game-log row: date, type, name, detail.
@@ -129,6 +148,83 @@ fn friend_menu(menu: DropdownMenu) -> DropdownMenu {
         .entry(MenuItem::new("Join").disabled(true))
         .separator()
         .entry(MenuItem::new("Unfriend").destructive())
+}
+
+/// `HighlightedCodeBlock`s (`size="sm"`): the web's `?page=code`.
+fn code_page(cx: &App) -> AnyElement {
+    const JSON: &str = r#"{
+  "id": "usr_c1644b5b-3ca4-45b4-97c6-a2a0de70d469",
+  "displayName": "Ayla",
+  "ageVerified": true,
+  "accountDeletionDate": null,
+  "friendCount": 128,
+  "tags": ["system_trust_basic", "language_eng"]
+}"#;
+    const BASH: &str = r#"claude mcp add --transport http vrcx-0 http://127.0.0.1:39421/mcp --header "Authorization: Bearer 3f9c2a""#;
+    const TOML: &str = r#"[mcp_servers.vrcx-0]
+url = "http://127.0.0.1:39421/mcp"
+http_headers = { "Authorization" = "Bearer 3f9c2a" }"#;
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(24.))
+        .w(px(460.))
+        .child(
+            section("Raw data (JSON)", cx).child(CodeBlock::new("code-json", JSON, "json").small()),
+        )
+        .child(
+            section("Claude Code (bash, wrapped)", cx)
+                .child(CodeBlock::new("code-bash", BASH, "bash").small().wrap()),
+        )
+        .child(
+            section("Codex (TOML)", cx)
+                .child(CodeBlock::new("code-toml", TOML, "toml").small().wrap()),
+        )
+        .into_any_element()
+}
+
+/// The title bar with `AppMenuBar`, one menu open: the web's
+/// `?page=menubar` (VRCX-0) and `?page=menubar-help`.
+fn title_bar(help_open: bool, cx: &App) -> AnyElement {
+    let p = theme(cx).palette();
+    let app = DropdownMenu::new("menu-app", MenubarTrigger::new("menu-app-t", "VRCX-0"))
+        .menubar()
+        .default_open(!help_open)
+        .entry(MenuItem::new("Settings"))
+        .entry(MenuItem::new("Themes"))
+        .entry(MenuItem::new("Check for Updates"))
+        .entry(MenuItem::new("Restart VRCX-0"))
+        .entry(MenuItem::new("Switch to Background Mode"))
+        .separator()
+        .entry(MenuItem::new("Sign Out").destructive())
+        .entry(MenuItem::new("Quit VRCX-0").destructive());
+    let help = DropdownMenu::new(
+        "menu-help",
+        MenubarTrigger::new("menu-help-t", "Help").narrow(),
+    )
+    .menubar()
+    .width(232.)
+    .default_open(help_open)
+    .entry(MenuItem::new("Changelog"))
+    .entry(MenuItem::new("Keyboard Shortcuts"))
+    .separator()
+    .entry(MenuItem::new("Send Feedback"))
+    .entry(MenuItem::new("Report Issue on GitHub"))
+    .separator()
+    .label("Community")
+    .entry(MenuItem::new("GitHub"))
+    .entry(MenuItem::new("Discord"))
+    .separator()
+    .entry(MenuItem::new("About VRCX-0").shortcut("v2026.12.05"));
+    div()
+        .flex()
+        .items_center()
+        .w(px(560.))
+        .h(px(32.))
+        .bg(p.get("vrcx-0-titlebar-surface"))
+        .text_color(p.get("foreground"))
+        .child(menubar([app.into_any_element(), help.into_any_element()]))
+        .into_any_element()
 }
 
 fn instance_popover(popover: Popover) -> Popover {
@@ -333,7 +429,55 @@ impl Gallery {
             s.set_open(combobox_open);
             s
         });
+        let otp = [
+            (6, OtpPattern::Digits, "123"),
+            (8, OtpPattern::DigitsAndChars, "ab12cd"),
+            (4, OtpPattern::Digits, "12"),
+        ]
+        .map(|(length, pattern, value)| {
+            cx.new(|cx| {
+                let mut s = OtpState::new(length, pattern, cx);
+                s.set_value(value);
+                s
+            })
+        });
+        if page.as_deref() == Some("otp") {
+            focus_otp(&otp[0], window, cx);
+        }
+        let ymd = |m: u32, d: u32| NaiveDate::from_ymd_opt(2026, m, d).expect("date");
+        let today = ymd(12, 5);
+        let calendars = [
+            cx.new(|cx| {
+                CalendarState::new(
+                    ymd(11, 24),
+                    2,
+                    today,
+                    Selection::Range(Some(DateRange {
+                        from: Some(ymd(11, 24)),
+                        to: Some(ymd(12, 2)),
+                    })),
+                    cx,
+                )
+                .disabled_after(today)
+            }),
+            cx.new(|cx| {
+                CalendarState::new(
+                    ymd(11, 1),
+                    2,
+                    today,
+                    Selection::Range(Some(DateRange {
+                        from: Some(ymd(12, 1)),
+                        to: Some(ymd(12, 3)),
+                    })),
+                    cx,
+                )
+            }),
+        ];
         Self {
+            calendars,
+            nav_open: [true, false],
+            chips: [true, false, true, false],
+            otp,
             sections: [true, false],
             sheet,
             split: [
@@ -384,6 +528,9 @@ fn section(title: &str, cx: &App) -> gpui::Div {
     let p = theme(cx).palette();
     div().flex().flex_col().gap(px(8.)).child(
         div()
+            // 13px text sits 1px low in GPUI.
+            .relative()
+            .top(px(-1.))
             .text_size(px(text::XS))
             .line_height(px(text::XS_LINE))
             .font_weight(FontWeight::MEDIUM)
@@ -402,6 +549,349 @@ fn row() -> gpui::Div {
 }
 
 impl Gallery {
+    /// `page=misc`: toggle chips, the dialog breadcrumb, an approval item.
+    fn misc_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.entity();
+        let chips = ["Joins", "Leaves", "Status", "Avatar"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, label)| {
+                let v = view.clone();
+                Toggle::new(("chip", i), label)
+                    .size(ToggleSize::Sm)
+                    .muted()
+                    .pressed(self.chips[i])
+                    .on_change(move |on, _, cx| {
+                        v.update(cx, |g, cx| {
+                            g.chips[i] = on;
+                            cx.notify();
+                        })
+                    })
+            });
+        let fields: Vec<(SharedString, SharedString)> = vec![
+            ("Group".into(), "Favorites 1".into()),
+            (
+                "Worlds".into(),
+                "The Great Pug, Black Cat, Midnight Rooftop".into(),
+            ),
+        ];
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(24.))
+            .child(
+                section("Toggle", cx)
+                    .child(div().flex().items_center().gap(px(4.)).children(chips)),
+            )
+            .child(
+                section("Breadcrumb", cx).child(
+                    div()
+                        .flex()
+                        .min_w(px(0.))
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            Button::new("crumb-back", "")
+                                .icon("arrow-left")
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::IconSm),
+                        )
+                        .child(Breadcrumb::new(
+                            "crumbs",
+                            ["Ayla", "The Great Pug", "Black Cat"],
+                        )),
+                ),
+            )
+            .child(
+                section("Item", cx).child(
+                    Item::new()
+                        .variant(ItemVariant::Outline)
+                        .size(ItemSize::Sm)
+                        .icon("shield-question-mark")
+                        .title("Allow: move favorites")
+                        .description("The assistant wants to change your account.")
+                        .action(
+                            Button::new("deny", "Deny")
+                                .size(ButtonSize::Sm)
+                                .variant(ButtonVariant::Outline),
+                        )
+                        .action(Button::new("approve", "Approve").size(ButtonSize::Sm))
+                        .footer(field_list(&fields, cx)),
+                ),
+            )
+            .into_any_element()
+    }
+
+    /// `page=calendar`: the date range filter's popover, held open.
+    /// The app's nav sidebar (`AppNavMenuContent` + `AppNavFooter`),
+    /// expanded and collapsed: the web's `?page=sidebar`.
+    fn sidebar_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        const TOP: [(&str, &str); 7] = [
+            ("Feed", "rss"),
+            ("Friend Locations", "map-pin"),
+            ("Game Log", "history"),
+            ("Instance History", "text-search"),
+            ("Current Players", "gamepad-2"),
+            ("Search", "search"),
+            ("View history", "footprints"),
+        ];
+        /// (label, icon) of a menu entry.
+        type Entry = (&'static str, &'static str);
+        const FOLDERS: [(&str, &str, [Entry; 4]); 2] = [
+            (
+                "Favorites",
+                "star",
+                [
+                    ("Favorite Friends", "user-star"),
+                    ("Saved Groups", "users-round"),
+                    ("Favorite Worlds", "map-pinned"),
+                    ("Favorite Avatars", "person-standing"),
+                ],
+            ),
+            (
+                "Social",
+                "contact-round",
+                [
+                    ("Friend History", "logs"),
+                    ("Friends", "user-round-check"),
+                    ("Moderation", "shield-user"),
+                    ("", ""),
+                ],
+            ),
+        ];
+        const BOTTOM: [(&str, &str); 5] = [
+            ("Notifications", "bell"),
+            ("My Avatars", "person-standing"),
+            ("Activity", "activity"),
+            ("Mutual Friend Graph", "waypoints"),
+            ("Tools", "wrench"),
+        ];
+        // The active route: Favorite Worlds.
+        let active = (0usize, 2usize);
+        let entity = cx.entity();
+        let rail = |side: usize, collapsed: bool| {
+            let mut items: Vec<AnyElement> = TOP
+                .iter()
+                .enumerate()
+                .map(|(i, (label, name))| {
+                    SidebarMenuButton::new(("nav-top", side * 100 + i), *name, *label)
+                        .collapsed(collapsed)
+                        .into_any_element()
+                })
+                .collect();
+            for (f, (label, name, children)) in FOLDERS.iter().enumerate() {
+                let open = self.nav_open[f];
+                let e = entity.clone();
+                let button = SidebarMenuButton::new(("nav-folder", side * 100 + f), *name, *label)
+                    .folder(open)
+                    .active(active.0 == f)
+                    .collapsed(collapsed)
+                    .on_click(move |_, cx| {
+                        e.update(cx, |g, cx| {
+                            g.nav_open[f] = !g.nav_open[f];
+                            cx.notify();
+                        })
+                    });
+                let sub = (open && !collapsed).then(|| {
+                    let subs = children
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (l, _))| !l.is_empty())
+                        .map(|(i, (l, n))| {
+                            SidebarMenuSubButton::new(("nav-sub", side * 100 + f * 10 + i), *n, *l)
+                                .active(active == (f, i))
+                                .into_any_element()
+                        });
+                    sidebar_menu_sub(subs, cx)
+                });
+                items.push(sidebar_folder(button, sub));
+            }
+            items.extend(BOTTOM.iter().enumerate().map(|(i, (label, name))| {
+                SidebarMenuButton::new(("nav-bottom", side * 100 + i), *name, *label)
+                    .notified(i == 0)
+                    .collapsed(collapsed)
+                    .into_any_element()
+            }));
+            let footer = [
+                SidebarMenuButton::new(("nav-settings", side), "settings", "Settings")
+                    .collapsed(collapsed)
+                    .into_any_element(),
+                SidebarMenuButton::new(
+                    ("nav-toggle", side),
+                    "panel-left",
+                    if collapsed {
+                        "Expand Navigation"
+                    } else {
+                        "Collapse Navigation"
+                    },
+                )
+                .collapsed(collapsed)
+                .into_any_element(),
+            ];
+            div().h(px(760.)).child(
+                Sidebar::new(("nav", side))
+                    .collapsed(collapsed)
+                    .content(items)
+                    .footer(footer),
+            )
+        };
+        div()
+            .flex()
+            .items_start()
+            .gap(px(24.))
+            .child(rail(0, false))
+            .child(rail(1, true))
+            .into_any_element()
+    }
+
+    fn range_filter_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let state = self.calendars[0].clone();
+        let trigger = Button::new("range-trigger", "")
+            .icon("calendar-range")
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::IconXs);
+        let _ = cx;
+        div()
+            .flex()
+            .w(px(480.))
+            .justify_end()
+            .child(
+                Popover::new("range", trigger)
+                    .fit()
+                    .align(Align::End)
+                    .default_open(true)
+                    .content(move |_, _, cx| {
+                        let p = theme(cx).palette().clone();
+                        let label = match state.read(cx).selection() {
+                            Selection::Range(Some(r)) => format!(
+                                "{} - {}",
+                                r.from.map_or("...".into(), |d| d.to_string()),
+                                r.to.map_or("...".into(), |d| d.to_string())
+                            ),
+                            _ => "... - ...".into(),
+                        };
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .child(Calendar::new("range-calendar", &state))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(16.))
+                                    .px(px(12.))
+                                    .pb(px(12.))
+                                    .child(
+                                        div()
+                                            .text_size(px(text::XS))
+                                            .line_height(px(text::XS_LINE))
+                                            .text_color(p.get("muted-foreground"))
+                                            .child(label),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .gap(px(8.))
+                                            .child(
+                                                Button::new("range-clear", "Clear")
+                                                    .variant(ButtonVariant::Outline)
+                                                    .size(ButtonSize::Sm),
+                                            )
+                                            .child(
+                                                Button::new("range-confirm", "Confirm")
+                                                    .size(ButtonSize::Sm),
+                                            ),
+                                    ),
+                            )
+                    }),
+            )
+            .into_any_element()
+    }
+
+    /// `page=datetime`: the date-time range picker's popover, held open.
+    fn date_time_page(&self, _: &mut Context<Self>) -> AnyElement {
+        let state = self.calendars[1].clone();
+        let trigger = Button::new("dt-trigger", "Dec 1 00:00 - Dec 3 23:59")
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm);
+        div()
+            .flex()
+            .child(
+                Popover::new("datetime", trigger)
+                    .fit()
+                    .flush()
+                    .align(Align::Start)
+                    .default_open(true)
+                    .content(move |_, _, cx| {
+                        let p = theme(cx).palette().clone();
+                        let hours: Vec<String> = (0..24).map(|h| format!("{h:02}")).collect();
+                        let minutes: Vec<String> = (0..60).map(|m| format!("{m:02}")).collect();
+                        let time = |key: &'static str, label: &'static str, h: usize, m: usize| {
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .flex_basis(px(0.))
+                                .gap(px(6.))
+                                // `Label className="text-xs"`: the label's own
+                                // `text-sm/4` wins, so only the colour changes.
+                                .child(label_el(label, cx).text_color(p.get("muted-foreground")))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .child(
+                                            Select::new((key, 0usize), hours.clone(), h, 64.)
+                                                .small(),
+                                        )
+                                        .child(
+                                            div().text_color(p.get("muted-foreground")).child(":"),
+                                        )
+                                        .child(
+                                            Select::new((key, 1usize), minutes.clone(), m, 64.)
+                                                .small(),
+                                        ),
+                                )
+                        };
+                        // `PopoverContent` keeps its `gap-2.5` with `p-0`.
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .child(Calendar::new("dt-calendar", &state))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(12.))
+                                    .px(px(12.))
+                                    .pb(px(8.))
+                                    .child(time("dt-start", "Start time", 0, 0))
+                                    .child(time("dt-end", "End time", 23, 59)),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap(px(8.))
+                                    .px(px(12.))
+                                    .pb(px(12.))
+                                    .child(
+                                        Button::new("dt-clear", "Clear")
+                                            .variant(ButtonVariant::Outline)
+                                            .size(ButtonSize::Sm),
+                                    )
+                                    .child(
+                                        Button::new("dt-confirm", "Confirm").size(ButtonSize::Sm),
+                                    ),
+                            )
+                    }),
+            )
+            .into_any_element()
+    }
+
     /// The web page's `?page=` layouts, overlays held open.
     fn page(&self, page: &str, cx: &mut Context<Self>) -> AnyElement {
         match page {
@@ -528,6 +1018,55 @@ impl Gallery {
             "combobox" => Combobox::new("world", &self.combobox)
                 .width(240.)
                 .empty_text("No worlds found.")
+                .into_any_element(),
+            "misc" => self.misc_page(cx),
+            "calendar" => self.range_filter_page(cx),
+            "sidebar" => self.sidebar_page(cx),
+            "code" => code_page(cx),
+            "chat" => div()
+                .flex()
+                .flex_col()
+                .gap(px(24.))
+                .w(px(480.))
+                .child(message(
+                    true,
+                    [Bubble::new(BubbleVariant::User)
+                        .end()
+                        .paragraph("Which of my friends are in public instances right now?")
+                        .into_any_element()],
+                ))
+                .child(message(
+                    false,
+                    [Bubble::new(BubbleVariant::Ghost)
+                        .paragraph(
+                            "Three friends are in public instances: Ayla and Black Cat are in The Great Pug, and Mochi is in Midnight Rooftop.",
+                        )
+                        .paragraph("The Great Pug has 18 of 32 players.")
+                        .into_any_element()],
+                ))
+                .child(message(
+                    false,
+                    [Bubble::new(BubbleVariant::Destructive)
+                        .paragraph("The request timed out. Try again.")
+                        .into_any_element()],
+                ))
+                .into_any_element(),
+            "menubar" => title_bar(false, cx),
+            "menubar-help" => title_bar(true, cx),
+            "datetime" => self.date_time_page(cx),
+            "otp" => div()
+                .flex()
+                .flex_col()
+                .gap(px(24.))
+                .child(section("Two-factor code (focused)", cx).child(InputOtp::new("otp-2fa", &self.otp[0])))
+                .child(
+                    section("Recovery code", cx)
+                        .child(InputOtp::new("otp-recovery", &self.otp[1]).groups([4, 4])),
+                )
+                .child(
+                    section("Lock code", cx)
+                        .child(InputOtp::new("otp-lock", &self.otp[2]).masked().large()),
+                )
                 .into_any_element(),
             "alert" => unfriend(&self.alert).into_any_element(),
             _ => div()

@@ -5,13 +5,18 @@
 //! `src/ui/shadcn` class by class. Text editing comes from gpui-component.
 //! Run `cargo run -p vrcx-0-native-kit --bin kit-gallery` to see them.
 
+pub mod calendar;
+pub mod chat;
+pub mod code;
 pub mod components;
 pub mod data_table;
+pub mod extras;
 pub mod forms;
 pub mod input;
 pub mod layout;
 pub mod overlay;
 pub mod panels;
+pub mod sidebar;
 pub mod theme;
 
 use std::borrow::Cow;
@@ -47,6 +52,41 @@ impl AssetSource for Assets {
             "icons/triangle-alert.svg" => {
                 Some(include_bytes!("../assets/icons/triangle-alert.svg"))
             }
+            "icons/ellipsis.svg" => Some(include_bytes!("../assets/icons/ellipsis.svg")),
+            "icons/shield-question-mark.svg" => {
+                Some(include_bytes!("../assets/icons/shield-question-mark.svg"))
+            }
+            "icons/calendar-range.svg" => {
+                Some(include_bytes!("../assets/icons/calendar-range.svg"))
+            }
+            "icons/arrow-left.svg" => Some(include_bytes!("../assets/icons/arrow-left.svg")),
+            "icons/rss.svg" => Some(include_bytes!("../assets/icons/rss.svg")),
+            "icons/map-pin.svg" => Some(include_bytes!("../assets/icons/map-pin.svg")),
+            "icons/history.svg" => Some(include_bytes!("../assets/icons/history.svg")),
+            "icons/text-search.svg" => Some(include_bytes!("../assets/icons/text-search.svg")),
+            "icons/gamepad-2.svg" => Some(include_bytes!("../assets/icons/gamepad-2.svg")),
+            "icons/footprints.svg" => Some(include_bytes!("../assets/icons/footprints.svg")),
+            "icons/star.svg" => Some(include_bytes!("../assets/icons/star.svg")),
+            "icons/user-star.svg" => Some(include_bytes!("../assets/icons/user-star.svg")),
+            "icons/users-round.svg" => Some(include_bytes!("../assets/icons/users-round.svg")),
+            "icons/map-pinned.svg" => Some(include_bytes!("../assets/icons/map-pinned.svg")),
+            "icons/person-standing.svg" => {
+                Some(include_bytes!("../assets/icons/person-standing.svg"))
+            }
+            "icons/contact-round.svg" => Some(include_bytes!("../assets/icons/contact-round.svg")),
+            "icons/logs.svg" => Some(include_bytes!("../assets/icons/logs.svg")),
+            "icons/user-round-check.svg" => {
+                Some(include_bytes!("../assets/icons/user-round-check.svg"))
+            }
+            "icons/shield-user.svg" => Some(include_bytes!("../assets/icons/shield-user.svg")),
+            "icons/bell.svg" => Some(include_bytes!("../assets/icons/bell.svg")),
+            "icons/activity.svg" => Some(include_bytes!("../assets/icons/activity.svg")),
+            "icons/waypoints.svg" => Some(include_bytes!("../assets/icons/waypoints.svg")),
+            "icons/wrench.svg" => Some(include_bytes!("../assets/icons/wrench.svg")),
+            "icons/settings.svg" => Some(include_bytes!("../assets/icons/settings.svg")),
+            "icons/panel-left.svg" => Some(include_bytes!("../assets/icons/panel-left.svg")),
+            "icons/file-code.svg" => Some(include_bytes!("../assets/icons/file-code.svg")),
+            "icons/terminal.svg" => Some(include_bytes!("../assets/icons/terminal.svg")),
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))
