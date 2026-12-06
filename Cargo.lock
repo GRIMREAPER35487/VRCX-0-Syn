@@ -12014,10 +12014,12 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
+ "jiff 1.0.3",
  "serde",
  "serde_json",
  "sha2 0.11.3",
  "smallvec",
+ "sys-locale",
 ]
 
 [[package]]

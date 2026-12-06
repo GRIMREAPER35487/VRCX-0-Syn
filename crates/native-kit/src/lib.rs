@@ -10,6 +10,7 @@ pub mod chat;
 pub mod code;
 pub mod components;
 pub mod data_table;
+pub mod dates;
 pub mod extras;
 pub mod forms;
 pub mod i18n;

@@ -1,10 +1,13 @@
 // Calendar specimens, popovers held open on fixed dates (today is
 // 2026-12-05, weeks start on Monday as the app's default):
-// `?page=calendar` (the date range filter) and `?page=datetime` (the
-// date-time range picker). The native gallery draws the same layouts.
+// `?page=calendar` (the date range filter), `?page=calendar-locales` (en-US,
+// ja, zh-CN) and `?page=datetime` (the date-time range picker). The native gallery draws the same layouts.
 import { CalendarRangeIcon } from 'lucide-react';
 import { useState } from 'react';
 import type { DateRange } from 'react-day-picker';
+import { enUS } from 'react-day-picker/locale/en-US';
+import { ja } from 'react-day-picker/locale/ja';
+import { zhCN } from 'react-day-picker/locale/zh-CN';
 
 import { Button } from '@/ui/shadcn/button';
 import { Calendar } from '@/ui/shadcn/calendar';
@@ -156,10 +159,32 @@ function DateTimePage() {
     );
 }
 
+/** Single-day calendars in the group calendar's locales. */
+function LocalesPage() {
+    return (
+        // `text-sm`, like the popovers and dialogs calendars sit in.
+        <div className="flex flex-col items-start gap-4 text-sm">
+            {[enUS, ja, zhCN].map((locale) => (
+                <Calendar
+                    key={locale.code}
+                    mode="single"
+                    selected={TODAY}
+                    defaultMonth={TODAY}
+                    today={TODAY}
+                    weekStartsOn={1}
+                    locale={locale}
+                    className="rounded-md border"
+                />
+            ))}
+        </div>
+    );
+}
+
 export function CalendarSpecimens({ page }: { page: string }) {
     if (page === 'calendar') return <RangeFilterPage />;
+    if (page === 'calendar-locales') return <LocalesPage />;
     if (page === 'datetime') return <DateTimePage />;
     return null;
 }
 
-export const CALENDAR_PAGES = ['calendar', 'datetime'];
+export const CALENDAR_PAGES = ['calendar', 'calendar-locales', 'datetime'];

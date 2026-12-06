@@ -12,24 +12,41 @@ use gpui::{
 };
 
 use crate::components::{corners, text_sm, Button, ButtonSize, ButtonVariant};
+use crate::dates::{
+    format_pattern, format_wall_time, CalendarLocale, DateOptions, MonthStyle, Numeric,
+};
 use crate::theme::{radius_md, text, theme};
 
 /// `--cell-size` (`--spacing(7)`).
 const CELL: f32 = 28.;
-const MONTH_NAMES: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
+
+/// A chrono day as a jiff wall time (midnight).
+fn wall(date: NaiveDate) -> jiff::civil::DateTime {
+    jiff::civil::date(date.year() as i16, date.month() as i8, date.day() as i8).at(0, 0, 0, 0)
+}
+
+/// react-day-picker's `formatMonthYear`: `LLLL y`, or Intl's month and year
+/// for the year-first locales (ja, zh).
+pub fn month_caption(month: NaiveDate, locale: CalendarLocale) -> String {
+    let intl = match locale {
+        CalendarLocale::EnUs => None,
+        CalendarLocale::Ja => Some("ja"),
+        CalendarLocale::ZhCn => Some("zh-CN"),
+    };
+    let options = DateOptions::new()
+        .year(Numeric::Numeric)
+        .month(MonthStyle::Long);
+    intl.and_then(|code| format_wall_time(wall(month), &options, code))
+        .unwrap_or_else(|| format_pattern(wall(month), "LLLL y", locale))
+}
+
+/// `formatWeekdayName`: date-fns `cccccc` (Su, Mo, … / 日, 月, …).
+pub fn weekday_name(day: Weekday, locale: CalendarLocale) -> String {
+    // 2001-01-07 was a Sunday.
+    let date = NaiveDate::from_ymd_opt(2001, 1, 7).unwrap_or_default()
+        + Days::new(day.num_days_from_sunday().into());
+    format_pattern(wall(date), "cccccc", locale)
+}
 
 /// A range of days; `to` is unset while the second end is being picked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -101,6 +118,7 @@ pub struct CalendarState {
     months: usize,
     week_start: Weekday,
     today: NaiveDate,
+    locale: CalendarLocale,
     disabled_after: Option<NaiveDate>,
     selection: Selection,
     /// The day keyboard focus is on (react-day-picker's roving focus).
@@ -127,12 +145,18 @@ impl CalendarState {
             months: months.max(1),
             week_start: Weekday::Mon,
             today,
+            locale: CalendarLocale::EnUs,
             disabled_after: None,
             selection,
             focused: None,
             focus: cx.focus_handle().tab_stop(true),
             on_select: None,
         }
+    }
+    /// `locale`: month captions and weekday names (en-US by default).
+    pub fn locale(mut self, locale: CalendarLocale) -> Self {
+        self.locale = locale;
+        self
     }
     /// `weekStartsOn`.
     pub fn week_start(mut self, day: Weekday) -> Self {
@@ -308,20 +332,32 @@ impl RenderOnce for Calendar {
                 .text_size(px(text::SM))
                 .line_height(px(text::SM_LINE))
                 .font_weight(FontWeight::MEDIUM)
-                .child(SharedString::from(format!(
-                    "{} {}",
-                    MONTH_NAMES[first.month0() as usize],
-                    first.year()
-                )));
-            let weekdays = div().flex().children((0..7).map(|i| {
+                .child(SharedString::from(month_caption(first, s.locale)));
+            // `text-[0.8rem]` in a `text-sm` context: a 18.29px line. Chrome
+            // rounds the half-pixel text offset down (GPUI up), so the text
+            // gets a shorter line at the top (CJK fallback glyphs sit a
+            // pixel higher still); ja's fallback font grows Chrome's line
+            // box by a pixel.
+            let line = 12.8 / 0.7;
+            let extra = if s.locale == CalendarLocale::Ja {
+                1.
+            } else {
+                0.
+            };
+            let raise = if s.locale == CalendarLocale::EnUs {
+                1.
+            } else {
+                2.
+            };
+            let weekdays = div().flex().h(px(line + extra)).children((0..7).map(|i| {
                 let day = (0..i).fold(s.week_start, |d, _| d.succ());
-                let name: String = day.to_string().chars().take(2).collect();
+                let name = weekday_name(day, s.locale);
                 div()
                     .flex_1()
                     .flex()
                     .justify_center()
                     .text_size(px(12.8))
-                    .line_height(px(12.8 / 0.7))
+                    .line_height(px(line - raise))
                     .text_color(muted_fg)
                     .child(name)
             }));
@@ -573,5 +609,16 @@ mod tests {
         assert_eq!(add_to_range(d(2), range(5, Some(9))), range(2, Some(9)));
         assert_eq!(add_to_range(d(7), range(5, Some(9))), range(5, Some(7)));
         assert_eq!(add_to_range(d(12), range(5, Some(9))), range(5, Some(12)));
+    }
+
+    #[test]
+    fn captions_and_weekdays_follow_the_locale() {
+        let march = NaiveDate::from_ymd_opt(2024, 3, 1).unwrap();
+        assert_eq!(month_caption(march, CalendarLocale::EnUs), "March 2024");
+        assert_eq!(month_caption(march, CalendarLocale::Ja), "2024年3月");
+        assert_eq!(month_caption(march, CalendarLocale::ZhCn), "2024年3月");
+        assert_eq!(weekday_name(Weekday::Mon, CalendarLocale::EnUs), "Mo");
+        assert_eq!(weekday_name(Weekday::Sun, CalendarLocale::Ja), "日");
+        assert_eq!(weekday_name(Weekday::Wed, CalendarLocale::ZhCn), "三");
     }
 }

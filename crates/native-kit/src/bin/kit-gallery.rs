@@ -4,7 +4,7 @@
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
 //!       [--page menus|dialog|alert|forms|layout|table|table-states|long|
 //!        collapsible|sheet|resizable|toast|command|combobox|misc|otp|
-//!        calendar|datetime|images|virtual-list|sidebar-list] [--tab N]
+//!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click.
@@ -26,6 +26,7 @@ use vrcx_0_native_kit::chat::{message, Bubble, BubbleVariant};
 use vrcx_0_native_kit::code::CodeBlock;
 use vrcx_0_native_kit::components::*;
 use vrcx_0_native_kit::data_table::{Column, DataTable, DataTableState};
+use vrcx_0_native_kit::dates::CalendarLocale;
 use vrcx_0_native_kit::extras::{
     field_list, focus_otp, Breadcrumb, InputOtp, Item, ItemSize, ItemVariant, OtpPattern, OtpState,
     Toggle, ToggleSize,
@@ -56,7 +57,7 @@ use vrcx_0_native_kit::sidebar_list::{
     sidebar_section, sidebar_section_label, sidebar_skeleton, sidebar_spacer, SidebarLinkRow,
     SidebarList, SkeletonShape,
 };
-use vrcx_0_native_kit::theme::{text, text_features, FONT};
+use vrcx_0_native_kit::theme::{radius_md, text, text_features, FONT};
 use vrcx_0_native_kit::virtual_list::{row_content, VirtualList, VirtualListState};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
 
@@ -89,7 +90,7 @@ struct Gallery {
     chips: [bool; 4],
     otp: [Entity<OtpState>; 3],
     /// `calendar` (range filter) and `datetime` (date-time range picker).
-    calendars: [Entity<CalendarState>; 2],
+    calendars: [Entity<CalendarState>; 5],
     /// The nav sidebar's folders (Favorites, Social): open or not.
     nav_open: [bool; 2],
     /// `virtual-list`: 200 friend-log rows, and an empty list.
@@ -629,6 +630,16 @@ impl Gallery {
                     cx,
                 )
             }),
+            // `page=calendar-locales`: en-US, ja, zh-CN.
+            cx.new(|cx| CalendarState::new(today, 1, today, Selection::Single(Some(today)), cx)),
+            cx.new(|cx| {
+                CalendarState::new(today, 1, today, Selection::Single(Some(today)), cx)
+                    .locale(CalendarLocale::Ja)
+            }),
+            cx.new(|cx| {
+                CalendarState::new(today, 1, today, Selection::Single(Some(today)), cx)
+                    .locale(CalendarLocale::ZhCn)
+            }),
         ];
         let side = VirtualListState::new(28.);
         let side_rows: Rc<RefCell<Vec<SideRow>>> = Default::default();
@@ -1141,6 +1152,25 @@ impl Gallery {
             .into_any_element()
     }
 
+    /// `page=calendar-locales`: single-day calendars in en-US, ja and zh-CN
+    /// (captions and weekday names), each `rounded-md border`, stacked.
+    fn calendar_locales_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap(px(16.))
+            .children(self.calendars[2..].iter().enumerate().map(|(i, state)| {
+                div()
+                    .rounded(radius_md())
+                    .border_1()
+                    .border_color(p.get("border"))
+                    .child(Calendar::new(("cal-locale", i), state))
+            }))
+            .into_any_element()
+    }
+
     /// `page=datetime`: the date-time range picker's popover, held open.
     fn date_time_page(&self, _: &mut Context<Self>) -> AnyElement {
         let state = self.calendars[1].clone();
@@ -1352,6 +1382,7 @@ impl Gallery {
                 .into_any_element(),
             "misc" => self.misc_page(cx),
             "calendar" => self.range_filter_page(cx),
+            "calendar-locales" => self.calendar_locales_page(cx),
             "sidebar" => self.sidebar_page(cx),
             "code" => code_page(cx),
             "images" => images_page(cx),
