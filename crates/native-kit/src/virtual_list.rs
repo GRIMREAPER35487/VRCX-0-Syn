@@ -12,12 +12,13 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    div, list, prelude::*, px, AnyElement, App, ElementId, FontWeight, ListAlignment, ListOffset,
-    ListState, SharedString, Window,
+    div, list, prelude::*, px, AnyElement, App, ElementId, FocusHandle, FontWeight, ListAlignment,
+    ListOffset, ListState, SharedString, Window,
 };
 
 use crate::components::{icon, text_sm, text_xs};
 use crate::data_table::scrollbar;
+use crate::layout::ScrollArea;
 use crate::overlay::ring_shadow_md;
 use crate::theme::{theme, Palette};
 
@@ -28,13 +29,15 @@ const LOAD_OLDER_MARGIN: f32 = 320.;
 /// The list's rows and scroll position. Cheap to clone (shared).
 #[derive(Clone)]
 pub struct VirtualListState {
-    list: ListState,
-    keys: Rc<std::cell::RefCell<Vec<SharedString>>>,
+    pub(crate) list: ListState,
+    pub(crate) keys: Rc<std::cell::RefCell<Vec<SharedString>>>,
     reset_key: Rc<std::cell::RefCell<SharedString>>,
     estimated: f32,
     /// The row count older rows were last asked for at, so each length asks
     /// once (the observer fires once per new sentinel position).
     requested_at: Rc<Cell<Option<usize>>>,
+    /// Rows' focus handles by key ([`Self::row_focus`]).
+    pub(crate) focus: Rc<std::cell::RefCell<std::collections::HashMap<SharedString, FocusHandle>>>,
 }
 
 impl VirtualListState {
@@ -46,6 +49,7 @@ impl VirtualListState {
             reset_key: Default::default(),
             estimated: estimated_row_height,
             requested_at: Default::default(),
+            focus: Default::default(),
         }
     }
 
@@ -73,6 +77,10 @@ impl VirtualListState {
         let reset = *self.reset_key.borrow() != reset_key;
         let old = std::mem::replace(&mut *self.keys.borrow_mut(), keys);
         let keys = self.keys.borrow();
+        {
+            let live: std::collections::HashSet<&SharedString> = keys.iter().collect();
+            self.focus.borrow_mut().retain(|k, _| live.contains(k));
+        }
         // The footer is one more item, after the rows.
         let (old_items, new_items) = (old.len() + 1, keys.len() + 1);
         if reset {
@@ -120,24 +128,52 @@ impl VirtualListState {
         }
     }
 
+    /// The focus handle for the row `key`'s focusable control (give it to
+    /// the row's header or button), kept while the row is in the list. The
+    /// side panel's arrow keys step between rows that have one.
+    pub fn row_focus(&self, key: &str, cx: &mut App) -> FocusHandle {
+        self.focus
+            .borrow_mut()
+            .entry(SharedString::from(key.to_string()))
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
     /// `scrollToStart`.
     pub fn scroll_to_start(&self) {
         self.list.scroll_to(ListOffset::default());
     }
 
-    /// `scrollKeyToView`; before the list is first laid out, the row goes
-    /// to the top.
-    pub fn scroll_key_to_view(&self, key: &str) {
-        if let Some(ix) = self.keys.borrow().iter().position(|k| k == key) {
-            if self.list.viewport_bounds().size.height > px(0.) {
-                self.list.scroll_to_reveal_item(ix);
-            } else {
-                self.list.scroll_to(ListOffset {
-                    item_ix: ix,
-                    offset_in_item: px(0.),
-                });
-            }
+    /// `scrollKeyToView(key, topInset)`: scrolls the least that shows the
+    /// row, keeping it `top_inset` below the top (under a pinned label).
+    /// Before the list is first laid out, the row goes to the top.
+    pub fn scroll_key_to_view(&self, key: &str, top_inset: f32) {
+        let Some(ix) = self.keys.borrow().iter().position(|k| k == key) else {
+            return;
+        };
+        let laid_out = self.list.viewport_bounds().size.height > px(0.);
+        let above = self.list.item_is_above_viewport(ix).unwrap_or(true);
+        let shown_under_inset = self
+            .list
+            .bounds_for_item(ix)
+            .is_some_and(|b| b.top() >= self.list.viewport_bounds().top() + px(top_inset));
+        if laid_out && !above && shown_under_inset {
+            // Below the inset: reveal it at the bottom if it is cut off.
+            self.list.scroll_to_reveal_item(ix);
+            return;
         }
+        self.list.scroll_to(ListOffset {
+            item_ix: ix,
+            offset_in_item: px(0.),
+        });
+        self.list.scroll_by(px(-top_inset));
+    }
+
+    /// The index of the first row at least partly in view
+    /// (`firstVisibleIndex`, for a pinned group label).
+    pub fn first_visible_index(&self) -> usize {
+        let top = self.list.logical_scroll_top().item_ix;
+        top.min(self.len().saturating_sub(1))
     }
 }
 
@@ -164,6 +200,7 @@ pub struct VirtualList {
     empty: Option<AnyElement>,
     striped: bool,
     surface: &'static str,
+    min_width: Option<f32>,
     has_more: bool,
     loading_older: bool,
     on_load_older: Option<Handler>,
@@ -171,7 +208,9 @@ pub struct VirtualList {
 }
 
 impl VirtualList {
-    /// `row(index)` draws the row at `index` of the state's keys.
+    /// `row(index)` draws the row at `index` of the state's keys, one pixel
+    /// shorter than the row height (the divider takes the last): build it
+    /// on [`row_content`].
     pub fn new(
         id: impl Into<ElementId>,
         state: &VirtualListState,
@@ -186,6 +225,7 @@ impl VirtualList {
             empty: None,
             striped: false,
             surface: "vrcx-0-main-content-surface",
+            min_width: None,
             has_more: false,
             loading_older: false,
             on_load_older: None,
@@ -223,6 +263,14 @@ impl VirtualList {
     /// in entity dialogs.
     pub fn surface(mut self, palette_name: &'static str) -> Self {
         self.surface = palette_name;
+        self
+    }
+
+    /// `minWidth`: the columns' total width. When the list is narrower, the
+    /// header and rows scroll sideways together; the vertical bar stays on
+    /// the right edge.
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = Some(width);
         self
     }
 
@@ -290,7 +338,8 @@ impl RenderOnce for VirtualList {
             }
         }
 
-        let body = if count > 0 || self.has_more {
+        let has_rows = count > 0 || self.has_more;
+        let body = if has_rows {
             let row = self.row.clone();
             let footer = Rc::new(Cell::new(self.footer));
             let striped = self.striped;
@@ -303,16 +352,7 @@ impl RenderOnce for VirtualList {
                 list_row(ix, striped, content, &pal)
             })
             .size_full();
-            div()
-                .relative()
-                .size_full()
-                .child(rows)
-                .child(div().absolute().inset_0().child(scrollbar(
-                    &state.list,
-                    (self.id.clone(), "bar").into(),
-                    &p,
-                )))
-                .into_any_element()
+            rows.into_any_element()
         } else {
             // `flex h-full min-h-24 items-center justify-center px-4
             // text-center text-sm text-muted-foreground`.
@@ -369,37 +409,86 @@ impl RenderOnce for VirtualList {
             })
         });
 
+        let header = self.header.map(|(h, header)| {
+            // `shrink-0 overflow-hidden border-b
+            // bg-[var(--vrcx-0-table-header-surface)]`, the surface in
+            // `.vrcx-0-data-table`.
+            div()
+                .flex_none()
+                .overflow_hidden()
+                .h(px(h + 1.))
+                .border_b_1()
+                .border_color(p.get("border"))
+                .bg(p.get(self.surface))
+                .child(header)
+        });
+        let content = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .children(header)
+            .child(div().flex_1().min_h(px(0.)).child(body));
+        let content = match self.min_width {
+            Some(width) => ScrollArea::new((self.id.clone(), "x"))
+                .horizontal()
+                .size_full()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_none()
+                        .w(px(width))
+                        .min_w_full()
+                        .h_full()
+                        .child(content),
+                )
+                .into_any_element(),
+            None => content.into_any_element(),
+        };
+        let bar = has_rows.then(|| {
+            div()
+                .absolute()
+                .top(px(if header_h > 0. { header_h + 1. } else { 0. }))
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .child(scrollbar(&state.list, (self.id.clone(), "bar").into(), &p))
+        });
+
         div()
             .id(self.id.clone())
             .relative()
-            .flex()
-            .flex_col()
             .size_full()
             .min_h(px(0.))
             .overflow_hidden()
             .bg(p.get(self.surface))
-            .children(self.header.map(|(h, header)| {
-                // `shrink-0 overflow-hidden border-b
-                // bg-[var(--vrcx-0-table-header-surface)]`, the surface in
-                // `.vrcx-0-data-table`.
-                div()
-                    .flex_none()
-                    .overflow_hidden()
-                    .h(px(h + 1.))
-                    .border_b_1()
-                    .border_color(p.get("border"))
-                    .bg(p.get(self.surface))
-                    .child(header)
-            }))
-            .child(div().flex_1().min_h(px(0.)).child(body))
+            .child(content)
+            .children(bar)
             .children(pill)
     }
 }
 
+/// The box for a row's cells: `grid h-[var(--vrcx-0-table-row-height)]
+/// items-center text-sm` above the divider (`row_height` 40, or 32 in the
+/// compact density). The web centres a 20px line in the 39px (31px) left
+/// by the divider, half a pixel that Chrome rounds down the page, so the
+/// cells sit one pixel lower than an even split.
+pub fn row_content(row_height: f32) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .h(px(row_height - 1.))
+        .pt(px(1.))
+        .text_size(px(crate::theme::text::SM))
+        .line_height(px(crate::theme::text::SM_LINE))
+}
+
 /// A row: `border-b border-[var(--vrcx-0-table-divider)]
 /// hover:bg-[var(--vrcx-0-table-row-hover-surface)]`, odd indexes on the
-/// striped surface. The divider is inside the row's height (`h-10` with
-/// `border-b` is 39px and a line), so it is drawn over its last pixel.
+/// striped surface. Like the web's `h-10 border-b` (39px and a line), the
+/// row's content is one pixel shorter than the row: draw it 39px tall for
+/// the 40px rows (31px for compact).
 fn list_row(ix: usize, striped: bool, content: AnyElement, p: &Palette) -> AnyElement {
     let divider = p.get(if striped {
         "vrcx-0-table-striped-divider"
@@ -409,22 +498,14 @@ fn list_row(ix: usize, striped: bool, content: AnyElement, p: &Palette) -> AnyEl
     let hover = p.get("vrcx-0-table-row-hover-surface");
     div()
         .id(ix)
-        .relative()
         .w_full()
+        .border_b_1()
+        .border_color(divider)
         .when(striped && ix % 2 == 1, |el| {
             el.bg(p.get("vrcx-0-table-row-striped-surface"))
         })
         .hover(move |s| s.bg(hover))
         .child(content)
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(1.))
-                .bg(divider),
-        )
         .into_any_element()
 }
 
@@ -543,5 +624,23 @@ mod tests {
         state.set_rows(next, "all");
         assert_eq!(state.list.item_count(), 50);
         assert_eq!(top(&state).0, 10);
+    }
+
+    #[test]
+    fn first_visible_index_follows_the_scroll() {
+        let state = VirtualListState::new(40.);
+        assert_eq!(state.first_visible_index(), 0);
+        state.set_rows(keys(0..30), "all");
+        state.list.scroll_to(ListOffset {
+            item_ix: 12,
+            offset_in_item: px(5.),
+        });
+        assert_eq!(state.first_visible_index(), 12);
+        // Never the footer item.
+        state.list.scroll_to(ListOffset {
+            item_ix: 30,
+            offset_in_item: px(0.),
+        });
+        assert_eq!(state.first_visible_index(), 29);
     }
 }

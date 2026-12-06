@@ -68,6 +68,7 @@ import { LayoutSpecimens } from './layout';
 import { MENUBAR_PAGES, MenubarSpecimens } from './menubar';
 import { PANEL_PAGES, PanelSpecimens } from './panels';
 import { SIDEBAR_PAGES, SidebarSpecimens } from './sidebar';
+import { SIDEBAR_LIST_PAGES, SidebarListSpecimens } from './sidebarList';
 import { TableSpecimen, TableStatesSpecimen } from './table';
 import { VIRTUAL_LIST_PAGES, VirtualListSpecimens } from './virtualList';
 
@@ -236,5 +237,6 @@ export function OverlaySpecimens({ page }: { page: string }) {
     if (CHAT_PAGES.includes(page)) return <ChatSpecimens />;
     if (IMAGES_PAGES.includes(page)) return <ImagesSpecimens />;
     if (VIRTUAL_LIST_PAGES.includes(page)) return <VirtualListSpecimens />;
+    if (SIDEBAR_LIST_PAGES.includes(page)) return <SidebarListSpecimens />;
     return <Menus />;
 }

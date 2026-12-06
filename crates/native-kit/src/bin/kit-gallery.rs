@@ -4,12 +4,15 @@
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
 //!       [--page menus|dialog|alert|forms|layout|table|table-states|long|
 //!        collapsible|sheet|resizable|toast|command|combobox|misc|otp|
-//!        calendar|datetime] [--tab N]
+//!        calendar|datetime|images|virtual-list|sidebar-list] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click.
 //!
 //! `--page` shows overlays held open, laid out like `?page=` on the web page.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 use chrono::NaiveDate;
 use gpui::{
@@ -48,8 +51,13 @@ use vrcx_0_native_kit::panels::{
 use vrcx_0_native_kit::sidebar::{
     sidebar_folder, sidebar_menu_sub, Sidebar, SidebarMenuButton, SidebarMenuSubButton,
 };
+use vrcx_0_native_kit::sidebar_list::{
+    favorite_group_label, history_group_label, sidebar_collection_row, sidebar_message,
+    sidebar_section, sidebar_section_label, sidebar_skeleton, sidebar_spacer, SidebarLinkRow,
+    SidebarList, SkeletonShape,
+};
 use vrcx_0_native_kit::theme::{text, text_features, FONT};
-use vrcx_0_native_kit::virtual_list::{VirtualList, VirtualListState};
+use vrcx_0_native_kit::virtual_list::{row_content, VirtualList, VirtualListState};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
 
 struct Gallery {
@@ -85,7 +93,57 @@ struct Gallery {
     /// The nav sidebar's folders (Favorites, Social): open or not.
     nav_open: [bool; 2],
     /// `virtual-list`: 200 friend-log rows, and an empty list.
-    lists: [VirtualListState; 2],
+    lists: [VirtualListState; 3],
+    /// `sidebar-list`: the rows, and which sections are open.
+    side: VirtualListState,
+    side_rows: Rc<RefCell<Vec<SideRow>>>,
+    side_open: Rc<Cell<[bool; 4]>>,
+}
+
+/// `src/kit-gallery/sidebarList.tsx`'s rows.
+#[derive(Clone)]
+enum SideRow {
+    Section(usize, bool),
+    Favorite(usize),
+    Friend(SharedString, String),
+    Footer,
+}
+
+const SIDE_SECTIONS: [(&str, &str, usize); 4] = [
+    ("online", "Online", 3),
+    ("active", "Active", 2),
+    ("favorites", "Favorites", 2),
+    ("offline", "Offline", 40),
+];
+
+/// `buildRows`: each section, then its members while open.
+fn side_rows(open: [bool; 4]) -> Vec<(SharedString, SideRow)> {
+    const NAMES: [&str; 6] = ["Ayla", "Black Cat", "Mochi", "Rin", "Kestrel", "Juniper"];
+    let mut rows = Vec::new();
+    let mut n = 0;
+    for (s, (id, _, count)) in SIDE_SECTIONS.iter().enumerate() {
+        rows.push((format!("section:{id}").into(), SideRow::Section(s, open[s])));
+        if !open[s] {
+            n += count;
+            continue;
+        }
+        if *id == "favorites" {
+            rows.push(("fav:group-1".into(), SideRow::Favorite(*count)));
+        }
+        for i in 0..*count {
+            let key: SharedString = format!("friend:{id}:{i}").into();
+            rows.push((key.clone(), SideRow::Friend(key, NAMES[n % 6].into())));
+            n += 1;
+        }
+    }
+    rows.push(("footer".into(), SideRow::Footer));
+    rows
+}
+
+fn set_side_rows(state: &VirtualListState, rows: &RefCell<Vec<SideRow>>, open: [bool; 4]) {
+    let (keys, list): (Vec<_>, Vec<_>) = side_rows(open).into_iter().unzip();
+    *rows.borrow_mut() = list;
+    state.set_rows(keys, "friends");
 }
 
 /// A game-log row: date, type, name, detail.
@@ -175,7 +233,7 @@ fn virtual_row(i: usize) -> [String; 3] {
 
 /// `grid` of `140px 110px minmax(0, 1fr)` cells, `px-3 truncate`.
 fn virtual_cells(cells: [String; 3]) -> gpui::Div {
-    div().flex().items_center().size_full().children(
+    div().flex().items_center().w_full().children(
         cells
             .into_iter()
             .zip([Some(140.), Some(110.), None])
@@ -187,6 +245,33 @@ fn virtual_cells(cells: [String; 3]) -> gpui::Div {
                     .map(|el| match w {
                         Some(w) => el.w(px(w)).flex_none(),
                         None => el.flex_1(),
+                    })
+                    .child(text)
+            }),
+    )
+}
+
+/// The wide specimen: `140px 110px 200px minmax(190px, 1fr)`, the fourth
+/// column a detail (`Detail` in the header).
+fn wide_cells(cells: [String; 3], i: usize) -> gpui::Div {
+    let detail = if i == usize::MAX {
+        "Detail".to_string()
+    } else {
+        format!("Changed from {} to {}", i, i + 1)
+    };
+    div().flex().items_center().w_full().children(
+        cells
+            .into_iter()
+            .chain([detail])
+            .zip([Some(140.), Some(110.), Some(200.), None])
+            .map(|(text, w)| {
+                div()
+                    .px(px(12.))
+                    .min_w(px(0.))
+                    .truncate()
+                    .map(|el| match w {
+                        Some(w) => el.w(px(w)).flex_none(),
+                        None => el.flex_1().min_w(px(190.)),
                     })
                     .child(text)
             }),
@@ -545,6 +630,10 @@ impl Gallery {
                 )
             }),
         ];
+        let side = VirtualListState::new(28.);
+        let side_rows: Rc<RefCell<Vec<SideRow>>> = Default::default();
+        let side_open = Rc::new(Cell::new([true, false, true, true]));
+        set_side_rows(&side, &side_rows, side_open.get());
         Self {
             calendars,
             nav_open: [true, false],
@@ -553,8 +642,13 @@ impl Gallery {
                 rows.set_rows((0..200).map(|i| format!("row-{i}").into()).collect(), "all");
                 let empty = VirtualListState::new(40.);
                 empty.set_rows(Vec::new(), "none");
-                [rows, empty]
+                let wide = VirtualListState::new(40.);
+                wide.set_rows((0..20).map(|i| format!("row-{i}").into()).collect(), "all");
+                [rows, empty, wide]
             },
+            side,
+            side_rows,
+            side_open,
             chips: [true, false, true, false],
             otp,
             sections: [true, false],
@@ -629,6 +723,87 @@ fn row() -> gpui::Div {
 
 impl Gallery {
     /// `page=misc`: toggle chips, the dialog breadcrumb, an approval item.
+    /// `src/kit-gallery/sidebarList.tsx`.
+    fn sidebar_list_page(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let rows = self.side_rows.clone();
+        let open = self.side_open.clone();
+        let state = self.side.clone();
+        let list = SidebarList::new("side", &self.side, move |ix, _, cx| {
+            let row = rows.borrow()[ix].clone();
+            match row {
+                SideRow::Section(s, is_open) => {
+                    let (id, title, count) = SIDE_SECTIONS[s];
+                    let key = format!("section:{id}");
+                    let focus = state.row_focus(&key, cx);
+                    let (open, state, rows) = (open.clone(), state.clone(), rows.clone());
+                    sidebar_section(
+                        SharedString::from(key),
+                        title,
+                        Some(count),
+                        is_open,
+                        ix == 0,
+                        Some(focus),
+                        move |next, window, _| {
+                            let mut all = open.get();
+                            all[s] = next;
+                            open.set(all);
+                            set_side_rows(&state, &rows, all);
+                            window.refresh();
+                        },
+                    )
+                    .into_any_element()
+                }
+                SideRow::Favorite(count) => {
+                    favorite_group_label("Group 1", count, cx).into_any_element()
+                }
+                SideRow::Friend(key, name) => SidebarLinkRow::new(key.clone(), name)
+                    .focus_handle(state.row_focus(&key, cx))
+                    .into_any_element(),
+                SideRow::Footer => sidebar_spacer().into_any_element(),
+            }
+        });
+        div()
+            .flex()
+            .gap(px(24.))
+            .child(
+                div()
+                    .w(px(240.))
+                    .h(px(440.))
+                    .overflow_hidden()
+                    .rounded(vrcx_0_native_kit::theme::radius_lg())
+                    .border_1()
+                    .border_color(p.get("border"))
+                    .bg(p.get("sidebar"))
+                    .child(list),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .w(px(240.))
+                    .px(px(6.))
+                    .pt(px(4.))
+                    .pb(px(10.))
+                    .rounded(vrcx_0_native_kit::theme::radius_lg())
+                    .border_1()
+                    .border_color(p.get("border"))
+                    .child(sidebar_message("No friends match the filter.", cx))
+                    .child(sidebar_skeleton(
+                        "sk-person",
+                        SkeletonShape::Person { compact: false },
+                        cx,
+                    ))
+                    .child(sidebar_skeleton("sk-entity", SkeletonShape::Entity, cx))
+                    .child(sidebar_section_label("Joined", cx))
+                    .child(sidebar_collection_row("Weekend crew", 4, cx))
+                    .child(SidebarLinkRow::new("group-empty", "VRChat Japan - 0"))
+                    .child(history_group_label("December 4", cx)),
+            )
+            .into_any_element()
+    }
+
     /// `src/kit-gallery/virtualList.tsx`.
     fn virtual_list_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
@@ -662,9 +837,8 @@ impl Gallery {
             .child(
                 frame(360.).child(
                     VirtualList::new("vlist", &self.lists[0], |i, _, _| {
-                        virtual_cells(virtual_row(i))
-                            .h(px(40.))
-                            .text_sm()
+                        row_content(40.)
+                            .child(virtual_cells(virtual_row(i)))
                             .into_any_element()
                     })
                     .header(32., header())
@@ -681,6 +855,27 @@ impl Gallery {
                     .header(32., header())
                     .striped(true)
                     .empty("No entries match the filters."),
+                ),
+            )
+            .child(
+                // `minWidth={640}`: a fourth column, scrolled sideways.
+                frame(200.).child(
+                    VirtualList::new("vlist-wide", &self.lists[2], |i, _, _| {
+                        row_content(40.)
+                            .child(wide_cells(virtual_row(i), i))
+                            .into_any_element()
+                    })
+                    .header(32., {
+                        let cells = ["Date".into(), "Type".into(), "User".into()];
+                        wide_cells(cells, usize::MAX)
+                            .h(px(32.))
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.get("vrcx-0-table-header-foreground"))
+                    })
+                    .min_width(640.)
+                    .striped(true)
+                    .footer("20 entries"),
                 ),
             )
             .into_any_element()
@@ -1161,6 +1356,7 @@ impl Gallery {
             "code" => code_page(cx),
             "images" => images_page(cx),
             "virtual-list" => self.virtual_list_page(cx),
+            "sidebar-list" => self.sidebar_list_page(cx),
             "chat" => div()
                 .flex()
                 .flex_col()

@@ -20,6 +20,7 @@ pub mod layout;
 pub mod overlay;
 pub mod panels;
 pub mod sidebar;
+pub mod sidebar_list;
 pub mod theme;
 pub mod virtual_list;
 

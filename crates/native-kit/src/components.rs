@@ -224,6 +224,19 @@ pub(crate) fn tab_stop(
     cx: &mut App,
 ) -> Stateful<Div> {
     let focus = focus_for(key, window, cx);
+    tab_stop_with(el, focus, ring, radius, activate, window)
+}
+
+/// [`tab_stop`] with a focus handle the caller keeps (a virtual list's
+/// row, so its arrow keys can find it).
+pub(crate) fn tab_stop_with(
+    el: Stateful<Div>,
+    focus: FocusHandle,
+    ring: Ring,
+    radius: Pixels,
+    activate: Option<Activate>,
+    window: &mut Window,
+) -> Stateful<Div> {
     let visible = focus.is_focused(window) && window.last_input_was_keyboard();
     let mut el = el.track_focus(&focus);
     if visible {
@@ -1059,22 +1072,27 @@ pub fn skeleton(
     round: bool,
     cx: &App,
 ) -> impl IntoElement {
-    let p = theme(cx).palette();
-    div()
-        .w(px(w))
-        .h(px(h))
-        .bg(p.get("muted"))
-        .when(round, |el| el.rounded_full())
-        .when(!round, |el| el.rounded(radius_md()))
-        .with_animation(
-            id,
-            Animation::new(Duration::from_secs(2)).repeat(),
-            |el, delta| {
-                // cubic-bezier(.4,0,.6,1) 0%,100% opacity 1; 50% opacity .5
-                let wave = (delta * std::f32::consts::TAU).cos() * 0.25 + 0.75;
-                el.opacity(wave)
-            },
-        )
+    let el = div().w(px(w)).h(px(h));
+    let el = if round {
+        el.rounded_full()
+    } else {
+        el.rounded(radius_md())
+    };
+    skeleton_box(id, el, cx)
+}
+
+/// A skeleton of any size and shape: `el` sized and rounded by the caller
+/// (`h-3.5 w-3/5`, `size-10 rounded-[10px]`), on `bg-muted`, pulsing.
+pub fn skeleton_box(id: impl Into<ElementId>, el: Div, cx: &App) -> impl IntoElement {
+    el.bg(theme(cx).palette().get("muted")).with_animation(
+        id,
+        Animation::new(Duration::from_secs(2)).repeat(),
+        |el, delta| {
+            // cubic-bezier(.4,0,.6,1) 0%,100% opacity 1; 50% opacity .5
+            let wave = (delta * std::f32::consts::TAU).cos() * 0.25 + 0.75;
+            el.opacity(wave)
+        },
+    )
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

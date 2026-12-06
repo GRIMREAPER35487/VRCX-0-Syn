@@ -20,8 +20,8 @@ use gpui_base::{DialogHandle, MotionReveal};
 use gpui_component::input::{InputEvent, InputState};
 
 use crate::components::{
-    focus_for, icon, tab_stop, text_sm, text_xs, tracked, Activate, Button, ButtonSize,
-    ButtonVariant, Ring, TRACKING_WIDEST_XS,
+    focus_for, icon, tab_stop, tab_stop_with, text_sm, text_xs, tracked, Activate, Button,
+    ButtonSize, ButtonVariant, Ring, TRACKING_WIDEST_XS,
 };
 use crate::data_table::cubic_bezier;
 use crate::input::TextInput;
@@ -230,6 +230,25 @@ impl RenderOnce for Collapsible {
     }
 }
 
+/// A count in an outline badge: `Badge variant="outline"` with
+/// `text-muted-foreground font-normal tabular-nums` (section headers,
+/// instance headers).
+pub fn count_badge(n: usize, p: &Palette) -> gpui::Div {
+    text_xs(div())
+        .flex_none()
+        .flex()
+        .items_center()
+        .h(px(20.))
+        .px(px(8.))
+        .rounded_full()
+        .border_1()
+        .border_color(p.get("border"))
+        .text_color(p.get("muted-foreground"))
+        .font_weight(FontWeight::NORMAL)
+        .font_features(text_features(&["tnum"]))
+        .child(SharedString::from(n.to_string()))
+}
+
 /// `ListSectionHeader`: a full-width `ghost sm` button (title, an outline
 /// count badge, a chevron turned −90° while closed) that opens and closes
 /// the content under it.
@@ -241,6 +260,7 @@ pub struct CollapsibleSection {
     open: bool,
     content: Option<AnyElement>,
     on_toggle: Option<ToggleFn>,
+    focus: Option<FocusHandle>,
 }
 
 impl CollapsibleSection {
@@ -252,6 +272,7 @@ impl CollapsibleSection {
             open,
             content: None,
             on_toggle: None,
+            focus: None,
         }
     }
     pub fn count(mut self, count: usize) -> Self {
@@ -267,6 +288,12 @@ impl CollapsibleSection {
         self.on_toggle = Some(Rc::new(f));
         self
     }
+    /// The header's focus handle, when the caller keeps it (a virtual
+    /// list row: [`crate::virtual_list::VirtualListState::row_focus`]).
+    pub fn focus_handle(mut self, focus: FocusHandle) -> Self {
+        self.focus = Some(focus);
+        self
+    }
 }
 
 impl RenderOnce for CollapsibleSection {
@@ -280,21 +307,7 @@ impl RenderOnce for CollapsibleSection {
             .on_toggle
             .clone()
             .map(|f| -> Activate { Rc::new(move |window, cx| f(!open, window, cx)) });
-        let badge = self.count.map(|n| {
-            text_xs(div())
-                .flex_none()
-                .flex()
-                .items_center()
-                .h(px(20.))
-                .px(px(8.))
-                .rounded_full()
-                .border_1()
-                .border_color(p.get("border"))
-                .text_color(p.get("muted-foreground"))
-                .font_weight(FontWeight::NORMAL)
-                .font_features(text_features(&["tnum"]))
-                .child(SharedString::from(n.to_string()))
-        });
+        let badge = self.count.map(|n| count_badge(n, &p));
         let chevron = icon("chevron-down", 14., fg)
             .flex_none()
             .with_transformation(Transformation::rotate(Radians(
@@ -334,15 +347,25 @@ impl RenderOnce for CollapsibleSection {
         if let Some(toggle) = toggle.clone() {
             trigger = trigger.on_click(move |_, window, cx| toggle(window, cx));
         }
-        let trigger = tab_stop(
-            trigger,
-            &key,
-            Ring::standard(&p),
-            radius_md(),
-            toggle,
-            window,
-            cx,
-        );
+        let trigger = match self.focus {
+            Some(focus) => tab_stop_with(
+                trigger,
+                focus,
+                Ring::standard(&p),
+                radius_md(),
+                toggle,
+                window,
+            ),
+            None => tab_stop(
+                trigger,
+                &key,
+                Ring::standard(&p),
+                radius_md(),
+                toggle,
+                window,
+                cx,
+            ),
+        };
         let mut c = Collapsible::new(self.id, self.open).trigger(trigger);
         if let Some(content) = self.content {
             c = c.content(content);
