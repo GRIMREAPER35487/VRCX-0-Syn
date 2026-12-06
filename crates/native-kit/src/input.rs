@@ -102,6 +102,7 @@ pub struct TextInput {
     invalid: bool,
     prefix: Option<AnyElement>,
     suffix: Option<AnyElement>,
+    fill: Option<(Hsla, Hsla)>,
 }
 
 impl TextInput {
@@ -113,7 +114,15 @@ impl TextInput {
             invalid: false,
             prefix: None,
             suffix: None,
+            fill: None,
         }
+    }
+    /// Background and border instead of the field's own (an `InputGroup`
+    /// restyled by its parent, e.g. the command list's `bg-input/30
+    /// border-input/30`).
+    pub fn fill(mut self, background: Hsla, border: Hsla) -> Self {
+        self.fill = Some((background, border));
+        self
     }
     /// Fixed width; full width when not set.
     pub fn width(mut self, width: f32) -> Self {
@@ -167,11 +176,16 @@ impl RenderOnce for TextInput {
         } else {
             (field_border(self.disabled, false, cx), None)
         };
+        let (bg, border) = match self.fill {
+            Some((bg, idle)) if !focused && !self.invalid => (bg, idle),
+            Some((bg, _)) => (bg, border),
+            None => (field_bg(self.disabled, cx), border),
+        };
         let mut input = Input::new(&self.state)
             .disabled(self.disabled)
             .focus_bordered(false)
             .w_full()
-            .bg(field_bg(self.disabled, cx))
+            .bg(bg)
             .border_color(border);
         // An invalid field's text takes the field's `text-destructive`.
         if self.invalid {

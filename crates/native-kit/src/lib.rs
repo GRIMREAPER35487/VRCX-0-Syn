@@ -11,6 +11,7 @@ pub mod forms;
 pub mod input;
 pub mod layout;
 pub mod overlay;
+pub mod panels;
 pub mod theme;
 
 use std::borrow::Cow;
@@ -40,6 +41,12 @@ impl AssetSource for Assets {
             "icons/plus.svg" => Some(include_bytes!("../assets/icons/plus.svg")),
             "icons/search.svg" => Some(include_bytes!("../assets/icons/search.svg")),
             "icons/x.svg" => Some(include_bytes!("../assets/icons/x.svg")),
+            "icons/circle-alert.svg" => Some(include_bytes!("../assets/icons/circle-alert.svg")),
+            "icons/info.svg" => Some(include_bytes!("../assets/icons/info.svg")),
+            "icons/circle-check.svg" => Some(include_bytes!("../assets/icons/circle-check.svg")),
+            "icons/triangle-alert.svg" => {
+                Some(include_bytes!("../assets/icons/triangle-alert.svg"))
+            }
             _ => None,
         };
         Ok(bytes.map(Cow::Borrowed))

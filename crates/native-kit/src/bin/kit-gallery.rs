@@ -2,7 +2,8 @@
 //! `/kit-gallery.html`, so the two can be compared side by side.
 //!
 //!   cargo run -p vrcx-0-native-kit --bin kit-gallery [-- --dark] [--scroll PX]
-//!       [--page menus|dialog|alert|forms|layout|table|table-states|long] [--tab N]
+//!       [--page menus|dialog|alert|forms|layout|table|table-states|long|
+//!        collapsible|sheet|resizable|toast|command|combobox] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click.
@@ -28,6 +29,10 @@ use vrcx_0_native_kit::overlay::{
     popover_header, Align, ContextMenu, Dialog, DialogHandle, DropdownMenu, HoverCard, MenuItem,
     Popover, Select, Tooltip,
 };
+use vrcx_0_native_kit::panels::{
+    CollapsibleSection, Combobox, ComboboxState, Command, CommandItem, CommandState,
+    ResizablePanelGroup, ResizableState, Sheet, ToastKind, Toaster, Toasts,
+};
 use vrcx_0_native_kit::theme::{text, text_features, FONT};
 use vrcx_0_native_kit::{set_mode, theme, Assets, Mode};
 
@@ -51,6 +56,12 @@ struct Gallery {
     long: Entity<DataTableState<LogRow>>,
     /// `table-states`: selected and expanded rows, striped rows, empty.
     states: [Entity<DataTableState<LogRow>>; 3],
+    sections: [bool; 2],
+    sheet: DialogHandle,
+    split: [Entity<ResizableState>; 2],
+    toaster: Entity<Toaster>,
+    command: Entity<CommandState>,
+    combobox: Entity<ComboboxState>,
 }
 
 /// A game-log row: date, type, name, detail.
@@ -256,7 +267,81 @@ impl Gallery {
     fn new(page: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let dialog = DialogHandle::new(page.as_deref() == Some("dialog"));
         let alert = DialogHandle::new(page.as_deref() == Some("alert"));
+        let sheet = DialogHandle::new(page.as_deref() == Some("sheet"));
+        let toaster = cx.new(|_| Toaster::new());
+        if page.as_deref() == Some("toast") {
+            toaster.update(cx, |t, cx| {
+                t.add_with_timeout(ToastKind::Success, "Friend request sent", None, None, cx);
+                t.add_with_timeout(
+                    ToastKind::Error,
+                    "Could not reach VRChat",
+                    Some("Retrying in 30 seconds."),
+                    None,
+                    cx,
+                );
+                t.add_with_timeout(
+                    ToastKind::Info,
+                    "Ayla is online",
+                    Some("In The Great Pug"),
+                    None,
+                    cx,
+                );
+            });
+        }
+        let command = cx.new(|cx| {
+            CommandState::new(
+                "Search friends and pages…",
+                vec![
+                    (
+                        "Friends".into(),
+                        vec![
+                            CommandItem::new("Ayla"),
+                            CommandItem::new("Dax"),
+                            CommandItem::new("Gus"),
+                        ],
+                    ),
+                    (
+                        "Pages".into(),
+                        vec![
+                            CommandItem::new("Feed").shortcut("⌘F"),
+                            CommandItem::new("Game log").shortcut("⌘G"),
+                        ],
+                    ),
+                ],
+                window,
+                cx,
+            )
+        });
+        let combobox_open = page.as_deref() == Some("combobox");
+        let combobox = cx.new(|cx| {
+            let mut s = ComboboxState::new(
+                "Pick a world",
+                [
+                    "The Great Pug",
+                    "Midnight Rooftop",
+                    "Black Cat",
+                    "Home",
+                    "Just B Club",
+                ]
+                .map(SharedString::from)
+                .to_vec(),
+                Some(2),
+                window,
+                cx,
+            );
+            s.set_open(combobox_open);
+            s
+        });
         Self {
+            sections: [true, false],
+            sheet,
+            split: [
+                cx.new(|_| ResizableState::new([40., 60.])),
+                cx.new(|_| ResizableState::new([30., 70.])),
+            ],
+            toaster,
+            command,
+            combobox,
             page,
             status: 2,
             dialog,
@@ -304,6 +389,11 @@ fn section(title: &str, cx: &App) -> gpui::Div {
             .text_color(p.get("muted-foreground"))
             .child(SharedString::from(title.to_string())),
     )
+}
+
+/// `text-sm`.
+fn text_sm_div() -> gpui::Div {
+    div().text_size(px(text::SM)).line_height(px(text::SM_LINE))
 }
 
 fn row() -> gpui::Div {
@@ -359,6 +449,85 @@ impl Gallery {
                 .child(DataTable::new("long", &self.long).virtualized().size_full())
                 .into_any_element(),
             "dialog" => edit_note(&self.dialog).into_any_element(),
+            "collapsible" => {
+                let view = cx.entity();
+                let section = |i: usize, title: &'static str, count: usize| {
+                    let v = view.clone();
+                    CollapsibleSection::new(("section", i), title, self.sections[i])
+                        .count(count)
+                        .content(
+                            text_sm_div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .child("Ayla")
+                                .child("Dax")
+                                .child("Gus"),
+                        )
+                        .on_toggle(move |open, _, cx| {
+                            v.update(cx, |g, cx| {
+                                g.sections[i] = open;
+                                cx.notify();
+                            })
+                        })
+                };
+                div()
+                    .w(px(280.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(section(0, "Online", 3))
+                    .child(section(1, "Offline", 12))
+                    .into_any_element()
+            }
+            "sheet" => Sheet::new(&self.sheet, "Filters")
+                .description("Choose what the feed shows.")
+                .body(text_sm_div().child(
+                    "Status changes, locations and avatar changes from friends you favourited.",
+                ))
+                .footer(Button::new("sheet-reset", "Reset").variant(ButtonVariant::Outline))
+                .footer(Button::new("sheet-apply", "Apply"))
+                .into_any_element(),
+            "resizable" => {
+                let p = theme(cx).palette().clone();
+                let pane = |label: &'static str| {
+                    text_sm_div()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p(px(24.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label)
+                };
+                ResizablePanelGroup::new("split", &self.split[0])
+                    .w(px(500.))
+                    .h(px(240.))
+                    .rounded(px(10.))
+                    .border_1()
+                    .border_color(p.get("border"))
+                    .panel(pane("Friends"))
+                    .handle(true)
+                    .panel(
+                        ResizablePanelGroup::new("split-inner", &self.split[1])
+                            .vertical()
+                            .panel(pane("Profile"))
+                            .handle(false)
+                            .panel(pane("Activity")),
+                    )
+                    .into_any_element()
+            }
+            "toast" => Toasts::new(&self.toaster).into_any_element(),
+            "command" => Command::new(&self.command)
+                .bordered()
+                .w(px(400.))
+                .into_any_element(),
+            "combobox" => Combobox::new("world", &self.combobox)
+                .width(240.)
+                .empty_text("No worlds found.")
+                .into_any_element(),
             "alert" => unfriend(&self.alert).into_any_element(),
             _ => div()
                 .relative()

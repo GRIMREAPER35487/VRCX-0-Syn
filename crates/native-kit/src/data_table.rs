@@ -197,7 +197,7 @@ fn ease(t: f32) -> f32 {
     cubic_bezier((0.25, 0.1, 0.25, 1.), t)
 }
 
-fn cubic_bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
+pub(crate) fn cubic_bezier((x1, y1, x2, y2): (f32, f32, f32, f32), t: f32) -> f32 {
     if t <= 0. {
         return 0.;
     }
