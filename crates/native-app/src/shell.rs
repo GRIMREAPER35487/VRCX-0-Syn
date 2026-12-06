@@ -39,6 +39,7 @@ pub struct Shell {
     folders: HashMap<String, bool>,
     main: AnyElementFactory,
     side: AnyElementFactory,
+    toaster: Entity<vrcx_0_native_kit::panels::Toaster>,
 }
 
 /// Builds the routed page / side panel each frame.
@@ -52,7 +53,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        let toaster = cx.new(|_| vrcx_0_native_kit::panels::Toaster::new());
+        cx.set_global(crate::entity::AppSession(session.clone()));
+        cx.set_global(crate::entity::actions::EntityActions {
+            toaster: Some(toaster.clone()),
+            ..Default::default()
+        });
         Self {
+            toaster,
             session,
             route: "feed".into(),
             folders: HashMap::new(),
@@ -760,5 +768,6 @@ impl Render for Shell {
                     ),
             )
             .child(self.status_bar(cx))
+            .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))
     }
 }

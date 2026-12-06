@@ -1,0 +1,12 @@
+//! Shared entity display pieces (`Location`, `UserHoverCard`, status dots,
+//! decorations) and the actions they trigger. Pages are ported onto these,
+//! so some builder options have no caller until their page lands.
+#![allow(dead_code)]
+
+pub mod actions;
+pub mod decorations;
+pub mod hover_card;
+pub mod location;
+pub mod user;
+
+pub use hover_card::{AppSession, UserHoverCard};

@@ -31,9 +31,9 @@ use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
 use vrcx_0_native_kit::theme::{text, theme, Palette};
 use vrcx_0_native_kit::virtual_list::{row_content, VirtualList, VirtualListState};
 
+use crate::entity::location::region_badge;
 use crate::roster::{status_of, Place};
 use crate::session::Session;
-use crate::sidepanel::region_badge;
 
 /// `FEED_PAGE_SIZE`.
 const PAGE_SIZE: usize = 80;
@@ -545,7 +545,7 @@ fn status_badge(status: &str, label: Option<String>, p: &Palette) -> AnyElement 
 
 /// `translateAccessType` (shared with the side panel).
 fn access_label(name: &str, cx: &App) -> String {
-    crate::sidepanel::access_label(name, cx)
+    crate::entity::location::access_label(name, cx)
 }
 
 /// `Location` as the feed draws it: region badge, the world name

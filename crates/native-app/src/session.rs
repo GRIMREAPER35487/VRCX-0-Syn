@@ -57,9 +57,52 @@ pub struct Session {
     pub feed_revision: u64,
     /// World and group names for locations.
     pub names: crate::names::Names,
+    /// `groupInstances.instances`: the cached instance records locations
+    /// read names and closed flags from (`buildCachedInstanceMap`).
+    pub group_instances: Vec<Value>,
+    /// Profile decoration templates (frames, nameplates, effects).
+    pub decorations: crate::entity::decorations::Decorations,
+    /// When each user's latest live `Online` feed entry was made (ms since
+    /// the epoch), for `useRecentlyOnline`.
+    pub online_at: std::collections::HashMap<String, f64>,
 }
 
 impl Session {
+    /// Records live `Online` entries for `useRecentlyOnline`.
+    fn note_online_entries(&mut self, payload: &Value) {
+        let Some(upserts) = payload.get("upserts").and_then(Value::as_array) else {
+            return;
+        };
+        for upsert in upserts {
+            let Some(entry) = upsert.get("entry") else {
+                continue;
+            };
+            if entry.get("type").and_then(Value::as_str) != Some("Online") {
+                continue;
+            }
+            let user = entry.get("userId").and_then(Value::as_str).unwrap_or("");
+            let at = entry
+                .get("created_at")
+                .and_then(Value::as_str)
+                .and_then(vrcx_0_native_kit::dates::parse_date)
+                .map(|ts| ts.as_millisecond() as f64);
+            if let (false, Some(at)) = (user.is_empty(), at) {
+                let latest = self.online_at.entry(user.to_string()).or_insert(at);
+                *latest = latest.max(at);
+            }
+        }
+    }
+
+    /// How much longer `user_id` counts as just come online
+    /// (`useRecentlyOnline`).
+    pub fn recently_online(&self, user_id: &str) -> Option<std::time::Duration> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as f64)
+            .unwrap_or(0.);
+        crate::entity::user::recently_online(self.online_at.get(user_id).copied(), now)
+    }
+
     /// `isSessionReady`: signed in with the runtime running.
     pub fn ready(&self) -> bool {
         !self.user_id.is_empty()
@@ -368,10 +411,14 @@ impl Session {
                 if owner == self.user_id.as_ref() && (any("upserts") || any("patches")) {
                     self.feed_revision += 1;
                 }
+                if owner == self.user_id.as_ref() {
+                    self.note_online_entries(payload);
+                }
             }
             "runtimeGroupInstancesProjection" => {
                 if let Some(list) = payload.get("instances").and_then(Value::as_array) {
                     self.group_instance_count = list.len();
+                    self.group_instances = list.clone();
                 }
             }
             "gameLogProjection" => {

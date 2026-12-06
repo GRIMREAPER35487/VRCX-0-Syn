@@ -299,8 +299,58 @@ fn read_local(source: &str) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| e.to_string())
 }
 
-/// Decodes to GPUI's BGRA frames (first frame of animations).
+/// Every frame of an animated GIF, WebP or APNG, as GPUI's BGRA frames
+/// with their delays; `None` for a still image or another format.
+fn decode_animation(bytes: &[u8]) -> Option<RenderImage> {
+    use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
+    use image::AnimationDecoder;
+    let cursor = || std::io::Cursor::new(bytes);
+    let frames: Vec<Frame> = match image::guess_format(bytes).ok()? {
+        image::ImageFormat::Gif => GifDecoder::new(cursor())
+            .ok()?
+            .into_frames()
+            .collect_frames(),
+        image::ImageFormat::WebP => {
+            let decoder = WebPDecoder::new(cursor()).ok()?;
+            if !decoder.has_animation() {
+                return None;
+            }
+            decoder.into_frames().collect_frames()
+        }
+        image::ImageFormat::Png => {
+            let decoder = PngDecoder::new(cursor()).ok()?;
+            if !decoder.is_apng().ok()? {
+                return None;
+            }
+            decoder.apng().ok()?.into_frames().collect_frames()
+        }
+        _ => return None,
+    }
+    .ok()?;
+    if frames.len() < 2 {
+        return None;
+    }
+    let frames: SmallVec<[Frame; 1]> = frames
+        .into_iter()
+        .map(|frame| {
+            let delay = frame.delay();
+            let (left, top) = (frame.left(), frame.top());
+            let mut buffer = frame.into_buffer();
+            for pixel in buffer.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            Frame::from_parts(buffer, left, top, delay)
+        })
+        .collect();
+    Some(RenderImage::new(frames))
+}
+
+/// Decodes to GPUI's BGRA frames: every frame of an animation (drawn
+/// playing by an `img` with an id, see [`AnimatedImage`]), else one.
 fn decode(bytes: &[u8]) -> Result<RenderImage, String> {
+    if let Some(animation) = decode_animation(bytes) {
+        return Ok(animation);
+    }
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
@@ -360,6 +410,48 @@ impl RenderOnce for RemoteImage {
                 .into_any_element(),
             ImageState::Loading => div().size_full().into_any_element(),
             ImageState::Failed => fallback(),
+        }
+    }
+}
+
+/// A remote image that plays when animated (GIF, WebP, APNG): GPUI's
+/// `img` keeps the frame clock in element state, so it needs an id.
+/// `object-contain` or `object-cover` as `fit` says; nothing while
+/// loading or on failure (`FadeInImage fallback={null}`).
+#[derive(IntoElement)]
+pub struct AnimatedImage {
+    id: gpui::ElementId,
+    source: SharedString,
+    fit: ObjectFit,
+}
+
+impl AnimatedImage {
+    pub fn new(id: impl Into<gpui::ElementId>, source: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            source: source.into(),
+            fit: ObjectFit::Cover,
+        }
+    }
+    pub fn fit(mut self, fit: ObjectFit) -> Self {
+        self.fit = fit;
+        self
+    }
+}
+
+impl RenderOnce for AnimatedImage {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.source.is_empty() {
+            return div().into_any_element();
+        }
+        match image_state(&self.source, window, cx) {
+            ImageState::Ready(image, opacity) => img(ImageSource::Render(image))
+                .id(self.id)
+                .size_full()
+                .object_fit(self.fit)
+                .opacity(opacity)
+                .into_any_element(),
+            _ => div().into_any_element(),
         }
     }
 }

@@ -35,6 +35,9 @@ pub struct Place {
     pub group_id: String,
     pub strict: bool,
     pub age_gate: bool,
+    pub instance_name: String,
+    pub short_name: String,
+    pub group_access_type: String,
 }
 
 impl Place {
@@ -55,6 +58,9 @@ impl Place {
             group_id: s("groupId"),
             strict: b("strict"),
             age_gate: b("ageGate"),
+            instance_name: s("instanceName"),
+            short_name: s("shortName"),
+            group_access_type: s("groupAccessType"),
         })
     }
 
@@ -211,6 +217,8 @@ pub struct Friend {
     pub trust: Trust,
     pub is_friend: bool,
     pub nameplate: String,
+    pub icon_frame: String,
+    pub profile_effect: String,
     pub presence: Presence,
 }
 
@@ -220,7 +228,7 @@ fn str_field(v: &Value, k: &str) -> String {
 
 /// `resolveTrustColorKey`: moderators are vip, trolls troll, else the
 /// `$trustClass` (`x-tag-known` and so on).
-fn trust_of(record: &Value) -> Trust {
+pub fn trust_of(record: &Value) -> Trust {
     let flag = |k: &str| record.get(k).and_then(Value::as_bool).unwrap_or(false);
     if flag("$isModerator") {
         return Trust::Vip;
@@ -264,6 +272,8 @@ impl Friend {
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
             nameplate: str_field(record, "nameplateEffect"),
+            icon_frame: str_field(record, "iconFrame"),
+            profile_effect: str_field(record, "profileEffect"),
             presence: presence
                 .map(Presence::from_view)
                 .unwrap_or(Presence::OFFLINE),

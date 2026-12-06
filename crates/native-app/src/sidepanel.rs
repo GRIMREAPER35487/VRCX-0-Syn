@@ -7,15 +7,13 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Context, Entity, FontWeight, Hsla,
+    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
     SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use serde_json::Value;
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Side, Tooltip};
 use vrcx_0_native_kit::sidebar_list::{
@@ -24,11 +22,12 @@ use vrcx_0_native_kit::sidebar_list::{
 use vrcx_0_native_kit::theme::{radius_md, text, theme, Palette};
 use vrcx_0_native_kit::virtual_list::VirtualListState;
 
-use crate::roster::{self, status_of, Friend, Kind, Place, Prefs, Presence, Row, Trust};
+use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
+use crate::entity::location::{access_label, region_badge};
+use crate::entity::user::{image_url, status_dot, trust_color, UserStatusAvatar};
+use crate::entity::UserHoverCard;
+use crate::roster::{self, Friend, Kind, Place, Prefs, Row};
 use crate::session::Session;
-
-/// `VRCHAT_API_DEFAULT_ENDPOINT`.
-const DEFAULT_ENDPOINT: &str = "https://api.vrchat.cloud/api/1";
 
 /// The open-section config keys (`groupToggleKeys`); `sameInstance` stores
 /// "collapsed", so its value is inverted.
@@ -182,210 +181,6 @@ fn row_key(ix: usize, row: &Row) -> SharedString {
 
 // ---------------------------------------------------------------- Helpers
 
-/// `convertFileUrlToImageUrl`: a VRChat `file/<id>/<ver>[/file]` or
-/// `image/<id>/<ver>/<n>` URL as `{endpoint}/image/<id>/<ver>/<resolution>`.
-pub fn image_url(url: &str, resolution: u32, endpoint: &str) -> String {
-    let parts: Vec<&str> = url.trim_end_matches('/').split('/').collect();
-    let is_file = |s: &str| {
-        s.strip_prefix("file_")
-            .is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
-    };
-    let is_num = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
-    let n = parts.len();
-    let found = (|| {
-        // file/<id>/<ver>/file
-        if n >= 4
-            && parts[n - 1] == "file"
-            && parts[n - 4] == "file"
-            && is_file(parts[n - 3])
-            && is_num(parts[n - 2])
-        {
-            return Some((parts[n - 3], parts[n - 2]));
-        }
-        // file/<id>/<ver>
-        if n >= 3 && parts[n - 3] == "file" && is_file(parts[n - 2]) && is_num(parts[n - 1]) {
-            return Some((parts[n - 2], parts[n - 1]));
-        }
-        // image/<id>/<ver>/<n>
-        if n >= 4
-            && parts[n - 4] == "image"
-            && is_file(parts[n - 3])
-            && is_num(parts[n - 2])
-            && is_num(parts[n - 1])
-        {
-            return Some((parts[n - 3], parts[n - 2]));
-        }
-        None
-    })();
-    match found {
-        Some((file, version)) => {
-            let endpoint = if endpoint.is_empty() {
-                DEFAULT_ENDPOINT
-            } else {
-                endpoint
-            };
-            format!(
-                "{}/image/{file}/{version}/{resolution}",
-                endpoint.trim_end_matches('/')
-            )
-        }
-        None => url.to_string(),
-    }
-}
-
-fn hex(value: &str) -> Option<Hsla> {
-    let digits = value.trim().strip_prefix('#')?;
-    let v = u32::from_str_radix(digits, 16).ok()?;
-    match digits.len() {
-        6 => Some(gpui::rgb(v).into()),
-        8 => Some(gpui::rgba(v).into()),
-        _ => None,
-    }
-}
-
-/// `resolveTrustNameColour`: `preferences.trustColor[key]` or the default.
-fn trust_color(trust: Trust, prefs: &Value) -> Hsla {
-    let fallback = match trust {
-        Trust::Untrusted => "#CCCCCC",
-        Trust::Basic => "#1778FF",
-        Trust::Known => "#2BCF5C",
-        Trust::Trusted => "#FF7B42",
-        Trust::Veteran => "#B18FFF",
-        Trust::Vip => "#FF2626",
-        Trust::Troll => "#782F2F",
-    };
-    prefs
-        .pointer(&format!("/trustColor/{}", trust.key()))
-        .and_then(Value::as_str)
-        .and_then(hex)
-        .or_else(|| hex(fallback))
-        .unwrap_or_else(gpui::white)
-}
-
-/// `presenceDotClassName`: `(fill, hollow ring)` or nothing.
-fn status_dot(presence: &Presence, status: &str, p: &Palette) -> Option<(Hsla, bool)> {
-    let color = |s: &str| match s {
-        "join me" => p.get("status-joinme"),
-        "ask me" => p.get("status-askme"),
-        "busy" => p.get("status-busy"),
-        "offline" => p.get("status-offline"),
-        _ => p.get("status-online"),
-    };
-    let status = status_of(status);
-    match presence.kind {
-        Kind::Offline | Kind::PendingOffline => Some((p.get("status-offline"), false)),
-        Kind::Active => Some((color(status), true)),
-        Kind::Online if !status.is_empty() && status != "offline" => Some((color(status), false)),
-        Kind::Online => None,
-    }
-}
-
-/// `UserStatusAvatar`: the round image (or `UserIcon`) in a `bg-muted
-/// border` frame, the status dot centred at 85.36% inside a 3px
-/// background ring.
-fn status_avatar(url: &str, size: f32, dot: Option<(Hsla, bool)>, p: &Palette) -> impl IntoElement {
-    let dot_size = if size >= 40. { 9. } else { 8. };
-    let outer = dot_size + 6.;
-    let offset = size * 0.8536 - outer / 2.;
-    let muted = p.get("muted-foreground");
-    div()
-        .relative()
-        .flex_none()
-        .size(px(size))
-        .child(
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .overflow_hidden()
-                .border_1()
-                .border_color(p.get("border"))
-                .bg(p.get("muted"))
-                .child(
-                    RemoteImage::new(SharedString::from(url.to_string()))
-                        .rounded(size / 2.)
-                        .fallback(icon("user", 16., muted)),
-                ),
-        )
-        .when_some(dot, |el, (color, hollow)| {
-            el.child(
-                div()
-                    .absolute()
-                    .left(px(offset))
-                    .top(px(offset))
-                    .size(px(outer))
-                    .rounded_full()
-                    .bg(p.get("background"))
-                    .p(px(3.))
-                    .child(div().size_full().rounded_full().map(|el| {
-                        if hollow {
-                            el.border_2().border_color(color).bg(p.get("background"))
-                        } else {
-                            el.bg(color)
-                        }
-                    })),
-            )
-        })
-}
-
-/// `translateAccessType` with `accessTypeLocaleKeyMap`.
-pub fn access_label(name: &str, cx: &App) -> String {
-    let key = match name {
-        "public" => "dialog.new_instance.access_type_public",
-        "group" => "dialog.new_instance.access_type_group",
-        "friends+" => "dialog.new_instance.access_type_friend_plus",
-        "friends" => "dialog.new_instance.access_type_friend",
-        "invite+" => "dialog.new_instance.access_type_invite_plus",
-        "invite" => "dialog.new_instance.access_type_invite",
-        "groupPublic" => "dialog.new_instance.group_access_type_public",
-        "groupPlus" => "dialog.new_instance.group_access_type_plus",
-        "groupMembers" => "dialog.new_instance.group_access_type_members",
-        _ => return name.to_string(),
-    };
-    if name == "groupPublic" || name == "groupPlus" {
-        let group = t("dialog.new_instance.access_type_group", cx).to_string();
-        let sub = t(key, cx).to_string();
-        return if sub.starts_with(&group) {
-            sub
-        } else {
-            format!("{group} {sub}")
-        };
-    }
-    t(key, cx).to_string()
-}
-
-/// `RegionCodeBadge`: `h-4 px-1 font-mono text-[10px] font-semibold
-/// rounded border border-border/70 bg-muted/70 text-muted-foreground
-/// mr-1.5`.
-pub fn region_badge(region: &str, p: &Palette) -> Option<AnyElement> {
-    let code = match region {
-        "us" | "use" | "usw" | "eu" | "jp" => region.to_uppercase(),
-        _ => return None,
-    };
-    Some(
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .h(px(16.))
-            .px(px(4.))
-            .mr(px(6.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(p.alpha("border", 70.))
-            .bg(p.alpha("muted", 70.))
-            .text_color(p.get("muted-foreground"))
-            .font_family("Consolas")
-            .text_size(px(10.))
-            .line_height(px(14.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(code)
-            .into_any_element(),
-    )
-}
-
 /// `StaticSidebarLocation` / `getLocationText`: the region badge, then
 /// "World · Access", "Private", "Traveling" or "Offline" (age-gated
 /// instances: a lock and "Age restricted").
@@ -513,12 +308,16 @@ fn friend_row(
     since_ms: Option<f64>,
     local_location: &str,
     session: &Entity<Session>,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
     let s = session.read(cx);
     let endpoint = s.endpoint.clone();
     let name_color = trust_color(friend.trust, &s.preferences);
+    let show_frame = s.pref_bool("showSidebarAvatarFrame", true);
+    let show_nameplate = s.pref_bool("showSidebarNameplate", true);
+    let recently = s.recently_online(&friend.id);
 
     // `resolveFriendRowLocationState`.
     let presence = &friend.presence;
@@ -580,8 +379,79 @@ fn friend_row(
     } else {
         (40., text::SM, 20., text::XS, text::XS_LINE)
     };
-    div()
-        .id(SharedString::from(format!("friend-{}", friend.id)))
+    // `useDecorationHover`, `useRecentlyOnline`: decorations play while the
+    // row is hovered, for 3s after the friend comes online, or traveling.
+    let row_id = SharedString::from(format!("friend-{}", friend.id));
+    let hovered = window.use_keyed_state(
+        SharedString::from(format!("{row_id}-deco-hover")),
+        cx,
+        |_, _| false,
+    );
+    if let Some(left) = recently {
+        let session = session.downgrade();
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(left).await;
+            let _ = session.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+    let active = *hovered.read(cx) || recently.is_some() || (show_location && traveling);
+    let frame_id = if show_frame {
+        friend.icon_frame.trim()
+    } else {
+        ""
+    };
+    let nameplate_id = if show_nameplate {
+        friend.nameplate.trim()
+    } else {
+        ""
+    };
+    let frame = (!frame_id.is_empty())
+        .then(|| {
+            profile_avatar_frame(
+                SharedString::from(format!("{row_id}-frame")),
+                frame_id,
+                active,
+                avatar,
+                session,
+                window,
+                cx,
+            )
+        })
+        .flatten();
+    let nameplate = (!nameplate_id.is_empty())
+        .then(|| {
+            profile_nameplate(
+                SharedString::from(format!("{row_id}-nameplate")),
+                nameplate_id,
+                active,
+                p.get("vrcx-0-main-content-surface"),
+                8.,
+                session,
+                window,
+                cx,
+            )
+        })
+        .flatten();
+    let mut avatar_el =
+        UserStatusAvatar::sized(image_url(&friend.icon_url, 64, &endpoint), avatar).dot(dot);
+    if let Some(frame) = frame {
+        avatar_el = avatar_el.frame(frame);
+    }
+    let row = div()
+        .id(row_id.clone())
+        .relative()
+        .on_hover({
+            let hovered = hovered.clone();
+            move |over, _, cx| {
+                hovered.update(cx, |h, cx| {
+                    if *h != *over {
+                        *h = *over;
+                        cx.notify();
+                    }
+                })
+            }
+        })
         .flex()
         .items_center()
         .gap(px(8.))
@@ -597,12 +467,8 @@ fn friend_row(
         .cursor_pointer()
         .hover(move |s| s.bg(hover))
         .when(pending_offline, |el| el.opacity(0.6))
-        .child(status_avatar(
-            &image_url(&friend.icon_url, 64, &endpoint),
-            avatar,
-            dot,
-            &p,
-        ))
+        .children(nameplate)
+        .child(avatar_el)
         .child(
             div()
                 .flex_1()
@@ -629,8 +495,18 @@ fn friend_row(
                     )
                 }),
         )
-        .on_click(|_: &ClickEvent, _, _| {})
-        .into_any_element()
+        .on_click({
+            let (id, name) = (friend.id.clone(), friend.shown_name().to_string());
+            move |_: &ClickEvent, window, cx| {
+                crate::entity::actions::open_user((id.clone(), name.clone()), window, cx)
+            }
+        });
+    UserHoverCard::new(
+        SharedString::from(format!("{row_id}-hover")),
+        friend.id.clone(),
+        row,
+    )
+    .into_any_element()
 }
 
 impl SidePanel {
@@ -669,7 +545,7 @@ impl SidePanel {
                         .mr(px(6.))
                         .p(px(6.))
                         .rounded(px(10.))
-                        .child(status_avatar(&url, 40., dot, &p))
+                        .child(UserStatusAvatar::sized(url, 40.).dot(dot))
                         .child(
                             div()
                                 .flex()
@@ -847,7 +723,7 @@ impl Render for SidePanel {
         );
         let compact = self.prefs.compact_rows;
         let list_state = self.list.clone();
-        let list = SidebarList::new("friends-list", &self.list, move |ix, _, cx| {
+        let list = SidebarList::new("friends-list", &self.list, move |ix, window, cx| {
             let Some(row) = rows.borrow().get(ix).cloned() else {
                 return div().into_any_element();
             };
@@ -894,7 +770,9 @@ impl Render for SidePanel {
                         .filter(|t| t.source == "gameLog")
                         .map(|t| t.location.clone())
                         .unwrap_or_default();
-                    friend_row(&friend, grouped, compact, since, &local, &session, cx)
+                    friend_row(
+                        &friend, grouped, compact, since, &local, &session, window, cx,
+                    )
                 }
                 Row::Skeleton => sidebar_skeleton(
                     ("friend-skeleton", ix),
@@ -951,33 +829,5 @@ impl Render for SidePanel {
                     )
                     .child(self.rail(cx)),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::image_url;
-
-    #[test]
-    fn converts_file_urls() {
-        let e = "https://api.vrchat.cloud/api/1";
-        assert_eq!(
-            image_url(
-                "https://api.vrchat.cloud/api/1/file/file_abc-12/3/file",
-                64,
-                e
-            ),
-            "https://api.vrchat.cloud/api/1/image/file_abc-12/3/64"
-        );
-        assert_eq!(
-            image_url(
-                "https://api.vrchat.cloud/api/1/image/file_abc/1/256",
-                64,
-                ""
-            ),
-            "https://api.vrchat.cloud/api/1/image/file_abc/1/64"
-        );
-        assert_eq!(image_url("https://x/y.png", 64, e), "https://x/y.png");
-        assert_eq!(image_url("", 64, e), "");
     }
 }

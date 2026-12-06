@@ -11,8 +11,9 @@ use serde_json::Value;
 
 use crate::session::Session;
 
-#[derive(Clone)]
-enum Lookup {
+/// Where a name lookup stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Lookup {
     Pending,
     Known(String),
     Missing,
@@ -39,18 +40,36 @@ impl Names {
         self.get(Kind::Group, group_id, session, cx)
     }
 
+    /// The world name lookup: pending while fetching (the first call starts
+    /// it), then known or missing.
+    pub fn world_lookup(&self, world_id: &str, session: &Entity<Session>, cx: &mut App) -> Lookup {
+        self.lookup(Kind::World, world_id, session, cx)
+    }
+
+    /// The group name lookup.
+    pub fn group_lookup(&self, group_id: &str, session: &Entity<Session>, cx: &mut App) -> Lookup {
+        self.lookup(Kind::Group, group_id, session, cx)
+    }
+
     fn get(&self, kind: Kind, id: &str, session: &Entity<Session>, cx: &mut App) -> Option<String> {
+        match self.lookup(kind, id, session, cx) {
+            Lookup::Known(name) => Some(name),
+            _ => None,
+        }
+    }
+
+    fn lookup(&self, kind: Kind, id: &str, session: &Entity<Session>, cx: &mut App) -> Lookup {
         if id.is_empty() {
-            return None;
+            return Lookup::Missing;
         }
         let key = (kind as u8, id.to_string());
-        match self.0.borrow().get(&key) {
-            Some(Lookup::Known(name)) => return Some(name.clone()),
-            Some(_) => return None,
-            None => {}
+        if let Some(found) = self.0.borrow().get(&key) {
+            return found.clone();
         }
         self.0.borrow_mut().insert(key.clone(), Lookup::Pending);
-        let backend = session.read(cx).backend.clone()?;
+        let Some(backend) = session.read(cx).backend.clone() else {
+            return Lookup::Pending;
+        };
         let (cache, weak, lookup) = (self.0.clone(), session.downgrade(), id.to_string());
         cx.spawn(async move |cx| {
             let name = backend
@@ -87,6 +106,6 @@ impl Names {
             let _ = weak.update(cx, |_, cx| cx.notify());
         })
         .detach();
-        None
+        Lookup::Pending
     }
 }

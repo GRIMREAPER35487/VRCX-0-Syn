@@ -12021,6 +12021,7 @@ dependencies = [
  "vrcx-0-application-core",
  "vrcx-0-contracts",
  "vrcx-0-core",
+ "vrcx-0-host-desktop",
  "vrcx-0-native-kit",
  "vrcx-0-platform",
  "vrcx-0-runtime-host-desktop",

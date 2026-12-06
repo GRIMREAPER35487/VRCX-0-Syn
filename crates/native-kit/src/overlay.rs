@@ -15,7 +15,7 @@ use gpui::{
     BoxShadow, DispatchPhase, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
     PathBuilder, Pixels, Point, SharedString, Task, Window,
 };
-use gpui_base::{Popover as BasePopover, Popup};
+use gpui_base::Popover as BasePopover;
 
 pub use gpui_base::DialogHandle;
 
@@ -564,12 +564,6 @@ fn rest_timer(cx: &mut gpui::Context<TooltipState>) -> Task<()> {
 
 // ---------------------------------------------------------------- Popover and hover card
 
-/// The shared frame of `popover.tsx` / `hover-card.tsx`: `bg-popover
-/// text-popover-foreground rounded-lg p-2.5 text-sm shadow-md ring-1`.
-fn card_surface(width: f32, gap: f32, cx: &App) -> gpui::Div {
-    surface(Some(width), 10., gap, cx)
-}
-
 /// The popover card: `rounded-lg bg-popover shadow-md ring-1`, `width`
 /// (`None`: `w-auto`) and `padding`.
 fn surface(width: Option<f32>, padding: f32, gap: f32, cx: &App) -> gpui::Div {
@@ -743,14 +737,25 @@ impl RenderOnce for Popover {
     }
 }
 
-/// `hover-card.tsx`: `w-64`, below the trigger (4px, nudged 4px along). Opens
-/// after hovering 600ms, closes 300ms after leaving (Base UI's defaults).
+/// `hover-card.tsx`: a card that opens after the pointer rests on the
+/// trigger (`delay`, Base UI's 600ms) and stays while the pointer is on the
+/// trigger or the card, closing `close_delay` (300ms) after it leaves both.
+/// A press on the trigger closes it until the pointer leaves; scrolling
+/// anywhere but the card closes it. `w-64 p-2.5`, `side` (bottom) and
+/// `align` (center) of the trigger, `side_offset` (4px) away.
 #[derive(IntoElement)]
 pub struct HoverCard {
     id: ElementId,
     trigger: AnyElement,
     content: Option<BuildFn>,
     open: bool,
+    side: Side,
+    align: Align,
+    side_offset: f32,
+    open_delay: Duration,
+    close_delay: Duration,
+    width: f32,
+    padding: f32,
 }
 
 impl HoverCard {
@@ -760,6 +765,13 @@ impl HoverCard {
             trigger: trigger.into_any_element(),
             content: None,
             open: false,
+            side: Side::Bottom,
+            align: Align::Center,
+            side_offset: 4.,
+            open_delay: Duration::from_millis(600),
+            close_delay: Duration::from_millis(300),
+            width: 256.,
+            padding: 10.,
         }
     }
     pub fn content<E: IntoElement>(
@@ -774,31 +786,214 @@ impl HoverCard {
         self.open = open;
         self
     }
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
+        self
+    }
+    pub fn align(mut self, align: Align) -> Self {
+        self.align = align;
+        self
+    }
+    /// `sideOffset`.
+    pub fn side_offset(mut self, offset: f32) -> Self {
+        self.side_offset = offset;
+        self
+    }
+    /// `delay` and `closeDelay` on the trigger.
+    pub fn delays(mut self, open: Duration, close: Duration) -> Self {
+        self.open_delay = open;
+        self.close_delay = close;
+        self
+    }
+    /// `w-*` on the content.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+    /// `p-*` on the content (`p-0`: 0).
+    pub fn padding(mut self, padding: f32) -> Self {
+        self.padding = padding;
+        self
+    }
+}
+
+#[derive(Default)]
+struct HoverCardState {
+    trigger_bounds: Option<Bounds<Pixels>>,
+    trigger_hovered: bool,
+    popup_hovered: bool,
+    open: bool,
+    /// Pressed since the pointer entered: stays shut until it leaves.
+    suppressed: bool,
+    timer: Option<Task<()>>,
+}
+
+impl HoverCardState {
+    fn hover_changed(
+        &mut self,
+        open_delay: Duration,
+        close_delay: Duration,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let inside = self.trigger_hovered || self.popup_hovered;
+        if inside && !self.open && !self.suppressed {
+            if self.timer.is_none() {
+                self.timer = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(open_delay).await;
+                    let _ = this.update(cx, |s, cx| {
+                        s.timer = None;
+                        if (s.trigger_hovered || s.popup_hovered) && !s.suppressed {
+                            s.open = true;
+                            cx.notify();
+                        }
+                    });
+                }));
+            }
+        } else if inside && self.open {
+            self.timer = None;
+        } else if !inside {
+            if self.open {
+                self.timer = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(close_delay).await;
+                    let _ = this.update(cx, |s, cx| {
+                        s.timer = None;
+                        if !s.trigger_hovered && !s.popup_hovered {
+                            s.open = false;
+                            cx.notify();
+                        }
+                    });
+                }));
+            } else {
+                self.timer = None;
+            }
+        }
+        cx.notify();
+    }
 }
 
 impl RenderOnce for HoverCard {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let content = self.content;
-        let frame = move |window: &mut Window, cx: &mut App| {
-            div()
-                .pl(px(4.))
-                .child(card_surface(256., 0., cx).children(content.as_ref().map(|c| c(window, cx))))
+        let state = window.use_keyed_state((self.id.clone(), "hover-card"), cx, |_, _| {
+            HoverCardState::default()
+        });
+        let (open_delay, close_delay) = (self.open_delay, self.close_delay);
+        let s = state.read(cx);
+        let open = self.open || s.open;
+        let trigger_bounds = s.trigger_bounds;
+        let root = div()
+            .id(self.id.clone())
+            .child(self.trigger)
+            .child(
+                canvas(
+                    {
+                        let state = state.clone();
+                        move |bounds, window, cx| {
+                            let first = state.update(cx, |s, _| {
+                                let first = s.trigger_bounds.is_none();
+                                s.trigger_bounds = Some(bounds);
+                                first
+                            });
+                            if first && open {
+                                window.request_animation_frame();
+                            }
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .on_hover({
+                let state = state.clone();
+                move |hovered, _, cx| {
+                    let hovered = *hovered;
+                    state.update(cx, |s, cx| {
+                        s.trigger_hovered = hovered;
+                        if !hovered {
+                            s.suppressed = false;
+                        }
+                        s.hover_changed(open_delay, close_delay, cx);
+                    });
+                }
+            })
+            .capture_any_mouse_down({
+                let state = state.clone();
+                move |_, _, cx| {
+                    state.update(cx, |s, cx| {
+                        s.suppressed = true;
+                        s.open = false;
+                        s.timer = None;
+                        cx.notify();
+                    });
+                }
+            });
+        let Some(trigger_bounds) = trigger_bounds.filter(|_| open) else {
+            return root;
         };
-        if self.open {
-            let surface = frame(window, cx);
-            return Popup::new(self.id, self.trigger)
-                .anchor(Anchor::TopLeft)
-                .offset(px(4.))
-                .content(surface)
-                .into_any_element();
-        }
-        gpui_base::HoverCard::new(self.id)
-            .anchor(Anchor::TopLeft)
-            .open_delay(std::time::Duration::from_millis(600))
-            .close_delay(std::time::Duration::from_millis(300))
-            .trigger(self.trigger)
-            .content(move |_, window, cx| frame(window, cx).id("hover-card"))
-            .into_any_element()
+        let body = self.content.as_ref().map(|c| c(window, cx));
+        let popup_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
+        let surface = surface(Some(self.width), self.padding, 0., cx)
+            .id((self.id.clone(), "popup"))
+            .relative()
+            .overflow_hidden()
+            .on_hover({
+                let state = state.clone();
+                move |hovered, _, cx| {
+                    let hovered = *hovered;
+                    state.update(cx, |s, cx| {
+                        s.popup_hovered = hovered;
+                        s.hover_changed(open_delay, close_delay, cx);
+                    });
+                }
+            })
+            .children(body);
+        // A scroll anywhere but the card closes it.
+        let scroll_close = canvas(|_, _, _| {}, {
+            let (state, popup_bounds) = (state.clone(), popup_bounds.clone());
+            move |_, _, window, _| {
+                let (state, popup_bounds) = (state.clone(), popup_bounds.clone());
+                window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    if popup_bounds.get().is_some_and(|b| b.contains(&e.position)) {
+                        return;
+                    }
+                    state.update(cx, |s, cx| {
+                        if s.open {
+                            s.open = false;
+                            s.timer = None;
+                            cx.notify();
+                        }
+                    });
+                });
+            }
+        });
+        let viewport = window.viewport_size();
+        let boundary = Bounds::from_corners(
+            point(px(8.), px(40.)),
+            point(viewport.width - px(8.), viewport.height - px(8.)),
+        );
+        root.child(scroll_close).child(
+            deferred(
+                gpui_base::Positioner::side(trigger_bounds)
+                    .placement(self.side)
+                    .align(match self.align {
+                        Align::Start => gpui_base::Align::Start,
+                        Align::Center => gpui_base::Align::Center,
+                        Align::End => gpui_base::Align::End,
+                    })
+                    .offset(px(self.side_offset))
+                    .margin(px(0.))
+                    .boundary(boundary)
+                    .on_position(move |resolved| popup_bounds.set(Some(resolved.bounds)))
+                    .occlude()
+                    .child(surface),
+            )
+            .with_priority(TOOLTIP_PRIORITY - 1),
+        )
     }
 }
 
@@ -822,6 +1017,7 @@ pub struct MenuItem {
     disabled: bool,
     inset: bool,
     keep_open: bool,
+    icon: Option<SharedString>,
     on_select: Option<Action>,
 }
 
@@ -835,8 +1031,14 @@ impl MenuItem {
             disabled: false,
             inset: false,
             keep_open: false,
+            icon: None,
             on_select: None,
         }
+    }
+    /// A `size-4` icon before the label, in the item's colour.
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some(name.into());
+        self
     }
     pub fn shortcut(mut self, keys: impl Into<SharedString>) -> Self {
         self.shortcut = Some(keys.into());
@@ -996,6 +1198,7 @@ fn menu_surface(
                         el.bg(p.alpha("foreground", 10.))
                     })
                     .when(item.disabled, |el| el.opacity(0.5)))
+                .when_some(item.icon.clone(), |el, name| el.child(icon(&name, 16., fg)))
                 .child(div().flex_1().child(item.label.clone()))
                 .when_some(item.shortcut.clone(), |el, keys| {
                     el.child(if compact {
