@@ -2,10 +2,11 @@
 //! track it: auto-login at start, then the runtime's
 //! `authenticatedRuntimePhase` snapshots (friend and favorites baselines).
 
-use gpui::{prelude::*, App, Entity, SharedString};
+use gpui::{prelude::*, App, Context, Entity, SharedString};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use vrcx_0_application::auth::AutoLoginStartInput;
+use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput};
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_native_kit::i18n::t;
 
@@ -65,9 +66,105 @@ pub struct Session {
     /// When each user's latest live `Online` feed entry was made (ms since
     /// the epoch), for `useRecentlyOnline`.
     pub online_at: std::collections::HashMap<String, f64>,
+    /// `instanceJoinHistoryStore.joinedAtByLocation`: the first join (ms)
+    /// per `world:instance` over the past week, from the game log.
+    pub joined_at: std::collections::HashMap<String, f64>,
+    /// `lastJoinedAtByLocation`.
+    pub last_joined_at: std::collections::HashMap<String, f64>,
+    /// Whose join history is loaded.
+    join_history_user: String,
+}
+
+/// `instanceLocationKey`: `world:instance` for a real instance.
+pub fn instance_location_key(location: &str) -> Option<String> {
+    let place = crate::roster::Place::parse(location.trim());
+    (place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty())
+        .then(|| format!("{}:{}", place.world_id, place.instance_id))
+}
+
+/// `epochMs`: a number, or a date string, as ms; 0 when neither.
+fn epoch_ms(value: &Value) -> f64 {
+    let ms = match value {
+        Value::Number(n) => n.as_f64().unwrap_or(0.),
+        Value::String(text) => vrcx_0_native_kit::dates::parse_date(text)
+            .map(|ts| ts.as_millisecond() as f64)
+            .unwrap_or(0.),
+        _ => 0.,
+    };
+    if ms.is_finite() && ms > 0. {
+        ms
+    } else {
+        0.
+    }
 }
 
 impl Session {
+    /// `recordInstanceJoin`: keeps the first and the last join.
+    pub fn record_instance_join(&mut self, location: &str, joined_at: &Value) {
+        let (Some(key), epoch) = (instance_location_key(location), epoch_ms(joined_at)) else {
+            return;
+        };
+        if epoch == 0. {
+            return;
+        }
+        let first = self.joined_at.entry(key.clone()).or_insert(epoch);
+        *first = first.min(epoch);
+        let last = self.last_joined_at.entry(key).or_insert(epoch);
+        *last = last.max(epoch);
+    }
+
+    /// `loadInstanceJoinHistory`: once per signed-in user, the past week's
+    /// joins (`getInstanceJoinHistory`), then the current instance's.
+    fn load_join_history(&mut self, cx: &mut Context<Self>) {
+        let user = self.user_id.to_string();
+        if user.is_empty() || user == self.join_history_user {
+            return;
+        }
+        self.join_history_user = user.clone();
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            // `new Date(Date.now() - 604800000).toJSON()`.
+            let since = (chrono::Utc::now() - chrono::Duration::days(7))
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            let rows = backend
+                .call(move |h| {
+                    h.local_data()
+                        .game_log_query(GameLogQuery::InstanceJoinHistory {
+                            user_id: user,
+                            created_at: since,
+                        })
+                        .ok()
+                })
+                .await
+                .flatten();
+            let Some(GameLogQueryOutput::InstanceJoinHistory(rows)) = rows else {
+                return;
+            };
+            let _ = this.update(cx, |s, cx| {
+                // `setInstanceJoinHistory` keeps the earliest per key.
+                let mut joined = std::collections::HashMap::new();
+                for row in rows {
+                    let (Some(key), epoch) = (
+                        instance_location_key(&row.location),
+                        epoch_ms(&Value::String(row.created_at)),
+                    ) else {
+                        continue;
+                    };
+                    if epoch == 0. {
+                        continue;
+                    }
+                    let first = joined.entry(key).or_insert(epoch);
+                    *first = f64::min(*first, epoch);
+                }
+                s.joined_at = joined;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// Records live `Online` entries for `useRecentlyOnline`.
     fn note_online_entries(&mut self, payload: &Value) {
         let Some(upserts) = payload.get("upserts").and_then(Value::as_array) else {
@@ -203,6 +300,7 @@ impl Session {
                     if let Some(status) = status {
                         s.apply_vrc_status(&status);
                     }
+                    s.load_join_history(cx);
                     cx.notify();
                 });
             }
@@ -324,6 +422,7 @@ impl Session {
             while let Some((name, payload)) = events.recv().await {
                 let ok = session.update(cx, |s, cx| {
                     s.apply(&name, &payload);
+                    s.load_join_history(cx);
                     cx.notify();
                 });
                 if ok.is_err() {
@@ -424,6 +523,10 @@ impl Session {
             "gameLogProjection" => {
                 if let Some(location) = payload.get("currentLocation").and_then(Value::as_str) {
                     self.current_location = location.to_string();
+                }
+                if let Some(started) = payload.get("currentLocationStartedAt") {
+                    let location = self.current_location.clone();
+                    self.record_instance_join(&location, started);
                 }
             }
             "realtimeFriendProjection" => {

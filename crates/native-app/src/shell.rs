@@ -55,6 +55,9 @@ impl Shell {
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let toaster = cx.new(|_| vrcx_0_native_kit::panels::Toaster::new());
         cx.set_global(crate::entity::AppSession(session.clone()));
+        let modals = cx.new(|_| crate::entity::modal::Modals::default());
+        cx.observe(&modals, |_, _, cx| cx.notify()).detach();
+        cx.set_global(crate::entity::modal::ModalHost(modals));
         cx.set_global(crate::entity::actions::EntityActions {
             toaster: Some(toaster.clone()),
             ..Default::default()
@@ -768,6 +771,7 @@ impl Render for Shell {
                     ),
             )
             .child(self.status_bar(cx))
+            .children(crate::entity::modal::modal_host(window, cx))
             .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))
     }
 }

@@ -316,7 +316,7 @@ fn world_name_hint_of(name: &str, place: &Place, current: &str) -> String {
 }
 
 /// A click handler kept to share between menu items.
-type WindowAction = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+pub type WindowAction = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
 
 // ------------------------------------------------------------ Pieces
 

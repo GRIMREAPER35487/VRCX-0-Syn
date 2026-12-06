@@ -6,7 +6,10 @@
 pub mod actions;
 pub mod decorations;
 pub mod hover_card;
+pub mod instance;
 pub mod location;
+pub mod modal;
+pub mod text;
 pub mod user;
 
 pub use hover_card::{AppSession, UserHoverCard};

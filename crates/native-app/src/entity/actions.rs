@@ -47,6 +47,20 @@ pub struct EntityActions {
     pub image_preview: Hook<(String, String)>,
     /// `launchVrchat(location, shortName, desktopMode)`.
     pub launch: Hook<(String, String, bool)>,
+    /// `showLaunchDialog(tag, shortName, launchToken, { worldName })`.
+    pub launch_dialog: Hook<LaunchDialogTarget>,
+    /// `InstanceCalendarLinkDialog`: instance location, group id and the
+    /// linked event id.
+    pub calendar_link: Hook<(String, String, String)>,
+}
+
+/// What `showLaunchDialog` opens.
+#[derive(Clone, Debug, Default)]
+pub struct LaunchDialogTarget {
+    pub tag: String,
+    pub short_name: String,
+    pub launch_token: String,
+    pub world_name: String,
 }
 
 impl Global for EntityActions {}
@@ -92,6 +106,8 @@ opener!(
 opener!(direct_access, direct_access, String);
 opener!(image_preview, image_preview, (String, String));
 opener!(launch, launch, (String, String, bool));
+opener!(launch_dialog, launch_dialog, LaunchDialogTarget);
+opener!(calendar_link, calendar_link, (String, String, String));
 
 /// `runJoinAction`: `appVrchatInstanceJoin` with a mode.
 async fn join(
@@ -136,9 +152,20 @@ pub fn launch_location(location: &str) -> String {
 /// success `message.invite.self_sent`, else the reason or
 /// `component.location.toast.failed_to_send_self_invite`.
 pub fn self_invite(location: &str, short_name: &str, session: &Entity<Session>, cx: &mut App) {
+    self_invite_then(location, short_name, session, |_| {}, cx)
+}
+
+/// [`self_invite`], then `done` (`setBusy('')`).
+pub fn self_invite_then(
+    location: &str,
+    short_name: &str,
+    session: &Entity<Session>,
+    done: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
     let place = crate::roster::Place::parse(location);
     if place.world_id.is_empty() || place.instance_id.is_empty() {
-        return;
+        return done(cx);
     }
     let location = launch_location(location);
     let short_name = if short_name.trim().is_empty() {
@@ -168,6 +195,7 @@ pub fn self_invite(location: &str, short_name: &str, session: &Entity<Session>, 
                 cx,
             ),
         });
+        cx.update(done);
     })
     .detach();
 }
@@ -175,9 +203,20 @@ pub fn self_invite(location: &str, short_name: &str, session: &Entity<Session>, 
 /// `LaunchModeContextMenuGroup`'s "Open in game" (`tryOpenLaunchLocation`):
 /// asks the running game to open the instance.
 pub fn open_in_game(location: &str, short_name: &str, session: &Entity<Session>, cx: &mut App) {
+    open_in_game_then(location, short_name, session, |_| {}, cx)
+}
+
+/// [`open_in_game`], then `done`.
+pub fn open_in_game_then(
+    location: &str,
+    short_name: &str,
+    session: &Entity<Session>,
+    done: impl FnOnce(&mut App) + 'static,
+    cx: &mut App,
+) {
     let location = location.trim().to_string();
     if location.is_empty() || !location.contains(':') {
-        return;
+        return done(cx);
     }
     let short_name = if short_name.trim().is_empty() {
         crate::roster::Place::parse(&location).short_name
@@ -207,6 +246,7 @@ pub fn open_in_game(location: &str, short_name: &str, session: &Entity<Session>,
             };
             toast(ToastKind::Error, t(key, cx), cx);
         });
+        cx.update(done);
     })
     .detach();
 }

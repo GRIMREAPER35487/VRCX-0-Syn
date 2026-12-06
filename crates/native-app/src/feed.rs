@@ -22,9 +22,7 @@ use vrcx_0_contracts::feed::{
 use vrcx_0_native_kit::components::{
     icon, spinner, Button, ButtonSize, ButtonVariant, ToggleGroup,
 };
-use vrcx_0_native_kit::dates::{
-    day_key, format_date_filter, local_day_key, today, DateFilter, DatePrefs,
-};
+use vrcx_0_native_kit::dates::{day_key, format_date_filter, local_day_key, today, DateFilter};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
@@ -461,13 +459,7 @@ fn can_expand(row: &FeedRowOutput) -> bool {
 
 // ---------------------------------------------------------------- Cells
 
-fn date_prefs(session: &Session) -> DatePrefs {
-    DatePrefs {
-        iso: session.pref_bool("dtIsoFormat", false),
-        hour12: session.pref_bool("dtHour12", false),
-        ..DatePrefs::new("en")
-    }
-}
+use crate::entity::text::date_prefs;
 
 /// `FeedTypeIndicator`: the type's 14px icon and its muted label.
 fn type_cell(kind: &str, cx: &App) -> AnyElement {
