@@ -762,6 +762,7 @@ impl Render for SelfHeader {
             .relative()
             .flex()
             .flex_1()
+            .w_full()
             .min_w(px(0.))
             .items_center()
             .gap(px(10.))
@@ -799,6 +800,7 @@ impl Render for SelfHeader {
         // `flex-1` to keep the `…` button at the right edge.
         let body = div().flex().flex_1().min_w(px(0.)).child(
             ContextMenu::new("self-header-context", body)
+                .fill()
                 .width(224.)
                 .entries(action_entries(&session, &me, &history, &self.presets, cx)),
         );
