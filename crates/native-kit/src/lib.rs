@@ -11,6 +11,7 @@ pub mod chips_combobox;
 pub mod code;
 pub mod components;
 pub mod data_table;
+pub mod date_range_filter;
 pub mod date_time_range;
 pub mod dates;
 pub mod entity_dialog;

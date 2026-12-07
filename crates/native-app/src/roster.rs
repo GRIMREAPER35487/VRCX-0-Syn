@@ -31,6 +31,10 @@ pub struct Place {
     pub world_id: String,
     pub instance_id: String,
     pub access_type_name: String,
+    /// `accessType`: public, friends, friends+, invite, invite+, group.
+    pub access_type: String,
+    /// The instance owner's id (`~private(usr_…)`, `~friends(…)`).
+    pub user_id: String,
     pub region: String,
     pub group_id: String,
     pub strict: bool,
@@ -54,6 +58,8 @@ impl Place {
             world_id: s("worldId"),
             instance_id: s("instanceId"),
             access_type_name: s("accessTypeName"),
+            access_type: s("accessType"),
+            user_id: s("userId"),
             region: s("region"),
             group_id: s("groupId"),
             strict: b("strict"),
@@ -88,7 +94,7 @@ impl Presence {
         online_since_ms: None,
     };
 
-    fn from_view(view: &Value) -> Self {
+    pub fn from_view(view: &Value) -> Self {
         let kind = match view.get("kind").and_then(Value::as_str) {
             Some("online") => Kind::Online,
             Some("pendingOffline") => Kind::PendingOffline,
@@ -505,6 +511,12 @@ pub struct Roster {
     pub favorites: HashSet<String>,
     /// `groupedFavoriteFriendIdsByGroupKey`.
     pub favorite_groups: HashMap<String, Vec<String>>,
+    /// `favoriteFriendGroups[].key`, in order.
+    pub remote_group_keys: Vec<String>,
+    /// `localFriendFavoriteGroups[].id`, in order.
+    pub local_group_ids: Vec<String>,
+    /// `localFriendFavorites`: local group id to member ids.
+    pub local_favorites: HashMap<String, Vec<String>>,
     pub loaded: bool,
 }
 
@@ -642,6 +654,68 @@ impl Roster {
             .and_then(Value::as_object)
             .map(|o| o.iter().map(|(k, v)| (k.clone(), ids(Some(v)))).collect())
             .unwrap_or_default();
+        let field = |v: &Value, k: &str| match v.get(k) {
+            Some(Value::String(s)) => s.trim().to_string(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        };
+        let list = |k: &str, field_name: &str| -> Vec<String> {
+            snapshot
+                .get(k)
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .map(|g| field(g, field_name))
+                        .filter(|s| !s.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        self.remote_group_keys = list("favoriteFriendGroups", "key");
+        self.local_group_ids = list("localFriendFavoriteGroups", "id");
+        self.local_favorites = snapshot
+            .get("localFriendFavorites")
+            .and_then(Value::as_object)
+            .map(|o| o.iter().map(|(k, v)| (k.clone(), ids(Some(v)))).collect())
+            .unwrap_or_default();
+    }
+
+    /// `buildFeedFavoriteIdSet`: the members of the chosen favourite
+    /// groups (`localFavoriteFriendsGroups`; all groups when none of the
+    /// chosen ones exist), remote and `local:<id>`.
+    pub fn grouped_favorite_ids(&self, selected: &[String]) -> Vec<String> {
+        let all: Vec<String> = self
+            .remote_group_keys
+            .iter()
+            .cloned()
+            .chain(self.local_group_ids.iter().map(|id| format!("local:{id}")))
+            .collect();
+        let chosen: Vec<&String> = selected.iter().filter(|k| all.contains(k)).collect();
+        let keys: Vec<&String> = if chosen.is_empty() {
+            all.iter().collect()
+        } else {
+            chosen
+        };
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for key in keys {
+            let members = match key.strip_prefix("local:") {
+                Some(id) => self.local_favorites.get(id),
+                None => self.favorite_groups.get(key),
+            };
+            for id in members.into_iter().flatten() {
+                let id = id.trim();
+                if !id.is_empty() && seen.insert(id.to_string()) {
+                    out.push(id.to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// `orderedFriendIds`: insertion order.
+    pub fn order(&self) -> &[String] {
+        &self.order
     }
 
     /// `rosterOrdering`: the backend's order, then anyone it missed, each in

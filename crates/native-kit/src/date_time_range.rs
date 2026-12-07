@@ -157,9 +157,9 @@ pub struct PickerState {
 
 /// The caller's trigger, noting whether the popover is open, so the
 /// picker can refill its draft each time it opens (`useEffect` on `open`).
-struct Watch<T: Expandable> {
-    inner: T,
-    open: Rc<Cell<bool>>,
+pub(crate) struct Watch<T: Expandable> {
+    pub(crate) inner: T,
+    pub(crate) open: Rc<Cell<bool>>,
 }
 
 impl<T: Expandable> IntoElement for Watch<T> {

@@ -94,6 +94,7 @@ fn nudged(text: impl Into<SharedString>) -> impl IntoElement {
 }
 
 type CellText<T> = Rc<dyn Fn(&T) -> SharedString>;
+type CellRender<T> = Rc<dyn Fn(&T, bool, &mut Window, &mut App) -> AnyElement>;
 type Compare<T> = Rc<dyn Fn(&T, &T) -> Ordering>;
 type RowClick<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 type RowTest<T> = Rc<dyn Fn(&T) -> bool>;
@@ -122,6 +123,7 @@ pub struct Column<T> {
     hideable: bool,
     kind: CellKind,
     text: CellText<T>,
+    render: Option<CellRender<T>>,
     compare: Option<Compare<T>>,
 }
 
@@ -145,6 +147,7 @@ impl<T> Column<T> {
             hideable: true,
             kind: CellKind::Plain,
             text: Rc::new(text),
+            render: None,
             compare: None,
         }
     }
@@ -178,6 +181,15 @@ impl<T> Column<T> {
     }
     pub fn primary(mut self) -> Self {
         self.kind = CellKind::Primary;
+        self
+    }
+    /// Draws the cell (a `cell` renderer) instead of its text, which still
+    /// sorts it. `f` gets the row and whether it is expanded.
+    pub fn cell(
+        mut self,
+        f: impl Fn(&T, bool, &mut Window, &mut App) -> AnyElement + 'static,
+    ) -> Self {
+        self.render = Some(Rc::new(f));
         self
     }
     /// Sort by this instead of the cell text.
@@ -474,6 +486,10 @@ impl<T: 'static> DataTableState<T> {
     pub fn page(&self) -> usize {
         self.page
     }
+    /// Back to the first page (`setPagination({ pageIndex: 0 })`).
+    pub fn first_page(&mut self) {
+        self.page = 0;
+    }
     pub fn set_page_size(&mut self, size: usize) {
         self.page_size = size.max(1);
         self.page = 0;
@@ -719,6 +735,7 @@ struct RowLook<T> {
     on_click: Option<RowClick<T>>,
     selected: Option<RowTest<T>>,
     detail: Option<RowDetail<T>>,
+    can_expand: Option<RowTest<T>>,
     menu: Option<RowMenu<T>>,
     striped: bool,
 }
@@ -729,6 +746,7 @@ impl<T> Clone for RowLook<T> {
             on_click: self.on_click.clone(),
             selected: self.selected.clone(),
             detail: self.detail.clone(),
+            can_expand: self.can_expand.clone(),
             menu: self.menu.clone(),
             striped: self.striped,
         }
@@ -746,6 +764,8 @@ pub struct DataTable<T: 'static> {
     paginated: bool,
     look: RowLook<T>,
     empty: SharedString,
+    empty_content: Option<AnyElement>,
+    footer_start: Option<AnyElement>,
     keys_scope: Option<FocusHandle>,
     style: StyleRefinement,
 }
@@ -762,10 +782,13 @@ impl<T: 'static> DataTable<T> {
                 on_click: None,
                 selected: None,
                 detail: None,
+                can_expand: None,
                 menu: None,
                 striped: false,
             },
             empty: SharedString::default(),
+            empty_content: None,
+            footer_start: None,
             keys_scope: None,
             style: StyleRefinement::default(),
         }
@@ -805,6 +828,11 @@ impl<T: 'static> DataTable<T> {
         self.look.detail = Some(Rc::new(f));
         self
     }
+    /// Only rows passing `f` expand (`getRowCanExpand`).
+    pub fn expandable_if(mut self, f: impl Fn(&T) -> bool + 'static) -> Self {
+        self.look.can_expand = Some(Rc::new(f));
+        self
+    }
     /// Alternate rows on `--vrcx-0-table-row-striped-surface` (the app's
     /// striped-tables preference, `is-striped-table`).
     pub fn striped(mut self, striped: bool) -> Self {
@@ -820,6 +848,18 @@ impl<T: 'static> DataTable<T> {
     /// `DataTableEmptyRow`'s text when there are no rows.
     pub fn empty_text(mut self, text: impl Into<SharedString>) -> Self {
         self.empty = text.into();
+        self
+    }
+    /// Content at the start of the footer row, the pagination at its end
+    /// (`PageFooter` with a row count before `DataTablePagination`).
+    pub fn footer_start(mut self, content: impl IntoElement) -> Self {
+        self.footer_start = Some(content.into_any_element());
+        self
+    }
+    /// `DataTableEmptyRow`'s content (a spinner, an empty state) instead of
+    /// text; the row grows to fit it.
+    pub fn empty(mut self, content: impl IntoElement) -> Self {
+        self.empty_content = Some(content.into_any_element());
         self
     }
     /// ←/→ turn pages while focus is nowhere or inside this (the page the
@@ -1025,6 +1065,7 @@ fn body_item<T: 'static>(
             let index = v.order[position];
             let row = &v.rows[index];
             let selected = look.selected.as_ref().is_some_and(|f| f(row));
+            let expanded_now = state.read(cx).is_expanded(index);
             let cells = v
                 .visible
                 .iter()
@@ -1037,10 +1078,19 @@ fn body_item<T: 'static>(
                     };
                     let width = v.widths[c];
                     let pad = v.density.pad_x;
-                    let text = fit_text((col.text)(row), width - pad * 2., weight, window);
+                    let content = match &col.render {
+                        Some(f) => div()
+                            .min_w(px(0.))
+                            .w_full()
+                            .overflow_hidden()
+                            .child(f(row, expanded_now, window, cx))
+                            .into_any_element(),
+                        None => fit_text((col.text)(row), width - pad * 2., weight, window)
+                            .into_any_element(),
+                    };
                     let cell = cell_box(width, pad)
                         .font_weight(weight)
-                        .child(text)
+                        .child(content)
                         .into_any_element();
                     (width, cell)
                 })
@@ -1058,7 +1108,7 @@ fn body_item<T: 'static>(
                 )
             };
             let on_click = look.on_click.clone();
-            let expands = look.detail.is_some();
+            let expands = look.detail.is_some() && look.can_expand.as_ref().is_none_or(|f| f(row));
             let menu = look
                 .menu
                 .as_ref()
@@ -1311,13 +1361,16 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                     .items_center()
                     .justify_center()
                     .w(px(total))
-                    .h(px(EMPTY_H - 1.))
+                    .min_h(px(EMPTY_H - 1.))
                     .px(px(v.density.pad_x))
                     .text_color(p.get("muted-foreground"))
-                    .child(if self.empty.is_empty() {
-                        t("table.empty.no_rows_yet", cx)
-                    } else {
-                        self.empty.clone()
+                    .map(|el| match self.empty_content {
+                        Some(content) => el.child(content),
+                        None => el.child(if self.empty.is_empty() {
+                            t("table.empty.no_rows_yet", cx)
+                        } else {
+                            self.empty.clone()
+                        }),
                     })
                     .into_any_element(),
                 div().into_any_element(),
@@ -1514,8 +1567,26 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             .child(surface)
             .child(tracker);
         root.style().refine(&self.style);
-        if paged {
-            root = root.child(pagination(&id, &entity, &self.page_sizes, &p, window, cx));
+        let pager = paged.then(|| pagination(&id, &entity, &self.page_sizes, &p, window, cx));
+        match self.footer_start {
+            Some(start) => {
+                root = root.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .text_color(p.get("content-tertiary"))
+                        .child(start)
+                        .children(pager),
+                )
+            }
+            None => {
+                if let Some(pager) = pager {
+                    root = root.child(pager);
+                }
+            }
         }
         root
     }

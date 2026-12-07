@@ -10,7 +10,7 @@ use gpui::{
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, spinner_sized};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::overlay::{ContextMenu, MenuItem, Tooltip};
+use vrcx_0_native_kit::overlay::{ContextMenu, MenuEntry, MenuItem, Tooltip};
 use vrcx_0_native_kit::theme::{theme, Palette};
 
 use super::actions::{self, WorldTarget};
@@ -400,7 +400,7 @@ pub struct Location {
     previous_instances_disabled: bool,
     group_link: bool,
     world_name_style: Option<(Hsla, FontWeight)>,
-    extra_items: Vec<MenuItem>,
+    extra_items: Vec<MenuEntry>,
     style: StyleRefinement,
 }
 
@@ -493,7 +493,12 @@ impl Location {
     }
     /// `contextMenuExtraItems`.
     pub fn extra_item(mut self, item: MenuItem) -> Self {
-        self.extra_items.push(item);
+        self.extra_items.push(item.into());
+        self
+    }
+    /// More `contextMenuExtraItems` (a log filter group).
+    pub fn extra_entries(mut self, entries: impl IntoIterator<Item = MenuEntry>) -> Self {
+        self.extra_items.extend(entries);
         self
     }
 }

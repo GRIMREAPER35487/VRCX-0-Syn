@@ -23,6 +23,8 @@ pub enum Lookup {
 enum Kind {
     World,
     Group,
+    /// A world's `thumbnailImageUrl`, filled by the world fetch.
+    WorldThumb,
 }
 
 /// Cheap to clone (shared).
@@ -38,6 +40,25 @@ impl Names {
     /// The group's name once known.
     pub fn group(&self, group_id: &str, session: &Entity<Session>, cx: &mut App) -> Option<String> {
         self.get(Kind::Group, group_id, session, cx)
+    }
+
+    /// The world's thumbnail once its profile is known (`useWorldSummaries`);
+    /// the first call starts the fetch.
+    pub fn world_thumbnail(
+        &self,
+        world_id: &str,
+        session: &Entity<Session>,
+        cx: &mut App,
+    ) -> Option<String> {
+        let _ = self.lookup(Kind::World, world_id, session, cx);
+        match self
+            .0
+            .borrow()
+            .get(&(Kind::WorldThumb as u8, world_id.to_string()))
+        {
+            Some(Lookup::Known(url)) => Some(url.clone()),
+            _ => None,
+        }
     }
 
     /// The world name lookup: pending while fetching (the first call starts
@@ -71,8 +92,9 @@ impl Names {
             return Lookup::Pending;
         };
         let (cache, weak, lookup) = (self.0.clone(), session.downgrade(), id.to_string());
+        let thumb_key = (Kind::WorldThumb as u8, id.to_string());
         cx.spawn(async move |cx| {
-            let name = backend
+            let found = backend
                 .call_async(move |h| async move {
                     let data = match kind {
                         Kind::World => {
@@ -83,7 +105,7 @@ impl Names {
                             };
                             h.local_data().world_get(input).await.ok()?.data
                         }
-                        Kind::Group => {
+                        Kind::Group | Kind::WorldThumb => {
                             let input = vrcx_0_application::social::VrchatGroupProfileInput {
                                 group_id: lookup,
                                 include_roles: false,
@@ -92,10 +114,15 @@ impl Names {
                         }
                     };
                     let json: Value = serde_json::from_str(&data).ok()?;
-                    json.get("name").and_then(Value::as_str).map(str::to_string)
+                    let text = |k: &str| json.get(k).and_then(Value::as_str).map(str::to_string);
+                    Some((text("name"), text("thumbnailImageUrl")))
                 })
                 .await
                 .flatten();
+            let (name, thumb) = found.unwrap_or((None, None));
+            if let Some(url) = thumb.filter(|u| !u.is_empty()) {
+                cache.borrow_mut().insert(thumb_key, Lookup::Known(url));
+            }
             cache.borrow_mut().insert(
                 key,
                 match name {

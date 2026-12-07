@@ -21,6 +21,18 @@ use crate::components::{icon, text_sm, text_xs, Ring};
 use crate::theme::{radius_lg, radius_md, radius_sm, theme};
 
 type ChangeFn = Rc<dyn Fn(Vec<SharedString>, &mut Window, &mut App)>;
+type QueryFn = Rc<dyn Fn(String, QueryReason, &mut Window, &mut App)>;
+type CommitFn = Rc<dyn Fn(&mut Window, &mut App)>;
+type PrefixFn = Rc<dyn Fn(&ChipItem, &mut App) -> AnyElement>;
+
+/// Why the typed text changed (`onInputValueChange`'s `details.reason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueryReason {
+    /// Typing (`input-change`).
+    Typed,
+    /// Cleared by picking a choice (`input-clear` with `isItemPress`).
+    Picked,
+}
 
 /// One choice: its value and its label (`itemToStringLabel`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,8 +59,11 @@ pub struct ChipsComboboxState {
     open: bool,
     highlighted: Option<usize>,
     auto_highlight: bool,
+    filter: bool,
     input: Entity<InputState>,
     on_change: Option<ChangeFn>,
+    on_query: Option<QueryFn>,
+    on_commit: Option<CommitFn>,
     _input: Subscription,
 }
 
@@ -61,11 +76,17 @@ impl ChipsComboboxState {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = crate::input::input_state(placeholder, "", window, cx);
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| {
+        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.open = true;
                 this.highlighted =
                     (this.auto_highlight && !this.matches(cx).is_empty()).then_some(0);
+                if let Some(f) = this.on_query.clone() {
+                    let text = this.input.read(cx).value().to_string();
+                    cx.defer_in(window, move |_, window, cx| {
+                        f(text, QueryReason::Typed, window, cx)
+                    });
+                }
                 cx.notify();
             }
         });
@@ -76,8 +97,11 @@ impl ChipsComboboxState {
             open: false,
             highlighted: None,
             auto_highlight: false,
+            filter: true,
             input,
             on_change: None,
+            on_query: None,
+            on_commit: None,
             _input: sub,
         };
         this.sync_placeholder(window, cx);
@@ -97,6 +121,12 @@ impl ChipsComboboxState {
     /// `autoHighlight`: the first match is highlighted as you type.
     pub fn auto_highlight(mut self, on: bool) -> Self {
         self.auto_highlight = on;
+        self
+    }
+    /// `filter={null}`: the list shows the items as given (the caller
+    /// filters them on [`on_query`](Self::on_query)).
+    pub fn no_filter(mut self) -> Self {
+        self.filter = false;
         self
     }
     pub fn selected(&self) -> &[SharedString] {
@@ -119,15 +149,44 @@ impl ChipsComboboxState {
     pub fn on_change(&mut self, f: impl Fn(Vec<SharedString>, &mut Window, &mut App) + 'static) {
         self.on_change = Some(Rc::new(f));
     }
+    /// `onInputValueChange`: the typed text, after typing or after a pick
+    /// cleared it.
+    pub fn on_query(&mut self, f: impl Fn(String, QueryReason, &mut Window, &mut App) + 'static) {
+        self.on_query = Some(Rc::new(f));
+    }
+    /// Enter with no choice highlighted (the input's own `onKeyDown`).
+    pub fn on_commit(&mut self, f: impl Fn(&mut Window, &mut App) + 'static) {
+        self.on_commit = Some(Rc::new(f));
+    }
+    /// The typed text, as typed.
+    pub fn text(&self, cx: &App) -> String {
+        self.input.read(cx).value().to_string()
+    }
+    /// Sets the typed text without raising [`on_query`](Self::on_query)
+    /// (a controlled `inputValue`).
+    pub fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.input.read(cx).value() != text {
+            self.input
+                .update(cx, |s, cx| s.set_value(text.to_string(), window, cx));
+            cx.notify();
+        }
+    }
+    pub fn input(&self) -> &Entity<InputState> {
+        &self.input
+    }
 
     fn query(&self, cx: &App) -> String {
         self.input.read(cx).value().trim().to_lowercase()
     }
 
     /// Indices of the choices the list shows: those whose label contains
-    /// the query, case-blind.
+    /// the query, case-blind (all of them with [`no_filter`](Self::no_filter)).
     fn matches(&self, cx: &App) -> Vec<usize> {
-        filter_items(&self.items, &self.query(cx))
+        if self.filter {
+            filter_items(&self.items, &self.query(cx))
+        } else {
+            (0..self.items.len()).collect()
+        }
     }
 
     fn label_of(&self, value: &SharedString) -> SharedString {
@@ -155,8 +214,14 @@ impl ChipsComboboxState {
         } else {
             self.selected.push(value);
         }
+        let had_text = !self.input.read(cx).value().is_empty();
         self.input.update(cx, |s, cx| s.set_value("", window, cx));
         self.changed(window, cx);
+        if had_text {
+            if let Some(f) = self.on_query.clone() {
+                f(String::new(), QueryReason::Picked, window, cx);
+            }
+        }
     }
 
     fn remove(&mut self, value: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
@@ -190,6 +255,14 @@ pub struct ChipsCombobox {
     list_height: f32,
     empty: SharedString,
     remove_label: SharedString,
+    leading: Option<AnyElement>,
+    trailing: Option<AnyElement>,
+    addon: Option<AnyElement>,
+    footer: Option<AnyElement>,
+    prefix: Option<PrefixFn>,
+    roomy: bool,
+    chip_width: f32,
+    width: Option<f32>,
 }
 
 impl ChipsCombobox {
@@ -204,7 +277,53 @@ impl ChipsCombobox {
             list_height: 252.,
             empty: "No results.".into(),
             remove_label: "Remove".into(),
+            leading: None,
+            trailing: None,
+            addon: None,
+            footer: None,
+            prefix: None,
+            roomy: false,
+            chip_width: 144.,
+            width: None,
         }
+    }
+    /// Before the chips (a search icon or spinner).
+    pub fn leading(mut self, element: impl IntoElement) -> Self {
+        self.leading = Some(element.into_any_element());
+        self
+    }
+    /// After the input, pushed right (`ml-auto`, a clear button).
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing = Some(element.into_any_element());
+        self
+    }
+    /// An `InputGroupAddon align="inline-end"` beside the chips, outside
+    /// their wrap.
+    pub fn addon(mut self, element: impl IntoElement) -> Self {
+        self.addon = Some(element.into_any_element());
+        self
+    }
+    /// Under the list, inside the popup.
+    pub fn footer(mut self, element: impl IntoElement) -> Self {
+        self.footer = Some(element.into_any_element());
+        self
+    }
+    /// Drawn before each choice's label (an avatar); the rows get
+    /// `gap-2.5 py-2 pl-2`.
+    pub fn item_prefix(mut self, f: impl Fn(&ChipItem, &mut App) -> AnyElement + 'static) -> Self {
+        self.prefix = Some(Rc::new(f));
+        self.roomy = true;
+        self
+    }
+    /// The chip label's `max-w-*` (144).
+    pub fn chip_width(mut self, width: f32) -> Self {
+        self.chip_width = width;
+        self
+    }
+    /// A fixed width instead of the parent's.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
+        self
     }
     /// `inline open`: the list always shows, below the field.
     pub fn inline(mut self) -> Self {
@@ -260,6 +379,13 @@ impl RenderOnce for ChipsCombobox {
         let field_bounds = *field.read(cx);
         let field_width = f32::from(field_bounds.size.width);
         let viewport = f32::from(window.viewport_size().height);
+        let mut prefixes: Vec<Option<AnyElement>> = match &self.prefix {
+            Some(f) => {
+                let items = self.state.read(cx).items.clone();
+                items.iter().map(|i| Some(f(i, cx))).collect()
+            }
+            None => Vec::new(),
+        };
         let s = self.state.read(cx);
         let input = s.input.clone();
         let focus = input.read(cx).focus_handle(cx);
@@ -269,6 +395,8 @@ impl RenderOnce for ChipsCombobox {
         let chosen: HashSet<SharedString> = s.selected.iter().cloned().collect();
         let highlighted = s.highlighted;
         let has_chips = !s.selected.is_empty();
+        let chip_width = self.chip_width;
+        let row_h = if self.roomy { 36. } else { 28. };
 
         // `ComboboxChip`: `bg-muted h-[21px] rounded-sm px-1.5 text-xs
         // font-medium`, the remove button (`icon-xs ghost`, at half
@@ -317,7 +445,7 @@ impl RenderOnce for ChipsCombobox {
                     .text_color(p.get("foreground"))
                     .font_weight(FontWeight::MEDIUM)
                     .whitespace_nowrap()
-                    .child(div().max_w(px(144.)).truncate().child(label))
+                    .child(div().max_w(px(chip_width)).truncate().child(label))
                     .children(remove)
                     .into_any_element()
             })
@@ -349,23 +477,31 @@ impl RenderOnce for ChipsCombobox {
             .id((self.id.clone(), "chips"))
             .relative()
             .flex()
+            .flex_1()
+            .min_w(px(0.))
             .flex_wrap()
             .items_center()
             .gap(px(4.))
-            .w_full()
-            .min_h(px(32.))
-            .px(px(if has_chips { 4. } else { 10. }))
-            .py(px(4.))
-            .rounded(radius_lg())
-            .border_1()
-            .border_color(border)
-            .when(dark, |el| el.bg(p.alpha("input", 30.)))
-            .when(self.disabled, |el| el.opacity(0.5))
+            .min_h(px(30.))
+            .px(px(if has_chips && self.leading.is_none() {
+                3.
+            } else {
+                9.
+            }))
+            .py(px(3.))
             .when_some(self.max_chips_height, |el, h| {
                 el.max_h(px(h)).overflow_y_scroll()
             })
+            .children(
+                self.leading
+                    .map(|l| div().flex_none().flex().items_center().child(l)),
+            )
             .children(chips)
             .child(field_input)
+            .children(
+                self.trailing
+                    .map(|t| div().ml_auto().flex_none().flex().items_center().child(t)),
+            )
             .on_click({
                 let focus = focus.clone();
                 let state = self.state.clone();
@@ -392,9 +528,28 @@ impl RenderOnce for ChipsCombobox {
         .size_full();
         let frame = div()
             .relative()
-            .w_full()
+            .flex()
+            .items_center()
+            .map(|el| match self.width {
+                Some(w) => el.w(px(w)),
+                None => el.w_full(),
+            })
+            .rounded(radius_lg())
+            .border_1()
+            .border_color(border)
+            .when(dark, |el| el.bg(p.alpha("input", 30.)))
+            .when(self.disabled, |el| el.opacity(0.5))
             .child(measure)
             .child(chips_box)
+            .children(self.addon.map(|a| {
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .pr(px(6.))
+                    .child(a)
+            }))
             .when(focused, |el| {
                 el.child(Ring::standard(&p).outline_around(radius_lg()))
             });
@@ -407,22 +562,27 @@ impl RenderOnce for ChipsCombobox {
                     let hover = self.state.clone();
                     let click = self.state.clone();
                     let fg = dp.get("popover-foreground");
-                    let choice = &s.items[item];
+                    let choice = s.items[item].clone();
+                    let prefix = prefixes.get_mut(item).and_then(Option::take);
                     text_sm(div())
                         .id(("chips-item", item))
                         .relative()
                         .flex()
                         .items_center()
                         .w_full()
-                        .pl(px(6.))
+                        .when_else(
+                            self.roomy,
+                            |el| el.gap(px(10.)).pl(px(8.)).py(px(8.)),
+                            |el| el.pl(px(6.)).py(px(4.)),
+                        )
                         .pr(px(32.))
-                        .py(px(4.))
                         .rounded(radius_md())
                         .text_color(fg)
                         .cursor_pointer()
                         .when(highlighted == Some(pos), |el| {
                             el.bg(dp.alpha("foreground", 10.))
                         })
+                        .children(prefix)
                         .child(div().truncate().child(choice.label.clone()))
                         .when(chosen.contains(&choice.value), |el| {
                             el.child(
@@ -462,7 +622,7 @@ impl RenderOnce for ChipsCombobox {
                 (false, self.list_height)
             } else {
                 // Rows are 28px (`py-1` around a 20px line) in `p-1`.
-                let want = (matches.len().max(1) as f32 * 28. + 8.).min(self.list_height);
+                let want = (matches.len().max(1) as f32 * row_h + 8.).min(self.list_height);
                 place_list(
                     f32::from(field_bounds.top()),
                     f32::from(field_bounds.bottom()),
@@ -481,6 +641,7 @@ impl RenderOnce for ChipsCombobox {
                 .p(px(if empty.is_some() { 0. } else { 4. }))
                 .children(rows)
                 .children(empty);
+            let footer = self.footer;
             if self.inline {
                 list.into_any_element()
             } else {
@@ -514,7 +675,8 @@ impl RenderOnce for ChipsCombobox {
                                                 cx.notify();
                                             })
                                         })
-                                        .child(list),
+                                        .child(list)
+                                        .children(footer),
                                 ),
                         )
                         .with_priority(1),
@@ -548,7 +710,16 @@ impl RenderOnce for ChipsCombobox {
                         };
                         match item {
                             Some(item) => keys.update(cx, |s, cx| s.toggle(item, window, cx)),
-                            None => return,
+                            None => match keys.read(cx).on_commit.clone() {
+                                Some(f) => {
+                                    keys.update(cx, |s, cx| {
+                                        s.open = false;
+                                        cx.notify();
+                                    });
+                                    f(window, cx);
+                                }
+                                None => return,
+                            },
                         }
                     }
                     "backspace" => {
