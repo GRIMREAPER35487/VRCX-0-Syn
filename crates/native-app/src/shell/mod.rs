@@ -49,6 +49,10 @@ pub struct Shell {
     toaster: Entity<vrcx_0_native_kit::panels::Toaster>,
     /// The side panel resizer is being dragged.
     resizing: bool,
+    /// The status bar's zoom popover is open.
+    zoom_open: bool,
+    /// The last zoom shortcut toast (`ZOOM_TOAST_ID`).
+    zoom_toast: Option<u64>,
 }
 
 /// Builds the routed page / side panel each frame.
@@ -86,6 +90,8 @@ impl Shell {
             main,
             side,
             resizing: false,
+            zoom_open: false,
+            zoom_toast: None,
         }
     }
 }
@@ -286,6 +292,13 @@ impl Render for Shell {
                     let _ = shell.update(cx, |shell, cx| shell.toggle_nav(cx));
                     cx.stop_propagation();
                 }
+                // Zoom shortcuts (`useAppZoomShortcuts`).
+                if shell
+                    .update(cx, |shell, cx| shell.zoom_key(&ev.keystroke, cx))
+                    .unwrap_or(false)
+                {
+                    cx.stop_propagation();
+                }
             })
             .flex()
             .flex_col()
@@ -313,6 +326,7 @@ impl Render for Shell {
                     ),
             )
             .child(self.status_bar(cx))
+            .children(crate::dialogs::user::host(window, cx))
             .children(crate::entity::modal::modal_host(window, cx))
             .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))
     }

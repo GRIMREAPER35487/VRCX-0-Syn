@@ -2,6 +2,11 @@
 //! own file and plugs into the `EntityActions` hook that opens it, so
 //! callers keep using `entity::actions::open_user`, `boop` and the rest.
 
+mod boop;
+mod instance_history;
+/// `pub` for the shell: it renders [`user::host`] once per frame.
+pub mod user;
+
 use crate::entity::actions::EntityActions;
 
 /// Sets each dialog's `EntityActions` hook. `Shell::new` calls this once,
@@ -10,4 +15,7 @@ use crate::entity::actions::EntityActions;
 /// `actions.open_user = Some(Rc::new(user::open));`.
 pub fn register(actions: &mut EntityActions) {
     let _ = actions;
+    actions.boop = Some(std::rc::Rc::new(boop::open));
+    actions.previous_instances = Some(std::rc::Rc::new(instance_history::open));
+    actions.open_user = Some(std::rc::Rc::new(user::open));
 }

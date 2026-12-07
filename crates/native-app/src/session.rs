@@ -44,6 +44,12 @@ pub struct Session {
     pub right_sidebar_open: bool,
     /// `rightSidebarWidth` (`clampSidePanelWidth`: 240..700, else 320).
     pub right_sidebar_width: f32,
+    /// Config as stored: `VRCX_statusBarVisibility` (JSON),
+    /// `VRCX_statusBarClockCount` and `VRCX_ZoomLevel` (the status bar
+    /// parses them).
+    pub status_bar_visibility: String,
+    pub status_bar_clock_count: String,
+    pub zoom_level: String,
     /// `friendRosterStore` + `favoriteStore`.
     pub roster: Roster,
     /// `auth.currentUserSnapshot` with realtime patches applied.
@@ -267,10 +273,22 @@ impl Session {
                     let collapsed = h.config_bool("navIsCollapsed", false);
                     let right = h.config_bool("rightSidebarOpen", true);
                     let width = h.config_string("rightSidebarWidth", "");
-                    (prefs, layout, dashboards, collapsed, (right, width))
+                    let status_bar = (
+                        h.config_string("VRCX_statusBarVisibility", ""),
+                        h.config_string("VRCX_statusBarClockCount", ""),
+                        h.config_string("VRCX_ZoomLevel", ""),
+                    );
+                    (
+                        prefs,
+                        layout,
+                        dashboards,
+                        collapsed,
+                        (right, width, status_bar),
+                    )
                 })
                 .await;
-            if let Some((prefs, layout, dashboards, collapsed, (right, width))) = prefs {
+            if let Some((prefs, layout, dashboards, collapsed, (right, width, status_bar))) = prefs
+            {
                 let _ = session.update(cx, |s, cx| {
                     s.preferences = prefs.unwrap_or(Value::Null);
                     let center = s.pref_str("notificationLayout") == "notification-center";
@@ -278,6 +296,11 @@ impl Session {
                     s.nav_collapsed = collapsed;
                     s.right_sidebar_open = right;
                     s.right_sidebar_width = clamp_side_panel_width(width.trim().parse().ok());
+                    (
+                        s.status_bar_visibility,
+                        s.status_bar_clock_count,
+                        s.zoom_level,
+                    ) = status_bar;
                     cx.notify();
                 });
             }

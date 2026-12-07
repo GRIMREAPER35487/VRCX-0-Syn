@@ -1,0 +1,1107 @@
+//! The instance history dialog (`InstanceHistoryDialog.tsx` as
+//! `PreviousInstancesDialogHost` shows it), opened by
+//! `useLocationPreviousInstancesDialog`:
+//!
+//! - `showPreviousInstances`: every recorded visit of the location's world
+//!   (`getPreviousInstancesByWorldId`), the current instance first, in
+//!   `DialogInstanceHistoryList` (`variant="world"`): a search, the newest
+//!   50 rows, each opening its details, with the launch / invite buttons
+//!   and a menu to copy the instance id or delete the visit.
+//! - `showExactPreviousInstanceInfo`: `detailsOnly`, the instance's
+//!   `PreviousInstanceDetailsPanel` alone.
+//!
+//! The shell draws no host for app dialogs, so this one opens in the
+//! window's dialog layer (`WindowExt::open_dialog`), styled like the kit's
+//! `Dialog`. The delete confirmation (`modalStore.confirm`) opens there too,
+//! stacked above it: the shell's `ModalHost` draws under that layer.
+
+mod chart;
+mod details;
+mod rows;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, BoxShadow, Context, Entity, FontWeight, MouseButton,
+    SharedString, Subscription, Window,
+};
+use gpui_component::dialog::Dialog;
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::WindowExt;
+use serde_json::Value;
+use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::dates::{
+    format_date_filter, format_date_time, DateFilter, DateOptions, MonthStyle, Numeric,
+};
+use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::layout::{Empty, ScrollArea};
+use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuItem};
+use vrcx_0_native_kit::page::{toolbar_search_state, toolbar_status, ToolbarSearch};
+use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, text_features, theme};
+
+use self::details::DetailsPanel;
+use self::rows::{format_count, matches_search, sort_by_date_desc, with_current, InstanceRow};
+use crate::entity::actions::{self, copy_text, toast};
+use crate::entity::instance::{InstanceActionBar, InstanceTarget};
+use crate::entity::location::{access_label, location_text, region_badge, resolve_region};
+use crate::entity::modal::Confirm;
+use crate::entity::text::date_prefs;
+use crate::entity::AppSession;
+use crate::names::Lookup;
+use crate::roster::Place;
+use crate::session::Session;
+
+/// `sm:max-w-[min(92vw,72rem)]`.
+const DIALOG_MAX_WIDTH: f32 = 1152.;
+/// `max-h-[33rem]`: the visit list.
+const LIST_MAX_HEIGHT: f32 = 528.;
+/// The list's columns: `grid-cols-[9rem_minmax(0,1fr)_8rem_auto_auto]`.
+const DATE_W: f32 = 144.;
+const CREATOR_W: f32 = 128.;
+const TIME_W: f32 = 64.;
+const ACTIONS_W: f32 = 96.;
+const COLUMN_GAP: f32 = 12.;
+/// `DATA_TABLE_EMPTY_VALUE`.
+const EMPTY_VALUE: &str = "\u{2014}";
+
+/// `ROW_DATE_FORMAT`.
+const ROW_DATE_FORMAT: DateOptions = DateOptions::new()
+    .year(Numeric::Numeric)
+    .month(MonthStyle::TwoDigit)
+    .day(Numeric::TwoDigit)
+    .hour(Numeric::TwoDigit)
+    .minute(Numeric::TwoDigit);
+
+type Action = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// `text-xs` (13px in VRCX-0).
+fn text_xs<E: Styled>(el: E) -> E {
+    el.text_size(px(text::XS)).line_height(px(text::XS_LINE))
+}
+
+thread_local! {
+    /// `previousInstancesLoading`: one history load at a time.
+    static LOADING: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The `previous_instances` hook: `(location, world name, exact)`.
+pub fn open(
+    (location, world_name, exact): (String, String, bool),
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
+        return;
+    };
+    let location = location.trim().to_string();
+    let place = Place::parse(&location);
+    if exact {
+        show_exact_instance_info(&session, location, place, world_name, window, cx);
+    } else {
+        show_previous_instances(&session, location, place, world_name, window, cx);
+    }
+}
+
+/// `showExactPreviousInstanceInfo`.
+fn show_exact_instance_info(
+    session: &Entity<Session>,
+    location: String,
+    place: Place,
+    world_name: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if location.is_empty() {
+        return;
+    }
+    let world_name = if world_name.trim().is_empty() {
+        place.world_id.clone()
+    } else {
+        world_name
+    };
+    let row = InstanceRow {
+        location,
+        world_id: place.world_id,
+        world_name,
+        ..InstanceRow::default()
+    };
+    show(
+        session,
+        "Instance Details".into(),
+        vec![row],
+        true,
+        window,
+        cx,
+    );
+}
+
+/// `showPreviousInstances`: the world's recorded visits, then the dialog.
+fn show_previous_instances(
+    session: &Entity<Session>,
+    location: String,
+    place: Place,
+    world_name: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if (location.is_empty() && place.world_id.is_empty())
+        || place.world_id.is_empty()
+        || LOADING.with(Cell::get)
+    {
+        return;
+    }
+    let Some(backend) = session.read(cx).backend.clone() else {
+        return;
+    };
+    LOADING.with(|l| l.set(true));
+    let session = session.clone();
+    let world_id = place.world_id.clone();
+    window
+        .spawn(cx, async move |cx| {
+            let lookup = world_id.clone();
+            let result = backend
+                .call(move |h| {
+                    h.local_data()
+                        .previous_instances_by_world_id(lookup)
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|| Err(String::new()));
+            LOADING.with(|l| l.set(false));
+            let _ = cx.update(|window, cx| match result {
+                Ok(visits) => {
+                    let shown = if world_name.trim().is_empty() {
+                        world_id.clone()
+                    } else {
+                        world_name.clone()
+                    };
+                    let current = (!location.is_empty()).then(|| InstanceRow {
+                        location: location.clone(),
+                        world_id: world_id.clone(),
+                        world_name: shown.clone(),
+                        ..InstanceRow::default()
+                    });
+                    let rows = with_current(current, visits.into_iter().map(Into::into).collect());
+                    let title = format!("Instance History - {shown}");
+                    show(&session, title, rows, false, window, cx);
+                }
+                Err(error) => {
+                    let title: SharedString = if error.trim().is_empty() {
+                        t(
+                            "component.location.toast.failed_to_load_instance_history",
+                            cx,
+                        )
+                    } else {
+                        error.into()
+                    };
+                    toast(ToastKind::Error, title, cx);
+                }
+            });
+        })
+        .detach();
+}
+
+/// `showPreviousInstancesDialog({ title, rows, detailsOnly })`.
+fn show(
+    session: &Entity<Session>,
+    title: String,
+    rows: Vec<InstanceRow>,
+    details_only: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let session = session.clone();
+    let view = cx.new(|cx| InstanceHistory::new(session, title, rows, details_only, window, cx));
+    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
+        let p = theme(cx).palette().clone();
+        let viewport = window.viewport_size();
+        let width = (f32::from(viewport.width) * 0.92).min(DIALOG_MAX_WIDTH);
+        dialog
+            .width(px(width.max(0.)))
+            .centered()
+            .bg(p.get("popover"))
+            .text_color(p.get("popover-foreground"))
+            .border_0()
+            .rounded(radius_xl())
+            .shadow(ring(cx))
+            .child(view.clone())
+    });
+}
+
+/// `ring-1 ring-foreground/10 shadow-md`, the kit dialog's edge.
+fn ring(cx: &App) -> Vec<BoxShadow> {
+    let p = theme(cx).palette();
+    vec![
+        BoxShadow {
+            color: gpui::black().opacity(0.1),
+            offset: gpui::point(px(0.), px(4.)),
+            blur_radius: px(6.),
+            spread_radius: px(-1.),
+            inset: false,
+        },
+        BoxShadow {
+            color: p.alpha("foreground", 10.),
+            offset: gpui::point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(1.),
+            inset: false,
+        },
+    ]
+}
+
+/// `DialogHeader`: the title over its muted description.
+fn dialog_header(title: SharedString, description: String, cx: &App) -> gpui::Div {
+    let p = theme(cx).palette();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .pr(px(24.))
+        .text_size(px(text::SM))
+        .line_height(px(text::SM_LINE))
+        .child(
+            div()
+                .text_size(px(text::BASE))
+                .line_height(px(text::BASE))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_color(p.get("muted-foreground"))
+                .child(description),
+        )
+}
+
+/// `confirm(options)` drawn above the open dialog: `on_ok` runs on the
+/// confirm button; cancel, Escape and the backdrop just close it.
+fn confirm_above(
+    options: Confirm,
+    on_ok: impl Fn(&mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let on_ok: Action = Rc::new(on_ok);
+    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
+        let p = theme(cx).palette().clone();
+        let width = 384_f32.min(f32::from(window.viewport_size().width) - 32.);
+        let o = &options;
+        let cancel: SharedString = if o.cancel_text.is_empty() {
+            t("dialog.alertdialog.cancel", cx)
+        } else {
+            o.cancel_text.clone().into()
+        };
+        let ok_text: SharedString = if o.confirm_text.is_empty() {
+            t("dialog.alertdialog.confirm", cx)
+        } else {
+            o.confirm_text.clone().into()
+        };
+        let ok = on_ok.clone();
+        let footer = div()
+            .flex()
+            .justify_end()
+            .gap(px(8.))
+            .mx(px(-16.))
+            .mb(px(-16.))
+            .p(px(16.))
+            .border_t_1()
+            .border_color(p.get("border"))
+            .bg(p.alpha("muted", 50.))
+            .rounded_b(radius_xl())
+            .child(
+                Button::new("instance-history-confirm-cancel", cancel)
+                    .variant(ButtonVariant::Outline)
+                    .on_click(|_, window, cx| window.close_dialog(cx)),
+            )
+            .child(
+                Button::new("instance-history-confirm-ok", ok_text)
+                    .variant(if o.destructive {
+                        ButtonVariant::Destructive
+                    } else {
+                        ButtonVariant::Default
+                    })
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        ok(window, cx);
+                    }),
+            );
+        dialog
+            .width(px(width.max(0.)))
+            .centered()
+            .bg(p.get("popover"))
+            .text_color(p.get("popover-foreground"))
+            .border_0()
+            .rounded(radius_xl())
+            .shadow(ring(cx))
+            .child(dialog_header(
+                o.title.clone().into(),
+                o.description.clone(),
+                cx,
+            ))
+            .footer(footer)
+    });
+}
+
+// ---------------------------------------------------------------- Names
+
+/// Instance creators' and players' names (`useKnownUserFacts`, then
+/// `getUserProfile` for the rest): friends and you from the session, the
+/// others fetched once each. Cheap to clone (shared).
+#[derive(Clone, Default)]
+pub struct UserNames(Rc<RefCell<HashMap<String, Lookup>>>);
+
+impl UserNames {
+    /// The user's display name once known; the first call starts the fetch.
+    pub fn name(&self, user_id: &str, session: &Entity<Session>, cx: &mut App) -> Option<String> {
+        if user_id.is_empty() {
+            return None;
+        }
+        {
+            let s = session.read(cx);
+            if s.user_id.as_ref() == user_id {
+                if let Some(name) = s
+                    .current_user
+                    .get("displayName")
+                    .and_then(Value::as_str)
+                    .filter(|n| !n.is_empty())
+                {
+                    return Some(name.to_string());
+                }
+            }
+            if let Some(friend) = s.roster.friends.get(user_id) {
+                if !friend.display_name.is_empty() {
+                    return Some(friend.display_name.clone());
+                }
+            }
+        }
+        if let Some(found) = self.0.borrow().get(user_id) {
+            return match found {
+                Lookup::Known(name) => Some(name.clone()),
+                _ => None,
+            };
+        }
+        self.0
+            .borrow_mut()
+            .insert(user_id.to_string(), Lookup::Pending);
+        let backend = session.read(cx).backend.clone()?;
+        let (cache, weak, id) = (self.0.clone(), session.downgrade(), user_id.to_string());
+        cx.spawn(async move |cx| {
+            let lookup = id.clone();
+            let name = backend
+                .call_async(move |h| async move {
+                    let response = h
+                        .get_user_via_cache(lookup, false, false, None)
+                        .await
+                        .ok()?;
+                    let json: Value = serde_json::from_str(&response.data).ok()?;
+                    ["displayName", "username", "name"]
+                        .iter()
+                        .find_map(|k| json.get(*k).and_then(Value::as_str))
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_string)
+                })
+                .await
+                .flatten();
+            cache.borrow_mut().insert(
+                id,
+                match name {
+                    Some(name) => Lookup::Known(name),
+                    None => Lookup::Missing,
+                },
+            );
+            let _ = weak.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        None
+    }
+}
+
+/// `InstanceCreatorCell`: the owning user (or group, for a group instance)
+/// as a link to their dialog, `—` when there is none.
+fn creator_cell(
+    id: SharedString,
+    row: &InstanceRow,
+    session: &Entity<Session>,
+    users: &UserNames,
+    cx: &mut App,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let user_id = row.owner_user_id();
+    let group_id = row.owner_group_id();
+    let (name, open): (String, Action) = if user_id.is_empty() && !group_id.is_empty() {
+        let names = session.read(cx).names.clone();
+        let name = [
+            row.group_name.clone(),
+            names.group(&group_id, session, cx).unwrap_or_default(),
+            group_id.clone(),
+        ]
+        .into_iter()
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+        let target = (group_id, name.clone());
+        (
+            name,
+            Rc::new(move |window, cx| actions::open_group(target.clone(), window, cx)),
+        )
+    } else if user_id.is_empty() {
+        return div()
+            .text_color(p.get("content-tertiary"))
+            .child(EMPTY_VALUE)
+            .into_any_element();
+    } else {
+        let name = users
+            .name(&user_id, session, cx)
+            .unwrap_or_else(|| user_id.clone());
+        let target = (user_id, name.clone());
+        (
+            name,
+            Rc::new(move |window, cx| actions::open_user(target.clone(), window, cx)),
+        )
+    };
+    div()
+        .id(id)
+        .max_w_full()
+        .min_w_0()
+        .truncate()
+        .cursor_pointer()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            open(window, cx)
+        })
+        .child(name)
+        .into_any_element()
+}
+
+/// `PreviousInstanceWorldLocation` with `showWorldName={false}` and
+/// `showOwner={false}` (`InstanceLocationSummary`, not interactive): the
+/// region, the access type and instance name, the group and strict lock.
+fn instance_summary(row: &InstanceRow, session: &Entity<Session>, cx: &mut App) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let place = row.place();
+    if row.location().is_empty() {
+        return div().child("-").into_any_element();
+    }
+    if place.is_offline || place.is_private || (place.is_traveling && place.world_id.is_empty()) {
+        let key = if place.is_offline {
+            "location.offline"
+        } else if place.is_private {
+            "location.private"
+        } else {
+            "location.traveling"
+        };
+        return div().truncate().child(t(key, cx)).into_any_element();
+    }
+    if !place.is_real_instance && place.tag.is_empty() {
+        return div().child(EMPTY_VALUE).into_any_element();
+    }
+    let current_user = session.read(cx).user_id.to_string();
+    let unlocked = !current_user.is_empty() && current_user == place.user_id;
+    let access = access_label(&place.access_type_name, cx);
+    let label = if !access.is_empty() {
+        access
+    } else if !place.access_type_name.is_empty() {
+        place.access_type_name.clone()
+    } else {
+        EMPTY_VALUE.to_string()
+    };
+    let label = if place.instance_name.is_empty() {
+        label
+    } else {
+        format!("{label} #{}", place.instance_name)
+    };
+    let group_name = if place.group_id.is_empty() {
+        String::new()
+    } else if !row.group_name.is_empty() {
+        row.group_name.clone()
+    } else {
+        let names = session.read(cx).names.clone();
+        match names.group_lookup(&place.group_id, session, cx) {
+            Lookup::Known(name) => name,
+            Lookup::Pending => String::new(),
+            Lookup::Missing => place.group_id.clone(),
+        }
+    };
+    let muted = p.get("muted-foreground");
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .children(region_badge(&resolve_region(&place), &p))
+        .when(unlocked, |el| {
+            el.child(
+                vrcx_0_native_kit::components::icon("unlock", 16., p.get("foreground"))
+                    .flex_none()
+                    .mr(px(6.)),
+            )
+        })
+        .child(div().min_w_0().truncate().child(label))
+        .when(!group_name.is_empty(), |el| {
+            el.child(
+                div()
+                    .ml(px(2.))
+                    .min_w_0()
+                    .truncate()
+                    .child(format!("({group_name})")),
+            )
+        })
+        .when(place.strict, |el| {
+            el.child(
+                vrcx_0_native_kit::components::icon("lock", 16., muted)
+                    .flex_none()
+                    .ml(px(6.)),
+            )
+        })
+        .into_any_element()
+}
+
+/// `instanceDetailsSummary`: the place, instance name, region and group,
+/// or the date.
+pub fn instance_details_summary(row: &InstanceRow, session: &Session, cx: &App) -> String {
+    let place = row.place();
+    let world_name = if row.world_name.is_empty() {
+        place.world_id.clone()
+    } else {
+        row.world_name.clone()
+    };
+    let access = if place.instance_id.is_empty() {
+        String::new()
+    } else {
+        access_label(&place.access_type_name, cx)
+    };
+    let text = location_text(
+        &place,
+        &world_name,
+        &world_name,
+        &access,
+        &t("location.offline", cx),
+        &t("location.private", cx),
+        &t("location.traveling", cx),
+    );
+    let parts: Vec<String> = [
+        if text.is_empty() {
+            world_name.clone()
+        } else {
+            text
+        },
+        if place.instance_name.is_empty() {
+            String::new()
+        } else {
+            format!("#{}", place.instance_name)
+        },
+        resolve_region(&place).to_uppercase(),
+        if row.group_name.is_empty() {
+            String::new()
+        } else {
+            format!("({})", row.group_name)
+        },
+    ]
+    .into_iter()
+    .filter(|s| !s.is_empty())
+    .collect();
+    if !parts.is_empty() {
+        return parts.join(" \u{b7} ");
+    }
+    if row.created_at.is_empty() {
+        return t("dialog.previous_instances.description.instance_details", cx).to_string();
+    }
+    match format_date_filter(
+        row.created_at.as_str(),
+        DateFilter::Long,
+        &date_prefs(session),
+    ) {
+        text if text == "-" => {
+            t("dialog.previous_instances.description.instance_details", cx).to_string()
+        }
+        text => text,
+    }
+}
+
+// ---------------------------------------------------------------- Dialog
+
+/// `InstanceHistoryDialog` holding `DialogInstanceHistoryList`.
+pub struct InstanceHistory {
+    session: Entity<Session>,
+    title: String,
+    details_only: bool,
+    rows: Vec<InstanceRow>,
+    search: Entity<InputState>,
+    query: String,
+    /// The row whose details are open, and their panel.
+    detail: Option<(InstanceRow, Entity<DetailsPanel>)>,
+    users: UserNames,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl InstanceHistory {
+    fn new(
+        session: Entity<Session>,
+        title: String,
+        rows: Vec<InstanceRow>,
+        details_only: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let placeholder = t("dialog.previous_instances.search_placeholder", cx).to_string();
+        let search = toolbar_search_state(Some(&placeholder), window, cx);
+        let subscriptions = vec![
+            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.query = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+            }),
+        ];
+        let users = UserNames::default();
+        let detail = if details_only {
+            rows.first().map(|row| {
+                let panel = cx.new(|cx| {
+                    DetailsPanel::new(session.clone(), users.clone(), row.clone(), false, None, cx)
+                });
+                (row.clone(), panel)
+            })
+        } else {
+            None
+        };
+        Self {
+            session,
+            title,
+            details_only,
+            rows,
+            search,
+            query: String::new(),
+            detail,
+            users,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// `openDetails`.
+    fn open_details(&mut self, row: InstanceRow, cx: &mut Context<Self>) {
+        let this = cx.entity().downgrade();
+        let back: Action = Rc::new(move |_, cx| {
+            let _ = this.update(cx, |s, cx| {
+                s.detail = None;
+                cx.notify();
+            });
+        });
+        let (session, users) = (self.session.clone(), self.users.clone());
+        let panel_row = row.clone();
+        let panel = cx.new(|cx| DetailsPanel::new(session, users, panel_row, true, Some(back), cx));
+        self.detail = Some((row, panel));
+        cx.notify();
+    }
+
+    /// `rowDisplayedSearchText`: the date as shown, the creator's name and
+    /// the group's.
+    fn displayed_text(&self, row: &InstanceRow, cx: &mut App) -> String {
+        let prefs = date_prefs(self.session.read(cx));
+        let date = format_date_time(row.created_at.as_str(), &ROW_DATE_FORMAT, &prefs, None, "");
+        let owner = row.owner_user_id();
+        let owner_name = if owner.is_empty() {
+            String::new()
+        } else {
+            self.users
+                .name(&owner, &self.session, cx)
+                .unwrap_or_default()
+        };
+        let group = row.owner_group_id();
+        let group_name = if group.is_empty() {
+            String::new()
+        } else {
+            let names = self.session.read(cx).names.clone();
+            names.group(&group, &self.session, cx).unwrap_or_default()
+        };
+        [date, owner_name, group_name]
+            .into_iter()
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// The dialog's title and description.
+    fn header(&self, cx: &App) -> (SharedString, String) {
+        if self.details_only {
+            let description = match &self.detail {
+                Some((row, _)) => instance_details_summary(row, self.session.read(cx), cx),
+                None => t("dialog.previous_instances.description.instance_details", cx).to_string(),
+            };
+            return (t("dialog.previous_instances.info", cx), description);
+        }
+        (
+            self.title.clone().into(),
+            t_with(
+                "dialog.previous_instances.label.recorded_instance_visits_count",
+                &[("count", format_count(self.rows.len()))],
+                cx,
+            )
+            .to_string(),
+        )
+    }
+
+    /// `deleteRow`: confirm, then `deleteGameLogInstanceByInstanceId`.
+    fn delete_row(this: &Entity<Self>, row: InstanceRow, window: &mut Window, cx: &mut App) {
+        let location = row.location();
+        if location.is_empty() {
+            return;
+        }
+        let options = Confirm {
+            title: t(
+                "dialog.previous_instances_table.modal.delete_instance_record",
+                cx,
+            )
+            .to_string(),
+            description: location.clone(),
+            confirm_text: t("common.actions.delete", cx).to_string(),
+            cancel_text: t("common.actions.cancel", cx).to_string(),
+            destructive: true,
+        };
+        let this = this.clone();
+        confirm_above(
+            options,
+            move |_, cx| {
+                let Some(backend) = this.read(cx).session.read(cx).backend.clone() else {
+                    return;
+                };
+                let (this, row, location) = (this.clone(), row.clone(), location.clone());
+                cx.spawn(async move |cx| {
+                    let result = backend
+                        .call(move |h| {
+                            h.local_data()
+                                .game_log_instance_delete_by_location(location)
+                                .map_err(|e| e.to_string())
+                        })
+                        .await
+                        .unwrap_or_else(|| Err(String::new()));
+                    cx.update(|cx| match result {
+                        Ok(_) => {
+                            this.update(cx, |s, cx| {
+                                if let Some(i) = s.rows.iter().position(|r| *r == row) {
+                                    s.rows.remove(i);
+                                }
+                                if s.detail.as_ref().is_some_and(|(r, _)| *r == row) {
+                                    s.detail = None;
+                                }
+                                cx.notify();
+                            });
+                            toast(
+                                ToastKind::Success,
+                                t("dialog.previous_instances.success.instance_record_deleted", cx),
+                                cx,
+                            );
+                        }
+                        Err(error) => {
+                            let title: SharedString = if error.trim().is_empty() {
+                                t(
+                                    "dialog.previous_instances_table.toast.failed_to_delete_instance_record",
+                                    cx,
+                                )
+                            } else {
+                                error.into()
+                            };
+                            toast(ToastKind::Error, title, cx);
+                        }
+                    });
+                })
+                .detach();
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// One `InstanceHistoryListRow`.
+    fn list_row(&self, index: usize, row: &InstanceRow, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let key = row.key(index);
+        let id = |part: &str| SharedString::from(format!("ih-{part}-{key}"));
+        let location = row.location();
+        let prefs = date_prefs(self.session.read(cx));
+        let date = format_date_time(row.created_at.as_str(), &ROW_DATE_FORMAT, &prefs, None, "");
+        let date = if date.is_empty() {
+            "-".to_string()
+        } else {
+            date
+        };
+        let long = vrcx_0_native_kit::dates::format_date_filter_or_fallback(
+            row.created_at.as_str(),
+            DateFilter::Long,
+            &prefs,
+            "-",
+            "-",
+        );
+        let this = cx.entity();
+        let open_row = row.clone();
+        let copy_location = location.clone();
+        let delete_row = row.clone();
+        let delete_this = this.clone();
+        let more_label = t("dialog.previous_instances.action.more_actions", cx);
+        let more = DropdownMenu::new(
+            id("more"),
+            Button::new(id("more-trigger"), "")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconXsMd)
+                .icon("more-horizontal"),
+        )
+        .align(Align::End)
+        .entry(
+            MenuItem::new(t("dialog.previous_instances.action.copy_instance_id", cx))
+                .icon("copy")
+                .disabled(location.is_empty())
+                .on_select(move |_, cx| {
+                    if copy_location.is_empty() {
+                        return;
+                    }
+                    copy_text(
+                        &copy_location,
+                        t("dialog.previous_instances.success.instance_id_copied", cx),
+                        cx,
+                    );
+                }),
+        )
+        .separator()
+        .entry(
+            MenuItem::new(t("common.actions.delete", cx))
+                .icon("trash-2")
+                .destructive()
+                .disabled(location.is_empty())
+                .on_select(move |window, cx| {
+                    InstanceHistory::delete_row(&delete_this, delete_row.clone(), window, cx)
+                }),
+        );
+        let target = InstanceTarget {
+            world_name: row.world_name.clone(),
+            ..InstanceTarget::new(location.clone())
+        };
+        let creator = creator_cell(id("creator"), row, &self.session, &self.users, cx);
+        let summary = instance_summary(row, &self.session, cx);
+        let tnum = text_features(&["tnum"]);
+        text_xs(div())
+            .id(id("row"))
+            .flex()
+            .items_center()
+            .gap(px(COLUMN_GAP))
+            .min_h(px(36.))
+            .px(px(8.))
+            .rounded(radius_md())
+            .cursor_pointer()
+            .hover(|s| s.bg(p.get("state-hover-surface")))
+            .on_click(cx.listener(move |this, _, _, cx| this.open_details(open_row.clone(), cx)))
+            .child(
+                div()
+                    .id(id("date"))
+                    .w(px(DATE_W))
+                    .flex_none()
+                    .truncate()
+                    .text_color(p.get("muted-foreground"))
+                    .font_features(tnum.clone())
+                    .tooltip(vrcx_0_native_kit::components::title_tip(long))
+                    .child(date),
+            )
+            .child(div().flex_1().min_w_0().child(summary))
+            .child(
+                div()
+                    .w(px(CREATOR_W))
+                    .flex_none()
+                    .min_w_0()
+                    .flex()
+                    .child(creator),
+            )
+            .child(
+                div()
+                    .w(px(TIME_W))
+                    .flex_none()
+                    .flex()
+                    .justify_end()
+                    .whitespace_nowrap()
+                    .font_features(tnum)
+                    .child(row.duration()),
+            )
+            .child(
+                div()
+                    .w(px(ACTIONS_W))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(2.))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        InstanceActionBar::new(id("bar"), target)
+                            .show_refresh(false)
+                            .show_info(false),
+                    )
+                    .child(hint_tooltip(id("more-tip"), more, more_label)),
+            )
+            .into_any_element()
+    }
+
+    /// `DialogInstanceHistoryList`.
+    fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let query = self.query.trim().to_string();
+        let mut matched: Vec<InstanceRow> = if query.is_empty() {
+            self.rows.clone()
+        } else {
+            let rows = self.rows.clone();
+            rows.into_iter()
+                .filter(|row| {
+                    let displayed = self.displayed_text(row, cx);
+                    matches_search(row, &query, &displayed)
+                })
+                .collect()
+        };
+        sort_by_date_desc(&mut matched);
+        let capped = matched.len() > rows::LIMIT;
+        let status = if query.is_empty() {
+            String::new()
+        } else {
+            format!("{}/{}", matched.len(), self.rows.len())
+        };
+        let toolbar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .mr_auto()
+                    .font_features(text_features(&["tnum"]))
+                    .child(toolbar_status(status, cx)),
+            )
+            .child(ToolbarSearch::new("ih-search", &self.search));
+        let body: AnyElement = if matched.is_empty() {
+            Empty::new(t("dialog.previous_instances.empty.no_instance_records", cx))
+                .description(if query.is_empty() {
+                    SharedString::default()
+                } else {
+                    t("empty_state.search_no_results", cx)
+                })
+                .bordered()
+                .min_h(px(160.))
+                .into_any_element()
+        } else {
+            let header = text_xs(div())
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(COLUMN_GAP))
+                .h(px(32.))
+                .px(px(12.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(p.get("muted-foreground"))
+                .child(
+                    div()
+                        .w(px(DATE_W))
+                        .flex_none()
+                        .truncate()
+                        .child(t("table.previous_instances.date", cx)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(t("table.previous_instances.instance_name", cx)),
+                )
+                .child(
+                    div()
+                        .w(px(CREATOR_W))
+                        .flex_none()
+                        .truncate()
+                        .child(t("table.previous_instances.instance_creator", cx)),
+                )
+                .child(
+                    div()
+                        .w(px(TIME_W))
+                        .flex_none()
+                        .flex()
+                        .justify_end()
+                        .whitespace_nowrap()
+                        .child(t("table.previous_instances.time", cx)),
+                )
+                .child(div().w(px(ACTIONS_W)).flex_none());
+            let rows: Vec<AnyElement> = matched
+                .iter()
+                .take(rows::LIMIT)
+                .enumerate()
+                .map(|(i, row)| self.list_row(i, row, cx))
+                .collect();
+            let row_count = rows.len();
+            // Header, rows and the `pb-1` / border.
+            let height = (32. + row_count as f32 * 36. + 6.).min(LIST_MAX_HEIGHT);
+            div()
+                .flex()
+                .flex_col()
+                .h(px(height))
+                .min_h_0()
+                .border_1()
+                .border_color(p.get("border"))
+                .rounded(radius_md())
+                .child(header)
+                .child(
+                    ScrollArea::new("ih-rows")
+                        .flex_1()
+                        .min_h_0()
+                        .child(div().px(px(4.)).pb(px(4.)).children(rows)),
+                )
+                .into_any_element()
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .min_h_0()
+            .child(toolbar)
+            .child(body)
+            .when(capped, |el| {
+                el.child(
+                    text_xs(div())
+                        .text_center()
+                        .text_color(p.get("muted-foreground"))
+                        .child(t_with(
+                            "dialog.previous_instances.label.showing_recent_count",
+                            &[("count", rows::LIMIT.to_string())],
+                            cx,
+                        )),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+impl Render for InstanceHistory {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (title, description) = self.header(cx);
+        // `max-h-[90vh]`, less the dialog's padding and header.
+        let body_max = (f32::from(window.viewport_size().height) * 0.9 - 32. - 72.).max(240.);
+        let body: AnyElement = match &self.detail {
+            Some((_, panel)) => {
+                panel.update(cx, |p, _| p.set_max_height(body_max));
+                panel.clone().into_any_element()
+            }
+            None => self.list(cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .w_full()
+            .min_w_0()
+            .text_size(px(text::SM))
+            .line_height(px(text::SM_LINE))
+            .child(dialog_header(title, description, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .min_h_0()
+                    .max_h(px(body_max))
+                    .child(body),
+            )
+    }
+}

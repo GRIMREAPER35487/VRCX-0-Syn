@@ -1,0 +1,743 @@
+//! `openUserDialog`: the user dialog (`DialogHost` with
+//! `UserDialogContent`, `UserDialogTabbedView`): the header rail
+//! (`UserDialogHeaderSection`, [`header`]), the tab strip
+//! (`UserDialogTabsSection`) and the Info tab (`UserDialogInfoTab`,
+//! [`info_tab`]). The outward actions behind the header's menu live in
+//! [`actions`].
+//!
+//! The dialog draws itself on a deferred layer (priority 1: under the
+//! app's alert dialogs and over the page), so it only has to sit somewhere
+//! in the window's tree: the shell renders [`host`] once per frame.
+
+mod actions;
+mod header;
+mod info_tab;
+
+use gpui::{
+    anchored, deferred, div, point, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle,
+    Global, KeyDownEvent, MouseButton, SharedString, Subscription, Window,
+};
+use serde_json::{json, Value};
+use vrcx_0_native_kit::components::{icon, spinner};
+use vrcx_0_native_kit::entity_dialog::{
+    entity_dialog_scaffold, entity_dialog_tab_content, EntityDialogTabs,
+    EntityDialogTwoColumnLayout, EntityRawJson,
+};
+use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::theme::{radius_xl, theme};
+
+use crate::entity::hover_card::AppSession;
+use crate::roster::{Friend, Kind, Place, Presence};
+use crate::session::Session;
+
+/// `OWNER_USER_ID`.
+pub(super) const OWNER_USER_ID: &str = "usr_63f57413-1470-4703-b655-50b7c0845414";
+
+/// The open user dialog, if any. A newer `openUserDialog` replaces it
+/// (the web keeps a breadcrumb trail; see the report).
+#[derive(Default)]
+pub struct UserDialogs {
+    view: Option<Entity<UserDialog>>,
+}
+
+impl Global for UserDialogs {}
+
+/// `openUserDialog({ userId, title })`.
+pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut App) {
+    let user_id = user_id.trim().to_string();
+    if user_id.is_empty() {
+        return;
+    }
+    let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
+        return;
+    };
+    let view = cx.new(|cx| UserDialog::new(user_id, title, session, cx));
+    let focus = view.read(cx).focus.clone();
+    cx.set_global(UserDialogs { view: Some(view) });
+    focus.focus(window, cx);
+    window.refresh();
+}
+
+/// `closeDialog`.
+pub fn close(window: &mut Window, cx: &mut App) {
+    if cx.try_global::<UserDialogs>().is_some() {
+        cx.set_global(UserDialogs::default());
+    }
+    window.refresh();
+}
+
+/// The open dialog, for the shell to render once per frame
+/// (`.children(crate::dialogs::user::host(window, cx))`, beside
+/// `modal_host`). Until the shell does, the dialog opens but is not drawn.
+pub fn host(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    cx.try_global::<UserDialogs>()?
+        .view
+        .clone()
+        .map(|v| v.into_any_element())
+}
+
+// ------------------------------------------------------------ State
+
+/// `loadStatus`.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Load {
+    Running,
+    Ready,
+    Error,
+}
+
+/// `representedGroupStatus` and the group.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Represented {
+    Running,
+    Ready(Option<Value>),
+}
+
+/// `moderationState`, `extendedModerationState`, `avatarOverrideState`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Moderation {
+    pub block: bool,
+    pub mute: bool,
+    pub interact_off: bool,
+    pub mute_chat: bool,
+    pub hide_avatar: bool,
+    pub show_avatar: bool,
+}
+
+/// `UserDialogContent`'s state.
+pub struct UserDialog {
+    pub(super) session: Entity<Session>,
+    focus: FocusHandle,
+    pub(super) user_id: String,
+    pub(super) title: String,
+    pub(super) profile: Option<Value>,
+    pub(super) load: Load,
+    pub(super) detail: String,
+    pub(super) memo: String,
+    pub(super) moderation: Moderation,
+    /// `userStats` (`GameLogUserStatsOutput`).
+    pub(super) stats: Value,
+    pub(super) represented: Represented,
+    pub(super) tab: SharedString,
+    /// `actionStatus`: `idle` or the running action.
+    pub(super) action_status: String,
+    /// The presence location whose instance and world were loaded.
+    location_key: String,
+    pub(super) instance: Option<Value>,
+    pub(super) world: Option<Value>,
+    generation: u64,
+    _session: Subscription,
+}
+
+pub(super) fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
+    v.and_then(|v| v.get(k))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+}
+
+pub(super) fn b(v: Option<&Value>, k: &str) -> bool {
+    v.and_then(|v| v.get(k))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// `isOfflineLikeValue`.
+pub(super) fn offline_like(value: &str) -> bool {
+    let v = value.trim().to_lowercase();
+    v.is_empty() || v == "offline" || v == "private" || v == "traveling"
+}
+
+impl UserDialog {
+    fn new(
+        user_id: String,
+        title: String,
+        session: Entity<Session>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sub = cx.observe(&session, |_, _, cx| cx.notify());
+        let mut this = Self {
+            session,
+            focus: cx.focus_handle(),
+            user_id,
+            title,
+            profile: None,
+            load: Load::Running,
+            detail: String::new(),
+            memo: String::new(),
+            moderation: Moderation::default(),
+            stats: Value::Null,
+            represented: Represented::Running,
+            tab: "info".into(),
+            action_status: "idle".into(),
+            location_key: String::new(),
+            instance: None,
+            world: None,
+            generation: 0,
+            _session: sub,
+        };
+        this.load(false, cx);
+        this
+    }
+
+    pub(super) fn is_current_user(&self, cx: &App) -> bool {
+        self.user_id == self.session.read(cx).user_id.as_ref()
+    }
+
+    pub(super) fn friend<'a>(&self, cx: &'a App) -> Option<&'a Friend> {
+        self.session.read(cx).roster.friends.get(&self.user_id)
+    }
+
+    /// `isFriend`: in the roster, or the profile says so.
+    pub(super) fn is_friend(&self, cx: &App) -> bool {
+        !self.is_current_user(cx)
+            && (self.friend(cx).is_some_and(|f| f.is_friend)
+                || b(self.profile.as_ref(), "isFriend"))
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.action_status != "idle"
+    }
+
+    /// `resolveFriendRequestState`: incoming, outgoing.
+    pub(super) fn friend_request(&self) -> (bool, bool) {
+        let p = self.profile.as_ref();
+        let status = s(p, "friendRequestStatus").to_lowercase();
+        (
+            b(p, "incomingRequest") || status.contains("incoming"),
+            b(p, "outgoingRequest") || status.contains("outgoing"),
+        )
+    }
+
+    /// The display name, else the username, else `User`.
+    pub(super) fn profile_title(&self) -> String {
+        let p = self.profile.as_ref();
+        [s(p, "displayName"), s(p, "username"), self.title.trim()]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .unwrap_or("User")
+            .to_string()
+    }
+
+    /// The presence: the roster's, else one read from the profile.
+    pub(super) fn presence(&self, cx: &App) -> Presence {
+        if let Some(friend) = self.friend(cx) {
+            return friend.presence.clone();
+        }
+        let p = self.profile.as_ref();
+        if let Some(view) = p.and_then(|p| p.get("$presence")).filter(|v| v.is_object()) {
+            return Presence::from_view(view);
+        }
+        let state = s(p, "state").to_lowercase();
+        let location = s(p, "location");
+        let kind = if state == "active" {
+            Kind::Active
+        } else if state == "online"
+            || (!offline_like(location) && location.contains(':'))
+            || self.is_current_user(cx)
+        {
+            Kind::Online
+        } else {
+            Kind::Offline
+        };
+        Presence {
+            kind,
+            location: (!location.is_empty()).then(|| Place::parse(location)),
+            traveling_to: None,
+            online_since_ms: None,
+        }
+    }
+
+    /// `presenceLocation`, `''` when offline-like.
+    pub(super) fn presence_location(&self, cx: &App) -> String {
+        let s_ = self.session.read(cx);
+        let location = if self.is_current_user(cx) && s_.game_running {
+            s_.current_location.clone()
+        } else if let Some(friend) = self.friend(cx) {
+            match (&friend.presence.kind, &friend.presence.location) {
+                (Kind::Online, Some(place)) => place.tag.clone(),
+                _ => String::new(),
+            }
+        } else {
+            s(self.profile.as_ref(), "location").to_string()
+        };
+        if offline_like(&location) {
+            String::new()
+        } else {
+            location
+        }
+    }
+
+    /// `refreshProfile`, also the first load.
+    pub(super) fn load(&mut self, force: bool, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        self.load = Load::Running;
+        self.represented = Represented::Running;
+        self.location_key.clear();
+        cx.notify();
+        let (backend, owner, endpoint, current) = {
+            let s = self.session.read(cx);
+            (
+                s.backend.clone(),
+                s.user_id.to_string(),
+                s.endpoint.clone(),
+                s.current_user.clone(),
+            )
+        };
+        let Some(backend) = backend else {
+            self.load = Load::Error;
+            self.detail = "not signed in".into();
+            return;
+        };
+        let uid = self.user_id.clone();
+        let is_me = uid == owner;
+        if is_me && current.is_object() && self.profile.is_none() {
+            self.profile = Some(current.clone());
+        }
+        let is_friend = self.is_friend(cx);
+
+        // Profile.
+        let (bk, id) = (backend.clone(), uid.clone());
+        cx.spawn(async move |this, cx| {
+            let result = bk
+                .call_async(move |h| async move {
+                    h.get_user_via_cache(id, force, true, Some(is_friend))
+                        .await
+                        .map_err(|e| e.to_string())
+                        .and_then(|r| {
+                            serde_json::from_str::<Value>(&r.data).map_err(|e| e.to_string())
+                        })
+                })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()));
+            let _ = this.update(cx, |d, cx| {
+                if d.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(profile) if profile.is_object() => {
+                        let mut profile = profile;
+                        if is_me {
+                            // `currentUserSnapshot` fields the API's user lacks.
+                            if let (Some(p), Some(c)) =
+                                (profile.as_object_mut(), current.as_object())
+                            {
+                                for (k, v) in c {
+                                    p.entry(k.clone()).or_insert_with(|| v.clone());
+                                }
+                            }
+                        }
+                        d.profile = Some(profile);
+                        d.load = Load::Ready;
+                        d.detail.clear();
+                        d.load_stats(cx);
+                    }
+                    Ok(_) => {
+                        d.load = Load::Error;
+                    }
+                    Err(e) => {
+                        d.load = Load::Error;
+                        d.detail = e;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+
+        // Memo.
+        let (bk, id) = (backend.clone(), uid.clone());
+        cx.spawn(async move |this, cx| {
+            let memo = bk
+                .call(move |h| h.local_data().memo_get_user(id).ok().flatten())
+                .await
+                .flatten()
+                .map(|m| m.memo)
+                .unwrap_or_default();
+            let _ = this.update(cx, |d, cx| {
+                d.memo = memo;
+                cx.notify();
+            });
+        })
+        .detach();
+
+        // Represented group.
+        let (bk, id) = (backend.clone(), uid.clone());
+        cx.spawn(async move |this, cx| {
+            let group = bk
+                .call_async(move |h| async move {
+                    h.vrchat_remote()
+                        .user_represented_group(id)
+                        .await
+                        .ok()
+                        .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
+                })
+                .await
+                .flatten()
+                .filter(Value::is_object);
+            let _ = this.update(cx, |d, cx| {
+                if d.generation == generation {
+                    d.represented = Represented::Ready(group);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+
+        if is_me || owner.is_empty() {
+            self.moderation = Moderation::default();
+            return;
+        }
+        // Local block and mute, and the avatar override.
+        let (bk, id, own) = (backend.clone(), uid.clone(), owner.clone());
+        cx.spawn(async move |this, cx| {
+            let (local, avatar) = bk
+                .call(move |h| {
+                    let local = h
+                        .local_data()
+                        .local_moderation_get(vrcx_0_core::OwnerId::new(own.clone()), id.clone())
+                        .ok()
+                        .flatten();
+                    let avatar =
+                        vrcx_0_host_desktop::local_player_moderations::get_vrchat_user_moderation(
+                            &own, &id,
+                        )
+                        .unwrap_or(0);
+                    (local, avatar)
+                })
+                .await
+                .unwrap_or((None, 0));
+            let _ = this.update(cx, |d, cx| {
+                d.moderation.block = local.as_ref().is_some_and(|l| l.block);
+                d.moderation.mute = local.as_ref().is_some_and(|l| l.mute);
+                d.moderation.hide_avatar = avatar == 4;
+                d.moderation.show_avatar = avatar == 5;
+                cx.notify();
+            });
+        })
+        .detach();
+        // `refreshModerationSync`: interaction and chatbox.
+        let (bk, id) = (backend, uid);
+        cx.spawn(async move |this, cx| {
+            let rows = bk
+                .call_async(move |h| async move {
+                    let input =
+                        serde_json::from_value(json!({ "userId": owner, "endpoint": endpoint }))
+                            .map_err(|e| e.to_string())?;
+                    h.social()
+                        .moderation_refresh(input)
+                        .await
+                        .map_err(|e| e.to_string())
+                        .map(|out| serde_json::to_value(out.rows).unwrap_or(Value::Null))
+                })
+                .await
+                .and_then(Result::ok)
+                .unwrap_or(Value::Null);
+            let has = |kind: &str| {
+                rows.as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|r| s(Some(r), "targetUserId") == id && s(Some(r), "type") == kind)
+                })
+            };
+            let (interact_off, mute_chat) = (has("interactOff"), has("muteChat"));
+            let _ = this.update(cx, |d, cx| {
+                d.moderation.interact_off = interact_off;
+                d.moderation.mute_chat = mute_chat;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `gameLogRepository.getUserStats`, once the name is known.
+    fn load_stats(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let query = json!({
+            "kind": "userStats",
+            "params": {
+                "userId": self.user_id,
+                "displayName": s(self.profile.as_ref(), "displayName"),
+                "inCurrentWorld": false,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let stats = backend
+                .call(move |h| {
+                    let query = serde_json::from_value(query).ok()?;
+                    let out = h.local_data().game_log_query(query).ok()?;
+                    serde_json::to_value(out).ok()?.get("value").cloned()
+                })
+                .await
+                .flatten()
+                .unwrap_or(Value::Null);
+            let _ = this.update(cx, |d, cx| {
+                d.stats = stats;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The presence instance's record (`useUserDialogLocationPanel`) and
+    /// its world (`useWorldSummaries`), when the location changes.
+    fn load_location(&mut self, location: &str, cx: &mut Context<Self>) {
+        if self.location_key == location {
+            return;
+        }
+        self.location_key = location.to_string();
+        self.instance = None;
+        self.world = None;
+        let place = Place::parse(location);
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        if place.world_id.is_empty() {
+            return;
+        }
+        let key = location.to_string();
+        let (bk, world_id) = (backend.clone(), place.world_id.clone());
+        cx.spawn(async move |this, cx| {
+            let world = bk
+                .call_async(move |h| async move {
+                    let input = vrcx_0_runtime_host_desktop::local_data::WorldGetInput {
+                        world_id,
+                        force: false,
+                        full: false,
+                    };
+                    h.local_data()
+                        .world_get(input)
+                        .await
+                        .ok()
+                        .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
+                })
+                .await
+                .flatten();
+            let _ = this.update(cx, |d, cx| {
+                if d.location_key == key {
+                    d.world = world;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        if place.is_real_instance && !place.instance_id.is_empty() {
+            let key = location.to_string();
+            let (world_id, instance_id) = (place.world_id, place.instance_id);
+            cx.spawn(async move |this, cx| {
+                let instance = backend
+                    .call_async(move |h| async move {
+                        h.vrchat_remote()
+                            .instance_get(world_id, instance_id)
+                            .await
+                            .ok()
+                            .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
+                    })
+                    .await
+                    .flatten();
+                let _ = this.update(cx, |d, cx| {
+                    if d.location_key == key {
+                        d.instance = instance;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+
+    /// `refreshLocationPanel`.
+    pub(super) fn refresh_location(&mut self, cx: &mut Context<Self>) {
+        let key = std::mem::take(&mut self.location_key);
+        self.load_location(&key, cx);
+    }
+
+    /// `buildUserDialogTabs`: value, label key.
+    fn tabs(&self, cx: &App) -> Vec<(&'static str, &'static str)> {
+        let me = self.is_current_user(cx);
+        let opt_out = b(
+            Some(&self.session.read(cx).current_user),
+            "hasSharedConnectionsOptOut",
+        );
+        let mut tabs = vec![("info", "dialog.user.info.header")];
+        if !me && !opt_out {
+            tabs.push(("mutual", "dialog.user.mutual_friends.header"));
+        }
+        tabs.push(("groups", "dialog.user.groups.header"));
+        tabs.push(("worlds", "dialog.user.worlds.header"));
+        if !me {
+            tabs.push(("favorite-worlds", "dialog.user.favorite_worlds.header"));
+        }
+        tabs.push(("avatars", "dialog.user.avatars.header"));
+        if !me {
+            tabs.push(("activity", "dialog.user.activity.header"));
+        }
+        tabs.push(("json", "dialog.user.json.header"));
+        tabs
+    }
+
+    fn tab_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity();
+        match self.tab.as_ref() {
+            "info" => info_tab::info_tab(self, &this, window, cx),
+            "json" => entity_dialog_tab_content("user-dialog-json")
+                .child(EntityRawJson::new(
+                    "user-dialog-raw-json",
+                    self.profile.clone().unwrap_or(Value::Null),
+                ))
+                .into_any_element(),
+            _ => {
+                let muted = theme(cx).palette().get("muted-foreground");
+                entity_dialog_tab_content("user-dialog-placeholder")
+                    .child(
+                        div()
+                            .p(px(16.))
+                            .text_size(px(14.))
+                            .text_color(muted)
+                            .child(format!("{}: not ported yet", self.tab)),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        if self.profile.is_none() {
+            // `UserDialogProfileSkeleton` / `UserDialogEmptyState`.
+            let content = if self.load == Load::Running {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(spinner("user-dialog-loading", cx))
+                    .child(t("dialog.user.loading.loading_user_profile", cx))
+                    .into_any_element()
+            } else {
+                let detail = if self.detail.is_empty() {
+                    "VRCX-0 could not resolve a user snapshot for this dialog.".to_string()
+                } else {
+                    self.detail.clone()
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("user-x", 24., p.get("muted-foreground")))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.get("foreground"))
+                            .child(t("dialog.user.error.user_profile_unavailable", cx)),
+                    )
+                    .child(detail)
+                    .into_any_element()
+            };
+            return div()
+                .flex()
+                .flex_1()
+                .min_h(px(240.))
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(p.get("muted-foreground"))
+                .child(content)
+                .into_any_element();
+        }
+        let location = self.presence_location(cx);
+        self.load_location(&location, cx);
+        let this = cx.entity();
+        let rail = header::header(self, &this, window, cx);
+        let mut tabs = EntityDialogTabs::new("user-dialog-tabs", self.tab.clone()).on_change({
+            let this = this.clone();
+            move |value, _, cx| {
+                this.update(cx, |d, cx| {
+                    d.tab = value.clone();
+                    cx.notify();
+                })
+            }
+        });
+        for (value, key) in self.tabs(cx) {
+            tabs = tabs.tab(value, t(key, cx));
+        }
+        let panel = self.tab_panel(window, cx);
+        entity_dialog_scaffold()
+            .gap(px(12.))
+            .child(EntityDialogTwoColumnLayout::new(
+                "user-dialog-layout",
+                rail,
+                tabs.child(panel),
+            ))
+            .into_any_element()
+    }
+}
+
+impl Render for UserDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = theme(cx).palette().clone();
+        let viewport = window.viewport_size();
+        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
+        // `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)] max-h-[90vh]`.
+        let width = if vw >= 640. {
+            (vw * 0.96).min(1152.)
+        } else {
+            vw - 32.
+        };
+        let body = self.body(window, cx);
+        let surface = div()
+            .id("user-dialog-popup")
+            .occlude()
+            .relative()
+            .flex()
+            .flex_col()
+            .w(px(width))
+            .max_h(px((vh * 0.9).max(200.)))
+            .h(px((vh * 0.9).max(200.)))
+            .overflow_hidden()
+            .p(px(16.))
+            .gap(px(16.))
+            .rounded(radius_xl())
+            .bg(p.get("surface-panel"))
+            .text_color(p.get("popover-foreground"))
+            .text_size(px(14.))
+            .border_1()
+            .border_color(p.get("foreground/10"))
+            .child(body);
+        let backdrop = div()
+            .id("user-dialog-backdrop")
+            .absolute()
+            .top(px(32.))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .bg(gpui::black().opacity(0.4))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| close(window, cx));
+        deferred(
+            anchored().position(point(px(0.), px(0.))).child(
+                div()
+                    .id("user-dialog-host")
+                    .track_focus(&self.focus)
+                    .on_key_down(|ev: &KeyDownEvent, window, cx| {
+                        if ev.keystroke.key == "escape" {
+                            cx.stop_propagation();
+                            close(window, cx);
+                        }
+                    })
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .pt(px(32.))
+                    .child(backdrop)
+                    .child(surface),
+            ),
+        )
+        .with_priority(1)
+    }
+}
