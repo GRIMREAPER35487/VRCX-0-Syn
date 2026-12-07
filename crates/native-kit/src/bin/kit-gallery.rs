@@ -7,7 +7,7 @@
 //!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list|
 //!        tooltips|secret-input|text-menu|toolbar|table-parts|table-filter|
 //!        table-compact|entity-dialog|entity-actions|entity-json|
-//!        tiles|timeline|chips] [--tab N]
+//!        tiles|timeline|chips|avatar-group] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click;
@@ -2203,11 +2203,41 @@ impl Gallery {
                     )))
                     .into_any_element()
             }
+            // Avatar groups: the Game Log's sessions (size-5, -space-x-1),
+            // the wear summary (size-8 with a +N count) and mutual friends.
+            "avatar-group" => {
+                use vrcx_0_native_kit::components::{
+                    avatar_fallback, avatar_group_count, AvatarGroup, AvatarSize,
+                };
+                let names = ["KI", "MO", "PE", "BC", "RR"];
+                let small = names.iter().fold(AvatarGroup::new().overlap(4.), |g, n| {
+                    g.child(div().size(px(20.)).child(avatar_fallback(*n, AvatarSize::Sm, cx)))
+                });
+                let wear = names[..3]
+                    .iter()
+                    .fold(AvatarGroup::new(), |g, n| {
+                        g.child(avatar_fallback(*n, AvatarSize::Default, cx))
+                    })
+                    .child(avatar_group_count("+4", AvatarSize::Default, cx));
+                let mutual = names.iter().fold(AvatarGroup::new().overlap(6.), |g, n| {
+                    g.child(avatar_fallback(*n, AvatarSize::Sm, cx))
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(24.))
+                    .child(small)
+                    .child(wear)
+                    .child(mutual)
+                    .into_any_element()
+            }
             // Chip comboboxes: the profile's languages (a dropdown list)
             // and the friend picker (`inline open`, chips capped at max-h-24).
             "chips" => {
                 use vrcx_0_native_kit::chips_combobox::ChipsCombobox;
                 div()
+                    .relative()
+                    .h(px(900.))
                     .flex()
                     .gap(px(48.))
                     .child(
@@ -2215,6 +2245,15 @@ impl Gallery {
                             .flex_none()
                             .w(px(320.))
                             .child(ChipsCombobox::new("langs", &self.chip_boxes[0])),
+                    )
+                    // Near the window's bottom: the list opens upward.
+                    .child(
+                        div()
+                            .absolute()
+                            .bottom_0()
+                            .left_0()
+                            .w(px(320.))
+                            .child(ChipsCombobox::new("langs-low", &self.chip_boxes[0])),
                     )
                     .child(
                         div().flex_none().w(px(320.)).child(

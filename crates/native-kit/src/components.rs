@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, percentage, point, prelude::*, px, svg, Animation, AnimationExt, App, BoxShadow,
-    ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels,
-    SharedString, Stateful, Styled, Transformation, Window,
+    div, percentage, point, prelude::*, px, svg, Animation, AnimationExt, AnyElement, App,
+    BoxShadow, ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent,
+    MouseButton, Pixels, SharedString, Stateful, Styled, Transformation, Window,
 };
 
 use crate::theme::{radius_lg, radius_md, radius_sm, radius_xl, text, theme, Palette};
@@ -1447,6 +1447,94 @@ pub fn avatar_fallback(
         .bg(p.get("muted"))
         .text_color(p.get("muted-foreground"));
     if small { text_xs(el) } else { text_sm(el) }.child(initials.into())
+}
+
+/// `AvatarGroup`: avatars in a row, each overlapping the one before by
+/// `overlap` (`-space-x-2`, 8px; the app also uses 4 and 6) and ringed in
+/// the background colour (`*:ring-2 ring-background`). Later avatars draw
+/// over earlier ones. The web's `hover:z-10` lifting a hovered avatar has
+/// no equivalent: GPUI has no z-index between siblings.
+#[derive(IntoElement)]
+pub struct AvatarGroup {
+    overlap: f32,
+    items: Vec<AnyElement>,
+}
+
+impl AvatarGroup {
+    pub fn new() -> Self {
+        Self {
+            overlap: 8.,
+            items: Vec::new(),
+        }
+    }
+    /// The `-space-x-*` overlap in px.
+    pub fn overlap(mut self, px: f32) -> Self {
+        self.overlap = px;
+        self
+    }
+}
+
+impl Default for AvatarGroup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ParentElement for AvatarGroup {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.items.extend(elements);
+    }
+}
+
+impl RenderOnce for AvatarGroup {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ring = theme(cx).palette().get("background");
+        let overlap = self.overlap;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .children(self.items.into_iter().enumerate().map(move |(i, item)| {
+                div()
+                    .relative()
+                    .flex_none()
+                    .rounded_full()
+                    .when(i > 0, |el| el.ml(px(-overlap)))
+                    // `ring-2`: outside the avatar, so it takes no room.
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(-2.))
+                            .left(px(-2.))
+                            .right(px(-2.))
+                            .bottom(px(-2.))
+                            .rounded_full()
+                            .bg(ring),
+                    )
+                    .child(div().relative().child(item))
+            }))
+    }
+}
+
+/// `AvatarGroupCount`: the `+N` bubble ending a group, `size-8` (sm 6,
+/// lg 10) `rounded-full bg-muted text-muted-foreground text-sm`.
+pub fn avatar_group_count(text: impl Into<SharedString>, size: AvatarSize, cx: &App) -> gpui::Div {
+    let p = theme(cx).palette();
+    let d = match size {
+        AvatarSize::Sm => 24.,
+        AvatarSize::Default => 32.,
+        AvatarSize::Lg => 40.,
+    };
+    text_sm(div())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(d))
+        .rounded_full()
+        .bg(p.get("muted"))
+        .text_color(p.get("muted-foreground"))
+        .child(text.into())
 }
 
 /// `kbd.tsx`: `h-5 min-w-5 rounded-sm px-1 bg-muted text-xs font-medium`.

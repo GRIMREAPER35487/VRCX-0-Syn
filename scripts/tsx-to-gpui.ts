@@ -2522,7 +2522,134 @@ function timelineMap(ctx: Ctx, el: B.JSXElement): string {
     return chain(ctx, `Timeline::new(${active})`, items);
 }
 
+/** A shadcn part drawn as a div with the part's own classes (`base`), then
+ *  the element's className and children: for parts used outside the parent
+ *  the dialog, card or popover mappers consume them from. */
+function styledPart(base: string): Mapper {
+    return (ctx, el) => {
+        const r = mapClasses(base, ctx.facts, ctx.stats);
+        const own = classAttr(ctx, el);
+        const calls = [
+            ...r.calls,
+            ...own.calls,
+            ...withNotes(
+                ctx,
+                r.todos.length ? [`classes ${r.todos.join(' ')}`] : []
+            ),
+            ...withNotes(ctx, own.notes),
+            ...deeper(ctx, () => childCalls(ctx, el.children))
+        ];
+        return chain(ctx, 'div()', calls);
+    };
+}
+
+/** `HighlightedCodeBlock` → the kit's `CodeBlock` (header, copy, colours). */
+function codeBlockMap(ctx: Ctx, el: B.JSXElement): string {
+    const a = attrs(el);
+    const calls: string[] = [];
+    if (stringAttr(a.get('size')) === 'sm') calls.push('.small()');
+    const wrap = attrNode(a.get('wrap'));
+    if (wrap)
+        calls.push(
+            wrap.type === 'BooleanLiteral'
+                ? wrap.value
+                    ? '.wrap()'
+                    : ''
+                : `.when(${expr(ctx, wrap)}, |el| el.wrap())`
+        );
+    const st = classAttr(ctx, el);
+    calls.push(...withNotes(ctx, st.notes));
+    return chain(
+        ctx,
+        `CodeBlock::new(${nextId(ctx, 'code')}, ${propCode(ctx, el, 'code') ?? '""'}, ${propCode(ctx, el, 'language') ?? '""'})`,
+        calls.filter(Boolean)
+    );
+}
+
+/** `AvatarGroup className="-space-x-1"` → `AvatarGroup::new().overlap(4.)`. */
+function avatarGroupMap(ctx: Ctx, el: B.JSXElement): string {
+    const cls = stringAttr(attrs(el).get('className')) ?? '';
+    const m = /(?:^|\s)-space-x-(\d+(?:\.\d+)?)(?:\s|$)/.exec(cls);
+    const head =
+        m && m[1] !== '2'
+            ? `AvatarGroup::new().overlap(${fmt(Number(m[1]) * 4)})`
+            : 'AvatarGroup::new()';
+    const rest = cls.replace(/(?:^|\s)-space-x-\d+(?:\.\d+)?/, '').trim();
+    const r = rest
+        ? mapClasses(rest, ctx.facts, ctx.stats)
+        : { calls: [], todos: [] as string[] };
+    const calls = [
+        ...withNotes(
+            ctx,
+            r.calls.length ? [`wrap in div()${r.calls.join('')}`] : []
+        ),
+        ...withNotes(
+            ctx,
+            r.todos.length ? [`classes ${r.todos.join(' ')}`] : []
+        ),
+        ...deeper(ctx, () => childCalls(ctx, el.children))
+    ];
+    return chain(ctx, head, calls);
+}
+
 const KIT: Record<string, Mapper> = {
+    // shadcn parts used outside their parent's mapper.
+    DialogHeader: styledPart('flex flex-col gap-2'),
+    DialogFooter: styledPart(
+        'bg-muted/50 -mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t p-4 sm:flex-row sm:justify-end'
+    ),
+    DialogTitle: styledPart('text-base leading-none font-medium'),
+    DialogDescription: styledPart('text-muted-foreground text-sm'),
+    PopoverHeader: styledPart('flex flex-col gap-0.5 text-sm'),
+    PopoverTitle: styledPart('font-medium'),
+    PopoverDescription: styledPart('text-muted-foreground'),
+    CardHeader: styledPart('flex flex-col items-start gap-1 rounded-t-xl px-4'),
+    CardTitle: styledPart('text-base leading-snug font-medium'),
+    CardDescription: styledPart('text-muted-foreground text-sm'),
+    CardContent: styledPart('px-4'),
+    CardFooter: styledPart(
+        'bg-muted/50 flex items-center rounded-b-xl border-t p-4'
+    ),
+    CardAction: styledPart('self-start'),
+    TabsContent: (ctx, el) =>
+        chain(ctx, styledPart('flex-1')(ctx, el) as string, [
+            todo(
+                ctx,
+                `tab panel for ${oneLine(src(ctx, attrNode(attrs(el).get('value')) ?? el), 40)}: show when selected`
+            )
+        ]),
+    // Code blocks, avatar groups, the data-table view and its pagination.
+    HighlightedCodeBlock: codeBlockMap,
+    AvatarGroup: avatarGroupMap,
+    AvatarGroupCount: (ctx, el) =>
+        `avatar_group_count(${labelAndIcons(ctx, el).label}, AvatarSize::Default, cx)`,
+    DataTableView: call('DataTable::new', ['id', '&table_state'], {
+        manual: [
+            'table',
+            'columns',
+            'data',
+            'onRowClick',
+            'emptyState',
+            'pageSizeOptions'
+        ]
+    }),
+    DataTableHeader: call('table_header_row', ['cx'], { children: true }),
+    DataTableColumnSizeColGroup: simple(
+        () => 'div() /* column sizes: DataTable columns carry their widths */'
+    ),
+    DataTableColumnDndProvider: passthrough,
+    DataTableColumnSortableContext: passthrough,
+    Pagination: wrapper('div().flex().items_center'),
+    PaginationContent: call('div().flex().items_center().gap', ['px(2.)'], {
+        children: true
+    }),
+    PaginationItem: passthrough,
+    LogFilterMenuItems: call(
+        'log_filter_menu_items',
+        ['&p:target', '&p:commands', 'cx'],
+        { classes: false }
+    ),
+
     // Page and toolbar (kit page.rs).
     PageToolbar: wrapper('page_toolbar'),
     PageBody: wrapper('page_body'),
@@ -3005,6 +3132,28 @@ export function findComponents(ast: B.File): Found[] {
     return out;
 }
 
+/** `const A = memo(B)` / `forwardRef(B)` pairs whose argument is a name. */
+export function componentAliases(ast: B.File): [string, string][] {
+    const out: [string, string][] = [];
+    for (const stmt of ast.program.body) {
+        const decl =
+            stmt.type === 'ExportNamedDeclaration' ? stmt.declaration : stmt;
+        if (decl?.type !== 'VariableDeclaration') continue;
+        for (const d of decl.declarations) {
+            if (
+                d.id.type === 'Identifier' &&
+                /^[A-Z]/.test(d.id.name) &&
+                d.init?.type === 'CallExpression' &&
+                d.init.callee.type === 'Identifier' &&
+                /^(memo|forwardRef)$/.test(d.init.callee.name) &&
+                d.init.arguments[0]?.type === 'Identifier'
+            )
+                out.push([d.id.name, d.init.arguments[0].name]);
+        }
+    }
+    return out;
+}
+
 function paramsOf(fn: Found['fn']): string[] {
     const first = fn.params[0];
     if (!first) return [];
@@ -3112,6 +3261,7 @@ use vrcx_0_native_kit::chips_combobox::ChipsCombobox;
 use vrcx_0_native_kit::date_time_range::{DateTimeRangePicker, PickerLabels};
 use vrcx_0_native_kit::timeline::Timeline;
 use vrcx_0_native_kit::forms::NumberField;
+use vrcx_0_native_kit::code::CodeBlock;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::panels::Combobox;
 use crate::entity::{location::*, hover_card::UserHoverCard, instance::InstanceActionBar, text::{TimestampText, translatable_text}, user::*};
@@ -3227,6 +3377,14 @@ export function convertSources(
             local.set(c.name, { name: c.name, params: paramsOf(c.fn) });
         return comps;
     });
+    // `const MemoX = memo(X)` (or `lazy`-free wrappers like it): calls
+    // to the alias go to X.
+    for (const f of parsed) {
+        for (const [alias, target] of componentAliases(f.ast)) {
+            const info = local.get(target);
+            if (info && !local.has(alias)) local.set(alias, info);
+        }
+    }
     const out: string[] = [PRELUDE];
     const names: string[] = [];
     parsed.forEach((f, i) => {

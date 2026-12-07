@@ -3,16 +3,20 @@
 //! `SelectableTile` (`SelectableTile.tsx`), a pickable image tile; and
 //! `DialogErrorState`, a dialog's destructive alert.
 //!
-//! The web's tiles ease their colours (`--motion-fast`) and press to 97%
-//! (`active:scale-[0.97]`); GPUI has neither transitions nor transforms on
-//! boxes, so here they change at once and do not shrink.
+//! The web's tiles ease their colours (`--motion-fast`) and selectable
+//! tiles press to 97% (`active:scale-[0.97]`). GPUI has no transitions or
+//! transforms on boxes, so a [`TileMotion`] per tile eases both by hand:
+//! the colours are blended each frame, and the press shrinks the tile
+//! inside a wrapper that keeps its measured size (no layout shift, like a
+//! transform).
 
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, BoxShadow, Div,
-    ElementId, FontWeight, Hsla, ImageSource, Interactivity, ObjectFit, SharedString, Stateful,
-    StyleRefinement, Window,
+    canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Bounds,
+    BoxShadow, Div, ElementId, FontWeight, Hsla, ImageSource, Interactivity, ObjectFit, Pixels,
+    Rgba, SharedString, Stateful, StyleRefinement, Window,
 };
 
 use crate::components::{icon, spinner_sized, tab_stop, text_sm, text_xs, Activate, Ring};
@@ -44,6 +48,110 @@ fn outer_ring(color: Hsla, width: f32, radius: gpui::Pixels) -> Div {
         .border_color(color)
 }
 
+/// `--motion-fast`: the shell's colour transition.
+const COLOR_EASE: Duration = Duration::from_millis(120);
+/// `duration-150`: the press and the preview surface's tint.
+const PRESS_EASE: Duration = Duration::from_millis(150);
+/// `active:scale-[0.97]`.
+const PRESS_SCALE: f32 = 0.97;
+
+/// One eased level between 0 and 1 heading for `on`.
+#[derive(Clone, Copy)]
+struct Level {
+    on: bool,
+    since: Instant,
+    from: f32,
+}
+
+impl Level {
+    fn new() -> Self {
+        Self {
+            on: false,
+            since: Instant::now(),
+            from: 0.,
+        }
+    }
+    /// The level now and whether it is still moving.
+    fn at(&self, duration: Duration) -> (f32, bool) {
+        let t = (self.since.elapsed().as_secs_f32() / duration.as_secs_f32()).min(1.);
+        let target = if self.on { 1. } else { 0. };
+        let eased = crate::data_table::cubic_bezier((0.23, 1., 0.32, 1.), t);
+        (self.from + (target - self.from) * eased, t < 1.)
+    }
+    /// Heads for `on` from wherever the level is now.
+    fn set(&mut self, on: bool, duration: Duration) {
+        if self.on != on {
+            self.from = self.at(duration).0;
+            self.on = on;
+            self.since = Instant::now();
+        }
+    }
+}
+
+/// A tile's hover and press, eased (`transition-[background-color,
+/// border-color]`, `active:scale`), and its last measured bounds.
+#[derive(Clone, Copy)]
+pub struct TileMotion {
+    hover: Level,
+    press: Level,
+    bounds: Bounds<Pixels>,
+}
+
+impl TileMotion {
+    fn new() -> Self {
+        Self {
+            hover: Level::new(),
+            press: Level::new(),
+            bounds: Bounds::default(),
+        }
+    }
+}
+
+fn motion_state(id: &ElementId, window: &mut Window, cx: &mut App) -> gpui::Entity<TileMotion> {
+    window.use_keyed_state((id.clone(), "motion"), cx, |_, _| TileMotion::new())
+}
+
+/// How far tile `id`'s hover has eased in over `duration` (0 to 1),
+/// asking for the next frame while it moves.
+pub fn tile_hover_level(
+    id: &ElementId,
+    duration: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> f32 {
+    let (level, moving) = motion_state(id, window, cx).read(cx).hover.at(duration);
+    if moving {
+        window.request_animation_frame();
+    }
+    level
+}
+
+/// `a` to `b` at `t`, as CSS transitions blend colours (premultiplied sRGB).
+pub fn blend(a: Hsla, b: Hsla, t: f32) -> Hsla {
+    if t <= 0. {
+        return a;
+    }
+    if t >= 1. {
+        return b;
+    }
+    let (x, y): (Rgba, Rgba) = (a.into(), b.into());
+    let alpha = x.a + (y.a - x.a) * t;
+    let channel = |p: f32, q: f32| {
+        if alpha <= 0. {
+            0.
+        } else {
+            ((p * x.a) + ((q * y.a) - (p * x.a)) * t) / alpha
+        }
+    };
+    Rgba {
+        r: channel(x.r, y.r),
+        g: channel(x.g, y.g),
+        b: channel(x.b, y.b),
+        a: alpha,
+    }
+    .into()
+}
+
 /// `TileShell`: `rounded-object border bg-object-surface`, the hover
 /// border and surface, `overflow-hidden`; selected, the selected border and
 /// surface with a 2px ring of the selected border's colour. Style and fill
@@ -60,8 +168,11 @@ pub struct TileShell {
     id: ElementId,
     selected: bool,
     inert: bool,
+    press: bool,
     tile: Stateful<Div>,
     on_activate: Option<Activate>,
+    /// Border and surface, at rest and hovered.
+    colors: [Hsla; 4],
 }
 
 impl TileShell {
@@ -91,15 +202,22 @@ impl TileShell {
             .rounded(object_radius())
             .border_1()
             .border_color(border)
-            .bg(surface)
-            .hover(move |s| s.border_color(hover_border).bg(hover_surface));
+            .bg(surface);
         Self {
             id,
             selected,
             inert: false,
+            press: false,
             tile,
             on_activate: None,
+            colors: [border, surface, hover_border, hover_surface],
         }
+    }
+    /// `TILE_MOTION`'s `active:scale-[0.97]`: the tile shrinks while
+    /// pressed (not when inert).
+    pub fn press(mut self) -> Self {
+        self.press = true;
+        self
     }
     /// A button tile: clicks, Enter and Space run `f`.
     pub fn on_activate(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self {
@@ -139,7 +257,54 @@ impl RenderOnce for TileShell {
         let shell = self;
         let p = theme(cx).palette().clone();
         let radius = object_radius();
+        let motion = motion_state(&shell.id, window, cx);
+        let now = *motion.read(cx);
+        let (hover, hover_moving) = now.hover.at(COLOR_EASE);
+        let (press, press_moving) = now.press.at(PRESS_EASE);
+        if hover_moving || press_moving {
+            window.request_animation_frame();
+        }
+        let [border, surface, hover_border, hover_surface] = shell.colors;
         let mut tile = shell.tile;
+        if hover > 0. {
+            tile = tile
+                .border_color(blend(border, hover_border, hover))
+                .bg(blend(surface, hover_surface, hover));
+        }
+        tile = tile.on_hover({
+            let motion = motion.clone();
+            move |hovered, _, cx| {
+                motion.update(cx, |m, cx| {
+                    m.hover.set(*hovered, COLOR_EASE);
+                    cx.notify();
+                })
+            }
+        });
+        let pressable = shell.press && !shell.inert && shell.on_activate.is_some();
+        if pressable {
+            let down = motion.clone();
+            let up = motion.clone();
+            let up_out = motion.clone();
+            let release = |m: &gpui::Entity<TileMotion>, cx: &mut App| {
+                m.update(cx, |m, cx| {
+                    if m.press.on {
+                        m.press.set(false, PRESS_EASE);
+                        cx.notify();
+                    }
+                })
+            };
+            tile = tile
+                .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                    down.update(cx, |m, cx| {
+                        m.press.set(true, PRESS_EASE);
+                        cx.notify();
+                    })
+                })
+                .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| release(&up, cx))
+                .on_mouse_up_out(gpui::MouseButton::Left, move |_, _, cx| {
+                    release(&up_out, cx)
+                });
+        }
         let mut focused = false;
         if let Some(on_activate) = shell.on_activate {
             let key: ElementId = (shell.id.clone(), "focus").into();
@@ -175,29 +340,59 @@ impl RenderOnce for TileShell {
         } else {
             None
         };
+        // The press: the tile and its ring shrink about the centre inside
+        // a wrapper kept at the measured size, as a transform would.
+        let inset = (1. - PRESS_SCALE) / 2. * press;
+        let size = now.bounds.size;
+        let squeezed = inset > 0. && size.width > px(0.);
+        let measure = canvas(
+            move |bounds, _, cx| {
+                if motion.read(cx).bounds != bounds {
+                    motion.update(cx, |m, _| m.bounds = bounds);
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let body = div()
+            .relative()
+            .min_w_0()
+            .size_full()
+            .when(squeezed, |el| {
+                let (dx, dy) = (size.width * inset, size.height * inset);
+                el.mx(dx)
+                    .my(dy)
+                    .w(size.width - dx * 2.)
+                    .h(size.height - dy * 2.)
+            })
+            .child(tile)
+            .children(ring.map(|color| outer_ring(color, 2., radius)));
         div()
             .id(shell.id)
             .relative()
             .min_w_0()
             .size_full()
-            .child(tile)
-            .children(ring.map(|color| outer_ring(color, 2., radius)))
+            .when(squeezed, |el| el.w(size.width).h(size.height))
+            .child(measure)
+            .child(body)
     }
 }
 
-/// `TILE_SURFACE`: the preview area, `bg-muted/40` (`/55` while the tile is
-/// hovered), centring its content.
-fn tile_surface(group: &SharedString, p: &crate::Palette) -> Div {
-    let hover = p.alpha("muted", 55.);
+/// `TILE_SURFACE`: the preview area, `bg-muted/40`, easing to `/55` while
+/// the tile is hovered (`hover` is that ease, 0 to 1), centring its content.
+fn tile_surface(hover: f32, p: &crate::Palette) -> Div {
+    // GPUI's `overflow_hidden` clips to the tile's box, not its rounded
+    // corners, so the surface rounds itself inside the 1px border.
     div()
         .flex()
         .size_full()
+        .rounded(object_radius() - px(1.))
         .items_center()
         .justify_center()
         .overflow_hidden()
-        .bg(p.alpha("muted", 40.))
+        .bg(blend(p.alpha("muted", 40.), p.alpha("muted", 55.), hover))
         .text_color(p.get("muted-foreground"))
-        .group_hover(group.clone(), move |s| s.bg(hover))
 }
 
 /// `TileLockOverlay`: a white lock on a dark disc in the middle of a tile.
@@ -251,11 +446,16 @@ pub fn tile_label(label: impl Into<SharedString>) -> Div {
                     linear_color_stop(black(0.45), 0.),
                     linear_color_stop(black(0.), 1.),
                 )))
-                .child(div().flex_1().bg(linear_gradient(
-                    0.,
-                    linear_color_stop(black(0.85), 0.),
-                    linear_color_stop(black(0.45), 1.),
-                ))),
+                .child(
+                    div()
+                        .flex_1()
+                        .rounded_b(object_radius() - px(1.))
+                        .bg(linear_gradient(
+                            0.,
+                            linear_color_stop(black(0.85), 0.),
+                            linear_color_stop(black(0.45), 1.),
+                        )),
+                ),
         )
         .child(
             text_xs(div())
@@ -327,6 +527,7 @@ pub fn tile_busy_overlay(id: impl Into<ElementId>, cx: &App) -> Div {
         .flex()
         .items_center()
         .justify_center()
+        .rounded(object_radius() - px(1.))
         .bg(p.alpha("background", 55.))
         .child(spinner_sized(id, 20., p.get("foreground")))
 }
@@ -458,39 +659,49 @@ impl RenderOnce for SelectableTile {
         let tile = self;
         let p = theme(cx).palette().clone();
         let tooltip = tile.tooltip_text();
-        let group: SharedString = format!("tile-{:?}", tile.id).into();
         let muted = p.get("muted-foreground");
         let image_icon = || icon("image", 24., muted).into_any_element();
         let preview = match tile.preview {
             TilePreview::Icon(name) => Some(icon(&name, 24., muted).into_any_element()),
             TilePreview::Image(src) => Some(match image_state(&src, window, cx) {
                 ImageState::Ready(image, opacity) => {
-                    let el = img(ImageSource::Render(image))
-                        .opacity(opacity)
-                        .grayscale(tile.locked);
-                    if tile.cover {
-                        el.size_full()
-                            .object_fit(ObjectFit::Cover)
-                            .into_any_element()
-                    } else {
-                        el.max_w_full()
-                            .max_h_full()
+                    let cover = tile.cover;
+                    let layer = move |gray: bool| {
+                        let fit = if cover {
+                            ObjectFit::Cover
+                        } else {
+                            ObjectFit::Contain
+                        };
+                        img(ImageSource::Render(image.clone()))
                             .size_full()
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element()
-                    }
+                            .object_fit(fit)
+                            .rounded(object_radius() - px(1.))
+                            .grayscale(gray)
+                    };
+                    // `grayscale-[0.6]`: the grey copy at 60% over the
+                    // colour one is the same blend CSS makes.
+                    div()
+                        .relative()
+                        .size_full()
+                        .opacity(opacity)
+                        .child(layer(false))
+                        .when(tile.locked, |el| {
+                            el.child(div().absolute().inset_0().opacity(0.6).child(layer(true)))
+                        })
+                        .into_any_element()
                 }
                 ImageState::Loading => div().into_any_element(),
                 ImageState::Failed => image_icon(),
             }),
             TilePreview::Empty { fallback_icon } => fallback_icon.then(image_icon),
         };
-        let mut surface = tile_surface(&group, &p).children(preview);
+        let hover = tile_hover_level(&tile.id, PRESS_EASE, window, cx);
+        let mut surface = tile_surface(hover, &p).children(preview);
         if let Some(f) = tile.surface {
             surface = f(surface);
         }
         let mut shell = TileShell::new(tile.id.clone(), tile.current, cx)
-            .group(group)
+            .press()
             .w_full()
             .h_auto()
             .aspect_ratio(tile.aspect)
@@ -540,6 +751,29 @@ pub fn dialog_error_state(text: impl Into<SharedString>, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blend_meets_both_ends_and_respects_alpha() {
+        let a = gpui::hsla(0., 0., 0., 1.);
+        let b = gpui::hsla(0., 0., 1., 0.5);
+        assert_eq!(blend(a, b, 0.), a);
+        assert_eq!(blend(a, b, 1.), b);
+        let mid: Rgba = blend(a, b, 0.5).into();
+        assert!((mid.a - 0.75).abs() < 1e-4);
+        // Premultiplied: the half-transparent white weighs less.
+        assert!((mid.r - 0.25 / 0.75).abs() < 1e-3);
+    }
+
+    #[test]
+    fn level_eases_from_where_it_was() {
+        let mut level = Level::new();
+        assert_eq!(level.at(COLOR_EASE).0, 0.);
+        level.set(true, COLOR_EASE);
+        level.since -= COLOR_EASE * 2;
+        assert_eq!(level.at(COLOR_EASE), (1., false));
+        level.set(false, COLOR_EASE);
+        assert!(level.at(COLOR_EASE).0 > 0.99);
+    }
 
     #[test]
     fn tooltip_names_the_tile_unless_its_label_shows() {

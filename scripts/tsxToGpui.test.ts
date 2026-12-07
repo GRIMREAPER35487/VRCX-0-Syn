@@ -329,4 +329,25 @@ describe('kit facts', () => {
             '.entry(SubMenu::new("More", vec![MenuItem::new("One").into(), MenuEntry::Separator]))'
         );
     });
+
+    it('maps loose shadcn parts, code blocks and avatar groups', () => {
+        const { rust: out, stats } = rust(`
+            function P() {
+                return (
+                    <div>
+                        <DialogFooter className="mt-2"><span>x</span></DialogFooter>
+                        <HighlightedCodeBlock code={json} language="json" size="sm" wrap />
+                        <AvatarGroup className="-space-x-1"><span>a</span></AvatarGroup>
+                    </div>
+                );
+            }
+        `);
+        expect(out).toContain('.flex_col_reverse()');
+        expect(out).toContain('.mt(px(8.))');
+        expect(out).toMatch(
+            /CodeBlock::new\("p-code-\d+", json, "json"\)\.small\(\)\.wrap\(\)/
+        );
+        expect(out).toContain('AvatarGroup::new().overlap(4.)');
+        expect(stats.unmapped).toEqual({});
+    });
 });

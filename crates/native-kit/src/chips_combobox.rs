@@ -10,8 +10,9 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    anchored, canvas, deferred, div, prelude::*, px, AnyElement, App, Context, ElementId, Entity,
-    Focusable as _, FontWeight, KeyDownEvent, SharedString, Subscription, Window,
+    anchored, canvas, deferred, div, prelude::*, px, Anchor, AnyElement, App, Bounds, Context,
+    ElementId, Entity, Focusable as _, FontWeight, KeyDownEvent, Pixels, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::Sizable as _;
@@ -250,9 +251,15 @@ impl RenderOnce for ChipsCombobox {
             t.dark_palette().clone()
         };
         let dark = t.is_dark();
-        // The list is as wide as the field (`w-(--anchor-width)`).
-        let width = window.use_keyed_state((self.id.clone(), "width"), cx, |_, _| 0f32);
-        let field_width = *width.read(cx);
+        // The list is as wide as the field (`w-(--anchor-width)`), no taller
+        // than the room the window leaves (`max-h-(--available-height)`),
+        // and opens upward when there is more room above.
+        let field = window.use_keyed_state((self.id.clone(), "field"), cx, |_, _| {
+            Bounds::<Pixels>::default()
+        });
+        let field_bounds = *field.read(cx);
+        let field_width = f32::from(field_bounds.size.width);
+        let viewport = f32::from(window.viewport_size().height);
         let s = self.state.read(cx);
         let input = s.input.clone();
         let focus = input.read(cx).focus_handle(cx);
@@ -372,10 +379,9 @@ impl RenderOnce for ChipsCombobox {
             });
         let measure = canvas(
             move |bounds, _, cx| {
-                let w = f32::from(bounds.size.width);
-                if (w - *width.read(cx)).abs() > 0.5 {
-                    width.update(cx, |v, cx| {
-                        *v = w;
+                if *field.read(cx) != bounds {
+                    field.update(cx, |v, cx| {
+                        *v = bounds;
                         cx.notify();
                     });
                 }
@@ -452,12 +458,25 @@ impl RenderOnce for ChipsCombobox {
                     .text_color(dp.get("muted-foreground"))
                     .child(self.empty.clone())
             });
+            let (up, max_h) = if self.inline {
+                (false, self.list_height)
+            } else {
+                // Rows are 28px (`py-1` around a 20px line) in `p-1`.
+                let want = (matches.len().max(1) as f32 * 28. + 8.).min(self.list_height);
+                place_list(
+                    f32::from(field_bounds.top()),
+                    f32::from(field_bounds.bottom()),
+                    viewport,
+                    want,
+                    self.list_height,
+                )
+            };
             let list = div()
                 .id((self.id.clone(), "list"))
                 .flex()
                 .flex_col()
                 .w_full()
-                .max_h(px(self.list_height))
+                .max_h(px(max_h))
                 .overflow_y_scroll()
                 .p(px(if empty.is_some() { 0. } else { 4. }))
                 .children(rows)
@@ -468,29 +487,35 @@ impl RenderOnce for ChipsCombobox {
                 let close = self.state.clone();
                 div()
                     .absolute()
-                    .top_full()
+                    .when_else(up, |el| el.bottom_full(), |el| el.top_full())
                     .left_0()
                     .right_0()
                     .child(
                         deferred(
-                            anchored().child(
-                                div()
-                                    .id("chips-popup")
-                                    .occlude()
-                                    .mt(px(6.))
-                                    .w(px(field_width))
-                                    .rounded(radius_lg())
-                                    .bg(dp.get("popover"))
-                                    .text_color(dp.get("popover-foreground"))
-                                    .shadow(crate::overlay::ring_shadow_md(&dp, true))
-                                    .on_mouse_down_out(move |_, _, cx| {
-                                        close.update(cx, |s, cx| {
-                                            s.open = false;
-                                            cx.notify();
+                            anchored()
+                                .anchor(if up {
+                                    Anchor::BottomLeft
+                                } else {
+                                    Anchor::TopLeft
+                                })
+                                .child(
+                                    div()
+                                        .id("chips-popup")
+                                        .occlude()
+                                        .when_else(up, |el| el.mb(px(6.)), |el| el.mt(px(6.)))
+                                        .w(px(field_width))
+                                        .rounded(radius_lg())
+                                        .bg(dp.get("popover"))
+                                        .text_color(dp.get("popover-foreground"))
+                                        .shadow(crate::overlay::ring_shadow_md(&dp, true))
+                                        .on_mouse_down_out(move |_, _, cx| {
+                                            close.update(cx, |s, cx| {
+                                                s.open = false;
+                                                cx.notify();
+                                            })
                                         })
-                                    })
-                                    .child(list),
-                            ),
+                                        .child(list),
+                                ),
                         )
                         .with_priority(1),
                     )
@@ -561,9 +586,32 @@ pub fn filter_items(items: &[ChipItem], query: &str) -> Vec<usize> {
         .collect()
 }
 
+/// Margin kept between the list and the window's edge.
+const EDGE: f32 = 8.;
+
+/// Whether the list opens upward, and its height limit: below the field
+/// unless it needs `want` and there is more room above.
+pub fn place_list(top: f32, bottom: f32, viewport: f32, want: f32, limit: f32) -> (bool, f32) {
+    let below = viewport - bottom - 6. - EDGE;
+    let above = top - 6. - EDGE;
+    let up = below < want && above > below;
+    (up, limit.min(if up { above } else { below }).max(0.))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn list_flips_up_only_when_there_is_more_room() {
+        // Plenty below.
+        assert_eq!(place_list(100., 132., 900., 200., 252.), (false, 252.));
+        // Cramped below, roomy above: up, capped by the room above.
+        assert_eq!(place_list(700., 732., 800., 200., 252.), (true, 252.));
+        assert_eq!(place_list(150., 182., 230., 200., 252.), (true, 136.));
+        // Cramped both ways, more below: down, shrunk.
+        assert_eq!(place_list(50., 82., 200., 200., 252.), (false, 104.));
+    }
 
     #[test]
     fn filters_by_label_case_blind() {

@@ -63,6 +63,8 @@ pub struct RemoteImages {
     disk: Option<Arc<PathBuf>>,
     limit: usize,
     entries: HashMap<SharedString, Entry>,
+    /// White copies of loaded images, for [`RemoteImage::silhouette`].
+    silhouettes: HashMap<SharedString, Arc<RenderImage>>,
     clock: u64,
 }
 
@@ -75,6 +77,7 @@ impl Default for RemoteImages {
             disk: None,
             limit: MEMORY_LIMIT,
             entries: HashMap::new(),
+            silhouettes: HashMap::new(),
             clock: 0,
         }
     }
@@ -249,6 +252,9 @@ fn evict(cx: &mut App) {
         if let Some(Entry::Ready { image, .. }) = images.entries.remove(&key) {
             dropped.push(image);
         }
+        if let Some(white) = images.silhouettes.remove(&key) {
+            dropped.push(white);
+        }
     }
     for image in dropped {
         cx.drop_image(image, None);
@@ -362,6 +368,45 @@ fn decode(bytes: &[u8]) -> Result<RenderImage, String> {
     Ok(RenderImage::new(frames))
 }
 
+/// Every pixel made white, its alpha kept: CSS `brightness(0) invert`.
+fn whiten(image: &RenderImage) -> Option<RenderImage> {
+    let frames: SmallVec<[Frame; 1]> = (0..image.frame_count())
+        .map(|i| {
+            let size = image.size(i);
+            let mut bytes = image.as_bytes(i)?.to_vec();
+            for pixel in bytes.as_chunks_mut::<4>().0 {
+                pixel[0] = 255;
+                pixel[1] = 255;
+                pixel[2] = 255;
+            }
+            let buffer =
+                image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes)?;
+            Some(Frame::new(buffer))
+        })
+        .collect::<Option<_>>()?;
+    Some(RenderImage::new(frames))
+}
+
+/// The white copy of `source`'s loaded `image`, made once.
+fn silhouette_of(
+    source: &SharedString,
+    image: &Arc<RenderImage>,
+    cx: &mut App,
+) -> Arc<RenderImage> {
+    let images = store(cx);
+    if let Some(white) = images.silhouettes.get(source) {
+        return white.clone();
+    }
+    match whiten(image) {
+        Some(white) => {
+            let white = Arc::new(white);
+            images.silhouettes.insert(source.clone(), white.clone());
+            white
+        }
+        None => image.clone(),
+    }
+}
+
 /// An image filling its parent (`size-full object-cover`), fading in on
 /// arrival; nothing while loading (the parent's own background shows, as
 /// with the web's transparent `<img>`), the fallback if it fails or the
@@ -371,6 +416,7 @@ pub struct RemoteImage {
     source: SharedString,
     fallback: Option<AnyElement>,
     radius: f32,
+    silhouette: bool,
 }
 
 impl RemoteImage {
@@ -379,7 +425,15 @@ impl RemoteImage {
             source: source.into(),
             fallback: None,
             radius: 0.,
+            silhouette: false,
         }
+    }
+
+    /// Drawn as a white silhouette (`brightness-0 invert`): monochrome
+    /// favicons on a dark background.
+    pub fn silhouette(mut self, on: bool) -> Self {
+        self.silhouette = on;
+        self
     }
 
     pub fn fallback(mut self, fallback: impl IntoElement) -> Self {
@@ -402,12 +456,16 @@ impl RenderOnce for RemoteImage {
             return fallback();
         }
         match image_state(&self.source, window, cx) {
-            ImageState::Ready(image, opacity) => img(ImageSource::Render(image))
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .rounded(px(self.radius))
-                .opacity(opacity)
-                .into_any_element(),
+            ImageState::Ready(image, opacity) => img(ImageSource::Render(if self.silhouette {
+                silhouette_of(&self.source, &image, cx)
+            } else {
+                image
+            }))
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .rounded(px(self.radius))
+            .opacity(opacity)
+            .into_any_element(),
             ImageState::Loading => div().size_full().into_any_element(),
             ImageState::Failed => fallback(),
         }
@@ -601,6 +659,17 @@ mod tests {
         );
         assert_eq!(read_local(&url).unwrap(), PNG_1X1);
         assert!(decode(b"<html>error</html>").is_err());
+    }
+
+    #[test]
+    fn whiten_keeps_alpha() {
+        let buffer = image::RgbaImage::from_raw(2, 1, vec![10, 20, 30, 255, 0, 0, 0, 0]).unwrap();
+        let src = RenderImage::new(SmallVec::<[Frame; 1]>::from_elem(Frame::new(buffer), 1));
+        let white = whiten(&src).unwrap();
+        assert_eq!(
+            white.as_bytes(0).unwrap(),
+            &[255, 255, 255, 255, 255, 255, 255, 0]
+        );
     }
 
     #[test]

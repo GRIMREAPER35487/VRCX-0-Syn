@@ -615,8 +615,8 @@ pub fn pretty_fields(fields: &[(String, Value)]) -> String {
 /// collapsed; a key or its arrow toggles it), and the file analysis below
 /// it when there is one. Copying takes both, as pretty JSON.
 ///
-/// The tree shows nested objects' keys in `serde_json`'s order (sorted),
-/// where the web keeps the API's order.
+/// Nested objects keep the API's key order, as on the web (`serde_json`'s
+/// `preserve_order` is on: GPUI enables it).
 #[derive(IntoElement)]
 pub struct EntityRawJson {
     id: ElementId,
@@ -1152,6 +1152,12 @@ pub fn link_path(link: &str) -> String {
 /// `BioLinkFavicon`'s source: DuckDuckGo's icon for the link's host
 /// (`twitter.com` as `x.com`), or none when the link does not parse.
 pub fn favicon_url(link: &str) -> Option<String> {
+    let host = favicon_host(link)?;
+    (!host.is_empty()).then(|| format!("https://icons.duckduckgo.com/ip2/{host}.ico"))
+}
+
+/// `faviconHost` with `FAVICON_HOST_ALIASES` applied.
+fn favicon_host(link: &str) -> Option<String> {
     let host = url::Url::parse(link).ok().map(|url| {
         let host = url.host_str().unwrap_or_default().to_string();
         let host = match url.port() {
@@ -1162,19 +1168,22 @@ pub fn favicon_url(link: &str) -> Option<String> {
             .map(str::to_string)
             .unwrap_or(host)
     })?;
-    let host = match host.as_str() {
+    Some(match host.as_str() {
         "twitter.com" | "mobile.twitter.com" => "x.com".to_string(),
         _ => host,
-    };
-    (!host.is_empty()).then(|| format!("https://icons.duckduckgo.com/ip2/{host}.ico"))
+    })
+}
+
+/// `MONOCHROME_FAVICON_HOSTS`: favicons the web turns white in dark mode
+/// (`dark:opacity-85 dark:brightness-0 dark:invert`).
+pub fn monochrome_favicon(link: &str) -> bool {
+    favicon_host(link).as_deref() == Some("github.com")
 }
 
 /// `EntityLinkFactRow`: a bio link as a fact: its favicon (an external-link
 /// icon until it loads or when it fails) and host, then its shortened path
 /// with "Open link" and "Copy" actions.
-///
-/// GitHub's favicon, which the web turns white in dark mode, is drawn as
-/// it comes.
+/// GitHub's favicon is white in dark mode, as on the web.
 pub fn entity_link_fact_row(
     id: impl Into<ElementId>,
     link: &str,
@@ -1185,11 +1194,16 @@ pub fn entity_link_fact_row(
     let id: ElementId = id.into();
     let muted = theme(cx).palette().get("content-secondary");
     let fallback = icon("external-link", 14., muted);
+    let white = theme(cx).is_dark() && monochrome_favicon(link);
     let favicon = div()
         .size(px(14.))
         .flex_none()
+        .when(white, |el| el.opacity(0.85))
         .child(match favicon_url(link) {
-            Some(src) => RemoteImage::new(src).fallback(fallback).into_any_element(),
+            Some(src) => RemoteImage::new(src)
+                .silhouette(white)
+                .fallback(fallback)
+                .into_any_element(),
             None => fallback.into_any_element(),
         });
     let label = div()
@@ -1516,6 +1530,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn nested_objects_keep_the_source_key_order() {
+        let v: Value = serde_json::from_str(r#"{"a":{"zeta":1,"alpha":2,"mid":3}}"#).unwrap();
+        let keys: Vec<&str> = v["a"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["zeta", "alpha", "mid"]);
+    }
+
+    #[test]
     fn json_vars_drop_dollar_keys_sort_and_lead_with_the_hex_name() {
         let user = json!({ "displayName": "Ab", "$online": true, "id": "usr_1", "bio": "" });
         let keys: Vec<String> = format_json_vars(&user)
@@ -1568,6 +1594,8 @@ mod tests {
             Some("https://icons.duckduckgo.com/ip2/x.com.ico")
         );
         assert_eq!(favicon_url("nope"), None);
+        assert!(monochrome_favicon("https://www.github.com/vrcx-team"));
+        assert!(!monochrome_favicon("https://gitlab.com/x"));
     }
 
     #[test]
