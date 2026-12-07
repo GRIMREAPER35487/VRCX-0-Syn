@@ -636,6 +636,12 @@ pub fn is_loaded(source: &str, cx: &App) -> bool {
         .is_some_and(|images| matches!(images.entries.get(source), Some(Entry::Ready { .. })))
 }
 
+/// Whether `source` failed to load, without starting a load.
+pub fn is_failed(source: &str, cx: &App) -> bool {
+    cx.try_global::<RemoteImages>()
+        .is_some_and(|images| matches!(images.entries.get(source), Some(Entry::Failed)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
