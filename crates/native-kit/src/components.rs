@@ -135,7 +135,7 @@ impl Ring {
     }
 }
 
-pub(crate) type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
+pub type Activate = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The focus handle kept for `key`, a Tab stop when first made.
 pub(crate) fn focus_for(key: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
@@ -229,7 +229,7 @@ pub(crate) fn tab_stop(
 
 /// [`tab_stop`] with a focus handle the caller keeps (a virtual list's
 /// row, so its arrow keys can find it).
-pub(crate) fn tab_stop_with(
+pub fn tab_stop_with(
     el: Stateful<Div>,
     focus: FocusHandle,
     ring: Ring,

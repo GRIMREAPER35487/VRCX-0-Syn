@@ -378,6 +378,107 @@ pub fn set_feed_hidden(user_id: &str, hidden: bool, session: &Entity<Session>, c
     });
 }
 
+/// `FriendActionItems`: View profile; open the friend's instance in game,
+/// VR or desktop; self invite there; invite, request an invite, boop.
+/// `location` is where the friend is (`friendLocation`).
+pub fn friend_menu(
+    user_id: &str,
+    name: &str,
+    location: &str,
+    session: &Entity<Session>,
+    cx: &App,
+) -> Vec<vrcx_0_native_kit::overlay::MenuEntry> {
+    use vrcx_0_native_kit::overlay::{MenuEntry, MenuItem};
+    let s = session.read(cx);
+    let place = Place::parse(location);
+    // `canJoin` and `canUseFriendLocation`.
+    let can_use = place.is_real_instance
+        && !place.world_id.is_empty()
+        && !place.instance_id.is_empty()
+        && can_invite_self(location, &s.user_id, &friend_ids(s), &s.group_instances);
+    let can_invite = can_send_invite(s);
+    let is_me = user_id == s.user_id.as_ref();
+    let can_boop = s
+        .current_user
+        .get("isBoopingEnabled")
+        .and_then(Value::as_bool)
+        == Some(true);
+    let short = place.short_name.clone();
+    let (user_id, name, location) = (user_id.to_string(), name.to_string(), location.to_string());
+
+    let mut entries: Vec<MenuEntry> = Vec::new();
+    {
+        let (u, n) = (user_id.clone(), name.clone());
+        entries.push(
+            MenuItem::new(t("common.actions.view_profile", cx))
+                .on_select(move |window, cx| actions::open_user((u.clone(), n.clone()), window, cx))
+                .into(),
+        );
+    }
+    entries.push(MenuEntry::Separator);
+    // `LaunchModeContextMenuGroup`.
+    {
+        let (l, sh, sess) = (location.clone(), short.clone(), session.clone());
+        entries.push(
+            MenuItem::new(t("dialog.instance.action.open_in_game", cx))
+                .icon("gamepad-2")
+                .disabled(!can_use)
+                .on_select(move |_, cx| actions::open_in_game(&l, &sh, &sess, cx))
+                .into(),
+        );
+        for (desktop, key, glyph) in [
+            (false, "dialog.launch.tile.vr", "rectangle-goggles"),
+            (true, "dialog.launch.tile.desktop", "monitor"),
+        ] {
+            let (l, sh) = (location.clone(), short.clone());
+            entries.push(
+                MenuItem::new(t(key, cx))
+                    .icon(glyph)
+                    .disabled(!can_use)
+                    .on_select(move |window, cx| {
+                        actions::launch((l.clone(), sh.clone(), desktop), window, cx)
+                    })
+                    .into(),
+            );
+        }
+    }
+    entries.push(MenuEntry::Separator);
+    {
+        let (l, sh, sess) = (location.clone(), short.clone(), session.clone());
+        entries.push(
+            MenuItem::new(t("dialog.user.info.self_invite_tooltip", cx))
+                .disabled(!can_use)
+                .on_select(move |_, cx| actions::self_invite(&l, &sh, &sess, cx))
+                .into(),
+        );
+    }
+    entries.push(MenuEntry::Separator);
+    {
+        let (u, n, sess) = (user_id.clone(), name.clone(), session.clone());
+        entries.push(
+            MenuItem::new(t("dialog.user.actions.invite", cx))
+                .disabled(is_me || !can_invite)
+                .on_select(move |window, cx| send_invite(&u, &n, &sess, window, cx))
+                .into(),
+        );
+        let (u, n, sess) = (user_id.clone(), name.clone(), session.clone());
+        entries.push(
+            MenuItem::new(t("dialog.user.actions.request_invite", cx))
+                .disabled(is_me)
+                .on_select(move |window, cx| request_invite(&u, &n, &sess, window, cx))
+                .into(),
+        );
+        let (u, n) = (user_id, name);
+        entries.push(
+            MenuItem::new(t("dialog.user.actions.send_boop", cx))
+                .disabled(is_me || !can_boop)
+                .on_select(move |window, cx| boop(&u, &n, window, cx))
+                .into(),
+        );
+    }
+    entries
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

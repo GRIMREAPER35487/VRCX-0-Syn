@@ -7,15 +7,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Context, Entity, FontWeight,
-    SharedString, Subscription, Window,
+    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Context, Entity, FocusHandle,
+    FontWeight, KeyDownEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use vrcx_0_native_kit::components::icon;
+use vrcx_0_native_kit::components::{icon, tab_stop_with, Button, ButtonSize, ButtonVariant, Ring};
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
-use vrcx_0_native_kit::overlay::{Side, Tooltip};
+use vrcx_0_native_kit::overlay::{ContextMenu, Side, Tooltip};
 use vrcx_0_native_kit::sidebar_list::{
     instance_header, sidebar_section, sidebar_skeleton, sidebar_spacer, SidebarList, SkeletonShape,
 };
@@ -74,6 +74,16 @@ impl SidePanel {
             _subs: subs,
         };
         this.load_prefs(cx);
+        // `FriendLocationTimer`: the elapsed times move in 30s steps.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(30))
+                .await;
+            if this.update(cx, |_, cx| cx.notify()).is_err() {
+                break;
+            }
+        })
+        .detach();
         this
     }
 
@@ -307,6 +317,7 @@ fn friend_row(
     compact: bool,
     since_ms: Option<f64>,
     local_location: &str,
+    focus: FocusHandle,
     session: &Entity<Session>,
     window: &mut Window,
     cx: &mut App,
@@ -338,6 +349,7 @@ fn friend_row(
     };
     let parsed = Place::parse(&location);
     let traveling = location == "traveling";
+    let menu_location = location.clone();
     let traveling_to = if traveling {
         presence.traveling_tag()
     } else {
@@ -501,6 +513,37 @@ fn friend_row(
                 crate::entity::actions::open_user((id.clone(), name.clone()), window, cx)
             }
         });
+    // Focusable for the arrow keys; Enter opens the profile.
+    let open: vrcx_0_native_kit::components::Activate = {
+        let (id, name) = (friend.id.clone(), friend.shown_name().to_string());
+        std::rc::Rc::new(move |window, cx| {
+            crate::entity::actions::open_user((id.clone(), name.clone()), window, cx)
+        })
+    };
+    let row = tab_stop_with(
+        row,
+        focus,
+        Ring::standard(&p),
+        radius_md(),
+        Some(open),
+        window,
+    );
+    // `FriendActionItems` on right click.
+    let row = {
+        let (id, name, sess) = (
+            friend.id.clone(),
+            friend.shown_name().to_string(),
+            session.clone(),
+        );
+        ContextMenu::deferred(
+            SharedString::from(format!("{row_id}-menu")),
+            row,
+            move |_, cx| {
+                crate::entity::friend_actions::friend_menu(&id, &name, &menu_location, &sess, cx)
+            },
+        )
+        .width(224.)
+    };
     UserHoverCard::new(
         SharedString::from(format!("{row_id}-hover")),
         friend.id.clone(),
@@ -759,7 +802,12 @@ impl Render for SidePanel {
                     let line = location_line(&location, "", &session, cx);
                     instance_header(line, count, current, cx).into_any_element()
                 }
-                Row::Friend { id, grouped, .. } => {
+                Row::Friend {
+                    id,
+                    grouped,
+                    section,
+                } => {
+                    let focus = list_state.row_focus(&format!("friend:{section}:{id}"), cx);
                     let s = session.read(cx);
                     let Some(friend) = s.roster.friends.get(&id).cloned() else {
                         return div().into_any_element();
@@ -771,7 +819,7 @@ impl Render for SidePanel {
                         .map(|t| t.location.clone())
                         .unwrap_or_default();
                     friend_row(
-                        &friend, grouped, compact, since, &local, &session, window, cx,
+                        &friend, grouped, compact, since, &local, focus, &session, window, cx,
                     )
                 }
                 Row::Skeleton => sidebar_skeleton(
@@ -786,12 +834,35 @@ impl Render for SidePanel {
         .padding(0., 0., 0.);
 
         let empty_query = self.filter.read(cx).value().is_empty();
+        let clear = {
+            let filter = self.filter.clone();
+            Button::new("side-filter-clear", "")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconXs)
+                .icon("x")
+                .title(t("empty_state.clear_search", cx))
+                .on_click(move |_, window, cx| {
+                    filter.update(cx, |s, cx| s.set_value("", window, cx));
+                })
+        };
         let filter = TextInput::new(&self.filter)
             .compact(28., 13., 18.)
             .fill(p.get("surface-interactive"), p.get("border-subtle"))
-            .when(empty_query, |el| {
-                el.suffix(icon("search", 14., p.get("muted-foreground")))
+            .map(|el| {
+                if empty_query {
+                    el.suffix(icon("search", 14., p.get("muted-foreground")))
+                } else {
+                    el.suffix(clear)
+                }
             });
+        let filter_state = self.filter.clone();
+        let filter = div()
+            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" {
+                    filter_state.update(cx, |s, cx| s.set_value("", window, cx));
+                }
+            })
+            .child(filter);
 
         div()
             .size_full()
