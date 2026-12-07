@@ -75,6 +75,21 @@ fn window_button(
 }
 
 impl Shell {
+    /// What the quick search does to jump to a page: sets the route.
+    pub(super) fn quick_search_navigate(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> crate::dialogs::quick_search::Navigate {
+        let shell = cx.entity().downgrade();
+        std::rc::Rc::new(move |key: &str, cx: &mut App| {
+            let key = key.to_string();
+            let _ = shell.update(cx, |shell, cx| {
+                shell.route = key.into();
+                cx.notify();
+            });
+        })
+    }
+
     pub(super) fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let s = self.session.read(cx);
@@ -138,6 +153,7 @@ impl Shell {
             let control = p.get("vrcx-0-toolbar-control-surface");
             let control_hover = p.get("vrcx-0-toolbar-control-hover-surface");
             let vw = f32::from(window.viewport_size().width);
+            let open_search = self.quick_search_navigate(cx);
             let quick_search = div()
                 .id("quick-search")
                 .flex()
@@ -156,6 +172,9 @@ impl Shell {
                 .bg(control)
                 .hover(move |s| s.bg(control_hover))
                 .cursor_pointer()
+                .on_click(move |_, window, cx| {
+                    crate::dialogs::quick_search::open(open_search.clone(), window, cx)
+                })
                 .text_size(px(text::XS))
                 .line_height(px(text::XS_LINE))
                 .font_weight(FontWeight::MEDIUM)

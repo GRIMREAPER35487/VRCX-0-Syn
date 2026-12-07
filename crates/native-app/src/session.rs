@@ -81,6 +81,57 @@ pub struct Session {
     pub last_joined_at: std::collections::HashMap<String, f64>,
     /// Whose join history is loaded.
     join_history_user: String,
+    /// What the status bar's connection and game segments read.
+    pub status: StatusState,
+}
+
+/// `runtimeStore`'s `transport`, `vrcStatus`, `gameState` and
+/// `instanceQueue` fields the status bar segments read. Times are ms since
+/// the epoch, 0 when unset.
+#[derive(Default, Clone)]
+pub struct StatusState {
+    pub vrc_status: String,
+    pub vrc_summary: String,
+    pub vrc_last_fetched_ms: f64,
+    pub vrc_refreshing: bool,
+    pub vrc_error: String,
+    /// `transport.interrupted` / `retryWaiting` / `retryAt` / `lastError` /
+    /// `outageStartedAt` / `lastConnectedAt`.
+    pub interrupted: bool,
+    pub retry_waiting: bool,
+    pub retry_at_ms: f64,
+    pub last_error: String,
+    pub outage_started_ms: f64,
+    pub last_connected_ms: f64,
+    /// `gameState.lastGameStartedAt` / `currentLocationStartedAt` /
+    /// `currentWorldId` / `currentWorldName` / `lastGameLogAt` /
+    /// `lastGameLogType`.
+    pub game_started_ms: f64,
+    pub location_started_ms: f64,
+    pub world_id: String,
+    pub world_name: String,
+    pub last_game_log_ms: f64,
+    pub last_game_log_type: String,
+    pub queue: InstanceQueue,
+}
+
+/// `runtimeStore.instanceQueue`.
+#[derive(Default, Clone)]
+pub struct InstanceQueue {
+    pub active: bool,
+    pub instance_location: String,
+    pub position: i64,
+    pub queue_size: i64,
+    pub label: String,
+    pub updated_ms: f64,
+}
+
+/// `Date.now()`.
+pub fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(0.)
 }
 
 /// `instanceLocationKey`: `world:instance` for a real instance.
@@ -379,8 +430,15 @@ impl Session {
             .is_some_and(|t| !t.is_null())
             && realtime == Some("ready")
         {
+            if !self.ws_connected {
+                self.status.last_connected_ms = payload.get("updatedAt").map_or(0., epoch_ms);
+                if self.status.last_connected_ms == 0. {
+                    self.status.last_connected_ms = now_ms();
+                }
+            }
             self.ws_connected = true;
         }
+        self.apply_realtime_recovery(payload);
         if let Some(snapshot) = payload
             .pointer("/friendBaseline/snapshot")
             .filter(|v| v.is_object())
@@ -427,19 +485,143 @@ impl Session {
         }
     }
 
-    fn apply_vrc_status(&mut self, payload: &Value) {
+    pub fn apply_vrc_status(&mut self, payload: &Value) {
         self.vrc_indicator = payload
             .get("indicator")
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
+        let text = |k: &str| {
+            payload
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        self.status.vrc_status = text("status");
+        self.status.vrc_summary = text("summary");
+        self.status.vrc_error = text("error");
+        self.status.vrc_last_fetched_ms = payload.get("lastFetchedAt").map_or(0., epoch_ms);
+        self.status.vrc_refreshing = payload
+            .get("refreshing")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
     }
 
-    /// `handleGameRunningUpdate` with a `HostSessionProjection`.
+    /// `handleGameRunningUpdate` with a `HostSessionProjection`: a new
+    /// session clears the location, a stopped one does too and stamps the
+    /// last game event.
     fn apply_game(&mut self, payload: &Value) {
         let flag = |k: &str| payload.get(k).and_then(Value::as_bool).unwrap_or(false);
-        self.game_running = flag("isGameRunning");
+        let was_running = self.game_running;
+        let running = flag("isGameRunning");
+        self.game_running = running;
         self.steamvr_running = flag("isSteamVRRunning");
+        let at = |k: &str| payload.get(k).map_or(0., epoch_ms);
+        let now = [at("lastGameStateChangedAt"), at("changedAt")]
+            .into_iter()
+            .find(|ms| *ms > 0.)
+            .unwrap_or_else(now_ms);
+        let started = at("lastGameStartedAt");
+        let status = &mut self.status;
+        if started > 0. {
+            status.game_started_ms = started;
+        }
+        let reset_location = |status: &mut StatusState| {
+            status.location_started_ms = 0.;
+            status.world_id.clear();
+            status.world_name.clear();
+        };
+        if running && !was_running {
+            if started <= 0. {
+                status.game_started_ms = now;
+            }
+            reset_location(status);
+        } else if was_running && !running {
+            reset_location(status);
+            status.last_game_log_ms = now;
+            status.last_game_log_type = "game-stopped".into();
+        }
+    }
+
+    /// `applyRealtimeStep`'s recovery fields from an
+    /// `authenticatedRuntimePhase` snapshot.
+    fn apply_realtime_recovery(&mut self, payload: &Value) {
+        let status = &mut self.status;
+        let phase = payload.get("phase").and_then(Value::as_str);
+        if matches!(phase, Some("error" | "stopped")) {
+            status.interrupted = false;
+            status.retry_waiting = false;
+            status.retry_at_ms = 0.;
+            status.last_error.clear();
+            status.outage_started_ms = 0.;
+            self.ws_connected = false;
+            return;
+        }
+        let health = payload.get("realtimeHealth");
+        status.interrupted = health
+            .and_then(|h| h.get("interrupted"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        status.retry_waiting =
+            payload.pointer("/realtime/status").and_then(Value::as_str) == Some("retryWaiting");
+        status.retry_at_ms = health.and_then(|h| h.get("retryAt")).map_or(0., epoch_ms);
+        status.last_error = payload
+            .pointer("/realtime/lastError")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        status.outage_started_ms = health
+            .and_then(|h| h.get("disconnectedAt"))
+            .map_or(0., epoch_ms);
+    }
+
+    /// `handleRealtimeInstanceQueueProjection`.
+    fn apply_instance_queue(&mut self, payload: &Value) {
+        let text = |k: &str| {
+            payload
+                .get(k)
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        };
+        let location = text("instanceLocation");
+        if location.is_empty() {
+            return;
+        }
+        let queue = &mut self.status.queue;
+        match payload.get("kind").and_then(Value::as_str) {
+            Some("ready") => {
+                if queue.instance_location.is_empty() || queue.instance_location == location {
+                    *queue = InstanceQueue::default();
+                }
+            }
+            Some("left") => {
+                if queue.instance_location == location {
+                    *queue = InstanceQueue::default();
+                }
+            }
+            _ => {
+                let label = if queue.instance_location == location && !queue.label.is_empty() {
+                    queue.label.clone()
+                } else {
+                    [text("worldName"), text("worldId"), location.clone()]
+                        .into_iter()
+                        .find(|s| !s.is_empty())
+                        .unwrap_or_default()
+                };
+                let number = |k: &str| payload.get(k).and_then(Value::as_i64).unwrap_or(0).max(0);
+                *queue = InstanceQueue {
+                    active: true,
+                    instance_location: location,
+                    position: number("position"),
+                    queue_size: number("queueSize"),
+                    label,
+                    updated_ms: payload.get("receivedAt").map_or(0., epoch_ms),
+                };
+            }
+        }
     }
 
     /// Starts reading runtime events and logs in with the saved account
@@ -530,6 +712,7 @@ impl Session {
             "authenticatedRuntimePhase" => self.apply_phase(payload),
             "vrcStatus" => self.apply_vrc_status(payload),
             "updateIsGameRunning" => self.apply_game(payload),
+            "realtimeInstanceQueueProjection" => self.apply_instance_queue(payload),
             // `handleRealtimeFeedProjection`: the signed-in user's entries.
             "realtimeFeedProjection" => {
                 let owner = payload
@@ -559,6 +742,29 @@ impl Session {
                 if let Some(location) = payload.get("currentLocation").and_then(Value::as_str) {
                     self.current_location = location.to_string();
                 }
+                // `applyRuntimeGameLogProjection` (skipped while game
+                // isolation is on).
+                let isolated = self
+                    .ancillary
+                    .pointer("/gameIsolationState/enabled")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if !isolated {
+                    let text = |k: &str| {
+                        payload
+                            .get(k)
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                    };
+                    let status = &mut self.status;
+                    status.world_id = text("currentWorldId");
+                    status.world_name = text("currentWorldName");
+                    status.location_started_ms =
+                        payload.get("currentLocationStartedAt").map_or(0., epoch_ms);
+                    status.last_game_log_ms = payload.get("lastGameLogAt").map_or(0., epoch_ms);
+                    status.last_game_log_type = text("lastGameLogType");
+                }
                 if let Some(started) = payload.get("currentLocationStartedAt") {
                     let location = self.current_location.clone();
                     self.record_instance_join(&location, started);
@@ -581,7 +787,11 @@ impl Session {
             // `applyRealtimeStatus` (the epoch checks are the WebView's
             // guard against stale listeners; this process has one).
             "realtimeWsStatus" => match payload.get("status").and_then(Value::as_str) {
-                Some("connected") => self.ws_connected = true,
+                Some("connected") => {
+                    self.ws_connected = true;
+                    let at = payload.get("at").map_or(0., epoch_ms);
+                    self.status.last_connected_ms = if at > 0. { at } else { now_ms() };
+                }
                 Some("error" | "authFailure" | "disconnected") => self.ws_connected = false,
                 _ => {}
             },

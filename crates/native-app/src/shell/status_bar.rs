@@ -4,11 +4,19 @@
 
 use std::time::Duration;
 
-use gpui::{anchored, deferred, point, Anchor, BoxShadow, Keystroke};
+use gpui::{
+    anchored, deferred, point, Anchor, Animation, AnimationExt, BoxShadow, Div, Keystroke, Stateful,
+};
 use serde_json::{Map, Value};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::dates::{
+    format_date_time, format_duration, DateOptions, DatePrefs, MonthStyle, Numeric,
+};
 use vrcx_0_native_kit::i18n::t_with;
 use vrcx_0_native_kit::overlay::{popover_header, ContextMenu, MenuEntry, SubMenu};
+
+use crate::entity::text::date_prefs;
+use crate::session::{now_ms, InstanceQueue};
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
 use vrcx_0_native_kit::theme::radius_lg;
 
@@ -45,6 +53,9 @@ const VISIBILITY_KEY: &str = "VRCX_statusBarVisibility";
 const CLOCK_COUNT_KEY: &str = "VRCX_statusBarClockCount";
 const ZOOM_KEY: &str = "VRCX_ZoomLevel";
 
+/// `links.vrchatStatus`.
+const LINK_VRCHAT_STATUS: &str = "https://status.vrchat.com/";
+
 /// `shared/constants/themes.ts`.
 const DEFAULT_ZOOM_LEVEL: i64 = 100;
 const MIN_ZOOM_LEVEL: i64 = 50;
@@ -66,44 +77,17 @@ impl Shell {
         let shown = |key: &str| is_visible(&vis, key);
         // Clocks, uptime and the proxy segment are not built yet.
         let zoom = shown("zoom").then(|| self.zoom_segment(zoom_level, cx));
-        let s = self.session.read(cx);
-        let servers_issue = !s.vrc_indicator.is_empty() && s.vrc_indicator != "none";
-        let servers_major = matches!(s.vrc_indicator.as_str(), "major" | "critical");
-        // Instance queue and now playing are not built yet.
+        // Now playing is not built yet.
         let left = [
-            shown("servers").then(|| {
-                segment(
-                    "sb-servers",
-                    t("status_bar.servers", cx),
-                    dot(!servers_issue, servers_issue.then_some(servers_major), &p),
-                    &p,
-                )
-            }),
-            shown("ws").then(|| {
-                segment(
-                    "sb-ws",
-                    t("status_bar.realtime_connection", cx),
-                    dot(s.ws_connected, None, &p),
-                    &p,
-                )
-            }),
-            shown("vrchat").then(|| {
-                segment(
-                    "sb-vrchat",
-                    "VRChat".into(),
-                    dot(s.game_running, None, &p),
-                    &p,
-                )
-            }),
-            shown("steamvr").then(|| {
-                segment(
-                    "sb-steamvr",
-                    "SteamVR".into(),
-                    dot(s.steamvr_running, None, &p),
-                    &p,
-                )
-            }),
+            shown("servers").then(|| self.servers_segment(cx)),
+            shown("ws").then(|| self.realtime_segment(cx)),
+            shown("vrchat").then(|| self.vrchat_segment(cx)),
+            shown("steamvr").then(|| self.steamvr_segment(cx)),
+            shown("instanceQueue")
+                .then(|| self.instance_queue_segment(cx))
+                .flatten(),
         ];
+        let s = self.session.read(cx);
         let toggle = |id: &'static str, name: &str, active: bool| -> AnyElement {
             let fg = if active {
                 p.get("foreground")
@@ -592,22 +576,85 @@ fn popover_shadow(p: &Palette) -> Vec<BoxShadow> {
     ]
 }
 
-/// `StatusDot`: `size-2 rounded-full`, online green when active, the
-/// "active" amber (warn) or destructive (danger) for an alert, else
-/// `muted-foreground/40`.
-fn dot(active: bool, alert_major: Option<bool>, p: &Palette) -> Hsla {
-    match alert_major {
-        Some(true) => p.get("destructive"),
-        Some(false) => p.get("status-active"),
-        None if active => p.get("status-online"),
-        None => p.alpha("muted-foreground", 40.),
+/// `ALERT_BLINK`: `dimBlink(dot, { opacity: .15, halfCycles: 6,
+/// halfCycleMs: 600 })`, alternating, `ease-in-out`, once per alert state.
+const BLINK_OPACITY: f32 = 0.15;
+const BLINK_HALF_CYCLES: u32 = 6;
+const BLINK_HALF_CYCLE_MS: u64 = 600;
+
+/// `StatusDot`'s colour: online green when active, `status-active` for
+/// `warn`, else `muted-foreground/40`. `override_color` is the
+/// `dotClassName` (`bg-[var(--status-busy)]`).
+fn dot_color(active: bool, warn: bool, p: &Palette) -> Hsla {
+    if warn {
+        p.get("status-active")
+    } else if active {
+        p.get("status-online")
+    } else {
+        p.alpha("muted-foreground", 40.)
     }
 }
 
-/// `StatusSegment` as a ghost `sm` button: `h-6 px-2 gap-1.5`, the dot and
-/// the `content-tertiary` label.
-fn segment(id: &'static str, text: SharedString, dot: Hsla, p: &Palette) -> AnyElement {
+/// `StatusDot`: `size-2 rounded-full`. `blink` is the alert state the dim
+/// blink restarts on (`useEffect([alertState])`); `pulse` is
+/// `motion-safe:animate-pulse` (the Servers dot while refreshing).
+fn status_dot(
+    id: &'static str,
+    color: Hsla,
+    blink: Option<&'static str>,
+    pulse: bool,
+) -> AnyElement {
+    let dot = div().flex_none().size(px(8.)).rounded_full().bg(color);
+    let dot = match blink {
+        Some(state) => dot
+            .with_animation(
+                SharedString::from(format!("{id}-blink-{state}")),
+                Animation::new(Duration::from_millis(
+                    BLINK_HALF_CYCLE_MS * u64::from(BLINK_HALF_CYCLES),
+                )),
+                |el, delta| {
+                    let half = (delta * BLINK_HALF_CYCLES as f32).min(BLINK_HALF_CYCLES as f32);
+                    let index = (half.floor() as u32).min(BLINK_HALF_CYCLES - 1);
+                    let eased = gpui::ease_in_out(half - index as f32);
+                    let dim = 1. - BLINK_OPACITY;
+                    el.opacity(if index.is_multiple_of(2) {
+                        1. - eased * dim
+                    } else {
+                        BLINK_OPACITY + eased * dim
+                    })
+                },
+            )
+            .into_any_element(),
+        None => dot.into_any_element(),
+    };
+    if !pulse {
+        return dot;
+    }
+    div()
+        .flex_none()
+        .child(dot)
+        .with_animation(
+            SharedString::from(format!("{id}-pulse")),
+            Animation::new(Duration::from_secs(2)).repeat(),
+            |el, delta| el.opacity((delta * std::f32::consts::TAU).cos() * 0.25 + 0.75),
+        )
+        .into_any_element()
+}
+
+/// `StatusSegment`: `h-6 px-2 gap-1.5`, the dot, the `content-tertiary`
+/// label (55% when dimmed) and the `content-secondary` value. A ghost
+/// button (hover, pointer) only when it has an `onClick`.
+fn segment(
+    id: &'static str,
+    label: SharedString,
+    label_color: Hsla,
+    value: Option<SharedString>,
+    dot: AnyElement,
+    clickable: bool,
+    p: &Palette,
+) -> Stateful<Div> {
     let hover = p.get("muted");
+    let secondary = p.get("content-secondary");
     div()
         .id(id)
         .flex()
@@ -616,14 +663,477 @@ fn segment(id: &'static str, text: SharedString, dot: Hsla, p: &Palette) -> AnyE
         .gap(px(6.))
         .h(px(24.))
         .px(px(8.))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hover))
-        .child(div().flex_none().size(px(8.)).rounded_full().bg(dot))
-        .child(
-            div()
-                .flex_none()
-                .text_color(p.get("content-tertiary"))
-                .child(text),
+        .when(clickable, |el| {
+            el.cursor_pointer().hover(move |s| s.bg(hover))
+        })
+        .child(dot)
+        .child(div().flex_none().text_color(label_color).child(label))
+        .when_some(value, |el, value| {
+            el.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(secondary)
+                    .child(value),
+            )
+        })
+}
+
+/// `StatusSegment`'s `Tooltip`/`TooltipContent className="max-w-xs"`.
+fn with_tooltip(
+    id: &'static str,
+    segment: impl IntoElement,
+    content: impl Fn(&mut Window, &mut App) -> AnyElement + 'static,
+) -> AnyElement {
+    Tooltip::new(SharedString::from(format!("{id}-tip")), segment, "")
+        .content(content)
+        .into_any_element()
+}
+
+/// The tooltip's `flex flex-col gap-1 text-xs`.
+fn tip_column() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .text_size(px(text::XS))
+        .line_height(px(text::XS_LINE))
+}
+
+/// `flex justify-between gap-4` with a muted label.
+fn tip_row(label: SharedString, value: impl Into<SharedString>, muted: Hsla) -> Div {
+    div()
+        .flex()
+        .justify_between()
+        .gap(px(16.))
+        .child(div().text_color(muted).child(label))
+        .child(div().child(value.into()))
+}
+
+/// A `text-muted-foreground` line.
+fn tip_muted(text: impl Into<SharedString>, muted: Hsla) -> Div {
+    div().text_color(muted).child(text.into())
+}
+
+/// `formatStatusDate`: `MM/DD HH:mm`, `-` when unset.
+fn status_date(ms: f64, prefs: &DatePrefs) -> String {
+    let options = DateOptions::new()
+        .month(MonthStyle::TwoDigit)
+        .day(Numeric::TwoDigit)
+        .hour(Numeric::TwoDigit)
+        .minute(Numeric::TwoDigit);
+    format_date_time(ms, &options, prefs, None, "-")
+}
+
+/// `DurationValue`: the time since `start_ms`, `-` unless active and set.
+fn duration_value(active: bool, start_ms: f64, now: f64) -> String {
+    if active && start_ms.is_finite() && start_ms > 0. {
+        format_duration(now - start_ms)
+    } else {
+        "-".into()
+    }
+}
+
+/// `realtimeRecoveryLabel`.
+enum Recovery {
+    RetryIn(i64),
+    RetrySoon,
+    Reconnecting,
+    Connecting,
+}
+
+/// `RETRY_SOON_SECONDS`.
+const RETRY_SOON_SECONDS: i64 = 5;
+
+fn realtime_recovery(
+    retry_waiting: bool,
+    retry_at_ms: f64,
+    now: f64,
+    reconnecting: bool,
+) -> Recovery {
+    if retry_waiting && retry_at_ms > 0. {
+        let seconds = ((retry_at_ms - now) / 1000.).ceil() as i64;
+        return if seconds > RETRY_SOON_SECONDS {
+            Recovery::RetryIn(seconds)
+        } else {
+            Recovery::RetrySoon
+        };
+    }
+    if reconnecting {
+        Recovery::Reconnecting
+    } else {
+        Recovery::Connecting
+    }
+}
+
+fn recovery_text(recovery: &Recovery, cx: &App) -> SharedString {
+    match recovery {
+        Recovery::RetryIn(seconds) => t_with(
+            "status_bar.realtime_retry_in",
+            &[("seconds", seconds.to_string())],
+            cx,
+        ),
+        Recovery::RetrySoon => t("status_bar.realtime_retry_soon", cx),
+        Recovery::Reconnecting => t("status_bar.realtime_reconnecting", cx),
+        Recovery::Connecting => t("status_bar.realtime_connecting", cx),
+    }
+}
+
+/// `RealtimeConnectionSegment`'s `showRecovery && retryWaiting` with a
+/// retry time: the countdown that needs the 1s tick.
+pub(super) fn countdown_active(session: &Entity<Session>, cx: &App) -> bool {
+    let s = session.read(cx);
+    s.status.interrupted && !s.ws_connected && s.status.retry_waiting && s.status.retry_at_ms > 0.
+}
+
+/// `formatInstanceQueueValue`.
+fn instance_queue_value(queue: &InstanceQueue, cx: &App) -> SharedString {
+    if queue.position > 0 && queue.queue_size > 0 {
+        format!("{}/{}", queue.position, queue.queue_size).into()
+    } else if queue.position > 0 {
+        t_with(
+            "status_bar.instance_queue_position",
+            &[("position", queue.position.to_string())],
+            cx,
+        )
+    } else {
+        t("status_bar.instance_queue_waiting", cx)
+    }
+}
+
+impl Shell {
+    /// `ServersSegment`: the VRChat status dot (alert blink, pulse while
+    /// refreshing); clicking refreshes the status and opens the status page.
+    fn servers_segment(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let (indicator, refreshing) = {
+            let s = self.session.read(cx);
+            (s.vrc_indicator.clone(), s.status.vrc_refreshing)
+        };
+        let issue = !indicator.is_empty() && indicator != "none";
+        let major = matches!(indicator.as_str(), "major" | "critical");
+        let color = match (issue, major) {
+            (true, true) => p.get("status-busy"),
+            (true, false) => p.get("status-askme"),
+            _ => dot_color(true, false, &p),
+        };
+        let blink = issue.then_some(if major { "danger" } else { "warn" });
+        let session = self.session.clone();
+        let seg = segment(
+            "sb-servers",
+            t("status_bar.servers", cx),
+            p.get("content-tertiary"),
+            None,
+            status_dot("sb-servers", color, blink, refreshing),
+            true,
+            &p,
+        )
+        .on_click({
+            let session = session.clone();
+            move |_, _, cx| open_status_page(&session, cx)
+        });
+        with_tooltip("sb-servers", seg, move |_, cx| {
+            let muted = theme(cx).palette().get("muted-foreground");
+            let prefs = date_prefs(session.read(cx));
+            let st = session.read(cx).status.clone();
+            let headline = [st.vrc_summary.clone(), st.vrc_status.clone()]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .map(SharedString::from)
+                .unwrap_or_else(|| t("status_bar.servers_ok", cx));
+            tip_column()
+                .child(div().child(headline))
+                .when(st.vrc_refreshing, |el| {
+                    el.child(tip_muted(t("common.loading", cx), muted))
+                })
+                .when(!st.vrc_error.is_empty(), |el| {
+                    el.child(tip_muted(st.vrc_error.clone(), muted))
+                })
+                .when(st.vrc_last_fetched_ms > 0., |el| {
+                    el.child(tip_muted(
+                        status_date(st.vrc_last_fetched_ms, &prefs),
+                        muted,
+                    ))
+                })
+                .into_any_element()
+        })
+    }
+
+    /// `RealtimeConnectionSegment`: the WebSocket dot with the recovery
+    /// countdown; clicking while a retry is waiting retries now.
+    fn realtime_segment(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let session = self.session.clone();
+        let (connected, show_recovery, retry_waiting, retry_at, reconnecting) = {
+            let s = session.read(cx);
+            (
+                s.ws_connected,
+                s.status.interrupted && !s.ws_connected,
+                s.status.retry_waiting,
+                s.status.retry_at_ms,
+                s.status.outage_started_ms > 0.,
+            )
+        };
+        let can_retry = show_recovery && retry_waiting;
+        let recovery = show_recovery
+            .then(|| realtime_recovery(retry_waiting, retry_at, now_ms(), reconnecting));
+        let value = recovery
+            .as_ref()
+            .map(|r| SharedString::from(format!("\u{b7} {}", recovery_text(r, cx))));
+        let mut seg = segment(
+            "sb-ws",
+            t("status_bar.realtime_connection", cx),
+            p.get("content-tertiary"),
+            value,
+            status_dot("sb-ws", dot_color(connected, false, &p), None, false),
+            can_retry,
+            &p,
+        );
+        if can_retry {
+            let session = session.clone();
+            seg = seg.on_click(move |_, _, cx| {
+                let backend = session.read(cx).backend.clone();
+                if let Some(backend) = backend {
+                    cx.spawn(async move |_| {
+                        let _ = backend.call(|h| h.retry_realtime_now()).await;
+                    })
+                    .detach();
+                }
+            });
+        }
+        with_tooltip("sb-ws", seg, move |_, cx| {
+            let muted = theme(cx).palette().get("muted-foreground");
+            let prefs = date_prefs(session.read(cx));
+            let (connected, st) = {
+                let s = session.read(cx);
+                (s.ws_connected, s.status.clone())
+            };
+            let show_recovery = st.interrupted && !connected;
+            let can_retry = show_recovery && st.retry_waiting;
+            let recovery = show_recovery.then(|| {
+                recovery_text(
+                    &realtime_recovery(
+                        st.retry_waiting,
+                        st.retry_at_ms,
+                        now_ms(),
+                        st.outage_started_ms > 0.,
+                    ),
+                    cx,
+                )
+            });
+            let state = if connected {
+                t("status_bar.ws_connected", cx)
+            } else {
+                t("status_bar.ws_disconnected", cx)
+            };
+            tip_column()
+                .child(div().child(format!("WebSocket {state}")))
+                .children(recovery.map(|text| div().child(text)))
+                .when(show_recovery && st.outage_started_ms > 0., |el| {
+                    el.child(tip_muted(
+                        t_with(
+                            "status_bar.realtime_disconnected_since",
+                            &[("time", status_date(st.outage_started_ms, &prefs))],
+                            cx,
+                        ),
+                        muted,
+                    ))
+                })
+                .when(st.last_connected_ms > 0., |el| {
+                    el.child(tip_muted(
+                        t_with(
+                            "status_bar.realtime_last_connected",
+                            &[("time", status_date(st.last_connected_ms, &prefs))],
+                            cx,
+                        ),
+                        muted,
+                    ))
+                })
+                .when(show_recovery && !st.last_error.is_empty(), |el| {
+                    el.child(tip_muted(
+                        t_with(
+                            "status_bar.realtime_reason",
+                            &[("reason", st.last_error.clone())],
+                            cx,
+                        ),
+                        muted,
+                    ))
+                })
+                .when(can_retry, |el| {
+                    el.child(tip_muted(t("status_bar.realtime_retry_now", cx), muted))
+                })
+                .into_any_element()
+        })
+    }
+
+    /// `VrchatSegment`: dimmed while the game is not running, a tooltip with
+    /// the live session and instance timers and the world name (or the last
+    /// game event once it stopped).
+    fn vrchat_segment(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let running = self.session.read(cx).game_running;
+        let label_color = if running {
+            p.get("content-tertiary")
+        } else {
+            p.alpha("content-tertiary", 55.)
+        };
+        let shell = cx.entity().downgrade();
+        let session = self.session.clone();
+        let seg = segment(
+            "sb-vrchat",
+            "VRChat".into(),
+            label_color,
+            None,
+            status_dot("sb-vrchat", dot_color(running, false, &p), None, false),
+            false,
+            &p,
+        )
+        // The tooltip's timers redraw once a second only while it can show.
+        .on_hover(move |hovered, _, cx| {
+            let hovered = *hovered;
+            let _ = shell.update(cx, |shell, cx| {
+                if shell.status_hover != hovered {
+                    shell.status_hover = hovered;
+                    cx.notify();
+                }
+            });
+        });
+        with_tooltip("sb-vrchat", seg, move |_, cx| {
+            let muted = theme(cx).palette().get("muted-foreground");
+            let prefs = date_prefs(session.read(cx));
+            let (running, st) = {
+                let s = session.read(cx);
+                (s.game_running, s.status.clone())
+            };
+            let now = now_ms();
+            let column = tip_column();
+            if !running {
+                return column
+                    .child(tip_row(
+                        t("app_menu.label.last_game_event", cx),
+                        status_date(st.last_game_log_ms, &prefs),
+                        muted,
+                    ))
+                    .child(tip_row(
+                        t("app_menu.label.last_event_type", cx),
+                        if st.last_game_log_type.is_empty() {
+                            "-".to_string()
+                        } else {
+                            st.last_game_log_type.clone()
+                        },
+                        muted,
+                    ))
+                    .into_any_element();
+            }
+            let world = [st.world_name.clone(), st.world_id.clone()]
+                .into_iter()
+                .find(|s| !s.is_empty());
+            column
+                .child(tip_row(
+                    t("app_menu.label.started_at", cx),
+                    status_date(st.game_started_ms, &prefs),
+                    muted,
+                ))
+                .child(tip_row(
+                    t("app_menu.label.session_duration", cx),
+                    duration_value(true, st.game_started_ms, now),
+                    muted,
+                ))
+                .child(tip_row(
+                    t("app_menu.label.instance_duration", cx),
+                    duration_value(true, st.location_started_ms, now),
+                    muted,
+                ))
+                .children(world.map(|world| tip_muted(world, muted).max_w(px(256.)).truncate()))
+                .into_any_element()
+        })
+    }
+
+    /// `SteamVrSegment`: dimmed while SteamVR is not running, no tooltip.
+    fn steamvr_segment(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let running = self.session.read(cx).steamvr_running;
+        let label_color = if running {
+            p.get("content-tertiary")
+        } else {
+            p.alpha("content-tertiary", 55.)
+        };
+        segment(
+            "sb-steamvr",
+            "SteamVR".into(),
+            label_color,
+            None,
+            status_dot("sb-steamvr", dot_color(running, false, &p), None, false),
+            false,
+            &p,
         )
         .into_any_element()
+    }
+
+    /// `InstanceQueueSegment`: a warn dot with `position/size` while a queue
+    /// is active.
+    fn instance_queue_segment(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = theme(cx).palette().clone();
+        let queue = self.session.read(cx).status.queue.clone();
+        if !queue.active || queue.instance_location.is_empty() {
+            return None;
+        }
+        let session = self.session.clone();
+        let seg = segment(
+            "sb-queue",
+            t("status_bar.instance_queue", cx),
+            p.get("content-tertiary"),
+            Some(instance_queue_value(&queue, cx)),
+            status_dot("sb-queue", dot_color(true, true, &p), Some("warn"), false),
+            false,
+            &p,
+        );
+        Some(with_tooltip("sb-queue", seg, move |_, cx| {
+            let muted = theme(cx).palette().get("muted-foreground");
+            let prefs = date_prefs(session.read(cx));
+            let queue = session.read(cx).status.queue.clone();
+            tip_column()
+                .when(!queue.label.is_empty(), |el| {
+                    el.child(
+                        tip_muted(queue.label.clone(), muted)
+                            .max_w(px(256.))
+                            .truncate(),
+                    )
+                })
+                .child(tip_row(
+                    t("status_bar.instance_queue_position_label", cx),
+                    instance_queue_value(&queue, cx),
+                    muted,
+                ))
+                .child(tip_row(
+                    t("app_menu.label.last_game_event", cx),
+                    status_date(queue.updated_ms, &prefs),
+                    muted,
+                ))
+                .into_any_element()
+        }))
+    }
+}
+
+/// `openStatusPage`: refreshes the VRChat status in the background and
+/// opens the status page.
+fn open_status_page(session: &Entity<Session>, cx: &mut App) {
+    if let Some(backend) = session.read(cx).backend.clone() {
+        let session = session.downgrade();
+        cx.spawn(async move |cx| {
+            let snapshot = backend
+                .call_async(|h| async move { h.refresh_vrc_status().await })
+                .await;
+            if let Some(Ok(snapshot)) = snapshot {
+                if let Ok(value) = serde_json::to_value(&snapshot) {
+                    let _ = session.update(cx, |s, cx| {
+                        s.apply_vrc_status(&value);
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+    cx.open_url(LINK_VRCHAT_STATUS);
 }

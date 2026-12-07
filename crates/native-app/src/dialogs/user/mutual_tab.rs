@@ -1,0 +1,830 @@
+//! The user dialog's Mutual friends tab: `UserDialogMutualTab` (list view)
+//! with `UserDialogSearchHeader`, `EntityList` of users and
+//! `EntityListState`. Rows come from `getAllMutualFriends`
+//! (`appUserMutualFriendsListGet`), hydrated with the friend roster
+//! (`hydrateMutualFriendRows`), filtered (`filterRows`) and sorted
+//! (`sortMutualFriendRows`).
+//!
+//! The graph view (`UserDialogMutualGraph`) is not ported, so the list /
+//! graph toggle is left out.
+
+use std::collections::HashMap;
+
+use gpui::{
+    canvas, div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription,
+    Window,
+};
+use gpui_component::input::{InputEvent, InputState};
+use serde_json::{json, Value};
+use vrcx_0_native_kit::components::{icon, spinner_sized};
+use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
+use vrcx_0_native_kit::entity_dialog::{auto_fill_columns, entity_dialog_tab_content};
+use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::layout::{user_facing_error, Empty};
+use vrcx_0_native_kit::page::{
+    toolbar_refresh_button, toolbar_search_state, toolbar_status, ToolbarSearch,
+};
+use vrcx_0_native_kit::theme::{radius_lg, theme};
+
+use super::activity_tab::select_control;
+use super::UserDialog;
+use crate::entity::actions::open_user;
+use crate::entity::user::{image_url, status_dot, trust_color, UserListItem};
+use crate::roster::{locale_compare, status_of, Kind, Presence, Section, Trust};
+use crate::session::Session;
+
+/// `UNDISCLOSED_MUTUAL_FRIEND_ID`.
+const UNDISCLOSED_MUTUAL_FRIEND_ID: &str = "usr_00000000-0000-0000-0000-000000000000";
+
+/// The tab's panel (`EntityDialogTabContent`).
+pub(super) fn mutual_tab(
+    d: &mut UserDialog,
+    window: &mut Window,
+    cx: &mut Context<UserDialog>,
+) -> AnyElement {
+    let view = match d.tab_views.mutual.clone() {
+        Some(view) => view,
+        None => {
+            let (session, user_id, profile) =
+                (d.session.clone(), d.user_id.clone(), d.profile.clone());
+            let view = cx.new(|cx| MutualTab::new(session, user_id, profile.as_ref(), window, cx));
+            d.tab_views.mutual = Some(view.clone());
+            view
+        }
+    };
+    entity_dialog_tab_content("user-dialog-mutual")
+        .child(view)
+        .into_any_element()
+}
+
+/// `UserDialogMutualFriendSort`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sort {
+    Alphabetical,
+    LastActive,
+    FriendOrder,
+}
+
+impl Sort {
+    const ALL: [Sort; 3] = [Sort::Alphabetical, Sort::LastActive, Sort::FriendOrder];
+
+    /// `userDialogMutualFriendSortingOptions[*].name`.
+    fn key(self) -> &'static str {
+        match self {
+            Sort::Alphabetical => "dialog.user.mutual_friends.sorting.alphabetical",
+            Sort::LastActive => "dialog.user.mutual_friends.sorting.last_active",
+            Sort::FriendOrder => "dialog.user.mutual_friends.sorting.friend_order",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Status {
+    Running,
+    Ready,
+    Error,
+}
+
+pub struct MutualTab {
+    session: Entity<Session>,
+    user_id: String,
+    /// The profile's own list, shown until the tab's load is ready.
+    rows: Vec<Value>,
+    status: Status,
+    error: String,
+    sort: Sort,
+    query: String,
+    search: Entity<InputState>,
+    /// `$friendNumber` of the friends, from the runtime's roster snapshot.
+    friend_numbers: HashMap<String, f64>,
+    generation: u64,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// `isUserMutualFriendRow`.
+fn is_row(value: &Value) -> bool {
+    value
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
+}
+
+/// `$friendNumber` / `friendNumber`, a number or a numeric string.
+fn friend_number(record: &Value) -> Option<f64> {
+    ["$friendNumber", "friendNumber"].iter().find_map(|k| {
+        record.get(*k).and_then(|v| match v {
+            Value::Number(n) => n.as_f64(),
+            Value::String(s) => s.trim().parse().ok(),
+            _ => None,
+        })
+    })
+}
+
+impl MutualTab {
+    fn new(
+        session: Entity<Session>,
+        user_id: String,
+        profile: Option<&Value>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // `firstArray(profile.mutualFriends, profile.$mutualFriends)`.
+        let initial: Vec<Value> = profile
+            .and_then(|p| {
+                [p.get("mutualFriends"), p.get("$mutualFriends")]
+                    .into_iter()
+                    .flatten()
+                    .find_map(Value::as_array)
+            })
+            .map(|rows| rows.iter().filter(|r| r.is_object()).cloned().collect())
+            .unwrap_or_default();
+        let placeholder = t("dialog.user.action.search_mutual_friends", cx).to_string();
+        let search = toolbar_search_state(Some(&placeholder), window, cx);
+        let subscriptions = vec![
+            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.query = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+            }),
+        ];
+        let mut tab = Self {
+            session,
+            user_id,
+            rows: initial,
+            status: Status::Running,
+            error: String::new(),
+            sort: Sort::Alphabetical,
+            query: String::new(),
+            search,
+            friend_numbers: HashMap::new(),
+            generation: 0,
+            _subscriptions: subscriptions,
+        };
+        tab.load(cx);
+        tab
+    }
+
+    /// `loadTab('mutual', { force })`.
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        self.status = Status::Running;
+        self.error.clear();
+        cx.notify();
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            self.status = Status::Error;
+            self.error = "not signed in".into();
+            return;
+        };
+        let input = json!({ "userId": self.user_id });
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move {
+                    let input = serde_json::from_value(input).map_err(|e| e.to_string())?;
+                    let out = h
+                        .local_data()
+                        .user_mutual_friends_list(input)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    serde_json::to_value(out)
+                        .map_err(|e| e.to_string())
+                        .map(|v| v.get("rows").cloned().unwrap_or(Value::Null))
+                })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()));
+            // The friends' numbers (`hydrateMutualFriendRows`'s `friendsById`).
+            let numbers = backend
+                .call(|h| {
+                    let snapshot =
+                        serde_json::to_value(h.backend_runtime_combined_snapshot()).ok()?;
+                    let friends = snapshot
+                        .pointer("/friendBaseline/snapshot/friendsById")?
+                        .as_object()?;
+                    Some(
+                        friends
+                            .iter()
+                            .filter_map(|(id, record)| Some((id.clone(), friend_number(record)?)))
+                            .collect::<HashMap<_, _>>(),
+                    )
+                })
+                .await
+                .flatten()
+                .unwrap_or_default();
+            let _ = this.update(cx, |t, cx| {
+                if t.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(rows) => {
+                        t.rows = rows
+                            .as_array()
+                            .map(|a| a.iter().filter(|r| is_row(r)).cloned().collect())
+                            .unwrap_or_default();
+                        t.friend_numbers = numbers;
+                        t.status = Status::Ready;
+                        t.error.clear();
+                    }
+                    Err(e) => {
+                        t.status = Status::Error;
+                        t.error = if e.trim().is_empty() {
+                            "Failed to load tab data.".into()
+                        } else {
+                            e
+                        };
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+// ------------------------------------------------------------ Rows
+
+/// A mutual friend as the list sees it: the API row over the friend roster's
+/// record (`{ ...cachedFriend, ...row }`).
+struct Row {
+    id: String,
+    display_name: Option<String>,
+    username: String,
+    icon_url: String,
+    status: String,
+    status_description: String,
+    last_activity: Option<String>,
+    last_login: Option<String>,
+    friend_number: Option<f64>,
+    presence: Option<Presence>,
+    trust: Option<Trust>,
+    /// `$subtitle`, `subtitle`.
+    subtitle: String,
+    /// `$location_at`, `locationAt`, `joinedAt`, `created_at`, `createdAt`.
+    joined_at: String,
+    /// `filterRows`' other fields, lower-cased.
+    haystack: Vec<String>,
+}
+
+fn text(row: &Value, key: &str) -> Option<String> {
+    row.get(key).map(|v| match v {
+        Value::String(s) => s.clone(),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    })
+}
+
+fn first_text(row: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .filter_map(|k| text(row, k))
+        .map(|s| s.trim().to_string())
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+/// `hydrateMutualFriendRows` for one row.
+fn hydrate(raw: &Value, session: &Session, numbers: &HashMap<String, f64>) -> Row {
+    let id = first_text(raw, &["id", "userId", "targetUserId"]);
+    let friend = session
+        .roster
+        .friends
+        .get(first_text(raw, &["id", "userId"]).as_str());
+    let field = |key: &str, from_friend: Option<&str>| -> Option<String> {
+        text(raw, key).or_else(|| from_friend.map(str::to_string))
+    };
+    let number = friend_number(raw).or_else(|| numbers.get(&id).copied());
+    let haystack = [
+        text(raw, "name"),
+        text(raw, "worldName"),
+        text(raw, "groupName"),
+        text(raw, "avatarName"),
+        text(raw, "description"),
+        text(raw, "id"),
+        text(raw, "$favoriteGroup"),
+    ]
+    .into_iter()
+    .map(|v| v.unwrap_or_default().to_lowercase())
+    .collect();
+    Row {
+        display_name: field("displayName", friend.map(|f| f.display_name.as_str())),
+        username: field("username", friend.map(|f| f.username.as_str())).unwrap_or_default(),
+        icon_url: field("iconUrl", friend.map(|f| f.icon_url.as_str())).unwrap_or_default(),
+        status: field("status", friend.map(|f| f.status.as_str())).unwrap_or_default(),
+        status_description: field(
+            "statusDescription",
+            friend.map(|f| f.status_description.as_str()),
+        )
+        .unwrap_or_default(),
+        last_activity: field("last_activity", friend.map(|f| f.last_activity.as_str())),
+        last_login: field("last_login", friend.map(|f| f.last_login.as_str())),
+        friend_number: number,
+        presence: friend.map(|f| f.presence.clone()),
+        trust: friend.map(|f| f.trust),
+        subtitle: first_text(raw, &["$subtitle", "subtitle"]),
+        joined_at: first_text(
+            raw,
+            &[
+                "$location_at",
+                "locationAt",
+                "joinedAt",
+                "created_at",
+                "createdAt",
+            ],
+        ),
+        haystack,
+        id,
+    }
+}
+
+impl Row {
+    fn undisclosed(&self) -> bool {
+        self.id == UNDISCLOSED_MUTUAL_FRIEND_ID
+    }
+
+    /// `row?.displayName || row?.username`.
+    fn name(&self) -> String {
+        self.display_name
+            .as_deref()
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| self.username.clone())
+    }
+
+    fn matches(&self, query: &str) -> bool {
+        self.display_name
+            .as_deref()
+            .is_some_and(|n| n.to_lowercase().contains(query))
+            || self.haystack.iter().any(|v| v.contains(query))
+    }
+
+    fn online(&self) -> bool {
+        self.presence
+            .as_ref()
+            .is_some_and(|p| p.section() == Section::Online)
+    }
+
+    /// `presencePlace(presence)?.location`: online and pending-offline.
+    fn place(&self) -> Option<&crate::roster::Place> {
+        self.presence
+            .as_ref()
+            .filter(|p| matches!(p.kind, Kind::Online | Kind::PendingOffline))
+            .and_then(|p| p.location.as_ref())
+    }
+}
+
+/// `compareActivityValues` on `string | undefined`.
+fn compare_activity(a: Option<&str>, b: Option<&str>) -> i32 {
+    let less = matches!((a, b), (Some(a), Some(b)) if a < b);
+    let greater = matches!((a, b), (Some(a), Some(b)) if a > b);
+    if less || (a != Some("") && b == Some("")) {
+        return 1;
+    }
+    if greater || (a == Some("") && b != Some("")) {
+        return -1;
+    }
+    0
+}
+
+/// `compareByDisplayName`.
+fn by_display_name(a: &Row, b: &Row) -> i32 {
+    match (&a.display_name, &b.display_name) {
+        (Some(a), Some(b)) => locale_compare(a, b) as i32,
+        _ => 0,
+    }
+}
+
+/// `compareByLastActive`.
+fn by_last_active(a: &Row, b: &Row) -> i32 {
+    if a.online() && b.online() {
+        let since = |r: &Row| {
+            r.presence
+                .as_ref()
+                .and_then(|p| p.online_since_ms)
+                .unwrap_or(0.)
+        };
+        let (a_since, b_since) = (since(a), since(b));
+        if a_since != 0. && b_since != 0. && a_since == b_since {
+            return compare_activity(a.last_login.as_deref(), b.last_login.as_deref());
+        }
+        return if a_since < b_since {
+            1
+        } else if a_since > b_since {
+            -1
+        } else {
+            0
+        };
+    }
+    compare_activity(a.last_activity.as_deref(), b.last_activity.as_deref())
+}
+
+/// `sortMutualFriendRows`' comparers, with the display name as the
+/// fallback when the result is not finite.
+fn compare(sort: Sort, a: &Row, b: &Row) -> i32 {
+    match sort {
+        Sort::Alphabetical => by_display_name(a, b),
+        Sort::LastActive => by_last_active(a, b),
+        Sort::FriendOrder => match (a.friend_number, b.friend_number) {
+            (Some(a), Some(b)) if (b - a).is_finite() => {
+                let d = b - a;
+                if d > 0. {
+                    1
+                } else if d < 0. {
+                    -1
+                } else {
+                    0
+                }
+            }
+            _ => by_display_name(a, b),
+        },
+    }
+}
+
+/// A stable merge sort: the comparers above are not a total order, which
+/// `slice::sort_by` may reject.
+fn stable_sort<T: Clone>(items: &mut Vec<T>, cmp: &dyn Fn(&T, &T) -> i32) {
+    let n = items.len();
+    if n < 2 {
+        return;
+    }
+    let mut right = items.split_off(n / 2);
+    stable_sort(items, cmp);
+    stable_sort(&mut right, cmp);
+    let left = std::mem::take(items);
+    let (mut i, mut j) = (0, 0);
+    while i < left.len() && j < right.len() {
+        if cmp(&right[j], &left[i]) < 0 {
+            items.push(right[j].clone());
+            j += 1;
+        } else {
+            items.push(left[i].clone());
+            i += 1;
+        }
+    }
+    items.extend_from_slice(&left[i..]);
+    items.extend_from_slice(&right[j..]);
+}
+
+/// `userStatusLabel(row, t)`: the presence-aware status name.
+fn status_label(row: &Row, cx: &App) -> String {
+    let status = status_of(&row.status);
+    let key = match &row.presence {
+        Some(p) => {
+            if matches!(p.kind, Kind::Offline | Kind::PendingOffline) || status == "offline" {
+                "dialog.user.status.offline"
+            } else {
+                match status {
+                    "join me" => "dialog.user.status.join_me",
+                    "ask me" => "dialog.user.status.ask_me",
+                    "busy" => "dialog.user.status.busy",
+                    _ if p.kind == Kind::Active => "dialog.user.status.active",
+                    _ => "dialog.user.status.online",
+                }
+            }
+        }
+        None => match status {
+            "active" => "dialog.user.status.online",
+            "join me" => "dialog.user.status.join_me",
+            "ask me" => "dialog.user.status.ask_me",
+            "busy" => "dialog.user.status.busy",
+            "offline" => "dialog.user.status.offline",
+            _ => return row.status.trim().to_lowercase(),
+        },
+    };
+    t(key, cx).to_string()
+}
+
+/// `userRowSubtitle`.
+fn row_subtitle(row: &Row, now_ms: f64, cx: &App) -> String {
+    if !row.subtitle.is_empty() {
+        return row.subtitle.clone();
+    }
+    let parsed = chrono::DateTime::parse_from_rfc3339(&row.joined_at)
+        .map(|d| d.timestamp_millis() as f64)
+        .ok();
+    if let Some(timestamp) = parsed {
+        return time_to_text(now_ms - timestamp, false, &TimeUnitLabels::default(), " ");
+    }
+    if row.status_description.is_empty() {
+        status_label(row, cx)
+    } else {
+        row.status_description.clone()
+    }
+}
+
+// ------------------------------------------------------------ View
+
+/// `FriendLocationTimer`'s timer for a traveling friend.
+fn timer(since_ms: f64, p: &vrcx_0_native_kit::theme::Palette) -> AnyElement {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as f64)
+        .unwrap_or(since_ms);
+    let elapsed = (now - since_ms).max(0.);
+    let sub_minute = elapsed < 60_000.;
+    let step = if sub_minute { 30_000. } else { 60_000. };
+    let text = time_to_text(
+        (elapsed / step).floor() * step,
+        sub_minute,
+        &TimeUnitLabels::default(),
+        " ",
+    );
+    div()
+        .flex()
+        .items_center()
+        .min_w_0()
+        .child(
+            div()
+                .mr(px(4.))
+                .child(icon("loader-circle", 12., p.get("muted-foreground"))),
+        )
+        .child(div().truncate().child(text))
+        .into_any_element()
+}
+
+/// The grid's rows: `grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1`.
+fn grid(id: &'static str, items: Vec<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
+    let width = window.use_keyed_state((gpui::ElementId::from(id), "width"), cx, |_, _| 0f32);
+    let columns = auto_fill_columns(*width.read(cx), 176., 4.);
+    let measure = canvas(
+        move |bounds, _, cx| {
+            let w = f32::from(bounds.size.width);
+            if (w - *width.read(cx)).abs() > 0.5 {
+                width.update(cx, |v, cx| {
+                    *v = w;
+                    cx.notify();
+                });
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
+    div()
+        .id(id)
+        .relative()
+        .min_w_0()
+        .child(
+            div()
+                .grid()
+                .grid_cols(columns)
+                .items_start()
+                .gap(px(4.))
+                .children(items.into_iter().map(|item| div().min_w_0().child(item))),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top_0()
+                .bottom_0()
+                .child(measure),
+        )
+        .into_any_element()
+}
+
+impl Render for MutualTab {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = theme(cx).palette().clone();
+        let this = cx.entity();
+        let running = self.status == Status::Running;
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as f64)
+            .unwrap_or(0.);
+
+        // `hydrateMutualFriendRows`, `filterRows`, `sortMutualFriendRows`.
+        let (rows, endpoint, prefs) = {
+            let s = self.session.read(cx);
+            let rows: Vec<Row> = self
+                .rows
+                .iter()
+                .map(|r| hydrate(r, s, &self.friend_numbers))
+                .collect();
+            (rows, s.endpoint.clone(), s.preferences.clone())
+        };
+        let total = rows.len();
+        let query = self.query.trim().to_lowercase();
+        let mut visible: Vec<std::rc::Rc<Row>> = rows
+            .into_iter()
+            .filter(|r| query.is_empty() || r.matches(&query))
+            .map(std::rc::Rc::new)
+            .collect();
+        let sort = self.sort;
+        stable_sort(&mut visible, &|a, b| compare(sort, a, b));
+
+        // The toolbar (`UserDialogSearchHeader`).
+        let sort_options: Vec<SharedString> = Sort::ALL.iter().map(|s| t(s.key(), cx)).collect();
+        let on_sort = this.clone();
+        let sort_select = select_control(
+            "user-mutual-sort",
+            sort_options,
+            Sort::ALL.iter().position(|s| *s == self.sort).unwrap_or(0),
+            176.,
+            false,
+            running,
+            move |index, _, cx| {
+                if let Some(sort) = Sort::ALL.get(index) {
+                    let sort = *sort;
+                    on_sort.update(cx, |t, cx| {
+                        t.sort = sort;
+                        cx.notify();
+                    });
+                }
+            },
+        );
+        let on_clear = this.clone();
+        let on_refresh = this.clone();
+        let header = div()
+            .flex()
+            .flex_wrap()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                div()
+                    .flex()
+                    .flex_auto()
+                    .flex_wrap()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(sort_select),
+            )
+            .when(!query.is_empty(), |el| {
+                el.child(toolbar_status(format!("{}/{}", visible.len(), total), cx))
+            })
+            .child(
+                ToolbarSearch::new("user-mutual-search", &self.search).on_clear(move |_, cx| {
+                    on_clear.update(cx, |t, cx| {
+                        t.query.clear();
+                        cx.notify();
+                    });
+                }),
+            )
+            .child(div().flex().flex_none().items_center().gap(px(8.)).child(
+                toolbar_refresh_button(
+                    "user-mutual-refresh",
+                    running,
+                    false,
+                    move |_, cx| {
+                        on_refresh.update(cx, |t, cx| t.load(cx));
+                    },
+                    cx,
+                ),
+            ));
+
+        // `EntityList` / `EntityListState`.
+        let body: AnyElement = if !self.error.is_empty() {
+            let message =
+                user_facing_error(&self.error, &t("common.error.failed_to_load_data", cx));
+            div()
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(radius_lg())
+                .border_1()
+                .border_color(p.get("border"))
+                .bg(p.get("card"))
+                .text_size(px(14.))
+                .text_color(p.get("destructive/90"))
+                .child(message)
+                .into_any_element()
+        } else if visible.is_empty() {
+            if running {
+                div()
+                    .flex()
+                    .min_h(px(128.))
+                    .items_center()
+                    .justify_center()
+                    .gap(px(8.))
+                    .text_size(px(14.))
+                    .text_color(p.get("muted-foreground"))
+                    .child(spinner_sized(
+                        "user-mutual-loading",
+                        16.,
+                        p.get("muted-foreground"),
+                    ))
+                    .child(t("dialog.user.loading.loading", cx))
+                    .into_any_element()
+            } else {
+                Empty::new(t("dialog.user.empty.no_users", cx))
+                    .description(t("common.no_matching_entries", cx))
+                    .bordered()
+                    .min_h(px(128.))
+                    .into_any_element()
+            }
+        } else {
+            let items: Vec<AnyElement> = visible
+                .iter()
+                .enumerate()
+                .map(|(index, row)| {
+                    user_item(index, row, &endpoint, &prefs, now_ms, &self.session, cx)
+                })
+                .collect();
+            grid("user-mutual-grid", items, window, cx)
+        };
+
+        div()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .gap(px(8.))
+            .child(header)
+            .child(body)
+    }
+}
+
+/// One `UserListItem` of `EntityList`'s user rows.
+fn user_item(
+    index: usize,
+    row: &Row,
+    endpoint: &str,
+    prefs: &Value,
+    now_ms: f64,
+    session: &Entity<Session>,
+    cx: &mut App,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let undisclosed = row.undisclosed();
+    let label = if undisclosed {
+        t("dialog.user.mutual_friends.undisclosed_friend", cx).to_string()
+    } else {
+        row.name()
+    };
+    let image = if row.icon_url.is_empty() {
+        String::new()
+    } else {
+        image_url(&row.icon_url, 64, endpoint)
+    };
+    let traveling = row.place().is_some_and(|place| place.is_traveling);
+    let subline: String;
+    let mut timer_el = None;
+    if traveling {
+        // `FriendLocationTimer`: the time in the traveling-to instance,
+        // else the status text.
+        let presence = row.presence.as_ref();
+        let location = presence
+            .map(|p| p.location_tag(true, false))
+            .unwrap_or_default();
+        let since = {
+            let s = session.read(cx);
+            s.roster.location_times.get(&row.id).and_then(|entry| {
+                let allowed = entry.source == "gameLog" || row.online();
+                (allowed && entry.location == location.trim())
+                    .then_some(entry.since_ms)
+                    .flatten()
+                    .filter(|since| *since > 0.)
+            })
+        };
+        match since {
+            Some(since) => {
+                timer_el = Some(timer(since, &p));
+                subline = String::new();
+            }
+            None => {
+                subline = if row.status_description.trim().is_empty() {
+                    status_label(row, cx)
+                } else {
+                    row.status_description.clone()
+                };
+            }
+        }
+    } else {
+        subline = row_subtitle(row, now_ms, cx);
+    }
+    let dot = row
+        .presence
+        .as_ref()
+        .and_then(|presence| status_dot(presence, &row.status, &p));
+    let id = row.id.clone();
+    let title = if undisclosed {
+        String::new()
+    } else {
+        row.name()
+    };
+    let mut item = UserListItem::new(
+        ("user-mutual-item", index),
+        if label.is_empty() {
+            "\u{2014}".to_string()
+        } else {
+            label
+        },
+    )
+    .image(image)
+    .dot(dot)
+    .user_id(id.clone())
+    .disabled(undisclosed);
+    if let Some(trust) = row.trust {
+        item = item.name_color(trust_color(trust, prefs));
+    }
+    if let Some(el) = timer_el {
+        item = item.subline(el);
+    } else if !subline.is_empty() {
+        item = item.subline(div().truncate().child(subline));
+    }
+    if !undisclosed {
+        item =
+            item.on_open(move |_, window, cx| open_user((id.clone(), title.clone()), window, cx));
+    }
+    item.into_any_element()
+}

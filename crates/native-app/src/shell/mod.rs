@@ -53,6 +53,10 @@ pub struct Shell {
     zoom_open: bool,
     /// The last zoom shortcut toast (`ZOOM_TOAST_ID`).
     zoom_toast: Option<u64>,
+    /// The pointer is on a status bar segment whose tooltip shows a live
+    /// timer (`useStatusNowMs`): the 1s tick redraws only then, or while the
+    /// realtime retry countdown shows.
+    status_hover: bool,
 }
 
 /// Builds the routed page / side panel each frame.
@@ -82,9 +86,25 @@ impl Shell {
         };
         crate::dialogs::register(&mut actions);
         cx.set_global(actions);
+        // `statusBarTicker`: one 1s tick for every live timer.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(1))
+                .await;
+            let alive = this.update(cx, |shell, cx| {
+                if shell.status_hover || status_bar::countdown_active(&shell.session, cx) {
+                    cx.notify();
+                }
+            });
+            if alive.is_err() {
+                break;
+            }
+        })
+        .detach();
         Self {
             toaster,
             session,
+            status_hover: false,
             route: "feed".into(),
             folders: HashMap::new(),
             main,
@@ -286,8 +306,26 @@ impl Render for Shell {
                     })
             })
             // `collapse-nav`: Ctrl+B (Cmd+B on macOS).
-            .on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+            .on_key_down(move |ev: &gpui::KeyDownEvent, window, cx| {
                 let m = &ev.keystroke.modifiers;
+                // Quick search: Ctrl+K; direct access: Ctrl+D (Cmd on macOS).
+                if (ev.keystroke.key == "k" || ev.keystroke.key == "d")
+                    && (m.control || m.platform)
+                    && !m.shift
+                    && !m.alt
+                {
+                    let navigate = shell.update(cx, |shell, cx| shell.quick_search_navigate(cx));
+                    if let Ok(navigate) = navigate {
+                        if ev.keystroke.key == "k" {
+                            crate::dialogs::quick_search::open(navigate, window, cx);
+                        } else {
+                            crate::dialogs::quick_search::direct_access_from_clipboard(
+                                navigate, window, cx,
+                            );
+                        }
+                    }
+                    cx.stop_propagation();
+                }
                 if ev.keystroke.key == "b" && (m.control || m.platform) && !m.shift && !m.alt {
                     let _ = shell.update(cx, |shell, cx| shell.toggle_nav(cx));
                     cx.stop_propagation();

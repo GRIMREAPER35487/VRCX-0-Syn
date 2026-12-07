@@ -9,8 +9,13 @@
 //! alert dialogs and over the page.
 
 mod actions;
+mod activity_tab;
+mod favorite_worlds_tab;
+mod groups_tab;
 mod header;
 mod info_tab;
+mod mutual_tab;
+mod worlds_tab;
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, SharedString, Size,
@@ -120,6 +125,8 @@ pub struct UserDialog {
     pub(super) instance: Option<Value>,
     pub(super) world: Option<Value>,
     generation: u64,
+    /// The Activity and Mutual friends tab views, kept while the dialog is open.
+    pub(super) tab_views: activity_tab::TabViews,
     _session: Subscription,
 }
 
@@ -167,6 +174,7 @@ impl UserDialog {
             instance: None,
             world: None,
             generation: 0,
+            tab_views: Default::default(),
             _session: sub,
         };
         this.load(false, cx);
@@ -575,6 +583,11 @@ impl UserDialog {
         let this = cx.entity();
         match self.tab.as_ref() {
             "info" => info_tab::info_tab(self, &this, window, cx),
+            "worlds" => worlds_tab::worlds_tab(self, window, cx),
+            "favorite-worlds" => favorite_worlds_tab::favorite_worlds_tab(self, window, cx),
+            "groups" => groups_tab::groups_tab(self, window, cx),
+            "activity" => activity_tab::activity_tab(self, cx),
+            "mutual" => mutual_tab::mutual_tab(self, window, cx),
             "json" => entity_dialog_tab_content("user-dialog-json")
                 .child(EntityRawJson::new(
                     "user-dialog-raw-json",
