@@ -93,6 +93,11 @@ const COL_DATE: usize = 1;
 const COL_USER: usize = 2;
 const COL_TYPE: usize = 3;
 const EXPANDER: f32 = 40.;
+/// The columns in table order, by id.
+const COLUMN_IDS: [&str; 5] = ["expander", "created_at", "displayName", "type", "detail"];
+/// The hidden Feed columns. The WebView keeps them in localStorage; the
+/// native app stores them in config under its own key.
+const HIDDEN_COLUMNS_KEY: &str = "VRCX_nativeFeedHiddenColumns";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Load {
@@ -168,6 +173,8 @@ pub struct FeedPage {
     hidden_for: Vec<String>,
     /// The results table needs the new rows.
     table_dirty: bool,
+    /// The hidden columns as last saved; `None` until read.
+    hidden_cols: Option<Vec<bool>>,
     _subs: Vec<Subscription>,
 }
 
@@ -209,7 +216,10 @@ impl FeedPage {
         let table = cx.new(|_| DataTableState::new(columns, Vec::new()).page_size(20));
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
-            cx.observe(&table, |_, _, cx| cx.notify()),
+            cx.observe(&table, |page, _, cx| {
+                page.save_hidden_columns(cx);
+                cx.notify()
+            }),
         ];
         let mut page = Self {
             session,
@@ -240,6 +250,7 @@ impl FeedPage {
             arrivals: Rc::default(),
             hidden_for: Vec::new(),
             table_dirty: false,
+            hidden_cols: None,
             _subs: subs,
         };
         page.on_session(cx);
@@ -386,13 +397,49 @@ impl FeedPage {
                 .filter_map(|n| filter_of(n))
                 .collect();
             let vip = get("VRCX_feedTableVIPFilter").is_some_and(|v| v == "true");
+            let hidden: Vec<String> = get(HIDDEN_COLUMNS_KEY)
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default();
             let _ = this.update(cx, |page, cx| {
                 page.filters = normalize_filters(filters);
                 page.favorites_only = vip;
+                page.table.update(cx, |t, _| {
+                    for (c, id) in COLUMN_IDS.iter().enumerate() {
+                        t.set_hidden(c, hidden.iter().any(|h| h == id));
+                    }
+                });
+                page.hidden_cols = Some(page.hidden_now(cx));
                 page.on_session(cx);
             });
         })
         .detach();
+    }
+
+    fn hidden_now(&self, cx: &App) -> Vec<bool> {
+        let t = self.table.read(cx);
+        (0..COLUMN_IDS.len()).map(|c| t.is_hidden(c)).collect()
+    }
+
+    /// Stores the column menu's choices when they change (once read).
+    fn save_hidden_columns(&mut self, cx: &mut Context<Self>) {
+        let Some(saved) = &self.hidden_cols else {
+            return;
+        };
+        let now = self.hidden_now(cx);
+        if *saved == now {
+            return;
+        }
+        let ids: Vec<&str> = COLUMN_IDS
+            .iter()
+            .zip(&now)
+            .filter(|(_, h)| **h)
+            .map(|(id, _)| *id)
+            .collect();
+        let json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into());
+        self.hidden_cols = Some(now);
+        self.session.update(cx, |s, cx| {
+            s.set_config(vec![(HIDDEN_COLUMNS_KEY, json)], cx)
+        });
     }
 
     /// Saves the type filters and the favourites toggle.
