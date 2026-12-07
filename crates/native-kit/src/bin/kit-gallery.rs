@@ -7,7 +7,7 @@
 //!        calendar|calendar-locales|datetime|images|virtual-list|sidebar-list|
 //!        tooltips|secret-input|text-menu|toolbar|table-parts|table-filter|
 //!        table-compact|entity-dialog|entity-actions|entity-json|
-//!        tiles] [--tab N]
+//!        tiles|timeline|chips] [--tab N]
 //!       [--keys "tab tab right"] [--drag "x0,y0>x1,y1;..."]
 //!
 //! A drag ending in `!` is held (no release); `r:x,y` is a right click;
@@ -46,8 +46,7 @@ use vrcx_0_native_kit::extras::{
     Toggle, ToggleSize,
 };
 use vrcx_0_native_kit::forms::{
-    field, field_description, field_error, field_group, field_row, label, label as label_el,
-    NumberField, Slider,
+    field, field_description, field_error, field_group, field_row, label, NumberField, Slider,
 };
 use vrcx_0_native_kit::i18n;
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, EntitySize};
@@ -113,6 +112,8 @@ struct Gallery {
     toaster: Entity<Toaster>,
     command: Entity<CommandState>,
     combobox: Entity<ComboboxState>,
+    /// `chips`: languages (dropdown) and friends (inline).
+    chip_boxes: [Entity<vrcx_0_native_kit::chips_combobox::ChipsComboboxState>; 2],
     chips: [bool; 4],
     otp: [Entity<OtpState>; 3],
     /// `calendar` (range filter) and `datetime` (date-time range picker).
@@ -1028,6 +1029,53 @@ impl Gallery {
             s.set_open(combobox_open);
             s
         });
+        let chip_boxes = {
+            use vrcx_0_native_kit::chips_combobox::{ChipItem, ChipsComboboxState};
+            let langs = [
+                ("eng", "English"),
+                ("jpn", "Japanese"),
+                ("deu", "German"),
+                ("fra", "French"),
+                ("kor", "Korean"),
+                ("spa", "Spanish"),
+            ]
+            .map(|(v, l)| ChipItem::new(v, l))
+            .to_vec();
+            let friends = [
+                "usr_1:Kitsune",
+                "usr_2:Midnight Owl",
+                "usr_3:Pug Enjoyer",
+                "usr_4:Black Cat",
+                "usr_5:Rooftop Runner",
+                "usr_6:Quiet Fox",
+            ]
+            .map(|s| {
+                let (v, l) = s.split_once(':').unwrap();
+                ChipItem::new(v.to_string(), l.to_string())
+            })
+            .to_vec();
+            [
+                cx.new(|cx| {
+                    ChipsComboboxState::new(
+                        "Add a language",
+                        langs,
+                        vec!["eng".into(), "jpn".into()],
+                        window,
+                        cx,
+                    )
+                    .auto_highlight(true)
+                }),
+                cx.new(|cx| {
+                    ChipsComboboxState::new(
+                        "Search friends",
+                        friends,
+                        vec!["usr_2".into(), "usr_4".into()],
+                        window,
+                        cx,
+                    )
+                }),
+            ]
+        };
         let otp = [
             (6, OtpPattern::Digits, "123"),
             (8, OtpPattern::DigitsAndChars, "ab12cd"),
@@ -1143,6 +1191,7 @@ impl Gallery {
             toaster,
             command,
             combobox,
+            chip_boxes,
             page,
             status: 2,
             dialog,
@@ -1827,84 +1876,37 @@ impl Gallery {
             .into_any_element()
     }
 
-    /// `page=datetime`: the date-time range picker's popover, held open.
+    /// `page=datetime`: the date-time range picker, held open on Dec 1-3
+    /// with 15-minute steps (the game log's).
     fn date_time_page(&self, _: &mut Context<Self>) -> AnyElement {
-        let state = self.calendars[1].clone();
-        let trigger = Button::new("dt-trigger", "Dec 1 00:00 - Dec 3 23:59")
-            .variant(ButtonVariant::Outline)
-            .size(ButtonSize::Sm);
+        use vrcx_0_native_kit::date_time_range::{
+            DateTimeRangePicker, DateTimeRangeValue, PickerLabels,
+        };
+        let day = |d: u32| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+        let value = DateTimeRangeValue {
+            from: day(1).and_hms_opt(0, 0, 0),
+            to: day(3).and_hms_milli_opt(23, 59, 59, 999),
+        };
+        let labels = PickerLabels {
+            placeholder: "Date range".into(),
+            start: "Start time".into(),
+            end: "End time".into(),
+            clear: "Clear".into(),
+            confirm: "Confirm".into(),
+        };
         div()
             .flex()
             .child(
-                Popover::new("datetime", trigger)
-                    .fit()
-                    .flush()
-                    .align(Align::Start)
-                    .default_open(true)
-                    .content(move |_, _, cx| {
-                        let p = theme(cx).palette().clone();
-                        let hours: Vec<String> = (0..24).map(|h| format!("{h:02}")).collect();
-                        let minutes: Vec<String> = (0..60).map(|m| format!("{m:02}")).collect();
-                        let time = |key: &'static str, label: &'static str, h: usize, m: usize| {
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .flex_basis(px(0.))
-                                .gap(px(6.))
-                                // `Label className="text-xs"`: the label's own
-                                // `text-sm/4` wins, so only the colour changes.
-                                .child(label_el(label, cx).text_color(p.get("muted-foreground")))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .child(
-                                            Select::new((key, 0usize), hours.clone(), h, 64.)
-                                                .small(),
-                                        )
-                                        .child(
-                                            div().text_color(p.get("muted-foreground")).child(":"),
-                                        )
-                                        .child(
-                                            Select::new((key, 1usize), minutes.clone(), m, 64.)
-                                                .small(),
-                                        ),
-                                )
-                        };
-                        // `PopoverContent` keeps its `gap-2.5` with `p-0`.
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(10.))
-                            .child(Calendar::new("dt-calendar", &state))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(12.))
-                                    .px(px(12.))
-                                    .pb(px(8.))
-                                    .child(time("dt-start", "Start time", 0, 0))
-                                    .child(time("dt-end", "End time", 23, 59)),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_end()
-                                    .gap(px(8.))
-                                    .px(px(12.))
-                                    .pb(px(12.))
-                                    .child(
-                                        Button::new("dt-clear", "Clear")
-                                            .variant(ButtonVariant::Outline)
-                                            .size(ButtonSize::Sm),
-                                    )
-                                    .child(
-                                        Button::new("dt-confirm", "Confirm").size(ButtonSize::Sm),
-                                    ),
-                            )
-                    }),
+                DateTimeRangePicker::new("datetime", value, labels, day(6), |state| {
+                    Button::new("dt-trigger", state.label.clone())
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                })
+                .format(|d| d.format("%b %-d %H:%M").to_string())
+                .minute_step(15)
+                .max_days(31)
+                .disabled_after(day(6))
+                .default_open(true),
             )
             .into_any_element()
     }
@@ -2199,6 +2201,67 @@ impl Gallery {
                         "Couldn't load previous instances. Try again later.",
                         cx,
                     )))
+                    .into_any_element()
+            }
+            // Chip comboboxes: the profile's languages (a dropdown list)
+            // and the friend picker (`inline open`, chips capped at max-h-24).
+            "chips" => {
+                use vrcx_0_native_kit::chips_combobox::ChipsCombobox;
+                div()
+                    .flex()
+                    .gap(px(48.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(320.))
+                            .child(ChipsCombobox::new("langs", &self.chip_boxes[0])),
+                    )
+                    .child(
+                        div().flex_none().w(px(320.)).child(
+                            ChipsCombobox::new("friends", &self.chip_boxes[1])
+                                .inline()
+                                .max_chips_height(96.)
+                                .list_height(200.)
+                                .remove_label("Remove"),
+                        ),
+                    )
+                    .into_any_element()
+            }
+            // Timeline: reui's default geometry, and the user dialog's
+            // friendship history (smaller dots on a closer axis).
+            "timeline" => {
+                use vrcx_0_native_kit::timeline::{
+                    timeline_date, timeline_title, Timeline, TimelineGeometry,
+                };
+                let entries = [
+                    ("Friend", "Dec 5, 2026"),
+                    ("Display name", "Nov 30, 2026"),
+                    ("Unfriend", "Oct 2, 2026"),
+                ];
+                let mut a = Timeline::new(2);
+                let mut b = Timeline::new(0).geometry(TimelineGeometry {
+                    indent: 20.,
+                    gap: 12.,
+                    indicator_size: 8.,
+                    indicator_top: 4.,
+                    axis: -14.,
+                    line_top: 14.,
+                    line_trim: 12.,
+                    ..Default::default()
+                });
+                for (title, date) in entries {
+                    a = a.item(div().child(timeline_date(date, cx)).child(timeline_title(title)));
+                    b = b.item(
+                        div()
+                            .child(timeline_title(title).text_size(px(13.)))
+                            .child(timeline_date(date, cx).mt(px(2.)).mb_0()),
+                    );
+                }
+                div()
+                    .flex()
+                    .gap(px(48.))
+                    .child(div().w(px(240.)).child(a))
+                    .child(div().w(px(240.)).child(b))
                     .into_any_element()
             }
             // The log filter menu on each row (right-click a row with

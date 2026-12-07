@@ -10,7 +10,7 @@ use gpui::{
     Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, SharedString, TextAlign, Window,
 };
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Input, InputEvent, InputState};
 
 use crate::components::{corners, icon, tab_stop, Ring};
 use crate::theme::{radius_lg, text, text_features, theme};
@@ -104,7 +104,12 @@ fn read_number(state: &Entity<InputState>, cx: &App) -> f64 {
 fn set_number(state: &Entity<InputState>, v: f64, window: &mut Window, cx: &mut App) {
     let text = format_number(v);
     if state.read(cx).value().as_ref() != text {
-        state.update(cx, |s, cx| s.set_value(text, window, cx));
+        // `set_value` is silent; a stepped, scrubbed or clamped value is a
+        // change like a typed one (`onValueChange`).
+        state.update(cx, |s, cx| {
+            s.set_value(text, window, cx);
+            cx.emit(InputEvent::Change);
+        });
     }
 }
 
@@ -131,6 +136,7 @@ pub struct NumberField {
     width: f32,
     bounds: Bounds1,
     label: Option<SharedString>,
+    disabled: bool,
 }
 
 impl NumberField {
@@ -145,7 +151,13 @@ impl NumberField {
                 step: 1.,
             },
             label: None,
+            disabled: false,
         }
+    }
+    /// `disabled`: half opacity, no stepping, scrubbing or typing.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
@@ -196,6 +208,7 @@ impl RenderOnce for NumberField {
         let fg = p.get("foreground");
         // rounded-s/e-[calc(var(--radius-lg)-1px)], px-[calc(--spacing(3)-1px)]
         let inner = radius_lg() - px(1.);
+        let disabled = self.disabled;
         let stepper = |id: &'static str, name: &'static str, steps: f64, start: bool| {
             let state = state.clone();
             let el = div()
@@ -206,10 +219,12 @@ impl RenderOnce for NumberField {
                 .justify_center()
                 .h_full()
                 .px(px(11.))
-                .cursor_pointer()
-                .hover(move |s| s.bg(hover))
-                .child(icon(name, 16., fg))
-                .on_click(move |_, window, cx| step_value(&state, steps, b, window, cx));
+                .when(!disabled, |el| {
+                    el.cursor_pointer()
+                        .hover(move |s| s.bg(hover))
+                        .on_click(move |_, window, cx| step_value(&state, steps, b, window, cx))
+                })
+                .child(icon(name, 16., fg));
             if start {
                 corners(el, inner, px(0.), px(0.), inner)
             } else {
@@ -245,10 +260,17 @@ impl RenderOnce for NumberField {
                     .outline(radius_lg()),
                 )
             })
+            .when(disabled, |el| el.opacity(0.5))
             .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                 let steps = match event.keystroke.key.as_str() {
                     "up" => 1.,
                     "down" => -1.,
+                    // Tabbing away is a blur too.
+                    "tab" => {
+                        let v = b.clamp(read_number(&keys, cx));
+                        set_number(&keys, v, window, cx);
+                        return;
+                    }
                     _ => return,
                 };
                 step_value(&keys, steps, b, window, cx);
@@ -262,6 +284,7 @@ impl RenderOnce for NumberField {
             .child(
                 Input::new(state)
                     .appearance(false)
+                    .disabled(disabled)
                     .flex_1()
                     .h(px(30.))
                     .px(px(11.))
@@ -294,9 +317,12 @@ impl RenderOnce for NumberField {
                     .id(ElementId::NamedChild(Arc::new(self.id), "label".into()))
                     .relative()
                     .flex()
-                    .cursor(CursorStyle::ResizeLeftRight)
+                    .when(!disabled, |el| el.cursor(CursorStyle::ResizeLeftRight))
                     .child(label(text, cx))
                     .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                        if disabled {
+                            return;
+                        }
                         let value = read_number(&down.1, cx);
                         down.0
                             .update(cx, |s, _| s.from = Some((e.position.x, value)));

@@ -103,6 +103,29 @@ pub fn add_to_range(date: NaiveDate, range: Option<DateRange>) -> Option<DateRan
     }
 }
 
+/// [`add_to_range`] with react-day-picker's `max`: a range of more than
+/// `max` days (counted between its ends) starts over at `date`.
+pub fn add_to_range_max(
+    date: NaiveDate,
+    range: Option<DateRange>,
+    max: Option<u32>,
+) -> Option<DateRange> {
+    let next = add_to_range(date, range);
+    match (next, max.filter(|m| *m > 0)) {
+        (
+            Some(DateRange {
+                from: Some(from),
+                to: Some(to),
+            }),
+            Some(max),
+        ) if (to - from).num_days() > i64::from(max) => Some(DateRange {
+            from: Some(date),
+            to: None,
+        }),
+        _ => next,
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Selection {
     Single(Option<NaiveDate>),
@@ -120,6 +143,7 @@ pub struct CalendarState {
     today: NaiveDate,
     locale: CalendarLocale,
     disabled_after: Option<NaiveDate>,
+    max_days: Option<u32>,
     selection: Selection,
     /// The day keyboard focus is on (react-day-picker's roving focus).
     focused: Option<NaiveDate>,
@@ -147,6 +171,7 @@ impl CalendarState {
             today,
             locale: CalendarLocale::EnUs,
             disabled_after: None,
+            max_days: None,
             selection,
             focused: None,
             focus: cx.focus_handle().tab_stop(true),
@@ -167,6 +192,20 @@ impl CalendarState {
     pub fn disabled_after(mut self, date: NaiveDate) -> Self {
         self.disabled_after = Some(date);
         self
+    }
+    /// `max` in range mode: the most days a range may span.
+    pub fn max_days(mut self, days: u32) -> Self {
+        self.max_days = Some(days);
+        self
+    }
+    pub fn set_disabled_after(&mut self, date: Option<NaiveDate>) {
+        self.disabled_after = date;
+    }
+    pub fn set_max_days(&mut self, days: Option<u32>) {
+        self.max_days = days;
+    }
+    pub fn set_week_start(&mut self, day: Weekday) {
+        self.week_start = day;
     }
     pub fn selection(&self) -> Selection {
         self.selection
@@ -194,7 +233,9 @@ impl CalendarState {
             Selection::Single(current) => {
                 Selection::Single((current != Some(date)).then_some(date))
             }
-            Selection::Range(range) => Selection::Range(add_to_range(date, range)),
+            Selection::Range(range) => {
+                Selection::Range(add_to_range_max(date, range, self.max_days))
+            }
         };
         self.focused = Some(date);
         cx.notify();

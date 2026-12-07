@@ -7,9 +7,11 @@
 
 pub mod calendar;
 pub mod chat;
+pub mod chips_combobox;
 pub mod code;
 pub mod components;
 pub mod data_table;
+pub mod date_time_range;
 pub mod dates;
 pub mod entity_dialog;
 pub mod extras;
@@ -27,6 +29,7 @@ pub mod sidebar_list;
 pub mod sortable;
 pub mod theme;
 pub mod tile;
+pub mod timeline;
 pub mod virtual_list;
 
 use std::borrow::Cow;
