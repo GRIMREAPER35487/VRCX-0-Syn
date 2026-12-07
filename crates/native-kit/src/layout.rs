@@ -89,6 +89,14 @@ impl RenderOnce for ScrollArea {
                 .track_scroll(&handle)
                 .children(self.children),
         )
+        .when(!matches!(self.axis, ScrollbarAxis::Horizontal), |el| {
+            el.child(crate::smooth_scroll::smooth_wheel(
+                ElementId::NamedChild(id.clone(), "smooth".into()),
+                crate::smooth_scroll::ScrollTarget::Handle(handle.clone()),
+                window,
+                cx,
+            ))
+        })
         .child(
             div().absolute().inset_0().child(
                 Scrollbar::new(&handle)

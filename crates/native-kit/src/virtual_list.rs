@@ -455,6 +455,14 @@ impl RenderOnce for VirtualList {
                 .child(scrollbar(&state.list, (self.id.clone(), "bar").into(), &p))
         });
 
+        let smooth = has_rows.then(|| {
+            crate::smooth_scroll::smooth_wheel(
+                (self.id.clone(), "smooth"),
+                crate::smooth_scroll::ScrollTarget::List(state.list.clone()),
+                window,
+                cx,
+            )
+        });
         div()
             .id(self.id.clone())
             .relative()
@@ -463,6 +471,7 @@ impl RenderOnce for VirtualList {
             .overflow_hidden()
             .bg(p.get(self.surface))
             .child(content)
+            .children(smooth)
             .children(bar)
             .children(pill)
     }

@@ -80,7 +80,7 @@ impl SidebarList {
 }
 
 impl RenderOnce for SidebarList {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let state = self.state.clone();
         let count = state.len();
@@ -156,6 +156,12 @@ impl RenderOnce for SidebarList {
                 }
             })
             .child(rows)
+            .child(crate::smooth_scroll::smooth_wheel(
+                (self.id.clone(), "smooth"),
+                crate::smooth_scroll::ScrollTarget::List(state.list.clone()),
+                window,
+                cx,
+            ))
             .child(div().absolute().inset_0().child(scrollbar(
                 &state.list,
                 (self.id.clone(), "bar").into(),

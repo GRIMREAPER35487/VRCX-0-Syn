@@ -27,6 +27,7 @@ pub mod page;
 pub mod panels;
 pub mod sidebar;
 pub mod sidebar_list;
+pub mod smooth_scroll;
 pub mod sortable;
 pub mod theme;
 pub mod tile;

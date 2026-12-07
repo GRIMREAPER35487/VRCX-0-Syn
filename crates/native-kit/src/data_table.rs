@@ -1427,8 +1427,19 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 div().child(row).child(detail).into_any_element()
             })
             .size_full();
+            let smooth = crate::smooth_scroll::smooth_wheel(
+                keyed(&id, "smooth"),
+                crate::smooth_scroll::ScrollTarget::List(list_state.clone()),
+                window,
+                cx,
+            );
             (
-                rows.into_any_element(),
+                div()
+                    .relative()
+                    .size_full()
+                    .child(rows)
+                    .child(smooth)
+                    .into_any_element(),
                 scrollbar(&list_state, keyed(&id, "vbar"), &p).into_any_element(),
             )
         } else {
@@ -1454,13 +1465,25 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 .enumerate()
                 .map(|(i, item)| body_item(&v, &entity, item, i, i + 1 == n, &look, &p, window, cx))
                 .collect();
+            let smooth = crate::smooth_scroll::smooth_wheel(
+                keyed(&id, "smooth"),
+                crate::smooth_scroll::ScrollTarget::Handle(handle.clone()),
+                window,
+                cx,
+            );
             (
                 div()
-                    .id(keyed(&id, "viewport"))
+                    .relative()
                     .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&handle)
-                    .children(rows)
+                    .child(
+                        div()
+                            .id(keyed(&id, "viewport"))
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&handle)
+                            .children(rows),
+                    )
+                    .child(smooth)
                     .into_any_element(),
                 scrollbar(&handle, keyed(&id, "vbar"), &p).into_any_element(),
             )
