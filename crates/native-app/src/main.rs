@@ -5,6 +5,7 @@
 //! shared single-instance mutex stops a second one).
 
 mod backend;
+mod dialogs;
 mod entity;
 mod feed;
 mod names;
