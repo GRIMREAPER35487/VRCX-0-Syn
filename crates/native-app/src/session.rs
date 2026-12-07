@@ -81,6 +81,11 @@ pub struct Session {
     /// `groupInstances.instances`: the cached instance records locations
     /// read names and closed flags from (`buildCachedInstanceMap`).
     pub group_instances: Vec<Value>,
+    /// `groupInstances.groupOrder`, `.status` (`idle`, `loading`, `ready`,
+    /// `error`) and `.error`.
+    pub group_order: Vec<String>,
+    pub group_instances_status: String,
+    pub group_instances_error: String,
     /// Profile decoration templates (frames, nameplates, effects).
     pub decorations: crate::entity::decorations::Decorations,
     /// When each user's latest live `Online` feed entry was made (ms since
@@ -502,7 +507,21 @@ impl Session {
             }
             let ancillary = backend
                 .call_async(|h| async move {
-                    serde_json::to_value(h.ancillary_runtime_snapshot().await).ok()
+                    let mut value =
+                        serde_json::to_value(h.ancillary_runtime_snapshot().await).ok()?;
+                    // `ChatboxToggle` loads the saved config and status once.
+                    if let Some(map) = value.as_object_mut() {
+                        let chatbox = h.chatbox();
+                        if let Ok(config) = serde_json::to_value(chatbox.editor_state().config) {
+                            map.insert("chatboxConfig".into(), config);
+                        }
+                        if let Some(status) = chatbox.status() {
+                            if let Ok(status) = serde_json::to_value(status) {
+                                map.insert("chatboxState".into(), status);
+                            }
+                        }
+                    }
+                    Some(value)
                 })
                 .await
                 .flatten();
@@ -806,6 +825,14 @@ impl Session {
         .detach();
     }
 
+    /// Stores one ancillary slice under its event name.
+    pub fn set_ancillary(&mut self, key: &str, value: &Value) {
+        if !self.ancillary.is_object() {
+            self.ancillary = Value::Object(Default::default());
+        }
+        self.ancillary[key] = value.clone();
+    }
+
     fn apply(&mut self, name: &str, payload: &Value) {
         self.events += 1;
         // Debug aid: `VRCX0_NATIVE_DUMP=<dir>` writes each event's latest
@@ -819,6 +846,14 @@ impl Session {
         }
         match name {
             "authenticatedRuntimePhase" => self.apply_phase(payload),
+            // The status bar toggles read these from `ancillary`
+            // (`setDesktopWidget`, `setNotificationDoNotDisturb`,
+            // `setGameIsolation`, `useChatboxStore`).
+            "desktopWidgetState"
+            | "notificationDoNotDisturbState"
+            | "gameIsolationState"
+            | "chatboxConfig"
+            | "chatboxState" => self.set_ancillary(name, payload),
             "vrcStatus" => self.apply_vrc_status(payload),
             "updateIsGameRunning" => self.apply_game(payload),
             "realtimeInstanceQueueProjection" => self.apply_instance_queue(payload),
@@ -846,6 +881,21 @@ impl Session {
                     self.group_instance_count = list.len();
                     self.group_instances = list.clone();
                 }
+                if let Some(order) = payload.get("groupOrder").and_then(Value::as_array) {
+                    self.group_order = order
+                        .iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect();
+                }
+                if let Some(status) = payload.get("status").and_then(Value::as_str) {
+                    self.group_instances_status = status.to_string();
+                }
+                self.group_instances_error = payload
+                    .get("error")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
             }
             "gameLogProjection" => {
                 if let Some(location) = payload.get("currentLocation").and_then(Value::as_str) {

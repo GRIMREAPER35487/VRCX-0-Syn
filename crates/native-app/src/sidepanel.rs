@@ -20,7 +20,8 @@ use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Align, ContextMenu, Popover, Select, Side, Tipped, Tooltip};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::sidebar_list::{
-    instance_header, sidebar_section, sidebar_skeleton, sidebar_spacer, SidebarList, SkeletonShape,
+    instance_header, sidebar_message, sidebar_section, sidebar_skeleton, sidebar_spacer,
+    SidebarList, SkeletonShape,
 };
 use vrcx_0_native_kit::theme::{radius_md, text, theme, Palette};
 use vrcx_0_native_kit::virtual_list::VirtualListState;
@@ -33,6 +34,8 @@ use crate::entity::user::{image_url, status_dot, trust_color, UserStatusAvatar};
 use crate::entity::UserHoverCard;
 use crate::roster::{self, Friend, Kind, Place, Prefs, Row};
 use crate::session::Session;
+use crate::sidepanel_groups::GroupsTab;
+use crate::sidepanel_tabs::{self as tabs, TabItem, TabKind, WorldRooms, WorldRoomsTab};
 
 /// The open-section config keys (`groupToggleKeys`); `sameInstance` stores
 /// "collapsed", so its value is inverted.
@@ -153,7 +156,17 @@ pub struct SidePanel {
     cooldown_until: Option<std::time::Instant>,
     /// What the rows were last built from: roster revision, prefs revision,
     /// filter, current location.
-    built: Option<(u64, u64, String, String)>,
+    built: Option<(u64, u64, String, String, String)>,
+    /// `sidebarTabStore.activeTab`.
+    active_tab: String,
+    /// `sidebarTabLayout` (the config key), once read.
+    layout: Vec<TabItem>,
+    layout_requested: bool,
+    /// The Groups tab and the world-rooms tabs (made on first use), and the
+    /// world profiles they and the rail read.
+    groups: Option<Entity<GroupsTab>>,
+    world_tabs: std::collections::HashMap<String, Entity<WorldRoomsTab>>,
+    world_rooms: WorldRooms,
     _subs: Vec<Subscription>,
 }
 
@@ -187,6 +200,12 @@ impl SidePanel {
             refreshing: false,
             cooldown_until: None,
             built: None,
+            active_tab: tabs::FRIENDS.into(),
+            layout: tabs::default_layout(),
+            layout_requested: false,
+            groups: None,
+            world_tabs: Default::default(),
+            world_rooms: WorldRooms::default(),
             _subs: subs,
         };
         this.load_prefs(cx);
@@ -275,24 +294,160 @@ impl SidePanel {
     fn sync_rows(&mut self, cx: &mut Context<Self>) {
         let query = self.filter.read(cx).value().to_string();
         let s = self.session.read(cx);
+        // A favourite tab's rows come from its source groups.
+        let sources = self.active_collection();
+        let tab = match &sources {
+            Some(sources) => format!("{}|{}", self.active_tab, sources.join(",")),
+            None => tabs::FRIENDS.to_string(),
+        };
         let key = (
             s.roster_revision,
             self.prefs_rev,
             query.clone(),
             s.current_location.clone(),
+            tab.clone(),
         );
         if self.built.as_ref() == Some(&key) {
             return;
         }
-        let rows = roster::build_rows(&s.roster, &self.prefs, &query, &s.current_location);
+        let rows = match &sources {
+            Some(sources) => {
+                tabs::collection_rows(&s.roster, sources, &self.prefs, &query, &s.current_location)
+                    .0
+            }
+            None => roster::build_rows(&s.roster, &self.prefs, &query, &s.current_location),
+        };
         let keys = rows
             .iter()
             .enumerate()
             .map(|(i, r)| row_key(i, r))
             .collect();
         *self.rows.borrow_mut() = rows;
-        self.list.set_rows(keys, "friends");
+        self.list.set_rows(keys, format!("friends:{tab}"));
         self.built = Some(key);
+    }
+
+    /// The source groups of the active favourite-collection tab.
+    fn active_collection(&self) -> Option<Vec<String>> {
+        self.layout.iter().find_map(|item| match &item.kind {
+            TabKind::Favorites { sources, .. } if item.id == self.active_tab => {
+                Some(sources.clone())
+            }
+            _ => None,
+        })
+    }
+
+    /// `hydrateSidebarTabLayout`: reads `sidebarTabLayout` once the backend
+    /// is up.
+    fn ensure_layout(&mut self, cx: &mut Context<Self>) {
+        if self.layout_requested {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.layout_requested = true;
+        cx.spawn(async move |this, cx| {
+            let stored = backend
+                .call(|h| h.config_string(tabs::LAYOUT_KEY, "[]"))
+                .await;
+            if let Some(stored) = stored {
+                let _ = this.update(cx, |panel, cx| {
+                    panel.layout = tabs::normalize_str(&stored);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// `saveSidebarTabLayout`.
+    fn save_layout(&mut self, layout: Vec<TabItem>, cx: &mut Context<Self>) {
+        self.layout = tabs::normalize(&layout);
+        let json = tabs::serialize(&self.layout);
+        self.session
+            .update(cx, |s, cx| s.set_config(vec![(tabs::LAYOUT_KEY, json)], cx));
+        cx.notify();
+    }
+
+    /// `setTabVisibilityFromMenu`: Friends stays visible; Groups and the
+    /// custom tabs follow `visible`.
+    fn set_tab_visible(&mut self, id: &str, visible: bool, cx: &mut Context<Self>) {
+        let layout = self
+            .layout
+            .iter()
+            .cloned()
+            .map(|mut item| {
+                if item.is_friends() {
+                    item.visible = true;
+                } else if item.id == id {
+                    item.visible = visible;
+                }
+                item
+            })
+            .collect();
+        self.save_layout(layout, cx);
+    }
+
+    /// `setActiveTab`: a tab starts with an empty filter; the Groups tab
+    /// asks for fresh instances (`useSidePanelActiveTab`).
+    fn set_active_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_tab == id {
+            return;
+        }
+        self.active_tab = id.to_string();
+        self.apply_placeholder(window, cx);
+        self.filter.update(cx, |s, cx| s.set_value("", window, cx));
+        if id == tabs::GROUPS {
+            if let Some(groups) = &self.groups {
+                groups.update(cx, |g, cx| g.load_saved(cx));
+            }
+            let backend = self.session.read(cx).backend.clone();
+            if let Some(backend) = backend {
+                cx.background_spawn(async move {
+                    let _ = backend
+                        .call_async(|h| async move { h.refresh_runtime_group_instances().await })
+                        .await;
+                })
+                .detach();
+            }
+        }
+        cx.notify();
+    }
+
+    /// The filter placeholder of the active tab.
+    fn apply_placeholder(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let key = if self.active_tab == tabs::GROUPS {
+            "side_panel.filter_groups"
+        } else if self
+            .layout
+            .iter()
+            .any(|i| i.id == self.active_tab && matches!(i.kind, TabKind::WorldRooms { .. }))
+        {
+            "side_panel.filter_instances"
+        } else {
+            "side_panel.filter_friends"
+        };
+        let text = t(key, cx);
+        self.filter
+            .update(cx, |s, cx| s.set_placeholder(text, window, cx));
+    }
+
+    /// `onOpenCustomTabsDialog`.
+    fn open_custom_tabs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let groups = self.session.read(cx).favorite_group_items.clone();
+        let panel = cx.entity().downgrade();
+        crate::dialogs::side_panel_tabs::open(
+            self.layout.clone(),
+            groups,
+            self.session.clone(),
+            self.world_rooms.clone(),
+            Rc::new(move |layout, cx| {
+                let _ = panel.update(cx, |panel, cx| panel.save_layout(layout, cx));
+            }),
+            window,
+            cx,
+        );
     }
 }
 
@@ -313,7 +468,7 @@ fn row_key(ix: usize, row: &Row) -> SharedString {
 /// `StaticSidebarLocation` / `getLocationText`: the region badge, then
 /// "World · Access", "Private", "Traveling" or "Offline" (age-gated
 /// instances: a lock and "Age restricted").
-fn location_line(
+pub(crate) fn location_line(
     tag: &str,
     traveling_to: &str,
     session: &Entity<Session>,
@@ -1233,131 +1388,79 @@ fn settings_content(
 }
 
 impl SidePanel {
-    /// `SidePanelSelfHeader`: `ml-2 pt-4 pb-2 pl-2`, the user's avatar,
-    /// name with a chevron, and the status description.
-    fn self_header(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = theme(cx).palette().clone();
-        let s = self.session.read(cx);
-        let user = &s.current_user;
-        let me = Friend::from_record(user, user.get("$presence").filter(|v| v.is_object()))?;
-        let name_color = trust_color(me.trust, &s.preferences);
-        let dot = user
-            .get("$presence")
-            .filter(|v| v.is_object())
-            .and_then(|_| status_dot(&me.presence, &me.status, &p));
-        let url = image_url(&me.icon_url, 64, &s.endpoint);
-        let description = me.status_description.clone();
-        let muted = p.get("content-tertiary");
-        let hover = p.get("state-hover-surface");
-        Some(
-            div()
-                .flex_none()
-                .flex()
-                .items_center()
-                .ml(px(8.))
-                .pt(px(16.))
-                .pb(px(8.))
-                .pl(px(8.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .items_center()
-                        .gap(px(10.))
-                        .mr(px(6.))
-                        .p(px(6.))
-                        .rounded(px(10.))
-                        .child(UserStatusAvatar::sized(url, 40.).dot(dot))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(2.))
-                                        .min_w(px(0.))
-                                        .text_color(muted)
-                                        .child(
-                                            div()
-                                                .truncate()
-                                                .text_size(px(text::SM))
-                                                .line_height(px(20.))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(name_color)
-                                                .child(me.shown_name().to_string()),
-                                        )
-                                        .child(icon("chevron-down", 14., muted)),
-                                )
-                                .child(
-                                    div()
-                                        .h(px(16.))
-                                        .truncate()
-                                        .text_size(px(text::XS))
-                                        .line_height(px(16.))
-                                        .text_color(if description.is_empty() {
-                                            p.get("content-disabled")
-                                        } else {
-                                            p.get("content-secondary")
-                                        })
-                                        .child(if description.is_empty() {
-                                            t("component.friends_sidebar.modal.edit_status_description", cx).to_string()
-                                        } else {
-                                            description
-                                        }),
-                                ),
-                        ),
-                )
-                // `SidePanelSelfAccountMenu`: `w-9`, a ghost `icon-sm`
-                // `MoreHorizontal`.
-                .child(
-                    div().flex_none().flex().justify_center().w(px(36.)).child(Tooltip::new(
-                        "self-more",
-                        div()
-                            .id("self-more-button")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(32.))
-                            .rounded(radius_md())
-                            .cursor_pointer()
-                            .hover(move |s| s.bg(hover))
-                            .child(icon("ellipsis", 16., p.get("muted-foreground"))),
-                        t("side_panel.self_more_actions", cx),
-                    )),
-                )
-                .into_any_element(),
-        )
+    /// The visible tabs of the layout, and the active one among them
+    /// (`useSidePanelTabData`: the first tab when the active one is gone).
+    fn visible_tabs(&self) -> Vec<TabItem> {
+        tabs::visible_tabs(&self.layout)
     }
 
-    /// The tab rail: `w-9 py-1.5 gap-0.5`, the Friends tab (online count),
-    /// Groups, the custom-tabs `+`, and the settings button at the bottom.
+    /// The tab rail: `w-9 py-1.5 gap-0.5`, a tab per visible layout item
+    /// (Friends with the online count, Groups, favourite collections and
+    /// world rooms), the custom-tabs `+`, and the settings button at the
+    /// bottom. Right click a tab to hide it or configure the tabs.
     fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let s = self.session.read(cx);
-        let online = s
-            .roster
-            .friends
-            .values()
-            .filter(|f| f.presence.section() == roster::Section::Online)
-            .count();
-        let total = s.roster.friends.len();
-        let groups = s.group_instance_count;
+        let (online, total, groups) = {
+            let s = self.session.read(cx);
+            (
+                s.roster
+                    .friends
+                    .values()
+                    .filter(|f| f.presence.section() == roster::Section::Online)
+                    .count(),
+                s.roster.friends.len(),
+                s.group_instance_count,
+            )
+        };
         let fg = p.get("foreground");
         let muted = p.get("muted-foreground");
         let hover = p.get("state-hover-surface");
-        let tab = |id: &'static str,
-                   icon_name: &'static str,
-                   label: Option<String>,
-                   active: bool,
-                   tip: SharedString| {
+        let panel_weak = cx.entity().downgrade();
+        let mut tab_els: Vec<AnyElement> = Vec::new();
+        for item in self.visible_tabs() {
+            let active = item.id == self.active_tab;
+            let color = if active { fg } else { muted };
+            let label = item.label(cx);
+            let (content, tip): (AnyElement, SharedString) = match &item.kind {
+                TabKind::Friends => (
+                    rail_content(
+                        icon(&tabs::glyph(&item.icon), 18., color).into_any_element(),
+                        Some(online.to_string()),
+                    ),
+                    format!("{label} {online}/{total}").into(),
+                ),
+                TabKind::Groups => (
+                    rail_content(
+                        icon(&tabs::glyph(&item.icon), 18., color).into_any_element(),
+                        Some(groups.to_string()),
+                    ),
+                    format!("{label} {groups}").into(),
+                ),
+                TabKind::Favorites { sources, .. } => {
+                    let count = tabs::collection_count(sources, &self.session.read(cx).roster);
+                    (
+                        rail_content(
+                            icon(&tabs::glyph(&item.icon), 18., color).into_any_element(),
+                            Some(count.to_string()),
+                        ),
+                        format!("{label} {count}").into(),
+                    )
+                }
+                TabKind::WorldRooms { world_id, .. } => {
+                    let session = self.session.clone();
+                    let cover = self.world_rooms.cover(world_id, 18., &session, cx);
+                    let count = self.world_rooms.count(world_id, &session, cx);
+                    (
+                        rail_content(cover, count.map(|n| n.to_string())),
+                        label.clone().into(),
+                    )
+                }
+            };
+            let id = SharedString::from(format!("rail-tab-{}", item.id));
+            let click_id = item.id.clone();
+            let click_panel = panel_weak.clone();
             let button = div()
-                .id(id)
+                .id(id.clone())
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1367,17 +1470,64 @@ impl SidePanel {
                 .py(px(6.))
                 .rounded(radius_md())
                 .cursor_pointer()
-                .text_color(if active { fg } else { muted })
+                .text_color(color)
                 .when(active, |el| el.bg(p.get("secondary")))
                 .when(!active, |el| el.hover(move |s| s.bg(hover)))
-                .child(icon(icon_name, 18., if active { fg } else { muted }))
-                .when_some(label, |el, label| {
-                    el.child(div().text_size(px(10.)).line_height(px(10.)).child(label))
+                .child(content)
+                .on_click(move |_, window, cx| {
+                    let _ = click_panel
+                        .update(cx, |panel, cx| panel.set_active_tab(&click_id, window, cx));
                 });
-            Tooltip::new(id, button, tip)
-                .side(Side::Left)
-                .into_any_element()
-        };
+            // `ContextMenuContent`: hide (not Friends), then Customize tabs.
+            let menu_panel = panel_weak.clone();
+            let (hide_id, hide_key, can_hide) = (
+                item.id.clone(),
+                if item.kind == TabKind::Groups {
+                    "side_panel.settings.custom_tabs.hide_groups"
+                } else {
+                    "side_panel.settings.custom_tabs.hide_tab"
+                },
+                !item.is_friends(),
+            );
+            let button = ContextMenu::deferred(
+                SharedString::from(format!("rail-tab-menu-{}", item.id)),
+                button,
+                move |_, cx| {
+                    use vrcx_0_native_kit::overlay::{MenuEntry, MenuItem};
+                    let mut entries: Vec<MenuEntry> = Vec::new();
+                    if can_hide {
+                        let (panel, id) = (menu_panel.clone(), hide_id.clone());
+                        entries.push(
+                            MenuItem::new(t(hide_key, cx))
+                                .icon("eye-off")
+                                .on_select(move |_, cx| {
+                                    let _ =
+                                        panel.update(cx, |p, cx| p.set_tab_visible(&id, false, cx));
+                                })
+                                .into(),
+                        );
+                        entries.push(MenuEntry::Separator);
+                    }
+                    let panel = menu_panel.clone();
+                    entries.push(
+                        MenuItem::new(t("side_panel.settings.custom_tabs.configure", cx))
+                            .icon("sliders-horizontal")
+                            .on_select(move |window, cx| {
+                                let _ = panel.update(cx, |p, cx| p.open_custom_tabs(window, cx));
+                            })
+                            .into(),
+                    );
+                    entries
+                },
+            )
+            .width(176.);
+            tab_els.push(
+                Tooltip::new(id, button, tip)
+                    .side(Side::Left)
+                    .into_any_element(),
+            );
+        }
+        let plus_panel = panel_weak.clone();
         let plus = div()
             .id("rail-plus")
             .flex()
@@ -1387,7 +1537,10 @@ impl SidePanel {
             .rounded(radius_md())
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
-            .child(icon("plus", 16., muted));
+            .child(icon("plus", 16., muted))
+            .on_click(move |_, window, cx| {
+                let _ = plus_panel.update(cx, |p, cx| p.open_custom_tabs(window, cx));
+            });
         let panel = cx.entity();
         let view = {
             let s = self.session.read(cx);
@@ -1433,20 +1586,7 @@ impl SidePanel {
             .gap(px(2.))
             .w(px(36.))
             .py(px(6.))
-            .child(tab(
-                "rail-friends",
-                "user-round",
-                Some(online.to_string()),
-                true,
-                format!("{} {online}/{total}", t("side_panel.friends", cx)).into(),
-            ))
-            .child(tab(
-                "rail-groups",
-                "users-round",
-                Some(groups.to_string()),
-                false,
-                format!("{} {groups}", t("side_panel.groups", cx)).into(),
-            ))
+            .children(tab_els)
             .child(
                 Tooltip::new(
                     "rail-plus-tip",
@@ -1460,11 +1600,38 @@ impl SidePanel {
     }
 }
 
+/// A rail tab's icon (or cover) over its count (`text-[10px]`).
+fn rail_content(glyph: AnyElement, count: Option<String>) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(2.))
+        .child(glyph)
+        .when_some(count, |el, count| {
+            el.child(div().text_size(px(10.)).line_height(px(10.)).child(count))
+        })
+        .into_any_element()
+}
+
 impl Render for SidePanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_layout(cx);
+        // The first visible tab when the active one is hidden or gone.
+        let visible = self.visible_tabs();
+        if !visible.iter().any(|t| t.id == self.active_tab) {
+            if let Some(first) = visible.first() {
+                let id = first.id.clone();
+                self.set_active_tab(&id, window, cx);
+            }
+        }
+        let active_kind = visible
+            .iter()
+            .find(|t| t.id == self.active_tab)
+            .map(|t| t.kind.clone());
         self.sync_rows(cx);
         let p = theme(cx).palette().clone();
-        let header = self.self_header(cx);
+        let header = crate::sidepanel_self::header(&self.session, window, cx);
 
         let (rows, session, panel) = (
             self.rows.clone(),
@@ -1540,6 +1707,57 @@ impl Render for SidePanel {
         })
         .padding(0., 0., 0.);
 
+        // The active tab's body: the friends list (also a favourite tab's),
+        // the Groups tab or a world's rooms.
+        let body: AnyElement = match active_kind {
+            Some(TabKind::Groups) => {
+                let (session, filter) = (self.session.clone(), self.filter.clone());
+                let groups = self
+                    .groups
+                    .get_or_insert_with(|| cx.new(|cx| GroupsTab::new(session, filter, window, cx)))
+                    .clone();
+                groups.into_any_element()
+            }
+            Some(TabKind::WorldRooms { world_id, .. }) => {
+                let (session, filter, store) = (
+                    self.session.clone(),
+                    self.filter.clone(),
+                    self.world_rooms.clone(),
+                );
+                let key = world_id.clone();
+                let tab = self
+                    .world_tabs
+                    .entry(key)
+                    .or_insert_with(|| {
+                        cx.new(|cx| {
+                            WorldRoomsTab::new(session, store, world_id, filter, window, cx)
+                        })
+                    })
+                    .clone();
+                tab.into_any_element()
+            }
+            Some(TabKind::Favorites { sources, .. }) => {
+                let empty = tabs::collection_count(&sources, &self.session.read(cx).roster) == 0
+                    && self.session.read(cx).roster.loaded;
+                let message = empty.then(|| {
+                    div().px(px(6.)).pt(px(4.)).child(sidebar_message(
+                        t(
+                            "side_panel.settings.custom_tabs.empty_favorite_collection",
+                            cx,
+                        ),
+                        cx,
+                    ))
+                });
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .children(message)
+                    .child(div().flex_1().min_h(px(0.)).child(list))
+                    .into_any_element()
+            }
+            _ => list.into_any_element(),
+        };
         let empty_query = self.filter.read(cx).value().is_empty();
         let clear = {
             let filter = self.filter.clone();
@@ -1576,7 +1794,7 @@ impl Render for SidePanel {
             .flex()
             .flex_col()
             .overflow_hidden()
-            .children(header)
+            .child(header)
             .child(
                 div()
                     .flex()
@@ -1603,7 +1821,7 @@ impl Render for SidePanel {
                                     .pl(px(2.))
                                     .child(filter),
                             )
-                            .child(div().flex_1().min_h(px(0.)).w(relative(1.)).child(list)),
+                            .child(div().flex_1().min_h(px(0.)).w(relative(1.)).child(body)),
                     )
                     .child(self.rail(cx)),
             )

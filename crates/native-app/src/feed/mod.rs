@@ -6,6 +6,7 @@
 //! search, scope or date range is set, the paginated results table
 //! (`FeedTableShell`).
 
+mod avatar_author;
 mod cells;
 mod columns;
 mod columns_manager;

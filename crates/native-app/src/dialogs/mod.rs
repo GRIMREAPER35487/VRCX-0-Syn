@@ -11,6 +11,9 @@ mod instance_history;
 /// `pub` for the shell: the title bar and Ctrl+K / Ctrl+D open it.
 pub mod quick_search;
 pub mod side_panel_group_order;
+pub mod side_panel_tabs;
+/// `pub` for the side panel's self header, which opens it and shares `save_user`.
+pub mod social_status;
 mod user;
 
 use crate::entity::actions::EntityActions;

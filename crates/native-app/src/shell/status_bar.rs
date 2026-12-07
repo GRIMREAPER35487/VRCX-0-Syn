@@ -5,15 +5,21 @@
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, point, Anchor, Animation, AnimationExt, BoxShadow, Div, Keystroke, Stateful,
+    anchored, deferred, point, Anchor, Animation, AnimationExt, BoxShadow, Div, Keystroke,
+    Stateful, WeakEntity,
 };
 use serde_json::{Map, Value};
-use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::components::{kbd, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
     format_date_time, format_duration, DateOptions, DatePrefs, MonthStyle, Numeric,
 };
 use vrcx_0_native_kit::i18n::t_with;
-use vrcx_0_native_kit::overlay::{popover_header, ContextMenu, MenuEntry, SubMenu};
+use vrcx_0_native_kit::overlay::{
+    popover_header, Align, ContextMenu, HoverCard, MenuEntry, SubMenu,
+};
+use vrcx_0_native_kit::panels::Toaster;
+use vrcx_0_runtime_host_desktop::notification::NotificationDoNotDisturbMode;
+use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use crate::entity::text::date_prefs;
 use crate::session::{now_ms, InstanceQueue};
@@ -87,40 +93,7 @@ impl Shell {
                 .then(|| self.instance_queue_segment(cx))
                 .flatten(),
         ];
-        let s = self.session.read(cx);
-        let toggle = |id: &'static str, name: &str, active: bool| -> AnyElement {
-            let fg = if active {
-                p.get("foreground")
-            } else {
-                p.get("muted-foreground")
-            };
-            let hover = if active {
-                p.get("state-selected-hover-surface")
-            } else {
-                p.get("muted")
-            };
-            div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .justify_center()
-                .size(px(24.))
-                .cursor_pointer()
-                .when(active, |el| el.bg(p.get("state-selected-surface")))
-                .hover(move |st| st.bg(hover))
-                .child(icon(name, 16., fg))
-                .into_any_element()
-        };
-        let anc = &s.ancillary;
-        let flag = |ptr: &str| {
-            anc.pointer(ptr)
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false)
-        };
-        let widget = flag("/desktopWidgetState/enabled");
-        let dnd = flag("/notificationDoNotDisturbState/active");
-        let isolation = flag("/gameIsolationState/enabled");
+        let toggles = self.status_toggles(cx);
         let muted = p.get("muted-foreground");
         let bar = div()
             .flex()
@@ -149,16 +122,7 @@ impl Shell {
                     .gap(px(4.))
                     .text_color(muted)
                     .children(zoom)
-                    .child(toggle("sb-widget", "picture-in-picture-2", widget))
-                    .child(toggle("sb-offline", "cloud-off", false))
-                    .child(toggle("sb-chatbox", "message-square", false))
-                    .child(toggle(
-                        "sb-dnd",
-                        if dnd { "bell-off" } else { "bell-minus" },
-                        dnd,
-                    ))
-                    .child(toggle("sb-isolation", "unlink", isolation))
-                    .child(toggle("sb-background", "minimize-2", false)),
+                    .children(toggles),
             );
         let session = self.session.clone();
         // `ContextMenuContent className="w-52"`.
@@ -333,6 +297,11 @@ impl Shell {
         let m = &keystroke.modifiers;
         if keystroke.key == "escape" && self.zoom_open {
             self.zoom_open = false;
+            cx.notify();
+            return true;
+        }
+        if keystroke.key == "escape" && self.isolation_open {
+            self.isolation_open = false;
             cx.notify();
             return true;
         }
@@ -1136,4 +1105,1116 @@ fn open_status_page(session: &Entity<Session>, cx: &mut App) {
         .detach();
     }
     cx.open_url(LINK_VRCHAT_STATUS);
+}
+
+// ------------------------------------------------------- Icon toggles
+
+/// `updating` per toggle.
+const BUSY_WIDGET: u8 = 1;
+const BUSY_CHATBOX: u8 = 2;
+const BUSY_DND: u8 = 4;
+const BUSY_ISOLATION: u8 = 8;
+
+/// `GameIsolationToggle`'s `EFFECT_KEYS`.
+const ISOLATION_EFFECTS: [&str; 4] = [
+    "game_isolation.effect_game_log",
+    "game_isolation.effect_presence",
+    "game_isolation.effect_vr",
+    "game_isolation.effect_automation",
+];
+
+/// What an update request needs once it finishes.
+#[derive(Clone)]
+struct UpdateCtx {
+    shell: WeakEntity<Shell>,
+    session: Entity<Session>,
+    toaster: Entity<Toaster>,
+}
+
+/// The shared `update(request)` of the toggles: marks the toggle busy, runs
+/// `call` on the runtime, stores the returned snapshot under `key` in the
+/// session's ancillary state, and toasts the error (or `success`).
+#[allow(clippy::too_many_arguments)]
+fn run_update<T, E>(
+    ctx: &UpdateCtx,
+    bit: u8,
+    key: &'static str,
+    failed: SharedString,
+    success: Option<SharedString>,
+    close_isolation: bool,
+    call: impl FnOnce(&DesktopRuntimeHostState) -> Result<T, E> + Send + 'static,
+    cx: &mut App,
+) where
+    T: serde::Serialize + Send + 'static,
+    E: std::fmt::Display + Send + 'static,
+{
+    let Some(backend) = ctx.session.read(cx).backend.clone() else {
+        return;
+    };
+    let started = ctx
+        .shell
+        .update(cx, |shell, cx| {
+            if shell.toggles_busy & bit != 0 {
+                return false;
+            }
+            shell.toggles_busy |= bit;
+            cx.notify();
+            true
+        })
+        .unwrap_or(false);
+    if !started {
+        return;
+    }
+    let ctx = ctx.clone();
+    cx.spawn(async move |cx| {
+        let outcome: Result<Option<Value>, Option<String>> = match backend.call(call).await {
+            Some(Ok(value)) => Ok(serde_json::to_value(&value).ok()),
+            Some(Err(error)) => Err(Some(error.to_string())),
+            None => Err(None),
+        };
+        let ok = outcome.is_ok();
+        let _ = ctx.shell.update(cx, |shell, cx| {
+            shell.toggles_busy &= !bit;
+            if ok && close_isolation {
+                shell.isolation_open = false;
+            }
+            cx.notify();
+        });
+        match outcome {
+            Ok(value) => {
+                if let Some(value) = value {
+                    ctx.session.update(cx, |s, cx| {
+                        s.set_ancillary(key, &value);
+                        cx.notify();
+                    });
+                }
+                if let Some(title) = success {
+                    ctx.toaster.update(cx, |toaster, cx| {
+                        toaster.show(ToastOptions::new(ToastKind::Success, title), cx);
+                    });
+                }
+            }
+            Err(message) => {
+                let title = message
+                    .filter(|m| !m.is_empty())
+                    .map_or(failed, SharedString::from);
+                ctx.toaster.update(cx, |toaster, cx| {
+                    toaster.show(ToastOptions::new(ToastKind::Error, title), cx);
+                });
+            }
+        }
+    })
+    .detach();
+}
+
+/// The content of one `StatusBarHoverCard`.
+struct Card {
+    icon: &'static str,
+    title: SharedString,
+    state: Option<SharedString>,
+    description: Option<SharedString>,
+    click: Option<SharedString>,
+    right_click: Option<SharedString>,
+    /// `children`: the Chatbox preview.
+    preview: Option<SharedString>,
+}
+
+impl Card {
+    fn new(icon: &'static str, title: SharedString) -> Self {
+        Self {
+            icon,
+            title,
+            state: None,
+            description: None,
+            click: None,
+            right_click: None,
+            preview: None,
+        }
+    }
+}
+
+/// `StatusBarHoverCard`: `delay={400} closeDelay={100}`, `side="top"
+/// align="end"`, `w-72`. `labels` are the `Click` / `Right-click` keys.
+fn status_card(
+    id: &'static str,
+    trigger: impl IntoElement,
+    card: Card,
+    labels: (SharedString, SharedString),
+) -> HoverCard {
+    HoverCard::new(id, trigger)
+        .side(Side::Top)
+        .align(Align::End)
+        .width(288.)
+        .delays(Duration::from_millis(400), Duration::from_millis(100))
+        .content(move |_, cx| {
+            let p = theme(cx).palette().clone();
+            let muted = p.get("muted-foreground");
+            let hint = |key: SharedString, text: SharedString| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(kbd(key, cx))
+                    .child(div().text_color(muted).child(text))
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .text_size(px(text::XS))
+                .line_height(px(text::XS_LINE))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon(card.icon, 16., muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(text::SM))
+                                .line_height(px(text::SM_LINE))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(card.title.clone()),
+                        )
+                        .children(
+                            card.state
+                                .clone()
+                                .map(|state| div().flex_none().text_color(muted).child(state)),
+                        ),
+                )
+                .children(
+                    card.description
+                        .clone()
+                        .map(|text| div().text_color(muted).child(text)),
+                )
+                .children(card.preview.clone().map(|preview| {
+                    div()
+                        .rounded(radius_md())
+                        .bg(p.alpha("muted", 50.))
+                        .px(px(8.))
+                        .py(px(6.))
+                        .child(preview)
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .pt(px(8.))
+                        .border_t_1()
+                        .border_color(p.get("border"))
+                        .children(card.click.clone().map(|text| hint(labels.0.clone(), text)))
+                        .children(
+                            card.right_click
+                                .clone()
+                                .map(|text| hint(labels.1.clone(), text)),
+                        ),
+                )
+        })
+}
+
+/// The icon button of a toggle: `size-6 rounded-none`, `state-selected-*`
+/// when `active`, half opacity while `busy`.
+fn toggle_button(
+    id: &'static str,
+    name: &str,
+    active: bool,
+    busy: bool,
+    p: &Palette,
+) -> Stateful<Div> {
+    let fg = if active {
+        p.get("foreground")
+    } else {
+        p.get("muted-foreground")
+    };
+    let hover = if active {
+        p.get("state-selected-hover-surface")
+    } else {
+        p.get("muted")
+    };
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(24.))
+        .cursor_pointer()
+        .when(active, |el| el.bg(p.get("state-selected-surface")))
+        .when(busy, |el| el.opacity(0.5))
+        .hover(move |st| st.bg(hover))
+        .child(icon(name, 16., fg))
+}
+
+/// `ancillary` as a bool.
+fn flag(anc: &Value, pointer: &str) -> bool {
+    anc.pointer(pointer)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// `chatboxStatusLabelKey`.
+fn chatbox_status_key(status: &Value) -> &'static str {
+    match status.get("pauseReason").and_then(Value::as_str) {
+        Some("disabled") => return "view.tools.chatbox.status.off",
+        Some("isolated") => return "view.tools.chatbox.status.isolated",
+        Some("gameNotRunning") => return "view.tools.chatbox.status.game_not_running",
+        _ => {}
+    }
+    match status.get("activity").and_then(Value::as_str) {
+        Some("status") => "view.tools.chatbox.status.showing",
+        Some("manual") => "view.tools.chatbox.status.manual",
+        Some("afk") => "view.tools.chatbox.status.afk",
+        _ => "view.tools.chatbox.status.off",
+    }
+}
+
+/// A page's lines as the menu shows them: whitespace collapsed, `" / "`
+/// between lines (the web truncates by width; this cuts at 24 chars).
+fn page_summary(page: &Value) -> String {
+    let joined = page
+        .get("lines")
+        .and_then(Value::as_array)
+        .map(|lines| {
+            lines
+                .iter()
+                .filter_map(|line| line.get("template").and_then(Value::as_str))
+                .map(|t| t.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .unwrap_or_default();
+    const MAX: usize = 24;
+    if joined.chars().count() > MAX {
+        let cut: String = joined.chars().take(MAX).collect();
+        format!("{cut}\u{2026}")
+    } else {
+        joined
+    }
+}
+
+impl Shell {
+    fn update_ctx(&self, cx: &mut Context<Self>) -> UpdateCtx {
+        UpdateCtx {
+            shell: cx.entity().downgrade(),
+            session: self.session.clone(),
+            toaster: self.toaster.clone(),
+        }
+    }
+
+    fn card_labels(cx: &App) -> (SharedString, SharedString) {
+        (
+            t("status_bar.card.click", cx),
+            t("status_bar.card.right_click", cx),
+        )
+    }
+
+    /// The icon buttons at the right end: `DesktopWidgetToggle`,
+    /// `OfflineRecordIndicator`, `ChatboxToggle`, `DoNotDisturbMenu`,
+    /// `GameIsolationToggle` and `BackgroundModeButton`.
+    fn status_toggles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let (anc, signed_in) = {
+            let s = self.session.read(cx);
+            (s.ancillary.clone(), !s.user_id.is_empty())
+        };
+        let available = anc
+            .get("gameProcessSnapshot")
+            .is_some_and(|g| g.is_object());
+        let mut out = Vec::new();
+        if flag(&anc, "/desktopWidgetState/supported") {
+            out.push(self.desktop_widget_toggle(&anc, cx));
+        }
+        if signed_in {
+            out.push(self.offline_record_indicator(cx));
+        }
+        if available && anc.get("chatboxConfig").is_some_and(|c| c.is_object()) {
+            out.push(self.chatbox_toggle(&anc, cx));
+        }
+        out.push(self.do_not_disturb_menu(&anc, cx));
+        if available {
+            out.push(self.game_isolation_toggle(&anc, cx));
+        }
+        out.push(self.background_mode_button(cx));
+        out
+    }
+
+    /// `DesktopWidgetToggle`.
+    fn desktop_widget_toggle(&self, anc: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let enabled = flag(anc, "/desktopWidgetState/enabled");
+        let pinned = flag(anc, "/desktopWidgetState/pinned");
+        let click_through = flag(anc, "/desktopWidgetState/clickThrough");
+        let busy = self.toggles_busy & BUSY_WIDGET != 0;
+        let ctx = self.update_ctx(cx);
+        let failed = t("status_bar.desktop_widget_failed", cx);
+        let set_enabled = {
+            let (ctx, failed) = (ctx.clone(), failed.clone());
+            move |next: bool, cx: &mut App| {
+                run_update(
+                    &ctx,
+                    BUSY_WIDGET,
+                    "desktopWidgetState",
+                    failed.clone(),
+                    None,
+                    false,
+                    move |h| h.desktop_widget().set_enabled(next),
+                    cx,
+                )
+            }
+        };
+        let state = match (enabled, click_through) {
+            (false, _) => t("status_bar.card.off", cx),
+            (true, true) => t("status_bar.card.on_click_through", cx),
+            (true, false) => t("status_bar.card.on", cx),
+        };
+        let mut card = Card::new("picture-in-picture-2", t("desktop_widget.title", cx));
+        card.state = Some(state);
+        card.description = Some(t(
+            "view.settings.notifications.notifications.desktop_widget.description",
+            cx,
+        ));
+        card.click = Some(if enabled {
+            t("status_bar.card.turn_off", cx)
+        } else {
+            t("status_bar.card.turn_on", cx)
+        });
+        card.right_click = Some(t("status_bar.card.desktop_widget_right_click", cx));
+        let button = toggle_button("sb-widget", "picture-in-picture-2", enabled, busy, &p)
+            .on_click({
+                let set_enabled = set_enabled.clone();
+                move |_, _, cx| set_enabled(!enabled, cx)
+            });
+        let trigger = status_card("sb-widget-card", button, card, Self::card_labels(cx));
+        let entries: Vec<MenuEntry> = if enabled {
+            let session = self.session.clone();
+            let (pin_ctx, pin_failed) = (ctx.clone(), failed.clone());
+            let (through_ctx, through_failed) = (ctx.clone(), failed.clone());
+            vec![
+                Item::new(t("desktop_widget.tray.show", cx))
+                    .on_select(move |_, cx| {
+                        if let Some(backend) = session.read(cx).backend.clone() {
+                            cx.spawn(async move |_| {
+                                let _ = backend.call(|h| h.desktop_widget().bring_to_front()).await;
+                            })
+                            .detach();
+                        }
+                    })
+                    .into(),
+                Item::new(t("desktop_widget.menu.pin", cx))
+                    .checked(pinned)
+                    .disabled(busy)
+                    .on_select(move |_, cx| {
+                        run_update(
+                            &pin_ctx,
+                            BUSY_WIDGET,
+                            "desktopWidgetState",
+                            pin_failed.clone(),
+                            None,
+                            false,
+                            |h| h.desktop_widget().toggle_pinned(),
+                            cx,
+                        )
+                    })
+                    .into(),
+                Item::new(t("desktop_widget.menu.click_through", cx))
+                    .checked(click_through)
+                    .disabled(busy)
+                    .on_select(move |_, cx| {
+                        run_update(
+                            &through_ctx,
+                            BUSY_WIDGET,
+                            "desktopWidgetState",
+                            through_failed.clone(),
+                            None,
+                            false,
+                            |h| h.desktop_widget().toggle_click_through(),
+                            cx,
+                        )
+                    })
+                    .into(),
+                MenuEntry::Separator,
+                Item::new(t("desktop_widget.menu.close", cx))
+                    .disabled(busy)
+                    .on_select({
+                        let set_enabled = set_enabled.clone();
+                        move |_, cx| set_enabled(false, cx)
+                    })
+                    .into(),
+            ]
+        } else {
+            vec![Item::new(t("desktop_widget.tray.turn_on", cx))
+                .disabled(busy)
+                .on_select(move |_, cx| set_enabled(true, cx))
+                .into()]
+        };
+        // `ContextMenuContent className="w-48"`.
+        ContextMenu::new("sb-widget-menu", trigger)
+            .entries(entries)
+            .width(192.)
+            .into_any_element()
+    }
+
+    /// `OfflineRecordIndicator`. The recorder's health probe and sync
+    /// progress (`useOfflineRecordStore`) have no native source yet, so it
+    /// shows the inactive cloud (`CloudOffIcon`, level `ok`); the click
+    /// (`setSystemHostOpen('offlineRecordOpen')`) has no native dialog.
+    fn offline_record_indicator(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let mut card = Card::new("cloud-off", t("offline_record.header", cx));
+        card.description = Some(t("offline_record.tools_description", cx));
+        card.click = Some(t("status_bar.card.offline_record_click", cx));
+        let button = toggle_button("sb-offline", "cloud-off", false, false, &p);
+        status_card("sb-offline-card", button, card, Self::card_labels(cx)).into_any_element()
+    }
+
+    /// `ChatboxToggle`.
+    fn chatbox_toggle(&self, anc: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let config = anc.get("chatboxConfig").cloned().unwrap_or(Value::Null);
+        let status = anc.get("chatboxState").filter(|s| s.is_object()).cloned();
+        let busy = self.toggles_busy & BUSY_CHATBOX != 0;
+        let enabled = flag(&config, "/enabled");
+        let status_enabled = flag(&config, "/statusEnabled");
+        let paused = status
+            .as_ref()
+            .and_then(|s| s.get("pauseReason"))
+            .is_some_and(|r| !r.is_null());
+        let icon_name = match (enabled, paused) {
+            (true, true) => "message-square-dashed",
+            (true, false) => "message-square-text",
+            _ => "message-square",
+        };
+        let state_label = match &status {
+            Some(status) => t(chatbox_status_key(status), cx),
+            None if enabled => t("view.tools.chatbox.status.showing", cx),
+            None => t("view.tools.chatbox.status.off", cx),
+        };
+        let ctx = self.update_ctx(cx);
+        let failed = t("view.tools.chatbox.save_failed", cx);
+        let mut card = Card::new(icon_name, t("view.tools.chatbox.title", cx));
+        card.state = Some(state_label);
+        card.description = Some(t("view.tools.chatbox.description", cx));
+        card.click = Some(t("status_bar.card.chatbox_click", cx));
+        card.right_click = Some(t("status_bar.card.chatbox_right_click", cx));
+        card.preview = status
+            .as_ref()
+            .and_then(|s| s.get("preview"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(|s| SharedString::from(s.to_string()));
+        let button = toggle_button("sb-chatbox", icon_name, enabled, busy, &p).on_click({
+            let (ctx, failed) = (ctx.clone(), failed.clone());
+            move |_, _, cx| {
+                run_update(
+                    &ctx,
+                    BUSY_CHATBOX,
+                    "chatboxConfig",
+                    failed.clone(),
+                    None,
+                    false,
+                    move |h| h.chatbox().set_enabled(!enabled),
+                    cx,
+                )
+            }
+        });
+        let trigger = status_card("sb-chatbox-card", button, card, Self::card_labels(cx));
+        let mut entries: Vec<MenuEntry> =
+            vec![Item::new(t("view.tools.chatbox.pages.enabled", cx))
+                .checked(status_enabled)
+                .disabled(busy)
+                .on_select({
+                    let (ctx, failed) = (ctx.clone(), failed.clone());
+                    move |_, cx| {
+                        run_update(
+                            &ctx,
+                            BUSY_CHATBOX,
+                            "chatboxConfig",
+                            failed.clone(),
+                            None,
+                            false,
+                            move |h| h.chatbox().set_status_enabled(!status_enabled),
+                            cx,
+                        )
+                    }
+                })
+                .into()];
+        let pages = config
+            .get("pages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if !pages.is_empty() {
+            entries.push(MenuEntry::Separator);
+            entries.push(MenuEntry::Label(t("status_bar.chatbox_pages", cx)));
+            for (index, page) in pages.iter().enumerate() {
+                let id = page
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let page_enabled = flag(page, "/enabled");
+                let (ctx, failed) = (ctx.clone(), failed.clone());
+                let summary = page_summary(page);
+                let mut item = Item::new(t_with(
+                    "view.tools.chatbox.pages.page",
+                    &[("index", (index + 1).to_string())],
+                    cx,
+                ))
+                .checked(page_enabled)
+                .disabled(busy || !status_enabled)
+                .on_select(move |_, cx| {
+                    let id = id.clone();
+                    run_update(
+                        &ctx,
+                        BUSY_CHATBOX,
+                        "chatboxConfig",
+                        failed.clone(),
+                        None,
+                        false,
+                        move |h| h.chatbox().set_page_enabled(&id, !page_enabled),
+                        cx,
+                    )
+                });
+                if !summary.is_empty() {
+                    item = item.trailing_text(summary);
+                }
+                entries.push(item.into());
+            }
+        }
+        entries.push(MenuEntry::Separator);
+        let manual_afk = status.as_ref().is_some_and(|s| flag(s, "/manualAfk"));
+        entries.push(
+            Item::new(t("view.tools.chatbox.afk.go_afk", cx))
+                .checked(manual_afk)
+                .on_select({
+                    let session = self.session.clone();
+                    move |_, cx| {
+                        if let Some(backend) = session.read(cx).backend.clone() {
+                            cx.spawn(async move |_| {
+                                let _ = backend
+                                    .call(move |h| h.chatbox().set_manual_afk(!manual_afk))
+                                    .await;
+                            })
+                            .detach();
+                        }
+                    }
+                })
+                .into(),
+        );
+        entries.push(MenuEntry::Separator);
+        let shell = ctx.shell.clone();
+        entries.push(
+            Item::new(t("status_bar.chatbox_open", cx))
+                .on_select(move |_, cx| {
+                    let _ = shell.update(cx, |shell, cx| shell.select_entry("tool-chatbox", cx));
+                })
+                .into(),
+        );
+        // `ContextMenuContent className="w-64"`.
+        ContextMenu::new("sb-chatbox-menu", trigger)
+            .entries(entries)
+            .width(256.)
+            .into_any_element()
+    }
+
+    /// `DoNotDisturbMenu`: the mode dropdown (the web opens it above the
+    /// button, `side="top" align="end"`).
+    fn do_not_disturb_menu(&self, anc: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let mode = anc
+            .pointer("/notificationDoNotDisturbState/mode")
+            .and_then(Value::as_str)
+            .unwrap_or("off")
+            .to_string();
+        let ends_at = anc
+            .pointer("/notificationDoNotDisturbState/endsAt")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let busy = self.toggles_busy & BUSY_DND != 0;
+        let active = mode != "off";
+        let icon_name = if active { "bell-off" } else { "bell-minus" };
+        let mut state = if active {
+            t("status_bar.card.on", cx)
+        } else {
+            t("status_bar.card.off", cx)
+        };
+        if let Some(ends_at) = ends_at.filter(|_| mode != "untilStopped") {
+            let options = DateOptions::new()
+                .hour(Numeric::TwoDigit)
+                .minute(Numeric::TwoDigit);
+            let prefs = date_prefs(self.session.read(cx));
+            let time = format_date_time(ends_at.as_str(), &options, &prefs, None, "-");
+            state = t_with("status_bar.do_not_disturb_until", &[("time", time)], cx);
+        }
+        let ctx = self.update_ctx(cx);
+        let failed = t("status_bar.do_not_disturb_failed", cx);
+        let set_mode = move |next: NotificationDoNotDisturbMode| {
+            let (ctx, failed) = (ctx.clone(), failed.clone());
+            move |_: &mut Window, cx: &mut App| {
+                run_update(
+                    &ctx,
+                    BUSY_DND,
+                    "notificationDoNotDisturbState",
+                    failed.clone(),
+                    None,
+                    false,
+                    move |h| h.set_notification_do_not_disturb_mode(next),
+                    cx,
+                )
+            }
+        };
+        let modes = [
+            (
+                "oneHour",
+                "status_bar.do_not_disturb_one_hour",
+                NotificationDoNotDisturbMode::OneHour,
+            ),
+            (
+                "threeHours",
+                "status_bar.do_not_disturb_three_hours",
+                NotificationDoNotDisturbMode::ThreeHours,
+            ),
+            (
+                "untilStopped",
+                "status_bar.do_not_disturb_until_stopped",
+                NotificationDoNotDisturbMode::UntilStopped,
+            ),
+        ];
+        let mut entries: Vec<MenuEntry> = modes
+            .into_iter()
+            .map(|(name, label, next)| {
+                Item::new(t(label, cx))
+                    .checked(mode == name)
+                    .on_select(set_mode(next))
+                    .into()
+            })
+            .collect();
+        if active {
+            entries.push(MenuEntry::Separator);
+            entries.push(
+                Item::new(t("status_bar.do_not_disturb_turn_off", cx))
+                    .on_select(set_mode(NotificationDoNotDisturbMode::Off))
+                    .into(),
+            );
+        }
+        let fg = if active {
+            p.get("foreground")
+        } else {
+            p.get("muted-foreground")
+        };
+        let trigger = Button::new("sb-dnd", "")
+            .icon(icon_name)
+            .icon_size(16.)
+            .variant(if active {
+                ButtonVariant::ToolbarActive
+            } else {
+                ButtonVariant::Ghost
+            })
+            .size(ButtonSize::IconXs)
+            .text_color(fg)
+            .hover_text_color(fg)
+            .disabled(busy);
+        // `DropdownMenuContent className="w-44"`.
+        let menu = DropdownMenu::new("sb-dnd-menu", trigger)
+            .entries(entries)
+            .align(Align::End)
+            .width(176.);
+        let mut card = Card::new(icon_name, t("status_bar.do_not_disturb", cx));
+        card.state = Some(state);
+        card.description = Some(t(
+            "view.settings.notifications.notifications.do_not_disturb.description",
+            cx,
+        ));
+        card.click = Some(t("status_bar.card.do_not_disturb_click", cx));
+        status_card("sb-dnd-card", menu, card, Self::card_labels(cx)).into_any_element()
+    }
+
+    /// `GameIsolationToggle`: click turns it off, or opens the confirm
+    /// popover to turn it on; right click opens the popover either way.
+    fn game_isolation_toggle(&self, anc: &Value, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let enabled = flag(anc, "/gameIsolationState/enabled");
+        let busy = self.toggles_busy & BUSY_ISOLATION != 0;
+        let open = self.isolation_open;
+        let shell = cx.entity().downgrade();
+        let ctx = self.update_ctx(cx);
+        let mut card = Card::new("unlink", t("status_bar.game_isolation", cx));
+        card.state = Some(if enabled {
+            t("status_bar.card.on", cx)
+        } else {
+            t("status_bar.card.off", cx)
+        });
+        card.description = Some(t("status_bar.card.game_isolation_description", cx));
+        card.click = Some(if enabled {
+            t("status_bar.card.turn_off", cx)
+        } else {
+            t("status_bar.card.game_isolation_click", cx)
+        });
+        card.right_click = Some(t("status_bar.card.game_isolation_right_click", cx));
+        let failed = t("game_isolation.failed", cx);
+        let off_toast = self.isolation_off_toast(cx);
+        let button = toggle_button("sb-isolation", "unlink", enabled, busy, &p)
+            // A press outside the open popover closes it too, so this sets
+            // the state the press started from, flipped.
+            .on_mouse_down(gpui::MouseButton::Left, {
+                let shell = shell.clone();
+                move |_, _, cx| {
+                    if enabled || busy {
+                        return;
+                    }
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.isolation_open = !open;
+                        cx.notify();
+                    });
+                }
+            })
+            .on_mouse_down(gpui::MouseButton::Right, {
+                let shell = shell.clone();
+                move |_, _, cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.isolation_open = true;
+                        cx.notify();
+                    });
+                }
+            })
+            .on_click({
+                let ctx = ctx.clone();
+                move |_, _, cx| {
+                    if enabled {
+                        set_game_isolation(&ctx, false, failed.clone(), off_toast.clone(), cx);
+                    }
+                }
+            });
+        let card = status_card("sb-isolation-card", button, card, Self::card_labels(cx));
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .h(px(24.))
+            .child(card)
+            .when(open, |el| {
+                el.child(
+                    div().absolute().top_0().right_0().child(
+                        deferred(
+                            anchored()
+                                .anchor(Anchor::BottomRight)
+                                .offset(point(px(0.), px(-4.)))
+                                .snap_to_window_with_margin(px(8.))
+                                .child(self.isolation_popover(enabled, busy, cx)),
+                        )
+                        .with_priority(1),
+                    ),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The success toast for turning isolation off.
+    fn isolation_off_toast(&self, cx: &App) -> SharedString {
+        if self.session.read(cx).game_running {
+            t("game_isolation.toast_off_running", cx)
+        } else {
+            t("game_isolation.toast_off", cx)
+        }
+    }
+
+    /// `PopoverContent className="w-80 gap-3"` of `GameIsolationToggle`.
+    fn isolation_popover(&self, enabled: bool, busy: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let muted = p.get("muted-foreground");
+        let amber: Hsla = gpui::rgb(0xf59e0b).into();
+        let running = self.session.read(cx).game_running;
+        let shell = cx.entity().downgrade();
+        let ctx = self.update_ctx(cx);
+        let hint = if !running {
+            t("game_isolation.hint_before_launch", cx)
+        } else if enabled {
+            t("game_isolation.hint_running_active", cx)
+        } else {
+            t("game_isolation.hint_running_enable", cx)
+        };
+        let failed = t("game_isolation.failed", cx);
+        let toast = if enabled {
+            self.isolation_off_toast(cx)
+        } else {
+            t("game_isolation.toast_on", cx)
+        };
+        let small = |id: &'static str, label: SharedString, variant: ButtonVariant| {
+            Button::new(id, label).variant(variant).size(ButtonSize::Sm)
+        };
+        let title = if enabled {
+            t("game_isolation.active_title", cx)
+        } else {
+            t("game_isolation.confirm_title", cx)
+        };
+        let effects: Vec<AnyElement> = ISOLATION_EFFECTS
+            .iter()
+            .map(|key| {
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child("\u{2022}")
+                    .child(div().flex_1().min_w_0().child(t(key, cx)))
+                    .into_any_element()
+            })
+            .collect();
+        div()
+            .occlude()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .w(px(320.))
+            .p(px(10.))
+            .rounded(radius_lg())
+            .bg(p.get("popover"))
+            .text_color(p.get("popover-foreground"))
+            .text_size(px(text::SM))
+            .line_height(px(text::SM_LINE))
+            .shadow(popover_shadow(&p))
+            .on_mouse_down_out({
+                let shell = shell.clone();
+                move |_, _, cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.isolation_open = false;
+                        cx.notify();
+                    });
+                }
+            })
+            .child(
+                div()
+                    .flex()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .mt(px(2.))
+                            .flex_none()
+                            .child(icon("triangle-alert", 16., amber)),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(6.))
+                            .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                            .child(div().child(t("game_isolation.summary", cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .text_size(px(text::XS))
+                                    .line_height(px(text::XS_LINE))
+                                    .text_color(muted)
+                                    .children(effects),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(text::XS))
+                                    .line_height(px(text::XS_LINE))
+                                    .text_color(muted)
+                                    .child(t("game_isolation.unchanged", cx)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(text::XS))
+                                    .line_height(px(text::XS_LINE))
+                                    .text_color(if running { amber } else { muted })
+                                    .child(hint),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap(px(8.))
+                    .child(
+                        small(
+                            "sb-isolation-cancel",
+                            if enabled {
+                                t("game_isolation.close", cx)
+                            } else {
+                                t("game_isolation.cancel", cx)
+                            },
+                            ButtonVariant::Ghost,
+                        )
+                        .on_click({
+                            let shell = shell.clone();
+                            move |_, _, cx| {
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.isolation_open = false;
+                                    cx.notify();
+                                });
+                            }
+                        }),
+                    )
+                    .child(
+                        small(
+                            "sb-isolation-confirm",
+                            if enabled {
+                                t("game_isolation.turn_off", cx)
+                            } else {
+                                t("game_isolation.confirm", cx)
+                            },
+                            ButtonVariant::Default,
+                        )
+                        .disabled(busy)
+                        .on_click(move |_, _, cx| {
+                            set_game_isolation(&ctx, !enabled, failed.clone(), toast.clone(), cx);
+                        }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// `useGameIsolationAccountPrompt`: a toast while the account playing on
+    /// this PC and the signed-in one disagree with the isolation state.
+    pub(super) fn sync_isolation_prompt(&mut self, cx: &mut Context<Self>) {
+        let (available, user, game_user, name, enabled) = {
+            let s = self.session.read(cx);
+            let anc = &s.ancillary;
+            let text = |ptr: &str| {
+                anc.pointer(ptr)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            (
+                anc.get("gameProcessSnapshot")
+                    .is_some_and(|g| g.is_object()),
+                s.user_id.to_string(),
+                text("/gameIsolationState/localGameAccount/userId"),
+                text("/gameIsolationState/localGameAccount/displayName"),
+                flag(anc, "/gameIsolationState/enabled"),
+            )
+        };
+        let close = |this: &mut Self, cx: &mut Context<Self>| {
+            if let Some(id) = this.isolation_toast.take() {
+                this.toaster
+                    .update(cx, |toaster, cx| toaster.dismiss(id, cx));
+            }
+        };
+        if !available || user.is_empty() || game_user.is_empty() {
+            self.isolation_prompted = None;
+            close(self, cx);
+            return;
+        }
+        let other = game_user != user;
+        if other == enabled {
+            close(self, cx);
+            return;
+        }
+        let key = format!("{user}:{game_user}");
+        if self.isolation_prompted.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        self.isolation_prompted = Some(key);
+        close(self, cx);
+        let shell = cx.entity().downgrade();
+        let ctx = self.update_ctx(cx);
+        let options = if other {
+            ToastOptions::new(
+                ToastKind::Warning,
+                t_with(
+                    "game_isolation.prompt_other_account_title",
+                    &[("name", name)],
+                    cx,
+                ),
+            )
+            .description(t("game_isolation.prompt_other_account_description", cx))
+            .action(t("game_isolation.menu_item", cx), move |_, cx| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.isolation_open = true;
+                    cx.notify();
+                });
+            })
+        } else {
+            let failed = t("game_isolation.failed", cx);
+            let done = self.isolation_off_toast(cx);
+            ToastOptions::new(
+                ToastKind::Warning,
+                t("game_isolation.prompt_own_account_title", cx),
+            )
+            .description(t("game_isolation.prompt_own_account_description", cx))
+            .action(t("game_isolation.turn_off", cx), move |_, cx| {
+                set_game_isolation(&ctx, false, failed.clone(), done.clone(), cx);
+            })
+        };
+        let options = options.timeout(None).close_button();
+        let id = self
+            .toaster
+            .update(cx, |toaster, cx| toaster.show(options, cx));
+        self.isolation_toast = Some(id);
+    }
+
+    /// `BackgroundModeButton`: `startBackgroundModeForCurrentSession`.
+    fn background_mode_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let mut card = Card::new("minimize-2", t("status_bar.card.background_mode", cx));
+        card.description = Some(t("status_bar.card.background_mode_description", cx));
+        card.click = Some(t("status_bar.start_background_mode", cx));
+        let session = self.session.clone();
+        let toaster = self.toaster.clone();
+        let failed = t(
+            "component.app_status_bar.toast.failed_to_start_background_mode",
+            cx,
+        );
+        let button = toggle_button("sb-background", "minimize-2", false, false, &p).on_click(
+            move |_, _, cx| {
+                let Some(backend) = session.read(cx).backend.clone() else {
+                    return;
+                };
+                let (toaster, failed) = (toaster.clone(), failed.clone());
+                cx.spawn(async move |cx| {
+                    let result = backend
+                        .call_async(|h| async move {
+                            h.start_gui_backend_runtime(
+                                vrcx_0_application_core::GuiRuntimeMode::Background,
+                            )
+                            .await
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                        })
+                        .await;
+                    let message = match result {
+                        Some(Ok(())) => return,
+                        Some(Err(message)) if !message.is_empty() => SharedString::from(message),
+                        _ => failed,
+                    };
+                    toaster.update(cx, |toaster, cx| {
+                        toaster.show(ToastOptions::new(ToastKind::Error, message), cx);
+                    });
+                })
+                .detach();
+            },
+        );
+        status_card("sb-background-card", button, card, Self::card_labels(cx)).into_any_element()
+    }
+}
+
+/// `setEnabled` of `GameIsolationToggle`: the request, then the popover
+/// closes and `success` toasts.
+fn set_game_isolation(
+    ctx: &UpdateCtx,
+    next: bool,
+    failed: SharedString,
+    success: SharedString,
+    cx: &mut App,
+) {
+    run_update(
+        ctx,
+        BUSY_ISOLATION,
+        "gameIsolationState",
+        failed,
+        Some(success),
+        true,
+        move |h| h.set_game_isolation_enabled(next),
+        cx,
+    );
 }

@@ -55,6 +55,14 @@ pub struct Shell {
     zoom_open: bool,
     /// The last zoom shortcut toast (`ZOOM_TOAST_ID`).
     zoom_toast: Option<u64>,
+    /// Status bar toggles with a request running (`updating`), one bit each.
+    toggles_busy: u8,
+    /// `useGameIsolationCardStore().open`.
+    isolation_open: bool,
+    /// `useGameIsolationAccountPrompt`: the account pair already prompted
+    /// for, and its toast.
+    isolation_prompted: Option<String>,
+    isolation_toast: Option<u64>,
     /// The pointer is on a status bar segment whose tooltip shows a live
     /// timer (`useStatusNowMs`): the 1s tick redraws only then, or while the
     /// realtime retry countdown shows.
@@ -80,8 +88,9 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         sync_table_density(&session, cx);
-        cx.observe(&session, |_, session, cx| {
+        cx.observe(&session, |shell, session, cx| {
             sync_table_density(&session, cx);
+            shell.sync_isolation_prompt(cx);
             cx.notify()
         })
         .detach();
@@ -128,6 +137,10 @@ impl Shell {
             nav_resizing: false,
             zoom_open: false,
             zoom_toast: None,
+            toggles_busy: 0,
+            isolation_open: false,
+            isolation_prompted: None,
+            isolation_toast: None,
         }
     }
 }

@@ -14,8 +14,10 @@ use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuEntry, MenuItem, Side, Tooltip};
+use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme, Palette};
 
+use super::avatar_author::avatar_info;
 use super::diff::{word_diff, Mark};
 use crate::entity::friend_actions;
 use crate::entity::location::Location;
@@ -492,9 +494,14 @@ fn location_link(
         .into_any_element()
 }
 
-/// `AvatarInfoLine` without the author lookup: the name (or "unknown
-/// avatar"), a lock when it is the user's own, and the tags.
+/// `AvatarInfoLine`: the name (or "unknown avatar", or "Resolving avatar
+/// info" while the file metadata loads), a lock when it is the user's own,
+/// and the tags. The name opens the avatar's author.
+#[allow(clippy::too_many_arguments)]
 fn avatar_line(
+    id: SharedString,
+    session: &Entity<Session>,
+    image_url: &str,
     name: &str,
     tags: &Option<Vec<String>>,
     owner: &str,
@@ -504,12 +511,23 @@ fn avatar_line(
 ) -> AnyElement {
     let p = theme(cx).palette();
     let muted = p.get("muted-foreground");
+    let info = avatar_info(session, image_url, name, owner, cx);
+    let (owner, user) = (info.owner.clone(), user.trim().to_string());
     let own = !owner.is_empty() && !user.is_empty() && owner == user;
-    let label = if name.is_empty() {
+    let label = if info.resolving {
+        "Resolving avatar info".to_string()
+    } else if info.name.is_empty() {
         t("dialog.user.info.unknown_avatar", cx).to_string()
     } else {
-        name.to_string()
+        info.name.clone()
     };
+    let clickable = !image_url.trim().is_empty();
+    let title = info.name.clone();
+    let (resolving, failed) = (info.resolving, info.failed);
+    let unavailable = t("view.feed.error.avatar_author_unavailable", cx).to_string();
+    let private = t("view.feed.error.avatar_is_private_or_not_found", cx).to_string();
+    let unresolved = t("view.feed.toast.failed_to_resolve_avatar_author", cx).to_string();
+    let author = owner.clone();
     let tags = tags
         .as_ref()
         .filter(|t| show_tags && !t.is_empty())
@@ -531,7 +549,31 @@ fn avatar_line(
                 .gap(px(6.))
                 .min_w(px(0.))
                 .text_color(muted)
-                .child(div().truncate().child(label))
+                .child(
+                    div()
+                        .id(id)
+                        .truncate()
+                        .when(clickable, |el| {
+                            el.cursor_pointer().on_click(move |_, window, cx| {
+                                if resolving {
+                                    return;
+                                }
+                                let warn = |text: &str, kind: ToastKind, cx: &mut App| {
+                                    actions::toast(kind, text.to_string(), cx)
+                                };
+                                if failed {
+                                    warn(&unresolved, ToastKind::Error, cx);
+                                } else if author.is_empty() {
+                                    warn(&unavailable, ToastKind::Warning, cx);
+                                } else if author == user {
+                                    warn(&private, ToastKind::Warning, cx);
+                                } else {
+                                    actions::open_user((author.clone(), title.clone()), window, cx);
+                                }
+                            })
+                        })
+                        .child(label),
+                )
                 .when(own, |el| el.child(icon("lock", 16., muted))),
         )
         .when_some(tags, |el, tags| {
@@ -610,6 +652,9 @@ pub fn detail_cell(
             }
         }
         "Avatar" => avatar_line(
+            id,
+            session,
+            &s(&row.current_avatar_image_url),
             &s(&row.avatar_name),
             &row.current_avatar_tags,
             &s(&row.owner_id),
@@ -738,9 +783,12 @@ fn avatar_column(
     tags: &Option<Vec<String>>,
     owner: &str,
     user: &str,
+    session: &Entity<Session>,
     cx: &App,
 ) -> AnyElement {
     let p = theme(cx).palette();
+    let line_id: SharedString = format!("{id}-author").into();
+    let line_url = full.clone();
     let title = if name.is_empty() {
         label.clone()
     } else {
@@ -773,7 +821,9 @@ fn avatar_column(
                 })
                 .child(RemoteImage::new(SharedString::from(thumb)).rounded(8.)),
         )
-        .child(avatar_line(name, tags, owner, user, true, cx))
+        .child(avatar_line(
+            line_id, session, &line_url, name, tags, owner, user, true, cx,
+        ))
         .into_any_element()
 }
 
@@ -945,6 +995,7 @@ pub fn expanded_cell(
                     &row.previous_current_avatar_tags,
                     &s(&row.previous_owner_id),
                     &user,
+                    session,
                     cx,
                 )
             });
@@ -959,6 +1010,7 @@ pub fn expanded_cell(
                     &row.current_avatar_tags,
                     &s(&row.owner_id),
                     &user,
+                    session,
                     cx,
                 )
             });

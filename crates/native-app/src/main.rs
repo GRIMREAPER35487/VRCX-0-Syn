@@ -14,6 +14,9 @@ mod roster;
 mod session;
 mod shell;
 mod sidepanel;
+mod sidepanel_groups;
+mod sidepanel_self;
+mod sidepanel_tabs;
 
 use gpui::{
     point, prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
