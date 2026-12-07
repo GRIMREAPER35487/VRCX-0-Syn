@@ -834,7 +834,9 @@ impl Render for SelfHeader {
             .ml(px(8.))
             .pt(px(16.))
             .pb(px(8.))
-            .pl(px(8.))
+            // TSX `pl-2`, less 7px so the avatar lines up with the friend
+            // rows below (their native padding differs from the web's).
+            .pl(px(1.))
             .child(body)
             .child(
                 div()
