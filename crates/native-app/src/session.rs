@@ -42,6 +42,8 @@ pub struct Session {
     /// Config: `navIsCollapsed`, `rightSidebarOpen`.
     pub nav_collapsed: bool,
     pub right_sidebar_open: bool,
+    /// `rightSidebarWidth` (`clampSidePanelWidth`: 240..700, else 320).
+    pub right_sidebar_width: f32,
     /// `friendRosterStore` + `favoriteStore`.
     pub roster: Roster,
     /// `auth.currentUserSnapshot` with realtime patches applied.
@@ -76,6 +78,14 @@ pub struct Session {
 }
 
 /// `instanceLocationKey`: `world:instance` for a real instance.
+/// `clampSidePanelWidth`.
+pub fn clamp_side_panel_width(width: Option<f32>) -> f32 {
+    match width {
+        Some(w) if w.is_finite() => w.clamp(240., 700.),
+        _ => 320.,
+    }
+}
+
 pub fn instance_location_key(location: &str) -> Option<String> {
     let place = crate::roster::Place::parse(location.trim());
     (place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty())
@@ -256,16 +266,18 @@ impl Session {
                     let dashboards = h.config_string("VRCX_dashboardConfigs", "");
                     let collapsed = h.config_bool("navIsCollapsed", false);
                     let right = h.config_bool("rightSidebarOpen", true);
-                    (prefs, layout, dashboards, collapsed, right)
+                    let width = h.config_string("rightSidebarWidth", "");
+                    (prefs, layout, dashboards, collapsed, (right, width))
                 })
                 .await;
-            if let Some((prefs, layout, dashboards, collapsed, right)) = prefs {
+            if let Some((prefs, layout, dashboards, collapsed, (right, width))) = prefs {
                 let _ = session.update(cx, |s, cx| {
                     s.preferences = prefs.unwrap_or(Value::Null);
                     let center = s.pref_str("notificationLayout") == "notification-center";
                     s.nav = nav::load(&layout, &dashboards, center, |k| t(k, cx).to_string());
                     s.nav_collapsed = collapsed;
                     s.right_sidebar_open = right;
+                    s.right_sidebar_width = clamp_side_panel_width(width.trim().parse().ok());
                     cx.notify();
                 });
             }

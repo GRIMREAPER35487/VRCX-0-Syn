@@ -143,6 +143,7 @@ impl RenderOnce for SidebarMenuButton {
         let (rest, on, fill) = (idle(&p), hot(&p), p.get("sidebar-accent"));
         let active = self.active;
         let key = self.id.clone();
+        let (collapsed, label) = (self.collapsed, self.label.clone());
         let mut el = text_sm(div())
             .id(self.id)
             .group(group.clone())
@@ -198,7 +199,7 @@ impl RenderOnce for SidebarMenuButton {
         if let Some(f) = self.on_click {
             el = el.on_click(move |_: &ClickEvent, w, cx| f(w, cx));
         }
-        tab_stop(
+        let button = tab_stop(
             el,
             &key,
             Ring::Inset(p.get("sidebar-ring")),
@@ -206,8 +207,15 @@ impl RenderOnce for SidebarMenuButton {
             activate,
             window,
             cx,
-        )
-        .into_any_element()
+        );
+        // `tooltip` shows the label beside a collapsed rail.
+        if collapsed {
+            crate::overlay::Tooltip::new(SharedString::from(format!("{key:?}-tip")), button, label)
+                .side(crate::overlay::Side::Right)
+                .into_any_element()
+        } else {
+            button.into_any_element()
+        }
     }
 }
 

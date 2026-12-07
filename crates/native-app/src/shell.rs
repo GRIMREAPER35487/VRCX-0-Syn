@@ -27,9 +27,12 @@ const GUTTER_TOP: f32 = 6.;
 const GUTTER_BOTTOM: f32 = 10.;
 const GUTTER_COLLAPSED: f32 = 4.;
 const CONTENT_RADIUS: f32 = 10.;
-/// `ShellSidePanel`'s default width and resizer.
-const SIDE_PANEL_WIDTH: f32 = 320.;
+/// `ShellSidePanel`'s resizer.
 const SIDE_PANEL_RESIZER: f32 = 8.;
+/// `links` (`shared/constants/link.ts`).
+const LINK_GITHUB: &str = "https://github.com/Map1en/VRCX-0";
+const LINK_ISSUES: &str = "https://github.com/Map1en/VRCX-0/issues";
+const LINK_DISCORD: &str = "https://discord.gg/fehKP3SVPN";
 
 pub struct Shell {
     session: Entity<Session>,
@@ -40,6 +43,8 @@ pub struct Shell {
     main: AnyElementFactory,
     side: AnyElementFactory,
     toaster: Entity<vrcx_0_native_kit::panels::Toaster>,
+    /// The side panel resizer is being dragged.
+    resizing: bool,
 }
 
 /// Builds the routed page / side panel each frame.
@@ -74,6 +79,7 @@ impl Shell {
             folders: HashMap::new(),
             main,
             side,
+            resizing: false,
         }
     }
 }
@@ -179,13 +185,30 @@ impl Shell {
         let right_open = s.right_sidebar_open;
         let notification_center = s.pref_str("notificationLayout") == "notification-center";
 
+        let go = |route: &'static str| {
+            let shell = cx.entity().downgrade();
+            move |_: &mut Window, cx: &mut App| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.route = route.into();
+                    cx.notify();
+                });
+            }
+        };
+        let link = |url: &'static str| move |_: &mut Window, cx: &mut App| cx.open_url(url);
         let menus = ready.then(|| {
             let app = DropdownMenu::new("menu-app", MenubarTrigger::new("menu-app-t", "VRCX-0"))
                 .menubar()
-                .entry(Item::new(t("app_menu.settings", cx)))
-                .entry(Item::new(t("app.routes.themes", cx)))
+                .entry(Item::new(t("app_menu.settings", cx)).on_select(go("settings")))
+                .entry(Item::new(t("app.routes.themes", cx)).on_select(go("themes")))
                 .entry(Item::new(t("app_menu.check_updates", cx)))
-                .entry(Item::new(t("app_menu.restart", cx)))
+                // `runRestartApplication`: a new copy, then quit.
+                .entry(Item::new(t("app_menu.restart", cx)).on_select(|_, cx| {
+                    if let Ok(exe) = std::env::current_exe() {
+                        if std::process::Command::new(exe).spawn().is_ok() {
+                            cx.quit();
+                        }
+                    }
+                }))
                 .entry(Item::new(t("app_menu.start_background_mode", cx)))
                 .separator()
                 .entry(Item::new(t("app_menu.logout", cx)).destructive())
@@ -199,12 +222,12 @@ impl Shell {
             .entry(Item::new(t("nav_menu.changelog", cx)))
             .entry(Item::new(t("app_menu.keyboard_shortcuts", cx)))
             .separator()
-            .entry(Item::new(t("app_menu.send_feedback", cx)))
-            .entry(Item::new(t("app_menu.report_issue", cx)))
+            .entry(Item::new(t("app_menu.send_feedback", cx)).on_select(go("settings")))
+            .entry(Item::new(t("app_menu.report_issue", cx)).on_select(link(LINK_ISSUES)))
             .separator()
             .label(t("app_menu.community", cx))
-            .entry(Item::new("GitHub"))
-            .entry(Item::new("Discord"))
+            .entry(Item::new("GitHub").on_select(link(LINK_GITHUB)))
+            .entry(Item::new("Discord").on_select(link(LINK_DISCORD)))
             .separator()
             .entry(Item::new(t("app_menu.about", cx)).shortcut(env!("CARGO_PKG_VERSION")));
             div()
@@ -394,6 +417,21 @@ impl Shell {
             );
             cx.notify();
         });
+    }
+
+    /// `setSidePanelWidth`: clamped, stored when the drag ends.
+    fn set_side_width(&mut self, width: f32, save: bool, cx: &mut Context<Self>) {
+        let width = crate::session::clamp_side_panel_width(Some(width.round()));
+        self.session.update(cx, |s, cx| {
+            if s.right_sidebar_width != width {
+                s.right_sidebar_width = width;
+                cx.notify();
+            }
+            if save {
+                s.set_config(vec![("rightSidebarWidth", width.to_string())], cx);
+            }
+        });
+        cx.notify();
     }
 
     fn toggle_nav(&mut self, cx: &mut Context<Self>) {
@@ -681,10 +719,18 @@ fn segment(id: &'static str, text: SharedString, dot: Hsla, p: &Palette) -> AnyE
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
-        let (collapsed, right_open) = {
+        let (collapsed, right_open, side_width) = {
             let s = self.session.read(cx);
-            (s.nav_collapsed, s.right_sidebar_open)
+            // Before the config loads: the default width.
+            let width = if s.right_sidebar_width >= 240. {
+                s.right_sidebar_width
+            } else {
+                320.
+            };
+            (s.nav_collapsed, s.right_sidebar_open, width)
         };
+        let resizing = self.resizing;
+        let shell_for_resize = cx.entity().downgrade();
         let main = (self.main)(&self.route, window, cx);
         let side = right_open.then(|| (self.side)(&self.route, window, cx));
         let workspace = div()
@@ -737,10 +783,34 @@ impl Render for Shell {
             .when_some(side, |el, side| {
                 el.child(
                     div()
+                        .id("side-panel-resizer")
+                        .group("side-panel-resizer")
                         .relative()
                         .flex_none()
                         .w(px(SIDE_PANEL_RESIZER))
                         .h_full()
+                        .cursor_col_resize()
+                        .on_mouse_down(gpui::MouseButton::Left, {
+                            let shell = shell_for_resize.clone();
+                            move |_, _, cx| {
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.resizing = true;
+                                    cx.notify();
+                                });
+                                cx.stop_propagation();
+                            }
+                        })
+                        // Double click: back to the default width.
+                        .on_click({
+                            let shell = shell_for_resize.clone();
+                            move |ev, _, cx| {
+                                if ev.click_count() == 2 {
+                                    let _ = shell.update(cx, |shell, cx| {
+                                        shell.set_side_width(320., true, cx)
+                                    });
+                                }
+                            }
+                        })
                         .child(
                             div()
                                 .absolute()
@@ -748,19 +818,46 @@ impl Render for Shell {
                                 .bottom_0()
                                 .left(px(SIDE_PANEL_RESIZER / 2.))
                                 .w(px(1.))
-                                .bg(p.get("vrcx-0-workspace-divider")),
+                                .bg(if resizing {
+                                    p.get("ring")
+                                } else {
+                                    p.get("vrcx-0-workspace-divider")
+                                })
+                                .group_hover("side-panel-resizer", |s| s.bg(p.get("ring"))),
                         ),
                 )
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(SIDE_PANEL_WIDTH))
-                        .h_full()
-                        .child(side),
-                )
+                .child(div().flex_none().w(px(side_width)).h_full().child(side))
             });
+        let shell = cx.entity().downgrade();
+        let drag = shell.clone();
+        let drop = shell.clone();
         div()
             .size_full()
+            // The side panel resizer's drag: the panel ends at the window's
+            // right gutter, so its width follows the pointer.
+            .when(self.resizing, |el| {
+                el.cursor_col_resize()
+                    .on_mouse_move(move |ev: &gpui::MouseMoveEvent, window, cx| {
+                        let right = f32::from(window.viewport_size().width) - GUTTER;
+                        let width = right - f32::from(ev.position.x) - SIDE_PANEL_RESIZER / 2.;
+                        let _ = drag.update(cx, |shell, cx| shell.set_side_width(width, false, cx));
+                    })
+                    .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| {
+                        let _ = drop.update(cx, |shell, cx| {
+                            shell.resizing = false;
+                            let width = shell.session.read(cx).right_sidebar_width;
+                            shell.set_side_width(width, true, cx);
+                        });
+                    })
+            })
+            // `collapse-nav`: Ctrl+B (Cmd+B on macOS).
+            .on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+                let m = &ev.keystroke.modifiers;
+                if ev.keystroke.key == "b" && (m.control || m.platform) && !m.shift && !m.alt {
+                    let _ = shell.update(cx, |shell, cx| shell.toggle_nav(cx));
+                    cx.stop_propagation();
+                }
+            })
             .flex()
             .flex_col()
             .font_family(vrcx_0_native_kit::theme::FONT)
