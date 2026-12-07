@@ -5,17 +5,16 @@
 //! [`info_tab`]). The outward actions behind the header's menu live in
 //! [`actions`].
 //!
-//! The dialog draws itself on a deferred layer (priority 1: under the
-//! app's alert dialogs and over the page), so it only has to sit somewhere
-//! in the window's tree: the shell renders [`host`] once per frame.
+//! It opens on the app's dialog stack ([`super::host`]), under the app's
+//! alert dialogs and over the page.
 
 mod actions;
 mod header;
 mod info_tab;
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle,
-    Global, KeyDownEvent, MouseButton, SharedString, Subscription, Window,
+    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, SharedString, Size,
+    Subscription, Window,
 };
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, spinner};
@@ -24,7 +23,7 @@ use vrcx_0_native_kit::entity_dialog::{
     EntityDialogTwoColumnLayout, EntityRawJson,
 };
 use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::theme::{radius_xl, theme};
+use vrcx_0_native_kit::theme::theme;
 
 use crate::entity::hover_card::AppSession;
 use crate::roster::{Friend, Kind, Place, Presence};
@@ -33,14 +32,25 @@ use crate::session::Session;
 /// `OWNER_USER_ID`.
 pub(super) const OWNER_USER_ID: &str = "usr_63f57413-1470-4703-b655-50b7c0845414";
 
-/// The open user dialog, if any. A newer `openUserDialog` replaces it
-/// (the web keeps a breadcrumb trail; see the report).
-#[derive(Default)]
-pub struct UserDialogs {
-    view: Option<Entity<UserDialog>>,
+/// The user dialog's id on the dialog stack. A newer `openUserDialog`
+/// replaces the open one (the web keeps a breadcrumb trail; see the
+/// report).
+const DIALOG_ID: &str = "user-dialog";
+
+/// `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)]`.
+fn dialog_width(viewport: Size<Pixels>) -> f32 {
+    let vw = f32::from(viewport.width);
+    if vw >= 640. {
+        (vw * 0.96).min(1152.)
+    } else {
+        vw - 32.
+    }
 }
 
-impl Global for UserDialogs {}
+/// `max-h-[90vh]`, as a fixed height.
+fn dialog_height(viewport: Size<Pixels>) -> f32 {
+    (f32::from(viewport.height) * 0.9).max(200.)
+}
 
 /// `openUserDialog({ userId, title })`.
 pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut App) {
@@ -52,28 +62,13 @@ pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut Ap
         return;
     };
     let view = cx.new(|cx| UserDialog::new(user_id, title, session, cx));
-    let focus = view.read(cx).focus.clone();
-    cx.set_global(UserDialogs { view: Some(view) });
-    focus.focus(window, cx);
-    window.refresh();
-}
-
-/// `closeDialog`.
-pub fn close(window: &mut Window, cx: &mut App) {
-    if cx.try_global::<UserDialogs>().is_some() {
-        cx.set_global(UserDialogs::default());
-    }
-    window.refresh();
-}
-
-/// The open dialog, for the shell to render once per frame
-/// (`.children(crate::dialogs::user::host(window, cx))`, beside
-/// `modal_host`). Until the shell does, the dialog opens but is not drawn.
-pub fn host(_: &mut Window, cx: &mut App) -> Option<AnyElement> {
-    cx.try_global::<UserDialogs>()?
-        .view
-        .clone()
-        .map(|v| v.into_any_element())
+    super::host::open(
+        DIALOG_ID,
+        view,
+        super::host::DialogSpec::panel(dialog_width, dialog_height),
+        window,
+        cx,
+    );
 }
 
 // ------------------------------------------------------------ State
@@ -107,7 +102,6 @@ pub(super) struct Moderation {
 /// `UserDialogContent`'s state.
 pub struct UserDialog {
     pub(super) session: Entity<Session>,
-    focus: FocusHandle,
     pub(super) user_id: String,
     pub(super) title: String,
     pub(super) profile: Option<Value>,
@@ -158,7 +152,6 @@ impl UserDialog {
         let sub = cx.observe(&session, |_, _, cx| cx.notify());
         let mut this = Self {
             session,
-            focus: cx.focus_handle(),
             user_id,
             title,
             profile: None,
@@ -679,65 +672,6 @@ impl UserDialog {
 
 impl Render for UserDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme(cx).palette().clone();
-        let viewport = window.viewport_size();
-        let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
-        // `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)] max-h-[90vh]`.
-        let width = if vw >= 640. {
-            (vw * 0.96).min(1152.)
-        } else {
-            vw - 32.
-        };
-        let body = self.body(window, cx);
-        let surface = div()
-            .id("user-dialog-popup")
-            .occlude()
-            .relative()
-            .flex()
-            .flex_col()
-            .w(px(width))
-            .max_h(px((vh * 0.9).max(200.)))
-            .h(px((vh * 0.9).max(200.)))
-            .overflow_hidden()
-            .p(px(16.))
-            .gap(px(16.))
-            .rounded(radius_xl())
-            .bg(p.get("surface-panel"))
-            .text_color(p.get("popover-foreground"))
-            .text_size(px(14.))
-            .border_1()
-            .border_color(p.get("foreground/10"))
-            .child(body);
-        let backdrop = div()
-            .id("user-dialog-backdrop")
-            .absolute()
-            .top(px(32.))
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .bg(gpui::black().opacity(0.4))
-            .on_mouse_down(MouseButton::Left, |_, window, cx| close(window, cx));
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("user-dialog-host")
-                    .track_focus(&self.focus)
-                    .on_key_down(|ev: &KeyDownEvent, window, cx| {
-                        if ev.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                            close(window, cx);
-                        }
-                    })
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .pt(px(32.))
-                    .child(backdrop)
-                    .child(surface),
-            ),
-        )
-        .with_priority(1)
+        self.body(window, cx)
     }
 }

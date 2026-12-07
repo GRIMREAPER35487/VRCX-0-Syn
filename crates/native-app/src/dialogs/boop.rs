@@ -3,18 +3,14 @@
 //! `friendActionService.deliverFriendBoop`): pick an emoji from the recent,
 //! default, custom (VRC+) or inventory tabs, or none, and send the boop.
 //!
-//! The shell draws no host for app dialogs, so this one opens in the
-//! window's dialog layer (`WindowExt::open_dialog`), styled like the kit's
-//! `Dialog`.
+//! It opens on the app's dialog stack ([`super::host`]) as a popover
+//! dialog, so the app's confirms draw above it.
 
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, BoxShadow, Context, Entity, ObjectFit, SharedString,
-    Window,
+    div, prelude::*, px, AnyElement, App, Context, Entity, ObjectFit, SharedString, Window,
 };
-use gpui_component::dialog::Dialog;
-use gpui_component::WindowExt;
 use serde_json::{json, Value};
 use vrcx_0_application::media::InventoryItemsCollectInput;
 use vrcx_0_application::remote::{MediaFileListParams, MediaFileTag};
@@ -570,7 +566,7 @@ fn send(state: &Entity<BoopDialog>, window: &mut Window, cx: &mut App) {
         d.sending = true;
         cx.notify();
     });
-    window.close_dialog(cx);
+    super::host::close(DIALOG_ID, window, cx);
     deliver(&session, user_id, choice, cx);
 }
 
@@ -644,6 +640,10 @@ fn deliver(session: &Entity<Session>, user_id: String, choice: Option<Choice>, c
 
 /// The dialog's content width: `sm:max-w-[min(92vw,46rem)]`.
 const DIALOG_WIDTH: f32 = 736.;
+
+/// The boop dialog's id on the dialog stack.
+const DIALOG_ID: &str = "boop-dialog";
+
 /// `minmax(96px,1fr)` columns, `gap-2`.
 const TILE_MIN: f32 = 96.;
 const GAP: f32 = 8.;
@@ -999,14 +999,14 @@ fn footer(state: &Entity<BoopDialog>, cx: &App) -> impl IntoElement {
             )
             .variant(ButtonVariant::Outline)
             .disabled(sending)
-            .on_click(|_, window, cx| window.close_dialog(cx)),
+            .on_click(|_, window, cx| super::host::close(DIALOG_ID, window, cx)),
         )
         .child(div().flex_1())
         .child(
             Button::new("boop-cancel", t("common.actions.cancel", cx))
                 .variant(ButtonVariant::Secondary)
                 .disabled(sending)
-                .on_click(|_, window, cx| window.close_dialog(cx)),
+                .on_click(|_, window, cx| super::host::close(DIALOG_ID, window, cx)),
         )
         .child(
             Button::new("boop-send", t("dialog.boop_dialog.send", cx))
@@ -1014,27 +1014,6 @@ fn footer(state: &Entity<BoopDialog>, cx: &App) -> impl IntoElement {
                 .disabled(sending)
                 .on_click(move |_, window, cx| send(&send_state, window, cx)),
         )
-}
-
-/// `ring-1 ring-foreground/10 shadow-md`, the kit dialog's edge.
-fn ring(cx: &App) -> Vec<BoxShadow> {
-    let p = theme(cx).palette();
-    vec![
-        BoxShadow {
-            color: gpui::black().opacity(0.1),
-            offset: gpui::point(px(0.), px(4.)),
-            blur_radius: px(6.),
-            spread_radius: px(-1.),
-            inset: false,
-        },
-        BoxShadow {
-            color: p.alpha("foreground", 10.),
-            offset: gpui::point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(1.),
-            inset: false,
-        },
-    ]
 }
 
 /// `boopFriend`'s `boopPrompt({ targetLabel: label || friendId })`: opens
@@ -1053,20 +1032,17 @@ pub fn open((user_id, label): (String, String), window: &mut Window, cx: &mut Ap
         label
     };
     let state = cx.new(|cx| BoopDialog::new(session, user_id, label, cx));
-    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
-        let p = theme(cx).palette().clone();
-        let width = DIALOG_WIDTH.min(f32::from(window.viewport_size().width) - 32.);
-        dialog
-            .width(px(width.max(0.)))
-            .centered()
-            .bg(p.get("popover"))
-            .text_color(p.get("popover-foreground"))
-            .border_0()
-            .rounded(radius_xl())
-            .shadow(ring(cx))
-            .child(state.clone())
-            .footer(footer(&state, cx))
-    });
+    let footer_state = state.clone();
+    super::host::open(
+        DIALOG_ID,
+        state,
+        super::host::DialogSpec::popover(|viewport| {
+            DIALOG_WIDTH.min(f32::from(viewport.width) - 32.)
+        })
+        .footer(move |_, cx| footer(&footer_state, cx).into_any_element()),
+        window,
+        cx,
+    );
 }
 
 #[cfg(test)]

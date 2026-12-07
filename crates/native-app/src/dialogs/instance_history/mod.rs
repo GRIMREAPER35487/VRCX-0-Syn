@@ -10,10 +10,9 @@
 //! - `showExactPreviousInstanceInfo`: `detailsOnly`, the instance's
 //!   `PreviousInstanceDetailsPanel` alone.
 //!
-//! The shell draws no host for app dialogs, so this one opens in the
-//! window's dialog layer (`WindowExt::open_dialog`), styled like the kit's
-//! `Dialog`. The delete confirmation (`modalStore.confirm`) opens there too,
-//! stacked above it: the shell's `ModalHost` draws under that layer.
+//! It opens on the app's dialog stack ([`super::host`]) as a popover
+//! dialog; the delete confirmation (`modalStore.confirm`) is the app's
+//! `entity::modal::confirm`, which draws above it.
 
 mod chart;
 mod details;
@@ -24,12 +23,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, BoxShadow, Context, Entity, FontWeight, MouseButton,
-    SharedString, Subscription, Window,
+    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString,
+    Subscription, Window,
 };
-use gpui_component::dialog::Dialog;
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::WindowExt;
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
@@ -40,7 +37,7 @@ use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::page::{toolbar_search_state, toolbar_status, ToolbarSearch};
 use vrcx_0_native_kit::panels::ToastKind;
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, text_features, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use self::details::DetailsPanel;
 use self::rows::{format_count, matches_search, sort_by_date_desc, with_current, InstanceRow};
@@ -56,6 +53,8 @@ use crate::session::Session;
 
 /// `sm:max-w-[min(92vw,72rem)]`.
 const DIALOG_MAX_WIDTH: f32 = 1152.;
+/// The instance history dialog's id on the dialog stack.
+const DIALOG_ID: &str = "instance-history-dialog";
 /// `max-h-[33rem]`: the visit list.
 const LIST_MAX_HEIGHT: f32 = 528.;
 /// The list's columns: `grid-cols-[9rem_minmax(0,1fr)_8rem_auto_auto]`.
@@ -215,41 +214,16 @@ fn show(
 ) {
     let session = session.clone();
     let view = cx.new(|cx| InstanceHistory::new(session, title, rows, details_only, window, cx));
-    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
-        let p = theme(cx).palette().clone();
-        let viewport = window.viewport_size();
-        let width = (f32::from(viewport.width) * 0.92).min(DIALOG_MAX_WIDTH);
-        dialog
-            .width(px(width.max(0.)))
-            .centered()
-            .bg(p.get("popover"))
-            .text_color(p.get("popover-foreground"))
-            .border_0()
-            .rounded(radius_xl())
-            .shadow(ring(cx))
-            .child(view.clone())
-    });
-}
-
-/// `ring-1 ring-foreground/10 shadow-md`, the kit dialog's edge.
-fn ring(cx: &App) -> Vec<BoxShadow> {
-    let p = theme(cx).palette();
-    vec![
-        BoxShadow {
-            color: gpui::black().opacity(0.1),
-            offset: gpui::point(px(0.), px(4.)),
-            blur_radius: px(6.),
-            spread_radius: px(-1.),
-            inset: false,
-        },
-        BoxShadow {
-            color: p.alpha("foreground", 10.),
-            offset: gpui::point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(1.),
-            inset: false,
-        },
-    ]
+    super::host::open(
+        DIALOG_ID,
+        view,
+        super::host::DialogSpec::popover(|viewport| {
+            let vw = f32::from(viewport.width);
+            (vw * 0.92).min(DIALOG_MAX_WIDTH).min(vw - 32.)
+        }),
+        window,
+        cx,
+    );
 }
 
 /// `DialogHeader`: the title over its muted description.
@@ -274,75 +248,6 @@ fn dialog_header(title: SharedString, description: String, cx: &App) -> gpui::Di
                 .text_color(p.get("muted-foreground"))
                 .child(description),
         )
-}
-
-/// `confirm(options)` drawn above the open dialog: `on_ok` runs on the
-/// confirm button; cancel, Escape and the backdrop just close it.
-fn confirm_above(
-    options: Confirm,
-    on_ok: impl Fn(&mut Window, &mut App) + 'static,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let on_ok: Action = Rc::new(on_ok);
-    window.open_dialog(cx, move |dialog: Dialog, window, cx| {
-        let p = theme(cx).palette().clone();
-        let width = 384_f32.min(f32::from(window.viewport_size().width) - 32.);
-        let o = &options;
-        let cancel: SharedString = if o.cancel_text.is_empty() {
-            t("dialog.alertdialog.cancel", cx)
-        } else {
-            o.cancel_text.clone().into()
-        };
-        let ok_text: SharedString = if o.confirm_text.is_empty() {
-            t("dialog.alertdialog.confirm", cx)
-        } else {
-            o.confirm_text.clone().into()
-        };
-        let ok = on_ok.clone();
-        let footer = div()
-            .flex()
-            .justify_end()
-            .gap(px(8.))
-            .mx(px(-16.))
-            .mb(px(-16.))
-            .p(px(16.))
-            .border_t_1()
-            .border_color(p.get("border"))
-            .bg(p.alpha("muted", 50.))
-            .rounded_b(radius_xl())
-            .child(
-                Button::new("instance-history-confirm-cancel", cancel)
-                    .variant(ButtonVariant::Outline)
-                    .on_click(|_, window, cx| window.close_dialog(cx)),
-            )
-            .child(
-                Button::new("instance-history-confirm-ok", ok_text)
-                    .variant(if o.destructive {
-                        ButtonVariant::Destructive
-                    } else {
-                        ButtonVariant::Default
-                    })
-                    .on_click(move |_, window, cx| {
-                        window.close_dialog(cx);
-                        ok(window, cx);
-                    }),
-            );
-        dialog
-            .width(px(width.max(0.)))
-            .centered()
-            .bg(p.get("popover"))
-            .text_color(p.get("popover-foreground"))
-            .border_0()
-            .rounded(radius_xl())
-            .shadow(ring(cx))
-            .child(dialog_header(
-                o.title.clone().into(),
-                o.description.clone(),
-                cx,
-            ))
-            .footer(footer)
-    });
 }
 
 // ---------------------------------------------------------------- Names
@@ -761,9 +666,12 @@ impl InstanceHistory {
             destructive: true,
         };
         let this = this.clone();
-        confirm_above(
+        crate::entity::modal::confirm(
             options,
-            move |_, cx| {
+            move |ok, _, cx| {
+                if !ok {
+                    return;
+                }
                 let Some(backend) = this.read(cx).session.read(cx).backend.clone() else {
                     return;
                 };

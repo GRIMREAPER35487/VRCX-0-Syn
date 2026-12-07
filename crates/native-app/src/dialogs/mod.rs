@@ -1,11 +1,14 @@
 //! The app's dialogs (`src/components/dialogs/`). Each dialog lives in its
 //! own file and plugs into the `EntityActions` hook that opens it, so
 //! callers keep using `entity::actions::open_user`, `boop` and the rest.
+//! Every dialog opens on the shared stack in [`host`], which the shell
+//! draws under the app's confirms and prompts (`entity::modal`).
 
 mod boop;
+/// `pub` for the shell: it renders [`host::host`] once per frame.
+pub mod host;
 mod instance_history;
-/// `pub` for the shell: it renders [`user::host`] once per frame.
-pub mod user;
+mod user;
 
 use crate::entity::actions::EntityActions;
 

@@ -326,7 +326,7 @@ impl Render for Shell {
                     ),
             )
             .child(self.status_bar(cx))
-            .children(crate::dialogs::user::host(window, cx))
+            .children(crate::dialogs::host::host(window, cx))
             .children(crate::entity::modal::modal_host(window, cx))
             .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))
     }
