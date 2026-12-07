@@ -240,6 +240,7 @@ impl Shell {
         let actions = ready.then(|| {
             let control = p.get("vrcx-0-toolbar-control-surface");
             let control_hover = p.get("vrcx-0-toolbar-control-hover-surface");
+            let vw = f32::from(window.viewport_size().width);
             let quick_search = div()
                 .id("quick-search")
                 .flex()
@@ -247,13 +248,13 @@ impl Shell {
                 .items_center()
                 .gap(px(4.))
                 .h(px(24.))
-                .w(px(if window.viewport_size().width >= px(960.) {
-                    224.
-                } else {
-                    176.
-                }))
-                .pl(px(6.))
-                .pr(px(8.))
+                // `min-[640px]:w-44 min-[960px]:w-56`; narrower, just the icon
+                // (`min-w-7 px-2`).
+                .map(|el| match vw {
+                    w if w >= 960. => el.w(px(224.)).pl(px(6.)).pr(px(8.)),
+                    w if w >= 640. => el.w(px(176.)).pl(px(6.)).pr(px(8.)),
+                    _ => el.min_w(px(28.)).px(px(8.)),
+                })
                 .rounded(radius_md())
                 .bg(control)
                 .hover(move |s| s.bg(control_hover))
@@ -263,20 +264,25 @@ impl Shell {
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.get("content-primary"))
                 .child(icon("search", 12., p.get("content-primary")))
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(t("app_menu.quick_search", cx)),
-                )
-                .child(
-                    div()
-                        .ml_auto()
-                        .flex()
-                        .gap(px(2.))
-                        .child(title_kbd("Ctrl", &p))
-                        .child(title_kbd("K", &p)),
-                );
+                .when(vw >= 640., |el| {
+                    el.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .child(t("app_menu.quick_search", cx)),
+                    )
+                })
+                // `hidden min-[760px]:inline-flex`.
+                .when(vw >= 760., |el| {
+                    el.child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .gap(px(2.))
+                            .child(title_kbd("Ctrl", &p))
+                            .child(title_kbd("K", &p)),
+                    )
+                });
             let toggle = entity.clone();
             div()
                 .flex()
