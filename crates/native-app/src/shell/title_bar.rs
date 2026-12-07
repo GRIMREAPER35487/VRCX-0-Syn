@@ -1,5 +1,15 @@
 //! `AppTitleBar`: the title bar over the shell.
 
+use gpui::{Hsla, MouseButton};
+use vrcx_0_application::social::plan_mark_all_seen;
+use vrcx_0_contracts::notifications::NotificationListQueryInput;
+use vrcx_0_native_kit::components::{kbd, Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::i18n::t_with;
+use vrcx_0_native_kit::overlay::{Align, ContextMenu, HoverCard};
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::theme::{set_mode, Mode};
+use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
+
 use super::*;
 
 /// `TitleBarButton` / `TITLE_BAR_ICON_BUTTON_CLASS`: a ghost `icon-sm`
@@ -23,6 +33,201 @@ fn title_icon(id: &'static str, name: &str, tip: SharedString, p: &Palette) -> A
         .side(Side::Bottom)
         .into_any_element()
 }
+
+/// A `TitleBarButton` without its tooltip, for buttons with a hover card or
+/// a pressed state (`STATUS_BAR_TOGGLE_ACTIVE`: `bg-(--state-selected-surface)
+/// text-foreground`).
+fn title_button(
+    id: &'static str,
+    icon_el: impl FnOnce(Hsla) -> gpui::Svg,
+    pressed: bool,
+    p: &Palette,
+) -> gpui::Stateful<gpui::Div> {
+    let (rest, on) = (p.get("muted-foreground"), p.get("foreground"));
+    let (hover, selected, selected_hover) = (
+        p.get("state-hover-surface"),
+        p.get("state-selected-surface"),
+        p.get("state-selected-hover-surface"),
+    );
+    div()
+        .id(id)
+        .group(id)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.))
+        .rounded(radius_md())
+        .cursor_pointer()
+        .when(pressed, move |el| el.bg(selected))
+        .hover(move |s| s.bg(if pressed { selected_hover } else { hover }))
+        .child(icon_el(if pressed { on } else { rest }).group_hover(id, move |s| s.text_color(on)))
+}
+
+/// `StatusBarHoverCard`'s content: icon, title and state, the description,
+/// an optional extra, then the `Click` / `Right-click` key hints.
+type CardAction = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[derive(Clone)]
+struct CardSpec {
+    icon: &'static str,
+    title: SharedString,
+    state: Option<SharedString>,
+    description: Option<SharedString>,
+    click: Option<SharedString>,
+    right_click: Option<SharedString>,
+    click_label: SharedString,
+    right_click_label: SharedString,
+    /// `app_menu.title_bar_card.sidebar_mode_blocked`-style extra button.
+    action: Option<(SharedString, CardAction)>,
+}
+
+fn status_card(id: &'static str, trigger: impl IntoElement, spec: CardSpec) -> HoverCard {
+    // `delay={400} closeDelay={100}`, `side="bottom" align="end" w-72`.
+    HoverCard::new(id, trigger)
+        .side(Side::Bottom)
+        .align(Align::End)
+        .width(288.)
+        .delays(
+            std::time::Duration::from_millis(400),
+            std::time::Duration::from_millis(100),
+        )
+        .content(move |_, cx| {
+            let p = theme(cx).palette().clone();
+            let spec = spec.clone();
+            let muted = p.get("muted-foreground");
+            let hint = |key: SharedString, text: SharedString| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(kbd(key, cx))
+                    .child(div().text_color(muted).child(text))
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .text_size(px(text::XS))
+                .line_height(px(text::XS_LINE))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(icon(spec.icon, 16., muted))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(text::SM))
+                                .line_height(px(text::SM_LINE))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(spec.title.clone()),
+                        )
+                        .children(
+                            spec.state
+                                .clone()
+                                .map(|state| div().flex_none().text_color(muted).child(state)),
+                        ),
+                )
+                .children(
+                    spec.description
+                        .clone()
+                        .map(|text| div().text_color(muted).child(text)),
+                )
+                .children(spec.action.clone().map(|(label, run)| {
+                    div().flex().child(
+                        Button::new(SharedString::from(format!("{id}-action")), label)
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Xs)
+                            .icon("history")
+                            .on_click(move |_, window, cx| run(window, cx)),
+                    )
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .border_t_1()
+                        .border_color(p.get("border"))
+                        .pt(px(8.))
+                        .children(
+                            spec.click
+                                .clone()
+                                .map(|text| hint(spec.click_label.clone(), text)),
+                        )
+                        .children(
+                            spec.right_click
+                                .clone()
+                                .map(|text| hint(spec.right_click_label.clone(), text)),
+                        ),
+                )
+        })
+}
+
+/// `setWindowAlwaysOnTop` (`WebviewWindow.setAlwaysOnTop`): the window the
+/// click happened in, topmost or not. Win32 only.
+#[cfg(windows)]
+fn set_always_on_top(on: bool) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    };
+    // SAFETY: plain Win32 calls on this thread's active window (the one
+    // whose title bar was just clicked); a null handle is rejected below.
+    unsafe {
+        let hwnd = GetActiveWindow();
+        if hwnd.is_null() {
+            return false;
+        }
+        let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        SetWindowPos(
+            hwnd,
+            after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        ) != 0
+    }
+}
+
+#[cfg(not(windows))]
+fn set_always_on_top(_on: bool) -> bool {
+    false
+}
+
+/// The unseen count and whether "Mark all read" has anything to do, over
+/// the same rows the notification center loads (`NOTIFICATION_LIST_LOAD_LIMIT`).
+fn notification_counts(h: &DesktopRuntimeHostState, owner: String) -> Option<(usize, bool)> {
+    let rows = h
+        .local_data()
+        .notification_list_query(NotificationListQueryInput {
+            user_id: owner,
+            search: String::new(),
+            filters: Vec::new(),
+            per_table_limit: NOTIFICATION_LIST_LOAD_LIMIT * 2,
+            limit: NOTIFICATION_LIST_LOAD_LIMIT,
+            include_unseen: true,
+            cursor: None,
+        })
+        .ok()?;
+    // `isUnseenNotification`.
+    let unseen = rows
+        .iter()
+        .filter(|r| (r.version == 2 || r.r#type == "friendRequest") && !r.seen && !r.expired)
+        .count();
+    let plan = plan_mark_all_seen(&rows, chrono::Utc::now().timestamp_millis());
+    Some((unseen, !plan.read.is_empty() || !plan.dismiss.is_empty()))
+}
+
+/// `NOTIFICATION_LIST_LOAD_LIMIT`.
+const NOTIFICATION_LIST_LOAD_LIMIT: i64 = 500;
 
 /// The title bar's `KeyboardShortcut` keys (`SHORTCUT_KBD_CLASS`): `h-3.5
 /// min-w-3.5 rounded-[3px] px-1 text-[9px] bg-background/45`.
@@ -88,6 +293,125 @@ impl Shell {
                 cx.notify();
             });
         })
+    }
+
+    /// Reads the unseen count every few seconds while signed in (the WebView
+    /// keeps `vrcNotificationStore` live from realtime events; the native app
+    /// has no such store yet).
+    pub(super) fn spawn_notification_poll(cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            let job = this.update(cx, |shell, cx| {
+                let s = shell.session.read(cx);
+                (s.ready() && !shell.marking_all)
+                    .then(|| s.backend.clone().map(|b| (b, s.user_id.to_string())))
+                    .flatten()
+            });
+            match job {
+                Err(_) => break,
+                Ok(Some((backend, owner))) => {
+                    let counts = backend.call(move |h| notification_counts(h, owner)).await;
+                    if let Some(Some((unseen, can_mark_all))) = counts {
+                        let alive = this.update(cx, |shell, cx| {
+                            if (shell.unseen, shell.can_mark_all) != (unseen, can_mark_all) {
+                                shell.unseen = unseen;
+                                shell.can_mark_all = can_mark_all;
+                                cx.notify();
+                            }
+                        });
+                        if alive.is_err() {
+                            break;
+                        }
+                    }
+                }
+                Ok(None) => {}
+            }
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(4))
+                .await;
+        })
+        .detach();
+    }
+
+    fn toast(&self, options: ToastOptions, cx: &mut Context<Self>) {
+        self.toaster.update(cx, |toaster, cx| {
+            toaster.show(options, cx);
+        });
+    }
+
+    /// `markAllNotificationsRead`: `markAllNotificationsSeenWithFeedback`.
+    pub(super) fn mark_all_notifications_read(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        if self.marking_all {
+            return;
+        }
+        self.marking_all = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(|h| async move {
+                    h.mark_all_notifications_seen(NOTIFICATION_LIST_LOAD_LIMIT)
+                        .await
+                        .map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                shell.marking_all = false;
+                match result {
+                    Some(Ok(done)) if !done.failed_ids.is_empty() => shell.toast(
+                        ToastOptions::new(
+                            ToastKind::Warning,
+                            t(
+                                "host.vrc_notification_center.toast.mark_all_seen_partially_failed",
+                                cx,
+                            ),
+                        ),
+                        cx,
+                    ),
+                    Some(Ok(_)) => {
+                        shell.unseen = 0;
+                        shell.can_mark_all = false;
+                    }
+                    other => {
+                        let message = match other {
+                            Some(Err(message)) if !message.is_empty() => message.into(),
+                            _ => t(
+                                "component.app_title_bar.toast.failed_to_mark_notifications_as_seen",
+                                cx,
+                            ),
+                        };
+                        shell.toast(ToastOptions::new(ToastKind::Error, message), cx);
+                    }
+                }
+                // The next poll reloads the counts, as
+                // `loadVrcNotificationsForCurrentUser` does.
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `toggleAlwaysOnTop`.
+    fn toggle_always_on_top(&mut self, cx: &mut Context<Self>) {
+        let next = !self.always_on_top;
+        if set_always_on_top(next) {
+            self.always_on_top = next;
+            cx.notify();
+        }
+    }
+
+    /// `setThemeModePreference`: the kit's mode and the `ThemeMode` /
+    /// `lastDarkTheme` config.
+    fn set_theme_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        set_mode(mode, Some(window), cx);
+        let name = if mode == Mode::Dark { "dark" } else { "light" };
+        let mut entries = vec![("ThemeMode", name.to_string())];
+        if mode == Mode::Dark {
+            entries.push(("lastDarkTheme", name.to_string()));
+        }
+        self.session.update(cx, |s, cx| s.set_config(entries, cx));
+        cx.notify();
     }
 
     pub(super) fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -199,6 +523,202 @@ impl Shell {
                             .child(title_kbd("K", &p)),
                     )
                 });
+            // The bell (`notificationButton` in a `StatusBarHoverCard`, and a
+            // `ContextMenu` when there is something to mark).
+            let unseen = self.unseen;
+            let bell_button = {
+                let rest = p.get("muted-foreground");
+                let button = title_button(
+                    "t-bell",
+                    move |color| {
+                        let bell = icon("bell", 16., color);
+                        if unseen > 0 {
+                            // `-rotate-12`.
+                            bell.with_transformation(gpui::Transformation::rotate(gpui::radians(
+                                -std::f32::consts::PI / 15.,
+                            )))
+                        } else {
+                            bell
+                        }
+                    },
+                    false,
+                    &p,
+                )
+                .on_click({
+                    let shell = entity.downgrade();
+                    // TODO: the notification center (`setVrcNotificationCenterOpen`)
+                    // has no native surface yet; both layouts open the
+                    // notification history route.
+                    move |_, _, cx| {
+                        let _ = shell.update(cx, |shell, cx| {
+                            shell.route = "notification".into();
+                            cx.notify();
+                        });
+                    }
+                })
+                .when(unseen == 0 && !self.can_mark_all, |el| {
+                    let shell = entity.downgrade();
+                    let title = t("side_panel.notification_center.no_unseen_notifications", cx);
+                    el.on_mouse_down(MouseButton::Right, move |_, _, cx| {
+                        let title = title.clone();
+                        let _ = shell.update(cx, |shell, cx| {
+                            shell.toast(ToastOptions::new(ToastKind::Info, title), cx)
+                        });
+                    })
+                })
+                .when(unseen > 0, |el| {
+                    el.child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .right(px(4.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(px(12.))
+                            .min_w(px(12.))
+                            .px(px(2.))
+                            .rounded_full()
+                            .bg(p.get("primary"))
+                            .text_color(p.get("primary-foreground"))
+                            .text_size(px(7.))
+                            .line_height(px(7.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(if unseen > 99 {
+                                "99+".to_string()
+                            } else {
+                                unseen.to_string()
+                            }),
+                    )
+                });
+                let _ = rest;
+                button
+            };
+            let menu_available = self.can_mark_all || self.marking_all;
+            let bell_trigger = if menu_available {
+                let shell = entity.downgrade();
+                let marking = self.marking_all;
+                ContextMenu::new("t-bell-menu", bell_button)
+                    .width(192.)
+                    .entry(
+                        Item::new(t("nav_menu.mark_all_read", cx))
+                            .disabled(marking)
+                            .on_select(move |_, cx| {
+                                let _ = shell
+                                    .update(cx, |shell, cx| shell.mark_all_notifications_read(cx));
+                            }),
+                    )
+                    .into_any_element()
+            } else {
+                bell_button.into_any_element()
+            };
+            let bell = status_card(
+                "t-bell-card",
+                bell_trigger,
+                CardSpec {
+                    icon: "bell",
+                    title: t("side_panel.notification_center.title", cx),
+                    state: Some(if unseen > 0 {
+                        t_with(
+                            "app_menu.title_bar_card.unseen",
+                            &[("count", unseen.to_string())],
+                            cx,
+                        )
+                    } else {
+                        t("side_panel.notification_center.no_unseen_notifications", cx)
+                    }),
+                    description: Some(t("app_menu.title_bar_card.notification", cx)),
+                    click: Some(t("app_menu.title_bar_card.open_notification_center", cx)),
+                    right_click: menu_available.then(|| t("nav_menu.mark_all_read", cx)),
+                    click_label: t("status_bar.card.click", cx),
+                    right_click_label: t("status_bar.card.right_click", cx),
+                    action: notification_center.then(|| {
+                        let shell = entity.downgrade();
+                        (
+                            t("app_menu.title_bar_card.open_notification_history", cx),
+                            std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
+                                let _ = shell.update(cx, |shell, cx| {
+                                    shell.route = "notification".into();
+                                    cx.notify();
+                                });
+                            }) as CardAction,
+                        )
+                    }),
+                },
+            );
+
+            // `AnimatedThemeToggler`: sun while dark, moon while light.
+            // TODO: hide it while a background image or a community theme
+            // controls the mode (`themeToggleVisible`); the native app has
+            // neither yet.
+            let dark = theme(cx).is_dark();
+            let theme_toggle = {
+                let shell = entity.downgrade();
+                let rest = p.get("muted-foreground");
+                let on = p.get("foreground");
+                let hover = p.get("state-hover-surface");
+                let button = div()
+                    .id("t-theme")
+                    .group("t-theme")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .rounded(radius_md())
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, window, cx| {
+                        let next = if dark { Mode::Light } else { Mode::Dark };
+                        let _ =
+                            shell.update(cx, |shell, cx| shell.set_theme_mode(next, window, cx));
+                    })
+                    .child(
+                        icon(if dark { "sun" } else { "moon" }, 16., rest)
+                            .group_hover("t-theme", move |s| s.text_color(on)),
+                    );
+                Tooltip::new("t-theme-tip", button, t("nav_tooltip.toggle_theme", cx))
+                    .side(Side::Bottom)
+            };
+
+            // `alwaysOnTopButton`: Windows and macOS only.
+            let pinned = self.always_on_top;
+            let pin = cfg!(windows).then(|| {
+                let shell = entity.downgrade();
+                let button = title_button("t-pin", |color| icon("pin", 16., color), pinned, &p)
+                    .on_click(move |_, _, cx| {
+                        let _ = shell.update(cx, |shell, cx| shell.toggle_always_on_top(cx));
+                    });
+                status_card(
+                    "t-pin-card",
+                    button,
+                    CardSpec {
+                        icon: "pin",
+                        title: t("app_menu.always_on_top", cx),
+                        state: Some(t(
+                            if pinned {
+                                "status_bar.card.on"
+                            } else {
+                                "status_bar.card.off"
+                            },
+                            cx,
+                        )),
+                        description: Some(t("app_menu.title_bar_card.always_on_top", cx)),
+                        click: Some(t(
+                            if pinned {
+                                "status_bar.card.turn_off"
+                            } else {
+                                "status_bar.card.turn_on"
+                            },
+                            cx,
+                        )),
+                        right_click: None,
+                        click_label: t("status_bar.card.click", cx),
+                        right_click_label: t("status_bar.card.right_click", cx),
+                        action: None,
+                    },
+                )
+            });
             let toggle = entity.clone();
             div()
                 .flex()
@@ -208,32 +728,15 @@ impl Shell {
                 .gap(px(4.))
                 .px(px(4.))
                 .child(quick_search)
-                .when(notification_center, |el| {
-                    el.child(title_icon(
-                        "t-bell",
-                        "bell",
-                        t("side_panel.notification_center.title", cx),
-                        &p,
-                    ))
-                })
+                .when(notification_center, |el| el.child(bell))
                 .child(title_icon(
                     "t-assistant",
                     "sparkles",
                     t("assistant.title", cx),
                     &p,
                 ))
-                .child(title_icon(
-                    "t-theme",
-                    "sun",
-                    t("nav_tooltip.toggle_theme", cx),
-                    &p,
-                ))
-                .child(title_icon(
-                    "t-pin",
-                    "pin",
-                    t("app_menu.always_on_top", cx),
-                    &p,
-                ))
+                .child(theme_toggle)
+                .children(pin)
                 .child(title_icon(
                     "t-sidebar-mode",
                     "fold-horizontal",

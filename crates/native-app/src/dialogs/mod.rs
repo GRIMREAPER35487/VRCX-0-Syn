@@ -10,6 +10,7 @@ pub mod host;
 mod instance_history;
 /// `pub` for the shell: the title bar and Ctrl+K / Ctrl+D open it.
 pub mod quick_search;
+pub mod side_panel_group_order;
 mod user;
 
 use crate::entity::actions::EntityActions;

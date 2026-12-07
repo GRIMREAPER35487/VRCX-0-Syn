@@ -49,6 +49,8 @@ pub struct Shell {
     toaster: Entity<vrcx_0_native_kit::panels::Toaster>,
     /// The side panel resizer is being dragged.
     resizing: bool,
+    /// The nav's resize edge is being dragged.
+    nav_resizing: bool,
     /// The status bar's zoom popover is open.
     zoom_open: bool,
     /// The last zoom shortcut toast (`ZOOM_TOAST_ID`).
@@ -57,6 +59,14 @@ pub struct Shell {
     /// timer (`useStatusNowMs`): the 1s tick redraws only then, or while the
     /// realtime retry countdown shows.
     status_hover: bool,
+    /// The title bar bell: the unseen count (`vrcNotificationStore`'s
+    /// `unseenCount`) and `selectCanMarkAllSeen`.
+    unseen: usize,
+    can_mark_all: bool,
+    /// "Mark all read" is running (`markAllSeenProgress !== null`).
+    marking_all: bool,
+    /// `windowAlwaysOnTop`.
+    always_on_top: bool,
 }
 
 /// Builds the routed page / side panel each frame.
@@ -101,15 +111,21 @@ impl Shell {
             }
         })
         .detach();
+        Self::spawn_notification_poll(cx);
         Self {
             toaster,
             session,
             status_hover: false,
+            unseen: 0,
+            can_mark_all: false,
+            marking_all: false,
+            always_on_top: false,
             route: "feed".into(),
             folders: HashMap::new(),
             main,
             side,
             resizing: false,
+            nav_resizing: false,
             zoom_open: false,
             zoom_toast: None,
         }
@@ -283,9 +299,12 @@ impl Render for Shell {
                 )
                 .child(div().flex_none().w(px(side_width)).h_full().child(side))
             });
+        let nav_resizer = self.nav_resizer(cx);
         let shell = cx.entity().downgrade();
         let drag = shell.clone();
         let drop = shell.clone();
+        let nav_drag = shell.clone();
+        let nav_drop = shell.clone();
         div()
             .size_full()
             // The side panel resizer's drag: the panel ends at the window's
@@ -302,6 +321,22 @@ impl Render for Shell {
                             shell.resizing = false;
                             let width = shell.session.read(cx).right_sidebar_width;
                             shell.set_side_width(width, true, cx);
+                        });
+                    })
+            })
+            // The nav resize edge's drag: the sidebar ends at the pointer.
+            .when(self.nav_resizing, |el| {
+                el.cursor_col_resize()
+                    .on_mouse_move(move |ev: &gpui::MouseMoveEvent, _, cx| {
+                        let width = f32::from(ev.position.x);
+                        let _ =
+                            nav_drag.update(cx, |shell, cx| shell.set_nav_width(width, false, cx));
+                    })
+                    .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| {
+                        let _ = nav_drop.update(cx, |shell, cx| {
+                            shell.nav_resizing = false;
+                            let width = shell.session.read(cx).nav_width;
+                            shell.set_nav_width(width, true, cx);
                         });
                     })
             })
@@ -330,6 +365,24 @@ impl Render for Shell {
                     let _ = shell.update(cx, |shell, cx| shell.toggle_nav(cx));
                     cx.stop_propagation();
                 }
+                // `nav-position`: Ctrl+1..9 (Cmd on macOS).
+                // `allowInTextEntry: false`: not while a text field has focus.
+                let in_text_entry = window
+                    .context_stack()
+                    .iter()
+                    .any(|c| c.contains(vrcx_0_native_kit::input::TEXT_ENTRY_CONTEXT));
+                if (m.control || m.platform) && !m.shift && !m.alt && !in_text_entry {
+                    if let Some(position) = ev
+                        .keystroke
+                        .key
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| (1..=9).contains(n))
+                    {
+                        let _ = shell.update(cx, |shell, cx| shell.nav_shortcut(position, cx));
+                        cx.stop_propagation();
+                    }
+                }
                 // Zoom shortcuts (`useAppZoomShortcuts`).
                 if shell
                     .update(cx, |shell, cx| shell.zoom_key(&ev.keystroke, cx))
@@ -347,6 +400,7 @@ impl Render for Shell {
             .child(self.title_bar(window, cx))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
@@ -361,7 +415,8 @@ impl Render for Shell {
                             .min_h_0()
                             .bg(p.get("vrcx-0-main-surface"))
                             .child(workspace),
-                    ),
+                    )
+                    .children(nav_resizer),
             )
             .child(self.status_bar(cx))
             .children(crate::dialogs::host::host(window, cx))

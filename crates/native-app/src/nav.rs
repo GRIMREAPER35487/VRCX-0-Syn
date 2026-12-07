@@ -658,6 +658,128 @@ pub fn load(
     items
 }
 
+/// `isDashboardEntry`: the `dashboard-<id>` nav keys.
+pub fn dashboard_id(key: &str) -> Option<&str> {
+    key.strip_prefix(DASHBOARD_PREFIX)
+        .filter(|id| !id.is_empty())
+}
+
+/// `isToolNavKey`.
+pub fn is_tool_key(key: &str) -> bool {
+    key.starts_with("tool-")
+}
+
+/// A fresh dashboard id (`generateDashboardId`: a v4-shaped UUID).
+fn generate_dashboard_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut bytes = [0u8; 16];
+    for chunk in bytes.chunks_mut(8) {
+        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+        hasher.write_u128(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0),
+        );
+        chunk.copy_from_slice(&hasher.finish().to_le_bytes());
+    }
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+fn stored_dashboards(stored: &str) -> Vec<Value> {
+    serde_json::from_str::<Value>(stored)
+        .ok()
+        .and_then(|v| v.get("dashboards").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+}
+
+/// `createDashboard`: appends an empty dashboard named by
+/// `generateNextDashboardName`; returns its id and the new
+/// `VRCX_dashboardConfigs` value.
+pub fn add_dashboard(stored: &str, base_name: &str) -> (String, String) {
+    let mut list = stored_dashboards(stored);
+    let base = base_name.trim();
+    let base = if base.is_empty() { "Dashboard" } else { base };
+    let names: HashSet<&str> = list
+        .iter()
+        .filter_map(|d| d.get("name").and_then(Value::as_str))
+        .filter(|n| !n.is_empty())
+        .collect();
+    let mut name = base.to_string();
+    let mut index = 1;
+    while names.contains(name.as_str()) {
+        name = format!("{base} {index}");
+        index += 1;
+    }
+    let id = generate_dashboard_id();
+    list.push(serde_json::json!({
+        "id": id,
+        "name": name,
+        "icon": format!("lucide:{DEFAULT_DASHBOARD_ICON}"),
+        "rows": [],
+    }));
+    (id, serde_json::json!({ "dashboards": list }).to_string())
+}
+
+/// `deleteDashboard`: the new `VRCX_dashboardConfigs` value.
+pub fn remove_dashboard(stored: &str, id: &str) -> String {
+    let mut list = stored_dashboards(stored);
+    list.retain(|d| d.get("id").and_then(Value::as_str).map(str::trim) != Some(id));
+    serde_json::json!({ "dashboards": list }).to_string()
+}
+
+/// `removeNavKeyFromLayout` over the stored layout: the new
+/// `VRCX_customNavMenuLayoutList` value, or `None` when nothing is stored.
+pub fn remove_key_from_layout(stored: &str, key: &str) -> Option<String> {
+    let parsed = serde_json::from_str::<Value>(stored).ok()?;
+    let (layout, hidden) = match parsed {
+        Value::Array(list) => (list, Vec::new()),
+        Value::Object(o) => (
+            o.get("layout").and_then(Value::as_array).cloned()?,
+            o.get("hiddenKeys")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        ),
+        _ => return None,
+    };
+    let layout: Vec<Value> = layout
+        .into_iter()
+        .filter_map(|entry| match entry.get("type").and_then(Value::as_str) {
+            Some("item") => {
+                (entry.get("key").and_then(Value::as_str) != Some(key)).then_some(entry)
+            }
+            Some("folder") => {
+                let items: Vec<Value> = entry
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|item| folder_item_key(item) != key)
+                    .cloned()
+                    .collect();
+                (!items.is_empty()).then(|| {
+                    let mut entry = entry.clone();
+                    entry["items"] = Value::Array(items);
+                    entry
+                })
+            }
+            _ => Some(entry),
+        })
+        .collect();
+    Some(serde_json::json!({ "layout": layout, "hiddenKeys": hidden }).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -178,6 +178,10 @@ impl TextInput {
     }
 }
 
+/// Key context on every text field's wrapper, so a focused field shows up in
+/// `Window::context_stack` (TSX `isTextEntryTarget`).
+pub const TEXT_ENTRY_CONTEXT: &str = "TextEntry";
+
 impl RenderOnce for TextInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let slot = text_menu_slot(self.state.entity_id(), window, cx);
@@ -266,6 +270,7 @@ impl RenderOnce for TextInput {
         }
         let track_hover = self.hover_fill.is_some();
         div()
+            .key_context(TEXT_ENTRY_CONTEXT)
             .id(hover_id)
             .relative()
             .when(track_hover, |el| {
@@ -356,6 +361,7 @@ pub fn quiet_text_area(
     let open_slot = slot.clone();
     let menu = text_menu(&slot, &focus, window, cx);
     div()
+        .key_context(TEXT_ENTRY_CONTEXT)
         .id(("quiet-text-area", state.entity_id().as_u64() as usize))
         .relative()
         .mx(px(-8.))
@@ -404,7 +410,7 @@ pub fn text_area(
     let menu_state = state.clone();
     let open_slot = slot.clone();
     let menu = text_menu(&slot, &focus, window, cx);
-    frame.children(menu).child(
+    frame.key_context(TEXT_ENTRY_CONTEXT).children(menu).child(
         Textarea::new(state)
             .context_menu(move |menu, window, cx| {
                 let field = menu_state.read(cx);

@@ -11,17 +11,22 @@ use gpui::{
     FontWeight, KeyDownEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use vrcx_0_native_kit::components::{icon, tab_stop_with, Button, ButtonSize, ButtonVariant, Ring};
+use vrcx_0_native_kit::components::{
+    icon, tab_stop_with, Button, ButtonSize, ButtonVariant, Checkbox, Ring, Switch,
+};
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::input::{input_state, TextInput};
-use vrcx_0_native_kit::overlay::{ContextMenu, Side, Tooltip};
+use vrcx_0_native_kit::overlay::{Align, ContextMenu, Popover, Select, Side, Tipped, Tooltip};
+use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::sidebar_list::{
     instance_header, sidebar_section, sidebar_skeleton, sidebar_spacer, SidebarList, SkeletonShape,
 };
 use vrcx_0_native_kit::theme::{radius_md, text, theme, Palette};
 use vrcx_0_native_kit::virtual_list::VirtualListState;
 
+use crate::dialogs::side_panel_group_order;
+use crate::entity::actions::toast;
 use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::{image_url, status_dot, trust_color, UserStatusAvatar};
@@ -39,13 +44,113 @@ const GROUP_KEYS: [(&str, &str, bool); 5] = [
     ("sameInstance", "sidebarGroupByInstanceCollapsed", false),
 ];
 
+/// The sort methods the selects offer (`sortOptions`), with their labels.
+const SORT_OPTIONS: [(&str, &str); 7] = [
+    (
+        "Sort Alphabetically",
+        "view.settings.appearance.side_panel.sorting.alphabetical",
+    ),
+    (
+        "Sort by Status",
+        "view.settings.appearance.side_panel.sorting.status",
+    ),
+    (
+        "Sort Private to Bottom",
+        "view.settings.appearance.side_panel.sorting.private_to_bottom",
+    ),
+    (
+        "Sort by Last Active",
+        "view.settings.appearance.side_panel.sorting.last_active",
+    ),
+    (
+        "Sort by Last Seen",
+        "view.settings.appearance.side_panel.sorting.last_seen",
+    ),
+    (
+        "Sort by Time in Instance",
+        "view.settings.appearance.side_panel.sorting.time_in_instance",
+    ),
+    (
+        "Sort by Location",
+        "view.settings.appearance.side_panel.sorting.location",
+    ),
+];
+const SORT_KEYS: [&str; 3] = [
+    "sidebarSortMethod1",
+    "sidebarSortMethod2",
+    "sidebarSortMethod3",
+];
+
+/// `FRIEND_REFRESH_COOLDOWN_MS`.
+const REFRESH_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The settings the popover edits that `roster::Prefs` does not carry.
+#[derive(Clone)]
+struct Extra {
+    /// `isSidebarDivideByFriendGroup`.
+    divide_by_group: bool,
+    /// `sidebarSortMethod1..3` as stored (`toSidePanelSortMethod`).
+    sorts: [String; 3],
+    /// `sidebarFavoriteGroupOrder`.
+    group_order: Vec<String>,
+}
+
+impl Default for Extra {
+    fn default() -> Self {
+        Self {
+            divide_by_group: false,
+            sorts: [
+                "Sort by Status".into(),
+                "Sort Alphabetically".into(),
+                String::new(),
+            ],
+            group_order: Vec::new(),
+        }
+    }
+}
+
+/// `toSidePanelSortMethod`: a known method, "None", or empty.
+fn normalize_sort(value: &str) -> String {
+    if value == "None" || SORT_OPTIONS.iter().any(|(m, _)| *m == value) {
+        value.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// The methods `roster::Prefs` sorts by: the chosen ones, in order.
+fn sort_methods(sorts: &[String; 3]) -> Vec<String> {
+    sorts
+        .iter()
+        .filter(|m| !m.is_empty() && *m != "None")
+        .cloned()
+        .collect()
+}
+
+/// `parseConfigArray`.
+fn parse_config_array(value: &str) -> Vec<String> {
+    serde_json::from_str::<Vec<serde_json::Value>>(value)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|v| v.as_str().map(String::from))
+        .collect()
+}
+
 pub struct SidePanel {
     session: Entity<Session>,
     list: VirtualListState,
     rows: Rc<RefCell<Vec<Row>>>,
     filter: Entity<InputState>,
     prefs: Prefs,
+    extra: Extra,
+    /// The prefs were requested (the backend was up).
+    prefs_loaded: bool,
     prefs_rev: u64,
+    /// The settings popover's Advanced section is open.
+    advanced_open: bool,
+    /// `isRefreshing`, and `friendRefreshCooldownUntil`.
+    refreshing: bool,
+    cooldown_until: Option<std::time::Instant>,
     /// What the rows were last built from: roster revision, prefs revision,
     /// filter, current location.
     built: Option<(u64, u64, String, String)>,
@@ -56,20 +161,31 @@ impl SidePanel {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = input_state(&t("side_panel.filter_friends", cx), "", window, cx);
         let subs = vec![
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.observe(&session, |panel, _, cx| {
+                // The backend may come up after the panel; read the prefs then.
+                if !panel.prefs_loaded {
+                    panel.load_prefs(cx);
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(&filter, window, |_, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
                 }
             }),
         ];
-        let this = Self {
+        let mut this = Self {
             session,
             list: VirtualListState::new(53.),
             rows: Rc::default(),
             filter,
             prefs: Prefs::default(),
+            extra: Extra::default(),
+            prefs_loaded: false,
             prefs_rev: 0,
+            advanced_open: false,
+            refreshing: false,
+            cooldown_until: None,
             built: None,
             _subs: subs,
         };
@@ -89,13 +205,24 @@ impl SidePanel {
 
     /// `useFriendsSidebarPreferences` + the side panel's `prefs`: plain
     /// config keys.
-    fn load_prefs(&self, cx: &mut Context<Self>) {
+    fn load_prefs(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        self.prefs_loaded = true;
         cx.spawn(async move |this, cx| {
             let loaded = backend
                 .call(|h| {
+                    let defaults = Extra::default();
+                    let extra = Extra {
+                        divide_by_group: h.config_bool("isSidebarDivideByFriendGroup", false),
+                        sorts: std::array::from_fn(|i| {
+                            normalize_sort(&h.config_string(SORT_KEYS[i], &defaults.sorts[i]))
+                        }),
+                        group_order: parse_config_array(
+                            &h.config_string("sidebarFavoriteGroupOrder", "[]"),
+                        ),
+                    };
                     let mut prefs = Prefs {
                         group_by_instance: h.config_bool("sidebarGroupByInstance", true),
                         hide_friends_in_same_instance: h
@@ -103,19 +230,10 @@ impl SidePanel {
                         same_instance_above_favorites: h
                             .config_bool("isSameInstanceAboveFavorites", false),
                         compact_rows: h.config_bool("sidebarCompactRows", false),
-                        sort_methods: [
-                            ("sidebarSortMethod1", "Sort by Status"),
-                            ("sidebarSortMethod2", "Sort Alphabetically"),
-                            ("sidebarSortMethod3", ""),
-                        ]
-                        .iter()
-                        .map(|(k, d)| h.config_string(k, d))
-                        .filter(|m| !m.is_empty())
-                        .collect(),
-                        favorite_groups: serde_json::from_str(
+                        sort_methods: sort_methods(&extra.sorts),
+                        favorite_groups: parse_config_array(
                             &h.config_string("sidebarFavoriteGroups", "[]"),
-                        )
-                        .unwrap_or_default(),
+                        ),
                         ..Prefs::default()
                     };
                     for (id, key, fallback) in GROUP_KEYS {
@@ -124,12 +242,13 @@ impl SidePanel {
                             .open
                             .insert(id, if id == "sameInstance" { !value } else { value });
                     }
-                    prefs
+                    (prefs, extra)
                 })
                 .await;
-            if let Some(prefs) = loaded {
+            if let Some((prefs, extra)) = loaded {
                 let _ = this.update(cx, |panel, cx| {
                     panel.prefs = prefs;
+                    panel.extra = extra;
                     panel.prefs_rev += 1;
                     cx.notify();
                 });
@@ -552,6 +671,567 @@ fn friend_row(
     .into_any_element()
 }
 
+// ------------------------------------------------------------ Settings
+
+impl SidePanel {
+    /// `updateBoolPreference`: applies live and stores the key.
+    fn set_bool(&mut self, key: &'static str, value: bool, cx: &mut Context<Self>) {
+        match key {
+            "sidebarGroupByInstance" => self.prefs.group_by_instance = value,
+            "isHideFriendsInSameInstance" => self.prefs.hide_friends_in_same_instance = value,
+            "isSameInstanceAboveFavorites" => self.prefs.same_instance_above_favorites = value,
+            "sidebarCompactRows" => self.prefs.compact_rows = value,
+            "isSidebarDivideByFriendGroup" => self.extra.divide_by_group = value,
+            _ => return,
+        }
+        self.store(vec![(key, value.to_string())], cx);
+    }
+
+    /// `updateStringPreference` for sort slot `slot` (0..3).
+    fn set_sort(&mut self, slot: usize, value: &str, cx: &mut Context<Self>) {
+        self.extra.sorts[slot] = value.to_string();
+        self.prefs.sort_methods = sort_methods(&self.extra.sorts);
+        self.store(vec![(SORT_KEYS[slot], value.to_string())], cx);
+    }
+
+    /// `JSON.stringify` of a string array.
+    fn array_json(values: &[String]) -> String {
+        serde_json::to_string(values).unwrap_or_else(|_| "[]".into())
+    }
+
+    /// Bumps the prefs revision (the rows rebuild), writes the config
+    /// entries and redraws.
+    fn store(&mut self, entries: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
+        self.prefs_rev += 1;
+        let session = self.session.clone();
+        session.update(cx, |s, cx| s.set_config(entries, cx));
+        cx.notify();
+    }
+
+    /// `resolveSelectedFavoriteGroupKeys`.
+    fn resolved_groups(&self, cx: &App) -> Vec<String> {
+        let all = &self.session.read(cx).favorite_group_items;
+        let existing: Vec<String> = self
+            .prefs
+            .favorite_groups
+            .iter()
+            .filter(|k| !k.is_empty() && all.iter().any(|(a, _)| a == *k))
+            .cloned()
+            .collect();
+        if existing.is_empty() {
+            all.iter().map(|(k, _)| k.clone()).collect()
+        } else {
+            existing
+        }
+    }
+
+    /// `toggleFavoriteGroup` + `normalizeFavoriteGroupsChange`.
+    fn toggle_favorite_group(&mut self, key: &str, checked: bool, cx: &mut Context<Self>) {
+        let mut selected = self.resolved_groups(cx);
+        if checked {
+            if !selected.iter().any(|k| k == key) {
+                selected.push(key.to_string());
+            }
+        } else {
+            selected.retain(|k| k != key);
+        }
+        let all: Vec<String> = self
+            .session
+            .read(cx)
+            .favorite_group_items
+            .iter()
+            .map(|(k, _)| k.clone())
+            .collect();
+        selected.retain(|k| all.contains(k));
+        if selected.len() >= all.len() && all.iter().all(|k| selected.contains(k)) {
+            selected.clear();
+        }
+        let json = Self::array_json(&selected);
+        self.prefs.favorite_groups = selected;
+        self.store(vec![("sidebarFavoriteGroups", json)], cx);
+    }
+
+    /// `orderedFavoriteGroupItems` for the stored `order`.
+    fn ordered_groups(&self, order: &[String], cx: &App) -> Vec<(String, String)> {
+        let items = &self.session.read(cx).favorite_group_items;
+        let resolved = self.resolved_groups(cx);
+        let mut selected: Vec<&String> = resolved.iter().collect();
+        let mut out = Vec::new();
+        for key in order {
+            if let Some(i) = selected.iter().position(|k| *k == key) {
+                if let Some(item) = items.iter().find(|(k, _)| k == key) {
+                    out.push(item.clone());
+                    selected.remove(i);
+                }
+            }
+        }
+        for key in selected {
+            if let Some(item) = items.iter().find(|(k, _)| k == key) {
+                out.push(item.clone());
+            }
+        }
+        out
+    }
+
+    /// `confirmFavoriteGroupOrder`.
+    fn set_group_order(&mut self, keys: Vec<String>, cx: &mut Context<Self>) {
+        let mut next = keys;
+        for key in &self.extra.group_order {
+            if !next.contains(key) {
+                next.push(key.clone());
+            }
+        }
+        self.write_group_order(next, cx);
+    }
+
+    fn write_group_order(&mut self, order: Vec<String>, cx: &mut Context<Self>) {
+        let json = Self::array_json(&order);
+        self.extra.group_order = order;
+        self.store(vec![("sidebarFavoriteGroupOrder", json)], cx);
+    }
+
+    /// `onOpenFavoriteGroupOrderDialog`.
+    fn open_group_order(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let items = self.ordered_groups(&self.extra.group_order, cx);
+        let defaults = self.ordered_groups(&[], cx);
+        let (confirm, reset) = (cx.entity().downgrade(), cx.entity().downgrade());
+        side_panel_group_order::open(
+            items,
+            defaults,
+            Rc::new(move |keys, cx| {
+                let _ = confirm.update(cx, |panel, cx| panel.set_group_order(keys, cx));
+            }),
+            Rc::new(move |cx| {
+                let _ = reset.update(cx, |panel, cx| panel.write_group_order(Vec::new(), cx));
+            }),
+            window,
+            cx,
+        );
+    }
+
+    /// `refreshFriends`: `refreshFriendAndFavoriteSnapshots` behind a 30s
+    /// cooldown.
+    fn refresh_friends(&mut self, cx: &mut Context<Self>) {
+        if self.refreshing {
+            return;
+        }
+        if let Some(until) = self.cooldown_until {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if !left.is_zero() {
+                let secs = left.as_secs_f64().ceil().max(1.) as i64;
+                let title = t_count(
+                    "side_panel.refresh_available_in_seconds",
+                    secs,
+                    &[("count", secs.to_string())],
+                    cx,
+                );
+                toast(ToastKind::Info, title, cx);
+                return;
+            }
+        }
+        let s = self.session.read(cx);
+        let signed_in = s.ready() && s.current_user.is_object();
+        let backend = s.backend.clone();
+        let Some(backend) = backend.filter(|_| signed_in) else {
+            let title = t(
+                "side_panel.empty.no_authenticated_user_snapshot_is_available",
+                cx,
+            );
+            toast(ToastKind::Error, title, cx);
+            return;
+        };
+        self.refreshing = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(|h| async move {
+                    h.refresh_social_baseline()
+                        .await
+                        .map(|out| out.favorites_snapshot.map(|s| s.into_value()))
+                        .map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.refreshing = false;
+                match result {
+                    Some(Ok(snapshot)) => {
+                        panel.cooldown_until = Some(std::time::Instant::now() + REFRESH_COOLDOWN);
+                        if let Some(snapshot) = snapshot {
+                            panel.session.update(cx, |s, cx| {
+                                s.apply_favorites_snapshot(&snapshot);
+                                cx.notify();
+                            });
+                        }
+                        let title = t(
+                            "side_panel.success.friend_and_favorite_snapshots_refreshed",
+                            cx,
+                        );
+                        toast(ToastKind::Success, title, cx);
+                    }
+                    other => {
+                        let title: SharedString = match other {
+                            Some(Err(message)) if !message.is_empty() => message.into(),
+                            _ => t("component.side_panel.toast.failed_to_refresh_friends", cx),
+                        };
+                        toast(ToastKind::Error, title, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+/// What the settings popover draws, copied out of the panel so the
+/// popover's content (built when it opens) owns it.
+struct SettingsView {
+    prefs: Prefs,
+    extra: Extra,
+    advanced_open: bool,
+    refreshing: bool,
+    groups: Vec<(String, String)>,
+    selected: Vec<String>,
+    favorites_loaded: bool,
+}
+
+/// `SidePanelSettingRow`: the label left, the control right.
+fn setting_row(label: SharedString, control: impl IntoElement) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .text_size(px(text::SM))
+        .child(div().min_w(px(0.)).child(label))
+        .child(control)
+}
+
+fn settings_separator(p: &Palette) -> gpui::Div {
+    div().h(px(1.)).w_full().bg(p.get("border"))
+}
+
+fn settings_heading(label: SharedString, p: &Palette, dim: bool) -> gpui::Div {
+    div()
+        .text_size(px(text::XS))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(if dim {
+            p.alpha("muted-foreground", 70.)
+        } else {
+            p.get("muted-foreground")
+        })
+        .child(label.to_uppercase())
+}
+
+/// `SortSelect`: None plus the seven methods; `disabled` while the sort
+/// before it is empty.
+fn sort_select(
+    slot: usize,
+    value: &str,
+    disabled: bool,
+    panel: &Entity<SidePanel>,
+    cx: &App,
+) -> gpui::Div {
+    let mut options: Vec<SharedString> = vec![t("dialog.gallery_select.none", cx)];
+    options.extend(SORT_OPTIONS.iter().map(|(_, key)| t(key, cx)));
+    let selected = SORT_OPTIONS
+        .iter()
+        .position(|(m, _)| *m == value)
+        .map_or(0, |i| i + 1);
+    let panel = panel.clone();
+    let select = Select::new(("side-sort", slot), options, selected, 264.)
+        .small()
+        .on_change(move |i, _, cx| {
+            let method = i
+                .checked_sub(1)
+                .and_then(|i| SORT_OPTIONS.get(i))
+                .map_or("", |(m, _)| *m);
+            panel.update(cx, |p, cx| p.set_sort(slot, method, cx));
+        });
+    div()
+        .relative()
+        .when(disabled, |el| el.opacity(0.5))
+        .child(select)
+        .when(disabled, |el| {
+            el.child(
+                div()
+                    .id(("side-sort-off", slot))
+                    .absolute()
+                    .size_full()
+                    .top_0()
+                    .left_0()
+                    .occlude()
+                    .cursor_not_allowed(),
+            )
+        })
+}
+
+/// `SidePanelSettingsPopover`'s content (`w-72 p-3`, `gap-2.5`).
+fn settings_content(
+    view: SettingsView,
+    panel: Entity<SidePanel>,
+    close: impl Fn(&mut Window, &mut App) + Clone + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let SettingsView {
+        prefs,
+        extra,
+        advanced_open,
+        refreshing,
+        groups,
+        selected,
+        favorites_loaded,
+    } = view;
+    let max_h = (f32::from(window.viewport_size().height) - 96.).max(160.);
+
+    let bool_row = |id: &'static str, label: &str, key: &'static str, value: bool, invert: bool| {
+        let panel = panel.clone();
+        setting_row(
+            t(label, cx),
+            Switch::new(id, value ^ invert).on_change(move |checked, _, cx| {
+                panel.update(cx, |p, cx| p.set_bool(key, checked ^ invert, cx));
+            }),
+        )
+    };
+
+    let refresh_panel = panel.clone();
+    let refresh = Button::new("side-panel-refresh", t("side_panel.refresh_tooltip", cx))
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .icon("refresh-cw")
+        .loading(refreshing)
+        .disabled(refreshing)
+        .on_click({
+            let close = close.clone();
+            move |_, window, cx| {
+                close(window, cx);
+                refresh_panel.update(cx, |p, cx| p.refresh_friends(cx));
+            }
+        });
+
+    let mut body = div()
+        .id("side-panel-settings-body")
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .max_h(px(max_h))
+        .overflow_y_scroll()
+        .child(div().flex().flex_col().child(refresh))
+        .child(settings_separator(&p))
+        .child(settings_heading(
+            t("side_panel.settings.display", cx),
+            &p,
+            false,
+        ))
+        .child(bool_row(
+            "side-panel-group-by-instance",
+            "side_panel.settings.group_by_instance",
+            "sidebarGroupByInstance",
+            prefs.group_by_instance,
+            false,
+        ));
+    if prefs.group_by_instance {
+        body = body
+            .child(bool_row(
+                "side-panel-hide-friends-in-same-instance",
+                "side_panel.settings.show_grouped_friends",
+                "isHideFriendsInSameInstance",
+                prefs.hide_friends_in_same_instance,
+                true,
+            ))
+            .child(bool_row(
+                "side-panel-same-instance-above-favorites",
+                "side_panel.settings.same_instance_above_favorites",
+                "isSameInstanceAboveFavorites",
+                prefs.same_instance_above_favorites,
+                false,
+            ))
+            .child(settings_separator(&p));
+    }
+    body = body
+        .child(bool_row(
+            "side-panel-split-favorite-friends",
+            "side_panel.settings.split_favorite_friends",
+            "isSidebarDivideByFriendGroup",
+            extra.divide_by_group,
+            false,
+        ))
+        .child(bool_row(
+            "side-panel-compact-rows",
+            "side_panel.settings.compact_rows",
+            "sidebarCompactRows",
+            prefs.compact_rows,
+            false,
+        ))
+        .child(settings_separator(&p));
+
+    // The Advanced toggle (`ChevronDown` rotates when open).
+    let advanced_panel = panel.clone();
+    let muted = p.get("muted-foreground");
+    body = body.child(
+        div()
+            .id("side-panel-advanced")
+            .flex()
+            .items_center()
+            .justify_between()
+            .cursor_pointer()
+            .text_size(px(text::XS))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            .hover(|s| s.opacity(0.8))
+            .child(t("side_panel.settings.advanced", cx).to_uppercase())
+            .child(icon(
+                if advanced_open {
+                    "chevron-up"
+                } else {
+                    "chevron-down"
+                },
+                16.,
+                muted,
+            ))
+            .on_click(move |_, _, cx| {
+                advanced_panel.update(cx, |p, cx| {
+                    p.advanced_open = !p.advanced_open;
+                    cx.notify();
+                });
+            }),
+    );
+
+    if advanced_open {
+        let sort = |slot: usize, cx: &App| {
+            let disabled = slot > 0 && {
+                let before = &extra.sorts[slot - 1];
+                before.is_empty() || before == "None"
+            };
+            sort_select(slot, &extra.sorts[slot], disabled, &panel, cx)
+        };
+        let label = match selected
+            .first()
+            .and_then(|k| groups.iter().find(|(g, _)| g == k))
+        {
+            Some((_, name)) if selected.len() > 1 => format!("{name} +{}", selected.len() - 1),
+            Some((_, name)) => name.clone(),
+            None => String::new(),
+        };
+        let header: SharedString = if label.is_empty() {
+            t("side_panel.settings.favorite_groups_placeholder", cx)
+        } else {
+            label.into()
+        };
+        let list = if groups.is_empty() {
+            let text = if favorites_loaded {
+                t("view.favorite.empty.no_favorite_groups_loaded", cx)
+            } else {
+                t("common.loading", cx)
+            };
+            div()
+                .px(px(6.))
+                .py(px(4.))
+                .text_size(px(text::XS))
+                .text_color(muted)
+                .child(text)
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .children(groups.iter().map(|(key, name)| {
+                    let (check_panel, label_panel, k1, k2) =
+                        (panel.clone(), panel.clone(), key.clone(), key.clone());
+                    let checked = selected.contains(key);
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .px(px(6.))
+                        .py(px(4.))
+                        .rounded(radius_md())
+                        .text_size(px(text::XS))
+                        .child(
+                            Checkbox::new(SharedString::from(format!("side-fav-{key}")), checked)
+                                .on_change(move |c, _, cx| {
+                                    check_panel
+                                        .update(cx, |p, cx| p.toggle_favorite_group(&k1, c, cx));
+                                }),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("side-fav-label-{key}")))
+                                .flex_1()
+                                .min_w(px(0.))
+                                .truncate()
+                                .cursor_pointer()
+                                .on_click(move |_, _, cx| {
+                                    label_panel.update(cx, |p, cx| {
+                                        let now = p.resolved_groups(cx).contains(&k2);
+                                        p.toggle_favorite_group(&k2, !now, cx)
+                                    });
+                                })
+                                .child(name.clone()),
+                        )
+                }))
+                .into_any_element()
+        };
+        let edit_panel = panel.clone();
+        body = body
+            .child(settings_heading(
+                t("side_panel.settings.sorting", cx),
+                &p,
+                true,
+            ))
+            .child(sort(0, cx))
+            .child(sort(1, cx))
+            .child(sort(2, cx))
+            .child(settings_separator(&p))
+            .child(settings_heading(
+                t("side_panel.settings.favorites_section", cx),
+                &p,
+                true,
+            ))
+            .child(
+                div()
+                    .rounded(radius_md())
+                    .border_1()
+                    .border_color(p.get("border"))
+                    .child(
+                        div()
+                            .px(px(8.))
+                            .py(px(6.))
+                            .border_b_1()
+                            .border_color(p.get("border"))
+                            .text_size(px(text::XS))
+                            .text_color(muted)
+                            .child(header),
+                    )
+                    .child(
+                        div()
+                            .id("side-fav-list")
+                            .max_h(px(240.))
+                            .overflow_y_scroll()
+                            .p(px(4.))
+                            .child(list),
+                    ),
+            )
+            .when(extra.divide_by_group, |el| {
+                el.child(
+                    Button::new(
+                        "side-panel-edit-group-order",
+                        t("side_panel.settings.edit_group_order", cx),
+                    )
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .disabled(groups.is_empty() || selected.is_empty())
+                    .on_click(move |_, window, cx| {
+                        edit_panel.update(cx, |p, cx| p.open_group_order(window, cx));
+                    }),
+                )
+            });
+    }
+    body.into_any_element()
+}
+
 impl SidePanel {
     /// `SidePanelSelfHeader`: `ml-2 pt-4 pb-2 pl-2`, the user's avatar,
     /// name with a chevron, and the status description.
@@ -708,16 +1388,43 @@ impl SidePanel {
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .child(icon("plus", 16., muted));
-        let settings = div()
-            .id("rail-settings")
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(36.))
-            .rounded(radius_md())
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .child(icon("ellipsis", 16., muted));
+        let panel = cx.entity();
+        let view = {
+            let s = self.session.read(cx);
+            let groups = s.favorite_group_items.clone();
+            let favorites_loaded = s.roster.loaded;
+            SettingsView {
+                prefs: self.prefs.clone(),
+                extra: self.extra.clone(),
+                advanced_open: self.advanced_open,
+                refreshing: self.refreshing,
+                selected: self.resolved_groups(cx),
+                groups,
+                favorites_loaded,
+            }
+        };
+        let trigger = Tipped::new(
+            "rail-settings-tip",
+            Button::new("rail-settings", "")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Icon)
+                .icon("ellipsis")
+                .loading(self.refreshing),
+            t("side_panel.settings.display", cx),
+        )
+        .side(Side::Left);
+        let settings = Popover::new("rail-settings-popover", trigger)
+            .width(288.)
+            .align(Align::End)
+            .content(move |close, window, cx| {
+                div().p(px(2.)).child(settings_content(
+                    view,
+                    panel,
+                    move |w, c| close(w, c),
+                    window,
+                    cx,
+                ))
+            });
         div()
             .flex_none()
             .flex()

@@ -7,6 +7,8 @@
 //! (`FeedTableShell`).
 
 mod cells;
+mod columns;
+mod columns_manager;
 mod diff;
 
 use std::cell::RefCell;
@@ -175,6 +177,8 @@ pub struct FeedPage {
     table_dirty: bool,
     /// The hidden columns as last saved; `None` until read.
     hidden_cols: Option<Vec<bool>>,
+    /// Columns mode (`FeedColumnsMode`) and the saved view mode.
+    columns: Entity<columns::FeedColumns>,
     _subs: Vec<Subscription>,
 }
 
@@ -214,7 +218,9 @@ impl FeedPage {
         });
         let columns = Self::columns(&session, cx);
         let table = cx.new(|_| DataTableState::new(columns, Vec::new()).page_size(20));
+        let columns_view = cx.new(|cx| columns::FeedColumns::new(session.clone(), cx));
         let subs = vec![
+            cx.observe(&columns_view, |_, _, cx| cx.notify()),
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.observe(&table, |page, _, cx| {
                 page.save_hidden_columns(cx);
@@ -251,6 +257,7 @@ impl FeedPage {
             hidden_for: Vec::new(),
             table_dirty: false,
             hidden_cols: None,
+            columns: columns_view,
             _subs: subs,
         };
         page.on_session(cx);
@@ -1131,18 +1138,24 @@ impl FeedPage {
         let p = theme(cx).palette().clone();
         let page = cx.entity().downgrade();
 
-        // `FeedViewModeToggle`: Columns mode is not built yet, so only the
-        // table can be chosen.
+        // `FeedViewModeToggle`.
+        let columns_mode = self.columns.read(cx).active();
+        let columns_view = self.columns.clone();
         let view = toolbar_segmented(
             "feed-view",
             &[
                 SegmentOption::new(t("view.feed.modes.table", cx)).icon("table"),
                 SegmentOption::new(t("view.feed.modes.columns", cx)).icon("columns-3"),
             ],
-            Some(0),
+            Some(usize::from(columns_mode)),
             true,
-            |_, _, _| {},
+            move |i, _, cx| {
+                columns_view.update(cx, |c, cx| c.set_active(i == 1, cx));
+            },
         );
+        if columns_mode {
+            return columns::toolbar(&self.columns, view.into_any_element(), cx);
+        }
 
         let scoped = !self.scoped.is_empty();
         let chips = {
@@ -1769,7 +1782,9 @@ impl Render for FeedPage {
             self.sync_table(cx);
         }
         let toolbar = self.toolbar(window, cx);
-        let body = if self.search_mode() {
+        let body = if self.columns.read(cx).active() {
+            self.columns.clone().into_any_element()
+        } else if self.search_mode() {
             self.results(cx)
         } else {
             self.list(cx, commands)

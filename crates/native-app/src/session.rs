@@ -2,13 +2,14 @@
 //! track it: auto-login at start, then the runtime's
 //! `authenticatedRuntimePhase` snapshots (friend and favorites baselines).
 
-use gpui::{prelude::*, App, Context, Entity, SharedString};
+use gpui::{prelude::*, App, Context, Entity, SharedString, WindowAppearance};
 use serde_json::Value;
 use tokio::sync::mpsc;
 use vrcx_0_application::auth::AutoLoginStartInput;
 use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput};
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::theme::{set_mode, Mode};
 
 use crate::backend::{Backend, Event};
 use crate::nav::{self, MenuItem};
@@ -41,6 +42,14 @@ pub struct Session {
     pub nav: Vec<MenuItem>,
     /// Config: `navIsCollapsed`, `rightSidebarOpen`.
     pub nav_collapsed: bool,
+    /// The stored `VRCX_customNavMenuLayoutList` and `VRCX_dashboardConfigs`
+    /// (the nav menu is rebuilt from them).
+    pub nav_layout_raw: String,
+    pub dashboards_raw: String,
+    /// `navWidth` (`normalizeNavWidth`; 0 until the config loads).
+    pub nav_width: f32,
+    /// `shellStore.notifiedMenus`: nav keys with a notification dot.
+    pub notified_menus: Vec<String>,
     pub right_sidebar_open: bool,
     /// `rightSidebarWidth` (`clampSidePanelWidth`: 240..700, else 320).
     pub right_sidebar_width: f32,
@@ -52,6 +61,9 @@ pub struct Session {
     pub zoom_level: String,
     /// `friendRosterStore` + `favoriteStore`.
     pub roster: Roster,
+    /// `favoriteGroupItems` of `useSidePanelTabData`: the favourite friend
+    /// groups' key and label (remote, then `local:<id>`).
+    pub favorite_group_items: Vec<(String, String)>,
     /// `auth.currentUserSnapshot` with realtime patches applied.
     pub current_user: Value,
     /// `auth.currentUserEndpoint`.
@@ -136,6 +148,14 @@ pub fn now_ms() -> f64 {
 
 /// `instanceLocationKey`: `world:instance` for a real instance.
 /// `clampSidePanelWidth`.
+/// `normalizeNavWidth`: 64..480, else 240.
+pub fn normalize_nav_width(width: Option<f32>) -> f32 {
+    match width {
+        Some(w) if w.is_finite() => w.round().clamp(64., 480.),
+        _ => 240.,
+    }
+}
+
 pub fn clamp_side_panel_width(width: Option<f32>) -> f32 {
     match width {
         Some(w) if w.is_finite() => w.clamp(240., 700.),
@@ -267,6 +287,45 @@ impl Session {
         crate::entity::user::recently_online(self.online_at.get(user_id).copied(), now)
     }
 
+    /// `setFavoritesSnapshot`: the roster's favourites and the group labels.
+    pub fn apply_favorites_snapshot(&mut self, snapshot: &Value) {
+        self.roster.apply_favorites(snapshot);
+        let text = |g: &Value, k: &str| {
+            g.get(k)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string()
+        };
+        let list = |k: &str| -> Vec<Value> {
+            snapshot
+                .get(k)
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut items = Vec::new();
+        for g in list("favoriteFriendGroups") {
+            let key = text(&g, "key");
+            let label = [text(&g, "displayName"), text(&g, "name"), key.clone()]
+                .into_iter()
+                .find(|l| !l.is_empty())
+                .unwrap_or_default();
+            items.push((key, label));
+        }
+        for g in list("localFriendFavoriteGroups") {
+            let id = match g.get("id") {
+                Some(Value::String(s)) => s.trim().to_string(),
+                Some(Value::Number(n)) => n.to_string(),
+                _ => String::new(),
+            };
+            items.push((format!("local:{id}"), text(&g, "name")));
+        }
+        items.retain(|(key, _)| !key.is_empty() && key != "local:");
+        self.favorite_group_items = items;
+        self.roster_revision += 1;
+    }
+
     /// `isSessionReady`: signed in with the runtime running.
     pub fn ready(&self) -> bool {
         !self.user_id.is_empty()
@@ -284,6 +343,31 @@ impl Session {
             .get(key)
             .and_then(Value::as_str)
             .unwrap_or("")
+    }
+
+    /// Stores a new nav layout and/or dashboard list and rebuilds the menu
+    /// (`saveNavMenuModel`, `saveDashboards`).
+    pub fn set_nav_config(
+        &mut self,
+        layout: Option<String>,
+        dashboards: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut writes = Vec::new();
+        if let Some(layout) = layout {
+            writes.push(("VRCX_customNavMenuLayoutList", layout.clone()));
+            self.nav_layout_raw = layout;
+        }
+        if let Some(dashboards) = dashboards {
+            writes.push(("VRCX_dashboardConfigs", dashboards.clone()));
+            self.dashboards_raw = dashboards;
+        }
+        let center = self.pref_str("notificationLayout") == "notification-center";
+        self.nav = nav::load(&self.nav_layout_raw, &self.dashboards_raw, center, |k| {
+            t(k, cx).to_string()
+        });
+        self.set_config(writes, cx);
+        cx.notify();
     }
 
     /// Writes config values (`configRepository.setString`), off the UI.
@@ -324,6 +408,7 @@ impl Session {
                     let collapsed = h.config_bool("navIsCollapsed", false);
                     let right = h.config_bool("rightSidebarOpen", true);
                     let width = h.config_string("rightSidebarWidth", "");
+                    let nav_width = h.config_string("navWidth", "");
                     let status_bar = (
                         h.config_string("VRCX_statusBarVisibility", ""),
                         h.config_string("VRCX_statusBarClockCount", ""),
@@ -334,16 +419,25 @@ impl Session {
                         layout,
                         dashboards,
                         collapsed,
-                        (right, width, status_bar),
+                        (right, width, status_bar, nav_width),
                     )
                 })
                 .await;
-            if let Some((prefs, layout, dashboards, collapsed, (right, width, status_bar))) = prefs
+            if let Some((
+                prefs,
+                layout,
+                dashboards,
+                collapsed,
+                (right, width, status_bar, nav_width),
+            )) = prefs
             {
                 let _ = session.update(cx, |s, cx| {
                     s.preferences = prefs.unwrap_or(Value::Null);
                     let center = s.pref_str("notificationLayout") == "notification-center";
                     s.nav = nav::load(&layout, &dashboards, center, |k| t(k, cx).to_string());
+                    s.nav_layout_raw = layout;
+                    s.dashboards_raw = dashboards;
+                    s.nav_width = normalize_nav_width(nav_width.trim().parse().ok());
                     s.nav_collapsed = collapsed;
                     s.right_sidebar_open = right;
                     s.right_sidebar_width = clamp_side_panel_width(width.trim().parse().ok());
@@ -353,6 +447,22 @@ impl Session {
                         s.zoom_level,
                     ) = status_bar;
                     cx.notify();
+                });
+            }
+            // `resolveThemeMode`: "dark"/"light", "midnight" is dark, and
+            // anything else (including "system") follows the OS appearance.
+            if let Some(saved) = backend.call(|h| h.config_string("ThemeMode", "")).await {
+                let _ = session.update(cx, |_, cx| {
+                    let mode = match saved.as_str() {
+                        "dark" | "midnight" => Mode::Dark,
+                        "light" => Mode::Light,
+                        _ => match cx.window_appearance() {
+                            WindowAppearance::Light | WindowAppearance::VibrantLight => Mode::Light,
+                            _ => Mode::Dark,
+                        },
+                    };
+                    set_mode(mode, None, cx);
+                    cx.refresh_windows();
                 });
             }
             let snapshots = backend
@@ -450,8 +560,7 @@ impl Session {
             .pointer("/favoritesBaseline/snapshot")
             .filter(|v| v.is_object())
         {
-            self.roster.apply_favorites(snapshot);
-            self.roster_revision += 1;
+            self.apply_favorites_snapshot(snapshot);
         }
         if let Some(endpoint) = payload.get("endpoint").and_then(Value::as_str) {
             self.endpoint = endpoint.to_string();
