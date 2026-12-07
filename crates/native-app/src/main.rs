@@ -12,6 +12,7 @@ mod names;
 mod nav;
 mod roster;
 mod session;
+mod settings;
 mod shell;
 mod sidepanel;
 mod sidepanel_groups;
@@ -67,9 +68,12 @@ fn main() {
                 },
                 |window, cx| {
                     let feed = cx.new(|cx| feed::FeedPage::new(session.clone(), window, cx));
+                    let settings =
+                        cx.new(|cx| settings::SettingsPage::new(session.clone(), window, cx));
                     let main: shell::AnyElementFactory =
                         Box::new(move |route, _, _| match route.as_ref() {
                             "feed" => feed.clone().into_any_element(),
+                            "settings" => settings.clone().into_any_element(),
                             _ => gpui::div()
                                 .p(px(24.))
                                 .child(format!("{route}: not ported yet"))
