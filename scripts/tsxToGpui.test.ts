@@ -232,17 +232,15 @@ describe('components', () => {
 
     it('marks unmapped components and classes with TODOs and counts them', () => {
         const { rust: out, stats } = rust(`
-            import { PageToolbar } from '@/components/layout/PageScaffold';
-            function P() { return <PageToolbar className="sm:flex-row"><div className="x-weird" /></PageToolbar>; }
+            import { WidgetFrame } from '@/components/WidgetFrame';
+            function P() { return <WidgetFrame className="sm:flex-row"><div className="x-weird" /></WidgetFrame>; }
         `);
         expect(out).toContain(
-            '/* TODO(tsx-to-gpui): <PageToolbar className> has no kit mapping */'
+            '/* TODO(tsx-to-gpui): <WidgetFrame className> has no kit mapping */'
         );
         expect(out).toContain('/* TODO(tsx-to-gpui): classes x-weird */');
-        expect(stats.unmapped).toEqual({ PageToolbar: 1 });
-        expect(stats.unmappedFrom.PageToolbar).toBe(
-            '@/components/layout/PageScaffold'
-        );
+        expect(stats.unmapped).toEqual({ WidgetFrame: 1 });
+        expect(stats.unmappedFrom.WidgetFrame).toBe('@/components/WidgetFrame');
         expect(stats.todoKinds['unmapped component']).toBe(1);
     });
 
@@ -281,5 +279,54 @@ describe('kit facts', () => {
         const real = kitFacts();
         expect(real.palette.has('muted-foreground')).toBe(true);
         expect(real.icons.has('chevron-down')).toBe(true);
+    });
+
+    it('maps the shared pieces onto kit and app calls', () => {
+        const { rust: out } = rust(`
+            function P() {
+                return (
+                    <PageBody>
+                        <ToolbarRefreshButton loading={busy} onRefresh={reload} />
+                        <EmptyState title={t('x.empty')} variant="table" />
+                        <NumberField min={0} max={10} disabled />
+                        <TimestampText value={row.created_at} format="short" />
+                    </PageBody>
+                );
+            }
+        `);
+        expect(out).toContain('page_body()');
+        expect(out).toMatch(
+            /toolbar_refresh_button\("p-toolbar-refresh-button-\d+", busy, false, move \|_, _\| \{ \/\* reload \*\/ \}, cx\)/
+        );
+        expect(out).toContain(
+            'empty_state(t("x.empty", cx), None, EmptyVariant::Table, cx)'
+        );
+        expect(out).toContain('.min(0.)');
+        expect(out).toContain('.disabled(true)');
+        expect(out).toContain('.format("short")');
+    });
+
+    it('maps dropdown submenus to SubMenu entries', () => {
+        const { rust: out } = rust(`
+            function M() {
+                return (
+                    <DropdownMenu>
+                        <DropdownMenuTrigger>x</DropdownMenuTrigger>
+                        <DropdownMenuContent>
+                            <DropdownMenuSub>
+                                <DropdownMenuSubTrigger>More</DropdownMenuSubTrigger>
+                                <DropdownMenuSubContent>
+                                    <DropdownMenuItem>One</DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                );
+            }
+        `);
+        expect(out).toContain(
+            '.entry(SubMenu::new("More", vec![MenuItem::new("One").into(), MenuEntry::Separator]))'
+        );
     });
 });

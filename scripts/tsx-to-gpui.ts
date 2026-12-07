@@ -1368,7 +1368,7 @@ function element(ctx: Ctx, el: B.JSXElement): string {
     }
     const kit =
         KIT[name] ??
-        (/^(DropdownMenu|ContextMenu)(Checkbox|Radio)?(Item|Separator|Label|Group|Content|RadioGroup)$/.test(
+        (/^(DropdownMenu|ContextMenu)(Checkbox|Radio)?(Item|Separator|Label|Group|Content|RadioGroup|Sub)$/.test(
             name
         )
             ? standaloneMenu
@@ -1767,6 +1767,10 @@ function menuEntries(
                 into.push(`.entry(${menuItem(ctx, c)})`);
                 continue;
             }
+            if (/^(DropdownMenu|ContextMenu)Sub$/.test(name)) {
+                into.push(`.entry(${subMenu(ctx, c)})`);
+                continue;
+            }
             bump(ctx.stats.unmapped, name);
             ctx.stats.unmappedFrom[name] =
                 ctx.imports.get(name) ?? '(this file)';
@@ -1837,8 +1841,39 @@ function menuItem(ctx: Ctx, el: B.JSXElement): string {
             `.on_select(move |_window, _cx| { /* ${oneLine(src(ctx, select), 60).replace(/\*\//g, '* /')} */ })`
         );
     }
-    if (icon) calls.push(todo(ctx, `menu item icon "${icon}"`));
+    if (icon) calls.push(`.icon(${rustString(icon)})`);
     return `MenuItem::new(${label})${calls.join('')}`;
+}
+
+/** `<DropdownMenuSub>` with its `SubTrigger` and `SubContent` → `SubMenu`. */
+function subMenu(ctx: Ctx, el: B.JSXElement): string {
+    ctx.stats.elements += 3;
+    ctx.stats.elementsMapped += 3;
+    const trigger = meaningful(el.children).find(
+        (c): c is B.JSXElement =>
+            c.type === 'JSXElement' && /SubTrigger$/.test(elementName(c))
+    );
+    const content = meaningful(el.children).find(
+        (c): c is B.JSXElement =>
+            c.type === 'JSXElement' && /SubContent$/.test(elementName(c))
+    );
+    const { label, icon } = trigger
+        ? labelAndIcons(ctx, trigger)
+        : { label: '""', icon: null };
+    const entries: string[] = [];
+    if (content) menuEntries(ctx, content, entries);
+    // Builder calls → `MenuEntry` values.
+    const asEntry = (call: string): string => {
+        if (call === '.separator()') return 'MenuEntry::Separator';
+        const label = /^\.label\(([\s\S]*)\)$/.exec(call);
+        if (label) return `MenuEntry::Label(${label[1]}.into())`;
+        const entry = /^\.entry\(([\s\S]*)\)$/.exec(call);
+        if (entry) return `${entry[1]}.into()`;
+        return call;
+    };
+    const list = `vec![${entries.map(asEntry).join(', ')}]`;
+    const disabled = trigger && attrNode(attrs(trigger).get('disabled'));
+    return `SubMenu::new(${label}, ${list})${icon ? `.icon(${rustString(icon)})` : ''}${disabled ? `.disabled(${expr(ctx, disabled)})` : ''}`;
 }
 
 function dropdown(ctx: Ctx, el: B.JSXElement): string {
@@ -2081,6 +2116,7 @@ function toggle(ctx: Ctx, el: B.JSXElement): string {
 function standaloneMenu(ctx: Ctx, el: B.JSXElement): string {
     const name = elementName(el);
     if (/(Checkbox|Radio)?Item$/.test(name)) return menuItem(ctx, el);
+    if (name.endsWith('Sub')) return subMenu(ctx, el);
     if (name.endsWith('Separator')) return 'MenuEntry::Separator';
     if (name.endsWith('Label'))
         return `MenuEntry::Label(${labelAndIcons(ctx, el).label})`;
@@ -2266,7 +2302,551 @@ function dialog(ctx: Ctx, el: B.JSXElement): string {
     );
 }
 
+// ---------------------------------------------------------- shared pieces
+//
+// The shared pieces of §8 of docs/native-ui-translation-patterns.md, ported
+// once into the kit (page, data_table, entity_dialog, tile, chips_combobox,
+// date_time_range, timeline, forms) or the app (crate::entity). `call`
+// builds a mapper from an argument spec:
+//
+//   'id'            a fresh element id
+//   'cx', 'window'  passed through
+//   'p:name'        the prop's expression; a TODO when it is missing
+//   'p:name=code'   the prop's expression, else `code`
+//   'b:name'        a boolean prop, `false` when missing
+//   'o:name'        `Some(prop)` or `None`
+//   'h<N>:name'     a handler prop as an N-argument closure
+//   'label'         the children's text (or the `label` / `title` prop)
+//   anything else   copied as is
+//
+// `builders` maps optional props to builder methods: `.method(prop)` when
+// the prop is given (`b:` marks a bare boolean method, `.method()` when
+// true; `f:` an f64 argument; `h<N>:` a closure).
+
+interface CallOpts {
+    builders?: Record<string, string>;
+    children?: boolean;
+    classes?: boolean;
+    /** Props left to the hand pass, named in one TODO when given. */
+    manual?: string[];
+}
+
+function propCode(ctx: Ctx, el: B.JSXElement, name: string): string | null {
+    const node = attrNode(attrs(el).get(name));
+    return node ? expr(ctx, node) : null;
+}
+
+function propClosure(
+    ctx: Ctx,
+    el: B.JSXElement,
+    name: string,
+    arity: number
+): string {
+    const node = attrNode(attrs(el).get(name));
+    const args = Array.from({ length: arity }, () => '_').join(', ');
+    if (!node) return `move |${args}| {}`;
+    ctx.stats.handlers++;
+    const what = oneLine(src(ctx, node), 60).replace(/\*\//g, '* /');
+    return `move |${args}| { /* ${what} */ }`;
+}
+
+function argCode(
+    ctx: Ctx,
+    el: B.JSXElement,
+    spec: string,
+    base: string
+): string {
+    if (spec === 'id') return nextId(ctx, base);
+    if (spec === 'label') {
+        const a = attrs(el);
+        const prop = attrNode(a.get('label')) ?? attrNode(a.get('title'));
+        if (prop) return expr(ctx, prop);
+        return meaningful(el.children).length
+            ? labelAndIcons(ctx, el).label
+            : '""';
+    }
+    const m = /^(p|b|o|h\d):([A-Za-z]+)(?:=(.*))?$/.exec(spec);
+    if (!m) return spec;
+    const [, kind, name, fallback] = m;
+    if (kind.startsWith('h'))
+        return propClosure(ctx, el, name, Number(kind.slice(1)));
+    const code = propCode(ctx, el, name);
+    if (kind === 'b') return code ?? 'false';
+    if (kind === 'o') return code ? `Some(${code})` : 'None';
+    if (code) return code;
+    return fallback ?? todo(ctx, `${name}`);
+}
+
+function call(head: string, args: string[], opts: CallOpts = {}): Mapper {
+    return (ctx, el) => {
+        const base = kebab(head.replace(/::new$/, '').replace(/^.*::/, ''));
+        const code = `${head}(${args.map((a) => argCode(ctx, el, a, base)).join(', ')})`;
+        const calls: string[] = [];
+        const a = attrs(el);
+        for (const [prop, method] of Object.entries(opts.builders ?? {})) {
+            if (!a.has(prop)) continue;
+            if (method.startsWith('b:')) {
+                const v = propCode(ctx, el, prop);
+                calls.push(
+                    v === 'true'
+                        ? `.${method.slice(2)}()`
+                        : `.when(${v}, |el| el.${method.slice(2)}())`
+                );
+                continue;
+            }
+            if (method.startsWith('f:')) {
+                const v = propCode(ctx, el, prop) ?? '0';
+                calls.push(
+                    `.${method.slice(2)}(${/^-?\d+$/.test(v) ? `${v}.` : v})`
+                );
+                continue;
+            }
+            if (method.startsWith('h')) {
+                const [arity, name] = method.split(':');
+                calls.push(
+                    `.${name}(${propClosure(ctx, el, prop, Number(arity.slice(1)))})`
+                );
+                continue;
+            }
+            calls.push(`.${method}(${propCode(ctx, el, prop)})`);
+        }
+        const manual = (opts.manual ?? []).filter((m) => a.has(m));
+        if (manual.length) calls.push(todo(ctx, `props ${manual.join(', ')}`));
+        if (opts.classes !== false) {
+            const st = classAttr(ctx, el);
+            calls.push(...st.calls, ...withNotes(ctx, st.notes));
+        }
+        if (opts.children)
+            calls.push(...deeper(ctx, () => childCalls(ctx, el.children)));
+        return chain(ctx, code, calls);
+    };
+}
+
+/** `<X>` whose children make the whole element: a layout wrapper. */
+function wrapper(head: string): Mapper {
+    return call(head, [], { children: true });
+}
+
+const EMPTY_VARIANT: Record<string, string> = {
+    page: 'Page',
+    panel: 'Panel',
+    table: 'Table',
+    inline: 'Inline',
+    default: 'Bare'
+};
+
+function emptyState(ctx: Ctx, el: B.JSXElement): string {
+    const a = attrs(el);
+    const title = propCode(ctx, el, 'title') ?? '""';
+    const desc = propCode(ctx, el, 'description');
+    const variant =
+        enumValue(
+            ctx,
+            attrNode(a.get('variant')),
+            EMPTY_VARIANT,
+            'EmptyVariant'
+        ) ?? 'EmptyVariant::Bare';
+    const calls: string[] = [];
+    const ic = attrNode(a.get('icon'));
+    if (ic)
+        calls.push(
+            ic.type === 'Identifier' && /^[A-Z]/.test(ic.name)
+                ? `.icon(${rustString(lucideName(ic.name))})`
+                : `.icon(${expr(ctx, ic)})`
+        );
+    const st = classAttr(ctx, el);
+    calls.push(...withNotes(ctx, st.notes));
+    if (a.has('loading')) calls.push(todo(ctx, 'loading: use loading_state'));
+    calls.push(...deeper(ctx, () => childCalls(ctx, el.children)));
+    return chain(
+        ctx,
+        `empty_state(${title}, ${desc ? `Some(&${desc})` : 'None'}, ${variant}, cx)`,
+        calls
+    );
+}
+
+function loadingState(ctx: Ctx, el: B.JSXElement): string {
+    const a = attrs(el);
+    const variant =
+        enumValue(
+            ctx,
+            attrNode(a.get('variant')),
+            EMPTY_VARIANT,
+            'EmptyVariant'
+        ) ?? 'EmptyVariant::Bare';
+    const label = propCode(ctx, el, 'label') ?? 't("common.loading", cx)';
+    return `loading_state(${nextId(ctx, 'loading')}, ${label}, ${variant}, cx)`;
+}
+
+/** `<Timeline>` with `<TimelineItem>` children → `Timeline::new(active).item(..)`. */
+function timelineMap(ctx: Ctx, el: B.JSXElement): string {
+    const active =
+        propCode(ctx, el, 'value') ?? propCode(ctx, el, 'defaultValue') ?? '0';
+    const items: string[] = [];
+    for (const c of meaningful(el.children)) {
+        if (c.type === 'JSXElement' && elementName(c) === 'TimelineItem') {
+            const content = deeper(ctx, () =>
+                chain(
+                    ctx,
+                    'div()',
+                    childCalls(
+                        ctx,
+                        c.children
+                            .filter(
+                                (k) =>
+                                    !(
+                                        k.type === 'JSXElement' &&
+                                        /^Timeline(Indicator|Separator|Header)$/.test(
+                                            elementName(k)
+                                        )
+                                    )
+                            )
+                            .concat(
+                                c.children.flatMap((k) =>
+                                    k.type === 'JSXElement' &&
+                                    elementName(k) === 'TimelineHeader'
+                                        ? k.children
+                                        : []
+                                )
+                            )
+                    )
+                )
+            );
+            items.push(`.item(${content})`);
+        } else if (c.type === 'JSXExpressionContainer') {
+            items.push(
+                `${todo(ctx, 'mapped timeline items: fold into .item(..)')}`
+            );
+        }
+    }
+    return chain(ctx, `Timeline::new(${active})`, items);
+}
+
 const KIT: Record<string, Mapper> = {
+    // Page and toolbar (kit page.rs).
+    PageToolbar: wrapper('page_toolbar'),
+    PageBody: wrapper('page_body'),
+    PageFooter: call('page_footer', ['window', 'cx'], { children: true }),
+    PageTitle: call('page_title', ['label', 'cx'], { classes: false }),
+    ToolbarActions: wrapper('toolbar_actions'),
+    ToolbarViews: wrapper('toolbar_views'),
+    ToolbarStatus: call('toolbar_status', ['label', 'cx']),
+    EmptyState: emptyState,
+    AppEmptyState: emptyState,
+    LoadingState: loadingState,
+    ToolbarSearch: call('ToolbarSearch::new', ['id', `&${'search_state'}`], {
+        builders: {
+            disabled: 'disabled',
+            onClear: 'h2:on_clear',
+            trailing: 'trailing'
+        },
+        manual: [
+            'value',
+            'onValueChange',
+            'onCommit',
+            'commitOnBlur',
+            'placeholder',
+            'autoFocus'
+        ]
+    }),
+    ToolbarRefreshButton: call('toolbar_refresh_button', [
+        'id',
+        'b:loading',
+        'b:disabled',
+        'h2:onRefresh',
+        'cx'
+    ]),
+    ToolbarIconButton: call(
+        'toolbar_icon_button',
+        [
+            'id',
+            'p:icon',
+            'p:label',
+            'b:active',
+            'b:disabled',
+            'b:loading',
+            'h3:onClick'
+        ],
+        {
+            manual: ['shortcut']
+        }
+    ),
+    ToolbarSegmented: call('toolbar_segmented', [
+        'id',
+        '&p:options',
+        'p:value',
+        'b:iconOnly',
+        'h3:onValueChange'
+    ]),
+    ToolbarFilterChips: call(
+        'ToolbarFilterChips::new',
+        ['id', '&p:options', 'p:value'],
+        {
+            builders: { leading: 'leading', onValueChange: 'h3:on_change' }
+        }
+    ),
+    ToolbarFilterMenu: call(
+        'toolbar_filter_menu',
+        ['id', 'p:activeCount=0', 'cx'],
+        {
+            manual: ['children']
+        }
+    ),
+    ToolbarOverflowMenu: call('toolbar_overflow_menu', ['id', 'cx']),
+    // Entity display (crate::entity).
+    Location: call('Location::new', ['id', 'p:location', '&session'], {
+        builders: {
+            hint: 'hint',
+            grouphint: 'group_hint',
+            link: 'link',
+            disableTooltip: 'disable_tooltip',
+            enableContextMenu: 'context_menu',
+            showInstanceIdInLocation: 'show_instance_id',
+            showLaunchActions: 'launch_actions',
+            previousInstancesDisabled: 'previous_instances_disabled',
+            showGroupLink: 'group_link',
+            traveling: 'traveling'
+        },
+        manual: [
+            'asButton',
+            'worldNameClassName',
+            'contextMenuExtraItems',
+            'onShowPreviousInstances',
+            'onNewInstance',
+            'endpoint'
+        ]
+    }),
+    UserHoverCard: call('UserHoverCard::new', ['id', 'p:userId', 'div()'], {
+        builders: { side: 'side', align: 'align' },
+        manual: ['seed', 'disabled'],
+        children: true
+    }),
+    UserStatusDot: call(
+        'user_status_dot',
+        ['p:dot', '8.', 'DotVariant::Inline', '&p'],
+        {
+            manual: ['statusDotClassName']
+        }
+    ),
+    AffinityBadge: call('affinity_badge', [
+        'b:isFriend',
+        'b:isFavorite',
+        'b:iconOnly',
+        'None',
+        'cx'
+    ]),
+    TimestampText: call('TimestampText::new', ['id', 'p:value'], {
+        builders: {
+            format: 'format',
+            tooltip: 'tooltip',
+            tooltipSide: 'tooltip_side',
+            emptyText: 'empty_text'
+        }
+    }),
+    RegionCodeBadge: call('region_code_badge', ['id', '&p:region', 'cx'], {
+        classes: false
+    }),
+    InstanceActionBar: call('InstanceActionBar::new', ['id', 'p:target'], {
+        builders: {
+            instance: 'instance',
+            friendCount: 'friend_count',
+            showRefresh: 'show_refresh',
+            showInstanceInfo: 'show_info',
+            disableInstanceInfoTooltip: 'disable_info_tooltip',
+            refreshTooltip: 'refresh_tooltip',
+            historyTooltip: 'history_tooltip',
+            onRefresh: 'h2:on_refresh',
+            actionVariant: 'variant'
+        },
+        manual: [
+            'playerCount',
+            'capacity',
+            'instanceCountAlign',
+            'instanceInfoPlacement',
+            'instanceSummaryOrder',
+            'showHistory',
+            'onHistory',
+            'renderLayout'
+        ]
+    }),
+    TranslatableText: call('translatable_text', [
+        'id',
+        '&p:source',
+        '&p:entityId',
+        'p:density',
+        'window',
+        'cx'
+    ]),
+    UserListItem: call(
+        'user_list_item_text',
+        ['p:displayName', 'None', 'None', 'None', 'None', 'cx'],
+        {
+            manual: [
+                'userId',
+                'seed',
+                'imageUrl',
+                'subline',
+                'onOpen',
+                'namePrefix',
+                'nameSuffix',
+                'nameStyle'
+            ]
+        }
+    ),
+    // Data tables (kit data_table.rs), and the raw `@/ui/table` parts.
+    Table: call('table_surface', [], { children: true }),
+    TableHeader: wrapper('div().flex().flex_col'),
+    TableBody: wrapper('div().flex().flex_col'),
+    TableRow: call('table_row', ['id', 'b:selected', 'cx'], { children: true }),
+    TableHead: call('table_head', ['cx'], { children: true }),
+    TableCell: call('table_cell', ['cx'], { children: true }),
+    PageBackButton: call('page_back_button', [
+        'id',
+        'label',
+        'h3:onClick',
+        'cx'
+    ]),
+    DataTableSurface: wrapper('table_surface'),
+    DataTableScrollArea: call('table_scroll_area', ['id'], { children: true }),
+    DataTableHeaderLabel: call('header_label', ['label', 'cx']),
+    DataTableHeaderRow: call('table_header_row', ['cx'], { children: true }),
+    DataTableHead: call('table_head', ['cx'], { children: true }),
+    DataTableRow: call('table_row', ['id', 'b:selected', 'cx'], {
+        children: true
+    }),
+    DataTableCell: call('table_cell', ['cx'], { children: true }),
+    DataTableEmptyRow: call('table_empty_row', ['div()', 'cx'], {
+        children: true
+    }),
+    DataTablePagination: call('data_table_pagination', ['&p:table'], {
+        manual: ['pageSizes', 'onPageSizeChange']
+    }),
+    TableColumnVisibilityMenu: call('table_column_visibility_menu', [
+        'id',
+        '&p:table',
+        'cx'
+    ]),
+    DataTable: call('DataTable::new', ['id', '&table_state'], {
+        manual: ['columns', 'data', 'onRowClick', 'getRowId', 'emptyState']
+    }),
+    // Entity dialog scaffold (kit entity_dialog.rs).
+    EntityDialogScaffold: call('entity_dialog_scaffold', [], {
+        children: true
+    }),
+    EntityDialogTabContent: call('entity_dialog_tab_content', ['p:value'], {
+        children: true
+    }),
+    EntityOverviewCard: call('EntityOverviewCard::new', [], {
+        children: true,
+        manual: ['media']
+    }),
+    EntityDialogTabs: call('EntityDialogTabs::new', ['id', 'p:value'], {
+        builders: { onValueChange: 'h3:on_change' },
+        manual: ['tabs', 'actions'],
+        children: true
+    }),
+    EntityRawJson: call('EntityRawJson::new', ['id', 'p:value'], {
+        manual: ['fileAnalysis']
+    }),
+    EntityInfoBlock: call('EntityInfoBlock::new', ['id', 'label'], {
+        builders: {
+            value: 'value',
+            hint: 'hint',
+            mono: 'b:mono',
+            full: 'b:full',
+            wide: 'b:wide',
+            onClick: 'h3:on_click'
+        },
+        children: true
+    }),
+    EntityFactRow: call('EntityFactRow::new', ['label'], {
+        builders: { value: 'value' },
+        children: true
+    }),
+    EntityActionItem: call('entity_action_item', ['label'], {
+        manual: ['onSelect', 'icon', 'variant']
+    }),
+    EntityActionDropdown: call('EntityActionDropdown::new', ['id'], {
+        builders: { busy: 'busy', dangerous: 'dangerous' },
+        manual: ['children']
+    }),
+    JsonView: call('JsonView::new', ['id', 'format_json_vars(&p:value)']),
+    // Tiles and menus (kit tile.rs, overlay.rs).
+    TileShell: call('TileShell::new', ['id', 'b:selected', 'cx'], {
+        builders: { onActivate: 'h2:on_activate', inert: 'inert' },
+        children: true
+    }),
+    SelectableTile: call(
+        'SelectableTile::new',
+        [
+            'id',
+            'p:label',
+            'TilePreview::Empty { fallback_icon: "image".into() }'
+        ],
+        {
+            builders: {
+                hint: 'hint',
+                badge: 'badge',
+                current: 'current',
+                busy: 'busy',
+                onClick: 'h3:on_click'
+            },
+            manual: ['preview', 'image', 'icon', 'locked']
+        }
+    ),
+    DialogErrorState: call('dialog_error_state', ['label', 'cx']),
+    DeferredContextMenu: call(
+        'ContextMenu::deferred',
+        ['id', 'div()', `move |_, _| ${'vec![]'}`],
+        {
+            manual: ['items', 'menu'],
+            children: true
+        }
+    ),
+    // Missing kit pieces.
+    Combobox: (ctx, el) =>
+        attrs(el).has('multiple')
+            ? call('ChipsCombobox::new', ['id', '&chips_state'], {
+                  manual: [
+                      'items',
+                      'value',
+                      'onValueChange',
+                      'itemToStringLabel',
+                      'autoHighlight'
+                  ],
+                  builders: { inline: 'b:inline', disabled: 'disabled' }
+              })(ctx, el)
+            : call('Combobox::new', ['id', '&combobox_state'], {
+                  manual: [
+                      'items',
+                      'value',
+                      'onValueChange',
+                      'itemToStringLabel'
+                  ]
+              })(ctx, el),
+    DateTimeRangePicker: call(
+        'DateTimeRangePicker::new',
+        ['id', 'p:value', 'PickerLabels::default()', 'today', 'render_trigger'],
+        {
+            builders: {
+                maxDays: 'max_days',
+                minuteStep: 'minute_step',
+                align: 'align',
+                onChange: 'h3:on_change'
+            },
+            manual: ['disabledAfter', 'weekStartsOn', 'formatLabel', 'children']
+        }
+    ),
+    NumberField: call('NumberField::new', ['id', '&number_state'], {
+        builders: {
+            min: 'f:min',
+            max: 'f:max',
+            step: 'f:step',
+            disabled: 'disabled'
+        },
+        manual: ['value', 'onValueChange', 'onValueCommitted']
+    }),
+    Timeline: timelineMap,
     HintTooltip: labelTooltip('label', true),
     IntentTooltip: labelTooltip('content', true),
     Field: fieldMap,
@@ -2521,9 +3101,20 @@ use vrcx_0_native_kit::input::{addon_icon, text_area, TextInput};
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::extras::Toggle;
 use vrcx_0_native_kit::forms::{field, field_description, field_error, field_group, field_row, label};
-use vrcx_0_native_kit::overlay::{hint_tooltip, ContextMenu, Dialog, DropdownMenu, HoverCard, MenuEntry, MenuItem, Popover, Select, Side, Tooltip};
+use vrcx_0_native_kit::overlay::{hint_tooltip, ContextMenu, Dialog, DropdownMenu, HoverCard, MenuEntry, MenuItem, Popover, Select, Side, SubMenu, Tooltip};
 use vrcx_0_native_kit::panels::Collapsible;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_sm, radius_xl, text, text_features, theme};
+use vrcx_0_native_kit::page::*;
+use vrcx_0_native_kit::data_table::*;
+use vrcx_0_native_kit::entity_dialog::*;
+use vrcx_0_native_kit::tile::*;
+use vrcx_0_native_kit::chips_combobox::ChipsCombobox;
+use vrcx_0_native_kit::date_time_range::{DateTimeRangePicker, PickerLabels};
+use vrcx_0_native_kit::timeline::Timeline;
+use vrcx_0_native_kit::forms::NumberField;
+use vrcx_0_native_kit::layout::EmptyVariant;
+use vrcx_0_native_kit::panels::Combobox;
+use crate::entity::{location::*, hover_card::UserHoverCard, instance::InstanceActionBar, text::{TimestampText, translatable_text}, user::*};
 
 /// Replace with the prop's real type.
 type TodoType = ();
