@@ -629,6 +629,7 @@ impl RenderOnce for Card {
         let p = theme(cx).palette().clone();
         let open = state::card_open(card.card_id, card.default_open, cx);
         let id = card.card_id;
+        let default_open = card.default_open;
         let header = div()
             .id(SharedString::from(format!("{id}-header")))
             .flex()
@@ -642,7 +643,7 @@ impl RenderOnce for Card {
             .cursor_pointer()
             .hover(|s| s.bg(p.get("accent")))
             .on_click(move |_, _, cx| {
-                let now = state::card_open(id, true, cx);
+                let now = state::card_open(id, default_open, cx);
                 state::set_card_open(id, !now, cx);
             })
             .child(

@@ -728,7 +728,6 @@ impl InterfaceTab {
             )
             .child(
                 div().flex().child(
-                    // The Themes page is not ported: no route to open.
                     Button::new(
                         "interface-open-themes",
                         t("view.themes.action.open_themes", cx),
@@ -736,7 +735,9 @@ impl InterfaceTab {
                     .variant(ButtonVariant::Secondary)
                     .size(ButtonSize::Sm)
                     .icon("palette")
-                    .disabled(true),
+                    .on_click(|_, window, cx| {
+                        crate::entity::actions::navigate("themes".to_string(), window, cx)
+                    }),
                 ),
             )
             .into_any_element()

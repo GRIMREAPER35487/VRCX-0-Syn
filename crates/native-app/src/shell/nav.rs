@@ -533,7 +533,8 @@ impl Shell {
     /// `editDashboard`: opens the dashboard's page (there is no editing
     /// state yet; the page is not ported).
     fn edit_dashboard(&mut self, key: &str, cx: &mut Context<Self>) {
-        if dashboard_id(key).is_some() {
+        if let Some(id) = dashboard_id(key) {
+            crate::dashboard::request_edit(id, cx);
             self.select_entry(key, cx);
         }
     }

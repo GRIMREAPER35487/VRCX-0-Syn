@@ -15,6 +15,7 @@ pub mod instance_invite;
 pub mod invite_messages;
 /// `pub` for the shell: the title bar and Ctrl+K / Ctrl+D open it.
 pub mod quick_search;
+pub mod screenshot_share;
 pub mod settings_activity_filters;
 pub mod settings_avatar_provider;
 pub mod settings_data_dir_migration;

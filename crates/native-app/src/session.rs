@@ -1045,6 +1045,8 @@ impl Session {
                 serde_json::to_string_pretty(payload).unwrap_or_default(),
             );
         }
+        // The assistant dialog queues its own streaming events.
+        crate::dialogs::assistant::ingest(name, payload);
         match name {
             "authenticatedRuntimePhase" => self.apply_phase(payload),
             // The status bar toggles read these from `ancillary`
@@ -1063,6 +1065,14 @@ impl Session {
             | "groupModerationBatchProgress"
             | "favoriteImportStatus"
             | "groupBanImportStatus"
+            // Tool status the chatbox, tools page and tool dialogs read.
+            | "heartRateState"
+            | "noteExportStatus"
+            | "appLauncherSnapshot"
+            | "profileBackupStatus"
+            | "profileRestoreProgress"
+            | "feedLoggerHealth"
+            | "feedLoggerSync"
             | "favoritesChanged" => {
                 match name {
                     "favoritesChanged" => self.favorites_revision += 1,
