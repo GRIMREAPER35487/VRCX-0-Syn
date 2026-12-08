@@ -74,6 +74,21 @@ impl From<GameLogPreviousInstanceWorldOutput> for InstanceRow {
     }
 }
 
+/// `getPreviousInstancesByGroupId`: the rows have no id.
+impl From<vrcx_0_contracts::game_log::GameLogPreviousInstanceGroupOutput> for InstanceRow {
+    fn from(r: vrcx_0_contracts::game_log::GameLogPreviousInstanceGroupOutput) -> Self {
+        Self {
+            id: 0,
+            world_id: Place::parse(&r.location).world_id,
+            created_at: r.created_at,
+            location: r.location,
+            world_name: r.world_name,
+            group_name: r.group_name,
+            time: r.time,
+        }
+    }
+}
+
 impl InstanceRow {
     /// `rowLocation`.
     pub fn location(&self) -> String {

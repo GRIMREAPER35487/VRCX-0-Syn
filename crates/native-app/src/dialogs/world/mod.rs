@@ -22,7 +22,7 @@ mod header;
 mod info_tab;
 mod instances_tab;
 mod screenshots_tab;
-mod store_tab;
+pub(crate) mod store_tab;
 mod visit_history_tab;
 
 use std::collections::{HashMap, HashSet};

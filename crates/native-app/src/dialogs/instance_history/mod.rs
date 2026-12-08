@@ -15,8 +15,8 @@
 //! `entity::modal::confirm`, which draws above it.
 
 mod chart;
-mod details;
-mod rows;
+pub(crate) mod details;
+pub(crate) mod rows;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -43,7 +43,9 @@ use self::details::DetailsPanel;
 use self::rows::{format_count, matches_search, sort_by_date_desc, with_current, InstanceRow};
 use crate::entity::actions::{self, copy_text, toast};
 use crate::entity::instance::{InstanceActionBar, InstanceTarget};
-use crate::entity::location::{access_label, location_text, region_badge, resolve_region};
+use crate::entity::location::{
+    access_label, location_text, region_badge, resolve_region, Location,
+};
 use crate::entity::modal::Confirm;
 use crate::entity::text::date_prefs;
 use crate::entity::AppSession;
@@ -541,6 +543,9 @@ pub struct InstanceHistory {
     /// Drawn inside another dialog's tab (the world dialog's Visit
     /// history): the list or details only, no header or height cap.
     embedded: bool,
+    /// `variant="group"`: the location column is the world, as a static
+    /// `Location`.
+    group_variant: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -557,6 +562,23 @@ impl InstanceHistory {
         cx.new(|cx| {
             let mut this = Self::new(session, String::new(), rows, false, window, cx);
             this.embedded = true;
+            this
+        })
+    }
+
+    /// The list for the group dialog's `instance-history` tab
+    /// (`DialogInstanceHistoryList variant="group"`).
+    pub(crate) fn embedded_group(
+        session: Entity<Session>,
+        visits: Vec<vrcx_0_contracts::game_log::GameLogPreviousInstanceGroupOutput>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let rows = visits.into_iter().map(InstanceRow::from).collect();
+        cx.new(|cx| {
+            let mut this = Self::new(session, String::new(), rows, false, window, cx);
+            this.embedded = true;
+            this.group_variant = true;
             this
         })
     }
@@ -601,6 +623,7 @@ impl InstanceHistory {
             detail,
             users,
             embedded: false,
+            group_variant: false,
             _subscriptions: subscriptions,
         }
     }
@@ -806,7 +829,17 @@ impl InstanceHistory {
             ..InstanceTarget::new(location.clone())
         };
         let creator = creator_cell(id("creator"), row, &self.session, &self.users, cx);
-        let summary = instance_summary(row, &self.session, cx);
+        let summary = if self.group_variant {
+            // `StaticLocation` (`showGroupLink={false}`, no tooltip).
+            Location::new(id("location"), location.clone(), &self.session)
+                .hint(row.world_name.clone())
+                .link(false)
+                .group_link(false)
+                .disable_tooltip()
+                .into_any_element()
+        } else {
+            instance_summary(row, &self.session, cx)
+        };
         let tnum = text_features(&["tnum"]);
         text_xs(div())
             .id(id("row"))
@@ -934,7 +967,11 @@ impl InstanceHistory {
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(t("table.previous_instances.instance_name", cx)),
+                        .child(if self.group_variant {
+                            t("table.previous_instances.world", cx)
+                        } else {
+                            t("table.previous_instances.instance_name", cx)
+                        }),
                 )
                 .child(
                     div()

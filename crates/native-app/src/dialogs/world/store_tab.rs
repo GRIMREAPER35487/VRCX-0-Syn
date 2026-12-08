@@ -168,12 +168,12 @@ impl WorldDialog {
 }
 
 /// `formatCredits`.
-fn format_credits(value: f64) -> String {
+pub(crate) fn format_credits(value: f64) -> String {
     format!("{}V", group_digits(value as i64))
 }
 
 /// `economyImageUrl(imageUrl, imageId, 256)`.
-fn economy_image_url(listing: &Value, endpoint: &str) -> String {
+pub(crate) fn economy_image_url(listing: &Value, endpoint: &str) -> String {
     let url = s(Some(listing), "imageUrl");
     if !url.is_empty() {
         return image_url(url, 256, endpoint);
@@ -187,7 +187,7 @@ fn economy_image_url(listing: &Value, endpoint: &str) -> String {
 }
 
 /// `listingPrice`: the label and the VRC+ label.
-fn listing_price(listing: &Value, cx: &gpui::App) -> (String, String) {
+pub(crate) fn listing_price(listing: &Value, cx: &gpui::App) -> (String, String) {
     let price = num(Some(listing), "priceTokens");
     if price <= 0. {
         return (t("economy.free", cx).to_string(), String::new());
@@ -211,7 +211,7 @@ fn listing_price(listing: &Value, cx: &gpui::App) -> (String, String) {
 }
 
 /// `listingTerm`.
-fn listing_term(listing: &Value, cx: &gpui::App) -> String {
+pub(crate) fn listing_term(listing: &Value, cx: &gpui::App) -> String {
     let duration = num(Some(listing), "duration");
     let kind = s(Some(listing), "durationType");
     if duration != 0. && !kind.is_empty() {
@@ -239,7 +239,12 @@ fn listing_term(listing: &Value, cx: &gpui::App) -> String {
 }
 
 /// `StoreListingCard`.
-fn listing_card(listing: &Value, owned: bool, endpoint: &str, cx: &gpui::App) -> AnyElement {
+pub(crate) fn listing_card(
+    listing: &Value,
+    owned: bool,
+    endpoint: &str,
+    cx: &gpui::App,
+) -> AnyElement {
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
     let (price, plus) = listing_price(listing, cx);

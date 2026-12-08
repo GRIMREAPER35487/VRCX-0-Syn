@@ -8,9 +8,11 @@
 //! It opens on the app's dialog stack ([`super::host`]), under the app's
 //! alert dialogs and over the page.
 //!
-//! Not ported: the Instances (active group instances), Events, Posts,
-//! Members, Photos, Instance History and Store tabs (they show a
-//! placeholder), the Overview's recent events section, the profile and
+//! Tabs: Events, Posts, Members, Photos, Instance History and Store each
+//! live in their own `*_tab.rs`.
+//!
+//! Not ported: the Instances tab (active group instances), the Overview's
+//! recent events section, the profile and
 //! media editors (`GroupProfileEditDialog`, `ProfileMediaPanel`), the post
 //! and event editors, the roles dialog, the moderation page link and the
 //! seeded group (`seedData`).
@@ -280,18 +282,11 @@ pub struct GroupDialog {
     pub(super) saved_busy: bool,
     /// `ExpandableText`'s expanded sections.
     pub(super) expanded: HashSet<&'static str>,
-    // Each tab's state; its port fills the struct in its own file.
-    #[allow(dead_code)]
     members: members_tab::MembersState,
-    #[allow(dead_code)]
     posts: posts_tab::PostsState,
-    #[allow(dead_code)]
     events: events_tab::EventsState,
-    #[allow(dead_code)]
     photos: photos_tab::PhotosState,
-    #[allow(dead_code)]
     history: history_tab::HistoryState,
-    #[allow(dead_code)]
     store: store_tab::StoreState,
     _session: Subscription,
 }

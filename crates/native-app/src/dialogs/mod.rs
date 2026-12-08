@@ -9,7 +9,7 @@ mod boop;
 mod group;
 /// `pub` for the shell: it renders [`host::host`] once per frame.
 pub mod host;
-mod instance_history;
+pub(crate) mod instance_history;
 /// `pub` for the shell: the title bar and Ctrl+K / Ctrl+D open it.
 pub mod quick_search;
 pub mod settings_activity_filters;
