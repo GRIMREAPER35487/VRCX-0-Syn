@@ -538,10 +538,29 @@ pub struct InstanceHistory {
     /// The row whose details are open, and their panel.
     detail: Option<(InstanceRow, Entity<DetailsPanel>)>,
     users: UserNames,
+    /// Drawn inside another dialog's tab (the world dialog's Visit
+    /// history): the list or details only, no header or height cap.
+    embedded: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl InstanceHistory {
+    /// The list for a tab inside another dialog (`WorldDialogTabPanels`'
+    /// `visit-history`, `DialogInstanceHistoryList variant="world"`).
+    pub(crate) fn embedded(
+        session: Entity<Session>,
+        visits: Vec<vrcx_0_contracts::game_log::GameLogPreviousInstanceWorldOutput>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        let rows = visits.into_iter().map(InstanceRow::from).collect();
+        cx.new(|cx| {
+            let mut this = Self::new(session, String::new(), rows, false, window, cx);
+            this.embedded = true;
+            this
+        })
+    }
+
     fn new(
         session: Entity<Session>,
         title: String,
@@ -581,6 +600,7 @@ impl InstanceHistory {
             query: String::new(),
             detail,
             users,
+            embedded: false,
             _subscriptions: subscriptions,
         }
     }
@@ -994,6 +1014,9 @@ impl Render for InstanceHistory {
             }
             None => self.list(cx),
         };
+        if self.embedded {
+            return div().flex().flex_col().w_full().min_w_0().child(body);
+        }
         div()
             .flex()
             .flex_col()

@@ -237,6 +237,8 @@ pub struct WorldDialog {
     pub(super) detail: String,
     pub(super) memo: String,
     pub(super) previous: Vec<GameLogPreviousInstanceWorldOutput>,
+    /// The Visit history tab's list over `previous`, made on first draw.
+    pub(super) visit_view: Option<Entity<crate::dialogs::instance_history::InstanceHistory>>,
     pub(super) friend_visits: Option<WorldFriendVisitsOutput>,
     pub(super) has_persist: bool,
     pub(super) cache: Cache,
@@ -292,6 +294,7 @@ impl WorldDialog {
             detail: String::new(),
             memo: String::new(),
             previous: Vec::new(),
+            visit_view: None,
             friend_visits: None,
             has_persist: false,
             cache: Cache::default(),
@@ -404,6 +407,7 @@ impl WorldDialog {
             },
             |d, rows, cx| {
                 d.previous = rows;
+                d.visit_view = None;
                 cx.notify();
             },
         );
@@ -633,7 +637,7 @@ impl WorldDialog {
                     self.json_view(),
                 ))
                 .into_any_element(),
-            "visit-history" => visit_history_tab::visit_history_tab(self, cx),
+            "visit-history" => visit_history_tab::visit_history_tab(self, window, cx),
             "screenshots" => screenshots_tab::screenshots_tab(self, &this, window, cx),
             "store" => store_tab::store_tab(self, &this, window, cx),
             _ => div().into_any_element(),
