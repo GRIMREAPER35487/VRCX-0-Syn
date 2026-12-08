@@ -4,25 +4,22 @@
 //! with its own cell renderers (the feed page's cells are private) (`FeedTypeIndicator`, `FeedDetailCell`).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight, Hsla,
-    SharedString, Window,
+    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, SharedString, Window,
 };
 use vrcx_0_contracts::feed::{FeedLatestQueryInput, FeedRowOutput};
-use vrcx_0_native_kit::components::{alert, icon, spinner_sized, AlertVariant};
+use vrcx_0_native_kit::components::{alert, spinner_sized, AlertVariant};
 use vrcx_0_native_kit::dates::{format_compact_date_time, format_date_filter, DateFilter};
 use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{page_back_button, toolbar_actions, toolbar_icon_button};
-use vrcx_0_native_kit::theme::Palette;
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use super::parts::call;
 use super::UserDialog;
 use crate::entity::actions::navigate;
-use crate::entity::location::Location;
 use crate::entity::text::date_prefs;
-use crate::roster::{status_of, Place};
+use crate::feed::cells::{detail_cell, type_cell};
 use crate::session::Session;
 
 /// `USER_DIALOG_FEED_LIMIT`.
@@ -117,173 +114,6 @@ impl FeedTab {
             });
         })
         .detach();
-    }
-}
-
-fn text_of(v: &Option<String>) -> String {
-    v.as_deref().unwrap_or("").trim().to_string()
-}
-
-/// `resolveFeedLocationForDisplay`: an Online row's "offline" is none.
-fn shown_location(row: &FeedRowOutput) -> String {
-    let location = text_of(&row.location);
-    let state = location.to_lowercase();
-    let offline = state == "offline" || state == "offline:offline" || state.starts_with("offline ");
-    if row.r#type.as_deref() == Some("Online") && offline {
-        String::new()
-    } else {
-        location
-    }
-}
-
-/// `FeedTypeIndicator`: the type's 14px icon and its muted label.
-fn type_cell(kind: &str, cx: &App) -> AnyElement {
-    let p = theme(cx).palette();
-    let muted = p.get("muted-foreground");
-    let (name, color): (&str, Hsla) = match kind {
-        "GPS" => ("map-pin", gpui::rgb(0x0ea5e9).into()),
-        "Online" => ("log-in", p.get("status-online")),
-        "Offline" => ("log-out", gpui::rgb(0x94a3b8).into()),
-        "Status" => ("pencil-line", muted.opacity(0.7)),
-        "Avatar" => ("person-standing", muted.opacity(0.7)),
-        "Bio" => ("file-text", muted.opacity(0.7)),
-        _ => ("", muted),
-    };
-    let label = if kind.is_empty() {
-        SharedString::default()
-    } else {
-        t(&format!("view.feed.filters.{kind}"), cx)
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .min_w(px(0.))
-        .when(!name.is_empty(), |el| el.child(icon(name, 14., color)))
-        .child(div().truncate().text_color(muted).child(label))
-        .into_any_element()
-}
-
-/// `resolveFeedStatusMeta`'s dot colour.
-fn status_color(status: &str, p: &Palette) -> Option<Hsla> {
-    match status_of(status) {
-        "active" => Some(p.get("status-online")),
-        "join me" => Some(p.get("status-joinme")),
-        "ask me" => Some(p.get("status-askme")),
-        "busy" => Some(p.get("status-busy")),
-        _ => None,
-    }
-}
-
-/// `userStatusLabel` for a status string.
-fn status_label(status: &str, cx: &App) -> String {
-    let key = match status_of(status) {
-        "active" => "dialog.user.status.online",
-        "join me" => "dialog.user.status.join_me",
-        "ask me" => "dialog.user.status.ask_me",
-        "busy" => "dialog.user.status.busy",
-        "offline" => "dialog.user.status.offline",
-        _ => return status.to_string(),
-    };
-    t(key, cx).to_string()
-}
-
-/// `FeedStatusBadge`: a `size-2.5` dot and an optional muted label.
-fn status_badge(status: &str, label: Option<String>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette();
-    let dot = status_color(status, p).map(|c| div().flex_none().size(px(10.)).rounded_full().bg(c));
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .min_w(px(0.))
-        .children(dot)
-        .when_some(label, |el, label| {
-            el.child(
-                div()
-                    .truncate()
-                    .text_color(p.get("muted-foreground"))
-                    .child(label),
-            )
-        })
-        .into_any_element()
-}
-
-/// `FeedDetailCell`: a location link, a status change, the avatar name or
-/// the bio. (The avatar line's author lookup is the feed page's.)
-fn detail_cell(
-    id: SharedString,
-    row: &FeedRowOutput,
-    session: &Entity<Session>,
-    cx: &App,
-) -> AnyElement {
-    let p = theme(cx).palette();
-    match row.r#type.as_deref().unwrap_or("") {
-        "GPS" | "Online" | "Offline" => {
-            let location = shown_location(row);
-            let place = Place::parse(&location);
-            let target = if location.is_empty() {
-                place.world_id.clone()
-            } else {
-                location
-            };
-            div()
-                .min_w(px(0.))
-                .max_w_full()
-                .text_size(px(text::SM))
-                .text_color(p.get("muted-foreground"))
-                .child(
-                    Location::new(id, target, session)
-                        .hint(text_of(&row.world_name))
-                        .group_hint(text_of(&row.group_name))
-                        .context_menu()
-                        .launch_actions()
-                        .disable_tooltip()
-                        .previous_instances_disabled(place.world_id.is_empty())
-                        .world_name_style(p.get("foreground").opacity(0.85), FontWeight::NORMAL),
-                )
-                .into_any_element()
-        }
-        "Status" => {
-            if text_of(&row.status_description) == text_of(&row.previous_status_description) {
-                let (prev, next) = (text_of(&row.previous_status), text_of(&row.status));
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .min_w(px(0.))
-                    .child(status_badge(&prev, Some(status_label(&prev, cx)), cx))
-                    .child(icon("arrow-right", 16., p.get("muted-foreground")))
-                    .child(status_badge(&next, Some(status_label(&next, cx)), cx))
-                    .into_any_element()
-            } else {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .min_w(px(0.))
-                    .child(status_badge(&text_of(&row.status), None, cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .truncate()
-                            .child(text_of(&row.status_description)),
-                    )
-                    .into_any_element()
-            }
-        }
-        "Avatar" => div()
-            .truncate()
-            .text_color(p.get("muted-foreground"))
-            .child(text_of(&row.avatar_name))
-            .into_any_element(),
-        "Bio" => div()
-            .truncate()
-            .child(text_of(&row.bio).replace('\n', " "))
-            .into_any_element(),
-        _ => div().into_any_element(),
     }
 }
 
@@ -436,6 +266,7 @@ impl Render for FeedTab {
                                         SharedString::from(format!("user-feed-detail-{i}")),
                                         row,
                                         &self.session,
+                                        None,
                                         cx,
                                     )),
                             )

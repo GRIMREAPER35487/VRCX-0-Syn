@@ -7,7 +7,7 @@
 //! (`FeedTableShell`).
 
 mod avatar_author;
-mod cells;
+pub(crate) mod cells;
 mod columns;
 mod columns_manager;
 mod diff;
@@ -335,7 +335,7 @@ impl FeedPage {
             .cell(move |row, _, _, cx| {
                 let id = format!("feed-d-{}", row_id(row));
                 let commands = table_commands(&detail_session, cx);
-                detail_cell(id.into(), row, &detail_session, &commands, cx)
+                detail_cell(id.into(), row, &detail_session, Some(&commands), cx)
             }),
         ]
     }
@@ -1586,7 +1586,7 @@ impl FeedPage {
                             format!("feed-d-{key}").into(),
                             &row,
                             &session,
-                            &commands,
+                            Some(&commands),
                             cx,
                         )));
                     }

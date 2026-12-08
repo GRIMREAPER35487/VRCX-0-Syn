@@ -12008,10 +12008,12 @@ name = "vrcx-0-native-app"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.23.1",
  "chrono",
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
+ "image",
  "rustls",
  "serde",
  "serde_json",

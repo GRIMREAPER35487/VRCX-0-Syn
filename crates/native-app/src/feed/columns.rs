@@ -1507,7 +1507,7 @@ fn item(
                     format!("feed-col-d-{key}").into(),
                     row,
                     session,
-                    &commands,
+                    Some(&commands),
                     cx,
                 )),
         );

@@ -1,8 +1,8 @@
 //! The crop dialog's pixels (`imageCropUtils.ts`' `prepareImage` and
 //! `cropImage`, which the web does on a canvas): decoding through GPUI,
 //! the preview downscale, the rotated and flipped sampler, and the
-//! encoders for the stage (a BMP GPUI decodes again) and the upload (a PNG
-//! and its base64).
+//! encodings (`image` / `base64` crates) for the stage (a BMP GPUI decodes
+//! again) and the upload (a PNG and its base64).
 
 use gpui::{Image, ImageFormat, SvgRenderer};
 
@@ -241,129 +241,52 @@ pub fn render(
 
 // ------------------------------------------------------------ Encoders
 
-/// A 24-bit BMP of opaque BGRA pixels: the stage as GPUI decodes it.
-pub fn encode_bmp(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
-    let row = (width * 3).div_ceil(4) * 4;
-    let image_size = row * height;
-    let mut out = Vec::with_capacity((54 + image_size) as usize);
-    out.extend_from_slice(b"BM");
-    out.extend_from_slice(&(54 + image_size).to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&54u32.to_le_bytes());
-    out.extend_from_slice(&40u32.to_le_bytes());
-    out.extend_from_slice(&(width as i32).to_le_bytes());
-    out.extend_from_slice(&(height as i32).to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&24u16.to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
-    out.extend_from_slice(&image_size.to_le_bytes());
-    out.extend_from_slice(&[0; 16]);
-    let pad = (row - width * 3) as usize;
-    for y in (0..height).rev() {
-        for x in 0..width {
-            let i = ((y * width + x) * 4) as usize;
-            out.extend_from_slice(&bgra[i..i + 3]);
+/// BGRA rows to RGB (when `alpha` is false) or RGBA.
+fn to_rgb(bgra: &[u8], alpha: bool) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bgra.len() / 4 * if alpha { 4 } else { 3 });
+    for px in bgra.as_chunks::<4>().0 {
+        out.extend_from_slice(&[px[2], px[1], px[0]]);
+        if alpha {
+            out.push(px[3]);
         }
-        out.extend(std::iter::repeat_n(0, pad));
     }
     out
 }
 
-fn crc32(chunks: &[&[u8]]) -> u32 {
-    let mut crc = 0xFFFF_FFFFu32;
-    for chunk in chunks {
-        for byte in *chunk {
-            crc ^= *byte as u32;
-            for _ in 0..8 {
-                crc = if crc & 1 == 1 {
-                    (crc >> 1) ^ 0xEDB8_8320
-                } else {
-                    crc >> 1
-                };
-            }
-        }
-    }
-    !crc
-}
-
-fn adler32(data: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for byte in data {
-        a = (a + *byte as u32) % 65_521;
-        b = (b + a) % 65_521;
-    }
-    (b << 16) | a
-}
-
-fn png_chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
-    out.extend_from_slice(&(data.len() as u32).to_be_bytes());
-    out.extend_from_slice(kind);
-    out.extend_from_slice(data);
-    out.extend_from_slice(&crc32(&[kind, data]).to_be_bytes());
+/// A 24-bit BMP of opaque BGRA pixels: the stage as GPUI decodes it.
+pub fn encode_bmp(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let rgb = to_rgb(bgra, false);
+    let _ = image::codecs::bmp::BmpEncoder::new(&mut out).encode(
+        &rgb,
+        width,
+        height,
+        image::ExtendedColorType::Rgb8,
+    );
+    out
 }
 
 /// A PNG of BGRA pixels, 8-bit RGB when every pixel is opaque, else RGBA
-/// (stored, not compressed: the host re-encodes it before the upload).
+/// (`canvas.toBlob('image/png')`).
 pub fn encode_png(width: u32, height: u32, bgra: &[u8]) -> Vec<u8> {
-    let opaque = bgra.as_chunks::<4>().0.iter().all(|p| p[3] == 255);
-    let channels = if opaque { 3 } else { 4 };
-    let mut raw = Vec::with_capacity(((width * channels + 1) * height) as usize);
-    for y in 0..height {
-        raw.push(0);
-        for x in 0..width {
-            let i = ((y * width + x) * 4) as usize;
-            raw.extend_from_slice(&[bgra[i + 2], bgra[i + 1], bgra[i]]);
-            if !opaque {
-                raw.push(bgra[i + 3]);
-            }
-        }
-    }
-    let mut zlib = vec![0x78, 0x01];
-    let mut blocks = raw.chunks(65_535).peekable();
-    if blocks.peek().is_none() {
-        zlib.extend_from_slice(&[1, 0, 0, 0xFF, 0xFF]);
-    }
-    while let Some(block) = blocks.next() {
-        zlib.push(u8::from(blocks.peek().is_none()));
-        zlib.extend_from_slice(&(block.len() as u16).to_le_bytes());
-        zlib.extend_from_slice(&(!(block.len() as u16)).to_le_bytes());
-        zlib.extend_from_slice(block);
-    }
-    zlib.extend_from_slice(&adler32(&raw).to_be_bytes());
-
-    let mut out = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
-    let mut header = Vec::new();
-    header.extend_from_slice(&width.to_be_bytes());
-    header.extend_from_slice(&height.to_be_bytes());
-    header.extend_from_slice(&[8, if opaque { 2 } else { 6 }, 0, 0, 0]);
-    png_chunk(&mut out, b"IHDR", &header);
-    png_chunk(&mut out, b"IDAT", &zlib);
-    png_chunk(&mut out, b"IEND", &[]);
+    use image::ImageEncoder;
+    let alpha = bgra.as_chunks::<4>().0.iter().any(|px| px[3] != 255);
+    let pixels = to_rgb(bgra, alpha);
+    let color = if alpha {
+        image::ExtendedColorType::Rgba8
+    } else {
+        image::ExtendedColorType::Rgb8
+    };
+    let mut out = Vec::new();
+    let _ =
+        image::codecs::png::PngEncoder::new(&mut out).write_image(&pixels, width, height, color);
     out
 }
 
 /// Standard base64 with padding (`readFileAsBase64`).
 pub fn base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = (chunk[0] as u32) << 16
-            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
-            | *chunk.get(2).unwrap_or(&0) as u32;
-        out.push(TABLE[(n >> 18) as usize & 63] as char);
-        out.push(TABLE[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            TABLE[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            TABLE[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 /// `cropImage`'s export of the framed region: the frame is `frame` stage
@@ -424,9 +347,14 @@ mod tests {
     }
 
     #[test]
-    fn checksums_match_the_known_values() {
-        assert_eq!(crc32(&[b"123456789"]), 0xCBF4_3926);
-        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
+    fn the_png_round_trips_its_pixels() {
+        // BGRA in, RGBA back out of a real decoder.
+        let src = bitmap(2, 2, |x, y| [x as u8 * 50, y as u8 * 60, 9, 128 + x as u8]);
+        let png = encode_png(2, 2, &src.bgra);
+        let decoded = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(decoded.dimensions(), (2, 2));
+        let px = decoded.get_pixel(1, 1).0;
+        assert_eq!(px, [9, 60, 50, 129]);
     }
 
     #[test]

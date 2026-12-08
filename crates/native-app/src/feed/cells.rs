@@ -581,11 +581,13 @@ fn avatar_line(
 }
 
 /// `FeedDetailCell`.
+/// `commands`: the Feed page's log filters (`None` where there are none,
+/// as in the user dialog's Feed tab).
 pub fn detail_cell(
     id: SharedString,
     row: &FeedRowOutput,
     session: &Entity<Session>,
-    commands: &LogFilterCommands,
+    commands: Option<&LogFilterCommands>,
     cx: &App,
 ) -> AnyElement {
     match row.r#type.as_deref().unwrap_or("") {
@@ -595,7 +597,7 @@ pub fn detail_cell(
             &s(&row.world_name),
             &s(&row.group_name),
             session,
-            Some(commands),
+            commands,
             cx,
         ),
         "Status" => {
