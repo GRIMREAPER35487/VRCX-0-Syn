@@ -71,6 +71,8 @@ fn purge(dialog: &Entity<PurgeDialog>, window: &mut Window, cx: &mut App) {
     host::set_busy(DIALOG, true, cx);
     let dialog = dialog.clone();
     let window_handle = window.window_handle();
+    // `setDatabaseMaintenanceActive(true)`: the blocking maintenance dialog.
+    super::system::database_upgrade::set_maintenance_active(true, window, cx);
     advanced_ops::call(
         &session,
         move |host| advanced_ops::avatar_feed_cleanup(host, cutoff),
@@ -80,6 +82,9 @@ fn purge(dialog: &Entity<PurgeDialog>, window: &mut Window, cx: &mut App) {
                 cx.notify();
             });
             host::set_busy(DIALOG, false, cx);
+            let _ = window_handle.update(cx, |_, window, cx| {
+                super::system::database_upgrade::set_maintenance_active(false, window, cx)
+            });
             match result {
                 Ok(outcome) => {
                     let _ =

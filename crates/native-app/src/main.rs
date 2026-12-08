@@ -238,6 +238,18 @@ fn main() {
                     let shell = cx.new(|cx| Shell::new(session.clone(), main, side, cx));
                     // The login screen replaces the shell while signed out.
                     let login = cx.new(|cx| auth::LoginPage::new(session.clone(), window, cx));
+                    // `initializeDatabaseUpgradeFlow` (`useAppStartup`): the
+                    // preflight, and the upgrade dialog when one is needed.
+                    dialogs::system::database_upgrade::initialize(
+                        &session,
+                        |ready, _| {
+                            if !ready {
+                                tracing::warn!("database not ready: upgrade dialog is blocking");
+                            }
+                        },
+                        window,
+                        cx,
+                    );
                     let view = cx.new(|cx| auth::AuthGate::new(session, shell, login, cx));
                     cx.new(|cx| Root::new(view, window, cx))
                 },

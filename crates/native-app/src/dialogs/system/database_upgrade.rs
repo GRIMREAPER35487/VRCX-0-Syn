@@ -8,8 +8,7 @@
 //! own: the shell calls [`initialize`] where the web's
 //! `initializeDatabaseUpgradeFlow` ran (before the session starts), and every
 //! further step (run, retry, migrate, fresh start) follows a button.
-// Not wired yet: `initialize` starts the upgrade, so its startup call waits on a decision.
-#![allow(dead_code, clippy::type_complexity)]
+#![allow(clippy::type_complexity)]
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
