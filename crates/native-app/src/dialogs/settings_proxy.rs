@@ -26,6 +26,8 @@ struct ProxyDialog {
     enabled: bool,
     server: Entity<InputState>,
     busy: bool,
+    /// The title a failed save without a message falls back to.
+    failure_key: &'static str,
 }
 
 fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
@@ -34,6 +36,22 @@ fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
 
 /// Opens the dialog (`setSystemHostOpen('proxySettingsOpen', true)`).
 pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+    open_with(
+        session,
+        "view.settings.toast.failed_to_save_proxy_settings",
+        window,
+        cx,
+    );
+}
+
+/// [`open`] with the failure toast title (`ProxySettingsDialog` under the
+/// settings, `useLoginPageState` with `view.auth.toast.failed_to_save_proxy_settings`).
+pub fn open_with(
+    session: &Entity<Session>,
+    failure_key: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let (enabled, server) = {
         let s = session.read(cx);
         (
@@ -47,6 +65,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         enabled,
         server: input,
         busy: false,
+        failure_key,
     });
     let footer_dialog = dialog.clone();
     host::open(
@@ -66,15 +85,15 @@ impl ProxyDialog {
 
 /// `save(restart)`: server first, then the enabled flag.
 fn save(dialog: &Entity<ProxyDialog>, restart: bool, window: &mut Window, cx: &mut App) {
-    let (session, enabled, server) = {
+    let (session, enabled, server, failure_key) = {
         let d = dialog.read(cx);
-        (d.session.clone(), d.enabled, d.draft(cx))
+        (d.session.clone(), d.enabled, d.draft(cx), d.failure_key)
     };
     dialog.update(cx, |d, cx| {
         d.busy = true;
         cx.notify();
     });
-    let task = system_storage::save(
+    let task = system_storage::save_or(
         &session,
         vec![
             (
@@ -84,6 +103,7 @@ fn save(dialog: &Entity<ProxyDialog>, restart: bool, window: &mut Window, cx: &m
             ),
             flag(system_storage::PROXY_ENABLED, enabled),
         ],
+        failure_key,
         cx,
     );
     let dialog = dialog.clone();

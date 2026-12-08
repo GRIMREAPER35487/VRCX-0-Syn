@@ -523,31 +523,10 @@ impl Shell {
                         crate::dialogs::system::open_updater(window, cx)
                     },
                 ))
-                // `runRestartApplication`: a new copy, then quit; a copy that
-                // does not start toasts `app_menu.messages.restart_failed`.
-                .entry(Item::new(t("app_menu.restart", cx)).on_select({
-                    let toaster = self.toaster.clone();
-                    let failed = t("app_menu.messages.restart_failed", cx);
-                    move |_, cx| {
-                        // The new copy must find the single-instance lock free.
-                        crate::platform::single_instance::release();
-                        let spawned = std::env::current_exe()
-                            .and_then(|exe| std::process::Command::new(exe).spawn());
-                        match spawned {
-                            Ok(_) => cx.quit(),
-                            Err(error) => {
-                                let _ = crate::platform::single_instance::acquire();
-                                let message = match error.to_string() {
-                                    message if message.is_empty() => failed.clone(),
-                                    message => message.into(),
-                                };
-                                toaster.update(cx, |toaster, cx| {
-                                    toaster.show(ToastOptions::new(ToastKind::Error, message), cx);
-                                });
-                            }
-                        }
-                    }
-                }))
+                // `runRestartApplication`: like Tauri's `restart`, GPUI's
+                // relaunches once this process has exited, so the profile
+                // and single-instance locks are free for the new copy.
+                .entry(Item::new(t("app_menu.restart", cx)).on_select(|_, cx| cx.restart()))
                 // `runStartBackgroundMode`: `startBackgroundModeForCurrentSession`.
                 .entry(
                     Item::new(t("app_menu.start_background_mode", cx)).on_select({

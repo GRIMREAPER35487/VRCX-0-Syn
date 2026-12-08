@@ -297,8 +297,14 @@ impl CustomNavDialog {
         let name = t("dashboard.default_name", cx).to_string();
         let raw = self.session.read(cx).dashboards_raw.clone();
         let (id, json) = nav::add_dashboard(&raw, &name);
-        self.session
-            .update(cx, |s, cx| s.set_nav_config(None, Some(json), cx));
+        self.session.update(cx, |s, cx| {
+            s.set_nav_config_or(
+                None,
+                Some(json),
+                "component.custom_nav.toast.failed_to_create_dashboard",
+                cx,
+            )
+        });
         self.refresh_definitions(cx);
         self.layout.push(LayoutEntry::Item {
             key: format!("dashboard-{id}"),
@@ -340,8 +346,14 @@ impl CustomNavDialog {
                     let raw = d.session.read(cx).dashboards_raw.clone();
                     match nav::update_dashboard(&raw, &id, &name, &icon) {
                         Some(json) => {
-                            d.session
-                                .update(cx, |s, cx| s.set_nav_config(None, Some(json), cx));
+                            d.session.update(cx, |s, cx| {
+                                s.set_nav_config_or(
+                                    None,
+                                    Some(json),
+                                    "component.custom_nav.toast.failed_to_update_dashboard",
+                                    cx,
+                                )
+                            });
                             d.refresh_definitions(cx);
                             let title = t("message.update_success", cx);
                             actions::toast(ToastKind::Success, title, cx);
@@ -387,8 +399,14 @@ impl CustomNavDialog {
                 this.update(cx, |d, cx| {
                     let raw = d.session.read(cx).dashboards_raw.clone();
                     let json = nav::remove_dashboard(&raw, &id);
-                    d.session
-                        .update(cx, |s, cx| s.set_nav_config(None, Some(json), cx));
+                    d.session.update(cx, |s, cx| {
+                        s.set_nav_config_or(
+                            None,
+                            Some(json),
+                            "component.custom_nav.toast.failed_to_delete_dashboard",
+                            cx,
+                        )
+                    });
                     d.refresh_definitions(cx);
                     d.layout = remove_key_from_layout(&d.layout, &key).0;
                     cx.notify();
@@ -429,13 +447,15 @@ impl CustomNavDialog {
     }
 
     /// `saveNavMenuModel`: stores the cleaned layout and the hidden keys, and
-    /// rebuilds the menu.
-    fn save(&mut self, cx: &mut Context<Self>) {
+    /// rebuilds the menu. A failed write toasts `failure_key`
+    /// (`handleCustomNavSave` / `handleDashboardCreatedFromCustomNav`).
+    fn save(&mut self, failure_key: &'static str, cx: &mut Context<Self>) {
         let layout = to_values(&clean_layout(&self.layout));
         let raw = self.session.read(cx).dashboards_raw.clone();
         let json = nav::save_model(&layout, &self.hidden, &raw, |k| t(k, cx).to_string());
-        self.session
-            .update(cx, |s, cx| s.set_nav_config(Some(json), None, cx));
+        self.session.update(cx, |s, cx| {
+            s.set_nav_config_or(Some(json), None, failure_key, cx)
+        });
     }
 }
 
@@ -1108,7 +1128,10 @@ fn footer(state: &Entity<CustomNavDialog>, cx: &App) -> AnyElement {
                             // open the new dashboard in the editor.
                             let id = dashboard.update(cx, |d, cx| {
                                 let id = d.add_dashboard(cx);
-                                d.save(cx);
+                                d.save(
+                                    "component.app_nav_menu.toast.failed_to_save_dashboard_navigation",
+                                    cx,
+                                );
                                 id
                             });
                             super::host::close(DIALOG_ID, window, cx);
@@ -1140,7 +1163,12 @@ fn footer(state: &Entity<CustomNavDialog>, cx: &App) -> AnyElement {
                 .child(
                     Button::new("cn-save", t("common.actions.confirm", cx)).on_click(
                         move |_, window, cx| {
-                            save.update(cx, |d, cx| d.save(cx));
+                            save.update(cx, |d, cx| {
+                                d.save(
+                                    "component.app_nav_menu.toast.failed_to_save_custom_navigation",
+                                    cx,
+                                )
+                            });
                             let title = t("message.update_success", cx);
                             actions::toast(ToastKind::Success, title, cx);
                             super::host::close(DIALOG_ID, window, cx);

@@ -2838,6 +2838,51 @@ fn mutual_graph_visible(status: &str, owner: &str, current_user: &str) -> bool {
     ) && (owner.is_empty() || owner == current_user)
 }
 
+/// `MutualGraphRunToasts`' refs: the run seen running, the run toasted.
+static MUTUAL_RUN_TOASTS: Mutex<(u64, u64)> = Mutex::new((0, 0));
+
+/// `MutualGraphRunToasts`' effect: the toast a run's status earns, once per
+/// run and only for a run seen running.
+fn mutual_run_toast(
+    seen: &mut (u64, u64),
+    run_id: u64,
+    status: &str,
+    last_error: &str,
+) -> Option<(ToastKind, Option<&'static str>, String)> {
+    if run_id == 0 {
+        return None;
+    }
+    if matches!(status, "running" | "cancelling") {
+        seen.0 = run_id;
+        return None;
+    }
+    if seen.0 != run_id || seen.1 == run_id {
+        return None;
+    }
+    let (kind, key) = match status {
+        "completed" => (
+            ToastKind::Success,
+            "view.charts.success.mutual_friends_graph_refreshed",
+        ),
+        "cancelled" => (
+            ToastKind::Warning,
+            "view.charts.label.mutual_graph_fetch_cancelled_the_cached_graph_was_not_replaced",
+        ),
+        "error" => {
+            seen.1 = run_id;
+            return Some((
+                ToastKind::Error,
+                (last_error.is_empty())
+                    .then_some("view.charts.toast.failed_to_fetch_mutual_friends_graph"),
+                last_error.to_string(),
+            ));
+        }
+        _ => return None,
+    };
+    seen.1 = run_id;
+    Some((kind, Some(key), String::new()))
+}
+
 /// `MutualGraphSegment`'s `fetching`.
 fn mutual_graph_fetching(status: &str, processed: u64, total: u64) -> bool {
     matches!(status, "running" | "cancelling")
@@ -3307,6 +3352,29 @@ impl Shell {
 
         if let Some(graph) = anc.get("mutualGraphFetchStatus") {
             let status = graph.get("status").and_then(Value::as_str).unwrap_or("");
+            // `MutualGraphRunToasts`.
+            let run_id = graph.get("runId").and_then(Value::as_u64).unwrap_or(0);
+            let last_error = graph
+                .get("lastError")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+            let toast = {
+                let mut seen = MUTUAL_RUN_TOASTS.lock().unwrap_or_else(|e| e.into_inner());
+                mutual_run_toast(&mut seen, run_id, status, &last_error)
+            };
+            if let Some((kind, key, text)) = toast {
+                let title = match key {
+                    Some(key) => t(key, cx).to_string(),
+                    None => text,
+                };
+                let toaster = self.toaster.clone();
+                cx.defer(move |cx| {
+                    toaster.update(cx, |toaster, cx| {
+                        toaster.show(ToastOptions::new(kind, title), cx);
+                    });
+                });
+            }
             let owner = graph
                 .get("ownerUserId")
                 .and_then(Value::as_str)
@@ -3515,6 +3583,24 @@ mod segment_tests {
         assert!(mutual_graph_fetching("completed", 5, 5));
         assert!(!mutual_graph_fetching("completed", 3, 5));
         assert!(mutual_graph_fetching("cancelling", 0, 0));
+    }
+
+    #[test]
+    fn a_run_seen_running_toasts_once() {
+        let mut seen = (0, 0);
+        assert!(mutual_run_toast(&mut seen, 0, "completed", "").is_none());
+        // Not seen running: no toast.
+        assert!(mutual_run_toast(&mut seen, 4, "completed", "").is_none());
+        assert!(mutual_run_toast(&mut seen, 5, "running", "").is_none());
+        let toast = mutual_run_toast(&mut seen, 5, "completed", "").unwrap();
+        assert_eq!(
+            toast.1,
+            Some("view.charts.success.mutual_friends_graph_refreshed")
+        );
+        assert!(mutual_run_toast(&mut seen, 5, "completed", "").is_none());
+        assert!(mutual_run_toast(&mut seen, 6, "cancelling", "").is_none());
+        let error = mutual_run_toast(&mut seen, 6, "error", "boom").unwrap();
+        assert_eq!((error.1, error.2.as_str()), (None, "boom"));
     }
 
     #[test]

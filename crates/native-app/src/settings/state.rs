@@ -174,11 +174,29 @@ impl Prefs {
         self.write(key, value, text, cx);
     }
 
+    /// [`Self::set_json`] with the toast title key to show when the write
+    /// fails and the error has no message of its own.
+    pub fn set_json_or(&self, key: &str, value: Value, failure_key: &'static str, cx: &mut App) {
+        let text = value.to_string();
+        self.write_or(key, value, text, failure_key, cx);
+    }
+
     /// Writes several config rows at once and patches the snapshot
     /// (`configRepository.setMany` + `setPrefs`), for settings that span
     /// keys (the custom font, the table limits). `entries` are
     /// (snapshot key, snapshot value, config text).
     pub fn set_many(&self, entries: Vec<(&'static str, Value, String)>, cx: &mut App) {
+        self.set_many_or(entries, "view.settings.toast.failed_to_save_setting", cx);
+    }
+
+    /// [`Self::set_many`] with the toast title key to show when the write
+    /// fails and the error has no message of its own.
+    pub fn set_many_or(
+        &self,
+        entries: Vec<(&'static str, Value, String)>,
+        failure_key: &'static str,
+        cx: &mut App,
+    ) {
         self.session.update(cx, |s, cx| {
             let mut writes = Vec::new();
             for (key, value, text) in entries {
@@ -189,7 +207,7 @@ impl Prefs {
                 store(&mut s.preferences, key, value);
                 writes.push((d.config, text));
             }
-            s.set_config(writes, cx);
+            s.set_config_or(writes, failure_key, cx);
             cx.notify();
         });
     }
@@ -205,13 +223,30 @@ impl Prefs {
     }
 
     fn write(&self, key: &str, value: Value, text: String, cx: &mut App) {
+        self.write_or(
+            key,
+            value,
+            text,
+            "view.settings.toast.failed_to_save_setting",
+            cx,
+        );
+    }
+
+    fn write_or(
+        &self,
+        key: &str,
+        value: Value,
+        text: String,
+        failure_key: &'static str,
+        cx: &mut App,
+    ) {
         let Some(d) = def(key) else {
             tracing::warn!("settings: unknown preference {key}");
             return;
         };
         self.session.update(cx, |s, cx| {
             store(&mut s.preferences, key, value);
-            s.set_config(vec![(d.config, text)], cx);
+            s.set_config_or(vec![(d.config, text)], failure_key, cx);
             cx.notify();
         });
     }

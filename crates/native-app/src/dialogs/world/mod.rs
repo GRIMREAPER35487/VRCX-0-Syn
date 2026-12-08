@@ -287,6 +287,13 @@ pub struct WorldDialog {
     /// `useWorldDialogCurrentInstance`'s player list.
     live: Option<current_instance::Live>,
     live_loading: bool,
+    /// `useWorldDialogCurrentInstance`'s `ownerUser` / `ownerGroup`.
+    owner: Option<current_instance::Owner>,
+    /// The instance location the owner was last requested for.
+    owner_requested: String,
+    /// `WorldDialogInstanceUsers`' creator profile query, by user id.
+    pub(super) creator_profiles: HashMap<String, Value>,
+    creators_requested: HashSet<String>,
     /// `fileAnalysis`: VRChat's analysis per platform name.
     pub(super) analysis: serde_json::Map<String, Value>,
     analysis_generation: u64,
@@ -355,6 +362,10 @@ impl WorldDialog {
             pinned: None,
             live: None,
             live_loading: false,
+            owner: None,
+            owner_requested: String::new(),
+            creator_profiles: HashMap::new(),
+            creators_requested: HashSet::new(),
             analysis: serde_json::Map::new(),
             analysis_generation: 0,
             screens: Default::default(),
@@ -623,6 +634,34 @@ impl WorldDialog {
 
     /// `useWorldDialogInstanceData`: the instance record of each listed
     /// instance, fetched once per world.
+    /// `creatorProfileQuery`: the profiles of instance creators with no
+    /// name and image to show yet (once per id).
+    pub(super) fn ensure_creators(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        for id in ids {
+            if !self.creators_requested.insert(id.clone()) {
+                continue;
+            }
+            let key = id.clone();
+            self.run(
+                cx,
+                move |h| async move {
+                    h.vrchat_remote()
+                        .user_profile(id, false)
+                        .await
+                        .ok()
+                        .and_then(|r| response_json(&r, "").ok())
+                        .filter(Value::is_object)
+                },
+                move |d, profile, cx| {
+                    if let Some(profile) = profile {
+                        d.creator_profiles.insert(key, profile);
+                        cx.notify();
+                    }
+                },
+            );
+        }
+    }
+
     pub(super) fn ensure_details(&mut self, locations: Vec<String>, cx: &mut Context<Self>) {
         for location in locations {
             if !self.requested.insert(location.clone()) {

@@ -671,7 +671,12 @@ impl Shell {
         let name = t("dashboard.default_name", cx).to_string();
         let id = self.session.update(cx, |s, cx| {
             let (id, json) = nav::add_dashboard(&s.dashboards_raw, &name);
-            s.set_nav_config(None, Some(json), cx);
+            s.set_nav_config_or(
+                None,
+                Some(json),
+                "component.app_nav_menu.toast.failed_to_create_dashboard",
+                cx,
+            );
             id
         });
         self.select_entry(&format!("dashboard-{id}"), cx);
@@ -717,7 +722,12 @@ impl Shell {
         };
         self.session.update(cx, |s, cx| {
             let json = nav::remove_dashboard(&s.dashboards_raw, id);
-            s.set_nav_config(None, Some(json), cx);
+            s.set_nav_config_or(
+                None,
+                Some(json),
+                "component.app_nav_menu.toast.failed_to_delete_dashboard",
+                cx,
+            );
         });
         if self.route.as_ref() == key {
             self.select_entry("feed", cx);

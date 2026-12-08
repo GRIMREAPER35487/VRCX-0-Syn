@@ -23,6 +23,7 @@ use crate::entity::location::{access_label, region_code_badge, resolve_region};
 use crate::entity::user::{image_url, status_dot, trust_color, AvatarSize, UserListItem};
 use crate::names::Lookup;
 use crate::roster::{Kind, Place};
+use crate::session::Session;
 
 /// One user shown under an instance.
 #[derive(Clone)]
@@ -507,6 +508,81 @@ fn row_title(row: &Row, d: &WorldDialog, cx: &mut App) -> AnyElement {
 }
 
 /// `InstanceUserTiles`.
+/// The instance creator's seed record (`creatorUser`): the current
+/// instance's owner, the instance record's user fields, then the fetched
+/// profile.
+fn creator_seed(id: &str, row: &Row, d: &WorldDialog) -> Option<Value> {
+    let owner = d
+        .owner
+        .as_ref()
+        .filter(|o| !o.is_group && o.id == id && same_instance(&o.location, &row.location))
+        .map(|o| o.profile.clone());
+    let from_detail = row.detail.as_ref().and_then(|detail| {
+        ["ownerUser", "owner", "creatorUser", "user"]
+            .iter()
+            .filter_map(|k| detail.get(*k))
+            .find(|v| v.is_object())
+            .cloned()
+    });
+    owner
+        .into_iter()
+        .chain(from_detail)
+        .chain(d.creator_profiles.get(id).cloned())
+        .find(|v| !s(Some(v), "displayName").is_empty())
+}
+
+/// `firstDisplayName` / `userImage` for the creator tile.
+fn creator_tile(id: &str, row: &Row, d: &WorldDialog, session: &Session) -> Tile {
+    if let Some(f) = session.roster.friends.get(id) {
+        return Tile {
+            id: id.to_string(),
+            name: f.display_name.clone(),
+            icon: f.icon_url.clone(),
+            friend: true,
+        };
+    }
+    let seed = creator_seed(id, row, d);
+    let field = |keys: &[&str]| {
+        keys.iter()
+            .map(|k| s(seed.as_ref(), k))
+            .find(|v| !v.is_empty())
+            .unwrap_or_default()
+            .to_string()
+    };
+    let name = field(&["displayName"]);
+    Tile {
+        id: id.to_string(),
+        name: if name.is_empty() {
+            id.to_string()
+        } else {
+            name
+        },
+        icon: field(&[
+            "userIcon",
+            "profilePicOverrideThumbnail",
+            "profilePicOverride",
+            "currentAvatarThumbnailImageUrl",
+        ]),
+        friend: false,
+    }
+}
+
+/// The row creators that still need `creatorProfileQuery` (no friend
+/// record and no seed with a name).
+fn creators_to_fetch(rows: &[Row], d: &WorldDialog, session: &Session) -> Vec<String> {
+    rows.iter()
+        .filter(|row| !row.tiles.is_empty())
+        .filter_map(|row| {
+            let id = Place::parse(&row.location).user_id;
+            (!id.is_empty()
+                && !row.tiles.iter().any(|t| t.id == id)
+                && !session.roster.friends.contains_key(&id)
+                && creator_seed(&id, row, d).is_none())
+            .then_some(id)
+        })
+        .collect()
+}
+
 fn user_tiles(row: &Row, index: usize, d: &WorldDialog, cx: &App) -> Option<AnyElement> {
     if row.tiles.is_empty() {
         return None;
@@ -517,12 +593,13 @@ fn user_tiles(row: &Row, index: usize, d: &WorldDialog, cx: &App) -> Option<AnyE
     let place = Place::parse(&row.location);
     let creator = (!place.user_id.is_empty()).then(|| place.user_id.clone());
     let mut tiles = row.tiles.clone();
-    // The creator first.
-    if let Some(pos) = creator
-        .as_ref()
-        .and_then(|c| tiles.iter().position(|t| &t.id == c))
-    {
-        let tile = tiles.remove(pos);
+    // The creator first (`showCreator`): shown whenever anyone in the row
+    // is, with the known record, the instance's seed or the fetched profile.
+    if let Some(c) = creator.as_ref() {
+        let tile = match tiles.iter().position(|t| &t.id == c) {
+            Some(pos) => tiles.remove(pos),
+            None => creator_tile(c, row, d, session),
+        };
         tiles.insert(0, tile);
     }
     let items = tiles.into_iter().enumerate().map(|(i, tile)| {
@@ -711,6 +788,11 @@ pub(super) fn instances_tab(
     if !wanted.is_empty() {
         let this = this.clone();
         cx.defer(move |cx| this.update(cx, |d, cx| d.ensure_details(wanted, cx)));
+    }
+    let creators = creators_to_fetch(&all, d, d.session.read(cx));
+    if !creators.is_empty() {
+        let this = this.clone();
+        cx.defer(move |cx| this.update(cx, |d, cx| d.ensure_creators(creators, cx)));
     }
 
     // The filter options.

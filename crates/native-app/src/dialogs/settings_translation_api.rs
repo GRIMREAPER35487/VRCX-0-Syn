@@ -364,7 +364,7 @@ fn save(dialog: &Entity<TranslationDialog>, window: &mut Window, cx: &mut App) {
     let Some((session, effort, key, prompt, bio, api_type, (endpoint_id, model))) = draft else {
         return;
     };
-    Prefs::new(session.clone()).set_many(
+    Prefs::new(session.clone()).set_many_or(
         vec![
             ("bioLanguage", json!(bio), bio.clone()),
             ("translationApiType", json!(api_type), api_type.to_string()),
@@ -381,10 +381,15 @@ fn save(dialog: &Entity<TranslationDialog>, window: &mut Window, cx: &mut App) {
                 effort.clone(),
             ),
         ],
+        "view.settings.toast.failed_to_save_translation_settings",
         cx,
     );
     session.update(cx, |s, cx| {
-        s.set_config(vec![("translationAPIKey", key)], cx);
+        s.set_config_or(
+            vec![("translationAPIKey", key)],
+            "view.settings.toast.failed_to_save_translation_settings",
+            cx,
+        );
     });
     toast(
         ToastKind::Success,

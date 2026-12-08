@@ -295,7 +295,12 @@ impl LoginPage {
             cx,
             move |cx| {
                 let _ = handle.update(cx, |_, window, cx| {
-                    crate::dialogs::settings_proxy::open(&open, window, cx)
+                    crate::dialogs::settings_proxy::open_with(
+                        &open,
+                        "view.auth.toast.failed_to_save_proxy_settings",
+                        window,
+                        cx,
+                    )
                 });
             },
         );

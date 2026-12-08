@@ -448,7 +448,12 @@ impl InterfaceTab {
         for ((key, _, _), color) in TRUST_COLORS.iter().zip(colors) {
             object.insert((*key).to_string(), json!(color));
         }
-        self.prefs.set_json("trustColor", Value::Object(object), cx);
+        self.prefs.set_json_or(
+            "trustColor",
+            Value::Object(object),
+            "view.settings.toast.failed_to_save_trust_color",
+            cx,
+        );
     }
 
     // ---- Appearance

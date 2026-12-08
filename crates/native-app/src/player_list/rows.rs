@@ -32,6 +32,8 @@ pub struct Player {
     pub user_id: String,
     pub display_name: String,
     pub joined_at_ms: f64,
+    /// `PlayerListSourceRow.isModerator`.
+    pub is_moderator: bool,
 }
 
 /// `parseTimeMs`: a number of ms or a date text; 0 when neither.
@@ -124,6 +126,7 @@ pub fn decorate_current_user(
         } else {
             joined
         },
+        is_moderator: existing.is_moderator,
     }];
     out.extend(players.into_iter().filter(|p| !is_current(p)));
     out
@@ -226,6 +229,7 @@ pub fn build_source_rows(input: &SourceInput) -> Vec<Player> {
                     name
                 },
                 joined_at_ms: joined,
+                is_moderator: false,
             },
         );
     }
@@ -540,6 +544,8 @@ pub struct Row {
     pub is_friend: bool,
     pub is_favorite: bool,
     pub favorite_groups: String,
+    /// `isModerator`, from the source row.
+    pub is_moderator: bool,
     pub is_blocked: bool,
     pub is_muted: bool,
     pub avatar_interaction_disabled: bool,
@@ -689,6 +695,7 @@ pub fn enrich(rows: &[Player], input: &EnrichInput) -> Vec<Row> {
                 } else {
                     String::new()
                 },
+                is_moderator: row.is_moderator,
                 is_blocked,
                 is_muted,
                 avatar_interaction_disabled: p.avatar_interaction_disabled,
@@ -853,6 +860,7 @@ mod tests {
             user_id: user.into(),
             display_name: name.into(),
             joined_at_ms: joined,
+            is_moderator: false,
         }
     }
 

@@ -162,11 +162,12 @@ fn save(dialog: &Entity<LaunchDialog>, window: &mut Window, cx: &mut App) {
         return toast(ToastKind::Error, t("message.launch.invalid_path", cx), cx);
     }
     session.update(cx, |s, cx| {
-        s.set_config(
+        s.set_config_or(
             vec![
                 ("launchArguments", normalized.clone()),
                 ("vrcLaunchPathOverride", path),
             ],
+            "host.system_dialogs.toast.failed_to_save_launch_options",
             cx,
         );
     });

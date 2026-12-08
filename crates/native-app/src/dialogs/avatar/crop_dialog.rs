@@ -109,6 +109,12 @@ pub fn open(request: CropRequest, window: &mut Window, cx: &mut App) {
         on_confirm,
         on_close,
     } = request;
+    // `title || t('message.image.label.crop_image')`.
+    let title = if title.is_empty() {
+        t("message.image.label.crop_image", cx)
+    } else {
+        title
+    };
     let note = note_field.map(|field| {
         let input = input_state(&field.placeholder, "", window, cx);
         (field, input)

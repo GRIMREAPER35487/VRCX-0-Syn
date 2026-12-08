@@ -734,3 +734,28 @@ view.tools.vrchat_log.copy_failed  # NA: native clipboard write is infallible (v
 appSystemLanguage  # PORTED: session.rs first-run language via runtime_host_desktop::system_language
 appSetTaskbarOverlayNotification  # PORTED: platform/taskbar.rs via host_desktop::taskbar_overlay
 appStartupBootstrapSnapshotGet  # NA: web-only startup prefetch; native reads config, language and capabilities directly
+
+# --- follow-up pass 2026-12-08: verified false alarms ---
+src/components/layout/custom-nav-dialog/CustomNavDialogLayoutEditor.tsx  # PORTED: dialogs/custom_nav/layout.rs
+src/components/layout/status-bar/StatusBarFooter.tsx  # PORTED: shell/status_bar.rs (segment layout lives on Shell)
+src/components/sidebar/friends-sidebar/SidebarLocationMenu.tsx  # PORTED: sidepanel_groups.rs (launch modes + self invite menu)
+src/components/sidebar/quick-search/useQuickSearchHistory.ts  # PORTED: dialogs/quick_search.rs (quick-search-history.json)
+src/features/auth/useLoginPageController.ts  # PORTED: auth/ (state hook; native view holds the same state)
+src/features/notifications/useNotificationRuntime.ts  # PORTED: notifications/ (session state read directly)
+src/features/notifications/useNotificationDialogs.ts  # PORTED: notifications/actions.rs (invite response + boop reply dialogs)
+src/state/trayShortcutStore.ts  # PORTED: platform/tray_shortcut.rs
+appCheckTrayShortcut  # PORTED: platform/tray_shortcut.rs via runtime_host_desktop::tray_shortcut
+appSetTrayShortcut  # PORTED: platform/tray_shortcut.rs via runtime_host_desktop::tray_shortcut
+appSetTrayShortcutRecording  # PORTED: platform/tray_shortcut.rs via host_desktop::shortcut_recorder
+appTakeTrayShortcutStartupFailure  # PORTED: platform/tray_shortcut.rs via runtime_host_desktop::tray_shortcut
+appGetSidebarAutoHide  # PORTED: platform/sidebar_mode.rs via runtime_host_desktop::sidebar_auto_hide
+appSetSidebarAutoHide  # PORTED: platform/sidebar_mode.rs via runtime_host_desktop::sidebar_auto_hide
+appSetSidebarAutoHideContext  # PORTED: platform/sidebar_mode.rs via runtime_host_desktop::sidebar_auto_hide
+screenshotLibraryScanStatus  # PORTED: polled via screenshots().scan_status() (activity/journey.rs, world/screenshots_tab.rs)
+dialog.group_calendar.timeline.continues  # NA: gantt aria-label text
+dialog.group_calendar.timeline.jump_to_event  # NA: gantt aria-label text
+dialog.screenshot_metadata.timeline_scrubber  # NA: aria-label
+message.image.preview_title  # NA: screen-reader DialogTitle / img alt only (FullscreenImageViewer.tsx:97); native viewer shows no title
+appRestartApplication  # PORTED: cx.restart() (relaunches after this process exits, like Tauri's restart, so the profile lock is free)
+app_menu.messages.restart_failed  # NA: cx.restart() has no failure result to surface (GPUI logs a missing PowerShell)
+component.app_status_bar.toast.failed_to_copy_media_link  # NA: native clipboard write is infallible (shell/status_bar.rs now playing copy)

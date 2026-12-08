@@ -32,6 +32,22 @@ pub fn flag((snapshot, storage): (&'static str, &'static str), value: bool) -> S
 /// The task finishes when the write has, with whether it succeeded (a
 /// failure has already toasted).
 pub fn save(session: &Entity<Session>, entries: Vec<StorageEntry>, cx: &mut App) -> Task<bool> {
+    save_or(
+        session,
+        entries,
+        "view.settings.toast.failed_to_save_proxy_settings",
+        cx,
+    )
+}
+
+/// [`save`] with the title key a failed proxy write falls back to (the
+/// login page's proxy dialog uses `view.auth.toast.failed_to_save_proxy_settings`).
+pub fn save_or(
+    session: &Entity<Session>,
+    entries: Vec<StorageEntry>,
+    proxy_failure_key: &'static str,
+    cx: &mut App,
+) -> Task<bool> {
     let backend = session.update(cx, |s, cx| {
         if !s.preferences.is_object() {
             s.preferences = json!({});
@@ -76,7 +92,7 @@ pub fn save(session: &Entity<Session>, entries: Vec<StorageEntry>, cx: &mut App)
             cx.update(|cx| {
                 let title = if message.trim().is_empty() {
                     let key = if proxy {
-                        "view.settings.toast.failed_to_save_proxy_settings"
+                        proxy_failure_key
                     } else {
                         "view.settings.toast.failed_to_save_setting"
                     };

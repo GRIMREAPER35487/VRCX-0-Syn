@@ -668,6 +668,23 @@ impl Session {
         dashboards: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.set_nav_config_or(
+            layout,
+            dashboards,
+            "view.settings.toast.failed_to_save_setting",
+            cx,
+        );
+    }
+
+    /// [`Self::set_nav_config`] with the toast title key to show when the
+    /// write fails and the error has no message of its own.
+    pub fn set_nav_config_or(
+        &mut self,
+        layout: Option<String>,
+        dashboards: Option<String>,
+        failure_key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
         let mut writes = Vec::new();
         if let Some(layout) = layout {
             writes.push(("VRCX_customNavMenuLayoutList", layout.clone()));
@@ -681,7 +698,7 @@ impl Session {
         self.nav = nav::load(&self.nav_layout_raw, &self.dashboards_raw, center, |k| {
             t(k, cx).to_string()
         });
-        self.set_config(writes, cx);
+        self.set_config_or(writes, failure_key, cx);
         cx.notify();
     }
 

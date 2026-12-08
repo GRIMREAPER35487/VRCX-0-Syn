@@ -278,6 +278,16 @@ pub fn flags(row: &Row, cx: &App) -> AnyElement {
             None,
         ));
     }
+    if row.is_moderator {
+        out.push(flag(
+            id("moderator"),
+            "shield-check",
+            t("view.player_list.label.moderator", cx),
+            gpui::rgb(0x38bdf8).into(),
+            false,
+            None,
+        ));
+    }
     if row.is_favorite {
         let label = t("view.player_list.label.favorite", cx).to_string();
         let label = if row.favorite_groups.is_empty() {
