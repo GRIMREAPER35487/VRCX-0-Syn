@@ -314,12 +314,25 @@ fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> 
             })
             .count();
         let refresh_this = this.clone();
+        // DELIBERATE divergence from the TSX `UserDialogPresenceSection`: the
+        // count / friends / tag summary gets its own row between the world
+        // title and the location rather than trailing the action buttons, so
+        // it never overflows the card.
+        let summary = InstanceActionBar::new("user-dialog-instance-summary", target.clone())
+            .instance(instance.clone())
+            .friend_count(friend_count)
+            .counts(players, capacity)
+            .count_left()
+            .show_launch(false)
+            .show_invite(false)
+            .show_refresh(false);
         let bar = InstanceActionBar::new("user-dialog-instance-bar", target)
             .instance(instance)
             .friend_count(friend_count)
             .counts(players, capacity)
             .count_left()
             .variant(ActionVariant::Prominent)
+            .show_summary(false)
             .refresh_tooltip(t("dialog.user.info.refresh_instance_info", cx))
             .on_refresh(std::rc::Rc::new(move |_, _, cx| {
                 refresh_this.update(cx, |d, cx| d.refresh_location(cx));
@@ -376,6 +389,15 @@ fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> 
                                 .hover(|el| el.text_color(p.get("foreground")))
                                 .on_click(move |_, window, cx| open(window, cx))
                                 .child(world_title.clone()),
+                        )
+                        // Instance summary row between the title and the
+                        // location (see the DELIBERATE note above).
+                        .child(
+                            div()
+                                .flex()
+                                .text_size(px(13.))
+                                .text_color(p.get("muted-foreground"))
+                                .child(summary),
                         )
                         .child(
                             div()

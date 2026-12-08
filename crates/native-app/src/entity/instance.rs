@@ -557,6 +557,7 @@ pub struct InstanceActionBar {
     show_refresh: bool,
     show_history: bool,
     show_info: bool,
+    show_summary: bool,
     info_at_start: bool,
     count_left: bool,
     order: SummaryOrder,
@@ -583,6 +584,7 @@ impl InstanceActionBar {
             show_refresh: true,
             show_history: false,
             show_info: true,
+            show_summary: true,
             info_at_start: false,
             count_left: false,
             order: SummaryOrder::CountFirst,
@@ -630,6 +632,12 @@ impl InstanceActionBar {
     }
     pub fn show_info(mut self, show: bool) -> Self {
         self.show_info = show;
+        self
+    }
+    /// Native-only: drop the count/markers summary, for a caller that shows
+    /// it elsewhere (a second bar with the buttons hidden).
+    pub fn show_summary(mut self, show: bool) -> Self {
+        self.show_summary = show;
         self
     }
     /// `instanceInfoPlacement="start"`.
@@ -1337,17 +1345,14 @@ impl RenderOnce for InstanceActionBar {
             )
         };
 
+        let summary = summary.filter(|_| self.show_summary);
         let (start, end) = if self.info_at_start {
             (summary, None)
         } else {
             (None, summary)
         };
-        // Wraps so the summary drops to a new line instead of overflowing
-        // a narrow card.
         div()
             .flex()
-            .flex_wrap()
-            .min_w_0()
             .items_center()
             .gap(px(6.))
             .children(start)
