@@ -523,20 +523,14 @@ impl MyGroupsPage {
             200.,
         )
         .small()
+        // `SelectTrigger disabled={editMode}`.
+        .disabled(self.edit_mode)
         .on_change(move |index, _, cx| {
             if let Some(sort) = sorts_for_change.get(index).copied() {
                 let _ = sort_page.update(cx, |page, cx| page.set_sort(sort, cx));
             }
         });
-        // `SelectTrigger disabled={editMode}`: dimmed and not pressable.
-        let select = div()
-            .relative()
-            .flex_none()
-            .when(self.edit_mode, |el| el.opacity(0.5))
-            .child(select)
-            .when(self.edit_mode, |el| {
-                el.child(div().absolute().size_full().top_0().left_0().occlude())
-            });
+        let select = div().relative().flex_none().child(select);
 
         let refresh_page = page.clone();
         let refresh = toolbar_refresh_button(

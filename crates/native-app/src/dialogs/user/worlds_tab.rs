@@ -155,16 +155,10 @@ pub(super) fn sort_select(
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
     let width = 176.;
-    let select = Select::new(id, labels, selected, width).on_change(move |i, w, cx| {
-        if !disabled {
-            on_change(i, w, cx);
-        }
-    });
-    div()
-        .flex_none()
-        .when(disabled, |el| el.opacity(0.5))
-        .child(select)
-        .into_any_element()
+    let select = Select::new(id, labels, selected, width)
+        .disabled(disabled)
+        .on_change(on_change);
+    div().flex_none().child(select).into_any_element()
 }
 
 /// `UserDialogSearchHeader`: the views, the match count while searching,

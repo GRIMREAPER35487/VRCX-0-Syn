@@ -152,8 +152,9 @@ pub fn share_options(
         .unwrap_or(0);
     let compression_select = {
         let on_change = on_change.clone();
-        Select::new(format!("{id_prefix}-compression"), labels, selected, width).on_change(
-            move |index, window, cx| {
+        Select::new(format!("{id_prefix}-compression"), labels, selected, width)
+            .disabled(disabled)
+            .on_change(move |index, window, cx| {
                 if let Some((compression, _)) = COMPRESSIONS.get(index) {
                     on_change(
                         ScreenshotShareFields {
@@ -164,8 +165,7 @@ pub fn share_options(
                         cx,
                     );
                 }
-            },
-        )
+            })
     };
     let compression_block = div()
         .flex()
@@ -175,14 +175,7 @@ pub fn share_options(
             t("view.tools.screenshot_share.compression.title", cx),
             cx,
         ))
-        .child(if disabled {
-            div()
-                .opacity(0.5)
-                .child(compression_select)
-                .into_any_element()
-        } else {
-            compression_select.into_any_element()
-        })
+        .child(compression_select)
         .child(small_muted(t(
             &format!(
                 "view.tools.screenshot_share.compression.{}_hint",

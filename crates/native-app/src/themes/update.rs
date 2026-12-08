@@ -14,7 +14,7 @@ use gpui::{App, Entity, Global};
 use serde_json::Value;
 use vrcx_0_application::profile::{CommunityThemeConfigureInput, CommunityThemeProjection};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
 
 use crate::backend::Backend;
 use crate::entity::actions::{toast, EntityActions};
@@ -136,6 +136,8 @@ pub fn sync_update_toast(session: &Entity<Session>, cx: &mut App) {
     let options = ToastOptions::new(ToastKind::Info, title)
         .description(active.description())
         .timeout(None)
+        // `CommunityThemeUpdateToastHost`: `position: 'bottom-right'`.
+        .position(ToastPosition::BottomRight)
         .close_button()
         .action(
             t("view.community_themes.action.update", cx),

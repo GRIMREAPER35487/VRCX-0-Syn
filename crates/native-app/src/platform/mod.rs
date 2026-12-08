@@ -28,10 +28,7 @@ pub fn app_version() -> &'static str {
     })
 }
 
-/// Whether the native build checks for and installs updates. Off until the
-/// release installers ship the native app: the release manifests point at the
-/// WebView build's installer, which must not replace a native install.
-pub const NATIVE_UPDATES_SHIPPED: bool = false;
+pub mod background_delay;
 pub mod background_tasks;
 pub mod deep_link;
 pub mod desktop_notifier;
@@ -55,6 +52,7 @@ use std::time::Duration;
 
 use gpui::{AnyWindowHandle, App, AsyncApp, Entity};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use vrcx_0_application::auth::AuthenticatedRuntimePhaseSnapshot;
 
 use crate::backend::Backend;
 use crate::session::Session;
@@ -85,6 +83,9 @@ pub enum PlatformEvent {
     HiddenToTray,
     /// The global tray shortcut was pressed.
     TrayShortcut,
+    /// `set_tray_realtime_interrupted`: the authenticated runtime's
+    /// `realtime_interrupted()`, for the tray tooltip.
+    TrayRealtimeInterrupted(bool),
 }
 
 static BUS: OnceLock<UnboundedSender<PlatformEvent>> = OnceLock::new();
@@ -210,22 +211,12 @@ fn handle_event(event: PlatformEvent, ctx: &Ctx, cx: &mut App) {
         PlatformEvent::TrayNotify(notify) => tray::set_notify(notify, cx),
         PlatformEvent::RefreshTray => refresh_tray(ctx, cx),
         PlatformEvent::TrayShortcut => tray_shortcut::toggle_window(ctx, cx),
-        PlatformEvent::HiddenToTray => {
-            // `hide_to_tray_with_background_policy`.
-            let next = ctx.clone();
-            tray::call_then(
-                ctx,
-                cx,
-                |h| h.config_bool("backgroundModeEnabled", false),
-                move |background, cx| {
-                    if background {
-                        tray::start_background(&next, cx);
-                    } else {
-                        refresh_tray(&next, cx);
-                    }
-                },
-            );
+        PlatformEvent::TrayRealtimeInterrupted(interrupted) => {
+            tray::set_realtime_interrupted(interrupted, cx)
         }
+        // `hide_to_tray_with_background_policy`: arm the delay, or start
+        // background mode now, or just refresh the tray.
+        PlatformEvent::HiddenToTray => background_delay::apply_hide_policy(ctx, cx, true),
     }
 }
 
@@ -256,8 +247,9 @@ async fn startup(ctx: Ctx, launch: LaunchArgs, tray_available: bool, cx: &mut As
             window_control::reveal(ctx.window, cx)
         }
         StartupWindowAction::HideToTray { start_background } => {
+            // `arm_background_delay`, else `start_background_mode_for_current_session`.
             if start_background {
-                tray::start_background(&ctx, cx);
+                background_delay::apply_hide_policy(&ctx, cx, false);
             }
         }
     });
@@ -293,6 +285,17 @@ pub fn init(session: &Entity<Session>, backend: &Backend, window: AnyWindowHandl
     sidebar_mode::init(session, backend, window, cx);
     tray_shortcut::init(session, backend, cx);
     background_tasks::start(session, backend, cx);
+
+    // `observe_tray_realtime_phase`.
+    backend.fire(|h| {
+        h.add_authenticated_runtime_phase_observer(std::sync::Arc::new(
+            |snapshot: &AuthenticatedRuntimePhaseSnapshot| {
+                post(PlatformEvent::TrayRealtimeInterrupted(
+                    snapshot.realtime_interrupted(),
+                ));
+            },
+        ));
+    });
 
     let event_ctx = ctx.clone();
     cx.spawn(async move |cx| {

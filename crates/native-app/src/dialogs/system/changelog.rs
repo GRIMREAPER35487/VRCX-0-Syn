@@ -20,7 +20,7 @@ use vrcx_0_native_kit::dates::{format_date_filter, DateFilter};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
-use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
@@ -688,6 +688,8 @@ pub fn post_update_toast(session: &Entity<Session>, window: &mut Window, cx: &mu
             let options = ToastOptions::new(ToastKind::Info, title)
                 .description(description)
                 .timeout(Some(std::time::Duration::from_millis(15_000)))
+                // `PostUpdateChangelogToastHost`: `position: 'bottom-right'`.
+                .position(ToastPosition::BottomRight)
                 .action(label, move |window, cx| {
                     open(&session, &version, window, cx)
                 })

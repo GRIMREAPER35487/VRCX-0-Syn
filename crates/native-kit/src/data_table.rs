@@ -72,11 +72,12 @@ impl Density {
                 pad_y: 4.,
             }
         } else {
+            // A theme's size hooks (`theme::metric`), else the defaults.
             Self {
-                header: HEADER_H,
-                row: ROW_H,
-                pad_x: 12.,
-                pad_y: 8.,
+                header: crate::theme::metric("vrcx-0-table-header-height", HEADER_H),
+                row: crate::theme::metric("vrcx-0-table-row-height", ROW_H),
+                pad_x: crate::theme::metric("vrcx-0-table-cell-padding-inline", 12.),
+                pad_y: crate::theme::metric("vrcx-0-table-cell-padding-block", 8.),
             }
         }
     }

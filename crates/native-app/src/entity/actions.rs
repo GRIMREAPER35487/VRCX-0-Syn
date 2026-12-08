@@ -96,6 +96,21 @@ pub fn toast(kind: ToastKind, title: impl Into<SharedString>, cx: &mut App) {
     }
 }
 
+/// `toast.add({ title, position })`: a toast in the given stack.
+pub fn toast_at(
+    kind: ToastKind,
+    title: impl Into<SharedString>,
+    position: vrcx_0_native_kit::panels::ToastPosition,
+    cx: &mut App,
+) {
+    if let Some(toaster) = actions(cx).and_then(|a| a.toaster.clone()) {
+        let options = vrcx_0_native_kit::panels::ToastOptions::new(kind, title).position(position);
+        toaster.update(cx, |t, cx| {
+            t.show(options, cx);
+        });
+    }
+}
+
 /// `copyTextToClipboard(text, { successMessage })`.
 pub fn copy_text(text: &str, success: impl Into<SharedString>, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));

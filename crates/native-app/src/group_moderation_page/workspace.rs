@@ -31,7 +31,6 @@ use super::logs::LogsPanel;
 use super::perms::{has_group_permission, resolve_active_tab, role_names, tabs_for, Tab, TabInfo};
 use super::rows::{row_label, row_search_text, row_user_id, Action};
 use super::table::{columns, Shared};
-use super::ui::disabled_wrap;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::feed::table_store::TableStore;
@@ -124,8 +123,7 @@ impl Workspace {
         for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
             let cols = columns(tab, selectable(tab), tab != Tab::Members, &ws, &shared, cx);
             let table = cx.new(|_| DataTableState::new(cols, Vec::new()));
-            let page_size = super::table::start_page_size(&session, cx);
-            table.update(cx, |t, _| t.set_page_size(page_size));
+            table.update(cx, |t, _| t.set_page_size(super::table::DEFAULT_PAGE_SIZE));
             let state = table.read(cx);
             stores.insert(
                 tab,
@@ -139,6 +137,11 @@ impl Workspace {
             tables.insert(tab, table);
         }
         let mut subs: Vec<Subscription> = Vec::new();
+        subs.extend(super::table::apply_preferred_page_size(
+            &session,
+            tables.values().cloned().collect(),
+            cx,
+        ));
         for (tab, table) in &tables {
             let tab = *tab;
             subs.push(cx.observe(table, move |w, table, cx| {
@@ -827,6 +830,7 @@ impl Workspace {
                 176.,
             )
             .small()
+            .disabled(server_query_active)
             .on_change(move |index, _, cx| {
                 let _ = sort_page.update(cx, |w, cx| {
                     w.member_sort_desc = index == 0;
@@ -836,7 +840,7 @@ impl Workspace {
             });
             right = right
                 .child(ToolbarSearch::new("gm-member-search", &self.member_input))
-                .child(disabled_wrap(sort, server_query_active));
+                .child(div().relative().flex_none().child(sort));
             let roles = role_names(&self.group);
             if !roles.is_empty() {
                 let mut ids = vec![String::new()];
@@ -848,6 +852,7 @@ impl Workspace {
                 let selected = ids.iter().position(|i| *i == self.member_role).unwrap_or(0);
                 let select = Select::new("gm-member-role", labels, selected, 160.)
                     .small()
+                    .disabled(server_query_active)
                     .on_change(move |index, _, cx| {
                         let id = ids.get(index).cloned().unwrap_or_default();
                         let _ = role_page.update(cx, |w, cx| {
@@ -856,7 +861,7 @@ impl Workspace {
                             cx.notify();
                         });
                     });
-                right = right.child(disabled_wrap(select, server_query_active));
+                right = right.child(div().relative().flex_none().child(select));
             }
         } else if let Some(search) = self.searches.get(&tab) {
             right = right.child(ToolbarSearch::new(

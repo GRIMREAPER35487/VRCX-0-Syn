@@ -61,7 +61,8 @@ use vrcx_0_native_kit::overlay::{
 };
 use vrcx_0_native_kit::panels::{
     CollapsibleSection, Combobox, ComboboxState, Command, CommandItem, CommandState,
-    ResizablePanelGroup, ResizableState, Sheet, ToastKind, ToastOptions, Toaster, Toasts,
+    ResizablePanelGroup, ResizableState, Sheet, ToastKind, ToastOptions, ToastPosition, Toaster,
+    Toasts,
 };
 use vrcx_0_native_kit::sidebar::{
     sidebar_folder, sidebar_menu_sub, Sidebar, SidebarMenuButton, SidebarMenuSubButton,
@@ -979,8 +980,15 @@ impl Gallery {
                     ToastOptions::new(ToastKind::Info, "Ayla is online")
                         .description("In The Great Pug")
                         .timeout(None)
+                        .position(ToastPosition::BottomRight)
                         .action("View", |_, _| {})
                         .close_button(),
+                    cx,
+                );
+                t.show(
+                    ToastOptions::new(ToastKind::Plain, "Zoom 110%")
+                        .timeout(None)
+                        .position(ToastPosition::BottomCenter),
                     cx,
                 );
             });

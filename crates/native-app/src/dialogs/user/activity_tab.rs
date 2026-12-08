@@ -18,7 +18,7 @@ use gpui::{
 use serde_json::{json, Value};
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_native_kit::components::{
-    spinner_sized, Button, ButtonSize, ButtonVariant, SelectTrigger, Switch, SwitchSize,
+    spinner_sized, Button, ButtonSize, ButtonVariant, Switch, SwitchSize,
 };
 use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::layout::Empty;
@@ -28,7 +28,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::UserDialog;
-use crate::entity::actions::toast;
+use crate::entity::actions::{toast, toast_at};
 use crate::session::Session;
 
 /// A right-click handler.
@@ -785,8 +785,8 @@ fn heatmap(
 
 // ------------------------------------------------------------ View
 
-/// The period / hour select: [`Select`], or its closed trigger dimmed when
-/// `disabled`.
+/// The period / hour select: [`Select`], disabled (`disabled:opacity-50`)
+/// when `disabled`.
 pub(super) fn select_control(
     id: &'static str,
     options: Vec<SharedString>,
@@ -796,15 +796,9 @@ pub(super) fn select_control(
     disabled: bool,
     on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
 ) -> AnyElement {
-    if disabled {
-        let value = options.get(selected).cloned().unwrap_or_default();
-        let mut trigger = SelectTrigger::new((gpui::ElementId::from(id), "disabled"), value, width);
-        if small {
-            trigger = trigger.small();
-        }
-        return div().opacity(0.5).child(trigger).into_any_element();
-    }
-    let mut select = Select::new(id, options, selected, width).on_change(on_change);
+    let mut select = Select::new(id, options, selected, width)
+        .disabled(disabled)
+        .on_change(on_change);
     if small {
         select = select.small();
     }
@@ -831,7 +825,13 @@ impl ActivityTab {
             let this = this.clone();
             let hint = t("dialog.user.activity.chart_hint", cx);
             Rc::new(move |cx| {
-                toast(ToastKind::Plain, hint.clone(), cx);
+                // `position: 'bottom-center'`.
+                toast_at(
+                    ToastKind::Plain,
+                    hint.clone(),
+                    vrcx_0_native_kit::panels::ToastPosition::BottomCenter,
+                    cx,
+                );
                 this.update(cx, |t, _| {
                     t.egg_until = Some(Instant::now() + Duration::from_secs(5));
                 });
@@ -845,7 +845,12 @@ impl ActivityTab {
                     .egg_until
                     .is_some_and(|until| Instant::now() < until);
                 if active {
-                    toast(ToastKind::Plain, reply.clone(), cx);
+                    toast_at(
+                        ToastKind::Plain,
+                        reply.clone(),
+                        vrcx_0_native_kit::panels::ToastPosition::BottomCenter,
+                        cx,
+                    );
                 }
             })
         };

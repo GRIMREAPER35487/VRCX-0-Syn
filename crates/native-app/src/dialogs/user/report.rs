@@ -267,6 +267,7 @@ impl Render for ReportDialog {
             self.category.map(|i| i + 1).unwrap_or(0),
             width,
         )
+        .disabled(disabled)
         .on_change({
             let this = this.clone();
             move |i, _, cx| {
@@ -318,11 +319,7 @@ impl Render for ReportDialog {
                 .child(
                     field()
                         .child(label(t("dialog.user.report.category", cx), cx))
-                        .child(
-                            div()
-                                .when(disabled, |el| el.opacity(0.5))
-                                .child(category_select),
-                        )
+                        .child(category_select)
                         .children(category_tip.map(|tip| field_description(tip, cx))),
                 )
                 .child(

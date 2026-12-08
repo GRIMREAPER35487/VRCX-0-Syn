@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, AnyElement, App, ElementId, Entity, FontWeight, SharedString, Window};
 use gpui_component::input::InputState;
-use vrcx_0_native_kit::components::SelectTrigger;
 use vrcx_0_native_kit::components::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch,
 };
@@ -306,8 +305,7 @@ pub fn hint(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     field_description(text, cx).into_any_element()
 }
 
-/// A `Select` of `options` (`selected` an index), or its static trigger
-/// when disabled.
+/// A `Select` of `options` (`selected` an index), disabled when `disabled`.
 pub fn choice_select(
     id: &'static str,
     options: Vec<SharedString>,
@@ -316,14 +314,8 @@ pub fn choice_select(
     disabled: bool,
     on_change: Changed<usize>,
 ) -> AnyElement {
-    if disabled {
-        let shown = options.get(selected).cloned().unwrap_or_default();
-        return div()
-            .opacity(0.5)
-            .child(SelectTrigger::new(id, shown, width))
-            .into_any_element();
-    }
     Select::new(id, options, selected, width)
+        .disabled(disabled)
         .on_change(move |ix, window, cx| on_change(ix, window, cx))
         .into_any_element()
 }

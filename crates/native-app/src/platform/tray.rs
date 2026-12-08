@@ -24,6 +24,22 @@ use super::{window_control, Ctx};
 pub const TOOLTIP: &str = "VRCX-0";
 pub const TOOLTIP_NOTIFY: &str = "VRCX-0 (new notification)";
 
+/// `apply_tray_tooltip`: the base tooltip, with `" — {label}"` appended while
+/// the realtime connection is interrupted (`reconnecting` is the localized
+/// `tray_realtime_reconnecting_label`).
+pub fn tooltip_text(notify: bool, reconnecting: Option<&str>) -> String {
+    let base = if notify { TOOLTIP_NOTIFY } else { TOOLTIP };
+    match reconnecting {
+        Some(label) => format!("{base} — {label}"),
+        None => base.to_string(),
+    }
+}
+
+/// `tray_realtime_reconnecting_for_language`.
+pub fn realtime_reconnecting_label(language: &str) -> String {
+    text(language, ShellKey::NativeShellTrayRealtimeReconnecting)
+}
+
 /// `TrayLabels`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrayLabels {
@@ -308,6 +324,18 @@ pub fn start_background_then(
     cx: &mut App,
     done: impl FnOnce(Result<(), String>, &mut App) + 'static,
 ) {
+    start_background_reporting(ctx, cx, move |result, cx| done(result.map(|_| ()), cx));
+}
+
+/// [`start_background_then`] whose `Ok` says whether background mode is now
+/// running (the backend start succeeded but may not have taken).
+pub(super) fn start_background_reporting(
+    ctx: &Ctx,
+    cx: &mut App,
+    done: impl FnOnce(Result<bool, String>, &mut App) + 'static,
+) {
+    // `cancel_background_delay`.
+    super::background_delay::cancel();
     let task = ctx.backend.call_async(|h| async move {
         match h
             .start_gui_backend_runtime(GuiRuntimeMode::Background)
@@ -336,7 +364,7 @@ pub fn start_background_then(
                 window_control::hide();
             }
             super::refresh_tray(&ctx, cx);
-            done(result.map(|_| ()), cx);
+            done(result, cx);
         });
     })
     .detach();
@@ -592,14 +620,18 @@ mod imp {
     };
 
     use super::{
-        build_menu, decode_icon, icon_bytes, labels_for_language, small_icon_size, Item, TrayState,
-        TOOLTIP, TOOLTIP_NOTIFY,
+        build_menu, decode_icon, icon_bytes, labels_for_language, realtime_reconnecting_label,
+        small_icon_size, tooltip_text, Item, TrayState, TOOLTIP,
     };
     use crate::platform::{post, PlatformEvent};
 
     pub struct Tray {
         icon: TrayIcon,
         notify: bool,
+        /// `TrayTooltipState::realtime_interrupted`.
+        interrupted: bool,
+        /// `appLanguage`, for the tooltip's reconnecting label.
+        language: String,
         last: Vec<Item>,
     }
 
@@ -669,6 +701,8 @@ mod imp {
             Ok(Self {
                 icon,
                 notify: false,
+                interrupted: false,
+                language: "en".into(),
                 last: items,
             })
         }
@@ -689,9 +723,37 @@ mod imp {
             if let Some(icon) = icon(notify) {
                 let _ = self.icon.set_icon(Some(icon));
             }
+            self.refresh_tooltip();
+        }
+
+        /// `set_tray_realtime_interrupted`: only a change re-applies.
+        pub fn set_interrupted(&mut self, interrupted: bool) {
+            if interrupted == self.interrupted {
+                return;
+            }
+            self.interrupted = interrupted;
+            self.refresh_tooltip();
+        }
+
+        /// The menu language also words the tooltip's label.
+        pub fn set_language(&mut self, language: &str) {
+            if language == self.language {
+                return;
+            }
+            self.language = language.to_string();
+            if self.interrupted {
+                self.refresh_tooltip();
+            }
+        }
+
+        /// `apply_tray_tooltip`.
+        fn refresh_tooltip(&self) {
+            let label = self
+                .interrupted
+                .then(|| realtime_reconnecting_label(&self.language));
             let _ = self
                 .icon
-                .set_tooltip(Some(if notify { TOOLTIP_NOTIFY } else { TOOLTIP }));
+                .set_tooltip(Some(tooltip_text(self.notify, label.as_deref())));
         }
 
         pub fn set_visible(&self, visible: bool) {
@@ -731,7 +793,9 @@ pub fn apply_state(state: &TrayState, cx: &mut App) {
     #[cfg(windows)]
     if let Some(global) = cx.try_global::<imp::TrayGlobal>() {
         let items = build_menu(state, &labels_for_language(&state.language));
-        global.0.borrow_mut().apply(items);
+        let mut tray = global.0.borrow_mut();
+        tray.apply(items);
+        tray.set_language(&state.language);
     }
     #[cfg(not(windows))]
     let _ = (state, cx);
@@ -745,6 +809,16 @@ pub fn set_notify(notify: bool, cx: &mut App) {
     }
     #[cfg(not(windows))]
     let _ = (notify, cx);
+}
+
+/// `set_tray_realtime_interrupted`: the tooltip's reconnecting suffix.
+pub fn set_realtime_interrupted(interrupted: bool, cx: &mut App) {
+    #[cfg(windows)]
+    if let Some(global) = cx.try_global::<imp::TrayGlobal>() {
+        global.0.borrow_mut().set_interrupted(interrupted);
+    }
+    #[cfg(not(windows))]
+    let _ = (interrupted, cx);
 }
 
 fn set_visible(visible: bool, cx: &mut App) {
@@ -779,6 +853,21 @@ mod tests {
             has_user: true,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn tooltip_appends_the_reconnecting_label() {
+        assert_eq!(tooltip_text(false, None), "VRCX-0");
+        assert_eq!(tooltip_text(true, None), "VRCX-0 (new notification)");
+        assert_eq!(
+            tooltip_text(false, Some("Reconnecting")),
+            "VRCX-0 — Reconnecting"
+        );
+        assert_eq!(
+            tooltip_text(true, Some("Reconnecting")),
+            "VRCX-0 (new notification) — Reconnecting"
+        );
+        assert!(!realtime_reconnecting_label("en").is_empty());
     }
 
     #[test]

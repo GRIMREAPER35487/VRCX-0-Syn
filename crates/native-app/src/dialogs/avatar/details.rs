@@ -525,6 +525,7 @@ impl Render for DetailsDialog {
                 selected,
                 if two_columns { column } else { 200. },
             )
+            .disabled(disabled)
             .on_change(move |index, _, cx| {
                 let value = if index == 0 {
                     String::new()
@@ -540,10 +541,7 @@ impl Render for DetailsDialog {
                     cx.notify();
                 });
             });
-            div().when(disabled, |el| el.opacity(0.5)).child(
-                // A disabled select takes no clicks.
-                div().when(disabled, |el| el.occlude()).child(select),
-            )
+            div().child(select)
         };
 
         let styles_row = div()

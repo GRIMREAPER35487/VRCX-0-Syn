@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui::{div, prelude::*, App, Entity, FontWeight, SharedString, WeakEntity};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
-use vrcx_0_native_kit::data_table::Column;
+use vrcx_0_native_kit::data_table::{Column, DataTableState};
 use vrcx_0_native_kit::dates::DateFilter;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::Tooltip;
@@ -27,7 +27,7 @@ use crate::entity::text::TimestampText;
 use crate::session::Session;
 
 /// `GROUP_MODERATION_DEFAULT_PAGE_SIZE`.
-const DEFAULT_PAGE_SIZE: usize = 25;
+pub const DEFAULT_PAGE_SIZE: usize = 25;
 /// `GROUP_MODERATION_DEFAULT_PAGE_SIZES`.
 const DEFAULT_PAGE_SIZES: [usize; 4] = [10, 25, 50, 100];
 
@@ -54,16 +54,49 @@ pub fn page_sizes(session: &Entity<Session>, cx: &App) -> Vec<usize> {
     }
 }
 
-/// The starting page size: the `tablePageSize` preference when positive,
-/// else 25.
-pub fn start_page_size(session: &Entity<Session>, cx: &App) -> usize {
-    session
-        .read(cx)
-        .preferences
-        .get("tablePageSize")
-        .and_then(Value::as_f64)
-        .filter(|n| *n > 0.)
-        .map_or(DEFAULT_PAGE_SIZE, |n| n as usize)
+/// `useGroupModerationTable`'s preferred page size effect: once the
+/// preferences are hydrated, `tablePageSize` (when positive) becomes the
+/// tables' page size, one time only. Applied now when they already are;
+/// otherwise the returned subscription applies it when they arrive.
+pub fn apply_preferred_page_size<V: 'static, R: 'static>(
+    session: &Entity<Session>,
+    tables: Vec<Entity<DataTableState<R>>>,
+    cx: &mut gpui::Context<V>,
+) -> Option<gpui::Subscription> {
+    fn apply<R: 'static>(
+        session: &Entity<Session>,
+        tables: &[Entity<DataTableState<R>>],
+        cx: &mut App,
+    ) {
+        let preferred = session
+            .read(cx)
+            .preferences
+            .get("tablePageSize")
+            .and_then(Value::as_f64)
+            .filter(|n| *n > 0.);
+        if let Some(size) = preferred {
+            for table in tables {
+                table.update(cx, |t, cx| {
+                    if t.rows_per_page() != size as usize {
+                        t.set_page_size(size as usize);
+                        cx.notify();
+                    }
+                });
+            }
+        }
+    }
+    let hydrated = |session: &Entity<Session>, cx: &App| session.read(cx).preferences.is_object();
+    if hydrated(session, cx) {
+        apply(session, &tables, cx);
+        return None;
+    }
+    let applied = std::cell::Cell::new(false);
+    Some(cx.observe(session, move |_, session, cx| {
+        if !applied.get() && hydrated(&session, cx) {
+            applied.set(true);
+            apply(&session, &tables, cx);
+        }
+    }))
 }
 
 /// What the cells read while they are drawn.

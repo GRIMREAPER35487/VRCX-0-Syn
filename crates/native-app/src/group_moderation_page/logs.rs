@@ -87,8 +87,8 @@ impl LogsPanel {
         let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
         let columns = Self::columns(&session, cx);
         let table = cx.new(|_| DataTableState::new(columns, Vec::new()));
-        let page_size = super::table::start_page_size(&session, cx);
-        table.update(cx, |t, _| t.set_page_size(page_size));
+        table.update(cx, |t, _| t.set_page_size(super::table::DEFAULT_PAGE_SIZE));
+        let preferred = super::table::apply_preferred_page_size(&session, vec![table.clone()], cx);
         let store = {
             let state = table.read(cx);
             TableStore::new("group-moderation:logs", &state.column_ids()[..], state)
@@ -109,7 +109,7 @@ impl LogsPanel {
             });
         })
         .detach();
-        let subs = vec![
+        let mut subs = vec![
             cx.observe(&table, |panel, table, cx| {
                 panel.store.changed(&table, &panel.session, cx);
                 cx.notify();
@@ -129,6 +129,7 @@ impl LogsPanel {
                 },
             ),
         ];
+        subs.extend(preferred);
         Self {
             session,
             group_id,

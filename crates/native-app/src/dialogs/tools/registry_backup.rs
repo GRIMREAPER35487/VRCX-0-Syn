@@ -7,7 +7,7 @@
 //! presses.
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, PathPromptOptions, Window};
-use vrcx_0_native_kit::components::{Button, ButtonVariant, SelectTrigger, Switch};
+use vrcx_0_native_kit::components::{Button, ButtonVariant, Switch};
 use vrcx_0_native_kit::dates::{format_date_filter, DateFilter};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::user_facing_error;
@@ -646,18 +646,13 @@ impl Render for RegistryDialog {
             .position(|b| b.key == self.selected_key)
             .unwrap_or(0);
         let disabled = self.loading || self.backups.is_empty();
-        let select: AnyElement = if disabled {
-            let shown = match self.selected() {
-                Some(_) => labels.get(selected_ix).cloned().unwrap_or_default(),
-                None if self.loading => t("common.loading", cx).to_string(),
-                None => t("common.actions.select", cx).to_string(),
+        let select: AnyElement = {
+            // Nothing to show while loading or empty: the placeholder.
+            let placeholder = if self.loading {
+                t("common.loading", cx)
+            } else {
+                t("common.actions.select", cx)
             };
-            div()
-                .flex()
-                .opacity(0.5)
-                .child(SelectTrigger::new("registry-backup-select", shown, width))
-                .into_any_element()
-        } else {
             let (this, keys) = (
                 this.clone(),
                 self.backups
@@ -668,8 +663,10 @@ impl Render for RegistryDialog {
             div()
                 .flex()
                 .child(
-                    Select::new("registry-backup-select", labels, selected_ix, width).on_change(
-                        move |index, _, cx| {
+                    Select::new("registry-backup-select", labels, selected_ix, width)
+                        .placeholder(placeholder)
+                        .disabled(disabled)
+                        .on_change(move |index, _, cx| {
                             let Some(key) = keys.get(index) else {
                                 return;
                             };
@@ -677,8 +674,7 @@ impl Render for RegistryDialog {
                                 d.selected_key = key.clone();
                                 cx.notify();
                             });
-                        },
-                    ),
+                        }),
                 )
                 .into_any_element()
         };

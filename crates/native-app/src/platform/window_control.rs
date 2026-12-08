@@ -193,6 +193,8 @@ pub fn minimize() {
 pub fn reveal(handle: AnyWindowHandle, cx: &mut App) {
     // `sidebar_auto_hide::park(app, false)`.
     super::sidebar_mode::park(false);
+    // `cancel_background_delay` in `present_main_window`.
+    super::background_delay::cancel();
     let first = !PLACED.swap(true, Ordering::AcqRel);
     #[cfg(windows)]
     if !first {

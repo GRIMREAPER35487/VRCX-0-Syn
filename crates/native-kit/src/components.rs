@@ -781,7 +781,7 @@ impl RenderOnce for Badge {
                 .h(px(20.))
                 .pl(px(pad_left))
                 .pr(px(pad_right))
-                .rounded(px(super::theme::RADIUS * 2.6))
+                .rounded(super::theme::radius_4xl())
                 .border_1()
                 .border_color(border)
                 .bg(bg)
@@ -1679,6 +1679,7 @@ pub struct SelectTrigger {
     width: f32,
     small: bool,
     fg: Option<Hsla>,
+    disabled: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -1690,8 +1691,15 @@ impl SelectTrigger {
             width,
             small: false,
             fg: None,
+            disabled: false,
             on_click: None,
         }
+    }
+    /// `disabled:cursor-not-allowed disabled:opacity-50`: half opacity, the
+    /// not-allowed cursor, no hover fill, no click and not a Tab stop.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
     }
     pub fn small(mut self) -> Self {
         self.small = true;
@@ -1737,6 +1745,10 @@ impl RenderOnce for SelectTrigger {
         )
         .child(div().flex_1().child(self.value))
         .child(icon("chevron-down", 16., p.get("muted-foreground")));
+        if self.disabled {
+            // A disabled button takes no pointer or keyboard input.
+            return el.opacity(0.5).cursor_not_allowed();
+        }
         if dark {
             el = el.hover(move |s| s.bg(hover));
         }

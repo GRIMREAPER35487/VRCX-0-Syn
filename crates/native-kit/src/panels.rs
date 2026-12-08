@@ -964,8 +964,131 @@ const TOAST_INSET: f32 = 32.;
 /// `--toast-gap` and `--toast-peek`.
 const TOAST_GAP: f32 = 12.;
 
+/// Where a toast stack sits (`toastService`'s `position`; the app mounts
+/// one `ToastProvider` per variant in `AppToaster.tsx`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ToastPosition {
+    /// `top-center`: the default, 2rem + 32px below the window top so it
+    /// clears the title bar (`TITLE_BAR_VIEWPORT_OFFSET`). Toasts stack
+    /// downward and leave upward.
+    #[default]
+    TopCenter,
+    /// `bottom-right`: `--toast-inset` from the corner.
+    BottomRight,
+    /// `bottom-center`.
+    BottomCenter,
+}
+
+impl ToastPosition {
+    /// Every position, in the order `AppToaster.tsx` mounts them.
+    pub const ALL: [ToastPosition; 3] = [
+        ToastPosition::TopCenter,
+        ToastPosition::BottomRight,
+        ToastPosition::BottomCenter,
+    ];
+
+    /// `position.startsWith('top')`: the stack grows downward from the top
+    /// edge instead of upward from the bottom edge.
+    pub fn is_top(self) -> bool {
+        self == ToastPosition::TopCenter
+    }
+
+    fn is_center(self) -> bool {
+        self != ToastPosition::BottomRight
+    }
+
+    /// The viewport's distance from the window's top (top stacks) or bottom
+    /// edge: `top-[calc(2rem+32px)]` or `bottom-(--toast-inset)`.
+    pub fn edge_inset(self) -> f32 {
+        if self.is_top() {
+            TOAST_INSET + TITLE_BAR_HEIGHT
+        } else {
+            TOAST_INSET
+        }
+    }
+
+    /// `getSwipeDirection`: the swipe directions that dismiss, as
+    /// (horizontal, vertical) with +1 for right/down and -1 for left/up.
+    fn swipe_signs(self) -> (Option<f32>, Option<f32>) {
+        let vertical = if self.is_top() { -1. } else { 1. };
+        let horizontal = (!self.is_center()).then_some(1.);
+        (horizontal, Some(vertical))
+    }
+
+    /// The dismiss directions, in `getSwipeDirection`'s order.
+    fn swipe_dirs(self) -> Vec<SwipeDir> {
+        let mut dirs = Vec::new();
+        if !self.is_center() {
+            dirs.push(SwipeDir::Right);
+        }
+        dirs.push(if self.is_top() {
+            SwipeDir::Up
+        } else {
+            SwipeDir::Down
+        });
+        dirs
+    }
+
+    /// The left edge of the viewport and its width, for a window
+    /// `viewport_width` CSS px wide.
+    pub fn horizontal(self, viewport_width: f32) -> (f32, f32) {
+        let width = (viewport_width - 2. * TOAST_INSET).min(TOAST_WIDTH);
+        let left = if self.is_center() {
+            (viewport_width - width) / 2.
+        } else {
+            viewport_width - TOAST_INSET - width
+        };
+        (left, width)
+    }
+}
+
+/// The 2rem title bar that `top-center` toasts sit below.
+const TITLE_BAR_HEIGHT: f32 = 32.;
+
+/// One toast's place in its stack.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct StackSlot {
+    /// Distance from the viewport edge (toward the stack's growth direction).
+    edge: f32,
+    scale: f32,
+    height: f32,
+}
+
+/// Places a stack's live toasts, newest first (`heights` are their own
+/// heights, `front` is the newest's). Collapsed, each older toast sits 12px
+/// further out and 10% smaller at the front toast's height; expanded they
+/// spread with 12px gaps.
+fn stack_slots(heights: &[f32], expanded: bool) -> Vec<StackSlot> {
+    let front = heights.first().copied().unwrap_or(68.);
+    let mut offset = 0.;
+    heights
+        .iter()
+        .enumerate()
+        .map(|(index, &own)| {
+            let k = index as f32;
+            let slot = if expanded {
+                StackSlot {
+                    edge: offset + k * TOAST_GAP,
+                    scale: 1.,
+                    height: own,
+                }
+            } else {
+                let s = (1. - k * 0.1).max(0.);
+                StackSlot {
+                    edge: k * TOAST_GAP + (1. - s) * front,
+                    scale: s,
+                    height: front,
+                }
+            };
+            offset += own;
+            slot
+        })
+        .collect()
+}
+
 struct ToastItem {
     id: u64,
+    position: ToastPosition,
     /// The caller's stable id (sonner's `id`): showing again with the same
     /// key updates this toast in place.
     key: Option<SharedString>,
@@ -981,6 +1104,8 @@ struct ToastItem {
     closing: Option<Instant>,
     /// Its own height, from the last layout.
     height: Rc<Cell<f32>>,
+    /// Distance from the stack's edge (the bottom, or the top for
+    /// `TopCenter`).
     bottom: Tween,
     scale: Tween,
     h: Tween,
@@ -1000,6 +1125,7 @@ type ToastAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What [`Toaster::show`] adds: `toastManager.add`'s options.
 pub struct ToastOptions {
+    position: ToastPosition,
     key: Option<SharedString>,
     kind: ToastKind,
     title: SharedString,
@@ -1015,6 +1141,7 @@ impl ToastOptions {
     /// A toast with the app's timeout (none for `Loading`).
     pub fn new(kind: ToastKind, title: impl Into<SharedString>) -> Self {
         Self {
+            position: ToastPosition::default(),
             key: None,
             kind,
             title: title.into(),
@@ -1028,6 +1155,12 @@ impl ToastOptions {
     }
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+    /// `toastService.add({ position })`: which stack the toast joins
+    /// (default `top-center`). Updating a live toast keeps its stack.
+    pub fn position(mut self, position: ToastPosition) -> Self {
+        self.position = position;
         self
     }
     /// `toast.add({ id })`: a stable id. Showing a toast with the key of a
@@ -1067,23 +1200,35 @@ impl ToastOptions {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SwipeDir {
     Right,
     Down,
+    Up,
 }
 
 impl SwipeDir {
+    /// How far a drag of (`dx`, `dy`) has moved toward this direction.
     fn displacement(self, dx: f32, dy: f32) -> f32 {
         match self {
             SwipeDir::Right => dx,
             SwipeDir::Down => dy,
+            SwipeDir::Up => -dy,
         }
     }
 }
 
-/// A pointer drag on a toast (Base UI's swipe-to-dismiss, `bottom-right`:
-/// right and down dismiss, up and left are damped).
+/// Base UI's damping of a drag away from the dismiss directions
+/// (`sqrt` of the distance); `allowed` is the dismiss sign on this axis.
+fn damp_swipe(d: f32, allowed: Option<f32>) -> f32 {
+    match allowed {
+        Some(sign) if d * sign >= 0. => d,
+        _ => d.signum() * d.abs().sqrt(),
+    }
+}
+
+/// A pointer drag on a toast (Base UI's swipe-to-dismiss: the position's
+/// `getSwipeDirection` directions dismiss, the others are damped).
 struct Swipe {
     start: (f32, f32),
     last: (f32, f32),
@@ -1099,12 +1244,14 @@ struct Swipe {
 const SWIPE_THRESHOLD: f32 = 40.;
 const REVERSE_CANCEL_THRESHOLD: f32 = 10.;
 
-/// The toasts of one corner (`toastManager`): add with [`Toaster::add`],
-/// draw with [`Toasts`]. Timers pause while the stack is hovered.
+/// The toasts of all three stacks (`appToastManagers`): add with
+/// [`Toaster::add`], draw with [`Toasts`]. Each [`ToastPosition`] is its
+/// own stack; its timers pause while that stack is hovered.
 pub struct Toaster {
     items: Vec<ToastItem>,
     next: u64,
-    hovered: HashSet<u64>,
+    /// Hovered toasts (or their gap fillers, `u64::MAX - id`) per stack.
+    hovered: HashSet<(ToastPosition, u64)>,
     last_tick: Instant,
     ticker: Option<Task<()>>,
 }
@@ -1154,11 +1301,23 @@ impl Toaster {
     }
 
     /// Adds a toast. Returns its id.
-    /// With a [`ToastOptions::key`] that a live toast already has, that
-    /// toast is updated in place (title, description, progress, action) and
-    /// keeps its place in the stack.
+    /// With a [`ToastOptions::key`] that a live toast in the same position
+    /// already has, that toast is updated in place (title, description,
+    /// progress, action) and keeps its place in the stack. Each position is
+    /// its own manager (`appToastManagers[position].add`), so the same key in
+    /// another position is a separate toast.
     pub fn show(&mut self, options: ToastOptions, cx: &mut Context<Self>) -> u64 {
-        if let Some(id) = options.key.as_ref().and_then(|k| self.find(k)) {
+        let existing = options.key.as_deref().and_then(|key| {
+            self.items
+                .iter()
+                .find(|t| {
+                    t.closing.is_none()
+                        && t.position == options.position
+                        && t.key.as_deref() == Some(key)
+                })
+                .map(|t| t.id)
+        });
+        if let Some(id) = existing {
             self.update(id, options, cx);
             return id;
         }
@@ -1167,6 +1326,7 @@ impl Toaster {
         let start = -(68. + TOAST_INSET);
         self.items.push(ToastItem {
             id,
+            position: options.position,
             key: options.key,
             kind: options.kind,
             title: options.title,
@@ -1227,9 +1387,15 @@ impl Toaster {
         true
     }
 
-    /// `toast.close(key)`.
+    /// `toast.close(key)`: closes it in every position's manager.
     pub fn dismiss_key(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(id) = self.find(key) {
+        let ids: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|t| t.closing.is_none() && t.key.as_deref() == Some(key))
+            .map(|t| t.id)
+            .collect();
+        for id in ids {
             self.dismiss(id, cx);
         }
     }
@@ -1270,7 +1436,7 @@ impl Toaster {
             t.dx.jump(t.dx.at().0);
             t.dy.jump(t.dy.at().0);
             // A press opens the stack, as hovering does.
-            self.hovered.insert(id);
+            self.hovered.insert((t.position, id));
         }
     }
 
@@ -1283,6 +1449,8 @@ impl Toaster {
             let Some(s) = t.swipe.as_mut() else {
                 continue;
             };
+            let dirs = t.position.swipe_dirs();
+            let (signs_x, signs_y) = t.position.swipe_signs();
             if s.first {
                 s.start = (x, y);
                 s.first = false;
@@ -1307,11 +1475,17 @@ impl Toaster {
             }
             match s.intended {
                 None => {
+                    // The dismiss direction on the locked axis that the
+                    // drag has moved toward.
+                    let toward = |horizontal: bool| {
+                        dirs.iter().copied().find(|d| {
+                            (*d == SwipeDir::Right) == horizontal && d.displacement(dx, dy) > 0.
+                        })
+                    };
                     let candidate = match s.lock {
-                        Some(Axis::Vertical) => (dy > 0.).then_some(SwipeDir::Down),
-                        Some(Axis::Horizontal) => (dx > 0.).then_some(SwipeDir::Right),
-                        None if dx.abs() >= dy.abs() => (dx > 0.).then_some(SwipeDir::Right),
-                        None => (dy > 0.).then_some(SwipeDir::Down),
+                        Some(Axis::Vertical) => toward(false),
+                        Some(Axis::Horizontal) => toward(true),
+                        None => toward(dx.abs() >= dy.abs()),
                     };
                     if let Some(dir) = candidate {
                         s.intended = Some(dir);
@@ -1327,17 +1501,16 @@ impl Toaster {
                     }
                 }
             }
-            // Up and left are not dismiss directions: damped.
-            let damp = |d: f32| if d < 0. { -(d.abs().sqrt()) } else { d };
+            // Directions that do not dismiss are damped.
             t.dx.jump(if s.lock == Some(Axis::Vertical) {
                 0.
             } else {
-                damp(dx)
+                damp_swipe(dx, signs_x)
             });
             t.dy.jump(if s.lock == Some(Axis::Horizontal) {
                 0.
             } else {
-                damp(dy)
+                damp_swipe(dy, signs_y)
             });
         }
     }
@@ -1351,7 +1524,8 @@ impl Toaster {
             let (dx, dy) = (t.dx.at().0, t.dy.at().0);
             let dir = (!s.cancelled)
                 .then(|| {
-                    [SwipeDir::Right, SwipeDir::Down]
+                    t.position
+                        .swipe_dirs()
                         .into_iter()
                         .find(|d| d.displacement(dx, dy) > SWIPE_THRESHOLD)
                 })
@@ -1372,8 +1546,9 @@ impl Toaster {
         }
     }
 
-    fn expanded(&self) -> bool {
-        !self.hovered.is_empty()
+    /// Whether the `position` stack is spread out (hovered or pressed).
+    fn expanded(&self, position: ToastPosition) -> bool {
+        self.hovered.iter().any(|(p, _)| *p == position)
     }
 
     /// Counts down the timers (paused while hovered) and drops toasts whose
@@ -1382,12 +1557,15 @@ impl Toaster {
         let now = Instant::now();
         let elapsed = now - self.last_tick;
         self.last_tick = now;
-        let paused = self.expanded();
+        let paused: Vec<ToastPosition> = ToastPosition::ALL
+            .into_iter()
+            .filter(|&p| self.expanded(p))
+            .collect();
         for t in &mut self.items {
             if t.closing.is_some() {
                 continue;
             }
-            if let (Some(left), false) = (t.left, paused) {
+            if let (Some(left), false) = (t.left, paused.contains(&t.position)) {
                 let left = left.saturating_sub(elapsed);
                 t.left = Some(left);
                 if left.is_zero() {
@@ -1428,35 +1606,31 @@ impl Toaster {
     /// Moves every toast's tweens to where its stack places it now, and
     /// returns whether any is still moving.
     fn lay_out(&mut self) -> bool {
-        let expanded = self.expanded();
-        let order: Vec<usize> = (0..self.items.len())
-            .rev()
-            .filter(|&i| self.items[i].closing.is_none())
-            .collect();
         // The content's height plus the 1px borders.
         let height = |t: &ToastItem| match t.height.get() {
             h if h > 0. => h + 2.,
             _ => 68.,
         };
-        let front = order.first().map_or(68., |&i| height(&self.items[i]));
-        let mut offset = 0.;
         let mut moving = false;
-        for (index, &i) in order.iter().enumerate() {
-            let t = &mut self.items[i];
-            let own = height(t);
-            let k = index as f32;
-            let (bottom, scale, h) = if expanded {
-                (offset + k * TOAST_GAP, 1., own)
-            } else {
-                let s = (1. - k * 0.1).max(0.);
-                (k * TOAST_GAP + (1. - s) * front, s, front)
-            };
-            offset += own;
-            t.bottom.set(bottom);
-            t.scale.set(scale);
-            t.h.set(h);
-            t.opacity.set(if index >= TOAST_LIMIT { 0. } else { 1. });
-            t.content.set(if index == 0 || expanded { 1. } else { 0. });
+        for position in ToastPosition::ALL {
+            let expanded = self.expanded(position);
+            let order: Vec<usize> = (0..self.items.len())
+                .rev()
+                .filter(|&i| self.items[i].closing.is_none() && self.items[i].position == position)
+                .collect();
+            let heights: Vec<f32> = order.iter().map(|&i| height(&self.items[i])).collect();
+            for (index, (&i, slot)) in order
+                .iter()
+                .zip(stack_slots(&heights, expanded))
+                .enumerate()
+            {
+                let t = &mut self.items[i];
+                t.bottom.set(slot.edge);
+                t.scale.set(slot.scale);
+                t.h.set(slot.height);
+                t.opacity.set(if index >= TOAST_LIMIT { 0. } else { 1. });
+                t.content.set(if index == 0 || expanded { 1. } else { 0. });
+            }
         }
         for t in &mut self.items {
             if t.closing.is_some() {
@@ -1477,11 +1651,13 @@ impl Toaster {
     }
 }
 
-/// `toast.tsx`'s viewport (`bottom-right`, `w-[calc(100%-4rem)] max-w-90`,
-/// 2rem from the corner): toasts stacked behind the newest (each 12px
-/// higher and 10% smaller, drawn at the front one's height, its text
-/// hidden), spread out with 12px gaps while hovered. A toast slides in from
-/// below and fades out.
+/// `AppToaster.tsx`'s three `toast.tsx` viewports (`w-[calc(100%-4rem)]
+/// max-w-90`): `top-center` (2rem + 32px below the top), `bottom-right` and
+/// `bottom-center` (2rem from the edge), each an independent stack. Toasts
+/// stack behind the newest (each 12px further out and 10% smaller, drawn
+/// at the front one's height, its text hidden), spread out with 12px gaps
+/// while hovered. A toast slides in from its edge and fades out; bottom
+/// stacks grow upward, the top stack downward.
 #[derive(IntoElement)]
 pub struct Toasts {
     toaster: Entity<Toaster>,
@@ -1516,76 +1692,83 @@ impl RenderOnce for Toasts {
             window.request_animation_frame();
         }
         let viewport = window.viewport_size();
-        let width = (crate::scale::css(viewport.width) - 2. * TOAST_INSET).min(TOAST_WIDTH);
-        let origin = point(
-            viewport.width - px(TOAST_INSET + width),
-            viewport.height - px(TOAST_INSET),
-        );
+        let viewport_width = crate::scale::css(viewport.width);
         let s = self.toaster.read(cx);
-        let expanded = s.expanded();
-        let live: Vec<u64> = s
-            .items
-            .iter()
-            .rev()
-            .filter(|t| t.closing.is_none())
-            .map(|t| t.id)
-            .collect();
         let popover = p.get("popover");
-        let mut cards = Vec::new();
-        // Oldest first, so the newest is drawn on top.
-        for item in &s.items {
-            let index = live.iter().position(|&id| id == item.id).unwrap_or(0);
-            let (bottom, _) = item.bottom.at();
-            let (scale, _) = item.scale.at();
-            let (h, _) = item.h.at();
-            let (opacity, _) = item.opacity.at();
-            let (content_opacity, _) = item.content.at();
-            let (dx, _) = item.dx.at();
-            let (dy, _) = item.dy.at();
-            // `color-mix(popover, black N%)` behind the front toast.
-            let mut bg = popover;
-            if !expanded && item.closing.is_none() {
-                bg.l *= 1. - (if dark { 0.06 } else { 0.01 }) * index as f32;
-            }
-            let w = width * scale;
-            let id = item.id;
-            let hover = |toaster: &Entity<Toaster>| {
-                let toaster = toaster.clone();
-                move |hovered: &bool, _: &mut Window, cx: &mut App| {
-                    toaster.update(cx, |s, cx| {
-                        if *hovered {
-                            s.hovered.insert(id);
-                        } else {
-                            s.hovered.remove(&id);
-                        }
-                        cx.notify();
-                    })
-                }
-            };
-            let measured = item.height.clone();
-            let measure = canvas(
-                move |bounds, window, _| {
-                    let h = crate::scale::css(bounds.size.height);
-                    if (measured.get() - h).abs() > 0.1 {
-                        measured.set(h);
-                        window.refresh();
-                    }
+        let mut stacks = Vec::new();
+        for position in ToastPosition::ALL {
+            let (left, width) = position.horizontal(viewport_width);
+            let top = position.is_top();
+            let origin = point(
+                px(left),
+                if top {
+                    px(position.edge_inset())
+                } else {
+                    viewport.height - px(position.edge_inset())
                 },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full();
-            let icon_el = toast_icon(item.kind, &p).map(|(name, color)| {
-                div()
-                    .flex_none()
-                    .w(px(16.))
-                    .h(px(20.))
-                    .flex()
-                    .items_center()
-                    .child(icon(name, 16., color))
-            });
-            let content =
-                text_sm(div())
+            );
+            let expanded = s.expanded(position);
+            let live: Vec<u64> = s
+                .items
+                .iter()
+                .rev()
+                .filter(|t| t.closing.is_none() && t.position == position)
+                .map(|t| t.id)
+                .collect();
+            let mut cards = Vec::new();
+            // Oldest first, so the newest is drawn on top.
+            for item in s.items.iter().filter(|t| t.position == position) {
+                let index = live.iter().position(|&id| id == item.id).unwrap_or(0);
+                let (bottom, _) = item.bottom.at();
+                let (scale, _) = item.scale.at();
+                let (h, _) = item.h.at();
+                let (opacity, _) = item.opacity.at();
+                let (content_opacity, _) = item.content.at();
+                let (dx, _) = item.dx.at();
+                let (dy, _) = item.dy.at();
+                // `color-mix(popover, black N%)` behind the front toast.
+                let mut bg = popover;
+                if !expanded && item.closing.is_none() {
+                    bg.l *= 1. - (if dark { 0.06 } else { 0.01 }) * index as f32;
+                }
+                let w = width * scale;
+                let id = item.id;
+                let hover = |toaster: &Entity<Toaster>| {
+                    let toaster = toaster.clone();
+                    move |hovered: &bool, _: &mut Window, cx: &mut App| {
+                        toaster.update(cx, |s, cx| {
+                            if *hovered {
+                                s.hovered.insert((position, id));
+                            } else {
+                                s.hovered.remove(&(position, id));
+                            }
+                            cx.notify();
+                        })
+                    }
+                };
+                let measured = item.height.clone();
+                let measure = canvas(
+                    move |bounds, window, _| {
+                        let h = crate::scale::css(bounds.size.height);
+                        if (measured.get() - h).abs() > 0.1 {
+                            measured.set(h);
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .size_full();
+                let icon_el = toast_icon(item.kind, &p).map(|(name, color)| {
+                    div()
+                        .flex_none()
+                        .w(px(16.))
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .child(icon(name, 16., color))
+                });
+                let content = text_sm(div())
                     .relative()
                     .flex_none()
                     .w(px(width - 2.))
@@ -1669,84 +1852,111 @@ impl RenderOnce for Toasts {
                         )
                     }))
                     .child(measure);
-            let press = self.toaster.clone();
-            let escape = self.toaster.clone();
-            cards.push(
-                div()
-                    .id(("toast", id))
-                    .absolute()
-                    .left(px((width - w) / 2. + dx))
-                    .bottom(px(bottom - dy))
-                    .w(px(w))
-                    .h(px(h * scale))
-                    .opacity(opacity)
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .rounded(radius_lg() * scale)
-                    .border_1()
-                    .border_color(p.get("border"))
-                    .bg(bg)
-                    .text_color(p.get("popover-foreground"))
-                    .shadow(shadow_lg_5(dark))
-                    .on_hover(hover(&self.toaster))
-                    .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-                        let (x, y) = (
-                            crate::scale::css(e.position.x),
-                            crate::scale::css(e.position.y),
-                        );
-                        press.update(cx, |s, cx| {
-                            s.swipe_start(id, x, y);
-                            cx.notify();
-                        });
-                        // Only the toast on top: the stack overlaps.
-                        cx.stop_propagation();
-                    })
-                    // Escape closes the toast that holds the focus.
-                    .on_key_down(move |e: &KeyDownEvent, _, cx| {
-                        if e.keystroke.key == "escape" {
-                            escape.update(cx, |s, cx| s.dismiss(id, cx));
-                            cx.stop_propagation();
-                        }
-                    })
-                    .child(content)
-                    .into_any_element(),
-            );
-            // `after:`: fills the gap above, so the stack stays open while
-            // the pointer crosses it.
-            cards.push(
-                div()
-                    .id(("toast-gap", id))
-                    .absolute()
-                    .left(px(dx))
-                    .w(px(width))
-                    .bottom(px(bottom - dy + h * scale))
-                    .h(px(TOAST_GAP + 1.))
-                    .on_hover({
-                        let toaster = self.toaster.clone();
-                        let gap = u64::MAX - id;
-                        move |hovered: &bool, _, cx| {
-                            toaster.update(cx, |s, cx| {
-                                if *hovered {
-                                    s.hovered.insert(gap);
-                                } else {
-                                    s.hovered.remove(&gap);
-                                }
+                let press = self.toaster.clone();
+                let escape = self.toaster.clone();
+                cards.push(
+                    div()
+                        .id(("toast", id))
+                        .absolute()
+                        .left(px((width - w) / 2. + dx))
+                        .map(|el| {
+                            // Bottom stacks grow upward, the top stack downward;
+                            // a swipe moves the card with the pointer.
+                            if top {
+                                el.top(px(bottom + dy))
+                            } else {
+                                el.bottom(px(bottom - dy))
+                            }
+                        })
+                        .w(px(w))
+                        .h(px(h * scale))
+                        .opacity(opacity)
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .rounded(radius_lg() * scale)
+                        .border_1()
+                        .border_color(p.get("border"))
+                        .bg(bg)
+                        .text_color(p.get("popover-foreground"))
+                        .shadow(shadow_lg_5(dark))
+                        .on_hover(hover(&self.toaster))
+                        .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
+                            let (x, y) = (
+                                crate::scale::css(e.position.x),
+                                crate::scale::css(e.position.y),
+                            );
+                            press.update(cx, |s, cx| {
+                                s.swipe_start(id, x, y);
                                 cx.notify();
-                            })
-                        }
-                    })
+                            });
+                            // Only the toast on top: the stack overlaps.
+                            cx.stop_propagation();
+                        })
+                        // Escape closes the toast that holds the focus.
+                        .on_key_down(move |e: &KeyDownEvent, _, cx| {
+                            if e.keystroke.key == "escape" {
+                                escape.update(cx, |s, cx| s.dismiss(id, cx));
+                                cx.stop_propagation();
+                            }
+                        })
+                        .child(content)
+                        .into_any_element(),
+                );
+                // `after:`: fills the gap above, so the stack stays open while
+                // the pointer crosses it.
+                cards.push(
+                    div()
+                        .id(("toast-gap", id))
+                        .absolute()
+                        .left(px(dx))
+                        .w(px(width))
+                        .map(|el| {
+                            if top {
+                                el.top(px(bottom + dy + h * scale))
+                            } else {
+                                el.bottom(px(bottom - dy + h * scale))
+                            }
+                        })
+                        .h(px(TOAST_GAP + 1.))
+                        .on_hover({
+                            let toaster = self.toaster.clone();
+                            let gap = u64::MAX - id;
+                            move |hovered: &bool, _, cx| {
+                                toaster.update(cx, |s, cx| {
+                                    if *hovered {
+                                        s.hovered.insert((position, gap));
+                                    } else {
+                                        s.hovered.remove(&(position, gap));
+                                    }
+                                    cx.notify();
+                                })
+                            }
+                        })
+                        .into_any_element(),
+                );
+            }
+            if !cards.is_empty() {
+                stacks.push(
+                    deferred(
+                        anchored()
+                            .position(origin)
+                            .child(div().relative().w(px(width)).h(px(0.)).children(cards)),
+                    )
+                    .with_priority(2)
                     .into_any_element(),
-            );
+                );
+            }
         }
         // Follows the pointer during a swipe, anywhere in the window.
         let swiping = s.swiping();
         // A toast that left under the pointer stays "hovered" until the
         // pointer moves (Base UI's hover belongs to the whole viewport).
-        let stale = s
-            .hovered
-            .iter()
-            .any(|&h| !s.items.iter().any(|t| t.id == h || u64::MAX - t.id == h));
+        let stale = s.hovered.iter().any(|&(position, h)| {
+            !s.items
+                .iter()
+                .any(|t| t.position == position && (t.id == h || u64::MAX - t.id == h))
+        });
         let track = {
             let toaster = self.toaster.clone();
             canvas(
@@ -1756,10 +1966,12 @@ impl RenderOnce for Toasts {
                         let e = toaster.clone();
                         window.on_mouse_event(move |_: &MouseMoveEvent, _, _, cx| {
                             e.update(cx, |s, cx| {
-                                let live: HashSet<u64> = s
+                                let live: HashSet<(ToastPosition, u64)> = s
                                     .items
                                     .iter()
-                                    .flat_map(|t| [t.id, u64::MAX - t.id])
+                                    .flat_map(|t| {
+                                        [(t.position, t.id), (t.position, u64::MAX - t.id)]
+                                    })
                                     .collect();
                                 s.hovered.retain(|h| live.contains(h));
                                 cx.notify();
@@ -1793,17 +2005,8 @@ impl RenderOnce for Toasts {
             .absolute()
             .size_0()
         };
-        deferred(
-            anchored().position(origin).child(
-                div()
-                    .relative()
-                    .w(px(width))
-                    .h(px(0.))
-                    .children(cards)
-                    .child(track),
-            ),
-        )
-        .with_priority(2)
+        // Zero-size, so it takes no room where it is placed.
+        div().absolute().size_0().children(stacks).child(track)
     }
 }
 
@@ -2578,6 +2781,68 @@ impl RenderOnce for Combobox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toast_position_defaults_to_top_center() {
+        assert_eq!(ToastPosition::default(), ToastPosition::TopCenter);
+        let options = ToastOptions::new(ToastKind::Info, "x");
+        assert_eq!(options.position, ToastPosition::TopCenter);
+        let options = options.position(ToastPosition::BottomRight);
+        assert_eq!(options.position, ToastPosition::BottomRight);
+    }
+
+    #[test]
+    fn toast_position_offsets_and_columns() {
+        // `top-[calc(2rem+32px)]` vs `bottom-(--toast-inset)`.
+        assert_eq!(ToastPosition::TopCenter.edge_inset(), 64.);
+        assert_eq!(ToastPosition::BottomRight.edge_inset(), 32.);
+        assert_eq!(ToastPosition::BottomCenter.edge_inset(), 32.);
+        // Wide window: 360px max-w-90; right sits 2rem from the edge,
+        // center is centered.
+        assert_eq!(ToastPosition::BottomRight.horizontal(1000.), (608., 360.));
+        assert_eq!(ToastPosition::BottomCenter.horizontal(1000.), (320., 360.));
+        assert_eq!(ToastPosition::TopCenter.horizontal(1000.), (320., 360.));
+        // Narrow window: `w-[calc(100%-4rem)]`.
+        assert_eq!(ToastPosition::BottomRight.horizontal(300.), (32., 236.));
+    }
+
+    #[test]
+    fn toast_swipe_directions_follow_position() {
+        assert_eq!(ToastPosition::TopCenter.swipe_dirs(), vec![SwipeDir::Up]);
+        assert_eq!(
+            ToastPosition::BottomCenter.swipe_dirs(),
+            vec![SwipeDir::Down]
+        );
+        assert_eq!(
+            ToastPosition::BottomRight.swipe_dirs(),
+            vec![SwipeDir::Right, SwipeDir::Down]
+        );
+        assert_eq!(SwipeDir::Up.displacement(3., -50.), 50.);
+        // Dismiss directions pass through, the others are damped.
+        assert_eq!(damp_swipe(-16., Some(-1.)), -16.);
+        assert_eq!(damp_swipe(16., Some(-1.)), 4.);
+        assert_eq!(damp_swipe(-16., None), -4.);
+    }
+
+    #[test]
+    fn toast_stack_slots_order_newest_first() {
+        assert!(stack_slots(&[], false).is_empty());
+        // Collapsed: 12px further out and 10% smaller per step, at the
+        // front toast's height.
+        let slots = stack_slots(&[70., 90., 90.], false);
+        assert_eq!(slots[0].edge, 0.);
+        assert_eq!(slots[0].scale, 1.);
+        assert!((slots[1].edge - (12. + 0.1 * 70.)).abs() < 1e-4);
+        assert!((slots[1].scale - 0.9).abs() < 1e-6);
+        assert!(slots.iter().all(|s| s.height == 70.));
+        assert!(slots[2].edge > slots[1].edge);
+        // Expanded: each toast sits past the ones in front, 12px apart.
+        let slots = stack_slots(&[70., 90., 90.], true);
+        assert_eq!(slots[0].edge, 0.);
+        assert_eq!(slots[1].edge, 70. + 12.);
+        assert_eq!(slots[2].edge, 70. + 90. + 24.);
+        assert_eq!(slots[2].height, 90.);
+    }
 
     #[test]
     fn command_score_matches_cmdk() {

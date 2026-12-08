@@ -1204,6 +1204,7 @@ fn sort_select(
     let select = Select::new(("side-sort", slot), options, selected, 264.)
         .small()
         .placeholder(placeholder)
+        .disabled(disabled)
         .on_change(move |i, _, cx| {
             let method = i
                 .checked_sub(1)
@@ -1211,22 +1212,7 @@ fn sort_select(
                 .map_or("", |(m, _)| *m);
             panel.update(cx, |p, cx| p.set_sort(slot, method, cx));
         });
-    div()
-        .relative()
-        .when(disabled, |el| el.opacity(0.5))
-        .child(select)
-        .when(disabled, |el| {
-            el.child(
-                div()
-                    .id(("side-sort-off", slot))
-                    .absolute()
-                    .size_full()
-                    .top_0()
-                    .left_0()
-                    .occlude()
-                    .cursor_not_allowed(),
-            )
-        })
+    div().relative().child(select)
 }
 
 /// `SidePanelSettingsPopover`'s content (`w-72 p-3`, `gap-2.5`).

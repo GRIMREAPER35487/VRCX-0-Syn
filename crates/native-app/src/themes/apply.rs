@@ -1,14 +1,29 @@
 //! Makes the saved theme appearance draw natively: the accent colour
 //! (`applyThemeColor`), the active community theme's CSS and the user's
 //! custom CSS (`syncCommunityStyleLayers`), and the background image with
-//! its scrim (`appearanceService.ts`).
+//! its scrim and crossfade (`appearanceService.ts`).
 //!
 //! The web app does this with CSS variables on `<html>`. Here the same
 //! cascade is evaluated ([`super::css`]: `globals.css`'s `:root` / `.dark`
-//! blocks, then the layers in the order the web app stacks them) and every
-//! palette colour whose value changed becomes a kit palette override
-//! (`vrcx_0_native_kit::theme::set_overrides`). Colours that do not change
-//! keep the exact values of the export.
+//! blocks, then the layers in the order the web app stacks them, `@media`
+//! blocks evaluated against the mode and the window's CSS size) and what
+//! it decides is applied to the kit:
+//!
+//! * every palette colour whose value changed becomes a palette override
+//!   (`vrcx_0_native_kit::theme::set_overrides`); colours that do not
+//!   change keep the exact values of the export. Rules on the app's named
+//!   surfaces (`.vrcx-0-titlebar`, `[data-slot='card']`, ...) override the
+//!   one colour the surface paints with;
+//! * `--radius` becomes the kit's radius scale (`theme::set_radius`), the
+//!   size hooks (`--vrcx-0-table-row-height`, `--vrcx-0-main-content-gutter`,
+//!   ...) the kit's metrics (`theme::metric`), and a `font-family` (or an
+//!   `!important` `--vrcx-app-font-family`, as the web's cascade allows) the
+//!   UI font (`fonts::set_theme_font`);
+//! * the wallpaper hooks (`--vrcx-0-wallpaper-*`,
+//!   `--vrcx-0-main-content-wallpaper-*`: image, opacity, size, filter)
+//!   become the wallpaper layers; the filter is applied to the decoded image
+//!   ([`super::wallpaper`]) and a changed image crossfades over 280ms like
+//!   `transitionToBackgroundImage`.
 //!
 //! App wiring (shell / main, not this module):
 //!
@@ -18,18 +33,35 @@
 //! * place [`background_layer`] as the first child of the shell root, after
 //!   its `bg(vrcx-0-app-surface)`, so the wallpaper sits behind the content;
 //!   [`main_content_background_layer`] likewise inside the routed main
-//!   content area (the `--vrcx-0-main-content-wallpaper-*` hooks).
+//!   content area (the `--vrcx-0-main-content-wallpaper-*` hooks). Drawing
+//!   the app wallpaper also re-evaluates the CSS when the window's size
+//!   crosses an `@media` threshold or the mode changes;
+//! * a surface a theme gave a `backdrop-filter: blur(..) !important` draws
+//!   [`frosted_backdrop`] as its first child.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, AnyElement, App, Global, Hsla, WeakEntity, Window};
+use gpui::{
+    div, img, prelude::*, AnyElement, App, Bounds, Global, Hsla, ImageSource, Pixels, RenderImage,
+    SharedString, WeakEntity, Window,
+};
 use serde_json::Value;
-use vrcx_0_native_kit::images::RemoteImage;
-use vrcx_0_native_kit::theme::{set_mode, set_overrides, theme, Mode, Palette, ThemeOverrides};
+use std::sync::Arc;
+use vrcx_0_native_kit::fonts;
+use vrcx_0_native_kit::scale::css_size;
+use vrcx_0_native_kit::theme::{
+    set_metrics, set_mode, set_overrides, set_radius, theme, Mode, Palette, ThemeOverrides, RADIUS,
+};
 
-use super::css::{cascade, eval_var, parse_number, parse_rules, parse_url, CssReport, Decl, Rule};
+use super::css::{
+    cascade_in, eval_fraction, eval_length, eval_var, parse_rules, parse_url, substitute_vars,
+    surface_unsupported, viewport_signature, Cond, CssReport, Decl, Env, Rule, DEFAULT_VIEWPORT,
+    FONT_VAR, FROST_PREFIX,
+};
 use super::logic::{normalize_theme_color, DEFAULT_THEME_COLOR_KEY};
+use super::wallpaper::{position_is_centered, repeat_is_none, wallpaper_pixels, FilterSpec, Fit};
 use super::{
     CONFIG_ACCENT_OVERRIDE, CONFIG_DECORATION, CONFIG_SCRIM, CONFIG_THEME_COLOR, CONFIG_THEME_MODE,
 };
@@ -76,11 +108,28 @@ pub struct ThemeInputs {
     pub scrim: String,
 }
 
-/// A wallpaper to paint: the image and its opacity.
+/// A wallpaper to paint: the image, its opacity (the hook's, times any
+/// `opacity()` of its filter), its size and its filter.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WallpaperImage {
     pub url: String,
     pub opacity: f32,
+    /// `--vrcx-0-wallpaper-filter` (the `opacity()` part is already in
+    /// `opacity`).
+    pub filter: FilterSpec,
+    /// `--vrcx-0-wallpaper-size`.
+    pub fit: Fit,
+}
+
+/// What the CSS is evaluated against besides the mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ComputeEnv {
+    /// The window's size in CSS pixels, once known.
+    pub viewport: Option<(f32, f32)>,
+    /// `reducedMotionAndBlur`: `prefers-reduced-motion: reduce`.
+    pub reduce_motion: bool,
+    /// The OS colour scheme, once known (`prefers-color-scheme`).
+    pub os_dark: Option<bool>,
 }
 
 /// `--vrcx-0-wallpaper-*` (whole window) and
@@ -100,6 +149,67 @@ pub struct Computed {
     pub wallpaper: Wallpaper,
     /// What the theme CSS had that cannot be drawn natively.
     pub report: CssReport,
+    /// The size hooks the theme changed (variable name without `--`, CSS
+    /// pixels): see [`METRIC_HOOKS`].
+    pub metrics: HashMap<String, f32>,
+    /// `--radius` in CSS pixels, when the theme changed it.
+    pub radius: Option<f32>,
+    /// The font families the theme asks for, when it does.
+    pub font: Option<Vec<String>>,
+    /// `backdrop-filter`s a theme put on named surfaces, by the palette
+    /// colour the surface paints with (`vrcx-0-titlebar-surface`).
+    pub frost: HashMap<String, FilterSpec>,
+    /// The window-size conditions the CSS has: what a resize can flip.
+    pub viewport_conds: Vec<Cond>,
+    /// The mode the wallpaper and size hooks were read for.
+    pub wallpaper_mode: Mode,
+}
+
+/// The size variables `globals.css` defines for themes and the web UI
+/// consumes (`var(--...)` in `globals.css` and the components), which have
+/// a native consumer through `vrcx_0_native_kit::theme::metric`:
+///
+/// | variable | native consumer |
+/// | --- | --- |
+/// | `vrcx-0-table-header-height`, `-row-height`, `-cell-padding-inline`, `-cell-padding-block`, `-control-cell-padding-block` | data tables (`data_table.rs`) |
+/// | `vrcx-0-main-content-gutter`, `-gutter-top`, `-gutter-bottom`, `-gutter-collapsed`, `-radius`, `-preferred-min-width` | `shell/mod.rs` (`GUTTER*`, `CONTENT_RADIUS`) |
+/// | `vrcx-0-side-panel-min-width`, `-resizer-width` | `shell/mod.rs`, `sidepanel.rs` |
+/// | `vrcx-0-overlay-gutter`, `-bottom-radius` | overlay frames |
+/// | `vrcx-0-page-pad` | `page_scaffold` |
+pub const METRIC_HOOKS: [&str; 16] = [
+    "vrcx-0-table-header-height",
+    "vrcx-0-table-row-height",
+    "vrcx-0-table-cell-padding-inline",
+    "vrcx-0-table-cell-padding-block",
+    "vrcx-0-table-control-cell-padding-block",
+    "vrcx-0-main-content-gutter",
+    "vrcx-0-main-content-gutter-top",
+    "vrcx-0-main-content-gutter-bottom",
+    "vrcx-0-main-content-gutter-collapsed",
+    "vrcx-0-main-content-radius",
+    "vrcx-0-main-content-preferred-min-width",
+    "vrcx-0-side-panel-min-width",
+    "vrcx-0-side-panel-resizer-width",
+    "vrcx-0-overlay-gutter",
+    "vrcx-0-overlay-bottom-radius",
+    "vrcx-0-page-pad",
+];
+
+/// Variables with a native meaning that are not palette colours: the radius
+/// scale, and the UI font.
+const MAPPED_VARS: [&str; 3] = ["radius", "vrcx-app-font-family", "font-sans"];
+
+/// The palette colours of the surfaces that can frost, for [`frost_layer`]:
+/// the shell surfaces that sit directly over the wallpaper. (A frosted card,
+/// table or popover would blur the app content under it, which GPUI cannot
+/// read back; their colours still follow the theme.)
+pub mod surface {
+    pub const TITLEBAR: &str = "vrcx-0-titlebar-surface";
+    pub const SIDEBAR: &str = "vrcx-0-sidebar-surface";
+    pub const MAIN_SHELL: &str = "vrcx-0-main-surface";
+    pub const MAIN_CONTENT: &str = "vrcx-0-main-content-surface";
+    pub const SIDE_PANEL: &str = "vrcx-0-side-panel-surface";
+    pub const STATUS_BAR: &str = "vrcx-0-statusbar-surface";
 }
 
 // ------------------------------------------------------------ Accent
@@ -213,15 +323,17 @@ fn accent_rules(theme_color: &str, controls_accent: bool, accent_override: bool)
         ),
         None => return Vec::new(),
     };
-    let rule = |is_dark: bool, [primary, foreground, ring]: [String; 3]| Rule {
-        light: !is_dark,
-        dark: is_dark,
-        spec: 300,
-        decls: vec![
-            decl("--primary", &primary),
-            decl("--primary-foreground", &foreground),
-            decl("--ring", &ring),
-        ],
+    let rule = |is_dark: bool, [primary, foreground, ring]: [String; 3]| {
+        Rule::new(
+            !is_dark,
+            is_dark,
+            300,
+            vec![
+                decl("--primary", &primary),
+                decl("--primary-foreground", &foreground),
+                decl("--ring", &ring),
+            ],
+        )
     };
     vec![rule(false, light), rule(true, dark)]
 }
@@ -248,10 +360,14 @@ fn css_string(value: &str) -> String {
     )
 }
 
-/// The `:root` block of `buildBackgroundImageCss`: the wallpaper hooks and
-/// the translucent surfaces over it (the selector rules after it style web
-/// elements and have no native counterpart; the card fill is applied in
-/// [`compute`]).
+/// `buildBackgroundImageCss`: the `:root` block (the wallpaper hooks and the
+/// translucent surfaces over it) and the `[data-slot='card']` fill. The other
+/// selector rules after it (`.vrcx-0-workspace` shadows, `tabs-list`, the
+/// dialog and popover fills, `.bg-card`, sticky headers) style web elements
+/// with no native counterpart or would also tint the menus, which paint with
+/// `popover` too; their `backdrop-filter`s are off in the app anyway
+/// (`globals.css` ends with `*, *::before, *::after { backdrop-filter: none
+/// !important }`).
 pub fn scrim_css(background: &BackgroundInput, scrim: &str) -> String {
     let (level_chrome, content, bright) = scrim_level(scrim);
     let chrome = if background.decoration {
@@ -270,10 +386,11 @@ pub fn scrim_css(background: &BackgroundInput, scrim: &str) -> String {
         ""
     };
     format!(
-        ":root {{\n  --vrcx-0-wallpaper-image: url({});\n  --vrcx-0-wallpaper-opacity: 1;{text_tokens}\n  --surface-shell: color-mix(in oklch, var(--background) {content}%, transparent);\n  --surface-panel: color-mix(in oklch, var(--background) 10%, transparent);\n  --surface-raised: color-mix(in oklch, var(--background) 16%, transparent);\n  --vrcx-0-app-surface: var(--background);\n  --vrcx-0-titlebar-surface: {chrome_surface};\n  --vrcx-0-main-surface: transparent;\n  --vrcx-0-main-content-surface: color-mix(in oklch, var(--background) {content}%, transparent);\n  --vrcx-0-sidebar-surface: {chrome_surface};\n  --vrcx-0-sidebar-inset-surface: transparent;\n  --vrcx-0-side-panel-surface: var(--surface-shell);\n  --vrcx-0-statusbar-surface: {chrome_surface};\n  --vrcx-0-table-surface: color-mix(in oklch, var(--background) {}%, transparent);\n  --vrcx-0-table-header-surface: color-mix(in oklch, var(--background) {}%, transparent);\n}}\n",
+        ":root {{\n  --vrcx-0-wallpaper-image: url({});\n  --vrcx-0-wallpaper-size: cover;\n  --vrcx-0-wallpaper-position: center;\n  --vrcx-0-wallpaper-repeat: no-repeat;\n  --vrcx-0-wallpaper-opacity: 1;\n  --vrcx-0-wallpaper-filter: saturate(1.08) contrast(0.96);{text_tokens}\n  --surface-shell: color-mix(in oklch, var(--background) {content}%, transparent);\n  --surface-panel: color-mix(in oklch, var(--background) 10%, transparent);\n  --surface-raised: color-mix(in oklch, var(--background) 16%, transparent);\n  --vrcx-0-app-surface: var(--background);\n  --vrcx-0-titlebar-surface: {chrome_surface};\n  --vrcx-0-main-surface: transparent;\n  --vrcx-0-main-content-surface: color-mix(in oklch, var(--background) {content}%, transparent);\n  --vrcx-0-sidebar-surface: {chrome_surface};\n  --vrcx-0-sidebar-inset-surface: transparent;\n  --vrcx-0-side-panel-surface: var(--surface-shell);\n  --vrcx-0-statusbar-surface: {chrome_surface};\n  --vrcx-0-table-surface: color-mix(in oklch, var(--background) {}%, transparent);\n  --vrcx-0-table-header-surface: color-mix(in oklch, var(--background) {}%, transparent);\n}}\n\n[data-slot='card'] {{\n  background: color-mix(in oklch, var(--card) {}%, transparent);\n}}\n",
         css_string(&background.image),
         content + 8,
         content + 14,
+        content + 8,
     )
 }
 
@@ -296,6 +413,9 @@ fn changed_colors(
         let Some(before) = eval_var(base, name) else {
             continue;
         };
+        if surface_unsupported(themed, name) {
+            report.ignore_var(format!("{name} surface colour (unsupported value)"));
+        }
         match eval_var(themed, name) {
             Some(after) => {
                 if before.distance(after) > 0.002 {
@@ -305,10 +425,7 @@ fn changed_colors(
             None => {
                 let var = format!("--{name}");
                 if themed.get(&var) != base.get(&var) {
-                    let note = format!("{var} (unsupported value)");
-                    if !report.ignored_vars.contains(&note) {
-                        report.ignored_vars.push(note);
-                    }
+                    report.ignore_var(format!("{var} (unsupported value)"));
                 }
             }
         }
@@ -316,20 +433,148 @@ fn changed_colors(
     out
 }
 
-fn wallpaper_of(vars: &HashMap<String, String>, prefix: &str) -> Option<WallpaperImage> {
+/// A hook's value as text, `var()` resolved.
+fn hook_text(vars: &HashMap<String, String>, name: &str) -> Option<String> {
+    substitute_vars(vars.get(name)?, vars)
+}
+
+/// `wallpaperLayer`: `--{prefix}-image` / `-opacity` / `-size` / `-position`
+/// / `-repeat` / `-filter` of `globals.css`'s `.vrcx-0-app-root::before`
+/// (prefix `vrcx-0-wallpaper`) and `.vrcx-0-main-content::before` (prefix
+/// `vrcx-0-main-content-wallpaper`). Values the layer cannot draw are noted
+/// in `report`.
+fn wallpaper_of(
+    vars: &HashMap<String, String>,
+    prefix: &str,
+    report: &mut CssReport,
+) -> Option<WallpaperImage> {
     let url = parse_url(vars.get(&format!("--{prefix}-image"))?)?;
+    let hook = |what: &str| hook_text(vars, &format!("--{prefix}-{what}"));
     let opacity = vars
         .get(&format!("--{prefix}-opacity"))
-        .and_then(|v| parse_number(v))
+        .and_then(|v| eval_fraction(v, vars))
         .unwrap_or(1.)
         .clamp(0., 1.);
-    (opacity > 0.).then_some(WallpaperImage { url, opacity })
+    let filter = match hook("filter") {
+        Some(text) => {
+            let parsed = FilterSpec::parse(&text, vars);
+            for item in parsed.unsupported {
+                report.ignore_var(format!("--{prefix}-filter: {item}"));
+            }
+            parsed.spec
+        }
+        None => {
+            report.ignore_var(format!("--{prefix}-filter (unsupported value)"));
+            FilterSpec::default()
+        }
+    };
+    let fit = match hook("size") {
+        Some(text) => Fit::parse(&text).unwrap_or_else(|| {
+            report.ignore_var(format!("--{prefix}-size: {text}"));
+            Fit::Cover
+        }),
+        None => Fit::Cover,
+    };
+    if let Some(text) = hook("position") {
+        if !position_is_centered(&text) {
+            report.ignore_var(format!("--{prefix}-position: {text}"));
+        }
+    }
+    if let Some(text) = hook("repeat") {
+        if !repeat_is_none(&text) {
+            report.ignore_var(format!("--{prefix}-repeat: {text}"));
+        }
+    }
+    let opacity = opacity * filter.opacity();
+    (opacity > 0.).then_some(WallpaperImage {
+        url,
+        opacity,
+        filter,
+        fit,
+    })
+}
+
+/// A size hook the theme changed, in CSS pixels.
+fn changed_length(
+    vars: &HashMap<String, String>,
+    base: &HashMap<String, String>,
+    name: &str,
+    viewport: Option<(f32, f32)>,
+    report: &mut CssReport,
+) -> Option<f32> {
+    let key = format!("--{name}");
+    let raw = vars.get(&key)?;
+    let after = eval_length(raw, vars, viewport);
+    let before = base.get(&key).and_then(|r| eval_length(r, base, viewport));
+    match (before, after) {
+        (_, Some(after)) if before.is_none_or(|b| (b - after).abs() > 1e-3) => Some(after.max(0.)),
+        (_, None) if base.get(&key) != Some(raw) => {
+            report.ignore_var(format!("{key} (unsupported value)"));
+            None
+        }
+        _ => None,
+    }
+}
+
+/// The font the theme asks for, as the web resolves it: a `font-family` on a
+/// root-like selector (theme CSS is unlayered, so it beats the `@layer base`
+/// `body` rule), else `--vrcx-app-font-family` when the theme set it
+/// `!important` (the app's inline value wins otherwise). `--font-sans` never
+/// applies: `@theme inline` bakes it into the `font-sans` utility.
+fn changed_font(
+    vars: &HashMap<String, String>,
+    base: &HashMap<String, String>,
+    app_font_important: bool,
+    report: &mut CssReport,
+) -> Option<Vec<String>> {
+    let keys: &[&str] = if app_font_important {
+        &[FONT_VAR, "--vrcx-app-font-family"]
+    } else {
+        &[FONT_VAR]
+    };
+    for &key in keys {
+        let Some(raw) = vars.get(key) else { continue };
+        if base.get(key) == Some(raw) {
+            continue;
+        }
+        let Some(text) = substitute_vars(raw, vars) else {
+            report.ignore_var(format!(
+                "{} (unsupported value)",
+                key.trim_start_matches('-')
+            ));
+            continue;
+        };
+        let names = fonts::parse_css_font_list(&text);
+        let inherits = |n: &String| {
+            matches!(
+                n.to_ascii_lowercase().as_str(),
+                "inherit" | "initial" | "unset" | "revert" | "revert-layer"
+            )
+        };
+        if !names.is_empty() && !names.iter().all(inherits) {
+            return Some(names);
+        }
+    }
+    None
 }
 
 /// The palette overrides, forced mode and wallpaper for `inputs`. `light` and
 /// `dark` are the exported palettes; `current` is the mode in use (it picks
 /// the wallpaper variables when nothing fixes the mode).
+#[cfg(test)]
 pub fn compute(inputs: &ThemeInputs, light: &Palette, dark: &Palette, current: Mode) -> Computed {
+    compute_in(inputs, light, dark, current, ComputeEnv::default())
+}
+
+/// [`compute`] for a window of known size and motion preference (`@media`
+/// blocks, viewport units).
+pub fn compute_in(
+    inputs: &ThemeInputs,
+    light: &Palette,
+    dark: &Palette,
+    current: Mode,
+    env: ComputeEnv,
+) -> Computed {
     let globals = globals_rules();
     let mut theme_rules: Vec<Rule> = Vec::new();
     let mut report = CssReport::default();
@@ -360,16 +605,26 @@ pub fn compute(inputs: &ThemeInputs, light: &Palette, dark: &Palette, current: M
         inputs.accent_override,
     ));
 
-    // Variables the palette has no colour for (sizes, fonts, ...).
+    // Variables the palette has no colour for and no native meaning (sizes
+    // that are not hooks, `--text-xs`, ...).
     for rule in &theme_rules {
         for d in &rule.decls {
             let name = d.name.trim_start_matches("--");
-            let known = light.contains(name)
+            let known = name.starts_with('@')
+                || light.contains(name)
                 || name.starts_with("vrcx-0-wallpaper-")
-                || name.starts_with("vrcx-0-main-content-wallpaper-");
-            if !known && !report.ignored_vars.contains(&d.name) && report.ignored_vars.len() < 50 {
-                report.ignored_vars.push(d.name.clone());
+                || name.starts_with("vrcx-0-main-content-wallpaper-")
+                || METRIC_HOOKS.contains(&name)
+                || MAPPED_VARS.contains(&name);
+            if !known {
+                report.ignore_var(d.name.clone());
             }
+        }
+    }
+    let mut viewport_conds = Vec::new();
+    for rule in &theme_rules {
+        for cond in &rule.media {
+            cond.viewport_leaves(&mut viewport_conds);
         }
     }
 
@@ -387,25 +642,57 @@ pub fn compute(inputs: &ThemeInputs, light: &Palette, dark: &Palette, current: M
     let all: Vec<Rule> = globals.iter().cloned().chain(theme_rules).collect();
     let mut overrides = ThemeOverrides::default();
     let mut wallpaper = Wallpaper::default();
+    let mut metrics = HashMap::new();
+    let mut radius = None;
+    let mut font = None;
+    let mut frost = HashMap::new();
     for (is_dark, palette) in [(false, light), (true, dark)] {
-        let base = cascade(globals, is_dark);
-        let vars = cascade(&all, is_dark);
-        let mut changed = changed_colors(palette, &base, &vars, &mut report);
-        if inputs.background.is_some() {
-            // `[data-slot='card']`: cards are translucent over the image.
-            let (_, content, _) = scrim_level(&inputs.scrim);
-            let mut card = changed
-                .get("card")
-                .copied()
-                .unwrap_or_else(|| palette.get("card"));
-            card.a *= (content + 8) as f32 / 100.;
-            changed.insert("card".to_string(), card);
-        }
+        let mode_env = Env {
+            dark: is_dark,
+            viewport: env.viewport,
+            reduce_motion: env.reduce_motion,
+            os_dark: env.os_dark,
+        };
+        let base = cascade_in(globals, &mode_env);
+        let vars = cascade_in(&all, &mode_env);
+        let changed = changed_colors(palette, &base, &vars, &mut report);
         if is_dark == (wallpaper_mode == Mode::Dark) {
             wallpaper = Wallpaper {
-                app: wallpaper_of(&vars, "vrcx-0-wallpaper"),
-                main: wallpaper_of(&vars, "vrcx-0-main-content-wallpaper"),
+                app: wallpaper_of(&vars, "vrcx-0-wallpaper", &mut report),
+                main: wallpaper_of(&vars, "vrcx-0-main-content-wallpaper", &mut report),
             };
+            for name in METRIC_HOOKS {
+                if let Some(value) = changed_length(&vars, &base, name, env.viewport, &mut report) {
+                    metrics.insert(name.to_string(), value);
+                }
+            }
+            radius = changed_length(&vars, &base, "radius", env.viewport, &mut report);
+            // The app sets `--vrcx-app-font-family` inline on `<html>`, so a
+            // theme's own value wins only with `!important`.
+            let app_font_important = all.iter().any(|rule| {
+                rule.applies(&mode_env)
+                    && rule
+                        .decls
+                        .iter()
+                        .any(|d| d.important && d.name == "--vrcx-app-font-family")
+            });
+            font = changed_font(&vars, &base, app_font_important, &mut report);
+            for (key, raw) in &vars {
+                let Some(surface) = key.strip_prefix(FROST_PREFIX) else {
+                    continue;
+                };
+                let Some(text) = substitute_vars(raw, &vars) else {
+                    report.ignore_var(format!("backdrop-filter of {surface} (unsupported value)"));
+                    continue;
+                };
+                let parsed = FilterSpec::parse(&text, &vars);
+                for item in parsed.unsupported {
+                    report.ignore_var(format!("backdrop-filter of {surface}: {item}"));
+                }
+                if !parsed.spec.is_identity() {
+                    frost.insert(surface.to_string(), parsed.spec);
+                }
+            }
         }
         if is_dark {
             overrides.dark = changed;
@@ -418,6 +705,12 @@ pub fn compute(inputs: &ThemeInputs, light: &Palette, dark: &Palette, current: M
         forced_mode,
         wallpaper,
         report,
+        metrics,
+        radius,
+        font,
+        frost,
+        viewport_conds,
+        wallpaper_mode,
     }
 }
 
@@ -515,9 +808,41 @@ struct ThemeRuntime {
     forced: Option<Mode>,
     wallpaper: Wallpaper,
     report: CssReport,
+    /// The crossfade from the previous app wallpaper, while one runs.
+    fade: Option<Fade>,
+    /// `backdrop-filter`s per surface ([`frosted_backdrop`]).
+    frost: HashMap<String, FilterSpec>,
+    /// The window's CSS size, as last drawn.
+    viewport: Option<(f32, f32)>,
+    /// The OS colour scheme last seen ([`sync_viewport`]).
+    os_dark: Option<bool>,
+    /// The window-size conditions of the CSS, and which held when it was
+    /// last evaluated.
+    viewport_conds: Vec<Cond>,
+    viewport_sig: Vec<bool>,
+    /// The mode the wallpaper and size hooks were last read for.
+    wallpaper_mode: Option<Mode>,
+    /// A re-evaluation is queued ([`sync_viewport`]).
+    sync_pending: bool,
 }
 
 impl Global for ThemeRuntime {}
+
+/// `transitionToBackgroundImage`: the incoming image fades in over the
+/// old one for `BACKGROUND_IMAGE_TRANSITION_DURATION_MS`.
+const CROSSFADE: Duration = Duration::from_millis(280);
+/// `BACKGROUND_IMAGE_PRELOAD_TIMEOUT_MS`: how long the incoming image may
+/// take to load before the old one is dropped without a fade.
+const PRELOAD_TIMEOUT: Duration = Duration::from_millis(3000);
+
+/// A running crossfade.
+#[derive(Clone, Debug)]
+struct Fade {
+    from: WallpaperImage,
+    created: Instant,
+    /// When the incoming image was ready and the 280ms began.
+    started: Option<Instant>,
+}
 
 fn ensure(cx: &mut App) {
     if !cx.has_global::<ThemeRuntime>() {
@@ -690,8 +1015,16 @@ fn recompute(cx: &mut App) {
             kit.mode,
         )
     };
-    let computed = compute(&inputs, &light, &dark, current);
+    let env = ComputeEnv {
+        viewport: cx.global::<ThemeRuntime>().viewport,
+        reduce_motion: reduce_motion(cx),
+        os_dark: cx.global::<ThemeRuntime>().os_dark,
+    };
+    let computed = compute_in(&inputs, &light, &dark, current, env);
     set_overrides(computed.overrides, None, cx);
+    set_radius(computed.radius.unwrap_or(RADIUS), cx);
+    set_metrics(computed.metrics, cx);
+    fonts::set_theme_font(computed.font, cx);
     match computed.forced_mode {
         Some(mode) => {
             if current != mode {
@@ -703,7 +1036,28 @@ fn recompute(cx: &mut App) {
     }
     let rt = cx.global_mut::<ThemeRuntime>();
     rt.forced = computed.forced_mode;
-    rt.wallpaper = computed.wallpaper;
+    let previous = std::mem::replace(&mut rt.wallpaper, computed.wallpaper);
+    // A new image replaces a shown one with a crossfade (not the first one,
+    // and not under reduced motion): `appliedImageUrl === null` and
+    // `reduceBackgroundImageMotion` commit straight away.
+    match (&previous.app, &rt.wallpaper.app) {
+        (Some(old), Some(new)) if old.url != new.url && !env.reduce_motion => {
+            rt.fade = Some(Fade {
+                from: old.clone(),
+                created: Instant::now(),
+                started: None,
+            });
+        }
+        (_, Some(_)) if !env.reduce_motion => {}
+        _ => rt.fade = None,
+    }
+    rt.frost = computed.frost;
+    rt.viewport_sig = viewport_signature(
+        &computed.viewport_conds,
+        env.viewport.unwrap_or(DEFAULT_VIEWPORT),
+    );
+    rt.viewport_conds = computed.viewport_conds;
+    rt.wallpaper_mode = Some(computed.wallpaper_mode);
     if computed.report != rt.report {
         let r = &computed.report;
         if !r.ignored_selectors.is_empty() || r.ignored_properties > 0 || !r.ignored_vars.is_empty()
@@ -718,6 +1072,51 @@ fn recompute(cx: &mut App) {
     }
     rt.report = computed.report;
     cx.refresh_windows();
+}
+
+/// `reducedMotionAndBlur`: no crossfade, no frosted backdrops.
+fn reduce_motion(cx: &App) -> bool {
+    cx.try_global::<ThemeRuntime>()
+        .and_then(|rt| rt.session.as_ref()?.upgrade())
+        .is_some_and(|session| session.read(cx).pref_bool("reducedMotionAndBlur", false))
+}
+
+/// Re-evaluates the CSS when what it depends on moved without a theme event:
+/// the window's CSS size crossed an `@media` threshold, or the mode (which
+/// picks `prefers-color-scheme` and the wallpaper hooks) changed. Runs from
+/// the wallpaper layer, so it follows every frame the window is drawn; the
+/// recompute itself is queued, not run inside the render.
+fn sync_viewport(window: &Window, cx: &mut App) {
+    if !cx.has_global::<ThemeRuntime>() {
+        return;
+    }
+    let size = css_size(window.viewport_size());
+    let viewport = (f32::from(size.width), f32::from(size.height));
+    let mode = theme(cx).mode;
+    let os_dark = matches!(
+        window.appearance(),
+        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+    );
+    let rt = cx.global_mut::<ThemeRuntime>();
+    rt.viewport = Some(viewport);
+    let os_changed = rt.os_dark.is_some_and(|d| d != os_dark);
+    rt.os_dark = Some(os_dark);
+    if !rt.loaded || rt.sync_pending {
+        return;
+    }
+    let expected_mode = rt.forced.unwrap_or(mode);
+    let stale = os_changed
+        || viewport_signature(&rt.viewport_conds, viewport) != rt.viewport_sig
+        || rt.wallpaper_mode.is_some_and(|m| m != expected_mode);
+    if stale {
+        rt.sync_pending = true;
+        cx.defer(|cx| {
+            if cx.has_global::<ThemeRuntime>() {
+                cx.global_mut::<ThemeRuntime>().sync_pending = false;
+                recompute(cx);
+            }
+        });
+    }
 }
 
 /// After a background image or a mode-fixing theme goes away: back to the
@@ -801,40 +1200,269 @@ pub fn mode_forced(cx: &App) -> bool {
 
 // ------------------------------------------------------------ Wallpaper layers
 
-fn wallpaper_layer(image: &WallpaperImage, window: &Window) -> AnyElement {
+/// The window's size in CSS pixels.
+fn view_css(window: &Window) -> (f32, f32) {
+    let size = css_size(window.viewport_size());
+    (f32::from(size.width), f32::from(size.height))
+}
+
+/// `image`'s pixels, filtered, and the opacity of its arrival fade; `None`
+/// while it loads or the filter is applied.
+fn wallpaper_ready(
+    image: &WallpaperImage,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(Arc<RenderImage>, f32)> {
     let size = window.viewport_size();
     let hint = f32::from(size.width).max(f32::from(size.height)).max(1.);
+    let source: SharedString = image.url.clone().into();
+    wallpaper_pixels(
+        &source,
+        hint,
+        &image.filter,
+        image.fit,
+        view_css(window),
+        window,
+        cx,
+    )
+}
+
+/// One wallpaper layer (`background-image` / `size` / `opacity`) with
+/// `extra` times its opacity.
+fn wallpaper_div(
+    image: &WallpaperImage,
+    pixels: Arc<RenderImage>,
+    arrival: f32,
+    extra: f32,
+) -> AnyElement {
     div()
         .absolute()
         .top_0()
         .left_0()
         .size_full()
         .overflow_hidden()
-        .opacity(image.opacity)
-        .child(RemoteImage::new(image.url.clone()).size_hint(hint))
+        .opacity(image.opacity * arrival * extra)
+        .child(
+            img(ImageSource::Render(pixels))
+                .size_full()
+                .object_fit(image.fit.object_fit()),
+        )
         .into_any_element()
 }
 
+fn wallpaper_layer(
+    image: &WallpaperImage,
+    extra: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    let (pixels, arrival) = wallpaper_ready(image, window, cx)?;
+    Some(wallpaper_div(image, pixels, arrival, extra))
+}
+
+/// `cubic-bezier(0.23, 1, 0.32, 1)` (`--ease-out-ui`, the crossfade's
+/// timing function) at progress `t`.
+fn ease_out_ui(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    let bezier = |p1: f32, p2: f32, s: f32| {
+        3. * (1. - s) * (1. - s) * s * p1 + 3. * (1. - s) * s * s * p2 + s * s * s
+    };
+    // Solve x(s) = t by bisection, then read y.
+    let (mut low, mut high) = (0f32, 1f32);
+    for _ in 0..24 {
+        let mid = (low + high) / 2.;
+        if bezier(0.23, 0.32, mid) < t {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    bezier(1., 1., (low + high) / 2.)
+}
+
 /// The whole-window wallpaper (`.vrcx-0-app-root::before`): the background
-/// image, or a community theme's `--vrcx-0-wallpaper-image`. Place it as the
-/// first child of the shell root, over the root's own background and under
-/// everything else. `None` when no wallpaper is set.
-pub fn background_layer(window: &Window, cx: &App) -> Option<AnyElement> {
-    let image = cx.try_global::<ThemeRuntime>()?.wallpaper.app.as_ref()?;
-    Some(wallpaper_layer(image, window))
+/// image, or a community theme's `--vrcx-0-wallpaper-image`, with its
+/// `--vrcx-0-wallpaper-filter`; a changed image crossfades in over the old
+/// one (`.vrcx-0-background-image-transition-layer`). Place it as the first
+/// child of the shell root, over the root's own background and under
+/// everything else. `None` when no wallpaper is set (or it is loading).
+pub fn background_layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    sync_viewport(window, cx);
+    let (image, fade) = {
+        let rt = cx.try_global::<ThemeRuntime>()?;
+        (rt.wallpaper.app.clone()?, rt.fade.clone())
+    };
+    let Some(fade) = fade else {
+        return wallpaper_layer(&image, 1., window, cx);
+    };
+    let incoming = wallpaper_ready(&image, window, cx);
+    let progress = match (&incoming, fade.started) {
+        (Some(_), Some(at)) => (at.elapsed().as_secs_f32() / CROSSFADE.as_secs_f32()).min(1.),
+        (Some(_), None) => {
+            if let Some(f) = cx.global_mut::<ThemeRuntime>().fade.as_mut() {
+                f.started = Some(Instant::now());
+            }
+            0.
+        }
+        (None, _) => 0.,
+    };
+    let timed_out = incoming.is_none() && fade.created.elapsed() > PRELOAD_TIMEOUT;
+    if progress >= 1. || timed_out {
+        cx.global_mut::<ThemeRuntime>().fade = None;
+        let (pixels, arrival) = incoming?;
+        return Some(wallpaper_div(&image, pixels, arrival, 1.));
+    }
+    window.request_animation_frame();
+    let old = wallpaper_layer(&fade.from, 1., window, cx);
+    let new = incoming
+        .map(|(pixels, arrival)| wallpaper_div(&image, pixels, arrival, ease_out_ui(progress)));
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .children(old)
+            .children(new)
+            .into_any_element(),
+    )
 }
 
 /// The wallpaper behind the routed page only (`.vrcx-0-main-content::before`,
 /// `--vrcx-0-main-content-wallpaper-image`). Place it as the first child of
 /// the main content area (which must be `relative`).
-pub fn main_content_background_layer(window: &Window, cx: &App) -> Option<AnyElement> {
-    let image = cx.try_global::<ThemeRuntime>()?.wallpaper.main.as_ref()?;
-    Some(wallpaper_layer(image, window))
+pub fn main_content_background_layer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
+    let image = cx.try_global::<ThemeRuntime>()?.wallpaper.main.clone()?;
+    wallpaper_layer(&image, 1., window, cx)
+}
+
+/// `backdrop-filter: blur(..)` for a surface a theme asked it of (with
+/// `!important`: `globals.css` turns every backdrop filter off otherwise, and
+/// so does `reducedMotionAndBlur`). GPUI has no backdrop filter, so this draws
+/// what the filter would see: the app wallpaper with its own filter and the
+/// surface's, pre-blurred, positioned in window coordinates and clipped to
+/// the surface (`bounds`, in window pixels; the clip is the rectangle, not
+/// its rounded corners). Place the result as the first child of the surface
+/// (which must be `relative`), under its translucent fill. `surface` is one
+/// of [`surface`]'s colours. `None` when the surface has no frost, there is
+/// no wallpaper or it is not ready.
+pub fn frosted_backdrop(
+    surface: &str,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    if reduce_motion(cx) {
+        return None;
+    }
+    let (wallpaper, frost) = {
+        let rt = cx.try_global::<ThemeRuntime>()?;
+        (rt.wallpaper.app.clone()?, rt.frost.get(surface)?.clone())
+    };
+    let size = window.viewport_size();
+    let hint = f32::from(size.width).max(f32::from(size.height)).max(1.);
+    let source: SharedString = wallpaper.url.clone().into();
+    let (pixels, arrival) = wallpaper_pixels(
+        &source,
+        hint,
+        &wallpaper.filter.then(&frost),
+        wallpaper.fit,
+        view_css(window),
+        window,
+        cx,
+    )?;
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .overflow_hidden()
+            .opacity(wallpaper.opacity * arrival * frost.opacity())
+            .child(
+                img(ImageSource::Render(pixels))
+                    .absolute()
+                    .left(-bounds.origin.x)
+                    .top(-bounds.origin.y)
+                    .w(size.width)
+                    .h(size.height)
+                    .object_fit(wallpaper.fit.object_fit()),
+            )
+            .into_any_element(),
+    )
+}
+
+/// Where each frosted surface was last laid out, in window pixels.
+#[derive(Default)]
+struct FrostBounds(HashMap<&'static str, Bounds<Pixels>>);
+
+impl Global for FrostBounds {}
+
+/// A frosted surface's backdrop, for a surface that does not know its own
+/// bounds: place it as the first child of the surface (which must be
+/// `relative`). It paints what `backdrop-filter` shows under the surface's
+/// translucent background: the app surface, the blurred wallpaper
+/// ([`frosted_backdrop`]), then the surface's own fill on top, so the
+/// surface's `bg` (painted beneath its children) is covered exactly once.
+/// `radius` rounds the fills like the surface (the blurred image itself is
+/// clipped to the surface's rectangle: GPUI clips to rectangles). It
+/// measures where it is laid out; a move shows on the next frame, which it
+/// asks for. `None` (nothing added) when the theme gives the surface no
+/// frost.
+pub fn frost_layer(
+    surface: &'static str,
+    radius: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
+    cx.try_global::<ThemeRuntime>()?.frost.get(surface)?;
+    let last = cx
+        .try_global::<FrostBounds>()
+        .and_then(|b| b.0.get(surface).copied());
+    let backdrop = last.and_then(|bounds| frosted_backdrop(surface, bounds, window, cx));
+    let p = theme(cx).palette().clone();
+    let fill = |color: Hsla| {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .rounded(radius)
+            .bg(color)
+    };
+    Some(
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .when_some(backdrop, |el, backdrop| {
+                el.child(fill(p.get("vrcx-0-app-surface")))
+                    .child(backdrop)
+                    .child(fill(p.get(surface)))
+            })
+            .child(
+                gpui::canvas(
+                    move |bounds, window, cx| {
+                        let store = cx.default_global::<FrostBounds>();
+                        if store.0.insert(surface, bounds) != Some(bounds) {
+                            window.refresh();
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::css::Col;
+    use super::super::css::{cascade, Col};
     use super::*;
     use serde_json::json;
     use vrcx_0_native_kit::theme::KitTheme;
@@ -1013,7 +1641,9 @@ mod tests {
         // Light mode keeps its white background (the export's value).
         assert!(!computed.overrides.light.contains_key("background"));
         assert_eq!(computed.forced_mode, Some(Mode::Dark));
-        assert!(computed
+        // `--radius` is mapped, not reported.
+        assert_eq!(computed.radius, Some(16.));
+        assert!(!computed
             .report
             .ignored_vars
             .contains(&"--radius".to_string()));
@@ -1148,5 +1778,269 @@ mod tests {
             (decoration.image.as_str(), decoration.decoration),
             ("https://x/d.png", true)
         );
+    }
+
+    // ---- radius, sizes, fonts
+
+    fn with_css(css: &str) -> ThemeInputs {
+        ThemeInputs {
+            override_css: Some(css.into()),
+            ..inputs()
+        }
+    }
+
+    fn compute_css(css: &str, env: ComputeEnv) -> Computed {
+        let (light, dark) = bases();
+        compute_in(&with_css(css), &light, &dark, Mode::Dark, env)
+    }
+
+    #[test]
+    fn radius_follows_the_variable_and_calc() {
+        let none = ComputeEnv::default();
+        assert_eq!(
+            compute_css(":root { --radius: 0.5rem }", none).radius,
+            Some(8.)
+        );
+        assert_eq!(
+            compute_css(":root { --radius: calc(0.5rem + 4px) }", none).radius,
+            Some(12.)
+        );
+        assert_eq!(compute_css(":root { --radius: 0 }", none).radius, Some(0.));
+        // Unchanged (the globals value), or not a length: no override.
+        assert_eq!(
+            compute_css(":root { --radius: 0.625rem }", none).radius,
+            None
+        );
+        let bad = compute_css(":root { --radius: wide }", none);
+        assert_eq!(bad.radius, None);
+        assert!(bad
+            .report
+            .ignored_vars
+            .contains(&"--radius (unsupported value)".to_string()));
+        assert_eq!(compute_css(":root { --x: 1 }", none).radius, None);
+    }
+
+    #[test]
+    fn size_hooks_map_to_metrics() {
+        let css = ":root { --vrcx-0-table-row-height: 3rem; --vrcx-0-main-content-gutter: calc(0.25rem * 2); --vrcx-0-page-pad: 0; --text-xs: 1rem; --vrcx-0-side-panel-min-width: 15rem }";
+        let computed = compute_css(css, ComputeEnv::default());
+        assert_eq!(computed.metrics["vrcx-0-table-row-height"], 48.);
+        assert_eq!(computed.metrics["vrcx-0-main-content-gutter"], 8.);
+        assert_eq!(computed.metrics["vrcx-0-page-pad"], 0.);
+        // 15rem is `globals.css`'s own value: not an override.
+        assert!(!computed.metrics.contains_key("vrcx-0-side-panel-min-width"));
+        // `--text-xs` has no native hook: a size that is not mapped.
+        assert!(computed
+            .report
+            .ignored_vars
+            .contains(&"--text-xs".to_string()));
+        assert!(!computed
+            .report
+            .ignored_vars
+            .iter()
+            .any(|v| v.contains("table-row-height")));
+    }
+
+    #[test]
+    fn fonts_follow_the_web_cascade() {
+        let none = ComputeEnv::default();
+        let family = |css: &str| compute_css(css, none).font;
+        assert_eq!(
+            family("body { font-family: 'Inter', sans-serif }"),
+            Some(vec!["Inter".to_string(), "sans-serif".to_string()])
+        );
+        // The app's inline `--vrcx-app-font-family` wins unless `!important`.
+        assert_eq!(
+            family(":root { --vrcx-app-font-family: Georgia, serif }"),
+            None
+        );
+        assert_eq!(
+            family(":root { --vrcx-app-font-family: Georgia, serif !important }"),
+            Some(vec!["Georgia".to_string(), "serif".to_string()])
+        );
+        // `--font-sans` is baked into the utility by `@theme inline`.
+        assert_eq!(family(":root { --font-sans: Georgia }"), None);
+        // A property beats the variables; inherit changes nothing.
+        assert_eq!(
+            family("* { font-family: Arial } :root { --vrcx-app-font-family: Georgia !important }"),
+            Some(vec!["Arial".to_string()])
+        );
+        assert_eq!(family("body { font-family: inherit }"), None);
+        assert_eq!(family(":root { --a: #fff }"), None);
+    }
+
+    // ---- @media
+
+    #[test]
+    fn media_blocks_follow_the_mode_and_the_window() {
+        let css = "@media (prefers-color-scheme: dark) { :root { --background: #101010 } } @media (max-width: 500px) { :root { --vrcx-0-page-pad: 4px } }";
+        let narrow = ComputeEnv {
+            viewport: Some((400., 700.)),
+            reduce_motion: false,
+            os_dark: None,
+        };
+        let wide = ComputeEnv {
+            viewport: Some((900., 700.)),
+            reduce_motion: false,
+            os_dark: None,
+        };
+        let computed = compute_css(css, narrow);
+        // Dark sees `dark`, light does not.
+        assert_eq!(
+            rgb(computed.overrides.dark["background"]),
+            (0x10, 0x10, 0x10)
+        );
+        assert!(!computed.overrides.light.contains_key("background"));
+        assert_eq!(computed.metrics["vrcx-0-page-pad"], 4.);
+        assert_eq!(computed.viewport_conds.len(), 1);
+        assert!(compute_css(css, wide).metrics.is_empty());
+        // Nothing here is unsupported.
+        assert!(computed.report.ignored_selectors.is_empty());
+    }
+
+    // ---- surfaces
+
+    #[test]
+    fn surface_selectors_override_the_colour_the_surface_paints() {
+        let css = r#"
+            .vrcx-0-titlebar { background: #102030 }
+            .dark [data-slot='card'] { background: color-mix(in oklch, var(--card) 30%, transparent); color: #eeeeee }
+            body { background: #111111 }
+            .vrcx-0-main-content { background: url(a.png) }
+            .some-class { background: red }
+        "#;
+        let computed = compute_css(css, ComputeEnv::default());
+        let dark = &computed.overrides.dark;
+        assert_eq!(rgb(dark["vrcx-0-titlebar-surface"]), (0x10, 0x20, 0x30));
+        assert!((dark["card"].a - 0.3).abs() < 0.01);
+        assert_eq!(rgb(dark["card-foreground"]), (0xee, 0xee, 0xee));
+        assert_eq!(rgb(dark["background"]), (0x11, 0x11, 0x11));
+        // `.dark [data-slot=card]` leaves light mode alone.
+        assert!(!computed.overrides.light.contains_key("card"));
+        // The titlebar is not a root variable: what derives from
+        // `--background` is untouched.
+        assert!(!dark.contains_key("surface-canvas"));
+        assert!(computed
+            .report
+            .ignored_selectors
+            .contains(&".some-class".to_string()));
+        // The image background has no native counterpart.
+        assert_eq!(computed.report.ignored_properties, 2);
+    }
+
+    #[test]
+    fn backdrop_filters_are_kept_per_surface_only_with_important() {
+        let css = ".vrcx-0-statusbar { backdrop-filter: blur(12px) saturate(1.2) !important } .vrcx-0-titlebar { backdrop-filter: blur(8px) } [data-slot='card'] { backdrop-filter: drop-shadow(0 0 1px red) !important }";
+        let computed = compute_css(css, ComputeEnv::default());
+        let status = &computed.frost["vrcx-0-statusbar-surface"];
+        assert_eq!(
+            status.ops,
+            vec![
+                super::super::wallpaper::FilterOp::Blur(12.),
+                super::super::wallpaper::FilterOp::Saturate(1.2),
+            ]
+        );
+        assert!(!computed.frost.contains_key("vrcx-0-titlebar-surface"));
+        assert!(!computed.frost.contains_key("card"));
+        assert!(computed
+            .report
+            .ignored_vars
+            .iter()
+            .any(|v| v.contains("drop-shadow")));
+    }
+
+    // ---- wallpaper filter, size
+
+    #[test]
+    fn the_background_image_carries_the_webs_wallpaper_filter() {
+        let (light, dark) = bases();
+        let input = ThemeInputs {
+            background: Some(BackgroundInput {
+                image: "a.png".into(),
+                decoration: false,
+            }),
+            ..inputs()
+        };
+        let computed = compute(&input, &light, &dark, Mode::Dark);
+        let wallpaper = computed.wallpaper.app.unwrap();
+        assert_eq!(
+            wallpaper.filter.ops,
+            vec![
+                super::super::wallpaper::FilterOp::Saturate(1.08),
+                super::super::wallpaper::FilterOp::Contrast(0.96),
+            ]
+        );
+        assert_eq!(wallpaper.fit, Fit::Cover);
+    }
+
+    #[test]
+    fn wallpaper_hooks_set_filter_opacity_size_and_note_the_rest() {
+        let css = ":root { --vrcx-0-wallpaper-image: url(a.png); --vrcx-0-wallpaper-filter: blur(6px) opacity(50%); --vrcx-0-wallpaper-opacity: 0.8; --vrcx-0-wallpaper-size: contain; --vrcx-0-wallpaper-position: top left; --vrcx-0-wallpaper-repeat: repeat }";
+        let computed = compute_css(css, ComputeEnv::default());
+        let app = computed.wallpaper.app.unwrap();
+        // The hook's opacity times the filter's.
+        assert!((app.opacity - 0.4).abs() < 1e-5);
+        assert_eq!(app.fit, Fit::Contain);
+        assert_eq!(
+            app.filter.ops[0],
+            super::super::wallpaper::FilterOp::Blur(6.)
+        );
+        let notes = &computed.report.ignored_vars;
+        assert!(notes
+            .iter()
+            .any(|n| n.starts_with("--vrcx-0-wallpaper-position")));
+        assert!(notes
+            .iter()
+            .any(|n| n.starts_with("--vrcx-0-wallpaper-repeat")));
+        assert!(!notes
+            .iter()
+            .any(|n| n.starts_with("--vrcx-0-wallpaper-size")));
+        // A fully transparent wallpaper is none.
+        let gone = compute_css(
+            ":root { --vrcx-0-wallpaper-image: url(a.png); --vrcx-0-wallpaper-filter: opacity(0) }",
+            ComputeEnv::default(),
+        );
+        assert_eq!(gone.wallpaper.app, None);
+        // A size with no native equivalent is reported and covers.
+        let odd = compute_css(
+            ":root { --vrcx-0-wallpaper-image: url(a.png); --vrcx-0-wallpaper-size: 300px 200px }",
+            ComputeEnv::default(),
+        );
+        assert_eq!(odd.wallpaper.app.unwrap().fit, Fit::Cover);
+        assert!(odd
+            .report
+            .ignored_vars
+            .iter()
+            .any(|n| n.starts_with("--vrcx-0-wallpaper-size")));
+    }
+
+    #[test]
+    fn the_scrim_fills_cards_through_a_surface_rule() {
+        let css = scrim_css(
+            &BackgroundInput {
+                image: "x".into(),
+                decoration: false,
+            },
+            "balanced",
+        );
+        assert!(css.contains("--vrcx-0-wallpaper-filter: saturate(1.08) contrast(0.96);"));
+        assert!(
+            css.contains("[data-slot='card'] {\n  background: color-mix(in oklch, var(--card) 50%")
+        );
+    }
+
+    #[test]
+    fn the_crossfade_easing_is_the_apps_ease_out() {
+        assert!(ease_out_ui(0.).abs() < 1e-3);
+        assert!((ease_out_ui(1.) - 1.).abs() < 1e-3);
+        // `cubic-bezier(0.23, 1, 0.32, 1)` is steep first: well past the
+        // linear value early on, and monotonic.
+        assert!(ease_out_ui(0.1) > 0.3);
+        let mut last = 0.;
+        for i in 1..=20 {
+            let v = ease_out_ui(i as f32 / 20.);
+            assert!(v >= last, "{v} < {last}");
+            last = v;
+        }
     }
 }

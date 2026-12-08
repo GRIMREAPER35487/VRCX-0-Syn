@@ -383,6 +383,7 @@ pub struct Sidebar {
     header: Vec<AnyElement>,
     content: Vec<AnyElement>,
     footer: Vec<AnyElement>,
+    backdrop: Option<AnyElement>,
 }
 
 impl Sidebar {
@@ -394,7 +395,15 @@ impl Sidebar {
             header: Vec::new(),
             content: Vec::new(),
             footer: Vec::new(),
+            backdrop: None,
         }
+    }
+    /// A layer drawn under the content, over the surface's own fill (the
+    /// app's frosted backdrop: `backdrop-filter` on `.vrcx-0-sidebar-surface`).
+    /// It is placed `absolute` over the whole column.
+    pub fn backdrop(mut self, layer: Option<AnyElement>) -> Self {
+        self.backdrop = layer;
+        self
     }
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
@@ -435,7 +444,9 @@ impl RenderOnce for Sidebar {
             .flex_none()
             .h_full()
             .w(px(width))
+            .relative()
             .bg(p.get("vrcx-0-sidebar-surface"))
+            .children(self.backdrop)
             .border_r_1()
             .border_color(gpui::transparent_black())
             .when(!self.header.is_empty(), |el| {

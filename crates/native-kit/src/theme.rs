@@ -10,20 +10,102 @@ use serde::Deserialize;
 
 const COLORS_JSON: &str = include_str!("../assets/vrcx-0-colors.json");
 
-/// `--radius` (0.625rem at 16px) and the Tailwind scale built on it.
+/// `--radius` (0.625rem at 16px): the default of [`radius`].
 pub const RADIUS: f32 = 10.;
 
+/// The current `--radius` in CSS pixels, as f32 bits ([`set_radius`]).
+static RADIUS_BITS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x4120_0000);
+
+/// `--radius`: [`RADIUS`] unless a theme's CSS sets it (`set_radius`).
+pub fn radius() -> f32 {
+    f32::from_bits(RADIUS_BITS.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// `calc(var(--radius) - 4px)`, never below 0.
 pub fn radius_sm() -> Pixels {
-    px(RADIUS - 4.)
+    px((radius() - 4.).max(0.))
 }
+/// `calc(var(--radius) - 2px)`.
 pub fn radius_md() -> Pixels {
-    px(RADIUS - 2.)
+    px((radius() - 2.).max(0.))
 }
+/// `var(--radius)`.
 pub fn radius_lg() -> Pixels {
-    px(RADIUS)
+    px(radius())
 }
+/// `calc(var(--radius) + 4px)`.
 pub fn radius_xl() -> Pixels {
-    px(RADIUS + 4.)
+    px(radius() + 4.)
+}
+/// `calc(var(--radius) * 1.8)`.
+pub fn radius_2xl() -> Pixels {
+    px(radius() * 1.8)
+}
+/// `calc(var(--radius) * 2.2)`.
+pub fn radius_3xl() -> Pixels {
+    px(radius() * 2.2)
+}
+/// `calc(var(--radius) * 2.6)`.
+pub fn radius_4xl() -> Pixels {
+    px(radius() * 2.6)
+}
+
+/// Sets `--radius` (CSS pixels, from a theme's CSS; [`RADIUS`] restores the
+/// default) and repaints with it. Returns whether it changed. Every
+/// `radius_*` reads it from then on, so views pick it up on their next
+/// render.
+pub fn set_radius(value: f32, cx: &mut App) -> bool {
+    let value = if value.is_finite() {
+        value.max(0.)
+    } else {
+        RADIUS
+    };
+    if (radius() - value).abs() < 1e-4 {
+        return false;
+    }
+    RADIUS_BITS.store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
+    if cx.has_global::<KitTheme>() {
+        apply_component_theme(None, cx);
+    }
+    cx.refresh_windows();
+    true
+}
+
+/// Size variables a theme's CSS sets (`--vrcx-0-table-row-height`,
+/// `--vrcx-0-main-content-gutter`, ...), in CSS pixels, by variable name
+/// without the leading `--`. Only the ones a theme changed are in it.
+static METRICS: std::sync::RwLock<Option<HashMap<String, f32>>> = std::sync::RwLock::new(None);
+
+/// The theme's value for the size variable `name` (`vrcx-0-table-row-height`),
+/// or `default` (the `globals.css` value) when it does not set one. In CSS
+/// pixels: wrap it in [`px`].
+pub fn metric(name: &str, default: f32) -> f32 {
+    METRICS
+        .read()
+        .ok()
+        .and_then(|m| m.as_ref().and_then(|m| m.get(name).copied()))
+        .unwrap_or(default)
+}
+
+/// Replaces the theme's size variables and repaints. Returns whether
+/// anything changed.
+pub fn set_metrics(values: HashMap<String, f32>, cx: &mut App) -> bool {
+    let changed = {
+        let current = METRICS.read().ok();
+        let current = current.as_deref().and_then(Option::as_ref);
+        match current {
+            Some(old) => *old != values,
+            None => !values.is_empty(),
+        }
+    };
+    if !changed {
+        return false;
+    }
+    if let Ok(mut slot) = METRICS.write() {
+        *slot = (!values.is_empty()).then_some(values);
+    }
+    cx.refresh_windows();
+    true
 }
 
 /// Font sizes as the app sets them (`text-xs` is 13px in VRCX-0, not 12px).
@@ -514,6 +596,13 @@ mod tests {
         overrides.dark.insert("primary/80".into(), red);
         kit.apply_overrides(overrides);
         assert_eq!(kit.palette().get("primary/80"), red);
+    }
+
+    #[test]
+    fn radius_defaults_to_the_export_and_metrics_to_the_callers_default() {
+        // Nothing in the tests sets a theme: `--radius` is 0.625rem.
+        assert_eq!(radius(), RADIUS);
+        assert_eq!(metric("vrcx-0-not-a-variable", 7.), 7.);
     }
 
     #[test]

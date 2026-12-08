@@ -267,7 +267,55 @@ pub fn apply(prefs: &FontPrefs, cx: &mut App) -> bool {
         *last = Some(key);
     }
     let available = cx.text_system().all_font_names();
-    let (family, fallbacks) = resolve(&css_stack(prefs), &available);
+    let resolved = resolve(&css_stack(prefs), &available);
+    if let Ok(mut slot) = PREF_STACK.lock() {
+        *slot = Some(resolved);
+    }
+    commit(cx)
+}
+
+/// The font the preferences resolved to ([`apply`]).
+static PREF_STACK: std::sync::Mutex<Option<(String, Vec<String>)>> = std::sync::Mutex::new(None);
+
+/// The font a theme's CSS asks for (`body { font-family: ... }`,
+/// `--vrcx-app-font-family`), as family names; it replaces the preferences'
+/// font while set.
+static THEME_FONT: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+
+/// Sets (or, with `None`, removes) the font a theme's CSS asks for: the
+/// names of a CSS `font-family` list (`parse_css_font_list`, generic
+/// families included). Returns whether the font in use changed.
+pub fn set_theme_font(names: Option<Vec<String>>, cx: &mut App) -> bool {
+    let names = names.map(|mut list| {
+        // Like `applyAppFontPreferences`: the platform UI font ends the stack.
+        if !list.iter().any(|n| n.eq_ignore_ascii_case("system-ui")) {
+            list.push("system-ui".to_string());
+        }
+        list
+    });
+    if let Ok(mut slot) = THEME_FONT.lock() {
+        if *slot == names {
+            return false;
+        }
+        *slot = names;
+    }
+    commit(cx)
+}
+
+/// Applies the theme's font when it set one, else the preferences' one.
+fn commit(cx: &mut App) -> bool {
+    let theme_names = THEME_FONT.lock().ok().and_then(|slot| slot.clone());
+    let (family, fallbacks) = match theme_names {
+        Some(names) => {
+            let available = cx.text_system().all_font_names();
+            resolve(&names, &available)
+        }
+        None => match PREF_STACK.lock().ok().and_then(|slot| slot.clone()) {
+            Some(resolved) => resolved,
+            // Nothing resolved yet: the bundled default.
+            None => (crate::theme::FONT.to_string(), Vec::new()),
+        },
+    };
     crate::theme::set_font_stack(&family, fallbacks, cx)
 }
 

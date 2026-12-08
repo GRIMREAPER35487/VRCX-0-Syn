@@ -98,7 +98,7 @@ mod native {
     use vrcx_0_host_desktop::shortcut_recorder::{
         self, ProbeError, MOD_ALT, MOD_CONTROL, MOD_SHIFT,
     };
-    use windows_sys::Win32::Foundation::{ERROR_HOTKEY_ALREADY_REGISTERED, WPARAM};
+    use windows_sys::Win32::Foundation::WPARAM;
     use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT,
@@ -169,17 +169,13 @@ mod native {
                                     key,
                                 ) == 0
                                 {
+                                    // `Registrar::register` in `src-tauri`: every
+                                    // plugin failure (a key another app holds
+                                    // included) is `Unavailable`; only `check`
+                                    // (the probe) reports `InUse`.
                                     let error = std::io::Error::last_os_error();
-                                    Err(
-                                        if error.raw_os_error()
-                                            == Some(ERROR_HOTKEY_ALREADY_REGISTERED as i32)
-                                        {
-                                            TrayShortcutError::InUse
-                                        } else {
-                                            tracing::warn!(%error, "failed to register the global tray shortcut");
-                                            TrayShortcutError::Unavailable
-                                        },
-                                    )
+                                    tracing::warn!(%error, "failed to register the global tray shortcut");
+                                    Err(TrayShortcutError::Unavailable)
                                 } else {
                                     Ok(())
                                 }

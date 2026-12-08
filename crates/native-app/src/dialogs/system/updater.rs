@@ -9,9 +9,7 @@
 //! lives in [`crate::platform::app_update`].
 
 use gpui::{div, prelude::*, relative, App, Context, Entity, FontWeight, SharedString, Window};
-use vrcx_0_native_kit::components::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, SelectTrigger,
-};
+use vrcx_0_native_kit::components::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::Select;
@@ -510,20 +508,10 @@ impl UpdaterDialog {
             ReleaseChannel::Stable => 0,
             ReleaseChannel::Beta => 1,
         };
-        let select = if disabled {
-            // `disabled:opacity-50`: the trigger without its menu.
-            div()
-                .opacity(0.5)
-                .cursor_not_allowed()
-                .child(SelectTrigger::new(
-                    "updater-channel",
-                    labels[selected].clone(),
-                    width,
-                ))
-                .into_any_element()
-        } else {
+        let select = {
             let this = this.clone();
             Select::new("updater-channel", labels, selected, width)
+                .disabled(disabled)
                 .on_change(move |index, _, cx| {
                     let channel = if index == 1 {
                         ReleaseChannel::Beta

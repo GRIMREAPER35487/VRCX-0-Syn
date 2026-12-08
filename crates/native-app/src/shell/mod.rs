@@ -21,7 +21,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::sidebar::{
     sidebar_folder, sidebar_menu_sub, Sidebar, SidebarMenuButton, SidebarMenuSubButton,
 };
-use vrcx_0_native_kit::theme::{radius_md, text, theme, Palette};
+use vrcx_0_native_kit::theme::{metric, radius_md, text, theme, Palette};
 
 use crate::nav::{Entry, MenuItem};
 use crate::session::Session;
@@ -562,6 +562,21 @@ impl Render for Shell {
         }
         self.sidebar_last_route = self.route.clone();
         let side = (right_open || sidebar).then(|| (self.side)(&self.route, window, cx));
+        // `--vrcx-0-main-content-gutter` / `-radius` / `--vrcx-0-side-panel-
+        // resizer-width`: a theme's size hooks, else the defaults.
+        let gutter = metric("vrcx-0-main-content-gutter", GUTTER);
+        let content_radius = metric("vrcx-0-main-content-radius", CONTENT_RADIUS);
+        let resizer = metric("vrcx-0-side-panel-resizer-width", SIDE_PANEL_RESIZER);
+        let side_frost = sidebar
+            .then(|| {
+                crate::themes::frost_layer(
+                    crate::themes::surface::SIDE_PANEL,
+                    gpui::px(0.),
+                    window,
+                    cx,
+                )
+            })
+            .flatten();
         let workspace = div()
             .relative()
             .flex()
@@ -569,12 +584,25 @@ impl Render for Shell {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
-            .mt(px(GUTTER_TOP))
-            .mb(px(GUTTER_BOTTOM))
-            .mr(px(GUTTER))
-            .ml(px(if collapsed { GUTTER_COLLAPSED } else { GUTTER }))
-            .rounded(px(CONTENT_RADIUS))
+            .mt(px(metric("vrcx-0-main-content-gutter-top", GUTTER_TOP)))
+            .mb(px(metric(
+                "vrcx-0-main-content-gutter-bottom",
+                GUTTER_BOTTOM,
+            )))
+            .mr(px(gutter))
+            .ml(px(if collapsed {
+                metric("vrcx-0-main-content-gutter-collapsed", GUTTER_COLLAPSED)
+            } else {
+                gutter
+            }))
+            .rounded(px(content_radius))
             .bg(p.get("vrcx-0-main-content-surface"))
+            .children(crate::themes::frost_layer(
+                crate::themes::surface::MAIN_CONTENT,
+                px(content_radius),
+                window,
+                cx,
+            ))
             // `inset 0 1px 0 highlight, 0 0 0 1px edge, lift`.
             .shadow(vec![
                 gpui::BoxShadow {
@@ -612,7 +640,17 @@ impl Render for Shell {
             )
             .when_some(side, |el, side| {
                 if sidebar {
-                    return el.child(div().flex_1().min_w_0().h_full().child(side));
+                    // `.vrcx-0-side-panel[data-window-sidebar-mode='true']`.
+                    return el.child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .bg(p.get("vrcx-0-side-panel-surface"))
+                            .children(side_frost)
+                            .child(side),
+                    );
                 }
                 el.child(
                     div()
@@ -620,7 +658,7 @@ impl Render for Shell {
                         .group("side-panel-resizer")
                         .relative()
                         .flex_none()
-                        .w(px(SIDE_PANEL_RESIZER))
+                        .w(px(resizer))
                         .h_full()
                         .cursor_col_resize()
                         .on_mouse_down(gpui::MouseButton::Left, {
@@ -649,7 +687,7 @@ impl Render for Shell {
                                 .absolute()
                                 .top_0()
                                 .bottom_0()
-                                .left(px(SIDE_PANEL_RESIZER / 2.))
+                                .left(px(resizer / 2.))
                                 .w(px(1.))
                                 .bg(if resizing {
                                     p.get("ring")
@@ -676,10 +714,9 @@ impl Render for Shell {
                 el.cursor_col_resize()
                     .on_mouse_move(move |ev: &gpui::MouseMoveEvent, window, cx| {
                         let right =
-                            vrcx_0_native_kit::scale::css(window.viewport_size().width) - GUTTER;
-                        let width = right
-                            - vrcx_0_native_kit::scale::css(ev.position.x)
-                            - SIDE_PANEL_RESIZER / 2.;
+                            vrcx_0_native_kit::scale::css(window.viewport_size().width) - gutter;
+                        let width =
+                            right - vrcx_0_native_kit::scale::css(ev.position.x) - resizer / 2.;
                         let _ = drag.update(cx, |shell, cx| shell.set_side_width(width, false, cx));
                     })
                     .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| {
@@ -780,7 +817,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .when(!sidebar, |el| el.child(self.nav(cx)))
+                    .when(!sidebar, |el| el.child(self.nav(window, cx)))
                     .child(
                         div()
                             .flex()
@@ -790,12 +827,18 @@ impl Render for Shell {
                             .min_h_0()
                             .relative()
                             .bg(p.get("vrcx-0-main-surface"))
+                            .children(crate::themes::frost_layer(
+                                crate::themes::surface::MAIN_SHELL,
+                                gpui::px(0.),
+                                window,
+                                cx,
+                            ))
                             .children(crate::themes::main_content_background_layer(window, cx))
                             .child(workspace),
                     )
                     .children(nav_resizer.filter(|_| !sidebar)),
             )
-            .child(self.status_bar(cx))
+            .child(self.status_bar(window, cx))
             .children(crate::notifications::drawer(window, cx))
             .children(crate::privacy_lock::overlay(&self.session, window, cx))
             .children(self.collapsed_hints(window, cx))

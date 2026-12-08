@@ -2171,6 +2171,7 @@ pub struct Select {
     default_open: bool,
     placeholder: Option<SharedString>,
     disabled_options: Vec<usize>,
+    disabled: bool,
     on_change: Option<ChangeFn>,
 }
 
@@ -2191,11 +2192,19 @@ impl Select {
             default_open: false,
             placeholder: None,
             disabled_options: Vec::new(),
+            disabled: false,
             on_change: None,
         }
     }
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+    /// `<Select disabled>`: the trigger at half opacity with the
+    /// not-allowed cursor (`disabled:opacity-50 disabled:cursor-not-allowed`);
+    /// it does not open, has no hover fill and is not a Tab stop.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
     /// `SelectValue placeholder`: shown muted when `selected` is past the
@@ -2229,7 +2238,6 @@ const SELECT_ROW: f32 = 28.;
 
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = menu_focus(&self.id, window, cx);
         let chosen = self.options.get(self.selected).cloned();
         let value = chosen.clone().or_else(|| self.placeholder.clone());
         let mut trigger = crate::components::SelectTrigger::new(
@@ -2245,6 +2253,10 @@ impl RenderOnce for Select {
         } else if let Some(fg) = self.fg {
             trigger = trigger.text_color(fg);
         }
+        if self.disabled {
+            return trigger.disabled(true).into_any_element();
+        }
+        let focus = menu_focus(&self.id, window, cx);
         let trigger_h = if self.small { 28. } else { 32. };
         let entries: Vec<MenuEntry> = self
             .options
@@ -2299,6 +2311,7 @@ impl RenderOnce for Select {
                 )
                 .ml(px(5.))
             })
+            .into_any_element()
     }
 }
 

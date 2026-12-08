@@ -25,7 +25,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use crate::entity::text::date_prefs;
 use crate::session::{now_ms, InstanceQueue};
-use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
 use vrcx_0_native_kit::theme::radius_lg;
 
 use super::*;
@@ -76,7 +76,13 @@ const ZOOM_STEP: i64 = 5;
 const ZOOM_TOAST_TIMEOUT: Duration = Duration::from_millis(1500);
 
 impl Shell {
-    pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn status_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let frost = crate::themes::frost_layer(
+            crate::themes::surface::STATUS_BAR,
+            gpui::px(0.),
+            window,
+            cx,
+        );
         let p = theme(cx).palette().clone();
         Self::ensure_clocks(&self.session, cx);
         let sidebar = crate::platform::sidebar_mode::sidebar_mode(cx);
@@ -101,11 +107,13 @@ impl Shell {
                 .flex()
                 .flex_none()
                 .items_center()
+                .relative()
                 .h(px(32.))
                 .px(px(8.))
                 .border_t_1()
                 .border_color(p.get("border"))
                 .bg(p.get("vrcx-0-statusbar-surface"))
+                .children(frost)
                 .text_size(px(text::XS))
                 .line_height(px(text::XS_LINE))
                 .children(servers)
@@ -146,8 +154,10 @@ impl Shell {
             .flex_none()
             .items_center()
             .justify_between()
+            .relative()
             .min_h(px(24.))
             .bg(p.get("vrcx-0-statusbar-surface"))
+            .children(frost)
             .text_size(px(text::XS))
             .line_height(px(text::XS_LINE))
             .child(
@@ -406,8 +416,10 @@ impl Shell {
             &[("value", format_zoom(zoom).to_string())],
             cx,
         );
-        let mut options =
-            ToastOptions::new(ToastKind::Plain, title).timeout(Some(ZOOM_TOAST_TIMEOUT));
+        let mut options = ToastOptions::new(ToastKind::Plain, title)
+            .timeout(Some(ZOOM_TOAST_TIMEOUT))
+            // `useAppZoomShortcuts`: `position: 'bottom-center'`.
+            .position(ToastPosition::BottomCenter);
         if zoom != DEFAULT_ZOOM_LEVEL {
             let session = self.session.clone();
             options = options.action(t("app_menu.reset_zoom", cx), move |_, cx| {
@@ -2392,7 +2404,11 @@ impl Shell {
                 set_game_isolation(&ctx, false, failed.clone(), done.clone(), cx);
             })
         };
-        let options = options.timeout(None).close_button();
+        // `useGameIsolationAccountPrompt`: `position: 'bottom-right'`.
+        let options = options
+            .timeout(None)
+            .position(ToastPosition::BottomRight)
+            .close_button();
         let id = self
             .toaster
             .update(cx, |toaster, cx| toaster.show(options, cx));

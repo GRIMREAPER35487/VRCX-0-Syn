@@ -9,7 +9,11 @@
 //! community theme's and the custom CSS's colour variables (through
 //! [`css`]) and the background image with its scrim become palette
 //! overrides in the kit, and the image itself a layer behind the shell
-//! ([`background_layer`]).
+//! ([`background_layer`]). The same CSS also sets the radius scale, the
+//! size hooks and the UI font, evaluates `calc()` and `@media`, maps rules
+//! on the app's named surfaces, and filters, crossfades and (for surfaces
+//! that ask for a backdrop blur, [`frosted_backdrop`]) blurs the wallpaper;
+//! see [`apply`], [`css`] and [`wallpaper`].
 //!
 //! The community catalog and its download counts are fetched like
 //! `loadCatalog` / `loadCommunityThemeStats`. Install, update, update all
@@ -26,8 +30,9 @@ mod logic;
 pub(crate) use logic::{PROFILE_BACKGROUND_ASSET_URL, PROFILE_BACKGROUND_FILES};
 pub mod update;
 mod view;
+mod wallpaper;
 
-pub use apply::{background_layer, main_content_background_layer};
+pub use apply::{background_layer, frost_layer, main_content_background_layer, surface};
 
 use gpui::{
     div, prelude::*, AnyElement, Context, Entity, FocusHandle, Subscription, Window,

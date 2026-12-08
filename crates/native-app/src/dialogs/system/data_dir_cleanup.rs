@@ -6,7 +6,7 @@
 use gpui::{App, Entity, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
 
 use super::toaster;
 use crate::dialogs::settings_data_dir_migration::format_bytes;
@@ -213,6 +213,8 @@ fn show_cleanup_offer(session: &Entity<Session>, pending: Pending, cx: &mut App)
         cx,
     ))
     .timeout(None)
+    // `position: 'bottom-right'`.
+    .position(ToastPosition::BottomRight)
     .action(
         t_with(
             "data_dir_migration.cleanup.action_with_size",

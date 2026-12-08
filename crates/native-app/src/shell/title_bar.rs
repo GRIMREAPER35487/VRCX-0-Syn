@@ -1302,12 +1302,22 @@ impl Shell {
         });
 
         let maximized = window.is_maximized();
+        // `.vrcx-0-titlebar[data-window-sidebar-mode='true']` paints with the
+        // side panel's surface.
+        let surface = if sidebar {
+            crate::themes::surface::SIDE_PANEL
+        } else {
+            crate::themes::surface::TITLEBAR
+        };
+        let frost = crate::themes::frost_layer(surface, gpui::px(0.), window, cx);
         div()
+            .relative()
             .flex()
             .flex_none()
             .items_center()
             .h(px(32.))
-            .bg(p.get("vrcx-0-titlebar-surface"))
+            .bg(p.get(surface))
+            .children(frost)
             .text_color(p.get("foreground"))
             .child(
                 div()

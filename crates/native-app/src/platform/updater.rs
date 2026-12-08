@@ -91,20 +91,15 @@ struct PlatformEntry {
 }
 
 #[derive(Clone, Debug)]
-enum ReleaseData {
-    /// The endpoint resolved the platform itself.
-    Dynamic(PlatformEntry),
-    /// Every platform, keyed by updater target.
-    Static(std::collections::HashMap<String, PlatformEntry>),
-}
-
-#[derive(Clone, Debug)]
 struct RemoteRelease {
     version: semver::Version,
     notes: Option<String>,
     /// The raw `pub_date` string (the Tauri port reports `raw_json.pub_date`).
     pub_date: Option<String>,
-    data: ReleaseData,
+    /// Every platform, keyed by updater target; `None` for a dynamic answer
+    /// (the endpoint resolved the platform itself, so it cannot say which
+    /// build its installer is).
+    platforms: Option<std::collections::HashMap<String, PlatformEntry>>,
 }
 
 #[derive(Deserialize)]
@@ -133,8 +128,8 @@ fn parse_release(bytes: &[u8]) -> std::result::Result<RemoteRelease, String> {
         chrono::DateTime::parse_from_rfc3339(date)
             .map_err(|error| format!("invalid value for `pub_date`: {error}"))?;
     }
-    let data = if let Some(platforms) = raw.platforms {
-        ReleaseData::Static(
+    let platforms = match raw.platforms {
+        Some(platforms) => Some(
             platforms
                 .into_iter()
                 .map(|(target, platform)| {
@@ -147,34 +142,23 @@ fn parse_release(bytes: &[u8]) -> std::result::Result<RemoteRelease, String> {
                     )
                 })
                 .collect(),
-        )
-    } else {
-        ReleaseData::Dynamic(PlatformEntry {
-            url: raw
-                .url
-                .ok_or("the `url` field was not set on the updater response")?,
-            signature: raw
-                .signature
-                .ok_or("the `signature` field was not set on the updater response")?,
-        })
+        ),
+        None => {
+            // A dynamic answer must still be well formed, like the plugin
+            // requires.
+            raw.url
+                .ok_or("the `url` field was not set on the updater response")?;
+            raw.signature
+                .ok_or("the `signature` field was not set on the updater response")?;
+            None
+        }
     };
     Ok(RemoteRelease {
         version,
         notes: raw.notes,
         pub_date: raw.pub_date,
-        data,
+        platforms,
     })
-}
-
-impl RemoteRelease {
-    fn entry(&self, target: &str) -> std::result::Result<&PlatformEntry, String> {
-        match &self.data {
-            ReleaseData::Dynamic(entry) => Ok(entry),
-            ReleaseData::Static(platforms) => platforms.get(target).ok_or_else(|| {
-                format!("the platform `{target}` was not found in the response `platforms` object")
-            }),
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -223,6 +207,18 @@ fn parse_versions(request: &UpdaterCheckRequest) -> Result<(semver::Version, sem
     Ok((current, expected))
 }
 
+/// The manifest entry the native build installs from: the runtime's target
+/// with `-native` before the channel (`windows-x86_64-stable` →
+/// `windows-x86_64-native-stable`). The release manifests key the WebView
+/// build's installer by the plain target, so a native install never picks
+/// it up; a release that ships no native installer is no update.
+pub fn native_target(target: &str) -> String {
+    match target.rsplit_once('-') {
+        Some((platform, channel)) => format!("{platform}-native-{channel}"),
+        None => format!("{target}-native"),
+    }
+}
+
 fn resolve_release(
     release: RemoteRelease,
     current: &semver::Version,
@@ -233,7 +229,15 @@ fn resolve_release(
     if !is_expected_release(expected, &release) {
         return Ok(None);
     }
-    let entry = release.entry(target)?;
+    // Only a static manifest says which build an installer is; no native
+    // entry (or a dynamic answer) means no native installer to install.
+    let entry = release
+        .platforms
+        .as_ref()
+        .and_then(|platforms| platforms.get(&native_target(target)));
+    let Some(entry) = entry else {
+        return Ok(None);
+    };
     Ok(Some(ResolvedUpdate {
         current_version: current.to_string(),
         version: release.version.to_string(),
@@ -755,6 +759,10 @@ mod tests {
             "windows-x86_64-stable": {
                 "url": "https://github.com/o/r/releases/download/v2.1.0/app-setup.exe",
                 "signature": "c2ln"
+            },
+            "windows-x86_64-native-stable": {
+                "url": "https://github.com/o/r/releases/download/v2.1.0/native-setup.exe",
+                "signature": "bmF0"
             }
         }
     }"#;
@@ -780,7 +788,7 @@ mod tests {
         assert_eq!(release.version, v("2.1.0"));
         assert_eq!(release.notes.as_deref(), Some("Fixes"));
         assert_eq!(release.pub_date.as_deref(), Some("2026-01-02T03:04:05Z"));
-        let entry = release.entry("windows-x86_64-stable").unwrap();
+        let entry = &release.platforms.as_ref().unwrap()["windows-x86_64-stable"];
         assert_eq!(entry.signature, "c2ln");
         assert!(entry.url.as_str().ends_with("app-setup.exe"));
     }
@@ -792,8 +800,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(release.version, v("3.0.0"));
-        // A dynamic release answers for any target.
-        assert!(release.entry("anything").is_ok());
+        // A dynamic release names no platforms.
+        assert!(release.platforms.is_none());
     }
 
     #[test]
@@ -810,7 +818,11 @@ mod tests {
     #[test]
     fn selects_the_requested_target() {
         let release = parse_release(STATIC_MANIFEST.as_bytes()).unwrap();
-        assert!(release.entry("macos-aarch64-stable").is_err());
+        assert!(!release
+            .platforms
+            .as_ref()
+            .unwrap()
+            .contains_key("macos-aarch64-stable"));
         let resolved = resolve_release(
             release.clone(),
             &v("2.0.0"),
@@ -823,7 +835,57 @@ mod tests {
         assert_eq!(resolved.version, "2.1.0");
         assert_eq!(resolved.current_version, "2.0.0");
         assert_eq!(resolved.date.as_deref(), Some("2026-01-02T03:04:05Z"));
-        assert!(resolve_release(release, &v("2.0.0"), &v("2.1.0"), "other", None).is_err());
+        // The native installer, never the WebView build's.
+        assert!(resolved.download_url.as_str().ends_with("native-setup.exe"));
+        assert_eq!(resolved.signature, "bmF0");
+        // No native installer for the target: no update.
+        assert!(
+            resolve_release(release, &v("2.0.0"), &v("2.1.0"), "other", None)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn native_target_inserts_native_before_the_channel() {
+        assert_eq!(
+            native_target("windows-x86_64-stable"),
+            "windows-x86_64-native-stable"
+        );
+        assert_eq!(
+            native_target("linux-x86_64-appimage-stable"),
+            "linux-x86_64-appimage-native-stable"
+        );
+    }
+
+    #[test]
+    fn a_release_without_a_native_installer_is_no_update() {
+        let release = parse_release(
+            br#"{"version":"2.1.0","platforms":{"windows-x86_64-stable":{"url":"https://github.com/o/r/a.exe","signature":"c2ln"}}}"#,
+        )
+        .unwrap();
+        assert!(resolve_release(
+            release,
+            &v("2.0.0"),
+            &v("2.1.0"),
+            "windows-x86_64-stable",
+            None
+        )
+        .unwrap()
+        .is_none());
+        let dynamic = parse_release(
+            br#"{"version":"2.1.0","url":"https://example.com/a.exe","signature":"c2ln"}"#,
+        )
+        .unwrap();
+        assert!(resolve_release(
+            dynamic,
+            &v("2.0.0"),
+            &v("2.1.0"),
+            "windows-x86_64-stable",
+            None
+        )
+        .unwrap()
+        .is_none());
     }
 
     #[test]

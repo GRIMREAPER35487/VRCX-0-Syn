@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use gpui::{App, Entity, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
 
 use super::toaster;
 use crate::dialogs::tools::profile_backup::{
@@ -146,6 +146,8 @@ fn show_success(session: &Entity<Session>, retained: bool, source_file_name: &st
         .key(PROFILE_RESTORE_ROLLBACK_TOAST_ID)
         .description(t("profile_backup.rollback_retained_description", cx))
         .timeout(None)
+        // `position: 'bottom-right'`.
+        .position(ToastPosition::BottomRight)
         .close_button()
         .action(t("profile_backup.clear_rollback", cx), move |window, cx| {
             confirm_and_clear_rollback(&session, window, cx)

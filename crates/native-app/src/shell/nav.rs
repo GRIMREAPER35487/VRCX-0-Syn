@@ -195,7 +195,9 @@ impl RowCx {
 }
 
 impl Shell {
-    pub(super) fn nav(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn nav(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let frost =
+            crate::themes::frost_layer(crate::themes::surface::SIDEBAR, gpui::px(0.), window, cx);
         let s = self.session.read(cx);
         let collapsed = s.nav_collapsed;
         let show_create = s.pref_bool("showNewDashboardButton", true);
@@ -509,7 +511,8 @@ impl Shell {
             .collapsed(collapsed)
             .header(header)
             .content(content)
-            .footer(footer);
+            .footer(footer)
+            .backdrop(frost);
         // `AppNavMenuContent`'s own context menu: the list area, with New
         // Dashboard (here it spans the whole column).
         let outer = if collapsed {
@@ -548,7 +551,10 @@ impl Shell {
                 .top_0()
                 .bottom_0()
                 .left(px(left))
-                .w(px(GUTTER))
+                .w(px(vrcx_0_native_kit::theme::metric(
+                    "vrcx-0-main-content-gutter",
+                    GUTTER,
+                )))
                 .cursor_col_resize()
                 .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                     let _ = shell.update(cx, |shell, cx| {

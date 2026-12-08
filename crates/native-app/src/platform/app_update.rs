@@ -22,7 +22,7 @@ use serde_json::Value;
 use vrcx_0_application::profile::AppUpdateChannel;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::user_facing_error;
-use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
 
 use crate::backend::Backend;
 use crate::dialogs::system::changelog_model::{
@@ -33,13 +33,12 @@ use crate::entity::AppSession;
 use crate::session::Session;
 
 /// `isUpdateCheckDisabledBuild`: `VRCX_0_DISABLE_UPDATE_CHECK=1` at build
-/// time, or a native build before the release installers ship it
-/// ([`crate::platform::NATIVE_UPDATES_SHIPPED`]). The runtime's
+/// time. (The native build only ever installs a native release: see
+/// [`crate::platform::updater::native_target`].) The runtime's
 /// `app_update_check_disabled` option and the settings manifest's
 /// `UpdateCheckDisabledBuild` requirement read this one value.
 pub fn update_check_disabled() -> bool {
-    !crate::platform::NATIVE_UPDATES_SHIPPED
-        || option_env!("VRCX_0_DISABLE_UPDATE_CHECK") == Some("1")
+    option_env!("VRCX_0_DISABLE_UPDATE_CHECK") == Some("1")
 }
 
 /// `VRCX_0_BUILD_LABEL`, as `getVrcxBuildLabel` normalises it.
@@ -750,7 +749,10 @@ fn toaster(cx: &App) -> Option<Entity<vrcx_0_native_kit::panels::Toaster>> {
         .and_then(|actions| actions.toaster.clone())
 }
 
+/// Every updater toast is `position: 'bottom-right'` in
+/// `UpdateAvailableToastHost` and `updateInstallService`.
 fn show_toast(options: ToastOptions, cx: &mut App) {
+    let options = options.position(ToastPosition::BottomRight);
     if let Some(toaster) = toaster(cx) {
         toaster.update(cx, |toaster, cx| {
             toaster.show(options, cx);
