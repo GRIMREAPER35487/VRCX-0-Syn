@@ -11,7 +11,11 @@
 //! toggles, edit social status and the fallback avatar entry.
 //!
 //! The own-profile editor (details, languages, media, decorations and
-//! background tabs) is [`profile_edit`].
+//! background tabs) is [`profile_edit`]. The VRChat note and local memo
+//! dialog is [`note_memo`]; the presence panel's instance owner and users
+//! are [`location_panel`]; another user's current avatar is
+//! [`current_avatar`]; the credits, friend status, tab counts and
+//! friendship history are [`supplemental`].
 //!
 //! Not ported: the instance-history page's user scope (`instance_history_tab` is its own list), and
 //! `recordRecentAction`.
@@ -22,6 +26,7 @@
 mod actions;
 mod activity_tab;
 mod avatars_tab;
+mod current_avatar;
 mod favorite_worlds_tab;
 mod feed_tab;
 mod group_invite;
@@ -30,10 +35,13 @@ mod groups_tab;
 mod header;
 mod info_tab;
 mod instance_history_tab;
+mod location_panel;
 mod mutual_tab;
+mod note_memo;
 mod parts;
 mod profile_edit;
 mod report;
+mod supplemental;
 mod vrchat_account;
 mod worlds_tab;
 
@@ -49,6 +57,8 @@ use vrcx_0_native_kit::entity_dialog::{
 };
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::theme::theme;
+
+pub(crate) use avatars_tab::provider_search;
 
 use crate::entity::hover_card::AppSession;
 use crate::roster::{Friend, Kind, Place, Presence};
@@ -86,15 +96,34 @@ pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut Ap
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
+    // `openEntityDialog`: the same user again is not reopened.
+    if super::host::is_open(DIALOG_ID, cx)
+        && cx
+            .try_global::<ActiveUser>()
+            .is_some_and(|active| active.0 == user_id)
+    {
+        let text = t("dialog.user.toast.already_viewing_user", cx);
+        crate::entity::actions::toast(vrcx_0_native_kit::panels::ToastKind::Info, text, cx);
+        return;
+    }
+    let active = user_id.clone();
     let view = cx.new(|cx| UserDialog::new(user_id, title, session, cx));
-    super::host::open(
-        DIALOG_ID,
-        view,
-        super::host::DialogSpec::panel(dialog_width, dialog_height),
-        window,
-        cx,
-    );
+    let id = active.clone();
+    let mut spec = super::host::DialogSpec::panel(dialog_width, dialog_height);
+    spec.on_close = Some(Box::new(move |_, cx| {
+        // A replaced dialog's close must not clear the newer one's id.
+        if cx.try_global::<ActiveUser>().is_some_and(|a| a.0 == id) {
+            cx.set_global(ActiveUser(String::new()));
+        }
+    }));
+    super::host::open(DIALOG_ID, view, spec, window, cx);
+    cx.set_global(ActiveUser(active));
 }
+
+/// The id of the user the open user dialog shows.
+struct ActiveUser(String);
+
+impl gpui::Global for ActiveUser {}
 
 // ------------------------------------------------------------ State
 
@@ -156,7 +185,58 @@ pub struct UserDialog {
     history_epoch: u32,
     /// The Activity and Mutual friends tab views, kept while the dialog is open.
     pub(super) tab_views: activity_tab::TabViews,
+    /// `getFriendStatus`: `isFriend`, `incomingRequest`, `outgoingRequest`
+    /// of a non-friend, merged into the profile.
+    friend_status: Option<Value>,
+    /// `useEconomyBalance`: the signed-in user's VRC credits, and the last
+    /// `realtimeEconomyBalance` balance applied to it.
+    pub(super) credits: Option<f64>,
+    credits_event: Option<i64>,
+    /// `remoteTabCounts` (`appUserDialogTabCountsGet`).
+    pub(super) tab_counts: TabCounts,
+    /// The friend log's relationship events for this user, newest first
+    /// (`relationshipHistory`), and the date of the latest `Friend` one.
+    pub(super) relationship: Vec<Relationship>,
+    friended_log: String,
+    /// The presence instance's owner (`resolveOwnerId`) and, when it is a
+    /// user the roster and profile do not know, their profile.
+    pub(super) owner_id: String,
+    pub(super) owner_user: Option<Value>,
+    /// The profile's current avatar was already looked up.
+    avatar_hydrated: bool,
     _session: Subscription,
+}
+
+/// `UserDialogTabCounts`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct TabCounts {
+    pub mutual: Option<u32>,
+    pub groups: Option<u32>,
+    pub worlds: Option<u32>,
+    pub favorite_worlds: Option<u32>,
+    pub avatars: Option<u32>,
+}
+
+impl TabCounts {
+    /// The count `formatUserDialogTabCount` shows for a tab.
+    fn of(&self, tab: &str) -> Option<u32> {
+        match tab {
+            "mutual" => self.mutual,
+            "groups" => self.groups,
+            "worlds" => self.worlds,
+            "favorite-worlds" => self.favorite_worlds,
+            "avatars" => self.avatars,
+            _ => None,
+        }
+    }
+}
+
+/// `UserDialogRelationshipEvent`: a `Friend` or `Unfriend` log row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Relationship {
+    pub row_id: i64,
+    pub unfriend: bool,
+    pub created_at: String,
 }
 
 pub(super) fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
@@ -250,8 +330,19 @@ impl UserDialog {
             feed_epoch: 0,
             history_epoch: 0,
             tab_views: Default::default(),
+            friend_status: None,
+            credits: None,
+            credits_event: None,
+            tab_counts: TabCounts::default(),
+            relationship: Vec::new(),
+            friended_log: String::new(),
+            owner_id: String::new(),
+            owner_user: None,
+            avatar_hydrated: false,
             _session: sub,
         };
+        // Only balances that arrive after the dialog opens apply to it.
+        this.credits_event = this.balance_event(cx).map(|(_, balance)| balance);
         this.load(false, cx);
         this
     }
@@ -352,6 +443,8 @@ impl UserDialog {
         self.represented = Represented::Running;
         self.location_key.clear();
         self.appearance = None;
+        self.friend_status = None;
+        self.avatar_hydrated = false;
         cx.notify();
         let (backend, owner, endpoint, current) = {
             let s = self.session.read(cx);
@@ -408,6 +501,9 @@ impl UserDialog {
                         if let Some(appearance) = &d.appearance {
                             merge_profile_endpoint_fields(&mut profile, appearance);
                         }
+                        if let Some(status) = &d.friend_status {
+                            supplemental::merge_friend_status(&mut profile, status);
+                        }
                         d.profile = Some(profile);
                         let (menu, friend) = (d.favorite.clone(), d.is_friend(cx));
                         actions::sync_favorite_menu(
@@ -420,6 +516,7 @@ impl UserDialog {
                         d.load = Load::Ready;
                         d.detail.clear();
                         d.load_stats(cx);
+                        d.hydrate_current_avatar(generation, cx);
                     }
                     Ok(_) => {
                         d.load = Load::Error;
@@ -469,6 +566,12 @@ impl UserDialog {
             });
         })
         .detach();
+
+        // Friend status, relationship history, tab counts and credits.
+        self.load_friend_status(generation, cx);
+        self.load_relationship(generation, cx);
+        self.load_tab_counts(generation, cx);
+        self.load_credits(cx);
 
         // Memo.
         let (bk, id) = (backend.clone(), uid.clone());
@@ -614,6 +717,8 @@ impl UserDialog {
         self.location_key = location.to_string();
         self.instance = None;
         self.world = None;
+        self.owner_id.clear();
+        self.owner_user = None;
         let place = Place::parse(location);
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
@@ -622,6 +727,9 @@ impl UserDialog {
             return;
         }
         let key = location.to_string();
+        // `loadLocationOwner`: from the location now, from the instance
+        // record below when the location names no owner.
+        self.load_owner(key.clone(), &place, None, cx);
         let (bk, world_id) = (backend.clone(), place.world_id.clone());
         cx.spawn(async move |this, cx| {
             let world = bk
@@ -649,6 +757,7 @@ impl UserDialog {
         .detach();
         if place.is_real_instance && !place.instance_id.is_empty() {
             let key = location.to_string();
+            let owner_place = place.clone();
             let (world_id, instance_id) = (place.world_id, place.instance_id);
             cx.spawn(async move |this, cx| {
                 let instance = backend
@@ -664,6 +773,10 @@ impl UserDialog {
                 let _ = this.update(cx, |d, cx| {
                     if d.location_key == key {
                         d.instance = instance;
+                        if d.owner_id.is_empty() {
+                            let record = d.instance.clone();
+                            d.load_owner(key, &owner_place, record.as_ref(), cx);
+                        }
                         cx.notify();
                     }
                 });
@@ -714,6 +827,45 @@ impl UserDialog {
         }
         tabs.push(("json", "dialog.user.json.header"));
         tabs
+    }
+
+    /// `UserDialogTabsSection`'s label: the tab's name with its count
+    /// (`formatUserDialogTabCount`), dimmed at zero.
+    fn tab_label(&self, value: &str, key: &str, cx: &App) -> AnyElement {
+        let label = t(key, cx);
+        let mutual = || {
+            self.profile
+                .as_ref()
+                .and_then(|p| {
+                    p.get("mutualFriendCount")
+                        .or_else(|| p.get("$mutualFriendCount"))
+                })
+                .and_then(Value::as_u64)
+                .and_then(|n| u32::try_from(n).ok())
+        };
+        let count = match value {
+            "mutual" => self.tab_counts.mutual.or_else(mutual),
+            other => self.tab_counts.of(other),
+        };
+        let Some((text, zero)) = supplemental::tab_count_text(count) else {
+            return label.into_any_element();
+        };
+        let muted = theme(cx).palette().get("muted-foreground");
+        div()
+            .flex()
+            .items_baseline()
+            .gap(px(6.))
+            .child(label)
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .line_height(px(11.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(muted)
+                    .when(zero, |el| el.opacity(0.5))
+                    .child(text),
+            )
+            .into_any_element()
     }
 
     fn tab_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -784,6 +936,7 @@ impl UserDialog {
                 .child(content)
                 .into_any_element();
         }
+        self.sync_balance(cx);
         let location = self.presence_location(cx);
         self.load_location(&location, cx);
         let this = cx.entity();
@@ -798,7 +951,7 @@ impl UserDialog {
             }
         });
         for (value, key) in self.tabs(cx) {
-            tabs = tabs.tab(value, t(key, cx));
+            tabs = tabs.tab(value, self.tab_label(value, key, cx));
         }
         let panel = self.tab_panel(window, cx);
         entity_dialog_scaffold()

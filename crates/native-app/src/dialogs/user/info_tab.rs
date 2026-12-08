@@ -1,17 +1,22 @@
 //! `UserDialogInfoTab`: the current status (`UserDialogPresenceSection`),
 //! notes and memo, the bio, profile details and the activity summary.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, SharedString, Window};
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Div, Entity, FontWeight, RenderOnce, SharedString, Window,
+};
 use serde_json::Value;
-use vrcx_0_native_kit::components::{icon, separator, Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::components::{
+    icon, separator, Button, ButtonSize, ButtonVariant, Expandable,
+};
 use vrcx_0_native_kit::dates::{
     format_date_time, time_to_text, DateOptions, FormatStyle, TimeUnitLabels,
 };
 use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
-use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Popover};
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, theme};
+use vrcx_0_native_kit::timeline::{Timeline, TimelineGeometry};
 
 use super::{actions, b, s, Represented, UserDialog};
 use crate::entity::actions::{open_group, open_world, WorldTarget};
@@ -19,6 +24,7 @@ use crate::entity::instance::{ActionVariant, InstanceActionBar, InstanceTarget};
 use crate::entity::location::Location;
 use crate::entity::text::{date_prefs, translatable_text, Density};
 use crate::entity::user::image_url;
+use crate::feed::avatar_author::{avatar_info, open_author, AvatarInfo};
 use crate::roster::Place;
 
 const DASH: &str = "\u{2014}";
@@ -155,18 +161,16 @@ fn info_panel(
         .into_any_element()
 }
 
-/// `InfoStat`: a label over its value (`—` when empty), or `body` in its
-/// place; with `on_click` a ghost button with a chevron.
-fn info_stat(
-    id: impl Into<SharedString>,
+/// `InfoStat`'s label over its value (`—` when empty), or `body` in its
+/// place.
+fn stat_text(
     label: SharedString,
     value: Option<String>,
     body: Option<AnyElement>,
-    on_click: OnClick,
     cx: &App,
-) -> AnyElement {
+) -> Div {
     let p = theme(cx).palette().clone();
-    let inner = div()
+    div()
         .flex_1()
         .min_w_0()
         .child(
@@ -189,7 +193,21 @@ fn info_stat(
                         .unwrap_or_else(|| DASH.into()),
                 )
                 .into_any_element()
-        }));
+        }))
+}
+
+/// `InfoStat`: a label over its value (`—` when empty), or `body` in its
+/// place; with `on_click` a ghost button with a chevron.
+fn info_stat(
+    id: impl Into<SharedString>,
+    label: SharedString,
+    value: Option<String>,
+    body: Option<AnyElement>,
+    on_click: OnClick,
+    cx: &App,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let inner = stat_text(label, value, body, cx);
     let row = div()
         .id(id.into())
         .flex()
@@ -220,6 +238,165 @@ fn info_stat(
     }
 }
 
+/// The friendship stat as a popover trigger: the stat with a chevron that
+/// brightens while the history is open.
+#[derive(IntoElement)]
+struct HistoryTrigger {
+    label: SharedString,
+    value: String,
+    expanded: bool,
+}
+
+impl Expandable for HistoryTrigger {
+    fn expanded(mut self, expanded: bool) -> Self {
+        self.expanded = expanded;
+        self
+    }
+}
+
+impl RenderOnce for HistoryTrigger {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let p = theme(cx).palette().clone();
+        let muted = p.get("muted-foreground");
+        let hover = p.get("state-hover-surface");
+        let expanded = self.expanded;
+        div()
+            .id("user-dialog-relationship")
+            .flex()
+            .min_w_0()
+            .items_start()
+            .mx(px(-8.))
+            .px(px(8.))
+            .py(px(6.))
+            .rounded(radius_md())
+            .cursor_pointer()
+            .hover(|el| el.bg(hover))
+            .child(stat_text(self.label, Some(self.value), None, cx))
+            .child(
+                div()
+                    .ml(px(8.))
+                    .flex_none()
+                    .self_center()
+                    .opacity(if expanded { 0.8 } else { 0.4 })
+                    .child(icon("chevron-right", 16., muted)),
+            )
+    }
+}
+
+/// `UserRelationshipStat`: the latest friend or unfriend date, a popover
+/// with the whole history when the friend log has any.
+fn relationship_stat(d: &UserDialog, cx: &App) -> Option<AnyElement> {
+    let latest = d.relationship.first();
+    let raw = latest
+        .map(|e| e.created_at.as_str())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| friended_at(d));
+    let date = activity_date(raw, d, cx);
+    if date == DASH {
+        return None;
+    }
+    let label = t(
+        if latest.is_some_and(|e| e.unfriend) {
+            "dialog.user.info.unfriended"
+        } else {
+            "dialog.user.info.friended"
+        },
+        cx,
+    );
+    if latest.is_none() {
+        return Some(info_stat(
+            "user-dialog-friended",
+            label,
+            Some(date),
+            None,
+            None,
+            cx,
+        ));
+    }
+    let entries: Vec<(SharedString, String)> = d
+        .relationship
+        .iter()
+        .map(|e| {
+            let key = if e.unfriend {
+                "view.friend_log.filters.Unfriend"
+            } else {
+                "view.friend_log.filters.Friend"
+            };
+            (t(key, cx), activity_date(&e.created_at, d, cx))
+        })
+        .collect();
+    let title = t("dialog.user.info.relationship_history", cx);
+    let p = theme(cx).palette().clone();
+    Some(
+        Popover::new(
+            "user-dialog-relationship-history",
+            HistoryTrigger {
+                label,
+                value: date,
+                expanded: false,
+            },
+        )
+        .align(Align::End)
+        .width(256.)
+        .flush()
+        .content(move |_, _, _| {
+            let muted = p.get("muted-foreground");
+            let mut timeline = Timeline::new(0).geometry(TimelineGeometry {
+                indent: 20.,
+                gap: 12.,
+                indicator_size: 8.,
+                indicator_top: 4.,
+                axis: -10.,
+                line_top: 14.,
+                line_trim: 12.,
+                ring_width: 2.,
+            });
+            for (name, when) in entries {
+                timeline = timeline.item(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .mt(px(2.))
+                                .text_size(px(12.))
+                                .line_height(px(16.))
+                                .text_color(muted)
+                                .child(when),
+                        ),
+                );
+            }
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .p(px(12.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .id("user-dialog-relationship-scroll")
+                        .max_h(px(288.))
+                        .overflow_y_scroll()
+                        .child(timeline),
+                )
+        })
+        .into_any_element(),
+    )
+}
+
 /// `AdaptiveTextBlock` / `TextScroll`: pre-wrapped muted text, scrolling
 /// past `max_h`.
 fn text_block(id: &'static str, text: String, max_h: f32, cx: &App) -> AnyElement {
@@ -241,7 +418,12 @@ fn text_block(id: &'static str, text: String, max_h: f32, cx: &App) -> AnyElemen
 }
 
 /// `UserDialogPresenceSection`.
-fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> Option<AnyElement> {
+fn presence_section(
+    d: &UserDialog,
+    this: &Entity<UserDialog>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let location = d.presence_location(cx);
     if location.is_empty() {
         return None;
@@ -421,6 +603,7 @@ fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> 
                                         &session,
                                     )
                                     .hint(world_title)
+                                    .group_hint(s(d.instance.as_ref(), "groupName").to_string())
                                     .context_menu(),
                                 ),
                         )
@@ -448,6 +631,7 @@ fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> 
                 .into_any_element(),
         );
     }
+    children.extend(super::location_panel::users_list(d, &location, window, cx));
     Some(info_panel(
         t("dialog.user.info.current_status", cx),
         None,
@@ -590,18 +774,62 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
     let me = d.is_current_user(cx);
     let endpoint = d.session.read(cx).endpoint.clone();
     let mut children: Vec<AnyElement> = Vec::new();
-    // `avatarInfo`: the current user's avatar (others need the avatar
-    // image lookup, `useAvatarImageInfo`).
-    let avatar_name = [s(profile, "currentAvatarName"), s(profile, "avatarName")]
+    // `avatarInfo`: the current user's avatar, or another user's resolved
+    // from their `iconUrl` (`useAvatarImageInfo`).
+    let user_id = s(profile, "id").to_string();
+    let avatar_row: Option<(AvatarInfo, String, Vec<String>)> = if me {
+        let name = [s(profile, "currentAvatarName"), s(profile, "avatarName")]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .unwrap_or("")
+            .to_string();
+        let url = [
+            s(profile, "currentAvatarImageUrl"),
+            s(profile, "currentAvatarThumbnailImageUrl"),
+        ]
         .into_iter()
         .find(|v| !v.is_empty())
         .unwrap_or("")
         .to_string();
-    let has_avatar = me && !avatar_name.is_empty();
-    if has_avatar {
+        let tags = profile
+            .and_then(|p| p.get("currentAvatarTags"))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(|t| t.strip_prefix("content_").unwrap_or(t).to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        (!name.is_empty()).then(|| {
+            (
+                AvatarInfo {
+                    name,
+                    ..Default::default()
+                },
+                url,
+                tags,
+            )
+        })
+    } else {
+        let icon_url = s(profile, "iconUrl").to_string();
+        if icon_url.is_empty() {
+            None
+        } else {
+            let info = avatar_info(&d.session, &icon_url, "", "", cx);
+            (!info.resolving && !info.failed && !info.name.is_empty()).then_some((
+                info,
+                icon_url,
+                Vec::new(),
+            ))
+        }
+    };
+    let has_avatar = avatar_row.is_some();
+    if let Some((info, url, tags)) = avatar_row {
         let raw = [
             s(profile, "currentAvatarThumbnailImageUrl"),
             s(profile, "currentAvatarImageUrl"),
+            url.as_str(),
         ]
         .into_iter()
         .find(|v| !v.is_empty())
@@ -611,6 +839,19 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
         } else {
             image_url(raw, 128, &endpoint)
         };
+        let locked = !info.owner.is_empty() && info.owner == user_id;
+        let link = {
+            let (session, info, url, user_id) = (
+                d.session.clone(),
+                info.clone(),
+                url.clone(),
+                user_id.clone(),
+            );
+            move |window: &mut Window, cx: &mut App| {
+                open_author(&session, &url, &info, &user_id, window, cx)
+            }
+        };
+        let hover = p.get("foreground");
         let body = div()
             .flex()
             .min_w_0()
@@ -628,12 +869,36 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
             })
             .child(
                 div()
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(14.))
-                    .text_color(p.get("content-secondary"))
-                    .child(avatar_name),
+                    .child(
+                        div()
+                            .id("user-dialog-avatar-link")
+                            .flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(4.))
+                            .cursor_pointer()
+                            .text_size(px(14.))
+                            .text_color(p.get("content-secondary"))
+                            .hover(|el| el.text_color(hover))
+                            .on_click(move |_, window, cx| link(window, cx))
+                            .when(locked, |el| {
+                                el.child(icon("lock", 12., p.get("muted-foreground")))
+                            })
+                            .child(div().min_w_0().truncate().child(info.name.clone())),
+                    )
+                    .when(!tags.is_empty(), |el| {
+                        el.child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .text_color(p.get("muted-foreground"))
+                                .child(tags.join(", ")),
+                        )
+                    }),
             )
             .into_any_element();
         children.push(info_stat(
@@ -816,10 +1081,14 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
 }
 
 /// `resolveFriendedAt`: the first friend date the profile carries.
-fn friended_at(d: &UserDialog) -> String {
+fn friended_at(d: &UserDialog) -> &str {
+    let log = d.friended_from_log();
+    if !log.is_empty() {
+        return log;
+    }
     let stats = s(Some(&d.stats), "friendedAt");
     if !stats.is_empty() {
-        return stats.to_string();
+        return stats;
     }
     let p = d.profile.as_ref();
     [
@@ -839,7 +1108,6 @@ fn friended_at(d: &UserDialog) -> String {
     .map(|k| s(p, k))
     .find(|v| !v.is_empty())
     .unwrap_or("")
-    .to_string()
 }
 
 /// `UserDialogActivitySummaryPanel`.
@@ -930,27 +1198,20 @@ fn activity_panel(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyEle
             None,
             cx,
         ));
-        let friended = activity_date(&friended_at(d), d, cx);
-        if friended != DASH {
-            stats.push(info_stat(
-                "user-dialog-friended",
-                t("dialog.user.info.friended", cx),
-                Some(friended),
-                None,
-                None,
-                cx,
-            ));
-        }
+        stats.extend(relationship_stat(d, cx));
     }
     if me {
         stats.push(info_stat(
             "user-dialog-credits",
             t("dialog.user.info.vrc_credits", cx),
-            None,
+            d.credits
+                .map(crate::dialogs::world::store_tab::format_credits),
             None,
             Some(Box::new({
                 let session = d.session.clone();
+                let this = this.clone();
                 move |window, cx| {
+                    this.update(cx, |d, cx| d.load_credits(cx));
                     crate::dialogs::tools::purchase_history::open(&session, window, cx)
                 }
             })),
@@ -982,7 +1243,7 @@ pub(super) fn info_tab(
 ) -> AnyElement {
     let wide = f32::from(window.viewport_size().width) >= 1280.;
     let mut left: Vec<AnyElement> = Vec::new();
-    left.extend(presence_section(d, this, cx));
+    left.extend(presence_section(d, this, window, cx));
     left.extend(notes_panel(d, this, cx));
     left.extend(bio_panel(d, window, cx));
     let right = vec![profile_links_panel(d, cx), activity_panel(d, this, cx)];

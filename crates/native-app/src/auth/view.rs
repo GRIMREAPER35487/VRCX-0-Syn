@@ -178,8 +178,21 @@ impl LoginPage {
                     .text_color(p.get("muted-foreground"))
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| {
+                        // `openProxyDialog`: the preferences load first when
+                        // they are not there yet.
                         let session = this.session.clone();
-                        crate::dialogs::settings_proxy::open(&session, window, cx);
+                        let handle = window.window_handle();
+                        let open = session.clone();
+                        crate::session::Session::ensure_preferences(
+                            &session,
+                            "view.auth.toast.failed_to_load_proxy_settings",
+                            cx,
+                            move |cx| {
+                                let _ = handle.update(cx, |_, window, cx| {
+                                    crate::dialogs::settings_proxy::open(&open, window, cx)
+                                });
+                            },
+                        );
                     })),
                 t("view.login.proxy_settings", cx),
             ))

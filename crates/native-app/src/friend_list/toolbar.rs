@@ -150,8 +150,8 @@ impl FriendListPage {
                     .icon("user-round-search")
                     .loading(self.is_loading_details(cx))
                     .disabled(!can)
-                    .on_click(move |_, _, cx| {
-                        let _ = page.update(cx, |p, cx| p.load_friend_details(cx));
+                    .on_click(move |_, window, cx| {
+                        let _ = page.update(cx, |p, cx| p.load_friend_details(window, cx));
                     })
             };
             let columns = table_column_visibility_menu("fl-columns", &self.table, cx);

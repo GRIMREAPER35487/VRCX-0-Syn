@@ -780,6 +780,293 @@ pub fn remove_key_from_layout(stored: &str, key: &str) -> Option<String> {
     Some(serde_json::json!({ "layout": layout, "hiddenKeys": hidden }).to_string())
 }
 
+// ------------------------------------------------ Customize Navigation model
+
+/// `normalizeNavIconKey`: the `lucide:Name` key of a picker icon, or "".
+/// `fallback` is tried when `value` is not in the picker's set.
+pub fn icon_key(value: &str, fallback: &str) -> String {
+    let value = Value::String(value.to_string());
+    key_of(normalize_icon(Some(&value), fallback))
+}
+
+/// `normalizeNavIconKey` over a stored JSON value.
+fn icon_key_of(value: Option<&Value>, fallback: &str) -> String {
+    key_of(normalize_icon(value, fallback))
+}
+
+fn key_of(name: &str) -> String {
+    if name.is_empty() {
+        String::new()
+    } else {
+        format!("lucide:{name}")
+    }
+}
+
+/// The default folder icon key (`DEFAULT_FOLDER_ICON`).
+pub const FOLDER_ICON_KEY: &str = "lucide:Folder";
+/// The default nav icon key (`DEFAULT_NAV_ICON_KEY`).
+pub const NAV_ICON_KEY: &str = "lucide:Circle";
+
+/// `NavMenuModel`: what `CustomNavDialog` edits.
+#[derive(Clone, Debug)]
+pub struct Model {
+    /// Every built-in definition (tools included) and the dashboards.
+    pub definitions: Vec<Definition>,
+    /// The stored hidden keys (tool keys dropped).
+    pub hidden_keys: Vec<String>,
+    /// The sanitised layout (`layout`): item and folder entries as stored.
+    pub layout: Vec<Value>,
+    /// `defaultLayout`, folder names translated.
+    pub default_layout: Vec<Value>,
+}
+
+/// The stored layout and hidden keys, as `loadNavMenuModel` reads them.
+fn parse_stored(
+    stored_layout: &str,
+    default: &[Value],
+    dashboards: &[Definition],
+) -> (Vec<Value>, Vec<String>) {
+    let mut layout = default.to_vec();
+    let mut hidden: Vec<String> = Vec::new();
+    if stored_layout.is_empty() {
+        return (layout, hidden);
+    }
+    match serde_json::from_str::<Value>(stored_layout) {
+        Ok(Value::Array(list)) => layout = insert_dashboards(list, dashboards, &[]),
+        Ok(Value::Object(o)) if o.get("layout").is_some_and(Value::is_array) => {
+            hidden = o
+                .get("hiddenKeys")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|k| !k.starts_with("tool-"))
+                .map(String::from)
+                .collect();
+            let list = o["layout"].as_array().cloned().unwrap_or_default();
+            layout = insert_dashboards(list, dashboards, &hidden);
+        }
+        _ => {}
+    }
+    (layout, hidden)
+}
+
+/// `normalizeHiddenKeys`: known keys, once each, in order.
+fn normalize_hidden(hidden: &[String], defs: &[Definition]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for key in hidden {
+        if key.is_empty() || out.contains(key) || !defs.iter().any(|d| &d.key == key) {
+            continue;
+        }
+        out.push(key.clone());
+    }
+    out
+}
+
+/// `buildAppendDefinitions`: the keys appended after the layout.
+fn append_keys(defs: &[Definition], layout: &[Value], hidden: &[String]) -> Vec<String> {
+    let in_layout = layout_keys(layout);
+    defs.iter()
+        .filter(|d| {
+            if d.custom_label {
+                in_layout.contains(&d.key) || hidden.contains(&d.key)
+            } else {
+                !is_tool_key(&d.key) || in_layout.contains(&d.key)
+            }
+        })
+        .map(|d| d.key.clone())
+        .collect()
+}
+
+/// `sanitizeNavLayout`: unknown, hidden and repeated keys dropped, icons
+/// equal to the definition's default left out, empty folders dropped, the
+/// charts folder flattened, and every `append` key added at the end.
+fn sanitize_layout(
+    layout: &[Value],
+    hidden: &[String],
+    defs: &[Definition],
+    append: &[String],
+    translate: &dyn Fn(&str) -> String,
+) -> Vec<Value> {
+    let hidden = normalize_hidden(hidden, defs);
+    let find = |key: &str| defs.iter().find(|d| d.key == key);
+    let usable = |key: &str, used: &HashSet<String>| {
+        !key.is_empty()
+            && !used.contains(key)
+            && !hidden.iter().any(|h| h == key)
+            && find(key).is_some()
+    };
+    let default_icon = |def: &Definition| icon_key(&def.icon, NAV_ICON_KEY);
+    let item_entry = |def: &Definition, source: Option<&Value>| -> Value {
+        let default = default_icon(def);
+        let icon = icon_key_of(source.and_then(|s| s.get("icon")), &default);
+        let mut entry = serde_json::json!({ "type": "item", "key": def.key });
+        if !icon.is_empty() && icon != default {
+            entry["icon"] = Value::String(icon);
+        }
+        entry
+    };
+
+    let mut used: HashSet<String> = HashSet::new();
+    let mut out: Vec<Value> = Vec::new();
+    for entry in layout.iter().filter(|e| e.is_object()) {
+        match entry.get("type").and_then(Value::as_str) {
+            Some("item") => {
+                let key = entry.get("key").and_then(Value::as_str).unwrap_or("");
+                if usable(key, &used) {
+                    if let Some(def) = find(key) {
+                        out.push(item_entry(def, Some(entry)));
+                        used.insert(key.to_string());
+                    }
+                }
+            }
+            Some("folder") => {
+                let items = entry
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let charts = entry.get("id").and_then(Value::as_str)
+                    == Some("default-folder-charts")
+                    || entry.get("nameKey").and_then(Value::as_str) == Some("nav_tooltip.charts");
+                if charts {
+                    for item in &items {
+                        let key = folder_item_key(item);
+                        if usable(key, &used) {
+                            if let Some(def) = find(key) {
+                                out.push(item_entry(def, None));
+                                used.insert(key.to_string());
+                            }
+                        }
+                    }
+                    continue;
+                }
+                let mut children: Vec<Value> = Vec::new();
+                for item in &items {
+                    let key = folder_item_key(item);
+                    if !usable(key, &used) {
+                        continue;
+                    }
+                    let Some(def) = find(key) else { continue };
+                    let default = default_icon(def);
+                    let icon = icon_key_of(item.get("icon"), &default);
+                    children.push(if !icon.is_empty() && icon != default {
+                        serde_json::json!({ "key": key, "icon": icon })
+                    } else {
+                        Value::String(key.to_string())
+                    });
+                    used.insert(key.to_string());
+                }
+                if children.is_empty() {
+                    continue;
+                }
+                let name_key = entry.get("nameKey").and_then(Value::as_str);
+                let fallback = entry.get("name").and_then(Value::as_str).unwrap_or("");
+                let name = match name_key {
+                    Some(k) if !k.is_empty() => translate(k),
+                    _ => fallback.to_string(),
+                };
+                let id = entry
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map_or_else(|| format!("nav-folder-{}", out.len()), String::from);
+                out.push(serde_json::json!({
+                    "type": "folder",
+                    "id": id,
+                    "name": name,
+                    "nameKey": name_key,
+                    "icon": icon_key_of(entry.get("icon"), FOLDER_ICON_KEY),
+                    "items": children,
+                }));
+            }
+            _ => {}
+        }
+    }
+    for key in append {
+        if usable(key, &used) {
+            if let Some(def) = find(key) {
+                out.push(item_entry(def, None));
+                used.insert(key.clone());
+            }
+        }
+    }
+    out
+}
+
+/// `createBaseDefaultNavLayout(t)`: the default folders carry their
+/// translated names.
+fn translated_default(layout: Vec<Value>, translate: &dyn Fn(&str) -> String) -> Vec<Value> {
+    layout
+        .into_iter()
+        .map(|mut entry| {
+            let name_key = entry
+                .get("nameKey")
+                .and_then(Value::as_str)
+                .map(String::from);
+            if let Some(key) = name_key {
+                entry["name"] = Value::String(translate(&key));
+            }
+            entry
+        })
+        .collect()
+}
+
+/// `loadNavMenuModel`'s `definitions`, `hiddenKeys`, `layout` and
+/// `defaultLayout` (the dialog's inputs).
+pub fn load_model(
+    stored_layout: &str,
+    stored_dashboards: &str,
+    translate: impl Fn(&str) -> String,
+) -> Model {
+    let dashboards = dashboard_definitions(stored_dashboards);
+    let defs = definitions(&dashboards);
+    let default = insert_dashboards(default_layout(), &dashboards, &[]);
+    let (layout, hidden) = parse_stored(stored_layout, &default, &dashboards);
+    let append = append_keys(&defs, &layout, &hidden);
+    let sanitized = sanitize_layout(&layout, &hidden, &defs, &append, &translate);
+    Model {
+        definitions: defs,
+        hidden_keys: hidden,
+        layout: sanitized,
+        default_layout: translated_default(default, &translate),
+    }
+}
+
+/// `saveNavMenuModel`: the `VRCX_customNavMenuLayoutList` value for the
+/// dialog's `layout` and `hidden` keys (tool keys are never hidden keys).
+pub fn save_model(
+    layout: &[Value],
+    hidden: &[String],
+    stored_dashboards: &str,
+    translate: impl Fn(&str) -> String,
+) -> String {
+    let dashboards = dashboard_definitions(stored_dashboards);
+    let defs = definitions(&dashboards);
+    let hidden: Vec<String> = hidden.iter().filter(|k| !is_tool_key(k)).cloned().collect();
+    let hidden = normalize_hidden(&hidden, &defs);
+    let append = append_keys(&defs, layout, &hidden);
+    let sanitized = sanitize_layout(layout, &hidden, &defs, &append, &translate);
+    serde_json::json!({ "layout": sanitized, "hiddenKeys": hidden }).to_string()
+}
+
+/// Every nav definition: the built-ins, tools included, and the dashboards.
+pub fn all_definitions(stored_dashboards: &str) -> Vec<Definition> {
+    definitions(&dashboard_definitions(stored_dashboards))
+}
+
+/// `updateDashboard(id, { name, icon })`: the new `VRCX_dashboardConfigs`
+/// value, or `None` when there is no such dashboard.
+pub fn update_dashboard(stored: &str, id: &str, name: &str, icon: &str) -> Option<String> {
+    let mut list = stored_dashboards(stored);
+    let target = list
+        .iter_mut()
+        .find(|d| d.get("id").and_then(Value::as_str).map(str::trim) == Some(id))?;
+    target["name"] = Value::String(name.trim().to_string());
+    target["icon"] = Value::String(icon.to_string());
+    Some(serde_json::json!({ "dashboards": list }).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -868,6 +1155,88 @@ mod tests {
             (d.label.as_str(), d.icon.as_str(), d.custom_label),
             ("New Dashboard", "layout-dashboard", true)
         );
+    }
+
+    #[test]
+    fn icon_keys_normalise_to_the_picker_set() {
+        assert_eq!(icon_key("RssIcon", ""), "lucide:Rss");
+        assert_eq!(icon_key("Users", ""), "lucide:Users");
+        assert_eq!(icon_key("invalid", FOLDER_ICON_KEY), "lucide:Folder");
+        assert_eq!(icon_key("invalid", ""), "");
+    }
+
+    #[test]
+    fn model_layout_is_sanitised_and_save_round_trips() {
+        let stored = r#"{"layout":[
+            {"type":"item","key":"feed","icon":"lucide:Heart"},
+            {"type":"item","key":"feed"},
+            {"type":"item","key":"bogus"},
+            {"type":"folder","id":"f","name":"Mine","icon":"Nope","items":["search",{"key":"game-log","icon":"lucide:History"}]},
+            {"type":"folder","id":"empty","name":"Empty","items":[]}
+        ],"hiddenKeys":["player-list","tool-gallery"]}"#;
+        let model = load_model(stored, "", |k| k.to_string());
+        assert_eq!(model.hidden_keys, ["player-list"]);
+        assert_eq!(model.layout[0]["key"], "feed");
+        assert_eq!(model.layout[0]["icon"], "lucide:Heart");
+        assert_eq!(model.layout[1]["type"], "folder");
+        assert_eq!(model.layout[1]["icon"], "lucide:Folder");
+        assert_eq!(model.layout[1]["nameKey"], Value::Null);
+        // The icon equal to the definition's default is left out.
+        assert_eq!(model.layout[1]["items"][0], "search");
+        assert_eq!(model.layout[1]["items"][1], "game-log");
+        let keys: Vec<&str> = model
+            .layout
+            .iter()
+            .filter(|e| e["type"] == "item")
+            .filter_map(|e| e["key"].as_str())
+            .collect();
+        assert!(!keys.contains(&"player-list"));
+        assert!(keys.contains(&"tools"));
+        assert!(!keys.contains(&"tool-gallery"));
+
+        let saved = save_model(&model.layout, &model.hidden_keys, "", |k| k.to_string());
+        let parsed: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(parsed["hiddenKeys"], serde_json::json!(["player-list"]));
+        assert_eq!(parsed["layout"], Value::Array(model.layout.clone()));
+    }
+
+    #[test]
+    fn default_model_names_folders_and_hides_nothing() {
+        let model = load_model("", "", |k| format!("<{k}>"));
+        assert!(model.hidden_keys.is_empty());
+        let folder = &model.default_layout[7];
+        assert_eq!(folder["name"], "<nav_tooltip.favorites>");
+        assert_eq!(model.layout[7]["name"], "<nav_tooltip.favorites>");
+        assert_eq!(model.layout[7]["nameKey"], "nav_tooltip.favorites");
+    }
+
+    #[test]
+    fn saving_hidden_dashboards_keeps_them_listed() {
+        let dashboards = r#"{"dashboards":[{"id":"a","name":"A"}]}"#;
+        let layout = vec![serde_json::json!({ "type": "item", "key": "feed" })];
+        let hidden = vec!["dashboard-a".to_string(), "tool-gallery".to_string()];
+        let saved = save_model(&layout, &hidden, dashboards, |k| k.to_string());
+        let parsed: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(parsed["hiddenKeys"], serde_json::json!(["dashboard-a"]));
+        let keys: Vec<&str> = parsed["layout"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|e| e["key"].as_str())
+            .collect();
+        assert_eq!(keys.first(), Some(&"feed"));
+        assert!(!keys.contains(&"dashboard-a"));
+    }
+
+    #[test]
+    fn update_dashboard_renames() {
+        let dashboards = r#"{"dashboards":[{"id":"a","name":"A","rows":[]}]}"#;
+        let updated = update_dashboard(dashboards, "a", " B ", "lucide:Star").unwrap();
+        let parsed: Value = serde_json::from_str(&updated).unwrap();
+        assert_eq!(parsed["dashboards"][0]["name"], "B");
+        assert_eq!(parsed["dashboards"][0]["icon"], "lucide:Star");
+        assert_eq!(parsed["dashboards"][0]["rows"], serde_json::json!([]));
+        assert!(update_dashboard(dashboards, "missing", "x", "").is_none());
     }
 
     #[test]

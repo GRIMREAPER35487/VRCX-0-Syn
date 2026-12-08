@@ -7,9 +7,8 @@
 //! come back through `platform::post` and run in [`handle_menu`] on the UI
 //! thread.
 //!
-//! Left out of the Tauri menu: "Sidebar mode" (the WebView window's
-//! auto-hide-to-edge mode, which the native window does not have) and
-//! "Rebuild UI" (Linux only, rebuilds the WebView).
+//! Left out of the Tauri menu: "Rebuild UI" (Linux only, rebuilds the
+//! WebView). "Sidebar mode" toggles `platform::sidebar_mode`.
 
 use gpui::{App, Global};
 use vrcx_0_application::profile::CommunityThemeConfigureInput;
@@ -30,6 +29,7 @@ pub const TOOLTIP_NOTIFY: &str = "VRCX-0 (new notification)";
 pub struct TrayLabels {
     pub open: String,
     pub background_mode: String,
+    pub sidebar_mode: String,
     pub lock: String,
     pub do_not_disturb: String,
     pub do_not_disturb_one_hour: String,
@@ -52,6 +52,7 @@ pub fn labels_for_language(language: &str) -> TrayLabels {
     TrayLabels {
         open: text(language, ShellKey::NativeShellTrayOpen),
         background_mode: text(language, ShellKey::NativeShellTrayBackgroundMode),
+        sidebar_mode: text(language, ShellKey::NativeShellTraySidebarMode),
         lock: text(language, ShellKey::NativeShellTrayLock),
         do_not_disturb: text(language, ShellKey::NativeShellTrayDoNotDisturb),
         do_not_disturb_one_hour: text(language, ShellKey::NativeShellTrayDoNotDisturbOneHour),
@@ -83,6 +84,8 @@ pub struct TrayState {
     pub language: String,
     /// Backend background mode is running.
     pub background_mode: bool,
+    /// The window is in sidebar mode (`sidebar_auto_hide::sidebar_mode`).
+    pub sidebar_mode: bool,
     /// `config:vrcx_communitythemeenabled`.
     pub community_theme: bool,
     pub dnd: NotificationDoNotDisturbMode,
@@ -108,6 +111,7 @@ impl TrayState {
             language: h.config_string("appLanguage", "en").to_ascii_lowercase(),
             background_mode: runtime.mode == BackendRuntimeMode::Background
                 && runtime.phase == BackendRuntimePhase::Running,
+            sidebar_mode: super::sidebar_mode::active(),
             community_theme: h.try_config_bool("config:vrcx_communitythemeenabled", false)
                 == Some(true),
             dnd: h.notification_do_not_disturb_snapshot().mode,
@@ -187,6 +191,13 @@ pub fn build_menu(state: &TrayState, labels: &TrayLabels) -> Vec<Item> {
         if state.has_user {
             menu.push(action("tray-privacy-lock", &labels.lock, true));
         }
+        // Disabled while background mode runs (`!background_mode_active`).
+        menu.push(Item::Check {
+            id: "tray-toggle-sidebar-mode",
+            label: labels.sidebar_mode.clone(),
+            enabled: !state.background_mode,
+            checked: state.sidebar_mode,
+        });
         menu.push(Item::Submenu {
             id: "tray-dnd",
             label: labels.do_not_disturb.clone(),
@@ -286,6 +297,17 @@ where
 /// `start_background_mode_for_current_session`: the backend's background
 /// mode, then the window hides (Tauri destroys it).
 pub fn start_background(ctx: &Ctx, cx: &mut App) {
+    start_background_then(ctx, cx, |_, _| {});
+}
+
+/// [`start_background`] that also reports the outcome: `Err` carries the
+/// runtime's message (empty when it has none), for the toast of
+/// `runStartBackgroundMode`.
+pub fn start_background_then(
+    ctx: &Ctx,
+    cx: &mut App,
+    done: impl FnOnce(Result<(), String>, &mut App) + 'static,
+) {
     let task = ctx.backend.call_async(|h| async move {
         match h
             .start_gui_backend_runtime(GuiRuntimeMode::Background)
@@ -298,22 +320,23 @@ pub fn start_background(ctx: &Ctx, cx: &mut App) {
                 if running {
                     h.set_frontend_tray_notification(false);
                 }
-                running
+                Ok(running)
             }
             Err(error) => {
-                tracing::warn!(%error, "failed to start background mode from tray");
-                false
+                tracing::warn!(%error, "failed to start background mode");
+                Err(error.to_string())
             }
         }
     });
     let ctx = ctx.clone();
     cx.spawn(async move |cx| {
-        let running = task.await.unwrap_or(false);
+        let result = task.await.unwrap_or_else(|| Err(String::new()));
         cx.update(|cx| {
-            if running {
+            if matches!(result, Ok(true)) {
                 window_control::hide();
             }
             super::refresh_tray(&ctx, cx);
+            done(result.map(|_| ()), cx);
         });
     })
     .detach();
@@ -462,6 +485,8 @@ pub fn handle_menu(id: &str, ctx: &Ctx, cx: &mut App) {
     match id {
         "tray-open" => window_control::reveal(ctx.window, cx),
         "tray-toggle-background-mode" | "tray-stop-background-mode" => toggle_background(ctx, cx),
+        // `toggle_sidebar_mode_from_tray` (`sidebarModeToggleRequested`).
+        "tray-toggle-sidebar-mode" => super::sidebar_mode::toggle(cx),
         "tray-privacy-lock" => engage_privacy_lock(ctx, cx),
         "tray-disable-theme" => disable_community_theme(ctx, cx),
         "tray-dnd-one-hour" => set_do_not_disturb(ctx, cx, NotificationDoNotDisturbMode::OneHour),
@@ -777,6 +802,7 @@ mod tests {
                 "tray-open",
                 "tray-toggle-background-mode",
                 "tray-privacy-lock",
+                "tray-toggle-sidebar-mode",
                 "tray-dnd",
                 "tray-game-isolation",
                 "tray-desktop-widget",
@@ -793,6 +819,7 @@ mod tests {
             vec![
                 "tray-open",
                 "tray-toggle-background-mode",
+                "tray-toggle-sidebar-mode",
                 "tray-dnd",
                 "tray-exit"
             ]
@@ -811,6 +838,35 @@ mod tests {
             ids(&build_menu(&state, &labels())),
             vec!["tray-open", "tray-toggle-background-mode", "tray-exit"]
         );
+    }
+
+    #[test]
+    fn sidebar_mode_is_checked_and_off_while_background_mode_runs() {
+        let on = TrayState {
+            sidebar_mode: true,
+            ..signed_in()
+        };
+        let find = |state: &TrayState| {
+            build_menu(state, &labels())
+                .into_iter()
+                .find(|i| i.id() == "tray-toggle-sidebar-mode")
+        };
+        assert!(matches!(
+            find(&on),
+            Some(Item::Check {
+                checked: true,
+                enabled: true,
+                ..
+            })
+        ));
+        let background = TrayState {
+            background_mode: true,
+            ..on
+        };
+        assert!(matches!(
+            find(&background),
+            Some(Item::Check { enabled: false, .. })
+        ));
     }
 
     #[test]

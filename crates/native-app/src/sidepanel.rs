@@ -1062,6 +1062,53 @@ fn setting_row(label: SharedString, control: impl IntoElement) -> gpui::Div {
         .child(control)
 }
 
+/// `SidebarAutoHideSetting`: only in sidebar window mode, where the
+/// platform docks the window to the screen edge.
+fn auto_hide_row(p: &Palette, cx: &mut App) -> Option<gpui::Div> {
+    use crate::platform::sidebar_mode;
+    let state = sidebar_mode::auto_hide_state();
+    if !sidebar_mode::sidebar_mode(cx) || !state.supported {
+        return None;
+    }
+    let description = t(
+        if state.failed {
+            "side_panel.settings.auto_hide.paused"
+        } else {
+            "side_panel.settings.auto_hide.description"
+        },
+        cx,
+    );
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .child(setting_row(
+                t("side_panel.settings.auto_hide.label", cx),
+                Switch::new("sidebar-auto-hide", state.enabled)
+                    .disabled(!state.hydrated)
+                    .on_change(|checked, _, cx| {
+                        sidebar_mode::set_auto_hide_enabled(checked, cx, |result, cx| {
+                            if result.is_err() {
+                                toast(
+                                    ToastKind::Error,
+                                    t("side_panel.settings.auto_hide.save_failed", cx),
+                                    cx,
+                                );
+                            }
+                            cx.refresh_windows();
+                        });
+                    }),
+            ))
+            .child(
+                div()
+                    .text_size(px(text::XS))
+                    .text_color(p.get("muted-foreground"))
+                    .child(description),
+            ),
+    )
+}
+
 fn settings_separator(p: &Palette) -> gpui::Div {
     div().h(px(1.)).w_full().bg(p.get("border"))
 }
@@ -1094,8 +1141,18 @@ fn sort_select(
         .position(|(m, _)| *m == value)
         .map_or(0, |i| i + 1);
     let panel = panel.clone();
+    // `SortSelect placeholder`: the first slot's own, then "Then by".
+    let placeholder = match slot {
+        0 => t(
+            "view.settings.appearance.side_panel.sorting.placeholder",
+            cx,
+        ),
+        1 => t("side_panel.settings.sort_secondary", cx),
+        _ => t("side_panel.settings.sort_tertiary", cx),
+    };
     let select = Select::new(("side-sort", slot), options, selected, 264.)
         .small()
+        .placeholder(placeholder)
         .on_change(move |i, _, cx| {
             let method = i
                 .checked_sub(1)
@@ -1141,6 +1198,7 @@ fn settings_content(
     } = view;
     let max_h = (f32::from(window.viewport_size().height) - 96.).max(160.);
 
+    let auto_hide = auto_hide_row(&p, cx);
     let bool_row = |id: &'static str, label: &str, key: &'static str, value: bool, invert: bool| {
         let panel = panel.clone();
         setting_row(
@@ -1180,6 +1238,7 @@ fn settings_content(
             &p,
             false,
         ))
+        .children(auto_hide)
         .child(bool_row(
             "side-panel-group-by-instance",
             "side_panel.settings.group_by_instance",

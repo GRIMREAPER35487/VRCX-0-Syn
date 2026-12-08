@@ -693,6 +693,24 @@ impl FriendsLocationsPage {
         if !self.ready {
             return div().into_any_element();
         }
+        // `load.isError`: the roster failed to load; its detail, else the
+        // generic bootstrap message.
+        if let Some(detail) = self.session.read(cx).roster_error.clone() {
+            let detail = if detail.trim().is_empty() {
+                t(
+                    "view.friend_list.success.roster_bootstrap_did_not_complete",
+                    cx,
+                )
+                .to_string()
+            } else {
+                detail
+            };
+            return empty(
+                t("view.friend_list.error.friend_locations_failed_to_load", cx).to_string(),
+                detail,
+                cx,
+            );
+        }
         if self.is_loading {
             return loading_state(
                 "friends-locations-loading",

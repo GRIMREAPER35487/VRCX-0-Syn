@@ -103,9 +103,20 @@ fn hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
     }
 }
 
+/// The main window's raw `HWND`, once it is registered.
+#[allow(dead_code)]
+pub fn raw_handle() -> Option<isize> {
+    match MAIN_HWND.load(Ordering::Acquire) {
+        0 => None,
+        raw => Some(raw),
+    }
+}
+
 /// `window.hide()` + `set_skip_taskbar(true)`: a hidden window has no
 /// taskbar button.
 pub fn hide() {
+    // `sidebar_auto_hide::park(app, true)`.
+    super::sidebar_mode::park(true);
     #[cfg(windows)]
     if let Some(hwnd) = hwnd() {
         use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_HIDE};
@@ -123,6 +134,51 @@ pub fn is_visible() -> bool {
     true
 }
 
+/// `setWindowAlwaysOnTop` (`WebviewWindow.setAlwaysOnTop`) for the main
+/// window. Returns whether the window accepted it (Windows only).
+pub fn set_always_on_top(on: bool) -> bool {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        };
+        // SAFETY: a plain window call on the registered main window.
+        return unsafe {
+            SetWindowPos(
+                hwnd,
+                if on { HWND_TOPMOST } else { HWND_NOTOPMOST },
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        } != 0;
+    }
+    let _ = on;
+    false
+}
+
+/// `window.is_minimized()`.
+pub fn is_minimized() -> bool {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::IsIconic;
+        return unsafe { IsIconic(hwnd) } != 0;
+    }
+    false
+}
+
+/// `window.is_focused()`: the main window is the foreground window.
+pub fn is_focused() -> bool {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        return unsafe { GetForegroundWindow() } == hwnd;
+    }
+    false
+}
+
 /// `window.minimize()`.
 pub fn minimize() {
     #[cfg(windows)]
@@ -135,6 +191,8 @@ pub fn minimize() {
 /// `present_main_window`: show, restore if minimized, focus. The first
 /// reveal of a window created hidden also lets GPUI place it.
 pub fn reveal(handle: AnyWindowHandle, cx: &mut App) {
+    // `sidebar_auto_hide::park(app, false)`.
+    super::sidebar_mode::park(false);
     let first = !PLACED.swap(true, Ordering::AcqRel);
     #[cfg(windows)]
     if !first {
@@ -154,6 +212,8 @@ pub fn reveal(handle: AnyWindowHandle, cx: &mut App) {
     #[cfg(not(windows))]
     let _ = first;
     let _ = handle.update(cx, |_, window, _| window.activate_window());
+    // The taskbar drops the overlay while the window is hidden.
+    super::taskbar::reapply(cx);
 }
 
 #[cfg(test)]

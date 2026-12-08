@@ -22,6 +22,7 @@
 //! dialog (`LaunchDialogHost`).
 
 mod actions;
+pub(crate) use actions::asset_args;
 mod current_instance;
 mod file_analysis;
 mod header;
@@ -87,6 +88,12 @@ fn dialog_height(viewport: Size<Pixels>) -> f32 {
 
 /// `openWorldDialog({ worldId, title, initialAction, ... })`.
 pub fn open(target: WorldTarget, window: &mut Window, cx: &mut App) {
+    open_seeded(target, None, window, cx);
+}
+
+/// `openWorldDialog({ ..., seedData })`: `seed` (a world record at hand)
+/// shows while the remote one loads and stays when the refresh fails.
+pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window, cx: &mut App) {
     let id = target.target.trim().to_string();
     if id.is_empty() {
         return;
@@ -94,7 +101,13 @@ pub fn open(target: WorldTarget, window: &mut Window, cx: &mut App) {
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
-    let view = cx.new(|cx| WorldDialog::new(id, target, session, cx));
+    let seed = seed.filter(Value::is_object);
+    let view = cx.new(|cx| {
+        let mut dialog = WorldDialog::new(id, target, session, cx);
+        dialog.world = seed.clone();
+        dialog.seed = seed;
+        dialog
+    });
     super::host::open(
         DIALOG_ID,
         view,
@@ -248,6 +261,8 @@ pub struct WorldDialog {
     pub(super) profile_id: String,
     pub(super) title: String,
     pub(super) world: Option<Value>,
+    /// `seedData`: what the dialog falls back to when the remote read fails.
+    seed: Option<Value>,
     pub(super) load: Load,
     pub(super) detail: String,
     pub(super) memo: String,
@@ -321,6 +336,7 @@ impl WorldDialog {
             profile_id,
             title: target.title.trim().to_string(),
             world: None,
+            seed: None,
             load: Load::Running,
             detail: String::new(),
             memo: String::new(),
@@ -508,6 +524,20 @@ impl WorldDialog {
                         d.after_world(cx);
                     }
                     Ok(_) => d.load = Load::Error,
+                    Err(e) if d.seed.is_some() => {
+                        d.world = d.seed.clone();
+                        d.load = Load::Ready;
+                        d.detail = if e.trim().is_empty() {
+                            t(
+                                "dialog.world.error.failed_to_refresh_the_remote_world_snapshot",
+                                cx,
+                            )
+                            .to_string()
+                        } else {
+                            e
+                        };
+                        d.after_world(cx);
+                    }
                     Err(e) => {
                         d.load = Load::Error;
                         d.detail = load_error(&e, &d.profile_id, cx);

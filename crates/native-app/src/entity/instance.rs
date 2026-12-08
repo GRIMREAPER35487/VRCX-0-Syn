@@ -480,6 +480,76 @@ pub fn language_rows(instance: Option<&Value>, name: &dyn Fn(&str) -> String) ->
     rows
 }
 
+/// `InstanceLanguageBadge`: an ISO 639 code (upper case) and its tooltip.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub struct LanguageBadge {
+    pub code: String,
+    pub tooltip: String,
+}
+
+/// `instanceLanguageBadges`: one badge per language the host declared (or,
+/// with none declared, per observed language). `declared` and `current`
+/// make the tooltip lines ("Set by host: {languages}", "In instance now:
+/// {languages}").
+#[allow(dead_code)] // The world dialog's instance rows take it (dialogs/world/instances_tab.rs).
+pub fn language_badges(
+    rows: &[LanguageRow],
+    declared: &dyn Fn(&str) -> String,
+    current: &dyn Fn(&str) -> String,
+) -> Vec<LanguageBadge> {
+    let declared_rows: Vec<&LanguageRow> = rows.iter().filter(|r| r.declared).collect();
+    let badge_rows: Vec<&LanguageRow> = if declared_rows.is_empty() {
+        rows.iter().collect()
+    } else {
+        declared_rows.clone()
+    };
+    // `byIso`, in first-seen order.
+    let mut by_iso: Vec<(String, Vec<&LanguageRow>)> = Vec::new();
+    for row in badge_rows.iter().copied().filter(|r| !r.iso639.is_empty()) {
+        match by_iso.iter_mut().find(|(iso, _)| *iso == row.iso639) {
+            Some((_, group)) => group.push(row),
+            None => by_iso.push((row.iso639.clone(), vec![row])),
+        }
+    }
+    if declared_rows.is_empty() {
+        return by_iso
+            .into_iter()
+            .map(|(iso, group)| LanguageBadge {
+                code: iso.to_uppercase(),
+                tooltip: group
+                    .iter()
+                    .map(|r| r.text())
+                    .collect::<Vec<_>>()
+                    .join(" · "),
+            })
+            .collect();
+    }
+    let mut now: Vec<&LanguageRow> = rows.iter().filter(|r| r.percent > 0).collect();
+    now.sort_by_key(|r| std::cmp::Reverse(r.percent));
+    let now = now.iter().map(|r| r.text()).collect::<Vec<_>>().join(" · ");
+    let set_by_host = declared(
+        &declared_rows
+            .iter()
+            .map(|r| r.label.as_str())
+            .collect::<Vec<_>>()
+            .join(" · "),
+    );
+    let now = if now.is_empty() { now } else { current(&now) };
+    let tooltip = [set_by_host, now]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    by_iso
+        .into_iter()
+        .map(|(iso, _)| LanguageBadge {
+            code: iso.to_uppercase(),
+            tooltip: tooltip.clone(),
+        })
+        .collect()
+}
+
 // ------------------------------------------------------------ State
 
 /// `busy`: which action is running.
@@ -1050,9 +1120,9 @@ impl RenderOnce for InstanceActionBar {
             ));
         }
         if linkable && target.real_instance() {
-            // `InstanceCalendarLinkDialog` lists the group's calendar
-            // events; it opens through the group events hook once the
-            // group calendar is ported.
+            // `InstanceCalendarLinkDialog`; a link or unlink refreshes the
+            // record (`setInstanceInfo(resolveInstanceSource(json))`).
+            let linked_state = state.clone();
             let (location, group) = (
                 target.instance_location.clone(),
                 text_of(info_ref, "ownerId").to_string(),
@@ -1068,8 +1138,17 @@ impl RenderOnce for InstanceActionBar {
                 busy == Busy::CalendarLink,
                 any_busy,
                 move |window, cx| {
-                    actions::calendar_link(
+                    let state = linked_state.clone();
+                    let on_linked: crate::dialogs::calendar_link::OnLinked =
+                        std::rc::Rc::new(move |record: &Value, cx: &mut App| {
+                            state.update(cx, |s, cx| {
+                                s.info = instance_source(record);
+                                cx.notify();
+                            });
+                        });
+                    crate::dialogs::calendar_link::open_with(
                         (location.clone(), group.clone(), current.clone()),
+                        Some(on_linked),
                         window,
                         cx,
                     )
@@ -1315,14 +1394,20 @@ impl RenderOnce for InstanceActionBar {
                 && !calendar_id.is_empty()
                 && !text_of(info_ref, "ownerId").is_empty())
             .then(|| {
-                // `InstanceCalendarEventMarker`; the event's card comes with
-                // the group calendar.
-                Tooltip::new(
+                // `InstanceCalendarEventMarker`.
+                crate::dialogs::calendar_link::marker::CalendarEventMarker::new(
                     child_id(&id, "calendar-event"),
-                    div().flex().child(icon("calendar-days", 14., muted)),
-                    t("component.instance_action_bar.calendar_event", cx),
+                    text_of(info_ref, "ownerId"),
+                    info_ref
+                        .and_then(|i| i.pointer("/group/name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                    calendar_id,
+                    info_ref
+                        .and_then(|i| i.pointer("/group/myMember"))
+                        .is_some_and(|m| !m.is_null() && m != &Value::Bool(false)),
                 )
-                .side(vrcx_0_native_kit::overlay::Side::Top)
+                .color(muted)
                 .into_any_element()
             });
             (info_summary.is_some() || close_button.is_some() || calendar_marker.is_some()).then(
@@ -1520,6 +1605,34 @@ mod tests {
         assert!(!can_rename(Some(&instance), "usr_me"));
         assert!(can_rename(Some(&json!({ "ownerId": "usr_me" })), "usr_me"));
         assert!(!can_link_calendar(Some(&instance)));
+    }
+
+    #[test]
+    fn language_badges_explain_declared_and_current() {
+        let instance = json!({
+            "creationLanguages": ["jpn"],
+            "languages": ["eng", "jpn"],
+            "languagesIso639": ["eng", "jpn"],
+            "languageRatio": { "eng": 0.6, "jpn": 0.3 }
+        });
+        let rows = language_rows(Some(&instance), &|k: &str| k.to_uppercase());
+        let badges = language_badges(&rows, &|l| format!("Set by host: {l}"), &|l| {
+            format!("In instance now: {l}")
+        });
+        assert_eq!(badges.len(), 1);
+        assert_eq!(badges[0].code, "JPN");
+        assert_eq!(
+            badges[0].tooltip,
+            "Set by host: JPN\nIn instance now: ENG 60% · JPN 30%"
+        );
+        // Nothing declared: every observed language, each with its share.
+        let observed = json!({
+            "languages": ["eng"], "languagesIso639": ["eng"], "languageRatio": { "eng": 1.0 }
+        });
+        let rows = language_rows(Some(&observed), &|k: &str| k.to_uppercase());
+        let badges = language_badges(&rows, &|l| l.into(), &|l| l.into());
+        assert_eq!(badges[0].code, "ENG");
+        assert_eq!(badges[0].tooltip, "ENG 100%");
     }
 
     #[test]

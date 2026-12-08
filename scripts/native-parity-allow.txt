@@ -729,3 +729,7 @@ view.tools.toast.failed_to_load_inventory  # PORTED: native-app/src/inventory/mo
 view.tools.toast.failed_to_pin_tool_to_navigation  # NA: native pin/unpin is a synchronous local store write (tools/mod.rs pin_tool/unpin_tool)
 view.tools.toast.failed_to_unpin_tool_from_navigation  # NA: native pin/unpin is a synchronous local store write (tools/mod.rs pin_tool/unpin_tool)
 view.tools.vrchat_log.copy_failed  # NA: native clipboard write is infallible (vrchat_log/mod.rs copy_text)
+
+# --- gap wave 2026-12-08: called through host functions the audit can't trace ---
+appSystemLanguage  # PORTED: session.rs first-run language via runtime_host_desktop::system_language
+appSetTaskbarOverlayNotification  # PORTED: platform/taskbar.rs via host_desktop::taskbar_overlay

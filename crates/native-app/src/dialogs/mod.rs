@@ -7,9 +7,13 @@
 pub mod assistant;
 pub(crate) mod avatar;
 mod boop;
+pub(crate) mod calendar_link;
+pub mod custom_nav;
+mod direct_access;
 mod group;
 /// `pub` for the shell: it renders [`host::host`] once per frame.
 pub mod host;
+pub(crate) mod image_viewer;
 pub(crate) mod instance_history;
 pub mod instance_invite;
 pub mod invite_messages;
@@ -30,6 +34,7 @@ pub mod settings_purge;
 pub mod settings_translation_api;
 pub mod settings_webhook_fields;
 pub mod settings_youtube_api;
+pub mod shortcuts;
 pub mod side_panel_group_order;
 pub mod side_panel_tabs;
 /// `pub` for the side panel's self header, which opens it and shares `save_user`.
@@ -55,4 +60,7 @@ pub fn register(actions: &mut EntityActions) {
     actions.open_group = Some(std::rc::Rc::new(group::open));
     actions.launch = Some(std::rc::Rc::new(launch::quick_launch));
     actions.launch_dialog = Some(std::rc::Rc::new(launch::open_target));
+    actions.image_preview = Some(std::rc::Rc::new(image_viewer::open));
+    actions.calendar_link = Some(std::rc::Rc::new(calendar_link::open));
+    actions.direct_access = Some(std::rc::Rc::new(direct_access::open));
 }

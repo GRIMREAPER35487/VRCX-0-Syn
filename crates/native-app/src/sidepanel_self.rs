@@ -553,6 +553,8 @@ struct NameTrigger {
     color: Hsla,
     muted: Hsla,
     expanded: bool,
+    /// `gameIsolationEnabled`: the "Isolated" badge (`game_isolation.badge`).
+    badge: Option<(SharedString, Hsla, Hsla)>,
 }
 
 impl Expandable for NameTrigger {
@@ -581,6 +583,18 @@ impl RenderOnce for NameTrigger {
                     .text_color(self.color)
                     .child(self.name),
             )
+            .children(self.badge.map(|(label, text_color, border)| {
+                div()
+                    .flex_none()
+                    .px(px(4.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(border)
+                    .text_size(px(10.))
+                    .line_height(px(16.))
+                    .text_color(text_color)
+                    .child(label)
+            }))
             .child(icon("chevron-down", 14., self.muted))
     }
 }
@@ -718,6 +732,12 @@ impl Render for SelfHeader {
             }
         };
 
+        let isolated = session
+            .read(cx)
+            .ancillary
+            .pointer("/gameIsolationState/enabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
         let open_id = (me.id.clone(), me.shown_name().to_string());
         let avatar_button = div()
             .id("self-avatar")
@@ -733,6 +753,13 @@ impl Render for SelfHeader {
                 color: name_color,
                 muted,
                 expanded: false,
+                badge: isolated.then(|| {
+                    (
+                        t("game_isolation.badge", cx),
+                        p.get("content-secondary"),
+                        p.get("border"),
+                    )
+                }),
             },
         )
         .width(224.)

@@ -232,7 +232,16 @@ impl SocialTab {
                 .friends
                 .values()
                 .filter(|f| f.id != s.user_id && !hidden.contains(&f.id))
-                .map(|f| (f.id.clone(), f.shown_name().to_string()))
+                .map(|f| {
+                    // `knownUserName(user) || unknown_friend`.
+                    let name = f.shown_name().trim();
+                    let name = if name.is_empty() {
+                        t("view.settings.social.hidden_feed.unknown_friend", cx).to_string()
+                    } else {
+                        name.to_string()
+                    };
+                    (f.id.clone(), name)
+                })
                 .filter(|(id, name)| {
                     query.is_empty()
                         || name.to_lowercase().contains(&query)

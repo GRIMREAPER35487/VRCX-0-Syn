@@ -21,7 +21,7 @@ use super::values::{
 };
 use super::{ScreenshotMetadataPage, ViewMode};
 use crate::dialogs::screenshot_share::{copy_saved_print, open_print};
-use crate::entity::actions::{image_preview, toast, EntityActions};
+use crate::entity::actions::{toast, EntityActions};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
 
@@ -345,6 +345,7 @@ impl ScreenshotMetadataPage {
                         page.selected_path = metadata.file_path.clone();
                         page.gallery_grid.reveal = Some(metadata.file_path.clone());
                         page.metadata = Some(metadata);
+                        page.sync_viewer(cx);
                     }
                     Err(error) => {
                         page.metadata = None;
@@ -437,10 +438,96 @@ impl ScreenshotMetadataPage {
         cx.notify();
     }
 
+    /// `isFullscreenOpen`: the fullscreen viewer on the shown screenshot,
+    /// with the thumbnail as its placeholder and previous / next buttons
+    /// (`FullscreenImageViewer` with `navigation`). Space toggles it.
     pub(super) fn open_fullscreen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(m) = &self.metadata {
-            image_preview((m.file_path.clone(), m.file_name.clone()), window, cx);
+        if self.viewer_open(cx) {
+            crate::dialogs::image_viewer::close(window, cx);
+            self.viewer = None;
+            return;
         }
+        let Some((content, navigation)) = self.viewer_props(cx) else {
+            return;
+        };
+        let viewer = crate::dialogs::image_viewer::open_with(content, Some(navigation), window, cx);
+        self.viewer = Some(viewer.downgrade());
+    }
+
+    fn viewer_open(&self, cx: &App) -> bool {
+        self.viewer.is_some() && crate::dialogs::image_viewer::is_open(cx)
+    }
+
+    /// The viewer's props for the shown screenshot: the file, its
+    /// thumbnail as the placeholder, and the navigation to its neighbours.
+    fn viewer_props(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<(
+        crate::dialogs::image_viewer::Content,
+        crate::dialogs::image_viewer::Navigation,
+    )> {
+        let m = self.metadata.as_ref()?;
+        let placeholder = match self.thumb(&m.file_path) {
+            Some(super::Thumb::Ready(path)) => path.clone(),
+            _ => String::new(),
+        };
+        let content = crate::dialogs::image_viewer::Content {
+            url: m.file_path.clone(),
+            placeholder,
+            file_name: m.file_name.clone(),
+            source_path: m.file_path.clone(),
+        };
+        let page = cx.weak_entity();
+        let (prev_page, next_page) = (page.clone(), page);
+        let navigation = crate::dialogs::image_viewer::Navigation {
+            can_prev: self.can_navigate(true),
+            can_next: self.can_navigate(false),
+            on_prev: Rc::new(move |_, cx| {
+                let _ = prev_page.update(cx, |page, cx| page.navigate(true, cx));
+            }),
+            on_next: Rc::new(move |_, cx| {
+                let _ = next_page.update(cx, |page, cx| page.navigate(false, cx));
+            }),
+            close_on_space: true,
+        };
+        Some((content, navigation))
+    }
+
+    /// Shows the screenshot that just loaded in the open fullscreen viewer
+    /// (`url` and `navigation` follow the page's state).
+    pub(super) fn sync_viewer(&mut self, cx: &mut Context<Self>) {
+        let Some(viewer) = self.viewer.clone() else {
+            return;
+        };
+        let Some(viewer) = viewer.upgrade() else {
+            self.viewer = None;
+            return;
+        };
+        let Some((content, navigation)) = self.viewer_props(cx) else {
+            return;
+        };
+        viewer.update(cx, |viewer, cx| {
+            viewer.set_content(content, Some(navigation), cx)
+        });
+    }
+
+    /// `useFileDropTarget`'s `onDrop`: the first dropped file opens in the
+    /// viewer (a virtual folder follows the file to its own folder).
+    pub(super) fn drop_files(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
+        self.reset_search_results(true);
+        let Some(path) = paths.first().map(|p| p.to_string_lossy().to_string()) else {
+            cx.notify();
+            return;
+        };
+        if is_virtual_folder(&self.selected_folder) {
+            if let Some((folder, _)) = path.rsplit_once(['/', '\\']) {
+                if !folder.is_empty() {
+                    self.select_folder(folder, cx);
+                }
+            }
+        }
+        self.open_detail_path(&path, true, cx);
     }
 
     pub(super) fn toggle_current_favorite(&mut self, cx: &mut Context<Self>) {

@@ -19,7 +19,7 @@
 //! banner and icon panel ([`profile_media`], `ProfileMediaPanel`) are the
 //! header menu's. The moderation link closes the dialog and opens the group
 //! moderation page; the page has no route parameter here, so it opens on
-//! its own group picker. Not ported: the seeded group (`seedData`).
+//! its own group picker. A seeded group (`seedData`) is [`open_seeded`].
 
 mod actions;
 mod event_editor;
@@ -86,7 +86,19 @@ fn dialog_height(viewport: Size<Pixels>) -> f32 {
 }
 
 /// `openGroupDialog({ groupId, title })`.
-pub fn open((group_id, title): (String, String), window: &mut Window, cx: &mut App) {
+pub fn open(target: (String, String), window: &mut Window, cx: &mut App) {
+    open_seeded(target, None, window, cx);
+}
+
+/// `openGroupDialog({ groupId, title, seedData })`: `seed` (a group record
+/// at hand) shows while the remote one loads and stays when the refresh
+/// fails.
+pub fn open_seeded(
+    (group_id, title): (String, String),
+    seed: Option<Value>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let id = group_id.trim().to_string();
     if id.is_empty() {
         return;
@@ -94,7 +106,13 @@ pub fn open((group_id, title): (String, String), window: &mut Window, cx: &mut A
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
-    let view = cx.new(|cx| GroupDialog::new(id, title, session, cx));
+    let seed = seed.filter(Value::is_object);
+    let view = cx.new(|cx| {
+        let mut dialog = GroupDialog::new(id, title, session, cx);
+        dialog.group = seed.clone();
+        dialog.seed = seed;
+        dialog
+    });
     super::host::open(
         DIALOG_ID,
         view,
@@ -285,6 +303,8 @@ pub struct GroupDialog {
     pub(super) group_id: String,
     pub(super) title: String,
     pub(super) group: Option<Value>,
+    /// `seedData`: what the dialog falls back to when the remote read fails.
+    seed: Option<Value>,
     pub(super) load: Load,
     pub(super) detail: String,
     pub(super) tab: String,
@@ -330,6 +350,7 @@ impl GroupDialog {
             group_id,
             title: title.trim().to_string(),
             group: None,
+            seed: None,
             load: Load::Running,
             detail: String::new(),
             tab,
@@ -408,6 +429,22 @@ impl GroupDialog {
         actions::load_saved(self, cx);
     }
 
+    /// A failed refresh with a seed: the seed stays, with the reason.
+    fn keep_seed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.group = self.seed.clone();
+        self.load = Load::Ready;
+        self.detail = if error.trim().is_empty() {
+            t(
+                "dialog.group.error.failed_to_refresh_the_remote_group_snapshot",
+                cx,
+            )
+            .to_string()
+        } else {
+            error
+        };
+        self.after_group(cx);
+    }
+
     /// `groupProfileRepository.getGroupProfile({ groupId, dialog: true })`.
     fn load_group(&mut self, cx: &mut Context<Self>) {
         let id = self.group_id.clone();
@@ -426,7 +463,9 @@ impl GroupDialog {
                         d.detail.clear();
                         d.after_group(cx);
                     }
-                    Ok(_) => d.load = Load::Error,
+                    Ok(_) if d.seed.is_none() => d.load = Load::Error,
+                    Ok(_) => d.keep_seed(String::new(), cx),
+                    Err(e) if d.seed.is_some() => d.keep_seed(e, cx),
                     Err(e) => {
                         d.load = Load::Error;
                         d.detail = if e.trim().is_empty() {
@@ -611,18 +650,9 @@ impl GroupDialog {
                     self.group.clone().unwrap_or(Value::Null),
                 ))
                 .into_any_element(),
-            other => {
-                let muted = theme(cx).palette().get("muted-foreground");
-                entity_dialog_tab_content("group-dialog-placeholder")
-                    .child(
-                        div()
-                            .p(px(16.))
-                            .text_size(px(14.))
-                            .text_color(muted)
-                            .child(format!("{other}: not ported yet")),
-                    )
-                    .into_any_element()
-            }
+            // `set_tab` only keeps the tabs `tabs` lists; anything else is the
+            // overview.
+            _ => info_tab::info_tab(self, &this, window, cx),
         }
     }
 

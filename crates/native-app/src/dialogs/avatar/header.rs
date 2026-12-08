@@ -376,8 +376,34 @@ fn action_menu(d: &AvatarDialog, this: &Entity<AvatarDialog>, cx: &App) -> AnyEl
         }
         entries.push(block.into());
     }
-    if manage {
+    let cached = avatar
+        .and_then(|a| a.get("$isCached"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if cached || manage {
         entries.push(MenuEntry::Separator);
+    }
+    if cached {
+        let mut open = item(t("dialog.avatar.actions.open_cache", cx), "folder-open").on_select({
+            let this = this.clone();
+            move |_, cx| actions::open_cache(&this, cx)
+        });
+        if !d.cache_size.is_empty() {
+            open = open.trailing_text(d.cache_size.clone());
+        }
+        entries.push(open.into());
+        let this = this.clone();
+        entries.push(
+            item(
+                t("dialog.avatar.actions.delete_cache_tooltip", cx),
+                "trash-2",
+            )
+            .disabled(status == "cache")
+            .on_select(move |_, cx| actions::delete_cache(&this, cx))
+            .into(),
+        );
+    }
+    if manage {
         if has_imposter {
             let this = this.clone();
             entries.push(

@@ -12,6 +12,7 @@ mod actions;
 mod cells;
 mod colour;
 mod data;
+pub(crate) mod profile_load;
 mod rows;
 mod state;
 mod toolbar;
@@ -482,7 +483,21 @@ impl Render for FriendListPage {
         let loaded = self.session.read(cx).roster.loaded;
         // `isLoading`: the roster is still loading and nothing is known.
         let is_loading = !loaded && self.roster_rows.is_empty();
-        let body = if is_loading {
+        // `isError`: the roster failed to load and nothing is known.
+        let roster_error = self.session.read(cx).roster_error.clone();
+        let is_error = roster_error.is_some() && self.roster_rows.is_empty();
+        let body = if is_error {
+            Empty::new(t("view.friend_list.error.friend_roster_failed_to_load", cx))
+                .variant(EmptyVariant::Table)
+                .description(match roster_error.filter(|e| !e.trim().is_empty()) {
+                    Some(detail) => SharedString::from(detail),
+                    None => t(
+                        "view.friend_list.success.roster_bootstrap_did_not_complete",
+                        cx,
+                    ),
+                })
+                .into_any_element()
+        } else if is_loading {
             loading_state(
                 "fl-loading",
                 t(

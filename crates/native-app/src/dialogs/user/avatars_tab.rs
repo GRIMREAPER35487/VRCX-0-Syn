@@ -166,8 +166,10 @@ async fn fetch_licensed(h: Host) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
-/// Another user's avatars from the search provider.
-async fn fetch_provider(h: Host, user_id: String) -> Result<Vec<Value>, String> {
+/// `avatarSearchProviderRepository.getConfig` and `search`: the avatars
+/// the selected provider finds for `query`, normalized; none when the
+/// avatar database is off or has no provider.
+pub(crate) async fn provider_search(h: Host, query: String) -> Result<Vec<Value>, String> {
     let enabled = h.config_bool("avatarRemoteDatabase", true);
     let list = h.config_string(
         "avatarRemoteDatabaseProviderList",
@@ -179,7 +181,7 @@ async fn fetch_provider(h: Host, user_id: String) -> Result<Vec<Value>, String> 
     };
     let response = h
         .external_api()
-        .avatar_search(provider_search_url(&provider, &user_id))
+        .avatar_search(provider_search_url(&provider, &query))
         .await
         .map_err(|e| e.to_string())?;
     if response.status != 200 {
@@ -188,7 +190,13 @@ async fn fetch_provider(h: Host, user_id: String) -> Result<Vec<Value>, String> 
     let Some(items) = response.avatars else {
         return Err("Avatar provider returned an unsupported response.".into());
     };
-    Ok(normalize_avatar_items(&items)
+    Ok(normalize_avatar_items(&items))
+}
+
+/// Another user's avatars from the search provider.
+async fn fetch_provider(h: Host, user_id: String) -> Result<Vec<Value>, String> {
+    Ok(provider_search(h, user_id.clone())
+        .await?
         .into_iter()
         .filter(|avatar| s(Some(avatar), "authorId") == user_id)
         .collect())

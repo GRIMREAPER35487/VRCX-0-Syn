@@ -16,6 +16,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 
 use super::actions::{self, toast};
 use super::modal::{confirm, Confirm};
+use super::recent_action::{self, Action as RecentAction};
 use crate::roster::{Kind, Place, Presence};
 use crate::session::Session;
 
@@ -203,6 +204,8 @@ pub fn send_invite(
             let Some(backend) = session.read(cx).backend.clone() else {
                 return;
             };
+            // `recordRecentAction(friendId, 'Invite')`.
+            let (recent_session, recent_user) = (session.clone(), user_id.clone());
             let input = NotificationInstanceInviteInput {
                 endpoint,
                 receiver_user_id: user_id,
@@ -231,6 +234,12 @@ pub fn send_invite(
                     Some(Ok(outcome))
                         if outcome.status != NotificationActionStatus::RemoteFailed =>
                     {
+                        recent_action::record(
+                            &recent_session,
+                            &recent_user,
+                            RecentAction::Invite,
+                            cx,
+                        );
                         toast(ToastKind::Success, t("message.invite.sent", cx), cx)
                     }
                     Some(Ok(outcome)) => {
@@ -291,6 +300,8 @@ pub fn request_invite(
             let Some(backend) = session.read(cx).backend.clone() else {
                 return;
             };
+            // `recordRecentAction(friendId, 'Request Invite')`.
+            let (recent_session, recent_user) = (session.clone(), user_id.clone());
             cx.spawn(async move |cx| {
                 let result = backend
                     .call_async(move |h| async move {
@@ -301,11 +312,19 @@ pub fn request_invite(
                     })
                     .await;
                 cx.update(|cx| match result {
-                    Some(Ok(_)) => toast(
-                        ToastKind::Success,
-                        t("common.friend_action.invite_request_sent", cx),
-                        cx,
-                    ),
+                    Some(Ok(_)) => {
+                        recent_action::record(
+                            &recent_session,
+                            &recent_user,
+                            RecentAction::RequestInvite,
+                            cx,
+                        );
+                        toast(
+                            ToastKind::Success,
+                            t("common.friend_action.invite_request_sent", cx),
+                            cx,
+                        )
+                    }
                     Some(Err(e)) => toast(
                         ToastKind::Error,
                         error_text(e, "common.friend_action.failed_to_request_invite", cx),
@@ -398,6 +417,9 @@ pub fn friend_menu(
         && can_invite_self(location, &s.user_id, &friend_ids(s), &s.group_instances);
     let can_invite = can_send_invite(s);
     let is_me = user_id == s.user_id.as_ref();
+    // `isActionRecent(friend.id, 'Invite' | 'Request Invite')`.
+    let recent_invite = recent_action::is_recent(s, user_id, RecentAction::Invite, cx);
+    let recent_request = recent_action::is_recent(s, user_id, RecentAction::RequestInvite, cx);
     let can_boop = s
         .current_user
         .get("isBoopingEnabled")
@@ -455,19 +477,21 @@ pub fn friend_menu(
     entries.push(MenuEntry::Separator);
     {
         let (u, n, sess) = (user_id.clone(), name.clone(), session.clone());
-        entries.push(
-            MenuItem::new(t("dialog.user.actions.invite", cx))
-                .disabled(is_me || !can_invite)
-                .on_select(move |window, cx| send_invite(&u, &n, &sess, window, cx))
-                .into(),
-        );
+        let mut invite = MenuItem::new(t("dialog.user.actions.invite", cx))
+            .disabled(is_me || !can_invite)
+            .on_select(move |window, cx| send_invite(&u, &n, &sess, window, cx));
+        if recent_invite {
+            invite = invite.trailing_icon("clock");
+        }
+        entries.push(invite.into());
         let (u, n, sess) = (user_id.clone(), name.clone(), session.clone());
-        entries.push(
-            MenuItem::new(t("dialog.user.actions.request_invite", cx))
-                .disabled(is_me)
-                .on_select(move |window, cx| request_invite(&u, &n, &sess, window, cx))
-                .into(),
-        );
+        let mut request = MenuItem::new(t("dialog.user.actions.request_invite", cx))
+            .disabled(is_me)
+            .on_select(move |window, cx| request_invite(&u, &n, &sess, window, cx));
+        if recent_request {
+            request = request.trailing_icon("clock");
+        }
+        entries.push(request.into());
         let (u, n) = (user_id, name);
         entries.push(
             MenuItem::new(t("dialog.user.actions.send_boop", cx))

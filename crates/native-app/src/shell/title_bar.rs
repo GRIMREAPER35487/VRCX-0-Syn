@@ -1,6 +1,8 @@
 //! `AppTitleBar`: the title bar over the shell.
 
+use crate::entity::modal::{confirm, Confirm};
 use gpui::{Hsla, MouseButton};
+use serde_json::{json, Value};
 use vrcx_0_application::social::plan_mark_all_seen;
 use vrcx_0_contracts::notifications::NotificationListQueryInput;
 use vrcx_0_native_kit::components::{kbd, Button, ButtonSize, ButtonVariant};
@@ -75,6 +77,8 @@ struct CardSpec {
     title: SharedString,
     state: Option<SharedString>,
     description: Option<SharedString>,
+    /// `StatusBarHoverCard`'s `children`, a muted note after the description.
+    extra: Option<SharedString>,
     click: Option<SharedString>,
     right_click: Option<SharedString>,
     click_label: SharedString,
@@ -138,6 +142,11 @@ fn status_card(id: &'static str, trigger: impl IntoElement, spec: CardSpec) -> H
                         .clone()
                         .map(|text| div().text_color(muted).child(text)),
                 )
+                .children(
+                    spec.extra
+                        .clone()
+                        .map(|text| div().text_color(muted).child(text)),
+                )
                 .children(spec.action.clone().map(|(label, run)| {
                     div().flex().child(
                         Button::new(SharedString::from(format!("{id}-action")), label)
@@ -169,37 +178,71 @@ fn status_card(id: &'static str, trigger: impl IntoElement, spec: CardSpec) -> H
         })
 }
 
-/// `setWindowAlwaysOnTop` (`WebviewWindow.setAlwaysOnTop`): the window the
-/// click happened in, topmost or not. Win32 only.
-#[cfg(windows)]
-fn set_always_on_top(on: bool) -> bool {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetActiveWindow;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SetWindowPos, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+/// `logoutFromReactShell`: the confirm, then `appVrchatAuthSessionEnd` with
+/// `{ kind: 'logout' }`, a greeting toast, or `app_menu.messages.logout_failed`.
+/// Only runs from the menu item's own click.
+fn logout(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+    let options = Confirm {
+        title: t("common.actions.confirm", cx).to_string(),
+        description: t("confirm.logout", cx).to_string(),
+        confirm_text: t("dialog.alertdialog.confirm", cx).to_string(),
+        cancel_text: t("dialog.alertdialog.cancel", cx).to_string(),
+        destructive: false,
     };
-    // SAFETY: plain Win32 calls on this thread's active window (the one
-    // whose title bar was just clicked); a null handle is rejected below.
-    unsafe {
-        let hwnd = GetActiveWindow();
-        if hwnd.is_null() {
-            return false;
-        }
-        let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
-        SetWindowPos(
-            hwnd,
-            after,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        ) != 0
-    }
-}
-
-#[cfg(not(windows))]
-fn set_always_on_top(_on: bool) -> bool {
-    false
+    let session = session.clone();
+    confirm(
+        options,
+        move |ok, _, cx| {
+            if !ok {
+                return;
+            }
+            let (backend, name) = {
+                let s = session.read(cx);
+                (
+                    s.backend.clone(),
+                    s.current_user
+                        .get("displayName")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string(),
+                )
+            };
+            let Some(backend) = backend else {
+                return;
+            };
+            cx.spawn(async move |cx| {
+                let result = backend
+                    .call_async(move |h| async move {
+                        let input = serde_json::from_value(json!({ "kind": "logout" }))
+                            .map_err(|e| e.to_string())?;
+                        h.end_login_session(input)
+                            .await
+                            .map(|_| ())
+                            .map_err(|e| e.to_string())
+                    })
+                    .await
+                    .unwrap_or_else(|| Err(String::new()));
+                cx.update(|cx| match result {
+                    Ok(()) if !name.is_empty() => {
+                        let title = t_with("message.auth.logout_greeting", &[("name", name)], cx);
+                        crate::entity::actions::toast(ToastKind::Success, title, cx);
+                    }
+                    Ok(()) => {}
+                    Err(e) => {
+                        let title = if e.trim().is_empty() {
+                            t("app_menu.messages.logout_failed", cx).to_string()
+                        } else {
+                            e
+                        };
+                        crate::entity::actions::toast(ToastKind::Error, title, cx);
+                    }
+                });
+            })
+            .detach();
+        },
+        window,
+        cx,
+    );
 }
 
 /// The unseen count and whether "Mark all read" has anything to do, over
@@ -426,10 +469,10 @@ impl Shell {
         .detach();
     }
 
-    /// `toggleAlwaysOnTop`.
+    /// `toggleAlwaysOnTop` (`setWindowAlwaysOnTop`, which is also stored).
     fn toggle_always_on_top(&mut self, cx: &mut Context<Self>) {
-        let next = !self.always_on_top;
-        if set_always_on_top(next) {
+        let next = !(self.always_on_top || crate::platform::sidebar_mode::always_on_top());
+        if crate::platform::sidebar_mode::set_always_on_top(next, cx) {
             self.always_on_top = next;
             cx.notify();
         }
@@ -452,15 +495,20 @@ impl Shell {
         let p = theme(cx).palette().clone();
         let s = self.session.read(cx);
         let ready = s.ready();
-        let right_open = s.right_sidebar_open;
+        let right_open = self.side_panel_open(cx);
         let notification_center = s.pref_str("notificationLayout") == "notification-center";
 
+        let sidebar = crate::platform::sidebar_mode::sidebar_mode(cx);
+        // `runAfterRestoringNormalWindow(() => navigate(route))`.
         let go = |route: &'static str| {
             let shell = cx.entity().downgrade();
             move |_: &mut Window, cx: &mut App| {
-                let _ = shell.update(cx, |shell, cx| {
-                    shell.route = route.into();
-                    cx.notify();
+                let shell = shell.clone();
+                crate::platform::sidebar_mode::run_after_restoring_normal(cx, move |cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.route = route.into();
+                        cx.notify();
+                    });
                 });
             }
         };
@@ -475,19 +523,80 @@ impl Shell {
                         crate::dialogs::system::open_updater(window, cx)
                     },
                 ))
-                // `runRestartApplication`: a new copy, then quit.
-                .entry(Item::new(t("app_menu.restart", cx)).on_select(|_, cx| {
-                    crate::platform::single_instance::release();
-                    if let Ok(exe) = std::env::current_exe() {
-                        if std::process::Command::new(exe).spawn().is_ok() {
-                            cx.quit();
+                // `runRestartApplication`: a new copy, then quit; a copy that
+                // does not start toasts `app_menu.messages.restart_failed`.
+                .entry(Item::new(t("app_menu.restart", cx)).on_select({
+                    let toaster = self.toaster.clone();
+                    let failed = t("app_menu.messages.restart_failed", cx);
+                    move |_, cx| {
+                        // The new copy must find the single-instance lock free.
+                        crate::platform::single_instance::release();
+                        let spawned = std::env::current_exe()
+                            .and_then(|exe| std::process::Command::new(exe).spawn());
+                        match spawned {
+                            Ok(_) => cx.quit(),
+                            Err(error) => {
+                                let _ = crate::platform::single_instance::acquire();
+                                let message = match error.to_string() {
+                                    message if message.is_empty() => failed.clone(),
+                                    message => message.into(),
+                                };
+                                toaster.update(cx, |toaster, cx| {
+                                    toaster.show(ToastOptions::new(ToastKind::Error, message), cx);
+                                });
+                            }
                         }
                     }
                 }))
-                .entry(Item::new(t("app_menu.start_background_mode", cx)))
+                // `runStartBackgroundMode`: `startBackgroundModeForCurrentSession`.
+                .entry(
+                    Item::new(t("app_menu.start_background_mode", cx)).on_select({
+                        let session = self.session.clone();
+                        let toaster = self.toaster.clone();
+                        let failed = t(
+                            "component.app_status_bar.toast.failed_to_start_background_mode",
+                            cx,
+                        );
+                        move |window, cx| {
+                            let Some(backend) = session.read(cx).backend.clone() else {
+                                return;
+                            };
+                            let ctx = crate::platform::Ctx {
+                                backend,
+                                window: window.window_handle(),
+                            };
+                            let (toaster, failed) = (toaster.clone(), failed.clone());
+                            crate::platform::tray::start_background_then(
+                                &ctx,
+                                cx,
+                                move |result, cx| {
+                                    if result.is_err() {
+                                        toaster.update(cx, |toaster, cx| {
+                                            toaster.show(
+                                                ToastOptions::new(ToastKind::Error, failed),
+                                                cx,
+                                            );
+                                        });
+                                    }
+                                },
+                            );
+                        }
+                    }),
+                )
                 .separator()
-                .entry(Item::new(t("app_menu.logout", cx)).destructive())
-                .entry(Item::new(t("app_menu.quit", cx)).on_select(|_, cx| cx.quit()));
+                // `runLogout`: `logoutFromReactShell`.
+                .entry(
+                    Item::new(t("app_menu.logout", cx))
+                        .destructive()
+                        .on_select({
+                            let session = self.session.clone();
+                            move |window, cx| logout(&session, window, cx)
+                        }),
+                )
+                .entry(Item::new(t("app_menu.quit", cx)).on_select(|_, cx| {
+                    // `exitApplication`.
+                    crate::platform::tray::quit(cx)
+                }));
             let help = DropdownMenu::new(
                 "menu-help",
                 MenubarTrigger::new("menu-help-t", t("app_menu.help", cx)).narrow(),
@@ -500,9 +609,22 @@ impl Shell {
                     crate::dialogs::system::open_changelog(&session, "", window, cx)
                 }
             }))
-            .entry(Item::new(t("app_menu.keyboard_shortcuts", cx)))
+            .entry(
+                Item::new(t("app_menu.keyboard_shortcuts", cx))
+                    .shortcut("Ctrl+/")
+                    .on_select(|window: &mut Window, cx: &mut App| {
+                        crate::dialogs::shortcuts::toggle(window, cx)
+                    }),
+            )
             .separator()
-            .entry(Item::new(t("app_menu.send_feedback", cx)).on_select(go("settings")))
+            .entry(Item::new(t("app_menu.send_feedback", cx)).on_select({
+                let open_settings = go("settings");
+                move |window: &mut Window, cx: &mut App| {
+                    // `navigate('/settings?tab=feedback')`.
+                    crate::route_params::set("settings", &[("tab", "feedback")], cx);
+                    open_settings(window, cx)
+                }
+            }))
             .entry(Item::new(t("app_menu.report_issue", cx)).on_select(link(LINK_ISSUES)))
             .separator()
             .label(t("app_menu.community", cx))
@@ -519,10 +641,12 @@ impl Shell {
                         }
                     }),
             );
-            div()
-                .h_full()
-                .flex_none()
-                .child(menubar([app.into_any_element(), help.into_any_element()]))
+            div().h_full().flex_none().child(menubar(if sidebar {
+                // `AppMenuBar showHelp={!sidebarWindowMode}`.
+                vec![app.into_any_element()]
+            } else {
+                vec![app.into_any_element(), help.into_any_element()]
+            }))
         });
 
         let entity = cx.entity();
@@ -576,6 +700,22 @@ impl Shell {
                             .child(title_kbd("K", &p)),
                     )
                 });
+            let quick_search = status_card(
+                "t-search-card",
+                quick_search,
+                CardSpec {
+                    icon: "search",
+                    title: t("app_menu.quick_search", cx),
+                    state: None,
+                    description: Some(t("app_menu.title_bar_card.quick_search", cx)),
+                    extra: None,
+                    click: Some(t("app_menu.title_bar_card.open_quick_search", cx)),
+                    right_click: None,
+                    click_label: t("status_bar.card.click", cx),
+                    right_click_label: t("status_bar.card.right_click", cx),
+                    action: None,
+                },
+            );
             // The bell (`notificationButton` in a `StatusBarHoverCard`, and a
             // `ContextMenu` when there is something to mark).
             let unseen = self.unseen;
@@ -598,14 +738,14 @@ impl Shell {
                     &p,
                 )
                 .on_click({
-                    let shell = entity.downgrade();
-                    // TODO: the notification center (`setVrcNotificationCenterOpen`)
-                    // has no native surface yet; both layouts open the
-                    // notification history route.
-                    move |_, _, cx| {
-                        let _ = shell.update(cx, |shell, cx| {
-                            shell.route = "notification".into();
-                            cx.notify();
+                    // `setVrcNotificationCenterOpen(!open)` (the bell only
+                    // shows in the notification-center layout).
+                    move |_, window, cx| {
+                        let window = window.window_handle();
+                        crate::platform::sidebar_mode::run_after_restoring_normal(cx, move |cx| {
+                            let _ = window.update(cx, |_, window, cx| {
+                                crate::notifications::toggle(window, cx)
+                            });
                         });
                     }
                 })
@@ -681,6 +821,7 @@ impl Shell {
                         t("side_panel.notification_center.no_unseen_notifications", cx)
                     }),
                     description: Some(t("app_menu.title_bar_card.notification", cx)),
+                    extra: None,
                     click: Some(t("app_menu.title_bar_card.open_notification_center", cx)),
                     right_click: menu_available.then(|| t("nav_menu.mark_all_read", cx)),
                     click_label: t("status_bar.card.click", cx),
@@ -690,22 +831,27 @@ impl Shell {
                         (
                             t("app_menu.title_bar_card.open_notification_history", cx),
                             std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
-                                let _ = shell.update(cx, |shell, cx| {
-                                    shell.route = "notification".into();
-                                    cx.notify();
-                                });
+                                let shell = shell.clone();
+                                crate::platform::sidebar_mode::run_after_restoring_normal(
+                                    cx,
+                                    move |cx| {
+                                        let _ = shell.update(cx, |shell, cx| {
+                                            shell.route = "notification".into();
+                                            cx.notify();
+                                        });
+                                    },
+                                );
                             }) as CardAction,
                         )
                     }),
                 },
             );
 
-            // `AnimatedThemeToggler`: sun while dark, moon while light.
-            // TODO: hide it while a background image or a community theme
-            // controls the mode (`themeToggleVisible`); the native app has
-            // neither yet.
+            // `AnimatedThemeToggler`: sun while dark, moon while light; hidden
+            // while a background image or a community theme controls the mode
+            // (`themeToggleVisible`).
             let dark = theme(cx).is_dark();
-            let theme_toggle = {
+            let theme_toggle = (!crate::themes::apply::mode_forced(cx)).then(|| {
                 let shell = entity.downgrade();
                 let rest = p.get("muted-foreground");
                 let on = p.get("foreground");
@@ -732,10 +878,10 @@ impl Shell {
                     );
                 Tooltip::new("t-theme-tip", button, t("nav_tooltip.toggle_theme", cx))
                     .side(Side::Bottom)
-            };
+            });
 
             // `alwaysOnTopButton`: Windows and macOS only.
-            let pinned = self.always_on_top;
+            let pinned = self.always_on_top || crate::platform::sidebar_mode::always_on_top();
             let pin = cfg!(windows).then(|| {
                 let shell = entity.downgrade();
                 let button = title_button("t-pin", |color| icon("pin", 16., color), pinned, &p)
@@ -757,6 +903,7 @@ impl Shell {
                             cx,
                         )),
                         description: Some(t("app_menu.title_bar_card.always_on_top", cx)),
+                        extra: None,
                         click: Some(t(
                             if pinned {
                                 "status_bar.card.turn_off"
@@ -772,7 +919,134 @@ impl Shell {
                     },
                 )
             });
+            // `sidebarWindowModeButton`.
+            let blocked = crate::platform::sidebar_mode::blocked(cx);
+            let sidebar_button = {
+                let rest = p.get("muted-foreground");
+                let on = p.get("foreground");
+                let hover = p.get("state-hover-surface");
+                let icon_name = if sidebar {
+                    "unfold-horizontal"
+                } else {
+                    "fold-horizontal"
+                };
+                let label = t(
+                    if sidebar {
+                        "app_menu.restore_full_window"
+                    } else {
+                        "app_menu.enter_sidebar_mode"
+                    },
+                    cx,
+                );
+                let button = div()
+                    .id("t-sidebar-mode")
+                    .group("t-sidebar-mode")
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(28.))
+                    .rounded(radius_md())
+                    .when(blocked, |el| el.opacity(0.5))
+                    .when(!blocked, |el| el.cursor_pointer())
+                    .hover(move |s| s.bg(hover))
+                    .on_click(move |_, _, cx| {
+                        if !crate::platform::sidebar_mode::blocked(cx) {
+                            crate::platform::sidebar_mode::toggle(cx);
+                        }
+                    })
+                    .child(
+                        icon(icon_name, 16., rest)
+                            .group_hover("t-sidebar-mode", move |s| s.text_color(on)),
+                    );
+                status_card(
+                    "t-sidebar-mode-card",
+                    button,
+                    CardSpec {
+                        icon: icon_name,
+                        title: t("app_menu.enter_sidebar_mode", cx),
+                        state: Some(t(
+                            if sidebar {
+                                "status_bar.card.on"
+                            } else {
+                                "status_bar.card.off"
+                            },
+                            cx,
+                        )),
+                        description: Some(t("app_menu.title_bar_card.sidebar_mode", cx)),
+                        extra: blocked
+                            .then(|| t("app_menu.title_bar_card.sidebar_mode_blocked", cx)),
+                        click: Some(label),
+                        right_click: None,
+                        click_label: t("status_bar.card.click", cx),
+                        right_click_label: t("status_bar.card.right_click", cx),
+                        action: None,
+                    },
+                )
+            };
+            // The assistant button in its `StatusBarHoverCard`.
+            let assistant = {
+                let session = self.session.clone();
+                let button = div()
+                    .id("t-assistant-wrap")
+                    .on_click(move |_, window, cx| {
+                        crate::dialogs::assistant::open(&session, window, cx)
+                    })
+                    .child(title_button(
+                        "t-assistant",
+                        |color| icon("sparkles", 16., color),
+                        false,
+                        &p,
+                    ));
+                status_card(
+                    "t-assistant-card",
+                    button,
+                    CardSpec {
+                        icon: "sparkles",
+                        title: t("assistant.title", cx),
+                        state: None,
+                        description: Some(t("assistant.empty_description", cx)),
+                        extra: None,
+                        click: Some(t("app_menu.title_bar_card.open_assistant", cx)),
+                        right_click: None,
+                        click_label: t("status_bar.card.click", cx),
+                        right_click_label: t("status_bar.card.right_click", cx),
+                        action: None,
+                    },
+                )
+            };
+            // The sidebar window layout: just search, the bell, theme, pin
+            // and the mode button.
+            let search_icon = {
+                let open_search = self.quick_search_navigate(cx);
+                div()
+                    .id("t-search-wrap")
+                    .on_click(move |_, window, cx| {
+                        crate::dialogs::quick_search::open(open_search.clone(), window, cx)
+                    })
+                    .child(title_icon(
+                        "t-search",
+                        "search",
+                        t("app_menu.quick_search", cx),
+                        &p,
+                    ))
+            };
             let toggle = entity.clone();
+            if sidebar {
+                return div()
+                    .flex()
+                    .flex_none()
+                    .h_full()
+                    .items_center()
+                    .gap(px(4.))
+                    .px(px(4.))
+                    .child(search_icon)
+                    .child(bell)
+                    .children(theme_toggle)
+                    .children(pin)
+                    .child(sidebar_button)
+                    .into_any_element();
+            }
             div()
                 .flex()
                 .flex_none()
@@ -782,28 +1056,10 @@ impl Shell {
                 .px(px(4.))
                 .child(quick_search)
                 .when(notification_center, |el| el.child(bell))
-                .child({
-                    let session = self.session.clone();
-                    div()
-                        .id("t-assistant-wrap")
-                        .on_click(move |_, window, cx| {
-                            crate::dialogs::assistant::open(&session, window, cx)
-                        })
-                        .child(title_icon(
-                            "t-assistant",
-                            "sparkles",
-                            t("assistant.title", cx),
-                            &p,
-                        ))
-                })
-                .child(theme_toggle)
+                .child(assistant)
+                .children(theme_toggle)
                 .children(pin)
-                .child(title_icon(
-                    "t-sidebar-mode",
-                    "fold-horizontal",
-                    t("app_menu.enter_sidebar_mode", cx),
-                    &p,
-                ))
+                .child(sidebar_button)
                 .child(div().mx(px(2.)).w(px(1.)).h(px(16.)).bg(p.get("border")))
                 .child(
                     div()
@@ -829,6 +1085,7 @@ impl Shell {
                             &p,
                         )),
                 )
+                .into_any_element()
         });
 
         let maximized = window.is_maximized();
@@ -874,14 +1131,17 @@ impl Shell {
                         false,
                         &p,
                     ))
-                    .child(window_button(
-                        "w-max",
-                        if maximized { "copy" } else { "square" },
-                        12.,
-                        WindowControlArea::Max,
-                        false,
-                        &p,
-                    ))
+                    // No maximize in the sidebar window (`setWindowMaximizable(false)`).
+                    .when(!sidebar, |el| {
+                        el.child(window_button(
+                            "w-max",
+                            if maximized { "copy" } else { "square" },
+                            12.,
+                            WindowControlArea::Max,
+                            false,
+                            &p,
+                        ))
+                    })
                     .child(window_button(
                         "w-close",
                         "x",

@@ -2,6 +2,8 @@
 //! (`StatusBarContextMenuContent`) and the zoom segment (`ZoomSegment`,
 //! `useAppZoomShortcuts`).
 
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use gpui::{
@@ -15,7 +17,7 @@ use vrcx_0_native_kit::dates::{
 };
 use vrcx_0_native_kit::i18n::t_with;
 use vrcx_0_native_kit::overlay::{
-    popover_header, Align, ContextMenu, HoverCard, MenuEntry, SubMenu,
+    popover_header, Align, ContextMenu, DropdownMenu, HoverCard, MenuEntry, SubMenu,
 };
 use vrcx_0_native_kit::panels::Toaster;
 use vrcx_0_runtime_host_desktop::notification::NotificationDoNotDisturbMode;
@@ -27,6 +29,9 @@ use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
 use vrcx_0_native_kit::theme::radius_lg;
 
 use super::*;
+
+/// A segment's click handler.
+type ClickHandler = Box<dyn Fn(&mut Window, &mut App)>;
 
 /// `AppStatusBar`'s `DEFAULT_VISIBILITY`.
 const DEFAULT_VISIBILITY: [(&str, bool); 10] = [
@@ -73,28 +78,69 @@ const ZOOM_TOAST_TIMEOUT: Duration = Duration::from_millis(1500);
 impl Shell {
     pub(super) fn status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let (vis, zoom_level) = {
+        Self::ensure_clocks(&self.session, cx);
+        let sidebar = crate::platform::sidebar_mode::sidebar_mode(cx);
+        let (vis, zoom_level, clock_n) = {
             let s = self.session.read(cx);
             (
                 visibility(&s.status_bar_visibility),
                 normalize_zoom(&s.zoom_level),
+                clock_count(&s.status_bar_clock_count),
             )
         };
         let shown = |key: &str| is_visible(&vis, key);
-        // Clocks, uptime and the proxy segment are not built yet.
+        // The sidebar window keeps the connection segments whatever the
+        // visibility says (`sidebarWindowMode || visibility.servers`).
+        let servers = (sidebar || shown("servers")).then(|| self.servers_segment(cx));
+        let realtime = (sidebar || shown("ws")).then(|| self.realtime_segment(cx));
+        let toggles = self.status_toggles(sidebar, cx);
+        let muted = p.get("muted-foreground");
+        if sidebar {
+            // `h-8 shrink-0 border-t px-2`.
+            return div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(32.))
+                .px(px(8.))
+                .border_t_1()
+                .border_color(p.get("border"))
+                .bg(p.get("vrcx-0-statusbar-surface"))
+                .text_size(px(text::XS))
+                .line_height(px(text::XS_LINE))
+                .children(servers)
+                .children(realtime)
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .ml_auto()
+                        .text_color(muted)
+                        .children(toggles),
+                )
+                .into_any_element();
+        }
         let zoom = shown("zoom").then(|| self.zoom_segment(zoom_level, cx));
-        // Now playing is not built yet.
+        let clocks = if shown("clocks") {
+            self.clock_segments(clock_n, cx)
+        } else {
+            Vec::new()
+        };
+        let uptime = shown("uptime").then(|| self.uptime_segment(cx));
         let left = [
-            shown("servers").then(|| self.servers_segment(cx)),
-            shown("ws").then(|| self.realtime_segment(cx)),
+            servers,
+            realtime,
             shown("vrchat").then(|| self.vrchat_segment(cx)),
             shown("steamvr").then(|| self.steamvr_segment(cx)),
             shown("instanceQueue")
                 .then(|| self.instance_queue_segment(cx))
                 .flatten(),
+            shown("nowPlaying")
+                .then(|| self.now_playing_segment(cx))
+                .flatten(),
         ];
-        let toggles = self.status_toggles(cx);
-        let muted = p.get("muted-foreground");
+        let tasks = self.background_task_segments(cx);
         let bar = div()
             .flex()
             .flex_none()
@@ -121,7 +167,10 @@ impl Shell {
                     .items_center()
                     .gap(px(4.))
                     .text_color(muted)
+                    .children(tasks)
+                    .children(clocks)
                     .children(zoom)
+                    .children(uptime)
                     .children(toggles),
             );
         let session = self.session.clone();
@@ -354,9 +403,11 @@ fn menu_entries(session: &Entity<Session>, cx: &App) -> Vec<MenuEntry> {
     let s = session.read(cx);
     let vis = visibility(&s.status_bar_visibility);
     let count = clock_count(&s.status_bar_clock_count);
-    // The proxy editor (`ProxySegment`) is not built yet.
+    let proxy_session = session.clone();
     let mut entries: Vec<MenuEntry> = vec![
-        Item::new(t("status_bar.modify_proxy_address", cx)).into(),
+        Item::new(t("status_bar.modify_proxy_address", cx))
+            .on_select(move |window, cx| open_proxy_editor(&proxy_session, window, cx))
+            .into(),
         MenuEntry::Separator,
     ];
     for (key, label) in VISIBILITY_MENU_ITEMS {
@@ -752,7 +803,30 @@ fn recovery_text(recovery: &Recovery, cx: &App) -> SharedString {
 /// retry time: the countdown that needs the 1s tick.
 pub(super) fn countdown_active(session: &Entity<Session>, cx: &App) -> bool {
     let s = session.read(cx);
-    s.status.interrupted && !s.ws_connected && s.status.retry_waiting && s.status.retry_at_ms > 0.
+    if s.status.interrupted
+        && !s.ws_connected
+        && s.status.retry_waiting
+        && s.status.retry_at_ms > 0.
+    {
+        return true;
+    }
+    // `useStatusNowMs`: the uptime and the track position tick every second,
+    // the clocks once a minute; the sidebar window has none of them.
+    if crate::platform::sidebar_mode::sidebar_mode(cx) {
+        return false;
+    }
+    let vis = visibility(&s.status_bar_visibility);
+    if is_visible(&vis, "uptime") {
+        return true;
+    }
+    if is_visible(&vis, "nowPlaying") && now_playing_running(&s.ancillary) {
+        return true;
+    }
+    if is_visible(&vis, "clocks") && clock_count(&s.status_bar_clock_count) > 0 {
+        let minute = (now_ms() / 60_000.) as i64;
+        return LAST_CLOCK_MINUTE.swap(minute, Ordering::Relaxed) != minute;
+    }
+    false
 }
 
 /// `formatInstanceQueueValue`.
@@ -1330,6 +1404,23 @@ fn toggle_button(
     } else {
         p.get("muted-foreground")
     };
+    toggle_button_colored(id, name, active, fg, p).when(busy, |el| el.opacity(0.5))
+}
+
+/// [`toggle_button`] with its own icon colour (`text-[var(--status-askme)]`);
+/// an idle button is always muted.
+fn toggle_button_colored(
+    id: &'static str,
+    name: &str,
+    active: bool,
+    color: Hsla,
+    p: &Palette,
+) -> Stateful<Div> {
+    let color = if active {
+        color
+    } else {
+        p.get("muted-foreground")
+    };
     let hover = if active {
         p.get("state-selected-hover-surface")
     } else {
@@ -1344,12 +1435,10 @@ fn toggle_button(
         .size(px(24.))
         .cursor_pointer()
         .when(active, |el| el.bg(p.get("state-selected-surface")))
-        .when(busy, |el| el.opacity(0.5))
         .hover(move |st| st.bg(hover))
-        .child(icon(name, 16., fg))
+        .child(icon(name, 16., color))
 }
 
-/// `ancillary` as a bool.
 fn flag(anc: &Value, pointer: &str) -> bool {
     anc.pointer(pointer)
         .and_then(Value::as_bool)
@@ -1416,7 +1505,7 @@ impl Shell {
     /// The icon buttons at the right end: `DesktopWidgetToggle`,
     /// `OfflineRecordIndicator`, `ChatboxToggle`, `DoNotDisturbMenu`,
     /// `GameIsolationToggle` and `BackgroundModeButton`.
-    fn status_toggles(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn status_toggles(&self, sidebar: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (anc, signed_in) = {
             let s = self.session.read(cx);
             (s.ancillary.clone(), !s.user_id.is_empty())
@@ -1428,8 +1517,11 @@ impl Shell {
         if flag(&anc, "/desktopWidgetState/supported") {
             out.push(self.desktop_widget_toggle(&anc, cx));
         }
-        if signed_in {
+        if signed_in && !sidebar {
             out.push(self.offline_record_indicator(cx));
+        }
+        if !sidebar && self.session.read(cx).pref_bool("proxyEnabled", false) {
+            out.push(self.proxy_segment(cx));
         }
         if available && anc.get("chatboxConfig").is_some_and(|c| c.is_object()) {
             out.push(self.chatbox_toggle(&anc, cx));
@@ -1558,17 +1650,72 @@ impl Shell {
             .into_any_element()
     }
 
-    /// `OfflineRecordIndicator`. The recorder's health probe and sync
-    /// progress (`useOfflineRecordStore`) have no native source yet, so it
-    /// shows the inactive cloud (`CloudOffIcon`, level `ok`); the click
-    /// (`setSystemHostOpen('offlineRecordOpen')`) has no native dialog.
+    /// `OfflineRecordIndicator`: the cloud icon follows the recorder's
+    /// health probe (`platform::background_tasks::feed_probe`); a click opens
+    /// the offline record dialog. The sync animation and the "pulling /
+    /// writing" label need the dialog's sync events and are not shown.
     fn offline_record_indicator(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let mut card = Card::new("cloud-off", t("offline_record.header", cx));
+        let user_id = self.session.read(cx).user_id.to_string();
+        let probe = crate::platform::background_tasks::feed_probe();
+        let (icon_name, level, message) = offline_indicator(probe.as_ref(), &user_id);
+        let color = match level {
+            HealthLevel::Ok => p.get("muted-foreground"),
+            HealthLevel::Warning => p.get("status-askme"),
+            HealthLevel::Error => p.get("status-busy"),
+        };
+        let mut card = Card::new(icon_name, t("offline_record.header", cx));
         card.description = Some(t("offline_record.tools_description", cx));
         card.click = Some(t("status_bar.card.offline_record_click", cx));
-        let button = toggle_button("sb-offline", "cloud-off", false, false, &p);
+        card.preview = message.map(|key| t(key, cx));
+        let session = self.session.clone();
+        let button = div()
+            .id("sb-offline")
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .size(px(24.))
+            .cursor_pointer()
+            .hover({
+                let hover = p.get("muted");
+                move |st| st.bg(hover)
+            })
+            .child(icon(icon_name, 16., color))
+            .on_click(move |_, window, cx| {
+                crate::dialogs::tools::open_dialog(&session, "offline-record", window, cx);
+            });
         status_card("sb-offline-card", button, card, Self::card_labels(cx)).into_any_element()
+    }
+
+    /// `ProxySegment`: the network icon (idle, active or warning tone), its
+    /// card, and a click that opens the proxy editor.
+    fn proxy_segment(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let (enabled, server, issue) = {
+            let s = self.session.read(cx);
+            (
+                s.pref_bool("proxyEnabled", false),
+                s.pref_str("proxyServer").to_string(),
+                !s.status.vrc_error.is_empty(),
+            )
+        };
+        let state = proxy_indicator(enabled, &server, issue);
+        let mut card = Card::new("network", t("status_bar.proxy", cx));
+        card.description = Some(match &state.server {
+            Some(server) => t_with(state.tooltip_key, &[("proxy", server.clone())], cx),
+            None => t(state.tooltip_key, cx),
+        });
+        card.click = Some(t("status_bar.card.proxy_click", cx));
+        let session = self.session.clone();
+        let color = if state.warning {
+            p.get("status-askme")
+        } else {
+            p.get("foreground")
+        };
+        let button = toggle_button_colored("sb-proxy", "network", state.active, color, &p)
+            .on_click(move |_, window, cx| open_proxy_editor(&session, window, cx));
+        status_card("sb-proxy-card", button, card, Self::card_labels(cx)).into_any_element()
     }
 
     /// `ChatboxToggle`.
@@ -2217,4 +2364,992 @@ fn set_game_isolation(
         move |h| h.set_game_isolation_enabled(next),
         cx,
     );
+}
+
+// ---------------------------------------------------------------------------
+// Clocks, uptime, now playing, the background tasks and the proxy editor.
+// ---------------------------------------------------------------------------
+
+/// The minute the 1s tick last redrew the clocks for.
+static LAST_CLOCK_MINUTE: AtomicI64 = AtomicI64::new(0);
+
+/// `appStartedAt`: `useState(Date.now)` of `AppStatusBar`.
+fn app_started_ms() -> f64 {
+    static STARTED: OnceLock<f64> = OnceLock::new();
+    *STARTED.get_or_init(now_ms)
+}
+
+/// The three clock timezones (`clocks`), loaded from `VRCX_statusBarClocks`.
+struct ClockState {
+    loading: bool,
+    loaded: bool,
+    offsets: Option<[i32; 3]>,
+}
+
+static CLOCKS: Mutex<ClockState> = Mutex::new(ClockState {
+    loading: false,
+    loaded: false,
+    offsets: None,
+});
+
+const CLOCKS_KEY: &str = "VRCX_statusBarClocks";
+
+/// `HOUR_MS`.
+const HOUR_MS: f64 = 3_600_000.;
+
+/// `normalizeUtcHour`: a whole hour in -12..=14 (0 for a non-number).
+fn normalize_utc_hour(value: f64) -> i32 {
+    if !value.is_finite() {
+        return 0;
+    }
+    // `Math.round` rounds halves up.
+    ((value + 0.5).floor() as i64).clamp(-12, 14) as i32
+}
+
+/// `parseClockOffset`: a saved entry is `{ offset }`, `{ timezone }`, a
+/// number, an hour string or `UTC+h[:mm]`. A zone name (an old IANA entry)
+/// needs the time zone database the web app gets from `Intl`, so it reads
+/// as UTC.
+fn parse_clock_offset(entry: &Value) -> i32 {
+    let value = match entry {
+        Value::Object(map) => map.get("offset").or_else(|| map.get("timezone")),
+        other => Some(other),
+    };
+    match value {
+        Some(Value::Number(n)) => normalize_utc_hour(n.as_f64().unwrap_or(0.)),
+        Some(Value::String(text)) => {
+            let text = text.trim();
+            if let Ok(hours) = text.parse::<i64>() {
+                return normalize_utc_hour(hours as f64);
+            }
+            let upper = text.to_ascii_uppercase();
+            let Some(rest) = upper.strip_prefix("UTC") else {
+                return 0;
+            };
+            let (sign, rest) = match rest.chars().next() {
+                Some('+') => (1., &rest[1..]),
+                Some('-') => (-1., &rest[1..]),
+                _ => return 0,
+            };
+            let mut parts = rest.splitn(2, ':');
+            let hours = parts.next().and_then(|h| h.parse::<u32>().ok());
+            let minutes = parts.next().map_or(Some(0), |m| m.parse::<u32>().ok());
+            match (hours, minutes) {
+                (Some(h), Some(m)) if rest.len() <= 5 => {
+                    normalize_utc_hour(sign * (f64::from(h) + f64::from(m) / 60.))
+                }
+                _ => 0,
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// `formatUtcHour`.
+fn format_utc_hour(offset: i32) -> String {
+    let hours = normalize_utc_hour(f64::from(offset));
+    format!("UTC{}{hours}", if hours >= 0 { "+" } else { "" })
+}
+
+/// `formatClock`: `HH:MM UTC+h`.
+fn format_clock(now: f64, offset: i32) -> String {
+    let shifted = now + f64::from(normalize_utc_hour(f64::from(offset))) * HOUR_MS;
+    let hours = (shifted / HOUR_MS).floor().rem_euclid(24.) as i64;
+    let minutes = (shifted / 60_000.).floor().rem_euclid(60.) as i64;
+    format!("{hours:02}:{minutes:02} {}", format_utc_hour(offset))
+}
+
+/// `createDefaultClocks`: the far side of the world, the local zone, UTC.
+fn default_clocks(local: i32) -> [i32; 3] {
+    [if local >= 0 { -5 } else { 9 }, local, 0]
+}
+
+/// JS truthiness of a saved clock entry.
+fn entry_present(entry: Option<&Value>) -> bool {
+    match entry {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.),
+        Some(Value::String(s)) => !s.is_empty(),
+        Some(_) => true,
+    }
+}
+
+/// The saved `VRCX_statusBarClocks` over the defaults.
+fn parse_clocks(raw: &str, local: i32) -> [i32; 3] {
+    let defaults = default_clocks(local);
+    let Ok(Value::Array(saved)) = serde_json::from_str::<Value>(raw) else {
+        return defaults;
+    };
+    if saved.is_empty() {
+        return defaults;
+    }
+    let mut out = defaults;
+    for (index, slot) in out.iter_mut().enumerate() {
+        if entry_present(saved.get(index)) {
+            *slot = parse_clock_offset(&saved[index]);
+        }
+    }
+    out
+}
+
+/// `-new Date().getTimezoneOffset() / 60`, normalized.
+fn local_utc_hour() -> i32 {
+    use chrono::Offset;
+    let seconds = chrono::Local::now().offset().fix().local_minus_utc();
+    normalize_utc_hour(f64::from(seconds) / 3600.)
+}
+
+/// `TIMEZONE_OPTIONS`: UTC-12 to UTC+14.
+fn timezone_labels() -> Vec<String> {
+    (-12..=14).map(format_utc_hour).collect()
+}
+
+/// `formatAppUptime`: `HH:MM:SS`, the hours not wrapped.
+fn format_app_uptime(ms: f64) -> String {
+    let total = (ms / 1000.).floor().max(0.) as u64;
+    format!(
+        "{:02}:{:02}:{:02}",
+        total / 3600,
+        total % 3600 / 60,
+        total % 60
+    )
+}
+
+/// The proxy button's look and card text (`resolveProxyIndicatorState`).
+#[derive(Debug, PartialEq, Eq)]
+struct ProxyIndicator {
+    /// The `STATUS_BAR_TOGGLE_ACTIVE` look (everything but disabled).
+    active: bool,
+    /// `status-askme` icon.
+    warning: bool,
+    tooltip_key: &'static str,
+    /// The `{proxy}` value of `status_bar.proxy_enabled_server`.
+    server: Option<String>,
+}
+
+fn proxy_indicator(enabled: bool, server: &str, network_issue: bool) -> ProxyIndicator {
+    let server = server.trim();
+    let (active, warning, tooltip_key, server) = if !enabled {
+        (false, false, "status_bar.proxy_disabled", None)
+    } else if network_issue {
+        (true, true, "status_bar.proxy_network_issue", None)
+    } else if server.is_empty() {
+        (true, false, "status_bar.proxy_enabled_direct", None)
+    } else {
+        (
+            true,
+            false,
+            "status_bar.proxy_enabled_server",
+            Some(server.to_string()),
+        )
+    };
+    ProxyIndicator {
+        active,
+        warning,
+        tooltip_key,
+        server,
+    }
+}
+
+/// `openProxyEditor`: loads the preferences when they are not there, then
+/// opens the proxy dialog.
+fn open_proxy_editor(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    let open = session.clone();
+    Session::ensure_preferences(
+        session,
+        "component.app_status_bar.toast.failed_to_update_proxy_settings",
+        cx,
+        move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                crate::dialogs::settings_proxy::open(&open, window, cx)
+            });
+        },
+    );
+}
+
+/// `OfflineRecordHealthLevel`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HealthLevel {
+    Ok,
+    Warning,
+    Error,
+}
+
+/// `resolveOfflineRecordHealth` over the probe's JSON.
+fn offline_health(probe: &Value, user_id: &str) -> Option<(HealthLevel, &'static str)> {
+    use HealthLevel::{Error, Ok, Warning};
+    let state = probe.get("state")?.as_str()?;
+    match state {
+        "notConfigured" => return None,
+        "unreachable" => return Some((Error, "offline_record.health.unreachable")),
+        "unauthorized" => return Some((Error, "offline_record.health.unauthorized")),
+        "clientTooOld" => return Some((Error, "offline_record.health.client_too_old")),
+        "loggerTooOld" => return Some((Error, "offline_record.health.logger_too_old")),
+        "badResponse" => return Some((Warning, "offline_record.health.bad_response")),
+        "betaRecorder" => return Some((Error, "offline_record.health.beta_recorder")),
+        "connected" => {}
+        _ => return None,
+    }
+    let status = probe.get("status")?;
+    let session = status
+        .get("session")
+        .and_then(|s| s.get("state"))
+        .and_then(Value::as_str)?;
+    let account = status.get("accountId").and_then(Value::as_str);
+    if session != "noCredentials"
+        && !user_id.is_empty()
+        && account.is_some_and(|id| !id.is_empty() && id != user_id)
+    {
+        return Some((Warning, "offline_record.health.account_mismatch"));
+    }
+    Some(match session {
+        "recording" => (Ok, "offline_record.health.recording"),
+        "loggingIn" => (Warning, "offline_record.health.logging_in"),
+        "reconnecting" => (Warning, "offline_record.health.reconnecting"),
+        "awaitingTwoFactor" => (Error, "offline_record.health.two_factor"),
+        "noCredentials" => (Error, "offline_record.health.no_credentials"),
+        "loginFailed" => (Error, "offline_record.health.login_failed"),
+        _ => return None,
+    })
+}
+
+/// `OfflineRecordIndicator`'s icon, level and card message.
+fn offline_indicator(
+    probe: Option<&Value>,
+    user_id: &str,
+) -> (&'static str, HealthLevel, Option<&'static str>) {
+    let health = probe.and_then(|p| offline_health(p, user_id));
+    let state = probe.and_then(|p| p.get("state")).and_then(Value::as_str);
+    let inactive = match (probe, state) {
+        (None, _) | (_, Some("notConfigured")) => true,
+        (Some(p), Some("connected")) => {
+            p.pointer("/status/session/state").and_then(Value::as_str) == Some("noCredentials")
+        }
+        _ => false,
+    };
+    let message = health.map(|(_, key)| key);
+    if inactive {
+        return ("cloud-off", HealthLevel::Ok, message);
+    }
+    let level = health.map_or(HealthLevel::Ok, |(level, _)| level);
+    if level == HealthLevel::Ok {
+        ("cloud", level, message)
+    } else {
+        ("cloud-exclamation-point", level, message)
+    }
+}
+
+/// `isFriendProfileLoadStatusVisible`.
+fn friend_profile_visible(status: &str) -> bool {
+    matches!(status, "running" | "cancelling" | "completed" | "cancelled")
+}
+
+/// `isMutualGraphSegmentVisible`.
+fn mutual_graph_visible(status: &str, owner: &str, current_user: &str) -> bool {
+    matches!(
+        status,
+        "running" | "cancelling" | "completed" | "cancelled" | "error"
+    ) && (owner.is_empty() || owner == current_user)
+}
+
+/// `MutualGraphSegment`'s `fetching`.
+fn mutual_graph_fetching(status: &str, processed: u64, total: u64) -> bool {
+    matches!(status, "running" | "cancelling")
+        || (status == "completed" && total > 0 && processed >= total)
+}
+
+/// `profileBackupPhaseKey`.
+fn backup_label_key(status: &crate::platform::background_tasks::BackupStatus) -> &'static str {
+    if status.state != "running" {
+        return if status.state == "retryable" {
+            "profile_backup.retryable_short"
+        } else {
+            "profile_backup.error_short"
+        };
+    }
+    match (status.phase.as_deref(), status.percent) {
+        (Some("deliver"), None) => "profile_backup.phase_finalize",
+        (Some("snapshot"), _) => "profile_backup.phase_snapshot",
+        (Some("package"), _) => "profile_backup.phase_package",
+        (Some("deliver"), _) => "profile_backup.phase_deliver",
+        _ if status.kind.as_deref() == Some("auto") => "profile_backup.automatic_running",
+        _ => "profile_backup.manual_running",
+    }
+}
+
+/// `profileBackupErrorKey`.
+fn backup_error_key(code: &str) -> &'static str {
+    match code {
+        "operationBusy" => "profile_backup.error.busy",
+        "deliveryPending" => "profile_backup.error.delivery_pending",
+        "pendingRestore" => "profile_backup.error.pending_restore",
+        "pendingDataDirMigration" => "data_dir_migration.error.pendingMigration",
+        "directoryUnavailable" => "profile_backup.error.directory_unavailable",
+        "permissionDenied" => "profile_backup.error.permission_denied",
+        "localDiskFull" => "profile_backup.error.local_disk_full",
+        "targetDiskFull" => "profile_backup.error.target_disk_full",
+        "deviceRemoved" => "profile_backup.error.device_removed",
+        "alreadyExists" => "profile_backup.error.already_exists",
+        "artifactMissing" => "profile_backup.error.backup_unavailable",
+        "snapshotFailed" => "profile_backup.error.snapshot_failed",
+        "packageFailed" => "profile_backup.error.package_failed",
+        "io" => "profile_backup.error.io",
+        _ => "profile_backup.error.unknown",
+    }
+}
+
+/// `NowPlayingProgress`: `elapsed / length`, the elapsed time counting up
+/// from `startedAt` while playing.
+fn now_playing_progress(np: &Value, now: f64) -> Option<String> {
+    let length = np.get("length").and_then(Value::as_f64).unwrap_or(0.);
+    if length <= 0. {
+        return None;
+    }
+    let paused = np.get("paused").and_then(Value::as_bool).unwrap_or(false);
+    let started = np
+        .get("startedAt")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let started_ms = match started {
+        Some(text) if !paused => chrono::DateTime::parse_from_rfc3339(text)
+            .ok()
+            .map(|d| d.timestamp_millis() as f64),
+        _ => None,
+    };
+    let position = np.get("position").and_then(Value::as_f64).unwrap_or(0.);
+    let advanced = started_ms.map_or(0., |s| ((now - s) / 1000.).floor());
+    let elapsed = (position + advanced).max(0.).min(length);
+    Some(format!(
+        "{} / {}",
+        format_duration(elapsed * 1000.),
+        format_duration(length * 1000.)
+    ))
+}
+
+/// A track that is playing with a known length: the position advances.
+fn now_playing_running(anc: &Value) -> bool {
+    let Some(np) = anc.get("nowPlaying") else {
+        return false;
+    };
+    let text = |k: &str| np.get(k).and_then(Value::as_str).filter(|s| !s.is_empty());
+    text("url").is_some()
+        && text("startedAt").is_some()
+        && !np.get("paused").and_then(Value::as_bool).unwrap_or(false)
+        && np.get("length").and_then(Value::as_f64).unwrap_or(0.) > 0.
+}
+
+/// A `StatusSegment` without the dot (`showDot={false}`): label and value,
+/// a ghost button when clickable.
+fn plain_segment(
+    id: &'static str,
+    lead: Option<AnyElement>,
+    label: SharedString,
+    label_color: Hsla,
+    value: Option<SharedString>,
+    clickable: bool,
+    p: &Palette,
+) -> Stateful<Div> {
+    let hover = p.get("muted");
+    let secondary = p.get("content-secondary");
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .h(px(24.))
+        .px(px(8.))
+        .when(clickable, |el| {
+            el.cursor_pointer().hover(move |s| s.bg(hover))
+        })
+        .children(lead)
+        .child(div().flex_none().text_color(label_color).child(label))
+        .when_some(value, |el, value| {
+            el.child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(secondary)
+                    .child(value),
+            )
+        })
+}
+
+impl Shell {
+    /// Reads `VRCX_statusBarClocks` once.
+    fn ensure_clocks(session: &Entity<Session>, cx: &mut Context<Self>) {
+        {
+            let mut state = CLOCKS.lock().unwrap_or_else(|e| e.into_inner());
+            if state.loaded || state.loading {
+                return;
+            }
+            state.loading = true;
+        }
+        let Some(backend) = session.read(cx).backend.clone() else {
+            CLOCKS.lock().unwrap_or_else(|e| e.into_inner()).loading = false;
+            return;
+        };
+        let session = session.clone();
+        cx.spawn(async move |_, cx| {
+            let saved = backend
+                .call(|h| h.config_string(CLOCKS_KEY, ""))
+                .await
+                .unwrap_or_default();
+            let offsets = parse_clocks(&saved, local_utc_hour());
+            {
+                let mut state = CLOCKS.lock().unwrap_or_else(|e| e.into_inner());
+                // A timezone picked while this loaded wins.
+                if state.offsets.is_none() {
+                    state.offsets = Some(offsets);
+                }
+                state.loaded = true;
+                state.loading = false;
+            }
+            cx.update(|cx| session.update(cx, |_, cx| cx.notify()));
+        })
+        .detach();
+    }
+
+    /// `ClocksSegment`: one ghost button per visible clock; a click opens the
+    /// timezone list above it.
+    fn clock_segments(&self, count: u8, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = theme(cx).palette().clone();
+        let offsets = {
+            let state = CLOCKS.lock().unwrap_or_else(|e| e.into_inner());
+            state
+                .offsets
+                .unwrap_or_else(|| default_clocks(local_utc_hour()))
+        };
+        let now = now_ms();
+        let labels = timezone_labels();
+        (0..usize::from(count.min(3)))
+            .map(|index| {
+                let offset = offsets[index];
+                let session = self.session.clone();
+                let trigger = Button::new(
+                    SharedString::from(format!("sb-clock-{index}")),
+                    format_clock(now, offset),
+                )
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .icon("clock")
+                .geometry(24., 8., 6.)
+                .text_color(p.get("muted-foreground"))
+                .hover_text_color(p.get("muted-foreground"));
+                DropdownMenu::new(
+                    SharedString::from(format!("sb-clock-menu-{index}")),
+                    trigger,
+                )
+                .side(Side::Top)
+                .align(Align::Center)
+                .width(144.)
+                .max_height(240.)
+                .label(t("status_bar.timezone", cx))
+                .radio_group(
+                    labels.clone(),
+                    Some((offset + 12) as usize),
+                    move |chosen, _, cx| {
+                        set_clock_timezone(&session, index, chosen as i32 - 12, cx)
+                    },
+                )
+                .into_any_element()
+            })
+            .collect()
+    }
+
+    /// `AppUptimeSegment`.
+    fn uptime_segment(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let value = format_app_uptime(now_ms() - app_started_ms());
+        let seg = plain_segment(
+            "sb-uptime",
+            None,
+            t("status_bar.app_uptime_short", cx),
+            p.get("muted-foreground"),
+            Some(value.into()),
+            false,
+            &p,
+        );
+        let tip = t("status_bar.app_uptime", cx);
+        with_tooltip("sb-uptime", seg, move |_, _| {
+            tip_column().child(tip.clone()).into_any_element()
+        })
+    }
+
+    /// `NowPlayingSegment`: the track the world's video player plays
+    /// (`ancillary.nowPlaying`); a click opens it, a right click copies the
+    /// link. The thumbnail in the tooltip is not shown.
+    fn now_playing_segment(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let p = theme(cx).palette().clone();
+        let anc = self.session.read(cx).ancillary.clone();
+        let np = anc.get("nowPlaying")?;
+        let text = |k: &str| {
+            np.get(k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let url = text("url")?;
+        let name = text("name");
+        let display_name = text("displayName");
+        let paused = np.get("paused").and_then(Value::as_bool).unwrap_or(false);
+        let progress = now_playing_progress(np, now_ms());
+        let lead = icon(
+            if paused { "pause" } else { "music" },
+            12.,
+            p.get("content-tertiary"),
+        )
+        .into_any_element();
+        let value: SharedString = name.clone().unwrap_or_else(|| url.clone()).into();
+        let seg = plain_segment(
+            "sb-now-playing",
+            Some(lead),
+            t("status_bar.now_playing", cx),
+            p.get("content-tertiary"),
+            Some(value),
+            true,
+            &p,
+        )
+        .max_w(px(384.))
+        .overflow_hidden()
+        .children(progress.map(|progress| {
+            div()
+                .flex_none()
+                .text_color(p.get("muted-foreground"))
+                .child(progress)
+        }))
+        .on_click({
+            let url = url.clone();
+            move |_, _, cx| {
+                if let Err(error) = vrcx_0_host_desktop::shell_actions::open_link(&url) {
+                    let message = error.to_string();
+                    let title = if message.trim().is_empty() {
+                        t(
+                            "component.app_status_bar.toast.failed_to_open_media_link",
+                            cx,
+                        )
+                        .to_string()
+                    } else {
+                        message
+                    };
+                    crate::entity::actions::toast(ToastKind::Error, title, cx);
+                }
+            }
+        })
+        .on_mouse_down(gpui::MouseButton::Right, {
+            let url = url.clone();
+            move |_, _, cx| {
+                cx.stop_propagation();
+                let done = t("component.app_status_bar.toast.media_link_copied", cx);
+                crate::entity::actions::copy_text(&url, done, cx);
+            }
+        });
+        let hint = t("status_bar.now_playing_hint", cx);
+        Some(with_tooltip("sb-now-playing", seg, move |_, cx| {
+            let muted = theme(cx).palette().get("muted-foreground");
+            tip_column()
+                .children(
+                    name.clone()
+                        .filter(|name| *name != url)
+                        .map(|name| div().font_weight(FontWeight::MEDIUM).child(name)),
+                )
+                .children(display_name.clone().map(|n| tip_muted(n, muted)))
+                .child(tip_muted(url.clone(), muted))
+                .child(tip_muted(hint.clone(), muted))
+                .into_any_element()
+        }))
+    }
+
+    /// `DataDirMigrationSegment`, `ProfileBackupSegment`,
+    /// `WorldCollectionImportSegment`, `FriendProfileLoadSegment` and
+    /// `MutualGraphSegment`: shown while their task runs or failed.
+    fn background_task_segments(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = theme(cx).palette().clone();
+        let muted = p.get("muted-foreground");
+        let destructive = p.get("destructive");
+        let tasks = crate::platform::background_tasks::snapshot();
+        let (anc, user_id) = {
+            let s = self.session.read(cx);
+            (s.ancillary.clone(), s.user_id.to_string())
+        };
+        let mut out = Vec::new();
+        let mut push = |id: &'static str,
+                        label: SharedString,
+                        color: Hsla,
+                        value: Option<SharedString>,
+                        tooltip: Option<SharedString>,
+                        on_click: Option<ClickHandler>| {
+            let clickable = on_click.is_some();
+            let mut seg = plain_segment(id, None, label, color, value, clickable, &p);
+            if let Some(on_click) = on_click {
+                seg = seg.on_click(move |_, window, cx| on_click(window, cx));
+            }
+            out.push(match tooltip {
+                Some(tip) => with_tooltip(id, seg, move |_, _| {
+                    tip_column().child(tip.clone()).into_any_element()
+                }),
+                None => seg.into_any_element(),
+            });
+        };
+        let percent = |value: Option<u64>| value.map(|v| SharedString::from(format!("{v}%")));
+
+        let data_dir = &tasks.data_dir;
+        if data_dir.visible() {
+            let error = data_dir.state == "error";
+            let label = if error {
+                t("data_dir_migration.error_short", cx)
+            } else {
+                t(
+                    &format!(
+                        "data_dir_migration.phase.{}",
+                        data_dir.phase.as_deref().unwrap_or("preparing")
+                    ),
+                    cx,
+                )
+            };
+            let tooltip = data_dir
+                .error_code
+                .as_ref()
+                .map(|code| t(&format!("data_dir_migration.error.{code}"), cx));
+            push(
+                "sb-data-dir",
+                label,
+                if error { destructive } else { muted },
+                percent(data_dir.percent),
+                tooltip,
+                None,
+            );
+        }
+
+        let backup = &tasks.backup;
+        if backup.state != "idle" && !backup.state.is_empty() {
+            let failed = backup.failed();
+            let value = if backup.state == "running" {
+                percent(backup.percent)
+            } else {
+                None
+            };
+            let tooltip = backup
+                .error_code
+                .as_deref()
+                .map(|code| t(backup_error_key(code), cx));
+            let session = self.session.clone();
+            push(
+                "sb-profile-backup",
+                t(backup_label_key(backup), cx),
+                if failed { destructive } else { muted },
+                value,
+                tooltip,
+                failed.then(|| {
+                    Box::new(move |window: &mut Window, cx: &mut App| {
+                        crate::dialogs::tools::open_dialog(&session, "profile-backup", window, cx);
+                    }) as Box<dyn Fn(&mut Window, &mut App)>
+                }),
+            );
+        }
+
+        if tasks.collection.active {
+            push(
+                "sb-collection-import",
+                t_with(
+                    "status_bar.world_collection_importing",
+                    &[
+                        ("progress", tasks.collection.progress.to_string()),
+                        ("total", tasks.collection.total.to_string()),
+                    ],
+                    cx,
+                ),
+                muted,
+                None,
+                None,
+                None,
+            );
+        }
+
+        if let Some(load) = anc.get("friendProfileLoadStatus") {
+            let status = load.get("status").and_then(Value::as_str).unwrap_or("");
+            if friend_profile_visible(status) {
+                let n = |k: &str| load.get(k).and_then(Value::as_u64).unwrap_or(0);
+                let (processed, total) = (n("processed"), n("total"));
+                let (label_key, tip_key) = match status {
+                    "cancelling" => (
+                        "view.friend_list.description.cancelling",
+                        "view.friend_list.description.cancelling",
+                    ),
+                    "cancelled" => (
+                        "view.friend_list.loading.loading_friend_details",
+                        "view.friend_list.success.friend_detail_loading_cancelled",
+                    ),
+                    _ => (
+                        "view.friend_list.loading.loading_friend_details",
+                        "view.friend_list.loading.loading_friend_details",
+                    ),
+                };
+                push(
+                    "sb-friend-load",
+                    t(label_key, cx),
+                    muted,
+                    (total > 0).then(|| format!("{processed}/{total}").into()),
+                    Some(t(tip_key, cx)),
+                    None,
+                );
+            }
+        }
+
+        if let Some(graph) = anc.get("mutualGraphFetchStatus") {
+            let status = graph.get("status").and_then(Value::as_str).unwrap_or("");
+            let owner = graph
+                .get("ownerUserId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            if mutual_graph_visible(status, owner, &user_id) {
+                let n = |k: &str| graph.get(k).and_then(Value::as_u64).unwrap_or(0);
+                let (processed, total) = (n("processedFriends"), n("totalFriends"));
+                let fetching = mutual_graph_fetching(status, processed, total);
+                let tooltip = match status {
+                    "error" => graph
+                        .get("lastError")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|e| !e.is_empty())
+                        .map(|e| SharedString::from(e.to_string()))
+                        .unwrap_or_else(|| {
+                            t("view.charts.toast.failed_to_fetch_mutual_friends_graph", cx)
+                        }),
+                    "cancelled" => t(
+                        "view.charts.label.mutual_graph_fetch_cancelled_the_cached_graph_was_not_replaced",
+                        cx,
+                    ),
+                    _ => t("status_bar.mutual_graph_progress", cx),
+                };
+                push(
+                    "sb-mutual-graph",
+                    t(
+                        if fetching {
+                            "status_bar.mutual_graph_fetching"
+                        } else {
+                            "status_bar.mutual_graph"
+                        },
+                        cx,
+                    ),
+                    muted,
+                    (total > 0).then(|| format!("{processed}/{total}").into()),
+                    Some(tooltip),
+                    None,
+                );
+            }
+        }
+        out
+    }
+}
+
+/// `updateClockTimezone`: stores one clock's offset and saves all three.
+fn set_clock_timezone(session: &Entity<Session>, index: usize, offset: i32, cx: &mut App) {
+    let offsets = {
+        let mut state = CLOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut offsets = state
+            .offsets
+            .unwrap_or_else(|| default_clocks(local_utc_hour()));
+        offsets[index.min(2)] = normalize_utc_hour(f64::from(offset));
+        state.offsets = Some(offsets);
+        offsets
+    };
+    let json = Value::Array(
+        offsets
+            .iter()
+            .map(|offset| serde_json::json!({ "offset": offset }))
+            .collect(),
+    )
+    .to_string();
+    session.update(cx, |s, cx| {
+        s.set_config_or(
+            vec![(CLOCKS_KEY, json)],
+            "component.app_status_bar.toast.failed_to_save_status_bar_clocks",
+            cx,
+        );
+        cx.notify();
+    });
+}
+
+#[cfg(test)]
+mod segment_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn clock_offsets_parse_like_the_web_app() {
+        assert_eq!(parse_clock_offset(&json!({"offset": 9})), 9);
+        assert_eq!(parse_clock_offset(&json!({"timezone": "UTC-5"})), -5);
+        assert_eq!(parse_clock_offset(&json!("UTC+5:30")), 6);
+        assert_eq!(parse_clock_offset(&json!("+3")), 3);
+        assert_eq!(parse_clock_offset(&json!(99)), 14);
+        assert_eq!(parse_clock_offset(&json!(-40)), -12);
+        assert_eq!(parse_clock_offset(&json!("Asia/Tokyo")), 0);
+        assert_eq!(parse_clock_offset(&json!(null)), 0);
+    }
+
+    #[test]
+    fn clocks_format_in_their_zone() {
+        // 2024-01-01 23:30 UTC.
+        let now = 1_704_151_800_000.;
+        assert_eq!(format_clock(now, 0), "23:30 UTC+0");
+        assert_eq!(format_clock(now, 9), "08:30 UTC+9");
+        assert_eq!(format_clock(now, -5), "18:30 UTC-5");
+        assert_eq!(format_utc_hour(20), "UTC+14");
+        assert_eq!(timezone_labels().len(), 27);
+    }
+
+    #[test]
+    fn saved_clocks_fill_over_the_defaults() {
+        assert_eq!(default_clocks(2), [-5, 2, 0]);
+        assert_eq!(default_clocks(-8), [9, -8, 0]);
+        assert_eq!(parse_clocks("", 2), [-5, 2, 0]);
+        assert_eq!(parse_clocks("[]", 2), [-5, 2, 0]);
+        assert_eq!(parse_clocks(r#"[{"offset":3},{"offset":7}]"#, 2), [3, 7, 0]);
+        // A saved 0 is falsy in the web app and keeps the default.
+        assert_eq!(
+            parse_clocks(r#"[0,{"offset":4},{"offset":-3}]"#, 2),
+            [-5, 4, -3]
+        );
+    }
+
+    #[test]
+    fn uptime_does_not_wrap_the_hours() {
+        assert_eq!(format_app_uptime(0.), "00:00:00");
+        assert_eq!(format_app_uptime(3_725_000.), "01:02:05");
+        assert_eq!(format_app_uptime(100. * 3_600_000.), "100:00:00");
+        assert_eq!(format_app_uptime(-5.), "00:00:00");
+    }
+
+    #[test]
+    fn the_proxy_indicator_follows_the_settings() {
+        let off = proxy_indicator(false, "x", false);
+        assert!(!off.active && off.tooltip_key == "status_bar.proxy_disabled");
+        let issue = proxy_indicator(true, "x", true);
+        assert!(issue.warning && issue.tooltip_key == "status_bar.proxy_network_issue");
+        let direct = proxy_indicator(true, "  ", false);
+        assert_eq!(direct.tooltip_key, "status_bar.proxy_enabled_direct");
+        let server = proxy_indicator(true, " 127.0.0.1:7890 ", false);
+        assert_eq!(server.server.as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(server.tooltip_key, "status_bar.proxy_enabled_server");
+    }
+
+    #[test]
+    fn offline_record_health_levels() {
+        let probe = |v: Value| offline_health(&v, "usr_a");
+        assert_eq!(probe(json!({"state":"notConfigured"})), None);
+        assert_eq!(
+            probe(json!({"state":"unreachable","message":"x"})),
+            Some((HealthLevel::Error, "offline_record.health.unreachable"))
+        );
+        assert_eq!(
+            probe(json!({"state":"badResponse"})),
+            Some((HealthLevel::Warning, "offline_record.health.bad_response"))
+        );
+        let connected = |session: &str, account: &str| json!({"state":"connected","status":{"session":{"state":session},"accountId":account}});
+        assert_eq!(
+            probe(connected("recording", "usr_a")),
+            Some((HealthLevel::Ok, "offline_record.health.recording"))
+        );
+        assert_eq!(
+            probe(connected("recording", "usr_b")),
+            Some((
+                HealthLevel::Warning,
+                "offline_record.health.account_mismatch"
+            ))
+        );
+        assert_eq!(
+            probe(connected("noCredentials", "usr_b")),
+            Some((HealthLevel::Error, "offline_record.health.no_credentials"))
+        );
+    }
+
+    #[test]
+    fn the_offline_icon_follows_the_probe() {
+        let user = "usr_a";
+        assert_eq!(offline_indicator(None, user).0, "cloud-off");
+        let none = json!({"state":"notConfigured"});
+        assert_eq!(offline_indicator(Some(&none), user).0, "cloud-off");
+        let ok = json!({"state":"connected","status":{"session":{"state":"recording"},"accountId":"usr_a"}});
+        assert_eq!(offline_indicator(Some(&ok), user).0, "cloud");
+        let down = json!({"state":"unreachable","message":""});
+        let (icon, level, _) = offline_indicator(Some(&down), user);
+        assert_eq!(
+            (icon, level),
+            ("cloud-exclamation-point", HealthLevel::Error)
+        );
+        let signed_out =
+            json!({"state":"connected","status":{"session":{"state":"noCredentials"}}});
+        assert_eq!(offline_indicator(Some(&signed_out), user).0, "cloud-off");
+    }
+
+    #[test]
+    fn task_segment_visibility() {
+        assert!(friend_profile_visible("completed"));
+        assert!(!friend_profile_visible("idle"));
+        assert!(mutual_graph_visible("error", "", "usr_a"));
+        assert!(mutual_graph_visible("running", "usr_a", "usr_a"));
+        assert!(!mutual_graph_visible("running", "usr_b", "usr_a"));
+        assert!(!mutual_graph_visible("idle", "", "usr_a"));
+        assert!(mutual_graph_fetching("completed", 5, 5));
+        assert!(!mutual_graph_fetching("completed", 3, 5));
+        assert!(mutual_graph_fetching("cancelling", 0, 0));
+    }
+
+    #[test]
+    fn backup_labels_follow_the_phase() {
+        use crate::platform::background_tasks::BackupStatus;
+        let status = |v: Value| BackupStatus::from_value(&v);
+        assert_eq!(
+            backup_label_key(&status(json!({"state":"running","phase":"deliver"}))),
+            "profile_backup.phase_finalize"
+        );
+        assert_eq!(
+            backup_label_key(&status(
+                json!({"state":"running","phase":"deliver","percent":3})
+            )),
+            "profile_backup.phase_deliver"
+        );
+        assert_eq!(
+            backup_label_key(&status(json!({"state":"running","kind":"auto"}))),
+            "profile_backup.automatic_running"
+        );
+        assert_eq!(
+            backup_label_key(&status(json!({"state":"retryable"}))),
+            "profile_backup.retryable_short"
+        );
+        assert_eq!(backup_error_key("nope"), "profile_backup.error.unknown");
+    }
+
+    #[test]
+    fn now_playing_counts_up_while_playing() {
+        let np = json!({"length": 200, "position": 10, "paused": false,
+            "startedAt": "2024-01-01T00:00:00Z"});
+        let start = 1_704_067_200_000.;
+        assert_eq!(
+            now_playing_progress(&np, start + 5_000.).as_deref(),
+            Some("00:15 / 03:20")
+        );
+        // Clamped to the length.
+        assert_eq!(
+            now_playing_progress(&np, start + 999_000.).as_deref(),
+            Some("03:20 / 03:20")
+        );
+        let paused = json!({"length": 200, "position": 10, "paused": true,
+            "startedAt": "2024-01-01T00:00:00Z"});
+        assert_eq!(
+            now_playing_progress(&paused, start + 50_000.).as_deref(),
+            Some("00:10 / 03:20")
+        );
+        assert_eq!(now_playing_progress(&json!({"length": 0}), 0.), None);
+        assert!(now_playing_running(
+            &json!({"nowPlaying": {"url":"u","startedAt":"s","length":9}})
+        ));
+        assert!(!now_playing_running(
+            &json!({"nowPlaying": {"url":"u","length":9}})
+        ));
+    }
 }

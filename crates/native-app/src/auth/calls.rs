@@ -19,6 +19,76 @@ use crate::entity::modal::{confirm, Confirm};
 /// sign-in succeeded before it gives the form back.
 const FINISH_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// `SAVED_PASSWORD_TOAST_TIMEOUT_MS`.
+const SAVED_PASSWORD_TOAST_TIMEOUT: Duration = Duration::from_secs(12);
+
+/// Whether `snapshot` holds a saved password for `user_id`
+/// (`offerToClearSavedPassword`'s `hasSavedPassword`).
+#[allow(dead_code)] // Called once the login page has QR (device) sign-in.
+pub(crate) fn has_saved_password(snapshot: &SavedAuthSnapshot, user_id: &str) -> bool {
+    !user_id.is_empty()
+        && snapshot
+            .saved_credentials_list
+            .iter()
+            .any(|c| c.user.id == user_id && c.has_login_credentials)
+}
+
+/// `offerToClearSavedPassword`: after a QR (device) sign-in, an info toast
+/// with a "Clear" action when the account still has a saved password
+/// (`appVrchatAuthSavedPasswordClear`).
+#[allow(dead_code)] // Called once the login page has QR (device) sign-in.
+pub(crate) fn offer_to_clear_saved_password(
+    backend: crate::backend::Backend,
+    snapshot: &SavedAuthSnapshot,
+    user_id: &str,
+    cx: &mut App,
+) {
+    if !has_saved_password(snapshot, user_id) {
+        return;
+    }
+    let Some(toaster) = cx
+        .try_global::<crate::entity::actions::EntityActions>()
+        .and_then(|a| a.toaster.clone())
+    else {
+        return;
+    };
+    let user_id = user_id.to_string();
+    let options = vrcx_0_native_kit::panels::ToastOptions::new(
+        ToastKind::Info,
+        t("device_login.saved_password.title", cx),
+    )
+    .description(t("device_login.saved_password.description", cx))
+    .timeout(Some(SAVED_PASSWORD_TOAST_TIMEOUT))
+    .action(t("device_login.saved_password.clear", cx), move |_, cx| {
+        let (backend, user_id) = (backend.clone(), user_id.clone());
+        cx.spawn(async move |cx| {
+            let result = backend
+                .call(move |h| h.clear_saved_password(user_id).map_err(|e| e.to_string()))
+                .await
+                .unwrap_or_else(|| Err(String::new()));
+            cx.update(|cx| match result {
+                Ok(_) => toast(
+                    ToastKind::Success,
+                    t("device_login.saved_password.cleared", cx),
+                    cx,
+                ),
+                Err(message) => {
+                    let title = if message.trim().is_empty() {
+                        t("common.error.action_failed", cx).to_string()
+                    } else {
+                        message
+                    };
+                    toast(ToastKind::Error, title, cx);
+                }
+            });
+        })
+        .detach();
+    });
+    toaster.update(cx, |toaster, cx| {
+        toaster.show(options, cx);
+    });
+}
+
 /// The saved accounts of a snapshot (`savedCredentialsList`), the ones with
 /// a saved password first (`partitionSavedAccounts`).
 pub(super) fn accounts_of(snapshot: &SavedAuthSnapshot) -> Vec<Account> {

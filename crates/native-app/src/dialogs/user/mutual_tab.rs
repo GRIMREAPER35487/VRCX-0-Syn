@@ -5,8 +5,9 @@
 //! (`hydrateMutualFriendRows`), filtered (`filterRows`) and sorted
 //! (`sortMutualFriendRows`).
 //!
-//! The graph view (`UserDialogMutualGraph`) is not ported, so the list /
-//! graph toggle is left out.
+//! The list / graph toggle (`readUserDialogMutualView`) switches to
+//! `UserDialogMutualGraph`, the ego graph of the shown rows
+//! (`mutual_graph::ego`), with the "build the graph" hint.
 
 use std::collections::HashMap;
 
@@ -22,7 +23,8 @@ use vrcx_0_native_kit::entity_dialog::{auto_fill_columns, entity_dialog_tab_cont
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::{user_facing_error, Empty};
 use vrcx_0_native_kit::page::{
-    toolbar_refresh_button, toolbar_search_state, toolbar_status, ToolbarSearch,
+    toolbar_refresh_button, toolbar_search_state, toolbar_segmented, toolbar_status, SegmentOption,
+    ToolbarSearch,
 };
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
@@ -30,8 +32,37 @@ use super::activity_tab::select_control;
 use super::UserDialog;
 use crate::entity::actions::open_user;
 use crate::entity::user::{image_url, status_dot, trust_color, UserListItem};
+use crate::mutual_graph::ego::{EgoGraph, EgoRow, NODE_IMAGE_RESOLUTION};
 use crate::roster::{locale_compare, status_of, Kind, Presence, Section, Trust};
 use crate::session::Session;
+
+/// `STORAGE_KEYS.userDialogMutualView`.
+const VIEW_KEY: &str = "VRCX_0_UserDialogMutualView";
+
+/// `UserDialogMutualView`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MutualView {
+    List,
+    Graph,
+}
+
+impl MutualView {
+    /// `readUserDialogMutualView`: anything but `graph` is the list.
+    fn parse(raw: &str) -> MutualView {
+        if raw.trim() == "graph" {
+            MutualView::Graph
+        } else {
+            MutualView::List
+        }
+    }
+
+    fn stored(self) -> &'static str {
+        match self {
+            MutualView::List => "list",
+            MutualView::Graph => "graph",
+        }
+    }
+}
 
 /// `UNDISCLOSED_MUTUAL_FRIEND_ID`.
 const UNDISCLOSED_MUTUAL_FRIEND_ID: &str = "usr_00000000-0000-0000-0000-000000000000";
@@ -52,7 +83,10 @@ pub(super) fn mutual_tab(
             view
         }
     };
+    // A column, so the graph view can fill the tab (`flex min-h-0 flex-col`).
     entity_dialog_tab_content("user-dialog-mutual")
+        .flex()
+        .flex_col()
         .child(view)
         .into_any_element()
 }
@@ -93,6 +127,9 @@ pub struct MutualTab {
     status: Status,
     error: String,
     sort: Sort,
+    view: MutualView,
+    /// The graph view's entity, made when it is first shown.
+    graph: Option<Entity<EgoGraph>>,
     query: String,
     search: Entity<InputState>,
     /// `$friendNumber` of the friends, from the runtime's roster snapshot.
@@ -156,6 +193,8 @@ impl MutualTab {
             status: Status::Running,
             error: String::new(),
             sort: Sort::Alphabetical,
+            view: MutualView::List,
+            graph: None,
             query: String::new(),
             search,
             friend_numbers: HashMap::new(),
@@ -163,7 +202,38 @@ impl MutualTab {
             _subscriptions: subscriptions,
         };
         tab.load(cx);
+        tab.load_view(cx);
         tab
+    }
+
+    /// `readUserDialogMutualView`.
+    fn load_view(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let stored = backend.call(|h| h.config_string(VIEW_KEY, "")).await;
+            let Some(stored) = stored else {
+                return;
+            };
+            let _ = this.update(cx, |tab, cx| {
+                tab.view = MutualView::parse(&stored);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `writeUserDialogMutualView`.
+    fn set_view(&mut self, view: MutualView, cx: &mut Context<Self>) {
+        if self.view == view {
+            return;
+        }
+        self.view = view;
+        self.session.update(cx, |s, cx| {
+            s.set_config(vec![(VIEW_KEY, view.stored().to_string())], cx)
+        });
+        cx.notify();
     }
 
     /// `loadTab('mutual', { force })`.
@@ -633,6 +703,31 @@ impl Render for MutualTab {
                 }
             },
         );
+        // `ToolbarSegmented` (icon only): list or graph.
+        let view_options = [
+            SegmentOption::new(t("dialog.user.mutual_friends.view.list", cx)).icon("list"),
+            SegmentOption::new(t("view.charts.mutual_friend.tab_label", cx)).icon("waypoints"),
+        ];
+        let on_view = this.clone();
+        let view_toggle = toolbar_segmented(
+            "user-mutual-view",
+            &view_options,
+            Some(usize::from(self.view == MutualView::Graph)),
+            true,
+            move |index, _, cx| {
+                let view = if index == 1 {
+                    MutualView::Graph
+                } else {
+                    MutualView::List
+                };
+                on_view.update(cx, |t, cx| t.set_view(view, cx));
+            },
+        );
+        let show_graph = self.view == MutualView::Graph
+            && (!running || !self.rows.is_empty())
+            && self.error.is_empty()
+            && !visible.is_empty();
+        let show_graph_view = self.view == MutualView::Graph;
         let on_clear = this.clone();
         let on_refresh = this.clone();
         let header = div()
@@ -649,7 +744,8 @@ impl Render for MutualTab {
                     .min_w_0()
                     .items_center()
                     .gap(px(8.))
-                    .child(sort_select),
+                    .child(view_toggle)
+                    .when(!show_graph_view, |el| el.child(sort_select)),
             )
             .when(!query.is_empty(), |el| {
                 el.child(toolbar_status(format!("{}/{}", visible.len(), total), cx))
@@ -673,6 +769,48 @@ impl Render for MutualTab {
                     cx,
                 ),
             ));
+
+        // `UserDialogMutualGraph`: the ego graph of the shown rows.
+        if show_graph {
+            let ego_rows: Vec<EgoRow> = visible
+                .iter()
+                .map(|r| EgoRow {
+                    id: r.id.clone(),
+                    name: r.name(),
+                    image_url: if r.icon_url.is_empty() {
+                        String::new()
+                    } else {
+                        image_url(&r.icon_url, NODE_IMAGE_RESOLUTION, &endpoint)
+                    },
+                })
+                .collect();
+            let graph = match self.graph.clone() {
+                Some(graph) => {
+                    graph.update(cx, |graph, cx| graph.set_rows(ego_rows, cx));
+                    graph
+                }
+                None => {
+                    let session = self.session.clone();
+                    // `onBeforeNavigate={closeDialog}`.
+                    let before: crate::entity::location::WindowAction =
+                        std::rc::Rc::new(|window, cx| {
+                            crate::dialogs::host::close(super::DIALOG_ID, window, cx)
+                        });
+                    let graph = cx.new(|cx| EgoGraph::new(session, ego_rows, before, cx));
+                    self.graph = Some(graph.clone());
+                    graph
+                }
+            };
+            return div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .gap(px(8.))
+                .child(header)
+                .child(graph)
+                .into_any_element();
+        }
 
         // `EntityList` / `EntityListState`.
         let body: AnyElement = if !self.error.is_empty() {
@@ -727,10 +865,12 @@ impl Render for MutualTab {
         div()
             .flex()
             .flex_col()
+            .flex_none()
             .min_h_0()
             .gap(px(8.))
             .child(header)
             .child(body)
+            .into_any_element()
     }
 }
 

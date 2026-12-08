@@ -8,11 +8,16 @@
 //! the data rules in `model.rs`.
 
 mod actions;
+mod center;
+mod center_model;
 mod emoji;
 mod media;
 mod model;
 mod rows;
+mod tracker;
 mod translation;
+
+pub use center::{drawer, install, toggle};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -125,6 +130,9 @@ pub struct NotificationsPage {
     expanded: HashSet<String>,
     marking_all: bool,
     can_mark_all: bool,
+    /// The notification center drawer's list (`VrcNotificationCenterHost`):
+    /// reloads go through `refreshVrcNotificationsForCurrentUser`.
+    drawer: bool,
     /// Cached profiles' icons by user id (`loadNotificationActorProfile`),
     /// the ids already asked for and the ones the current render lacks.
     profiles: Rc<RefCell<HashMap<String, String>>>,
@@ -182,6 +190,7 @@ impl NotificationsPage {
             expanded: HashSet::new(),
             marking_all: false,
             can_mark_all: false,
+            drawer: false,
             profiles: Rc::default(),
             requested: HashSet::new(),
             missing: RefCell::default(),
@@ -402,7 +411,57 @@ impl NotificationsPage {
 
     /// `reload`: the toolbar's refresh and what an action calls when done.
     pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.drawer {
+            return self.refresh(cx);
+        }
         self.load_rows(false, true, cx);
+    }
+
+    /// `refreshVrcNotificationsForCurrentUser`: `appNotificationSync` pulls
+    /// VRChat's notifications into the database, then the rows are read. A
+    /// failed sync still reads them, then reports.
+    pub(super) fn refresh(&mut self, cx: &mut Context<Self>) {
+        let backend = {
+            let s = self.session.read(cx);
+            s.backend
+                .clone()
+                .filter(|_| s.ready() && !s.user_id.is_empty())
+        };
+        let Some(backend) = backend else {
+            return self.load_rows(false, true, cx);
+        };
+        self.load = Load::Running;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(|h| async move {
+                    h.sync_notifications()
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                })
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.load_rows(false, true, cx);
+                if let Some(Err(message)) = result {
+                    let text = if message.trim().is_empty() {
+                        t(
+                            "host.vrc_notification_center.toast.failed_to_refresh_notifications",
+                            cx,
+                        )
+                        .to_string()
+                    } else {
+                        message
+                    };
+                    crate::entity::actions::toast(
+                        vrcx_0_native_kit::panels::ToastKind::Error,
+                        text,
+                        cx,
+                    );
+                }
+            });
+        })
+        .detach();
     }
 
     /// `loadOlderVrcNotificationsForCurrentUser`.

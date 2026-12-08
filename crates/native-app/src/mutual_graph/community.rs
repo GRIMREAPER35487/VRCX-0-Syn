@@ -291,6 +291,17 @@ pub fn louvain(node_count: usize, links: &[(usize, usize)], resolution: f64) -> 
 /// first, then by their raw id), the first few named, each labelled by its
 /// best-connected member.
 pub fn assign_communities(graph: &Graph, named_limit: usize, min_named: usize) -> Assignment {
+    assign_communities_with(graph, named_limit, min_named, 1.)
+}
+
+/// [`assign_communities`] with Louvain's `resolution` (the user dialog's
+/// ego graph uses 0.6).
+pub fn assign_communities_with(
+    graph: &Graph,
+    named_limit: usize,
+    min_named: usize,
+    resolution: f64,
+) -> Assignment {
     let mut assignment = Assignment::default();
     if graph.nodes.is_empty() {
         return assignment;
@@ -298,7 +309,7 @@ pub fn assign_communities(graph: &Graph, named_limit: usize, min_named: usize) -
     let raw: Vec<String> = if graph.links.is_empty() {
         vec!["isolated".to_string(); graph.nodes.len()]
     } else {
-        louvain(graph.nodes.len(), &graph.links, 1.)
+        louvain(graph.nodes.len(), &graph.links, resolution)
             .iter()
             .map(|c| c.to_string())
             .collect()

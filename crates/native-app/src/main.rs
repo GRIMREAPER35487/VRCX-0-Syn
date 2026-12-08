@@ -293,6 +293,8 @@ fn main() {
                 .expect("window");
             // Tray, close to tray, start minimized, autostart, deep links.
             platform::init(&session, &backend, main_window.into(), cx);
+            // Notification sync, unseen dots, desktop toast clicks, cooldowns.
+            notifications::install(&session, cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

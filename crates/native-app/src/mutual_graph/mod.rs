@@ -18,13 +18,15 @@
 //! backend calls and the fetch status) and [`panels`] (HUD, legend, node
 //! card, settings sheet, stage overlays).
 
-mod community;
+pub mod community;
+pub mod context;
+pub mod ego;
 mod fetch;
 mod label_placement;
 mod layout;
-mod model;
+pub mod model;
 mod panels;
-mod strangers;
+pub mod strangers;
 mod view;
 
 use std::cell::Cell;
@@ -724,6 +726,12 @@ impl MutualGraphPage {
     /// state's link). The runtime paces the requests.
     fn fetch_graph(&mut self, cx: &mut Context<Self>) {
         if self.user_id.is_empty() || self.fetch_status.is_active() || self.starting {
+            return;
+        }
+        // The player list is checking a room's mutual friends.
+        if context::room_scan_running() {
+            let title = t("mutual_graph_hint.room_scan_running", cx);
+            toast(ToastKind::Info, title, cx);
             return;
         }
         let Some(backend) = self.session.read(cx).backend.clone() else {

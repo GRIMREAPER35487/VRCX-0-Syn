@@ -12,6 +12,7 @@ pub mod instance;
 pub mod location;
 pub mod memo;
 pub mod modal;
+pub mod recent_action;
 pub mod text;
 pub mod user;
 

@@ -25,7 +25,7 @@ use super::{s, UserDialog};
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::friend_actions;
-use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
+use crate::entity::modal::{confirm, Confirm};
 use crate::roster::Place;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -798,46 +798,46 @@ pub(super) fn boop(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App)
     friend_actions::boop(&user_id, &name, window, cx);
 }
 
-/// `editMemo`: the memo in a prompt, saved with `memo_save_user`.
+/// `editMemo`: the note and memo dialog ([`super::note_memo`]); what it saves
+/// lands in the profile (`setBaseProfile`) and the memo, when the dialog
+/// still shows that user.
 pub(super) fn edit_memo(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
     let d = this.read(cx);
-    let (user_id, memo) = (d.user_id.clone(), d.memo.clone());
-    let options = Prompt {
-        title: t("dialog.user.info.memo", cx).to_string(),
-        description: label(d),
-        input_value: memo,
-        confirm_text: t("common.actions.save", cx).to_string(),
-        cancel_text: t("common.actions.cancel", cx).to_string(),
-    };
-    let this = this.clone();
-    prompt(
-        options,
-        move |value, _, cx| {
-            let Some(value) = value else {
-                return;
-            };
-            let memo = value.trim().to_string();
-            run(
-                &this,
-                move |h| async move {
-                    h.local_data()
-                        .memo_save_user(user_id, memo)
-                        .map(|r| r.memo)
-                        .map_err(|e| e.to_string())
-                },
-                Box::new(|result, d, cx| match result {
-                    Ok(memo) => {
-                        d.memo = memo;
-                        cx.notify();
+    let user_id = s(d.profile.as_ref(), "id").to_string();
+    if user_id.is_empty() {
+        return;
+    }
+    let note = super::note_memo::clamp_note(
+        d.profile
+            .as_ref()
+            .and_then(|p| p.get("note"))
+            .and_then(Value::as_str)
+            .unwrap_or(""),
+    );
+    let (label, memo) = (label(d), d.memo.clone());
+    let weak = this.downgrade();
+    super::note_memo::open(
+        user_id,
+        label,
+        note,
+        memo,
+        std::rc::Rc::new(move |saved_user, note, memo, cx| {
+            let saved_user = saved_user.to_string();
+            let _ = weak.update(cx, |d, cx| {
+                if d.user_id != saved_user {
+                    return;
+                }
+                if let Some(memo) = memo {
+                    d.memo = memo;
+                }
+                if let (Some(note), Some(profile)) = (note, d.profile.as_mut()) {
+                    if let Some(map) = profile.as_object_mut() {
+                        map.insert("note".into(), Value::String(note));
                     }
-                    Err(e) => {
-                        let text = error_text(&e, "common.error.failed_to_save_memo", cx);
-                        toast(ToastKind::Error, text, cx);
-                    }
-                }),
-                cx,
-            );
-        },
+                }
+                cx.notify();
+            });
+        }),
         window,
         cx,
     );

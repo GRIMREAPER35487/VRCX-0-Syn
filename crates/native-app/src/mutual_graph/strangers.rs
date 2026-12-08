@@ -4,8 +4,6 @@
 //! players share. Consumers of the player list and the user dialog read
 //! these; the graph page itself does not.
 
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 
 use super::community::Community;

@@ -6,7 +6,7 @@
 //! search, scope or date range is set, the paginated results table
 //! (`FeedTableShell`).
 
-mod avatar_author;
+pub(crate) mod avatar_author;
 pub(crate) mod cells;
 mod columns;
 mod columns_manager;
@@ -1093,6 +1093,16 @@ fn expander(row: &FeedRowOutput, open: bool, cx: &App) -> AnyElement {
 // ---------------------------------------------------------------- Render
 
 impl FeedPage {
+    /// `isFavoritesLoaded`: the favourites snapshot has arrived.
+    fn favorites_loaded(&self, cx: &App) -> bool {
+        let s = self.session.read(cx);
+        s.roster.loaded
+            || !s.roster.favorites.is_empty()
+            || s.phase_snapshot
+                .pointer("/favoritesBaseline/snapshot")
+                .is_some_and(serde_json::Value::is_object)
+    }
+
     /// `FeedEmptyState`: "no rows match" with Clear when filtered, else the
     /// feed's own empty state; a spinner while loading.
     fn empty(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1103,6 +1113,10 @@ impl FeedPage {
                 .gap(px(8.))
                 .child(spinner("feed-loading", cx))
                 .child(t("view.feed.loading.loading_feed_rows", cx))
+                .into_any_element(),
+            // `favoritesOnly && !isFavoritesLoaded`.
+            Load::Error | Load::Ready if self.favorites_only && !self.favorites_loaded(cx) => div()
+                .child(t("view.feed.label.favorites_are_still_hydrating", cx))
                 .into_any_element(),
             Load::Error => div()
                 .child(t("view.feed.error.feed_query_failed", cx))

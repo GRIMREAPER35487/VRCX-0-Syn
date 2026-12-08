@@ -206,6 +206,10 @@ pub(super) fn info_tab(
             .value(long_date(d, &created, cx)),
         );
     }
+    let page = super::header::avatar_url(s(avatar, "id"));
+    if let Some(block) = super::listings::listings_block(d, &page, cx) {
+        details = details.block(block);
+    }
     sections = sections.child(entity_info_section(
         t("dialog.avatar.info.sections.details", cx),
         details,

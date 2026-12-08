@@ -11,10 +11,16 @@
 //! post a [`PlatformEvent`] from any thread.
 
 pub mod autostart;
+pub mod background_tasks;
 pub mod deep_link;
 pub mod launch;
+pub mod notification_activation;
+pub mod sidebar_mode;
 pub mod single_instance;
+pub mod taskbar;
 pub mod tray;
+pub mod tray_shortcut;
+pub mod tray_shortcut_dialog;
 pub mod window_control;
 // Kept ready for when the kit sizes in `rems` (see the module docs).
 #[allow(dead_code)]
@@ -54,6 +60,8 @@ pub enum PlatformEvent {
     RefreshTray,
     /// The window was hidden to the tray by closing it.
     HiddenToTray,
+    /// The global tray shortcut was pressed.
+    TrayShortcut,
 }
 
 static BUS: OnceLock<UnboundedSender<PlatformEvent>> = OnceLock::new();
@@ -178,6 +186,7 @@ fn handle_event(event: PlatformEvent, ctx: &Ctx, cx: &mut App) {
         PlatformEvent::TrayMenu(id) => tray::handle_menu(&id, ctx, cx),
         PlatformEvent::TrayNotify(notify) => tray::set_notify(notify, cx),
         PlatformEvent::RefreshTray => refresh_tray(ctx, cx),
+        PlatformEvent::TrayShortcut => tray_shortcut::toggle_window(ctx, cx),
         PlatformEvent::HiddenToTray => {
             // `hide_to_tray_with_background_policy`.
             let next = ctx.clone();
@@ -258,6 +267,9 @@ pub fn init(session: &Entity<Session>, backend: &Backend, window: AnyWindowHandl
         deep_link::queue(url, cx);
     }
     deep_link::start_pump(session, backend, cx);
+    sidebar_mode::init(session, backend, window, cx);
+    tray_shortcut::init(session, backend, cx);
+    background_tasks::start(session, backend, cx);
 
     let event_ctx = ctx.clone();
     cx.spawn(async move |cx| {

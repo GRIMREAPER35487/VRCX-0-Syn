@@ -646,15 +646,33 @@ fn start_load(session: &gpui::Entity<Session>, cx: &mut App) {
 
 /// Evaluates the appearance and applies it: palette overrides, the forced
 /// light/dark mode (and its restore), and the wallpaper.
+/// Recomputes the theme now (after theme safe mode flips).
+pub fn reapply(cx: &mut App) {
+    if cx.has_global::<ThemeRuntime>() {
+        recompute(cx);
+    }
+}
+
 fn recompute(cx: &mut App) {
+    let safe = crate::dialogs::shortcuts::theme_safe_mode(cx);
     let (inputs, was_forced) = {
         let rt = cx.global::<ThemeRuntime>();
         let community_state = &rt.community;
         let inputs = ThemeInputs {
             theme_color: normalize_theme_color(&rt.theme_color),
             accent_override: rt.accent_override,
-            community: community_input(community_state),
-            override_css: override_css_input(community_state),
+            // Theme safe mode (Mod+Alt+Shift+T) drops the community and
+            // override CSS until it is turned off.
+            community: if safe {
+                None
+            } else {
+                community_input(community_state)
+            },
+            override_css: if safe {
+                None
+            } else {
+                override_css_input(community_state)
+            },
             background: background_input(&rt.background, &rt.decoration),
             scrim: if rt.scrim.is_empty() {
                 "balanced".to_string()

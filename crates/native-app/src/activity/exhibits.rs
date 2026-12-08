@@ -19,8 +19,9 @@ use vrcx_0_native_kit::dates::{
     MonthStyle, Numeric,
 };
 use vrcx_0_native_kit::i18n::{t, t_count, t_with};
+use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::ScrollArea;
-use vrcx_0_native_kit::overlay::{hint_tooltip, Side};
+use vrcx_0_native_kit::overlay::{hint_tooltip, Align, HoverCard, Side};
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::chart::{series_chart, FormatDate, SelectPoint};
@@ -667,7 +668,7 @@ impl ActivityPage {
         let lead_name = self.world_name(&lead.world_id, &lead.world_name, cx);
         let lead_image = self.world_picture(&lead.world_id, true, cx);
         let image_height = if width > 0. { width * 7. / 16. } else { 0. };
-        let lead_el = div()
+        let lead_trigger = div()
             .id(SharedString::from(format!(
                 "act-world-lead-{}",
                 lead.world_id
@@ -736,6 +737,13 @@ impl ActivityPage {
                         cx,
                     )),
             );
+        let lead_el = self.world_hover(
+            "lead",
+            &lead.world_id,
+            &lead.world_name,
+            Side::Bottom,
+            lead_trigger,
+        );
 
         // The next eight as a grid of squares.
         let per_row = if viewport >= 1280. { 8 } else { 4 };
@@ -754,18 +762,23 @@ impl ActivityPage {
             for item in chunk {
                 let name = self.world_name(&item.world_id, &item.world_name, cx);
                 let url = self.world_picture(&item.world_id, false, cx);
-                row = row.child(
-                    div()
-                        .id(SharedString::from(format!(
-                            "act-world-grid-{}",
-                            item.world_id
-                        )))
-                        .flex_none()
-                        .cursor_pointer()
-                        .hover(|s| s.opacity(0.8))
-                        .on_click(open_world(item.world_id.clone(), name))
-                        .child(thumb(&url, "image", side, side, act, cx)),
-                );
+                let trigger = div()
+                    .id(SharedString::from(format!(
+                        "act-world-grid-{}",
+                        item.world_id
+                    )))
+                    .flex_none()
+                    .cursor_pointer()
+                    .hover(|s| s.opacity(0.8))
+                    .on_click(open_world(item.world_id.clone(), name))
+                    .child(thumb(&url, "image", side, side, act, cx));
+                row = row.child(div().flex_none().child(self.world_hover(
+                    "grid",
+                    &item.world_id,
+                    &item.world_name,
+                    Side::Right,
+                    trigger,
+                )));
             }
             grid = grid.child(row);
         }
@@ -783,7 +796,7 @@ impl ActivityPage {
         for (index, row) in rest.iter().enumerate() {
             let name = self.world_name(&row.world_id, &row.world_name, cx);
             let url = self.world_picture(&row.world_id, false, cx);
-            list = list.child(rank_row(
+            let ranked_row = rank_row(
                 RankRow {
                     id: SharedString::from(format!("act-world-rank-{}", row.world_id)),
                     index: index + 1,
@@ -800,6 +813,13 @@ impl ActivityPage {
                 open_world(row.world_id.clone(), name),
                 act,
                 cx,
+            );
+            list = list.child(self.world_hover(
+                "rank",
+                &row.world_id,
+                &row.world_name,
+                Side::Right,
+                ranked_row,
             ));
         }
 
@@ -838,6 +858,35 @@ impl ActivityPage {
             act,
             cx,
         ))
+    }
+
+    /// `WorldHoverCard`: wraps `trigger` in the world's hover card when its
+    /// summary is known (`seedOf`: no summary, no card).
+    fn world_hover(
+        &self,
+        kind: &'static str,
+        world_id: &str,
+        row_name: &str,
+        side: Side,
+        trigger: impl IntoElement,
+    ) -> AnyElement {
+        let Some(info) = self.worlds.get(world_id) else {
+            return trigger.into_any_element();
+        };
+        let name = if info.name.is_empty() {
+            row_name.to_string()
+        } else {
+            info.name.clone()
+        };
+        WorldCard {
+            id: SharedString::from(format!("act-world-card-{kind}-{world_id}")).into(),
+            world_id: world_id.to_string(),
+            name,
+            image: info.image.clone(),
+            side,
+            trigger: trigger.into_any_element(),
+        }
+        .into_any_element()
     }
 
     // -------------------------------------------------------- People
@@ -1596,4 +1645,167 @@ impl ActivityPage {
             cx,
         ))
     }
+}
+
+// ------------------------------------------------------------ World card
+
+/// `WorldHoverCardSeed`'s author and description, read from the local
+/// world summary when the card first opens.
+#[derive(Default)]
+struct WorldCardState {
+    requested: bool,
+    author: String,
+    description: String,
+}
+
+/// `WorldHoverCard` (`world-hover-card/WorldHoverCard.tsx`): opens 500ms
+/// after the pointer rests on the trigger, closes 120ms after it leaves,
+/// `w-64 p-0`, 8px from the trigger.
+#[derive(IntoElement)]
+struct WorldCard {
+    id: gpui::ElementId,
+    world_id: String,
+    name: String,
+    image: String,
+    side: Side,
+    trigger: AnyElement,
+}
+
+impl RenderOnce for WorldCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state((self.id.clone(), "world-card"), cx, |_, _| {
+            WorldCardState::default()
+        });
+        let (world_id, name, image) = (self.world_id, self.name, self.image);
+        HoverCard::new(self.id, self.trigger)
+            .side(self.side)
+            .align(Align::Center)
+            .side_offset(8.)
+            .delays(
+                std::time::Duration::from_millis(500),
+                std::time::Duration::from_millis(120),
+            )
+            .width(256.)
+            .padding(0.)
+            .content(move |_, cx| {
+                let first = !state.read(cx).requested;
+                if first {
+                    state.update(cx, |s, _| s.requested = true);
+                    load_world_card(&state, world_id.clone(), cx);
+                }
+                let (author, description) = {
+                    let s = state.read(cx);
+                    (s.author.clone(), s.description.clone())
+                };
+                world_card_content(&name, &image, &author, &description, cx)
+            })
+    }
+}
+
+/// The summary's author and description (`useActivityWorldNames`' seed).
+fn load_world_card(state: &Entity<WorldCardState>, world_id: String, cx: &mut App) {
+    let Some(backend) = cx
+        .try_global::<crate::entity::AppSession>()
+        .and_then(|session| session.0.read(cx).backend.clone())
+    else {
+        return;
+    };
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        let id = world_id.clone();
+        let row = backend
+            .call(move |h| h.local_data().world_summaries_get(vec![id]).ok())
+            .await
+            .flatten()
+            .and_then(|mut rows| rows.remove(&world_id));
+        if let Some(row) = row {
+            cx.update(|cx| {
+                state.update(cx, |s, _| {
+                    s.author = row.author_name.trim().to_string();
+                    s.description = row.description.trim().to_string();
+                });
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+}
+
+/// `WorldHoverCardContent`.
+fn world_card_content(
+    name: &str,
+    image: &str,
+    author: &str,
+    description: &str,
+    cx: &App,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let muted = p.get("muted-foreground");
+    let name = name.trim();
+    let placeholder = || {
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon("image", 24., muted))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .w_full()
+                .h(px(144.))
+                .overflow_hidden()
+                .bg(p.get("muted"))
+                .child(if image.is_empty() {
+                    placeholder().into_any_element()
+                } else {
+                    RemoteImage::new(image.to_string())
+                        .size_hint(256.)
+                        .fallback(placeholder())
+                        .into_any_element()
+                }),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .p(px(12.))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(text::SM))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.get("foreground"))
+                        .child(if name.is_empty() {
+                            t("dashboard.widget.unknown_world", cx).to_string()
+                        } else {
+                            name.to_string()
+                        }),
+                )
+                .when(!author.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .truncate()
+                            .text_size(px(text::XS))
+                            .text_color(muted)
+                            .child(author.to_string()),
+                    )
+                })
+                .when(!description.is_empty(), |el| {
+                    el.child(
+                        div()
+                            .mt(px(4.))
+                            .line_clamp(3)
+                            .text_size(px(text::XS))
+                            .line_height(px(text::XS * 1.625))
+                            .text_color(muted)
+                            .child(description.to_string()),
+                    )
+                }),
+        )
+        .into_any_element()
 }

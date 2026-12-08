@@ -11,6 +11,7 @@ use serde_json::Value;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 
+use crate::backend::Backend;
 use crate::entity::actions::{self, AvatarTarget};
 
 use crate::session::Session;
@@ -109,6 +110,37 @@ pub fn avatar_info(
     }
 }
 
+/// An avatar record with an id.
+fn has_id(avatar: &Value) -> bool {
+    avatar
+        .get("id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.trim().is_empty())
+}
+
+/// `avatarMatchesFileId`: the avatar has an id and its image or thumbnail
+/// is the file.
+fn matches_file_id(avatar: &Value, file_id: &str) -> bool {
+    if !has_id(avatar) {
+        return false;
+    }
+    ["imageUrl", "thumbnailImageUrl"].iter().any(|key| {
+        let url = avatar.get(*key).and_then(Value::as_str).unwrap_or("");
+        vrcx_0_core::files::extract_file_id(url).as_deref() == Some(file_id)
+    })
+}
+
+/// `findAvatarByImageUrl`'s second half: the selected avatar search
+/// provider's result for `query` whose image is the file. A disabled
+/// database, a failed search or no match is `None`.
+async fn provider_match(backend: &Backend, query: String, file_id: &str) -> Option<Value> {
+    let results = backend
+        .call_async(move |h| crate::dialogs::avatar::provider_search(h, query))
+        .await?
+        .ok()?;
+    results.into_iter().find(|a| matches_file_id(a, file_id))
+}
+
 /// What `openAvatarAuthorTarget` ended up doing.
 enum Outcome {
     Failed,
@@ -120,7 +152,7 @@ enum Outcome {
 
 /// `openAvatarAuthorTarget` (`FeedAvatarInfoLine`): your own row opens your
 /// current avatar; otherwise the avatar found by its image URL (the local
-/// cache; the avatar search provider is not ported), else its author, with
+/// cache, then the avatar search provider), else its author, with
 /// the same warnings. `info` is what [`avatar_info`] resolved.
 pub fn open_author(
     session: &Entity<Session>,
@@ -192,27 +224,29 @@ pub fn open_author(
                     }
                 }
             }
-            // `findAvatarByImageUrl`: the cache, for a file id and a query.
+            // `findAvatarByImageUrl`: the cache, then the avatar search
+            // provider, for a file id and a query.
             let file_id = vrcx_0_core::files::extract_file_id(&image_url);
             let query = if name.trim().is_empty() {
                 file_id.clone().unwrap_or_default()
             } else {
                 name.trim().to_string()
             };
-            let found = if file_id.is_some() && query.chars().count() >= 3 {
-                let url = image_url.clone();
-                backend
-                    .call(move |h| h.local_data().avatar_find_by_image_url(url).ok().flatten())
-                    .await
-                    .flatten()
-                    .map(|r| r.into_value())
-                    .filter(|a| {
-                        a.get("id")
-                            .and_then(Value::as_str)
-                            .is_some_and(|id| !id.trim().is_empty())
-                    })
-            } else {
-                None
+            let found = match &file_id {
+                Some(file_id) if query.chars().count() >= 3 => {
+                    let url = image_url.clone();
+                    let cached = backend
+                        .call(move |h| h.local_data().avatar_find_by_image_url(url).ok().flatten())
+                        .await
+                        .flatten()
+                        .map(|r| r.into_value())
+                        .filter(has_id);
+                    match cached {
+                        Some(avatar) => Some(avatar),
+                        None => provider_match(&backend, query.clone(), file_id).await,
+                    }
+                }
+                _ => None,
             };
             Ok::<_, ()>(if let Some(avatar) = found {
                 Outcome::Avatar(avatar, name.clone())
@@ -259,4 +293,26 @@ pub fn open_author(
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn an_avatar_matches_by_the_file_of_its_image_or_thumbnail() {
+        let file = "file_6d8b7f8c-3c1f-4d5e-9d57-111111111111";
+        let image = format!("https://api.vrchat.cloud/api/1/file/{file}/1/file");
+        let other =
+            "https://api.vrchat.cloud/api/1/file/file_00000000-0000-0000-0000-000000000000/1/file";
+        let by_image = json!({ "id": "avtr_a", "imageUrl": image, "thumbnailImageUrl": other });
+        let by_thumbnail = json!({ "id": "avtr_b", "imageUrl": other, "thumbnailImageUrl": image });
+        let no_id = json!({ "imageUrl": image });
+        let elsewhere = json!({ "id": "avtr_c", "imageUrl": other });
+        assert!(matches_file_id(&by_image, file));
+        assert!(matches_file_id(&by_thumbnail, file));
+        assert!(!matches_file_id(&no_id, file));
+        assert!(!matches_file_id(&elsewhere, file));
+    }
 }

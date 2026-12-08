@@ -185,7 +185,11 @@ impl RowCx {
                 out.push(MenuEntry::Separator);
             }
         }
-        out.push(Item::new(t("nav_menu.custom_nav.header", cx)).into());
+        out.push(
+            Item::new(t("nav_menu.custom_nav.header", cx))
+                .on_select(self.act(|shell, window, cx| shell.open_custom_nav(window, cx)))
+                .into(),
+        );
         out
     }
 }
@@ -207,6 +211,13 @@ impl Shell {
         let marking = self.marking_all;
         let row = std::rc::Rc::new(RowCx { shell: cx.entity() });
         let route = self.route.clone();
+        // The hold-Mod hints, shown on the expanded nav's rows.
+        let hints = self.hints_visible && !collapsed;
+        let positions: std::collections::HashMap<String, usize> = shortcut_entries(&items)
+            .iter()
+            .enumerate()
+            .map(|(n, entry)| (entry.key.clone(), n + 1))
+            .collect();
 
         // One row's context menu (`NavItemContextMenu entry`), its rows
         // built when it opens (`DeferredContextMenu`).
@@ -225,7 +236,30 @@ impl Shell {
         // tool row, laid over the row's right end.
         let with_action = {
             let row = row.clone();
-            move |i: usize, key: &str, compact: bool, button: AnyElement, cx: &App| {
+            move |i: usize,
+                  key: &str,
+                  compact: bool,
+                  button: AnyElement,
+                  hint: Option<usize>,
+                  cx: &App| {
+                // `ShortcutKeyboardHint` takes the place of the `...` action.
+                if let Some(position) = hint {
+                    return div()
+                        .relative()
+                        .w_full()
+                        .child(button)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(if compact { 4. } else { 6. }))
+                                .right(px(4.))
+                                .child(crate::dialogs::shortcuts::shortcut_key(
+                                    position.to_string(),
+                                    cx,
+                                )),
+                        )
+                        .into_any_element();
+                }
                 if dashboard_id(key).is_none() && !is_tool_key(key) {
                     return button;
                 }
@@ -273,7 +307,8 @@ impl Shell {
                     let button = if collapsed {
                         button
                     } else {
-                        with_action(i, &entry.key, false, button, cx)
+                        let hint = hints.then(|| positions.get(&entry.key).copied()).flatten();
+                        with_action(i, &entry.key, false, button, hint, cx)
                     };
                     content.push(with_menu(("nav-menu", i).into(), entry.key.clone(), button));
                 }
@@ -350,12 +385,44 @@ impl Shell {
                             .notified(notified.contains(&child.key))
                             .on_click(row.select(&child.key))
                             .into_any_element();
-                            let sub_button = with_action(ix, &child.key, true, sub_button, cx);
+                            let hint = hints.then(|| positions.get(&child.key).copied()).flatten();
+                            let sub_button =
+                                with_action(ix, &child.key, true, sub_button, hint, cx);
                             with_menu(("nav-sub-menu", ix).into(), child.key.clone(), sub_button)
                         });
                         sidebar_menu_sub(subs, cx)
                     });
+                    let range = (hints && !open)
+                        .then(|| {
+                            let mut nums: Vec<usize> = children
+                                .iter()
+                                .filter_map(|c| positions.get(&c.key).copied())
+                                .collect();
+                            nums.sort_unstable();
+                            let (first, last) = (nums.first().copied()?, nums.last().copied()?);
+                            Some(if first == last {
+                                first.to_string()
+                            } else {
+                                format!("{first}\u{2013}{last}")
+                            })
+                        })
+                        .flatten();
                     let folder = sidebar_folder(button, sub);
+                    let folder = match range {
+                        Some(range) => div()
+                            .relative()
+                            .w_full()
+                            .child(folder)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(6.))
+                                    .right(px(4.))
+                                    .child(crate::dialogs::shortcuts::shortcut_key(range, cx)),
+                            )
+                            .into_any_element(),
+                        None => folder.into_any_element(),
+                    };
                     let r = row.clone();
                     content.push(
                         ContextMenu::deferred(("nav-menu", i), folder, move |_, cx| {
@@ -380,31 +447,51 @@ impl Shell {
             .into_any_element()
         });
         let toggle = row.shell.clone();
-        let footer = [
+        let hinted = |button: AnyElement, keys: &'static str, cx: &App| -> AnyElement {
+            if !hints {
+                return button;
+            }
+            div()
+                .relative()
+                .w_full()
+                .child(button)
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(6.))
+                        .right(px(4.))
+                        .child(crate::dialogs::shortcuts::shortcut_key(keys, cx)),
+                )
+                .into_any_element()
+        };
+        let settings_button =
             SidebarMenuButton::new("nav-settings", "settings", t("nav_tooltip.settings", cx))
                 .active(route.as_ref() == "settings")
                 .collapsed(collapsed)
                 .on_click(row.select("settings"))
-                .into_any_element(),
-            SidebarMenuButton::new(
-                "nav-toggle",
+                .into_any_element();
+        let toggle_button = SidebarMenuButton::new(
+            "nav-toggle",
+            if collapsed {
+                "panel-left-open"
+            } else {
+                "panel-left"
+            },
+            t(
                 if collapsed {
-                    "panel-left-open"
+                    "nav_tooltip.expand_nav"
                 } else {
-                    "panel-left"
+                    "nav_tooltip.collapse_nav"
                 },
-                t(
-                    if collapsed {
-                        "nav_tooltip.expand_nav"
-                    } else {
-                        "nav_tooltip.collapse_nav"
-                    },
-                    cx,
-                ),
-            )
-            .collapsed(collapsed)
-            .on_click(move |_, cx| toggle.update(cx, |shell, cx| shell.toggle_nav(cx)))
-            .into_any_element(),
+                cx,
+            ),
+        )
+        .collapsed(collapsed)
+        .on_click(move |_, cx| toggle.update(cx, |shell, cx| shell.toggle_nav(cx)))
+        .into_any_element();
+        let footer = [
+            hinted(settings_button, ",", cx),
+            hinted(toggle_button, "B", cx),
         ];
         let sidebar = Sidebar::new("nav")
             .width(width)
@@ -476,6 +563,55 @@ impl Shell {
             }
         });
         cx.notify();
+    }
+
+    /// "Customize Navigation" (`NAV_CUSTOMIZE`): the editor dialog.
+    pub(super) fn open_custom_nav(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.session.clone();
+        crate::dialogs::custom_nav::open(&session, window, cx);
+    }
+
+    /// `ShortcutHintPanel` for the collapsed nav: the entries with their
+    /// positions, then Settings and the collapse toggle.
+    pub(super) fn collapsed_hints(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let s = self.session.read(cx);
+        if !self.hints_visible || !s.nav_collapsed {
+            return None;
+        }
+        let entries: Vec<crate::dialogs::shortcuts::HintItem> = shortcut_entries(&s.nav)
+            .iter()
+            .enumerate()
+            .map(|(n, entry)| crate::dialogs::shortcuts::HintItem {
+                icon: entry.icon.to_string(),
+                label: label(entry, cx),
+                keys: (n + 1).to_string().into(),
+            })
+            .collect();
+        let utility = vec![
+            crate::dialogs::shortcuts::HintItem {
+                icon: "settings".into(),
+                label: t("nav_tooltip.settings", cx),
+                keys: ",".into(),
+            },
+            crate::dialogs::shortcuts::HintItem {
+                icon: "panel-left-open".into(),
+                label: t("nav_tooltip.expand_nav", cx),
+                keys: "B".into(),
+            },
+        ];
+        let panel = crate::dialogs::shortcuts::hint_panel(vec![entries, utility], window, cx)?;
+        Some(
+            div()
+                .absolute()
+                .bottom(px(12.))
+                .left(px(vrcx_0_native_kit::sidebar::SIDEBAR_WIDTH_ICON + 8.))
+                .child(panel)
+                .into_any_element(),
+        )
     }
 
     /// `useShortcutHandler('nav-position')`: Ctrl+1..9 selects the nth entry

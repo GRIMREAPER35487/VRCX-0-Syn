@@ -1,13 +1,13 @@
 //! `ScreenshotSearchResultsView` and `ScreenshotMetadataResultsTable`: the
 //! search results as a grid of thumbnails or as a sortable list.
 
-use gpui::{div, list, prelude::*, px, AnyElement, Context, FontWeight, Window};
-use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
+use gpui::{div, list, prelude::*, px, AnyElement, App, Context, FontWeight, SharedString, Window};
+use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::Tooltip;
-use vrcx_0_native_kit::page::{empty_state, loading_state};
-use vrcx_0_native_kit::theme::{text, theme};
+use vrcx_0_native_kit::page::empty_state;
+use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::grid::{scrolling_list, GridKind};
 use super::{ScreenshotMetadataPage, SearchLayout};
@@ -70,6 +70,63 @@ const COLUMNS: [Column; 6] = [
     },
 ];
 
+/// `EmptyState loading` (`ScreenshotMetadataParts.tsx`): `min-h-72`, a
+/// spinner in the icon box, the title and the description.
+pub(super) fn loading_empty(
+    id: &'static str,
+    title: SharedString,
+    description: SharedString,
+    cx: &App,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    div()
+        .flex()
+        .flex_1()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .min_w_0()
+        .min_h(px(288.))
+        .gap(px(16.))
+        .p(px(24.))
+        .text_center()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(8.))
+                .max_w(px(384.))
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .justify_center()
+                        .size(px(32.))
+                        .mb(px(8.))
+                        .rounded(radius_lg())
+                        .bg(p.get("muted"))
+                        .child(spinner_sized(id, 16., p.get("foreground"))),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::SM))
+                        .line_height(px(text::SM_LINE))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::SM))
+                        .line_height(px(text::SM_LINE))
+                        .text_color(p.get("muted-foreground"))
+                        .child(description),
+                ),
+        )
+        .into_any_element()
+}
+
 impl ScreenshotMetadataPage {
     pub(super) fn results_view(
         &mut self,
@@ -77,13 +134,15 @@ impl ScreenshotMetadataPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.search_loading {
-            return loading_state(
+            return loading_empty(
                 "screenshot-search-loading",
                 t("view.tools.loading.searching_screenshots", cx),
-                EmptyVariant::Panel,
+                t(
+                    "view.tools.loading.resolving_file_list_and_metadata_summaries",
+                    cx,
+                ),
                 cx,
-            )
-            .into_any_element();
+            );
         }
         if self.search_rows.is_empty() {
             return empty_state(

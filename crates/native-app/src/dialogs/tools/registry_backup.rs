@@ -17,7 +17,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::super::host;
 use super::super::settings_integration_ui::{footer, header};
-use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
+use crate::entity::modal::{confirm, prompt_required, Confirm, Prompt};
 use crate::entity::text::date_prefs;
 use crate::session::Session;
 
@@ -242,15 +242,17 @@ fn set_flag(dialog: &Entity<RegistryDialog>, key: &'static str, value: bool, cx:
 /// `handleCreateBackup`: asks for a name, then creates the backup.
 fn create(dialog: &Entity<RegistryDialog>, window: &mut Window, cx: &mut App) {
     let dialog = dialog.clone();
-    prompt(
+    let error = t("prompt.backup_name.input_error", cx);
+    prompt_required(
         Prompt {
             title: t("prompt.backup_name.header", cx).to_string(),
             description: t("prompt.backup_name.description", cx).to_string(),
             input_value: "Backup".into(),
             ..Prompt::default()
         },
+        // The web's prompt pattern is `/\S+/`: a blank name is refused.
+        error,
         move |value, _, cx| {
-            // The web's prompt pattern is `/\S+/`: a blank name is refused.
             let Some(name) = value
                 .map(|v| v.trim().to_string())
                 .filter(|v| !v.is_empty())

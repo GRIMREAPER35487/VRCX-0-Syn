@@ -277,6 +277,9 @@ pub struct AuthGate {
     session: Entity<Session>,
     shell: Entity<Shell>,
     login: Entity<LoginPage>,
+    /// Whether the login page was showing last frame (the router's
+    /// `/login` effect for sidebar window mode).
+    on_login: Option<bool>,
 }
 
 impl AuthGate {
@@ -291,13 +294,23 @@ impl AuthGate {
             session,
             shell,
             login,
+            on_login: None,
         }
     }
 }
 
 impl Render for AuthGate {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let child: AnyElement = if self.session.read(cx).ready() {
+        let ready = self.session.read(cx).ready();
+        if self.on_login != Some(!ready) {
+            self.on_login = Some(!ready);
+            if ready {
+                cx.defer(crate::platform::sidebar_mode::restore_after_login);
+            } else {
+                cx.defer(crate::platform::sidebar_mode::leave_for_login);
+            }
+        }
+        let child: AnyElement = if ready {
             self.shell.clone().into_any_element()
         } else {
             self.login.clone().into_any_element()

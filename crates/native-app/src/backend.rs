@@ -108,6 +108,19 @@ impl Backend {
         async move { task.await.ok() }
     }
 
+    /// Runs `f` on the runtime without waiting for it (a write whose result
+    /// nobody reads).
+    pub fn fire<T, F>(&self, f: F)
+    where
+        T: Send + 'static,
+        F: FnOnce(&DesktopRuntimeHostState) -> T + Send + 'static,
+    {
+        let host = self.host.clone();
+        drop(self.runtime.spawn_blocking(move || {
+            f(&host);
+        }));
+    }
+
     /// Runs an async call on the runtime; await it from GPUI.
     pub fn call_async<T, F, Fut>(&self, f: F) -> impl Future<Output = Option<T>>
     where
@@ -161,6 +174,12 @@ impl RuntimeHostActions for NativeHostActions {
     }
     fn refresh_tray_menu(&self) {
         crate::platform::request_tray_refresh();
+    }
+    fn open_activity_target(
+        &self,
+        action: vrcx_0_runtime_host_desktop::notification::DesktopNotificationAction,
+    ) {
+        crate::platform::notification_activation::queue(action);
     }
 }
 

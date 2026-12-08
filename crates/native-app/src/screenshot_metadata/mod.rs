@@ -17,6 +17,7 @@ mod gallery;
 mod grid;
 mod library;
 mod results;
+mod scrubber;
 mod toolbar;
 #[allow(dead_code)]
 mod values;
@@ -25,8 +26,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable, KeyDownEvent,
-    ListState, SharedString, Subscription, Task, Window,
+    div, prelude::*, px, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    FontWeight, KeyDownEvent, ListState, SharedString, Subscription, Task, Window,
 };
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_core::screenshots::{
@@ -34,9 +35,12 @@ use vrcx_0_core::screenshots::{
 };
 use vrcx_0_host_desktop::host_capabilities::current_host_capabilities;
 use vrcx_0_native_kit::chips_combobox::ChipsComboboxState;
+use vrcx_0_native_kit::components::icon;
+use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, page_scaffold};
 use vrcx_0_native_kit::panels::{ResizableState, ToastKind};
+use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use self::values::{
@@ -267,6 +271,8 @@ pub struct ScreenshotMetadataPage {
     // Layout.
     gallery_grid: grid::GridView,
     results_grid: grid::GridView,
+    /// The open fullscreen viewer (`isFullscreenOpen`).
+    viewer: Option<gpui::WeakEntity<crate::dialogs::image_viewer::ImageViewer>>,
     results_list: ListState,
     results_list_key: String,
     album_list: ListState,
@@ -352,6 +358,7 @@ impl ScreenshotMetadataPage {
             active_thumbs: 0,
             gallery_grid: grid::GridView::new(),
             results_grid: grid::GridView::new(),
+            viewer: None,
             results_list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(360.)),
             results_list_key: String::new(),
             album_list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(360.)),
@@ -677,6 +684,44 @@ impl ScreenshotMetadataPage {
 
     // ------------------------------------------------------------ Render
 
+    /// `FileDropOverlay` (`view.tools.file_drop.open_screenshot`): over the
+    /// page while files are dragged onto it.
+    fn drop_overlay(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let muted = p.get("muted-foreground");
+        div()
+            .invisible()
+            .group_drag_over::<ExternalPaths>("screenshot-metadata-page", |style| style.visible())
+            .absolute()
+            .inset_0()
+            .flex()
+            .p(px(12.))
+            .bg(p.alpha("background", 85.))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.))
+                    .rounded(radius_xl())
+                    .border_2()
+                    .border_dashed()
+                    .border_color(p.alpha("foreground", 25.))
+                    .text_color(p.get("foreground"))
+                    .child(icon("image", 32., muted))
+                    .child(
+                        div()
+                            .text_size(px(text::SM))
+                            .line_height(px(text::SM_LINE))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(t("view.tools.file_drop.open_screenshot", cx)),
+                    ),
+            )
+            .into_any_element()
+    }
+
     fn unavailable(&self, reason: String, cx: &mut Context<Self>) -> AnyElement {
         let message = if reason.is_empty() {
             "Screenshot cache is unavailable on this platform.".to_string()
@@ -707,9 +752,16 @@ impl Render for ScreenshotMetadataPage {
         } else {
             self.detail_view(window, cx)
         };
+        let overlay = self.drop_overlay(cx);
         page_scaffold(false)
+            .id("screenshot-metadata-page")
+            .group("screenshot-metadata-page")
+            .relative()
             .track_focus(&self.focus)
             .key_context("ScreenshotMetadata")
+            .on_drop(cx.listener(|page, paths: &ExternalPaths, _, cx| {
+                page.drop_files(paths.paths(), cx);
+            }))
             .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
                 page.on_key_down(event, window, cx)
             }))
@@ -725,6 +777,7 @@ impl Render for ScreenshotMetadataPage {
                     .gap(gpui::px(8.))
                     .child(body),
             )
+            .child(overlay)
             .into_any_element()
     }
 }

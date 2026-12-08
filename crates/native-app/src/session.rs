@@ -8,7 +8,7 @@ use tokio::sync::mpsc;
 use vrcx_0_application::auth::AutoLoginStartInput;
 use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput};
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::theme::{set_mode, Mode};
 
@@ -121,6 +121,21 @@ pub struct Session {
     expiry: Option<(String, SharedString)>,
     /// The sign-in failure the login page shows (`failed`).
     pub auth_failure: SharedString,
+    /// `lastPrintCleanupWarning`: a repeated cleanup warning toasts once.
+    last_print_cleanup_warning: Option<String>,
+    /// `lastPresentedFailure`: the integration API start failure last
+    /// toasted (key and time), so a repeat within 5 s is dropped.
+    last_integration_failure: Option<(String, f64)>,
+    /// `lastDebugLoggingCheckId`.
+    last_debug_logging_check: u64,
+    /// `FriendProfileLoadHost`'s `notifiedRunRef`.
+    friend_profile_notified_run: u64,
+    /// `friendRosterStore.loadStatus === 'error'` with its `detail`: the
+    /// friends step is waiting to retry after a failure.
+    pub roster_error: Option<String>,
+    /// The label of the instance the queue just said is ready; the event
+    /// loop turns it into the "ready to join" toast.
+    queue_ready_label: Option<String>,
 }
 
 /// `runtimeStore`'s `transport`, `vrcStatus`, `gameState` and
@@ -222,6 +237,43 @@ fn game_client_toast(payload: &Value, cx: &mut App) {
     }
 }
 
+/// `handleDebugLoggingOutcome`: whether a `gameClientEvent` is a new
+/// `needsUserAction` outcome (each check id is handled once).
+fn debug_logging_needs_alert(last_check: &mut u64, payload: &Value) -> bool {
+    if payload.get("kind").and_then(Value::as_str) != Some("debugLoggingOutcome") {
+        return false;
+    }
+    let Some(outcome) = payload.get("payload") else {
+        return false;
+    };
+    let check = outcome.get("checkId").and_then(Value::as_u64).unwrap_or(0);
+    if check <= *last_check {
+        return false;
+    }
+    *last_check = check;
+    if outcome.get("kind").and_then(Value::as_str) != Some("needsUserAction") {
+        return false;
+    }
+    if let Some(error) = outcome.get("error").and_then(Value::as_str) {
+        tracing::error!("Failed to enable VRChat debug logging: {error}");
+    }
+    true
+}
+
+/// The alert telling the user to turn on VRChat's debug logging.
+fn debug_logging_alert(cx: &mut App) {
+    let options = crate::entity::modal::Confirm {
+        title: t("message.gamelog.debug_logging_title", cx).to_string(),
+        description: t("message.gamelog.debug_logging_description", cx).to_string(),
+        ..Default::default()
+    };
+    if let Some(handle) = cx.active_window() {
+        let _ = handle.update(cx, |_, window, cx| {
+            crate::entity::modal::confirm(options, |_, _, _| {}, window, cx);
+        });
+    }
+}
+
 /// `toast.add({ type: level })`.
 fn toast_kind(level: &str) -> ToastKind {
     match level {
@@ -238,6 +290,111 @@ fn toast_kind(level: &str) -> ToastKind {
 fn notification_notifies_menu(notification: &Value) -> bool {
     let v2 = notification.get("version").and_then(Value::as_i64) == Some(2);
     !v2 || notification.get("seen").and_then(Value::as_bool) == Some(false)
+}
+
+/// A toast: kind, i18n key and its `{{name}}` values.
+type ToastSpec = (ToastKind, &'static str, Vec<(&'static str, String)>);
+
+/// What `showPrintCleanupToast` shows for a `printsAutoCleanup` event: the
+/// toast kind, the i18n key and its params. `last` is
+/// `lastPrintCleanupWarning`: a warning that repeats is not shown again.
+fn print_cleanup_outcome(last: &mut Option<String>, payload: &Value) -> Option<ToastSpec> {
+    let number = |k: &str| payload.get(k).and_then(Value::as_i64).unwrap_or(0);
+    let warning = payload.get("warning").and_then(Value::as_str);
+    // `printCleanupWarningMessageKey`: only `too_many_favorites` is known.
+    if warning == Some("too_many_favorites") {
+        if last.as_deref() == warning {
+            return None;
+        }
+        *last = warning.map(str::to_string);
+        return Some((
+            ToastKind::Warning,
+            "view.tools.prints_favorites.warning.too_many_favorites_event",
+            vec![("remaining", number("remaining").to_string())],
+        ));
+    }
+    *last = None;
+    (number("deleted") > 0).then(|| {
+        (
+            ToastKind::Success,
+            "view.tools.prints_favorites.cleanup_deleted",
+            vec![
+                ("count", number("deleted").to_string()),
+                ("remaining", number("remaining").to_string()),
+            ],
+        )
+    })
+}
+
+/// `presentStartFailure`'s dedupe key and the reason's i18n key.
+fn integration_failure(payload: &Value) -> (String, &'static str, i64) {
+    let port = payload.get("port").and_then(Value::as_i64).unwrap_or(0);
+    let reason = payload.get("reason").and_then(Value::as_str).unwrap_or("");
+    let key = format!("{reason}:{port}");
+    let reason_key = if reason == "portInUse" {
+        "view.settings.integrations.integration_api.port_in_use"
+    } else {
+        "view.settings.integrations.integration_api.bind_failed"
+    };
+    (key, reason_key, port)
+}
+
+/// `shouldApplyFriendProfileLoadStatusPayload`: a status older than the
+/// latest (an older run, a terminal run, an earlier phase) is dropped.
+fn friend_profile_status_applies(latest: Option<&Value>, payload: &Value) -> bool {
+    let Some(latest) = latest.filter(|v| v.is_object()) else {
+        return true;
+    };
+    let run = |v: &Value| v.get("runId").and_then(Value::as_u64).unwrap_or(0);
+    let phase = |v: &Value| match v.get("status").and_then(Value::as_str) {
+        Some("running") => 1,
+        Some("cancelling") => 2,
+        Some("completed" | "cancelled") => 3,
+        _ => 0,
+    };
+    match run(payload).cmp(&run(latest)) {
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Equal => phase(latest) < 3 && phase(payload) >= phase(latest),
+    }
+}
+
+/// What `FriendProfileLoadHost` toasts for a status: once per run, a
+/// success with the loaded count (none when nothing loaded) or the
+/// cancellation warning. `notified` is `notifiedRunRef`.
+fn friend_profile_outcome(notified: &mut u64, payload: &Value) -> Option<ToastSpec> {
+    let run = payload.get("runId").and_then(Value::as_u64).unwrap_or(0);
+    if run == 0 || *notified == run {
+        return None;
+    }
+    match payload.get("status").and_then(Value::as_str) {
+        Some("completed") => {
+            *notified = run;
+            let loaded = payload.get("loaded").and_then(Value::as_u64).unwrap_or(0);
+            (loaded > 0).then(|| {
+                (
+                    ToastKind::Success,
+                    "view.friends.dynamic.loaded_value_friend_profiles",
+                    vec![("value", loaded.to_string())],
+                )
+            })
+        }
+        Some("cancelled") => {
+            *notified = run;
+            Some((
+                ToastKind::Warning,
+                "view.friend_list.success.friend_detail_loading_cancelled",
+                Vec::new(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// `shouldNotifyInstanceClosed`: no filters, or one for `instance.closed`.
+fn instance_closed_enabled(filters: &str) -> bool {
+    let list: Vec<String> = serde_json::from_str(filters).unwrap_or_default();
+    list.is_empty() || list.iter().any(|f| f == "instance.closed")
 }
 
 fn epoch_ms(value: &Value) -> f64 {
@@ -440,8 +597,20 @@ impl Session {
         cx.notify();
     }
 
-    /// Writes config values (`configRepository.setString`), off the UI.
+    /// Writes config values (`configRepository.setString`), off the UI. A
+    /// failed write toasts the error (`useSettingsCommit`).
     pub fn set_config(&self, entries: Vec<(&str, String)>, cx: &mut App) {
+        self.set_config_or(entries, "view.settings.toast.failed_to_save_setting", cx);
+    }
+
+    /// [`Self::set_config`] with the toast title key to show when the
+    /// write fails and the error has no message of its own.
+    pub fn set_config_or(
+        &self,
+        entries: Vec<(&str, String)>,
+        failure_key: &'static str,
+        cx: &mut App,
+    ) {
         let Some(backend) = self.backend.clone() else {
             return;
         };
@@ -452,10 +621,72 @@ impl Session {
                 value,
             })
             .collect();
-        cx.background_spawn(async move {
+        cx.spawn(async move |cx| {
             if let Some(Err(error)) = backend.call(move |h| h.config_set_values(entries)).await {
                 tracing::warn!("config write failed: {error}");
+                let message = error.to_string();
+                cx.update(|cx| {
+                    let title = if message.trim().is_empty() {
+                        t(failure_key, cx).to_string()
+                    } else {
+                        message
+                    };
+                    crate::entity::actions::toast(ToastKind::Error, title, cx);
+                });
             }
+        })
+        .detach();
+    }
+
+    /// `loadPreferenceSnapshot` when the preferences are not loaded yet
+    /// (`openProxyDialog`): reads them, toasts `failure_key` (or the
+    /// error's message) when that fails, then runs `then`.
+    pub fn ensure_preferences(
+        this: &Entity<Self>,
+        failure_key: &'static str,
+        cx: &mut App,
+        then: impl FnOnce(&mut App) + 'static,
+    ) {
+        let backend = {
+            let s = this.read(cx);
+            if s.preferences.is_object() {
+                None
+            } else {
+                s.backend.clone()
+            }
+        };
+        let Some(backend) = backend else {
+            return then(cx);
+        };
+        let session = this.downgrade();
+        cx.spawn(async move |cx| {
+            let loaded = backend
+                .call(|h| {
+                    h.preferences_load()
+                        .map_err(|e| e.to_string())
+                        .and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()))
+                })
+                .await
+                .unwrap_or_else(|| Err(String::new()));
+            cx.update(|cx| {
+                match loaded {
+                    Ok(prefs) => {
+                        let _ = session.update(cx, |s, cx| {
+                            s.preferences = prefs;
+                            cx.notify();
+                        });
+                    }
+                    Err(message) => {
+                        let title = if message.trim().is_empty() {
+                            t(failure_key, cx).to_string()
+                        } else {
+                            message
+                        };
+                        crate::entity::actions::toast(ToastKind::Error, title, cx);
+                    }
+                }
+                then(cx);
+            });
         })
         .detach();
     }
@@ -471,8 +702,8 @@ impl Session {
                 .call(|h| {
                     let prefs = h
                         .preferences_load()
-                        .ok()
-                        .and_then(|p| serde_json::to_value(p).ok());
+                        .map_err(|e| e.to_string())
+                        .and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()));
                     let layout = h.config_string("VRCX_customNavMenuLayoutList", "");
                     let dashboards = h.config_string("VRCX_dashboardConfigs", "");
                     let collapsed = h.config_bool("navIsCollapsed", false);
@@ -502,7 +733,20 @@ impl Session {
             )) = prefs
             {
                 let _ = session.update(cx, |s, cx| {
-                    s.preferences = prefs.unwrap_or(Value::Null);
+                    match prefs {
+                        Ok(prefs) => s.preferences = prefs,
+                        Err(message) => {
+                            // `loadPreferenceSnapshot` failing: the settings
+                            // stay at their defaults.
+                            s.preferences = Value::Null;
+                            let title = if message.trim().is_empty() {
+                                t("view.settings.toast.failed_to_load_settings", cx).to_string()
+                            } else {
+                                message
+                            };
+                            crate::entity::actions::toast(ToastKind::Error, title, cx);
+                        }
+                    }
                     let center = s.pref_str("notificationLayout") == "notification-center";
                     s.nav = nav::load(&layout, &dashboards, center, |k| t(k, cx).to_string());
                     s.nav_layout_raw = layout;
@@ -535,14 +779,38 @@ impl Session {
                     cx.refresh_windows();
                 });
             }
-            // The saved language (`setAppLanguagePreference` writes `appLanguage`).
-            if let Some(saved) = backend.call(|h| h.config_string("appLanguage", "")).await {
-                if !saved.trim().is_empty() {
-                    let _ = session.update(cx, |_, cx| {
-                        vrcx_0_native_kit::i18n::set_locale(saved.trim(), cx);
-                        cx.refresh_windows();
+            // The saved language (`setAppLanguagePreference` writes
+            // `appLanguage`); on a first run it comes from the system locale
+            // (`appSystemLanguage`) and is not saved until chosen.
+            if let Some((saved, system)) = backend
+                .call(|h| {
+                    (
+                        h.config_string("appLanguage", ""),
+                        vrcx_0_runtime_host_desktop::system_language(),
+                    )
+                })
+                .await
+            {
+                let source = if saved.trim().is_empty() {
+                    system
+                } else {
+                    saved.clone()
+                };
+                let locale = vrcx_0_native_kit::i18n::normalize_locale(&source);
+                let rewrite = !saved.trim().is_empty() && saved.trim() != locale;
+                let _ = session.update(cx, |s, cx| {
+                    vrcx_0_native_kit::i18n::set_locale(locale, cx);
+                    if rewrite {
+                        s.set_config(vec![("appLanguage", locale.to_string())], cx);
+                    }
+                    // The nav labels were built before the language was known.
+                    let center = s.pref_str("notificationLayout") == "notification-center";
+                    s.nav = nav::load(&s.nav_layout_raw, &s.dashboards_raw, center, |k| {
+                        t(k, cx).to_string()
                     });
-                }
+                    cx.refresh_windows();
+                    cx.notify();
+                });
             }
             let snapshots = backend
                 .call(|h| {
@@ -642,6 +910,22 @@ impl Session {
             self.ws_connected = true;
         }
         self.apply_realtime_recovery(payload);
+        // `applyFriendStep`: a retry wait with an error is the roster's
+        // error state; running or ready ends it.
+        let step = |k: &str| payload.pointer(&format!("/friends/{k}"));
+        match step("status").and_then(Value::as_str) {
+            Some("retryWaiting") => {
+                if let Some(error) = step("lastError")
+                    .and_then(Value::as_str)
+                    .filter(|e| !e.is_empty())
+                {
+                    self.roster_error = Some(error.to_string());
+                }
+            }
+            Some("running") if !self.roster.loaded => self.roster_error = None,
+            Some("ready") => self.roster_error = None,
+            _ => {}
+        }
         if let Some(snapshot) = payload
             .pointer("/friendBaseline/snapshot")
             .filter(|v| v.is_object())
@@ -708,6 +992,88 @@ impl Session {
         {
             self.notification_menu_clear = true;
         }
+    }
+
+    /// `handleRealtimeInstanceClosedProjection`: the closed-instance
+    /// notification is in the database already, so the bell and the page
+    /// re-read; the menu dot follows the notification filters.
+    fn apply_instance_closed(&mut self, payload: &Value, cx: &mut Context<Self>) {
+        let has_id = payload
+            .pointer("/notification/id")
+            .and_then(Value::as_str)
+            .is_some_and(|id| !id.is_empty());
+        if !has_id {
+            return;
+        }
+        self.notifications_revision += 1;
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            // The config read failing counts as "notify" (`catch`).
+            let filters = backend
+                .call(|h| h.config_string("VRCX_notificationTableFilters", "[]"))
+                .await
+                .unwrap_or_else(|| "[]".to_string());
+            if instance_closed_enabled(&filters) {
+                let _ = this.update(cx, |s, cx| {
+                    if !s.notified_menus.iter().any(|k| k == "notification") {
+                        s.notified_menus.push("notification".into());
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// `applyFriendProfileLoadStatusPayload` for a command's answer: the
+    /// events keep their own order.
+    pub fn apply_friend_profile_status(&mut self, payload: &Value) {
+        if friend_profile_status_applies(self.ancillary.get("friendProfileLoadStatus"), payload) {
+            self.set_ancillary("friendProfileLoadStatus", payload);
+        }
+    }
+
+    /// `FriendProfileLoadHost`'s completion and cancellation toasts.
+    fn friend_profile_toast(&mut self, payload: &Value, cx: &mut App) {
+        if let Some((kind, key, params)) =
+            friend_profile_outcome(&mut self.friend_profile_notified_run, payload)
+        {
+            let title = t_with(key, &params, cx);
+            crate::entity::actions::toast(kind, title, cx);
+        }
+    }
+
+    /// `showPrintCleanupToast`.
+    fn print_cleanup_toast(&mut self, payload: &Value, cx: &mut App) {
+        if let Some((kind, key, params)) =
+            print_cleanup_outcome(&mut self.last_print_cleanup_warning, payload)
+        {
+            let title = t_with(key, &params, cx);
+            crate::entity::actions::toast(kind, title, cx);
+        }
+    }
+
+    /// `presentStartFailure`: one toast per failure within 5 s.
+    fn integration_failure_toast(&mut self, payload: &Value, cx: &mut App) {
+        let (key, reason_key, port) = integration_failure(payload);
+        let now = now_ms();
+        if self
+            .last_integration_failure
+            .as_ref()
+            .is_some_and(|(last, at)| *last == key && now - at < 5000.)
+        {
+            return;
+        }
+        self.last_integration_failure = Some((key, now));
+        let reason = t_with(reason_key, &[("port", port.to_string())], cx);
+        let title = t_with(
+            "view.settings.integrations.integration_api.start_failed",
+            &[("reason", reason.to_string())],
+            cx,
+        );
+        crate::entity::actions::toast(ToastKind::Error, title, cx);
     }
 
     /// `handleAuthSessionExpired`. `started` announces it (toast and the
@@ -789,6 +1155,7 @@ impl Session {
         self.ws_connected = false;
         self.auto_login = false;
         self.roster = Roster::default();
+        self.roster_error = None;
         self.roster_revision += 1;
         self.group_instances.clear();
         self.group_instance_count = 0;
@@ -915,9 +1282,19 @@ impl Session {
         let queue = &mut self.status.queue;
         match payload.get("kind").and_then(Value::as_str) {
             Some("ready") => {
+                // The toast label: the queue's own, else the world's name.
+                let label = if queue.instance_location == location && !queue.label.is_empty() {
+                    queue.label.clone()
+                } else {
+                    [text("worldName"), text("worldId"), location.clone()]
+                        .into_iter()
+                        .find(|s| !s.is_empty())
+                        .unwrap_or_default()
+                };
                 if queue.instance_location.is_empty() || queue.instance_location == location {
                     *queue = InstanceQueue::default();
                 }
+                self.queue_ready_label = Some(label);
             }
             Some("left") => {
                 if queue.instance_location == location {
@@ -963,7 +1340,39 @@ impl Session {
                     s.apply(&name, &payload);
                     match name.as_str() {
                         "authSessionExpired" => s.apply_auth_expired(&payload, cx),
-                        "gameClientEvent" => game_client_toast(&payload, cx),
+                        "gameClientEvent" => {
+                            game_client_toast(&payload, cx);
+                            if debug_logging_needs_alert(&mut s.last_debug_logging_check, &payload)
+                            {
+                                debug_logging_alert(cx);
+                            }
+                        }
+                        "realtimeInstanceQueueProjection" => {
+                            if let Some(label) = s.queue_ready_label.take() {
+                                let title = t_with(
+                                    "status_bar.instance_queue_ready_to_join",
+                                    &[("location", label)],
+                                    cx,
+                                );
+                                crate::entity::actions::toast(ToastKind::Success, title, cx);
+                            }
+                        }
+                        "realtimeInstanceClosedProjection" => s.apply_instance_closed(&payload, cx),
+                        "printsAutoCleanup" => s.print_cleanup_toast(&payload, cx),
+                        "friendProfileLoadStatus" => s.friend_profile_toast(&payload, cx),
+                        "integrationApiStartFailed" => s.integration_failure_toast(&payload, cx),
+                        "favoritesChanged" => {
+                            // `invalidateQuickSearchWorkingSet`: the palette's
+                            // remote rows are rebuilt on the next search.
+                            if let Some(backend) = s.backend.clone() {
+                                cx.background_spawn(async move {
+                                    backend
+                                        .call(|h| h.invalidate_quick_search_working_set())
+                                        .await;
+                                })
+                                .detach();
+                            }
+                        }
                         _ => {}
                     }
                     s.load_join_history(cx);
@@ -1051,6 +1460,20 @@ impl Session {
         crate::dialogs::assistant::ingest(name, payload);
         match name {
             "authenticatedRuntimePhase" => self.apply_phase(payload),
+            // `handleGameLogSideEffect`: the now-playing track the status
+            // bar reads from `ancillary.nowPlaying`.
+            "gameLogSideEffect" => match payload.get("kind").and_then(Value::as_str) {
+                Some("nowPlaying") => {
+                    let state = payload.get("payload").cloned().unwrap_or(Value::Null);
+                    self.ancillary["nowPlaying"] = state;
+                }
+                Some("nowPlayingReset") => {
+                    if let Some(map) = self.ancillary.as_object_mut() {
+                        map.remove("nowPlaying");
+                    }
+                }
+                _ => {}
+            },
             // The status bar toggles read these from `ancillary`
             // (`setDesktopWidget`, `setNotificationDoNotDisturb`,
             // `setGameIsolation`, `useChatboxStore`).
@@ -1071,6 +1494,7 @@ impl Session {
             | "heartRateState"
             | "noteExportStatus"
             | "screenshotExportProgress"
+            | "realtimeEconomyBalance"
             | "appLauncherSnapshot"
             | "profileBackupStatus"
             | "profileRestoreProgress"
@@ -1084,6 +1508,15 @@ impl Session {
                     "favoritesChanged" => self.favorites_revision += 1,
                     "favoriteImportStatus" => self.favorite_import_revision += 1,
                     "groupBanImportStatus" => self.group_ban_import_revision += 1,
+                    // A late status of an older run or phase is dropped.
+                    "friendProfileLoadStatus"
+                        if !friend_profile_status_applies(
+                            self.ancillary.get("friendProfileLoadStatus"),
+                            payload,
+                        ) =>
+                    {
+                        return;
+                    }
                     _ => {}
                 }
                 self.set_ancillary(name, payload)
@@ -1258,6 +1691,120 @@ mod event_tests {
         assert_eq!(s.favorite_import_revision, 1);
         assert_eq!(s.group_ban_import_revision, 1);
         assert_eq!(s.ancillary["groupBanImportStatus"]["runId"], "b");
+    }
+
+    #[test]
+    fn print_cleanup_warns_once_and_reports_deletions() {
+        let mut last = None;
+        let warn = serde_json::json!({"warning": "too_many_favorites", "remaining": 3});
+        let (kind, key, _) = print_cleanup_outcome(&mut last, &warn).unwrap();
+        assert!(kind == ToastKind::Warning);
+        assert!(key.ends_with("too_many_favorites_event"));
+        assert!(print_cleanup_outcome(&mut last, &warn).is_none());
+        let done = serde_json::json!({"deleted": 2, "remaining": 40});
+        let (kind, key, params) = print_cleanup_outcome(&mut last, &done).unwrap();
+        assert!(kind == ToastKind::Success);
+        assert!(key.ends_with("cleanup_deleted"));
+        assert_eq!(params[0].1, "2");
+        assert!(last.is_none());
+        // The same warning shows again once something else came between.
+        assert!(print_cleanup_outcome(&mut last, &warn).is_some());
+        assert!(print_cleanup_outcome(&mut None, &serde_json::json!({"deleted": 0})).is_none());
+    }
+
+    #[test]
+    fn integration_failure_keys_and_reason() {
+        let (key, reason, port) =
+            integration_failure(&serde_json::json!({"port": 4000, "reason": "portInUse"}));
+        assert_eq!((key.as_str(), port), ("portInUse:4000", 4000));
+        assert!(reason.ends_with("port_in_use"));
+        let (_, reason, _) = integration_failure(&serde_json::json!({"port": 1, "reason": "x"}));
+        assert!(reason.ends_with("bind_failed"));
+    }
+
+    #[test]
+    fn instance_closed_follows_the_notification_filters() {
+        assert!(instance_closed_enabled("[]"));
+        assert!(instance_closed_enabled("not json"));
+        assert!(instance_closed_enabled(r#"["instance.closed","invite"]"#));
+        assert!(!instance_closed_enabled(r#"["invite"]"#));
+    }
+
+    #[test]
+    fn a_ready_queue_event_keeps_a_toast_label() {
+        let mut s = Session::default();
+        s.status.queue = InstanceQueue {
+            active: true,
+            instance_location: "wrld_1:2".into(),
+            label: "My World".into(),
+            ..Default::default()
+        };
+        s.apply_instance_queue(
+            &serde_json::json!({"kind": "ready", "instanceLocation": "wrld_1:2"}),
+        );
+        assert_eq!(s.queue_ready_label.as_deref(), Some("My World"));
+        assert!(!s.status.queue.active);
+    }
+
+    #[test]
+    fn debug_logging_alerts_once_per_check() {
+        let event = |id: u64, kind: &str| {
+            serde_json::json!({"kind": "debugLoggingOutcome",
+                "payload": {"checkId": id, "kind": kind, "error": null}})
+        };
+        let mut last = 0;
+        assert!(!debug_logging_needs_alert(&mut last, &event(1, "enabled")));
+        assert!(debug_logging_needs_alert(
+            &mut last,
+            &event(2, "needsUserAction")
+        ));
+        assert!(!debug_logging_needs_alert(
+            &mut last,
+            &event(2, "needsUserAction")
+        ));
+        assert!(!debug_logging_needs_alert(
+            &mut last,
+            &serde_json::json!({"kind": "notification", "payload": {}})
+        ));
+    }
+
+    #[test]
+    fn friend_profile_status_order_and_toasts() {
+        let status = |run: u64, status: &str, loaded: u64| serde_json::json!({"runId": run, "status": status, "loaded": loaded});
+        let running = status(2, "running", 0);
+        assert!(friend_profile_status_applies(None, &running));
+        assert!(!friend_profile_status_applies(
+            Some(&running),
+            &status(1, "running", 0)
+        ));
+        assert!(friend_profile_status_applies(
+            Some(&running),
+            &status(3, "running", 0)
+        ));
+        assert!(friend_profile_status_applies(
+            Some(&running),
+            &status(2, "cancelling", 0)
+        ));
+        assert!(!friend_profile_status_applies(
+            Some(&status(2, "cancelling", 0)),
+            &running
+        ));
+        assert!(!friend_profile_status_applies(
+            Some(&status(2, "completed", 5)),
+            &status(2, "running", 0)
+        ));
+        let mut notified = 0;
+        assert!(friend_profile_outcome(&mut notified, &running).is_none());
+        let (kind, _, params) =
+            friend_profile_outcome(&mut notified, &status(2, "completed", 7)).unwrap();
+        assert!(kind == ToastKind::Success);
+        assert_eq!(params[0].1, "7");
+        // Once per run; nothing loaded toasts nothing.
+        assert!(friend_profile_outcome(&mut notified, &status(2, "completed", 7)).is_none());
+        assert!(friend_profile_outcome(&mut notified, &status(3, "completed", 0)).is_none());
+        let (kind, _, _) =
+            friend_profile_outcome(&mut notified, &status(4, "cancelled", 0)).unwrap();
+        assert!(kind == ToastKind::Warning);
     }
 
     #[test]

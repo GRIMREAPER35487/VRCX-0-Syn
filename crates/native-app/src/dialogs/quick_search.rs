@@ -19,14 +19,13 @@ use vrcx_0_application::social::{
     QuickSearchEntityType, QuickSearchMatchedField, QuickSearchQueryInput, QuickSearchQueryOutput,
     QuickSearchResult,
 };
-use vrcx_0_core::direct_access::parse_direct_access;
 use vrcx_0_native_kit::components::{icon, spinner_sized};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::theme::{radius_sm, text, theme};
 
-use crate::entity::actions::{self, EntityActions, WorldTarget};
+use crate::entity::actions::{self, WorldTarget};
 use crate::entity::user::{hex, image_url};
 use crate::entity::AppSession;
 use crate::nav::MenuItem;
@@ -94,47 +93,178 @@ impl Entry {
     }
 }
 
-/// `useQuickSearchHistory`: the last results opened, per account.
+/// `quickSearchHistory.ts`: the last results opened, per account, kept in
+/// `quick-search-history.json` next to the image cache.
 #[derive(Default)]
 struct History {
-    account: String,
-    entries: Vec<Entry>,
+    /// The file's `accounts`, loaded on first use.
+    accounts: std::collections::HashMap<String, Vec<Entry>>,
+    loaded: bool,
 }
 
 impl gpui::Global for History {}
 
+const HISTORY_FILE_NAME: &str = "quick-search-history.json";
+const HISTORY_VERSION: u64 = 1;
+
+/// `accountKey`: `JSON.stringify([endpoint, userId])`.
 fn account_key(session: &Session) -> String {
-    format!("{}|{}", session.endpoint.trim(), session.user_id.trim())
+    serde_json::to_string(&[session.endpoint.trim(), session.user_id.trim()]).unwrap_or_default()
 }
 
-fn remember(account: &str, entry: &Entry, cx: &mut App) {
-    if entry.id.trim().starts_with("fvrt_") {
+fn history_path(session: &Session) -> Option<std::path::PathBuf> {
+    session
+        .backend
+        .as_ref()
+        .map(|b| b.image_cache_dir.with_file_name(HISTORY_FILE_NAME))
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Friend => "friend",
+        Kind::Avatar => "avatar",
+        Kind::World => "world",
+        Kind::Group => "group",
+    }
+}
+
+fn kind_from_name(name: &str) -> Option<Kind> {
+    match name {
+        "friend" => Some(Kind::Friend),
+        "avatar" => Some(Kind::Avatar),
+        "world" => Some(Kind::World),
+        "group" => Some(Kind::Group),
+        _ => None,
+    }
+}
+
+/// `parseEntry`: bad entries are dropped.
+fn parse_entry(value: &serde_json::Value) -> Option<Entry> {
+    let id = value.get("id")?.as_str()?;
+    let kind = kind_from_name(value.get("type")?.as_str()?)?;
+    let name = value.get("name")?.as_str()?;
+    if id.trim().is_empty() || id.trim().starts_with("fvrt_") {
+        return None;
+    }
+    let image_url = match value.get("imageUrl") {
+        None | Some(serde_json::Value::Null) => "",
+        Some(v) => v.as_str()?,
+    };
+    Some(Entry {
+        id: id.to_string(),
+        kind,
+        name: name.to_string(),
+        image_url: image_url.to_string(),
+        memo: String::new(),
+        note: String::new(),
+        matched_name: true,
+        user_colour: String::new(),
+    })
+}
+
+/// `parseHistoryFile`: an unknown version or shape is an empty history.
+fn parse_history_file(text: &str) -> std::collections::HashMap<String, Vec<Entry>> {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Default::default();
+    };
+    if value.get("version").and_then(serde_json::Value::as_u64) != Some(HISTORY_VERSION) {
+        return Default::default();
+    }
+    let Some(accounts) = value.get("accounts").and_then(serde_json::Value::as_object) else {
+        return Default::default();
+    };
+    accounts
+        .iter()
+        .filter_map(|(account, entries)| {
+            let entries = entries.as_array()?;
+            let parsed: Vec<Entry> = entries
+                .iter()
+                .filter_map(parse_entry)
+                .take(HISTORY_LIMIT)
+                .collect();
+            Some((account.clone(), parsed))
+        })
+        .collect()
+}
+
+fn history_file_text(accounts: &std::collections::HashMap<String, Vec<Entry>>) -> String {
+    let accounts: serde_json::Map<String, serde_json::Value> = accounts
+        .iter()
+        .map(|(account, entries)| {
+            let rows = entries
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "id": e.id,
+                        "type": kind_name(e.kind),
+                        "name": e.name,
+                        "imageUrl": e.image_url,
+                    })
+                })
+                .collect::<Vec<_>>();
+            (account.clone(), serde_json::Value::Array(rows))
+        })
+        .collect();
+    serde_json::json!({ "version": HISTORY_VERSION, "accounts": accounts }).to_string()
+}
+
+fn ensure_loaded(path: Option<&std::path::Path>, cx: &mut App) {
+    let history = cx.default_global::<History>();
+    if history.loaded {
         return;
     }
-    let history = cx.default_global::<History>();
-    if history.account != account {
-        history.account = account.to_string();
-        history.entries.clear();
+    history.loaded = true;
+    if let Some(text) = path.and_then(|p| std::fs::read_to_string(p).ok()) {
+        history.accounts = parse_history_file(&text);
     }
-    history
-        .entries
-        .retain(|e| e.kind != entry.kind || e.id != entry.id);
-    history.entries.insert(
+}
+
+/// `promoteQuickSearchHistoryEntry`.
+fn promote(entries: &mut Vec<Entry>, entry: &Entry) {
+    entries.retain(|e| e.kind != entry.kind || e.id != entry.id);
+    entries.insert(
         0,
         Entry {
             memo: String::new(),
             note: String::new(),
             matched_name: true,
+            user_colour: String::new(),
             ..entry.clone()
         },
     );
-    history.entries.truncate(HISTORY_LIMIT);
+    entries.truncate(HISTORY_LIMIT);
 }
 
-fn recent(account: &str, cx: &App) -> Vec<Entry> {
-    cx.try_global::<History>()
-        .filter(|h| h.account == account)
-        .map(|h| h.entries.clone())
+fn remember(account: &str, path: Option<std::path::PathBuf>, entry: &Entry, cx: &mut App) {
+    if entry.id.trim().starts_with("fvrt_") {
+        return;
+    }
+    ensure_loaded(path.as_deref(), cx);
+    let history = cx.default_global::<History>();
+    promote(
+        history.accounts.entry(account.to_string()).or_default(),
+        entry,
+    );
+    if let Some(path) = path {
+        let text = history_file_text(&history.accounts);
+        // `recordQuickSearchHistory`: failures are ignored.
+        cx.background_executor()
+            .spawn(async move {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let _ = std::fs::write(&path, text);
+            })
+            .detach();
+    }
+}
+
+fn recent(account: &str, path: Option<std::path::PathBuf>, cx: &mut App) -> Vec<Entry> {
+    ensure_loaded(path.as_deref(), cx);
+    cx.default_global::<History>()
+        .accounts
+        .get(account)
+        .cloned()
         .unwrap_or_default()
 }
 
@@ -276,7 +406,7 @@ impl QuickSearch {
             .and_then(|item| item.text())
             .unwrap_or_default();
         let text = text.trim();
-        if !text.is_empty() && parse_direct_access(text).detected {
+        if !text.is_empty() && super::direct_access::detect(text) {
             self.clipboard = Some(text.to_string());
         }
     }
@@ -390,13 +520,14 @@ impl QuickSearch {
         };
         let direct_header = t("prompt.direct_access_omni.header", cx);
         let account = account_key(self.session.read(cx));
+        let history_file = history_path(self.session.read(cx));
         if query.chars().count() < USER_QUERY_MIN_LENGTH {
             if let Some(text) = self.clipboard.clone() {
                 group(direct_header.clone(), vec![RowKind::Clipboard(text)]);
             }
             group(
                 t("side_panel.search_recent", cx),
-                recent(&account, cx)
+                recent(&account, history_file, cx)
                     .into_iter()
                     .map(RowKind::Entity)
                     .collect(),
@@ -443,7 +574,7 @@ impl QuickSearch {
             );
         } else {
             let can_direct = !direct_input.is_empty()
-                && (parse_direct_access(&direct_input).detected
+                && (super::direct_access::detect(&direct_input)
                     || (!self.retry.is_empty() && direct_input == self.retry));
             if can_direct {
                 group(direct_header, vec![RowKind::Direct(direct_input)]);
@@ -497,7 +628,7 @@ impl QuickSearch {
 /// `useQuickSearchSelectResult` and the other `onSelect`s: closes the
 /// dialog, then opens the row.
 fn choose(this: &Entity<QuickSearch>, row: usize, window: &mut Window, cx: &mut App) {
-    let (kind, navigate, account) = {
+    let (kind, navigate, account, history_file) = {
         let d = this.read(cx);
         let Some(row) = d.rows.get(row) else {
             return;
@@ -506,6 +637,7 @@ fn choose(this: &Entity<QuickSearch>, row: usize, window: &mut Window, cx: &mut 
             row.kind.clone(),
             d.navigate.clone(),
             account_key(d.session.read(cx)),
+            history_path(d.session.read(cx)),
         )
     };
     match kind {
@@ -543,7 +675,7 @@ fn choose(this: &Entity<QuickSearch>, row: usize, window: &mut Window, cx: &mut 
                     cx,
                 ),
             }
-            remember(&account, &entry, cx);
+            remember(&account, history_file, &entry, cx);
         }
     }
 }
@@ -866,22 +998,75 @@ pub fn open(navigate: Navigate, window: &mut Window, cx: &mut App) {
     open_with(navigate, String::new(), String::new(), window, cx);
 }
 
-/// `openDirectAccessFromClipboard` (Ctrl+D): the clipboard goes to the
-/// direct access opener when the app has one, else it opens in the palette
-/// as a retry, so the open row is offered for it.
-pub fn direct_access_from_clipboard(navigate: Navigate, window: &mut Window, cx: &mut App) {
-    let text = cx
-        .read_from_clipboard()
-        .and_then(|item| item.text())
-        .unwrap_or_default()
-        .trim()
-        .to_string();
-    let hooked = cx
-        .try_global::<EntityActions>()
-        .is_some_and(|a| a.direct_access.is_some());
-    if hooked && !text.is_empty() {
-        actions::direct_access(text, window, cx);
-    } else {
-        open_with(navigate, text.clone(), text, window, cx);
+/// `closeQuickSearch`.
+pub(super) fn close(window: &mut Window, cx: &mut App) {
+    super::host::close(DIALOG_ID, window, cx);
+}
+
+/// Opens the palette again with `text` after a failed direct access
+/// (`setSearch({ open: true, query: value, retryInput: value })`). Jumping
+/// to a page goes through the shell's `navigate` hook.
+pub(super) fn reopen_with_retry(text: String, window: &mut Window, cx: &mut App) {
+    let navigate: Navigate = Rc::new(|key: &str, cx: &mut App| {
+        let key = key.to_string();
+        if let Some(handle) = cx.active_window() {
+            let _ = handle.update(cx, |_, window, cx| actions::navigate(key, window, cx));
+        }
+    });
+    open_with(navigate, text.clone(), text, window, cx);
+}
+
+/// `openDirectAccessFromClipboard` (Ctrl+D): the clipboard goes to direct
+/// access, which brings the palette back with it when it can't open.
+pub fn direct_access_from_clipboard(_navigate: Navigate, window: &mut Window, cx: &mut App) {
+    super::direct_access::open_from_clipboard(window, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, kind: Kind) -> Entry {
+        Entry {
+            id: id.into(),
+            kind,
+            name: id.into(),
+            image_url: String::new(),
+            memo: String::new(),
+            note: String::new(),
+            matched_name: true,
+            user_colour: String::new(),
+        }
+    }
+
+    #[test]
+    fn promote_moves_a_repeat_to_the_front_and_caps_the_list() {
+        let mut list = Vec::new();
+        for i in 0..7 {
+            promote(&mut list, &entry(&format!("usr_{i}"), Kind::Friend));
+        }
+        assert_eq!(list.len(), HISTORY_LIMIT);
+        promote(&mut list, &entry("usr_4", Kind::Friend));
+        assert_eq!(list[0].id, "usr_4");
+        assert_eq!(list.iter().filter(|e| e.id == "usr_4").count(), 1);
+        // The same id of another kind is a different entry.
+        promote(&mut list, &entry("usr_4", Kind::Avatar));
+        assert_eq!(list.iter().filter(|e| e.id == "usr_4").count(), 2);
+    }
+
+    #[test]
+    fn the_history_file_round_trips_and_drops_bad_entries() {
+        let mut accounts = std::collections::HashMap::new();
+        accounts.insert("a".to_string(), vec![entry("wrld_1", Kind::World)]);
+        let back = parse_history_file(&history_file_text(&accounts));
+        assert_eq!(back["a"][0].id, "wrld_1");
+        assert!(back["a"][0].kind == Kind::World);
+        let text = r#"{"version":1,"accounts":{"a":[{"id":"fvrt_x","type":"friend","name":"n"},
+            {"id":"usr_1","type":"nope","name":"n"},{"id":"usr_2","type":"friend","name":"n"}]}}"#;
+        let parsed = parse_history_file(text);
+        assert_eq!(parsed["a"].len(), 1);
+        assert_eq!(parsed["a"][0].id, "usr_2");
+        assert!(parse_history_file(r#"{"version":2,"accounts":{}}"#).is_empty());
+        assert!(parse_history_file("not json").is_empty());
     }
 }

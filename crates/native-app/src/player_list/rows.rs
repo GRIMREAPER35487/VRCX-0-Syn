@@ -548,6 +548,8 @@ pub struct Row {
     pub severity: Severity,
     pub age_verified: bool,
     pub group_roles: Option<Vec<Role>>,
+    /// `mutuals`: the mutual-friends column's cell, once the scan is on.
+    pub mutuals: Option<super::mutuals::Mutuals>,
 }
 
 /// What `enrichPlayerListRows` reads besides the rows.
@@ -695,6 +697,7 @@ pub fn enrich(rows: &[Player], input: &EnrichInput) -> Vec<Row> {
                 severity,
                 age_verified: p.age_verified,
                 group_roles: None,
+                mutuals: None,
             }
         })
         .collect()

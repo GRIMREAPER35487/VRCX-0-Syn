@@ -911,7 +911,7 @@ pub(super) fn open_link(link: &str, window: &mut Window, cx: &mut App) {
 }
 
 /// `getSenderName`.
-fn sender_name(row: &Row) -> String {
+pub(super) fn sender_name(row: &Row) -> String {
     [
         field(&row.details, "senderDisplayName"),
         field(&row.data, "senderDisplayName"),

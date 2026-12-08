@@ -65,7 +65,7 @@ impl MutualGraphPage {
         let p = theme(cx).palette().clone();
         let progress = self.progress();
         let base_count = self.base.nodes.len();
-        let can_fetch = !self.user_id.is_empty();
+        let can_fetch = !self.user_id.is_empty() && !super::context::room_scan_running();
         let is_reloading = self.status == SnapshotStatus::Running && base_count > 0;
 
         let action = if progress.is_fetching {

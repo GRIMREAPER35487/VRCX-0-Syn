@@ -2,12 +2,13 @@
 //! one alert dialog and one prompt dialog at a time. A newer request
 //! replaces the open one, which resolves as not ok.
 
-use gpui::{div, prelude::*, AnyElement, App, Entity, Global, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, Entity, Global, SharedString, Window};
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Dialog, DialogHandle};
+use vrcx_0_native_kit::theme::{text, theme};
 
 type ConfirmDone = Box<dyn FnOnce(ConfirmChoice, &mut Window, &mut App)>;
 type PromptDone = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
@@ -61,6 +62,11 @@ struct ConfirmRequest {
 
 struct PromptRequest {
     options: Prompt,
+    /// `pattern: /\S+/` with this `errorMessage`: a blank value keeps the
+    /// prompt open and shows the message.
+    required: Option<SharedString>,
+    /// The confirm button was pressed on a blank value.
+    refused: bool,
     handle: DialogHandle,
     input: Option<Entity<InputState>>,
     done: Option<PromptDone>,
@@ -131,6 +137,28 @@ pub fn prompt(
     window: &mut Window,
     cx: &mut App,
 ) {
+    prompt_checked(options, None, done, window, cx);
+}
+
+/// `prompt({ pattern: /\S+/, errorMessage })`: the confirm button refuses a
+/// blank value and shows `error_message` under the field instead.
+pub fn prompt_required(
+    options: Prompt,
+    error_message: impl Into<SharedString>,
+    done: impl FnOnce(Option<String>, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    prompt_checked(options, Some(error_message.into()), done, window, cx);
+}
+
+fn prompt_checked(
+    options: Prompt,
+    required: Option<SharedString>,
+    done: impl FnOnce(Option<String>, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(host) = cx.try_global::<ModalHost>().map(|h| h.0.clone()) else {
         return done(None, window, cx);
     };
@@ -139,6 +167,8 @@ pub fn prompt(
         m.prompt
             .replace(PromptRequest {
                 options,
+                required,
+                refused: false,
                 handle: DialogHandle::new(true),
                 input: None,
                 done: Some(Box::new(done)),
@@ -161,6 +191,25 @@ fn finish_confirm(host: &Entity<Modals>, choice: ConfirmChoice, window: &mut Win
 }
 
 fn finish_prompt(host: &Entity<Modals>, ok: bool, window: &mut Window, cx: &mut App) {
+    if ok {
+        let refused = host.update(cx, |m, cx| {
+            let Some(r) = m.prompt.as_mut() else {
+                return false;
+            };
+            let blank = r.required.is_some()
+                && r.input
+                    .as_ref()
+                    .is_some_and(|i| i.read(cx).value().trim().is_empty());
+            if blank {
+                r.refused = true;
+                cx.notify();
+            }
+            blank
+        });
+        if refused {
+            return;
+        }
+    }
     let (done, value) = host.update(cx, |m, cx| {
         cx.notify();
         let request = m.prompt.take();
@@ -275,7 +324,26 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         };
         let mut dialog = Dialog::new(&r.handle, o.title.clone()).description(o.description.clone());
         if let Some(input) = &r.input {
-            dialog = dialog.body(div().w_full().child(TextInput::new(input)));
+            // The refusal message stays until the field has text again.
+            let error = r
+                .required
+                .clone()
+                .filter(|_| r.refused && input.read(cx).value().trim().is_empty());
+            let destructive = theme(cx).palette().get("destructive");
+            dialog = dialog.body(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(TextInput::new(input))
+                    .children(error.map(|message| {
+                        div()
+                            .text_size(px(text::SM))
+                            .text_color(destructive)
+                            .child(message)
+                    })),
+            );
         }
         children.push(
             dialog

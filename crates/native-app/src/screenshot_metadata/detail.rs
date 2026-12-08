@@ -5,9 +5,7 @@
 use gpui::{
     div, point, prelude::*, px, AnyElement, Context, FontWeight, ScrollHandle, SharedString, Window,
 };
-use vrcx_0_native_kit::components::{
-    icon, spinner, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
-};
+use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::format_screenshot_date_time;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
@@ -17,6 +15,7 @@ use vrcx_0_native_kit::page::{empty_state, toolbar_icon_button};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
+use super::results::loading_empty;
 use super::values::{filmstrip_window, format_bytes};
 use super::{ScreenshotMetadataPage, Thumb};
 use crate::entity::actions::{open_user, open_world, WorldTarget};
@@ -337,16 +336,15 @@ impl ScreenshotMetadataPage {
                     .fallback(failed)
                     .into_any_element()
             }
-            None if self.metadata_loading => div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.))
-                .text_size(px(text::SM))
-                .text_color(muted)
-                .child(spinner("screenshot-detail-spin", cx))
-                .child(t("view.tools.loading.loading_screenshot", cx))
-                .into_any_element(),
+            None if self.metadata_loading => loading_empty(
+                "screenshot-detail-spin",
+                t("view.tools.loading.loading_screenshot", cx),
+                t(
+                    "view.tools.loading.fetching_embedded_metadata_and_file_details",
+                    cx,
+                ),
+                cx,
+            ),
             None => empty_state(
                 t("dialog.screenshot_metadata.drag", cx),
                 Some(&t(

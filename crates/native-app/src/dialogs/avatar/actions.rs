@@ -643,7 +643,7 @@ pub(super) fn save_memo(
         let Some(backend) = backend else {
             return Err("not signed in".to_string());
         };
-        let saved = backend
+        let result = backend
             .call(move |h| {
                 h.local_data()
                     .memo_save_avatar(id, memo)
@@ -651,7 +651,19 @@ pub(super) fn save_memo(
                     .map_err(|e| e.to_string())
             })
             .await
-            .unwrap_or_else(|| Err("runtime stopped".into()))?;
+            .unwrap_or_else(|| Err("runtime stopped".into()));
+        let saved = match result {
+            Ok(saved) => saved,
+            Err(e) => {
+                // The failure toast is this dialog's own
+                // (`dialog.avatar.toast.failed_to_save_memo`).
+                let _ = weak.update(cx, |_, cx| {
+                    let text = error_text(&e, "dialog.avatar.toast.failed_to_save_memo", cx);
+                    toast(ToastKind::Error, text, cx);
+                });
+                return Ok(());
+            }
+        };
         let _ = weak.update(cx, |d, cx| {
             if let Some(map) = d.avatar.as_mut().and_then(Value::as_object_mut) {
                 map.insert("$memo".into(), json!(saved));
@@ -670,4 +682,117 @@ pub(super) fn save_memo(
         });
         Ok(())
     })
+}
+
+// ------------------------------------------------------------ Cache
+
+/// `resolveAssetBundleArgs` without an SDK version: the world dialog's
+/// resolver reads the same fields from an avatar record.
+pub(super) fn asset_args(avatar: &Value) -> Option<(String, i32, String, i32)> {
+    crate::dialogs::world::asset_args(avatar)
+}
+
+/// `readAvatarCacheInfo`: `(in cache, size text, path)`.
+pub(super) fn read_cache(avatar: &Value) -> (bool, String, String) {
+    let Some((file_id, version, variant, variant_version)) = asset_args(avatar) else {
+        return (false, String::new(), String::new());
+    };
+    let result = vrcx_0_host_desktop::asset_bundle_cache::check_vrchat_cache(
+        &file_id,
+        version,
+        &variant,
+        variant_version,
+    );
+    let value = serde_json::to_value(result).unwrap_or(Value::Null);
+    let size = value.get("Item1").and_then(Value::as_i64).unwrap_or(-1);
+    let path = value
+        .get("Item3")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let text = if size > 0 {
+        format!("{:.2} MB", size as f64 / 1_048_576.)
+    } else {
+        String::new()
+    };
+    (size > 0, text, path)
+}
+
+/// `openAvatarCacheFolder`.
+pub(super) fn open_cache(this: &Entity<AvatarDialog>, cx: &mut App) {
+    let path = this.read(cx).cache_path.clone();
+    if path.is_empty() {
+        return;
+    }
+    run(
+        this,
+        move |_| async move {
+            vrcx_0_host_desktop::shell_actions::open_folder_and_select_item(&path, true)
+                .map_err(|e| e.to_string())
+        },
+        Box::new(|result: Result<(), String>, _, cx| {
+            if let Err(e) = result {
+                let text = error_text(
+                    &e,
+                    "dialog.avatar.toast.failed_to_open_avatar_cache_folder",
+                    cx,
+                );
+                toast(ToastKind::Error, text, cx);
+            }
+        }),
+        cx,
+    );
+}
+
+/// `deleteAvatarCache`.
+pub(super) fn delete_cache(this: &Entity<AvatarDialog>, cx: &mut App) {
+    let Some(avatar) = this.read(cx).avatar.clone() else {
+        return;
+    };
+    if this.read(cx).busy() {
+        return;
+    }
+    let Some(args) = asset_args(&avatar) else {
+        toast(
+            ToastKind::Error,
+            t("dialog.avatar.error.avatar_cache_location_unavailable", cx),
+            cx,
+        );
+        return;
+    };
+    if !begin(this, "cache", cx) {
+        return;
+    }
+    let wanted = this.read(cx).avatar_id.clone();
+    run(
+        this,
+        move |_| async move {
+            vrcx_0_host_desktop::asset_bundle_cache::delete_cache(&args.0, args.1, &args.2, args.3);
+            Ok::<_, String>(read_cache(&avatar))
+        },
+        Box::new(move |result, d, cx| {
+            if d.action_status == "cache" {
+                finish(d, cx);
+            }
+            if d.avatar_id != wanted {
+                return;
+            }
+            match result {
+                Ok((in_cache, size, path)) => {
+                    d.set_cache(in_cache, size, path);
+                    toast(
+                        ToastKind::Success,
+                        t("dialog.avatar.success.avatar_cache_deleted", cx),
+                        cx,
+                    );
+                }
+                Err(e) => {
+                    let text =
+                        error_text(&e, "dialog.avatar.toast.failed_to_delete_avatar_cache", cx);
+                    toast(ToastKind::Error, text, cx);
+                }
+            }
+        }),
+        cx,
+    );
 }

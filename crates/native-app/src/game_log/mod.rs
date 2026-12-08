@@ -1515,27 +1515,38 @@ impl GameLogPage {
             .description(description)
             .into_any_element();
         }
-        // `resolveNoHistoryCopy`: the log is readable on this system.
+        // `resolveNoHistoryCopy`: unsupported hosts have no ingest, a
+        // disabled log asks to be enabled, and an unreadable log folder
+        // points at the manual import.
         let disabled = self.session.read(cx).pref_bool("gameLogDisabled", false);
-        let (description, action, setting) = if disabled {
+        let ingest = vrcx_0_host_desktop::host_capabilities::current_host_capabilities()
+            .runtime_game_log_ingest;
+        let import = (
+            "view.settings.advanced.advanced_ui.import_recovery.game_log.label",
+            "advanced.import-recovery.gamelog-import",
+        );
+        let (description, action) = if !ingest.supported {
+            ("empty_state.game_log_unsupported_description", None)
+        } else if disabled {
             (
                 "empty_state.game_log_disabled_description",
-                "empty_state.game_log_enable_action",
-                "advanced.storage.gamelog",
+                Some((
+                    "empty_state.game_log_enable_action",
+                    "advanced.storage.gamelog",
+                )),
             )
+        } else if !ingest.available {
+            ("empty_state.game_log_unavailable_description", Some(import))
         } else {
-            (
-                "empty_state.game_log_description",
-                "view.settings.advanced.advanced_ui.import_recovery.game_log.label",
-                "advanced.import-recovery.gamelog-import",
-            )
+            ("empty_state.game_log_description", Some(import))
         };
-        Empty::new(t("empty_state.game_log_title", cx))
+        let empty = Empty::new(t("empty_state.game_log_title", cx))
             .variant(EmptyVariant::Page)
             .icon("history")
-            .description(t(description, cx))
-            .child(
-                Button::new("gl-empty-action", t(action, cx))
+            .description(t(description, cx));
+        let empty = match action {
+            Some((label, setting)) => empty.child(
+                Button::new("gl-empty-action", t(label, cx))
                     .variant(ButtonVariant::Outline)
                     .size(vrcx_0_native_kit::components::ButtonSize::Sm)
                     .on_click(move |_, window, cx| {
@@ -1547,8 +1558,10 @@ impl GameLogPage {
                             cx,
                         )
                     }),
-            )
-            .into_any_element()
+            ),
+            None => empty,
+        };
+        empty.into_any_element()
     }
 
     /// `GameLogTableShell`: the table, its summary and pagination.

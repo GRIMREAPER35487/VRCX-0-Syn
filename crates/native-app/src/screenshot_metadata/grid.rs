@@ -20,6 +20,7 @@ use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 
+use super::scrubber::{self, Mark, Rail};
 use super::values::{
     build_grid_rows, captured_time, day_key, file_name_from_path, grid_columns, Density, GridRow,
     GridRowKind, GRID_HORIZONTAL_INSET,
@@ -42,6 +43,8 @@ pub(super) struct GridView {
     pub list: ListState,
     key: String,
     rows: Rc<Vec<GridRow>>,
+    /// The timeline scrubber's month marks of `rows`.
+    marks: Rc<Vec<Mark>>,
     count: usize,
     dirty: bool,
     to_top: bool,
@@ -57,6 +60,7 @@ impl GridView {
             list: ListState::new(0, gpui::ListAlignment::Top, px(360.)),
             key: String::new(),
             rows: Rc::default(),
+            marks: Rc::default(),
             count: 0,
             dirty: true,
             to_top: false,
@@ -86,6 +90,19 @@ pub(super) fn scrolling_list(
     window: &mut Window,
     cx: &mut Context<ScreenshotMetadataPage>,
 ) -> AnyElement {
+    scrolling_list_with(id, state, content, true, window, cx)
+}
+
+/// [`scrolling_list`], with the scrollbar optional (the timeline grid hides
+/// it beside the scrubber, `[scrollbar-width:none]`).
+pub(super) fn scrolling_list_with(
+    id: &'static str,
+    state: &ListState,
+    content: impl IntoElement,
+    scrollbar: bool,
+    window: &mut Window,
+    cx: &mut Context<ScreenshotMetadataPage>,
+) -> AnyElement {
     let thumb = theme(cx).palette().get("border");
     let bar = Scrollbar::new(state)
         .axis(ScrollbarAxis::Vertical)
@@ -109,7 +126,7 @@ pub(super) fn scrolling_list(
         .size_full()
         .overflow_hidden()
         .child(div().size_full().pr(px(LANE)).child(content))
-        .child(div().absolute().inset_0().child(bar))
+        .children(scrollbar.then(|| div().absolute().inset_0().child(bar)))
         .child(smooth_wheel(
             SharedString::from(format!("{id}-smooth")),
             ScrollTarget::List(state.clone()),
@@ -117,6 +134,23 @@ pub(super) fn scrolling_list(
             cx,
         ))
         .into_any_element()
+}
+
+/// The grid's total height (`totalHeight`).
+fn scrubber_total_height(rows: &[GridRow]) -> f32 {
+    rows.last().map_or(0., |row| row.top + row.height)
+}
+
+/// Scrolls `list` so scroll top `top` of `rows` is at its top (`setScrollTop`).
+fn scroll_list_to(list: &ListState, rows: &[GridRow], top: f32) {
+    if rows.is_empty() {
+        return;
+    }
+    let row = rows.iter().rposition(|r| r.top <= top).unwrap_or_default();
+    list.scroll_to(ListOffset {
+        item_ix: row,
+        offset_in_item: px((top - rows[row].top).max(0.)),
+    });
 }
 
 /// `formatScreenshotDay` for a timeline section.
@@ -159,7 +193,9 @@ impl ScreenshotMetadataPage {
             GridKind::Results => "screenshot-results-grid",
         };
         let width = window.use_keyed_state(format!("{id}-width"), cx, |_, _| 0f32);
+        let height = window.use_keyed_state(format!("{id}-height"), cx, |_, _| 0f32);
         let measured = *width.read(cx);
+        let measured_height = *height.read(cx);
         let density = self.density;
         let gap = density.grid_gap();
         let card_height = density.card_height();
@@ -190,6 +226,11 @@ impl ScreenshotMetadataPage {
             );
             let old = view.count;
             view.count = rows.len();
+            view.marks = Rc::new(if sections {
+                scrubber::build_marks(&rows)
+            } else {
+                Vec::new()
+            });
             view.rows = Rc::new(rows);
             view.key = key;
             view.dirty = false;
@@ -226,6 +267,8 @@ impl ScreenshotMetadataPage {
             }
         }
         let rows = view.rows.clone();
+        let scrub_rows = rows.clone();
+        let marks = view.marks.clone();
         let state = view.list.clone();
         // The scroll top the folder is left at; every scroll re-renders the
         // page, so it is read here (`onScrollPositionChange`).
@@ -304,19 +347,64 @@ impl ScreenshotMetadataPage {
                         cx.notify();
                     });
                 }
+                let h = f32::from(bounds.size.height);
+                if (h - *height.read(cx)).abs() > 0.5 {
+                    height.update(cx, |v, cx| {
+                        *v = h;
+                        cx.notify();
+                    });
+                }
             },
             |_, _, _, _| {},
         )
         .absolute()
         .size_full();
+
+        // `ScreenshotTimelineScrubber`: beside the grid once the timeline
+        // has two months and more rows than fit.
+        let rail = (marks.len() >= 2)
+            .then(|| {
+                let total_height = scrubber_total_height(&scrub_rows);
+                let scroll_top = {
+                    let offset = state.logical_scroll_top();
+                    scrub_rows
+                        .get(offset.item_ix)
+                        .map(|row| row.top + f32::from(offset.offset_in_item))
+                        .unwrap_or(0.)
+                };
+                let (list, rows) = (state.clone(), scrub_rows.clone());
+                let weak = cx.weak_entity();
+                let rail = Rail {
+                    marks: marks.clone(),
+                    total_height,
+                    viewport_height: measured_height,
+                    scroll_top,
+                    on_scrub: Rc::new(move |top, cx| {
+                        scroll_list_to(&list, &rows, top);
+                        let _ = weak.update(cx, |_, cx| cx.notify());
+                    }),
+                    prefs: date_prefs(self.session.read(cx)),
+                };
+                scrubber::scrubber(id, rail, window, cx)
+            })
+            .flatten();
+        let list_element = scrolling_list_with(id, &state, rows_list, rail.is_none(), window, cx);
         div()
-            .relative()
             .flex()
-            .flex_col()
             .flex_1()
             .min_h_0()
-            .child(measure)
-            .child(scrolling_list(id, &state, rows_list, window, cx))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(measure)
+                    .child(list_element),
+            )
+            .children(rail)
             .into_any_element()
     }
 

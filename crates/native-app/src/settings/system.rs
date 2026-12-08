@@ -6,16 +6,18 @@
 //! (start minimized, close to tray, system window frame, proxy) are written
 //! to the backend storage in `system_storage.rs`, as the TSX does.
 //!
-//! Settings with no native consumer or backend yet: the
-//! tray shortcut, software and Linux rendering (their commands live in
-//! `src-tauri`), start minimized / close to tray / background mode / system
+//! The tray shortcut (`TrayShortcutSetting`) records and registers through
+//! `platform::tray_shortcut` and its recorder dialog.
+//!
+//! Settings with no native consumer or backend yet: software and Linux
+//! rendering (their commands live in `src-tauri`), start minimized / close to tray / background mode / system
 //! window frame (there is no tray or window-frame switch in the native
 //! shell), auto login delay, relaunch after crash, quit fix, focus on join,
 //! auto install and the changelog prompt.
 
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, AnyView, App, Context, Render, Window};
+use gpui::{div, prelude::*, px, AnyView, App, Context, Entity, Render, Window};
 use vrcx_0_native_kit::components::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch,
 };
@@ -29,6 +31,10 @@ use super::TabEnv;
 use crate::dialogs::settings_proxy;
 use crate::entity::actions::toast;
 use crate::entity::modal::{self, Prompt};
+use crate::platform::{tray_shortcut, tray_shortcut_dialog};
+use vrcx_0_runtime_host_desktop::tray_shortcut::{
+    TrayShortcutBinding, TrayShortcutError, TrayShortcutStatus, TrayShortcutUpdate,
+};
 
 pub fn view(env: &TabEnv, _window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| SystemTab::new(env.clone(), cx)).into()
@@ -39,6 +45,9 @@ struct SystemTab {
     prefs: Prefs,
     has_password: bool,
     last_privacy_check: Option<Instant>,
+    /// `TrayShortcutSetting`'s `pending` and `error`.
+    tray_pending: bool,
+    tray_error: Option<TrayShortcutError>,
 }
 
 impl SystemTab {
@@ -50,6 +59,8 @@ impl SystemTab {
             prefs,
             has_password: false,
             last_privacy_check: None,
+            tray_pending: false,
+            tray_error: None,
         };
         tab.refresh_privacy(cx);
         tab
@@ -79,6 +90,141 @@ impl SystemTab {
                     }
                 });
             }
+        })
+        .detach();
+    }
+
+    /// `TrayShortcutSetting`: the shortcut button (opens the recorder), Clear,
+    /// Retry (the shortcut failed to register) and the status text.
+    fn tray_shortcut_row(&self, p: &Prefs, cx: &mut Context<Self>) -> Row {
+        let snapshot = tray_shortcut::snapshot();
+        let unavailable = snapshot
+            .as_ref()
+            .is_some_and(|s| s.status == TrayShortcutStatus::Unavailable);
+        let unsupported = snapshot
+            .as_ref()
+            .is_some_and(|s| s.status == TrayShortcutStatus::Unsupported);
+        let binding = snapshot.as_ref().and_then(|s| s.binding.clone());
+        let pending = self.tray_pending;
+        let label = match (&snapshot, &binding) {
+            (_, Some(binding)) => tray_shortcut::format_shortcut(binding).into(),
+            (Some(_), None) => t("shortcuts.tray.unset", cx),
+            (None, None) => t("common.loading", cx),
+        };
+        let this = cx.entity();
+        let session = self.env.session.clone();
+        let open = {
+            let (this, session, binding) = (this.clone(), session.clone(), binding.clone());
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                this.update(cx, |tab, cx| {
+                    tab.tray_error = None;
+                    cx.notify();
+                });
+                let done = this.clone();
+                tray_shortcut_dialog::open(
+                    &session,
+                    binding.clone(),
+                    move |cx| done.update(cx, |_, cx| cx.notify()),
+                    window,
+                    cx,
+                );
+            }
+        };
+        let mut controls = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_end()
+            .gap(px(8.));
+        controls = controls.child(
+            Button::new("system-tray-shortcut", label)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .disabled(pending || snapshot.is_none() || unsupported)
+                .on_click(open),
+        );
+        if binding.is_some() {
+            let this = this.clone();
+            controls = controls.child(
+                Button::new("system-tray-shortcut-clear", t("common.actions.clear", cx))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .disabled(pending)
+                    .on_click(move |_, _, cx| Self::tray_save(&this, None, cx)),
+            );
+        }
+        if unavailable {
+            let this = this.clone();
+            let retry = binding.clone();
+            controls = controls.child(
+                Button::new("system-tray-shortcut-retry", t("common.action.retry", cx))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .disabled(pending)
+                    .on_click(move |_, _, cx| Self::tray_save(&this, retry.clone(), cx)),
+            );
+        }
+        if unavailable || unsupported {
+            controls = controls.child(
+                div()
+                    .text_size(px(vrcx_0_native_kit::theme::text::XS))
+                    .text_color(
+                        vrcx_0_native_kit::theme::theme(cx)
+                            .palette()
+                            .get("muted-foreground"),
+                    )
+                    .child(t(
+                        if unsupported {
+                            "shortcuts.tray.unsupported"
+                        } else {
+                            "shortcuts.tray.inactive"
+                        },
+                        cx,
+                    )),
+            );
+        }
+        let mut row = Row::new(
+            p,
+            Some("system.window.tray-shortcut"),
+            t("shortcuts.tray.title", cx),
+        )
+        .description(format!(
+            "{}\n{}",
+            t("shortcuts.tray.description", cx),
+            t("shortcuts.tray.background_hint", cx)
+        ))
+        .control(controls);
+        if let Some(error) = self.tray_error {
+            row = row.error(t(tray_shortcut_dialog::error_key(error), cx));
+        }
+        row
+    }
+
+    /// `save(binding)`: registers the shortcut (or clears it with `None`).
+    fn tray_save(this: &Entity<Self>, binding: Option<TrayShortcutBinding>, cx: &mut App) {
+        let Some(backend) = this.read(cx).env.session.read(cx).backend.clone() else {
+            return;
+        };
+        this.update(cx, |tab, cx| {
+            tab.tray_pending = true;
+            tab.tray_error = None;
+            cx.notify();
+        });
+        let this = this.clone();
+        cx.spawn(async move |cx| {
+            let update = cx
+                .background_executor()
+                .spawn(async move { tray_shortcut::configure(binding, &backend) })
+                .await;
+            cx.update(|cx| {
+                this.update(cx, |tab, cx| {
+                    tab.tray_pending = false;
+                    if let TrayShortcutUpdate::Failed { error, .. } = update {
+                        tab.tray_error = Some(error);
+                    }
+                    cx.notify();
+                });
+            });
         })
         .detach();
     }
@@ -319,42 +465,7 @@ impl Render for SystemTab {
             .description(t("view.settings.general.application.tray_description", cx)),
         );
         if windows {
-            // `TrayShortcutSetting`: the tray shortcut runtime is not reachable
-            // from the native app, so the button stays off.
-            window_card = window_card.row(
-                Row::new(
-                    &p,
-                    Some("system.window.tray-shortcut"),
-                    t("shortcuts.tray.title", cx),
-                )
-                .description(format!(
-                    "{}\n{}",
-                    t("shortcuts.tray.description", cx),
-                    t("shortcuts.tray.background_hint", cx)
-                ))
-                .control(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            Button::new("system-tray-shortcut", t("shortcuts.tray.unset", cx))
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .disabled(true),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(vrcx_0_native_kit::theme::text::XS))
-                                .text_color(
-                                    vrcx_0_native_kit::theme::theme(cx)
-                                        .palette()
-                                        .get("muted-foreground"),
-                                )
-                                .child(t("shortcuts.tray.unsupported", cx)),
-                        ),
-                ),
-            );
+            window_card = window_card.row(self.tray_shortcut_row(&p, cx));
         }
         window_card = window_card.row(privacy);
         if cfg!(target_os = "linux") {

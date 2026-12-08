@@ -42,6 +42,8 @@ pub struct Shell {
     session: Entity<Session>,
     /// The routed page (`useLocation().pathname` as a nav key).
     route: SharedString,
+    /// The route last drawn in sidebar window mode.
+    sidebar_last_route: SharedString,
     /// `useNavigationCacheStore().folders`: folders opened or closed by hand.
     folders: HashMap<String, bool>,
     main: AnyElementFactory,
@@ -81,6 +83,22 @@ pub struct Shell {
     /// A tool entry picked while the window was out of reach
     /// (`select_entry`): opened on the next render.
     pending_tool: Option<String>,
+    /// `shortcutHintsVisible`: the primary modifier has been held a moment.
+    hints_visible: bool,
+    /// The primary modifier is down, and a key (or another modifier) came
+    /// with it, so the hints stay off until it is let go
+    /// (`shortcutHintsSuppressed`).
+    hint_held: bool,
+    hint_suppressed: bool,
+    /// Which hold the 160ms timer belongs to.
+    hint_gen: u64,
+    /// The modifiers of the last change, to tell what changed.
+    hint_mods: gpui::Modifiers,
+    /// Hides the hints when the window loses focus (`window` `blur`).
+    activation: Option<gpui::Subscription>,
+    /// `useRightSidePanelVisibility`'s `routeOpenState`, by path.
+    route_open: HashMap<String, bool>,
+    route_open_requested: bool,
 }
 
 /// Builds the routed page / side panel each frame.
@@ -148,7 +166,16 @@ impl Shell {
             marking_all: false,
             always_on_top: false,
             pending_tool: None,
+            hints_visible: false,
+            hint_held: false,
+            hint_suppressed: false,
+            hint_gen: 0,
+            hint_mods: gpui::Modifiers::default(),
+            activation: None,
+            route_open: HashMap::new(),
+            route_open_requested: false,
             route: "feed".into(),
+            sidebar_last_route: SharedString::default(),
             folders: HashMap::new(),
             main,
             side,
@@ -183,16 +210,250 @@ fn label(entry: &Entry, cx: &App) -> SharedString {
     }
 }
 
+/// Where the per-route open state of the side panel is kept (the WebView
+/// keeps it in localStorage under `VRCX_0_RightSidebarRouteOpenState`).
+const ROUTE_OPEN_KEY: &str = "VRCX_0_RightSidebarRouteOpenState";
+/// `SHORTCUT_HINT_HOLD_DELAY_MS`.
+const HINT_HOLD_DELAY: std::time::Duration = std::time::Duration::from_millis(160);
+
+/// `getDefaultHiddenSidePanelPath` (`sidePanelRoutes.ts`) for the native
+/// route keys: the pages whose side panel starts closed, by their path.
+fn hidden_side_panel_path(route: &str) -> Option<&'static str> {
+    match route {
+        "friends-locations" => Some("/friends-locations"),
+        "friend-list" => Some("/social/friend-list"),
+        "charts-mutual" => Some("/charts/mutual"),
+        _ => None,
+    }
+}
+
+/// `readSidePanelRouteOpenState`: the booleans of the stored object.
+fn parse_route_open(raw: &str) -> HashMap<String, bool> {
+    serde_json::from_str::<serde_json::Value>(raw)
+        .ok()
+        .and_then(|value| value.as_object().cloned())
+        .map(|map| {
+            map.into_iter()
+                .filter_map(|(key, value)| value.as_bool().map(|open| (key, open)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The primary modifier (`isMacHost ? 'Meta' : 'Control'`).
+fn primary_held(m: &gpui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        m.platform
+    } else {
+        m.control
+    }
+}
+
+/// `isTextEntryTarget`: a text field has focus.
+fn in_text_entry(window: &Window) -> bool {
+    window
+        .context_stack()
+        .iter()
+        .any(|c| c.contains(vrcx_0_native_kit::input::TEXT_ENTRY_CONTEXT))
+}
+
+/// What a global shortcut asks of the window once the shell is released.
+enum KeyEffect {
+    /// Handled; nothing more to do.
+    Taken,
+    QuickSearch(crate::dialogs::quick_search::Navigate),
+    DirectAccess(crate::dialogs::quick_search::Navigate),
+    Shortcuts,
+    ThemeSafeMode,
+}
+
 impl Shell {
-    fn toggle_right_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.session.update(cx, |s, cx| {
-            s.right_sidebar_open = !s.right_sidebar_open;
-            s.set_config(
-                vec![("rightSidebarOpen", s.right_sidebar_open.to_string())],
-                cx,
-            );
+    /// `rightSidebarOpen`, or the route's own state on the pages that start
+    /// with the panel closed (`useRightSidePanelVisibility`).
+    pub(super) fn side_panel_open(&self, cx: &App) -> bool {
+        match hidden_side_panel_path(&self.route) {
+            Some(path) => self.route_open.get(path).copied() == Some(true),
+            None => self.session.read(cx).right_sidebar_open,
+        }
+    }
+
+    /// `toggleSidePanelOpen`: the route's state on the default-hidden pages,
+    /// the stored preference elsewhere.
+    pub(super) fn toggle_right_sidebar(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = hidden_side_panel_path(&self.route) else {
+            self.session.update(cx, |s, cx| {
+                s.right_sidebar_open = !s.right_sidebar_open;
+                s.set_config(
+                    vec![("rightSidebarOpen", s.right_sidebar_open.to_string())],
+                    cx,
+                );
+                cx.notify();
+            });
+            return;
+        };
+        // `writeSidePanelRouteOpenState`: the other routes' values are kept.
+        let open = self.route_open.get(path).copied() != Some(true);
+        self.route_open.insert(path.to_string(), open);
+        if let Ok(json) = serde_json::to_string(&self.route_open) {
+            self.session
+                .update(cx, |s, cx| s.set_config(vec![(ROUTE_OPEN_KEY, json)], cx));
+        }
+        cx.notify();
+    }
+
+    /// Reads the stored per-route state once the backend is up.
+    fn ensure_route_open_loaded(&mut self, cx: &mut Context<Self>) {
+        if self.route_open_requested {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.route_open_requested = true;
+        cx.spawn(async move |this, cx| {
+            let raw = backend
+                .call(|h| h.config_string(ROUTE_OPEN_KEY, ""))
+                .await
+                .unwrap_or_default();
+            let _ = this.update(cx, |shell, cx| {
+                // A toggle made before the read came back wins.
+                let mut stored = parse_route_open(&raw);
+                stored.extend(shell.route_open.drain());
+                shell.route_open = stored;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `handleKeyDown`'s hint handling: the primary modifier held alone for
+    /// 160ms shows the hints; a key or another modifier with it keeps them
+    /// off until it is let go.
+    fn modifiers_changed(
+        &mut self,
+        modifiers: &gpui::Modifiers,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let previous = std::mem::replace(&mut self.hint_mods, *modifiers);
+        let held = primary_held(modifiers);
+        if held && !primary_held(&previous) {
+            self.hint_held = true;
+            if self.hint_suppressed || in_text_entry(window) || !self.session.read(cx).ready() {
+                return;
+            }
+            self.hint_gen += 1;
+            let hold = self.hint_gen;
+            cx.spawn_in(window, async move |this, cx| {
+                cx.background_executor().timer(HINT_HOLD_DELAY).await;
+                let _ = this.update_in(cx, |shell, window, cx| {
+                    if shell.hint_gen == hold
+                        && shell.hint_held
+                        && !shell.hint_suppressed
+                        && !in_text_entry(window)
+                        && shell.session.read(cx).ready()
+                    {
+                        shell.hints_visible = true;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        } else if held {
+            if previous.shift != modifiers.shift
+                || previous.alt != modifiers.alt
+                || previous.platform != modifiers.platform
+                || previous.function != modifiers.function
+            {
+                self.suppress_hints(cx);
+            }
+        } else if primary_held(&previous) {
+            self.reset_hints(cx);
+        }
+    }
+
+    /// A key pressed with the primary modifier held.
+    fn suppress_hints(&mut self, cx: &mut Context<Self>) {
+        if !self.hint_held {
+            return;
+        }
+        self.hint_suppressed = true;
+        self.hide_hints(cx);
+    }
+
+    fn hide_hints(&mut self, cx: &mut Context<Self>) {
+        self.hint_gen += 1;
+        if self.hints_visible {
+            self.hints_visible = false;
             cx.notify();
-        });
+        }
+    }
+
+    /// `resetShortcutHints`: the modifier is up, or the window lost focus.
+    fn reset_hints(&mut self, cx: &mut Context<Self>) {
+        self.hint_held = false;
+        self.hint_suppressed = false;
+        self.hide_hints(cx);
+    }
+
+    /// `useGlobalKeyboardShortcuts` and the shortcut registry's global
+    /// entries (`dispatchGlobalShortcut`): what `ev` asks for, or `None` when
+    /// it is not a shortcut (or is blocked: text entry, repeat, not ready).
+    fn global_key(
+        &mut self,
+        ev: &gpui::KeyDownEvent,
+        in_text: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<KeyEffect> {
+        let m = &ev.keystroke.modifiers;
+        // A key with the primary modifier held keeps the hints off.
+        if primary_held(m) {
+            self.suppress_hints(cx);
+        }
+        // Zoom (`useAppZoomShortcuts`) and the zoom popover's Escape.
+        if self.zoom_key(&ev.keystroke, cx) {
+            return Some(KeyEffect::Taken);
+        }
+        if !(m.control || m.platform) {
+            return None;
+        }
+        let ready = self.session.read(cx).ready();
+        match ev.keystroke.key.as_str() {
+            // `quick-search` / `direct-access`: Shift and Alt ignored, also
+            // typing in a field.
+            "k" => Some(KeyEffect::QuickSearch(self.quick_search_navigate(cx))),
+            "d" => Some(KeyEffect::DirectAccess(self.quick_search_navigate(cx))),
+            // `settings`: Shift and Alt ignored, signed in.
+            "," if !in_text && ready => {
+                self.select_entry("settings", cx);
+                Some(KeyEffect::Taken)
+            }
+            // `keyboard-shortcuts`.
+            "/" if !in_text => Some(KeyEffect::Shortcuts),
+            // `theme-safe-mode`: Mod + Alt + Shift + T.
+            "t" if m.alt && m.shift && !in_text => Some(KeyEffect::ThemeSafeMode),
+            // `friends-sidebar`: Mod + Shift + B, Alt ignored.
+            "b" if m.shift => {
+                if in_text || !ready {
+                    return None;
+                }
+                self.toggle_right_sidebar(cx);
+                Some(KeyEffect::Taken)
+            }
+            // `collapse-nav`: Mod + B, Alt ignored, also in a field.
+            "b" => {
+                self.toggle_nav(cx);
+                Some(KeyEffect::Taken)
+            }
+            // `nav-position`: Mod + 1..9 (no Shift or Alt), once, outside
+            // fields.
+            key if !m.shift && !m.alt && !in_text && !ev.is_held => {
+                let position = key.parse::<usize>().ok().filter(|n| (1..=9).contains(n))?;
+                self.nav_shortcut(position, cx);
+                Some(KeyEffect::Taken)
+            }
+            _ => None,
+        }
     }
 
     /// `setSidePanelWidth`: clamped, stored when the drag ends.
@@ -233,7 +494,7 @@ impl Render for Shell {
             self.startup_ran = false;
         }
         let p = theme(cx).palette().clone();
-        let (collapsed, right_open, side_width) = {
+        let (collapsed, side_width) = {
             let s = self.session.read(cx);
             // Before the config loads: the default width.
             let width = if s.right_sidebar_width >= 240. {
@@ -241,8 +502,18 @@ impl Render for Shell {
             } else {
                 320.
             };
-            (s.nav_collapsed, s.right_sidebar_open, width)
+            (s.nav_collapsed, width)
         };
+        self.ensure_route_open_loaded(cx);
+        let right_open = self.side_panel_open(cx);
+        // The hold-Mod hints reset when the window loses focus.
+        if self.activation.is_none() {
+            self.activation = Some(cx.observe_window_activation(window, |shell, window, cx| {
+                if !window.is_window_active() {
+                    shell.reset_hints(cx);
+                }
+            }));
+        }
         if let Some(key) = self.pending_tool.take() {
             let session = self.session.clone();
             window.defer(cx, move |window, cx| {
@@ -252,7 +523,16 @@ impl Render for Shell {
         let resizing = self.resizing;
         let shell_for_resize = cx.entity().downgrade();
         let main = (self.main)(&self.route, window, cx);
-        let side = right_open.then(|| (self.side)(&self.route, window, cx));
+        // Sidebar window mode: only the side panel, full width, no nav
+        // (`AppShellLayout`'s `sidebarWindowMode`). Leaving the route the
+        // mode was entered on restores the normal window
+        // (`SidebarWindowModeRouteEffect`).
+        let sidebar = crate::platform::sidebar_mode::sidebar_mode(cx);
+        if sidebar && !self.sidebar_last_route.is_empty() && self.sidebar_last_route != self.route {
+            cx.defer(crate::platform::sidebar_mode::restore_for_intent);
+        }
+        self.sidebar_last_route = self.route.clone();
+        let side = (right_open || sidebar).then(|| (self.side)(&self.route, window, cx));
         let workspace = div()
             .relative()
             .flex()
@@ -298,9 +578,13 @@ impl Render for Shell {
                     .min_w_0()
                     .min_h_0()
                     .overflow_hidden()
+                    .when(sidebar, |el| el.hidden())
                     .child(main),
             )
             .when_some(side, |el, side| {
+                if sidebar {
+                    return el.child(div().flex_1().min_w_0().h_full().child(side));
+                }
                 el.child(
                     div()
                         .id("side-panel-resizer")
@@ -354,6 +638,7 @@ impl Render for Shell {
         let drop = shell.clone();
         let nav_drag = shell.clone();
         let nav_drop = shell.clone();
+        let modifiers_shell = shell.clone();
         div()
             .size_full()
             // The side panel resizer's drag: the panel ends at the window's
@@ -389,55 +674,40 @@ impl Render for Shell {
                         });
                     })
             })
-            // `collapse-nav`: Ctrl+B (Cmd+B on macOS).
+            // The global shortcuts (`useGlobalKeyboardShortcuts`).
             .on_key_down(move |ev: &gpui::KeyDownEvent, window, cx| {
-                let m = &ev.keystroke.modifiers;
-                // Quick search: Ctrl+K; direct access: Ctrl+D (Cmd on macOS).
-                if (ev.keystroke.key == "k" || ev.keystroke.key == "d")
-                    && (m.control || m.platform)
-                    && !m.shift
-                    && !m.alt
-                {
-                    let navigate = shell.update(cx, |shell, cx| shell.quick_search_navigate(cx));
-                    if let Ok(navigate) = navigate {
-                        if ev.keystroke.key == "k" {
-                            crate::dialogs::quick_search::open(navigate, window, cx);
-                        } else {
-                            crate::dialogs::quick_search::direct_access_from_clipboard(
-                                navigate, window, cx,
-                            );
-                        }
+                let in_text = in_text_entry(window);
+                let effect = shell
+                    .update(cx, |shell, cx| shell.global_key(ev, in_text, cx))
+                    .ok()
+                    .flatten();
+                let Some(effect) = effect else {
+                    return;
+                };
+                match effect {
+                    KeyEffect::Taken => {}
+                    KeyEffect::QuickSearch(navigate) => {
+                        crate::dialogs::quick_search::open(navigate, window, cx)
                     }
-                    cx.stop_propagation();
-                }
-                if ev.keystroke.key == "b" && (m.control || m.platform) && !m.shift && !m.alt {
-                    let _ = shell.update(cx, |shell, cx| shell.toggle_nav(cx));
-                    cx.stop_propagation();
-                }
-                // `nav-position`: Ctrl+1..9 (Cmd on macOS).
-                // `allowInTextEntry: false`: not while a text field has focus.
-                let in_text_entry = window
-                    .context_stack()
-                    .iter()
-                    .any(|c| c.contains(vrcx_0_native_kit::input::TEXT_ENTRY_CONTEXT));
-                if (m.control || m.platform) && !m.shift && !m.alt && !in_text_entry {
-                    if let Some(position) = ev
-                        .keystroke
-                        .key
-                        .parse::<usize>()
-                        .ok()
-                        .filter(|n| (1..=9).contains(n))
-                    {
-                        let _ = shell.update(cx, |shell, cx| shell.nav_shortcut(position, cx));
-                        cx.stop_propagation();
+                    KeyEffect::DirectAccess(navigate) => {
+                        crate::dialogs::quick_search::direct_access_from_clipboard(
+                            navigate, window, cx,
+                        )
+                    }
+                    KeyEffect::Shortcuts => crate::dialogs::shortcuts::toggle(window, cx),
+                    KeyEffect::ThemeSafeMode => {
+                        crate::dialogs::shortcuts::toggle_theme_safe_mode(cx);
                     }
                 }
-                // Zoom shortcuts (`useAppZoomShortcuts`).
-                if shell
-                    .update(cx, |shell, cx| shell.zoom_key(&ev.keystroke, cx))
-                    .unwrap_or(false)
-                {
-                    cx.stop_propagation();
+                cx.stop_propagation();
+            })
+            // Holding the primary modifier shows the shortcut hints.
+            .on_modifiers_changed({
+                let shell = modifiers_shell;
+                move |ev: &gpui::ModifiersChangedEvent, window, cx| {
+                    let _ = shell.update(cx, |shell, cx| {
+                        shell.modifiers_changed(&ev.modifiers, window, cx)
+                    });
                 }
             })
             .relative()
@@ -456,7 +726,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .child(self.nav(cx))
+                    .when(!sidebar, |el| el.child(self.nav(cx)))
                     .child(
                         div()
                             .flex()
@@ -469,11 +739,14 @@ impl Render for Shell {
                             .children(crate::themes::main_content_background_layer(window, cx))
                             .child(workspace),
                     )
-                    .children(nav_resizer),
+                    .children(nav_resizer.filter(|_| !sidebar)),
             )
             .child(self.status_bar(cx))
+            .children(crate::notifications::drawer(window, cx))
             .children(crate::privacy_lock::overlay(&self.session, window, cx))
+            .children(self.collapsed_hints(window, cx))
             .children(crate::dialogs::host::host(window, cx))
+            .children(crate::dialogs::shortcuts::host(cx))
             .children(crate::entity::modal::modal_host(window, cx))
             .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))
     }

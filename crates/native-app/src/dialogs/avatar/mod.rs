@@ -13,8 +13,8 @@
 //! `change_image` functions below. The gallery's upload, reorder and
 //! delete are in [`gallery`].
 //!
-//! Not ported: the avatar cache actions, store listings and the favourite
-//! menu's extras.
+//! The header menu's cache actions are in [`actions`]; the store listings
+//! (`AvatarDialogListings`) are [`listings`].
 
 mod actions;
 mod content_tags;
@@ -26,9 +26,13 @@ mod gallery;
 mod header;
 pub(crate) mod image_upload;
 mod info_tab;
+mod listings;
 mod owner_edit;
 pub(crate) mod performance_data;
 mod performance_tab;
+
+/// `findAvatarByImageUrl`'s provider search, for the feed's avatar lookup.
+pub(crate) use super::user::provider_search;
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, SharedString, Size,
@@ -190,6 +194,12 @@ pub struct AvatarDialog {
     /// `galleryRows`: every file, with or without an image to show.
     pub(super) gallery_rows: Vec<serde_json::Value>,
     pub(super) gallery_index: usize,
+    /// `avatarSideData.cache`: the size text and folder (`$isCached` on the
+    /// profile says whether it is in the cache).
+    /// `useOwnedEconomyItems`.
+    owned: listings::Owned,
+    pub(super) cache_size: String,
+    pub(super) cache_path: String,
     /// `fileAnalysis` and `fileAnalysisStatus`.
     analysis: performance_tab::Analysis,
     generation: u64,
@@ -331,6 +341,9 @@ impl AvatarDialog {
             gallery_images: Vec::new(),
             gallery_rows: Vec::new(),
             gallery_index: 0,
+            owned: listings::Owned::default(),
+            cache_size: String::new(),
+            cache_path: String::new(),
             analysis: performance_tab::Analysis::default(),
             generation: 0,
             favorite: actions::new_favorite_menu(cx),
@@ -385,6 +398,25 @@ impl AvatarDialog {
         } else {
             name.to_string()
         }
+    }
+
+    /// `readAvatarCacheInfo`'s result, with `$isCached` kept on the profile.
+    pub(super) fn set_cache(&mut self, in_cache: bool, size: String, path: String) {
+        self.cache_size = size;
+        self.cache_path = path;
+        if let Some(map) = self.avatar.as_mut().and_then(Value::as_object_mut) {
+            map.insert("$isCached".into(), json!(in_cache));
+        }
+    }
+
+    /// Reads the cache folder for the loaded profile.
+    pub(super) fn read_cache(&mut self) {
+        let (in_cache, size, path) = self
+            .avatar
+            .as_ref()
+            .map(actions::read_cache)
+            .unwrap_or_default();
+        self.set_cache(in_cache, size, path);
     }
 
     /// `applyCurrentAvatarUpdate`: the new profile, keeping the local data
@@ -459,6 +491,8 @@ impl AvatarDialog {
                     Ok(avatar) => {
                         d.memo = s(Some(&avatar), "$memo").to_string();
                         d.avatar = Some(avatar);
+                        d.read_cache();
+                        d.load_owned(cx);
                         let menu = d.favorite.clone();
                         actions::sync_favorite_menu(&menu, &d.avatar_id, d.avatar.as_ref(), cx);
                         d.load = Load::Ready;

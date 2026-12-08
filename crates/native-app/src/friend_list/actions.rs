@@ -339,55 +339,13 @@ impl FriendListPage {
         }
     }
 
-    /// `loadFriendUserDetails`: `appFriendProfileLoadStart`. While a load
-    /// runs the web opens its progress dialog; there is none here, the
-    /// toolbar button shows the spinner instead.
-    pub(super) fn load_friend_details(&mut self, cx: &mut Context<Self>) {
+    /// `loadFriendUserDetails`: `appFriendProfileLoadStart` with its
+    /// progress dialog (`profile_load`).
+    pub(super) fn load_friend_details(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_loading_details(cx) {
             return;
         }
-        let Some(backend) = self.session.read(cx).backend.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let result = backend
-                .call(|h| {
-                    h.start_friend_profile_bulk_load()
-                        .map_err(|e| e.to_string())
-                        .and_then(|p| serde_json::to_value(p).map_err(|e| e.to_string()))
-                })
-                .await
-                .unwrap_or_else(|| Err("runtime stopped".into()));
-            let _ = this.update(cx, |page, cx| {
-                match result {
-                    Ok(payload) => {
-                        let n = |k: &str| payload.get(k).and_then(|v| v.as_u64()).unwrap_or(0);
-                        if payload.get("status").and_then(|v| v.as_str()) == Some("completed")
-                            && n("processed") == n("total")
-                            && n("loaded") == 0
-                            && n("failed") == 0
-                        {
-                            toast(
-                                ToastKind::Success,
-                                t(
-                                    "view.friend_list.label.friend_details_are_already_loaded",
-                                    cx,
-                                ),
-                                cx,
-                            );
-                        }
-                        page.profile_local = Some(payload);
-                    }
-                    Err(_) => toast(
-                        ToastKind::Error,
-                        t("view.friend_list.error.failed_to_load_friend_details", cx),
-                        cx,
-                    ),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        super::profile_load::start(&self.session, window, cx);
     }
 
     /// `loadMutualFriends`: `appMutualGraphFetchStart` for every friend.

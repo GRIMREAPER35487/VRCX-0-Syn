@@ -6,8 +6,10 @@
 //! `isStartAsMinimizedState`, `isCloseToTray`, `systemWindowFrame`,
 //! `proxyEnabled` and `proxyServer`.
 
-use gpui::{App, AppContext as _, Entity, Task};
+use gpui::{App, Entity, Task};
 use serde_json::{json, Value};
+use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::panels::ToastKind;
 
 use crate::session::Session;
 
@@ -49,19 +51,39 @@ pub fn save(session: &Entity<Session>, entries: Vec<StorageEntry>, cx: &mut App)
             (*key, text)
         })
         .collect();
-    cx.background_spawn(async move {
+    let proxy = entries
+        .iter()
+        .any(|(_, key, _)| *key == PROXY_SERVER.1 || *key == PROXY_ENABLED.1);
+    cx.spawn(async move |cx| {
         let Some(backend) = backend else {
             return;
         };
-        backend
+        let failure = backend
             .call(move |h| {
                 for (key, text) in writes {
                     h.storage_set(key.to_string(), text);
                 }
-                if let Err(error) = h.storage_flush() {
-                    tracing::warn!("storage flush failed: {error}");
-                }
+                h.storage_flush().err().map(|e| e.to_string())
             })
-            .await;
+            .await
+            .flatten();
+        if let Some(message) = failure {
+            tracing::warn!("storage flush failed: {message}");
+            // `saveProxySettings` / `useSettingsCommit`: the error's own
+            // message, else the setting's failure title.
+            cx.update(|cx| {
+                let title = if message.trim().is_empty() {
+                    let key = if proxy {
+                        "view.settings.toast.failed_to_save_proxy_settings"
+                    } else {
+                        "view.settings.toast.failed_to_save_setting"
+                    };
+                    t(key, cx).to_string()
+                } else {
+                    message
+                };
+                crate::entity::actions::toast(ToastKind::Error, title, cx);
+            });
+        }
     })
 }

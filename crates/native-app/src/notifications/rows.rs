@@ -216,7 +216,7 @@ pub(super) fn perform(kind: &Kind, page: &Page, row: Rc<Row>, window: &mut Windo
 impl NotificationsPage {
     /// `useNotificationActorImage`: the notification's own picture, else the
     /// friend roster's, else a cached profile's.
-    fn actor_image(&self, actor: &Actor, cx: &App) -> String {
+    pub(super) fn actor_image(&self, actor: &Actor, cx: &App) -> String {
         if !actor.image().is_empty() {
             return actor.image().to_string();
         }
@@ -241,7 +241,7 @@ impl NotificationsPage {
     }
 
     /// `NotificationPersonAvatar` or `NotificationIconDisc`.
-    fn actor_avatar(&self, row: &Row, actor: &Actor, size: f32, cx: &App) -> gpui::Div {
+    pub(super) fn actor_avatar(&self, row: &Row, actor: &Actor, size: f32, cx: &App) -> gpui::Div {
         let p = theme(cx).palette().clone();
         let image = self.actor_image(actor, cx);
         let muted = p.get("muted-foreground");
@@ -771,7 +771,7 @@ impl NotificationsPage {
 
     /// `NotificationMessage`: the text, with a group invite's manager name
     /// as a link to their profile.
-    fn message(
+    pub(super) fn message(
         &self,
         row: &Row,
         body: &str,

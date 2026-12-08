@@ -3,19 +3,21 @@
 //! languages, the bio links, the note and the group roles.
 
 use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, Hsla, SharedString};
-use vrcx_0_native_kit::components::icon;
+use vrcx_0_native_kit::components::{icon, spinner_sized};
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::entity_dialog::{favicon_url, monochrome_favicon};
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Side};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::colour::name_colour;
+use super::mutuals::Mutuals;
 use super::rows::{trust_label_key, Row};
 use crate::entity::hover_card::UserHoverCard;
 use crate::entity::text::language_name;
 use crate::entity::user::{status_dot, trust_color, user_status_dot, DotVariant, StatusDot};
+use crate::mutual_graph::community::{hsla as mutual_hsla, GraphTheme};
 use crate::roster::{Presence, Trust};
 use crate::session::Session;
 
@@ -461,4 +463,124 @@ pub fn group_roles(row: &Row, cx: &App) -> AnyElement {
         .text_size(px(text::SM))
         .child(label)
         .into_any_element()
+}
+
+/// `MutualFriendsCell`: the first few mutual friends' pictures, a dot in the
+/// colour of their circle and the count, with the names in a hint.
+pub fn mutual_friends(row: &Row, cx: &App) -> AnyElement {
+    let p = theme(cx).palette();
+    let muted = p.get("muted-foreground");
+    let Some(mutuals) = &row.mutuals else {
+        return div().into_any_element();
+    };
+    match mutuals {
+        Mutuals::Idle => div()
+            .text_size(px(text::SM))
+            .text_color(muted)
+            .child(EMPTY)
+            .into_any_element(),
+        Mutuals::Loading => spinner_sized(
+            SharedString::from(format!("player-mutual-loading-{}", row.key)),
+            14.,
+            muted,
+        )
+        .into_any_element(),
+        Mutuals::Unavailable => flag(
+            format!("player-flag-{}-mutuals", row.key),
+            "lock",
+            t("view.charts.mutual_friend.label.mutuals_unavailable", cx),
+            muted,
+            false,
+            None,
+        ),
+        Mutuals::Ready {
+            count,
+            friends,
+            community,
+        } => {
+            if *count == 0 {
+                return div().into_any_element();
+            }
+            let names = friends
+                .iter()
+                .map(|f| f.name.as_str())
+                .collect::<Vec<_>>()
+                .join(&t("user_hover_card.name_separator", cx));
+            let tip = match community {
+                Some(circle) => t_with(
+                    "view.player_list.mutual_friends.cell_tooltip_circle",
+                    &[
+                        ("names", names),
+                        ("count", count.to_string()),
+                        ("circle", circle.label.clone()),
+                    ],
+                    cx,
+                ),
+                None => t_with(
+                    "view.player_list.mutual_friends.cell_tooltip",
+                    &[("names", names), ("count", count.to_string())],
+                    cx,
+                ),
+            };
+            let background = p.get("background");
+            let stack =
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .children(friends.iter().enumerate().map(|(i, friend)| {
+                        // `AvatarGroup`'s `-space-x-1.5` with a ring in the
+                        // page colour around each picture.
+                        let picture = div()
+                            .size(px(20.))
+                            .flex_none()
+                            .rounded_full()
+                            .overflow_hidden()
+                            .bg(p.get("muted"))
+                            .child(if friend.image_url.is_empty() {
+                                div()
+                                    .flex()
+                                    .size_full()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon("user", 12., muted))
+                                    .into_any_element()
+                            } else {
+                                RemoteImage::new(friend.image_url.clone())
+                                    .size_hint(20.)
+                                    .rounded(10.)
+                                    .into_any_element()
+                            });
+                        div()
+                            .flex_none()
+                            .p(px(2.))
+                            .rounded_full()
+                            .bg(background)
+                            .when(i > 0, |el| el.ml(px(-10.)))
+                            .child(picture)
+                    }));
+            let dot = community.as_ref().map(|circle| {
+                let colour =
+                    GraphTheme::new(theme(cx).is_dark()).community_color(circle.index as i64, true);
+                div()
+                    .size(px(8.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(mutual_hsla(colour))
+            });
+            hint_tooltip(
+                SharedString::from(format!("player-mutual-{}", row.key)),
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(stack)
+                    .children(dot)
+                    .child(div().text_size(px(text::SM)).child(count.to_string())),
+                tip,
+            )
+            .into_any_element()
+        }
+    }
 }

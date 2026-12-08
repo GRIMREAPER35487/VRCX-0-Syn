@@ -5,11 +5,13 @@
 //!
 //! The roster is `appPlayerListCurrentSnapshot` (rebuilt whenever the game
 //! log moves), each player's profile is fetched like `usePlayerListProfileData`
-//! does, and the rows are enriched as `enrichPlayerListRows` does.
+//! does, and the rows are enriched as `enrichPlayerListRows` does. The
+//! mutual-friends column and its scan are in [`mutuals`].
 
 mod cells;
 mod colour;
 mod header;
+mod mutuals;
 mod rows;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -50,6 +52,7 @@ use self::rows::{
     EnrichInput, GroupRoster, Player, RosterContext, Row, Scope, SourceInput, SCOPES,
 };
 use crate::entity::actions::{self, toast};
+use crate::mutual_graph::context::GraphContext;
 use crate::roster::{locale_compare, Place};
 use crate::session::{now_ms, Session};
 
@@ -61,11 +64,12 @@ const LAYOUT_KEY: &str = "VRCX_nativePlayerListState";
 const CLOCK_MS: u64 = 30_000;
 /// How many lookups run at once.
 const PARALLEL: usize = 3;
-/// `PLAYER_LIST_COLUMN_IDS` (without the mutual-friends column).
-const COLUMN_IDS: [&str; 10] = [
+/// `PLAYER_LIST_COLUMN_IDS` (then `note`).
+const COLUMN_IDS: [&str; 11] = [
     "avatar",
     "timer",
     "displayName",
+    "mutualFriends",
     "rank",
     "groupRoles",
     "status",
@@ -74,15 +78,23 @@ const COLUMN_IDS: [&str; 10] = [
     "language",
     "bioLink",
 ];
-const COL_NOTE: usize = 10;
-const COL_GROUP_ROLES: usize = 4;
+const COL_NOTE: usize = 11;
+const COL_MUTUAL: usize = 3;
+const COL_GROUP_ROLES: usize = 5;
 /// All the columns' ids: `COLUMN_IDS` then `note`.
 fn column_id(c: usize) -> &'static str {
     COLUMN_IDS.get(c).copied().unwrap_or("note")
 }
 const COLUMN_COUNT: usize = COL_NOTE + 1;
 /// `PLAYER_LIST_SORTABLE_COLUMN_IDS`.
-const SORTABLE: [&str; 5] = ["groupRoles", "timer", "displayName", "rank", "platform"];
+const SORTABLE: [&str; 6] = [
+    "mutualFriends",
+    "groupRoles",
+    "timer",
+    "displayName",
+    "rank",
+    "platform",
+];
 
 /// `loadStatus` of `useCurrentInstanceRoster`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,6 +206,8 @@ pub struct PlayerListPage {
     description_open: bool,
     // The group-role column.
     roles: GroupRoles,
+    // The mutual-friends column and its scan.
+    mutuals: mutuals::MutualScan,
     // The saved layout.
     layout_saved: Option<Layout>,
     layout_requested: bool,
@@ -214,14 +228,24 @@ impl PlayerListPage {
                 .order_lock(false);
             // `sanitizePlayerListColumnVisibility({})`: group roles are off.
             state.set_hidden(COL_GROUP_ROLES, true);
+            // The mutual-friends column joins the table with the scan.
+            state.set_hidden(COL_MUTUAL, true);
             state
         });
+        // `useMutualFriendGraphContext(.., { withCommunities: true })`, off
+        // until the scan is used.
+        let mutual_context = {
+            let session = session.clone();
+            cx.new(|cx| GraphContext::new(session, true, false, cx))
+        };
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.observe(&table, |page, _, cx| {
                 page.on_table(cx);
+                page.sync_mutual_column(cx);
                 cx.notify();
             }),
+            cx.observe(&mutual_context, |page, _, cx| page.rebuild(cx)),
             cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     page.query = input.read(cx).value().to_string();
@@ -266,6 +290,7 @@ impl PlayerListPage {
             capacity_for: String::new(),
             description_open: false,
             roles: GroupRoles::default(),
+            mutuals: mutuals::MutualScan::new(mutual_context),
             layout_saved: None,
             layout_requested: false,
             layout_gen: 0,
@@ -292,7 +317,7 @@ impl PlayerListPage {
 
     // -------------------------------------------------------- Columns
 
-    /// `usePlayerListColumns`. The mutual-friends column is not ported.
+    /// `usePlayerListColumns`.
     fn columns(session: &Entity<Session>, cx: &App) -> Vec<Column<Row>> {
         let text_of = |f: fn(&Row) -> String| move |r: &Row| SharedString::from(f(r));
         let by_f64 = |f: fn(&Row) -> f64| {
@@ -331,6 +356,33 @@ impl PlayerListPage {
             .primary()
             .compare(|a, b| locale_compare(&a.display_name, &b.display_name))
             .cell(move |row, _, _, cx| cells::display_name(row, &s_name, cx)),
+            Column::new(
+                "mutualFriends",
+                t("table.playerList.mutualFriends", cx),
+                140.,
+                text_of(|r| {
+                    r.mutuals
+                        .as_ref()
+                        .and_then(mutuals::Mutuals::sort_count)
+                        .map(|c| c.to_string())
+                        .unwrap_or_default()
+                }),
+            )
+            .always_shown()
+            .desc_first()
+            // `sortUndefined: 'last'`: cells without a count sort below any.
+            .compare(|a, b| {
+                let key = |r: &Row| {
+                    r.mutuals
+                        .as_ref()
+                        .and_then(mutuals::Mutuals::sort_count)
+                        .map_or(-1., |c| c as f64)
+                };
+                key(a)
+                    .partial_cmp(&key(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .cell(|row, _, _, cx| cells::mutual_friends(row, cx)),
             Column::new(
                 "rank",
                 t("table.playerList.rank", cx),
@@ -500,6 +552,8 @@ impl PlayerListPage {
 
     /// `setQuery('')` and `setFilterScope('all')` for a new location.
     fn reset_filters(&mut self, cx: &mut Context<Self>) {
+        // The scan of the room that was left is dropped.
+        self.stop_mutual_scan(cx);
         self.scope = Scope::All;
         self.query.clear();
         self.clear_search = true;
@@ -844,6 +898,7 @@ impl PlayerListPage {
             && !self.parsed.is_offline;
         self.request_profiles(&players, &rt, cx);
         self.apply_group_roles(&mut rows, &rt, cx);
+        self.apply_mutuals(&mut rows, cx);
         self.counts = count_scopes(&rows);
         self.all_rows = rows;
         self.refilter(cx);
@@ -1206,7 +1261,11 @@ impl PlayerListPage {
             sort: table
                 .sorting()
                 .map(|(id, sort)| (id.to_string(), sort == Sort::Desc)),
-            hidden: (0..COLUMN_COUNT).map(|c| table.is_hidden(c)).collect(),
+            // The mutual-friends column follows the scan, not the saved layout
+            // (`sanitizePlayerListColumnVisibility` skips it).
+            hidden: (0..COLUMN_COUNT)
+                .map(|c| c != COL_MUTUAL && table.is_hidden(c))
+                .collect(),
             widths: (0..COLUMN_COUNT).map(|c| table.width(c)).collect(),
             locked: table.order_locked(),
             order: table
@@ -1396,6 +1455,7 @@ impl PlayerListPage {
                     )
                     .child(
                         toolbar_actions()
+                            .child(self.mutual_scan_strip(cx))
                             .children(self.group_selector(cx))
                             .children(columns),
                     ),

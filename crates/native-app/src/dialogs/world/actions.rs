@@ -288,8 +288,8 @@ pub(super) fn read_cache(world: &Value) -> Cache {
 
 /// `resolveWorldAssetBundleArgs` without an SDK version: the last
 /// Windows package with a standard or security variant, else the world's
-/// own `assetUrl`.
-fn asset_args(world: &Value) -> Option<(String, i32, String, i32)> {
+/// own `assetUrl`. Avatars use it the same way.
+pub(crate) fn asset_args(world: &Value) -> Option<(String, i32, String, i32)> {
     let packages = world
         .get("unityPackages")
         .and_then(Value::as_array)
