@@ -28,6 +28,15 @@ pub struct WorldTarget {
     pub defaults: Option<(String, String, String, String)>,
 }
 
+/// `openAvatarDialog`'s target: the avatar id, the title to show while it
+/// loads and the `seedData` (a profile already at hand).
+#[derive(Clone, Debug, Default)]
+pub struct AvatarTarget {
+    pub avatar_id: String,
+    pub title: String,
+    pub seed: Option<serde_json::Value>,
+}
+
 /// The app's dialog openers and the toaster. Set once by the shell.
 #[derive(Default)]
 pub struct EntityActions {
@@ -38,6 +47,8 @@ pub struct EntityActions {
     pub open_group: Hook<(String, String)>,
     /// `openUserDialog`: user id and title.
     pub open_user: Hook<(String, String)>,
+    /// `openAvatarDialog`.
+    pub open_avatar: Hook<AvatarTarget>,
     /// `useLocationPreviousInstancesDialog`: the location, world name and
     /// whether to open the exact instance's info (`showExactPreviousInstanceInfo`).
     pub previous_instances: Hook<(String, String, bool)>,
@@ -101,6 +112,7 @@ macro_rules! opener {
 opener!(open_world, open_world, WorldTarget);
 opener!(open_group, open_group, (String, String));
 opener!(open_user, open_user, (String, String));
+opener!(open_avatar, open_avatar, AvatarTarget);
 opener!(
     previous_instances,
     previous_instances,

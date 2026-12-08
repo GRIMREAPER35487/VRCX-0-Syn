@@ -68,6 +68,7 @@ fn purge(dialog: &Entity<PurgeDialog>, window: &mut Window, cx: &mut App) {
         d.in_progress = true;
         cx.notify();
     });
+    host::set_busy(DIALOG, true, cx);
     let dialog = dialog.clone();
     let window_handle = window.window_handle();
     advanced_ops::call(
@@ -78,6 +79,7 @@ fn purge(dialog: &Entity<PurgeDialog>, window: &mut Window, cx: &mut App) {
                 d.in_progress = false;
                 cx.notify();
             });
+            host::set_busy(DIALOG, false, cx);
             match result {
                 Ok(outcome) => {
                     let _ =

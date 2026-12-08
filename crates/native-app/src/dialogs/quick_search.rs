@@ -533,8 +533,15 @@ fn choose(this: &Entity<QuickSearch>, row: usize, window: &mut Window, cx: &mut 
                     cx,
                 ),
                 Kind::Group => actions::open_group((entry.id.clone(), title), window, cx),
-                // No avatar dialog is ported yet, so there is no opener.
-                Kind::Avatar => {}
+                Kind::Avatar => actions::open_avatar(
+                    crate::entity::actions::AvatarTarget {
+                        avatar_id: entry.id.clone(),
+                        title,
+                        seed: None,
+                    },
+                    window,
+                    cx,
+                ),
             }
             remember(&account, &entry, cx);
         }

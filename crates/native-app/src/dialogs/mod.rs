@@ -4,6 +4,7 @@
 //! Every dialog opens on the shared stack in [`host`], which the shell
 //! draws under the app's confirms and prompts (`entity::modal`).
 
+mod avatar;
 mod boop;
 /// `pub` for the shell: it renders [`host::host`] once per frame.
 pub mod host;
@@ -28,6 +29,7 @@ pub mod side_panel_tabs;
 /// `pub` for the side panel's self header, which opens it and shares `save_user`.
 pub mod social_status;
 mod user;
+mod world;
 
 use crate::entity::actions::EntityActions;
 
@@ -40,4 +42,6 @@ pub fn register(actions: &mut EntityActions) {
     actions.boop = Some(std::rc::Rc::new(boop::open));
     actions.previous_instances = Some(std::rc::Rc::new(instance_history::open));
     actions.open_user = Some(std::rc::Rc::new(user::open));
+    actions.open_avatar = Some(std::rc::Rc::new(avatar::open));
+    actions.open_world = Some(std::rc::Rc::new(world::open));
 }

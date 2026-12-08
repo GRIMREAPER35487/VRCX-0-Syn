@@ -14,10 +14,9 @@ use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuEntry, MenuItem, Side, Tooltip};
-use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme, Palette};
 
-use super::avatar_author::avatar_info;
+use super::avatar_author::{self, avatar_info};
 use super::diff::{word_diff, Mark};
 use crate::entity::friend_actions;
 use crate::entity::location::Location;
@@ -522,12 +521,10 @@ fn avatar_line(
         info.name.clone()
     };
     let clickable = !image_url.trim().is_empty();
-    let title = info.name.clone();
-    let (resolving, failed) = (info.resolving, info.failed);
-    let unavailable = t("view.feed.error.avatar_author_unavailable", cx).to_string();
-    let private = t("view.feed.error.avatar_is_private_or_not_found", cx).to_string();
-    let unresolved = t("view.feed.toast.failed_to_resolve_avatar_author", cx).to_string();
-    let author = owner.clone();
+    let resolving = info.resolving;
+    let (open_session, open_url, open_user_id) =
+        (session.clone(), image_url.trim().to_string(), user.clone());
+    let open_info = info.clone();
     let tags = tags
         .as_ref()
         .filter(|t| show_tags && !t.is_empty())
@@ -555,20 +552,15 @@ fn avatar_line(
                         .truncate()
                         .when(clickable, |el| {
                             el.cursor_pointer().on_click(move |_, window, cx| {
-                                if resolving {
-                                    return;
-                                }
-                                let warn = |text: &str, kind: ToastKind, cx: &mut App| {
-                                    actions::toast(kind, text.to_string(), cx)
-                                };
-                                if failed {
-                                    warn(&unresolved, ToastKind::Error, cx);
-                                } else if author.is_empty() {
-                                    warn(&unavailable, ToastKind::Warning, cx);
-                                } else if author == user {
-                                    warn(&private, ToastKind::Warning, cx);
-                                } else {
-                                    actions::open_user((author.clone(), title.clone()), window, cx);
+                                if !resolving {
+                                    avatar_author::open_author(
+                                        &open_session,
+                                        &open_url,
+                                        &open_info,
+                                        &open_user_id,
+                                        window,
+                                        cx,
+                                    );
                                 }
                             })
                         })

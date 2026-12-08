@@ -20,6 +20,8 @@ pub struct Session {
     pub backend: Option<Backend>,
     /// `auth` startup task text: what the login is doing.
     pub auth: SharedString,
+    /// The start-up auto-login is running (the login screen waits for it).
+    pub auto_login: bool,
     pub user_id: SharedString,
     /// `authenticatedRuntimePhase.phase`.
     pub phase: SharedString,
@@ -470,6 +472,15 @@ impl Session {
                     cx.refresh_windows();
                 });
             }
+            // The saved language (`setAppLanguagePreference` writes `appLanguage`).
+            if let Some(saved) = backend.call(|h| h.config_string("appLanguage", "")).await {
+                if !saved.trim().is_empty() {
+                    let _ = session.update(cx, |_, cx| {
+                        vrcx_0_native_kit::i18n::set_locale(saved.trim(), cx);
+                        cx.refresh_windows();
+                    });
+                }
+            }
             let snapshots = backend
                 .call(|h| {
                     let combined = serde_json::to_value(h.backend_runtime_combined_snapshot()).ok();
@@ -800,6 +811,7 @@ impl Session {
             }
             let _ = session.update(cx, |s, cx| {
                 s.auth = format!("Logging in as {user}…").into();
+                s.auto_login = true;
                 cx.notify();
             });
             let outcome = backend
@@ -819,6 +831,7 @@ impl Session {
             };
             let _ = session.update(cx, |s, cx| {
                 s.auth = text;
+                s.auto_login = false;
                 cx.notify();
             });
         })

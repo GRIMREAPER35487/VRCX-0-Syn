@@ -12,7 +12,7 @@ use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::{tooltip_text, Tooltip};
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
-use super::details::wear_avatar_image;
+use super::details::{open_wear_avatar, wear_avatar_image};
 use super::rows::{
     avatar_lane, chart_height, chart_layout, duration_text, first_bar_top, segment_name,
     truncate_label, ChartRow, BAR_WIDTH, GRID_BOTTOM, GRID_LEFT, GRID_RIGHT, GRID_TOP,
@@ -321,7 +321,15 @@ fn avatar_lane_row(
                 .h(px(6.))
                 .rounded(px(3.))
                 .bg(color);
-            let body = div().relative().size_full().child(stretch).child(marker);
+            let open = segment.clone();
+            let body = div()
+                .id(("ih-wear-lane-open", i))
+                .relative()
+                .size_full()
+                .cursor_pointer()
+                .on_click(move |_, window, cx| open_wear_avatar(&open, window, cx))
+                .child(stretch)
+                .child(marker);
             div()
                 .absolute()
                 .top_0()

@@ -499,6 +499,18 @@ fn copy_world_name_button(world_name: &str, cx: &App) -> Option<AnyElement> {
     )
 }
 
+/// `openAvatarDialog({ avatarId: segment.avatarId })`.
+pub fn open_wear_avatar(segment: &AvatarWearSegment, window: &mut Window, cx: &mut App) {
+    actions::open_avatar(
+        crate::entity::actions::AvatarTarget {
+            avatar_id: segment.avatar_id.clone(),
+            ..Default::default()
+        },
+        window,
+        cx,
+    );
+}
+
 /// A worn avatar's image in a `size` circle, a user icon without one.
 pub fn wear_avatar_image(segment: &AvatarWearSegment, size: f32, cx: &App) -> gpui::Div {
     let p = theme(cx).palette();
@@ -537,9 +549,13 @@ fn avatar_summary(segments: &[AvatarWearSegment], cx: &App) -> Option<AnyElement
     let extra = segments.len().saturating_sub(STACKED_AVATAR_LIMIT);
     let mut group = AvatarGroup::new();
     for (i, segment) in segments.iter().take(STACKED_AVATAR_LIMIT).enumerate() {
+        let open = segment.clone();
         group = group.child(Tooltip::new(
             SharedString::from(format!("ih-wear-{i}")),
-            wear_avatar_image(segment, 24., cx),
+            wear_avatar_image(segment, 24., cx)
+                .id(("ih-wear-open", i))
+                .cursor_pointer()
+                .on_click(move |_, window, cx| open_wear_avatar(&open, window, cx)),
             segment_name(segment),
         ));
     }
@@ -597,8 +613,10 @@ fn wear_segment_list(label: &SharedString, segments: &[AvatarWearSegment], cx: &
                 .max_h(px(288.))
                 .overflow_y_scroll()
                 .py(px(4.))
-                .children(segments.iter().map(|segment| {
+                .children(segments.iter().enumerate().map(|(i, segment)| {
+                    let open = segment.clone();
                     div()
+                        .id(("ih-wear-row", i))
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -606,6 +624,9 @@ fn wear_segment_list(label: &SharedString, segments: &[AvatarWearSegment], cx: &
                         .px(px(8.))
                         .py(px(6.))
                         .rounded(radius_md())
+                        .cursor_pointer()
+                        .hover(|el| el.bg(p.get("muted")))
+                        .on_click(move |_, window, cx| open_wear_avatar(&open, window, cx))
                         .child(wear_avatar_image(segment, 24., cx))
                         .child(
                             div()

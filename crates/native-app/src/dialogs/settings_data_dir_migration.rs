@@ -106,8 +106,12 @@ pub fn open(session: &Entity<Session>, plan: &Value, window: &mut Window, cx: &m
     });
     let footer_dialog = dialog.clone();
     let close_dialog = dialog.clone();
-    let mut spec =
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| footer(&footer_dialog, cx));
+    let mut spec = host::DialogSpec::popover(dialog_width).footer(move |_, cx| {
+        // Escape, the backdrop and the X are ignored while the move runs.
+        let running = footer_dialog.read(cx).running();
+        host::set_busy(DIALOG, running, cx);
+        footer(&footer_dialog, cx)
+    });
     spec.on_close = Some(Box::new(move |_, cx| {
         close_dialog.update(cx, |d, _| d.closed = true);
     }));

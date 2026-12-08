@@ -1,0 +1,641 @@
+//! `openAvatarDialog`: the avatar dialog (`DialogHost` with
+//! `AvatarDialogContent`, `AvatarDialogTabbedView`): the header rail
+//! (`AvatarDialogOverviewSection`, [`header`]), the tab strip and the Info
+//! and Gallery tabs ([`info_tab`]). The outward actions behind the header's
+//! menu live in [`actions`].
+//!
+//! Not ported: the owner editors (`AvatarOwnerEditDialogs`: details,
+//! content tags, image upload and crop), gallery upload, reorder and
+//! delete, the Performance tab (needs file analysis), the avatar cache
+//! actions, store listings and the favourite menu.
+
+mod actions;
+mod header;
+mod info_tab;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, SharedString, Size,
+    Subscription, Window,
+};
+use serde_json::{json, Value};
+use vrcx_0_native_kit::components::{icon, spinner};
+use vrcx_0_native_kit::entity_dialog::{
+    entity_dialog_scaffold, entity_dialog_tab_content, EntityDialogTabs,
+    EntityDialogTwoColumnLayout, EntityRawJson,
+};
+use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::theme::theme;
+
+use crate::entity::actions::AvatarTarget;
+use crate::entity::hover_card::AppSession;
+use crate::session::Session;
+
+/// The avatar dialog's id on the dialog stack. A newer `openAvatarDialog`
+/// replaces the open one (the web keeps a breadcrumb trail).
+const DIALOG_ID: &str = "avatar-dialog";
+
+/// `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)]`.
+fn dialog_width(viewport: Size<Pixels>) -> f32 {
+    let vw = f32::from(viewport.width);
+    if vw >= 640. {
+        (vw * 0.96).min(1152.)
+    } else {
+        vw - 32.
+    }
+}
+
+/// `max-h-[90vh]`, as a fixed height.
+fn dialog_height(viewport: Size<Pixels>) -> f32 {
+    (f32::from(viewport.height) * 0.9).max(200.)
+}
+
+/// `openAvatarDialog({ avatarId, title, seedData })`.
+pub fn open(target: AvatarTarget, window: &mut Window, cx: &mut App) {
+    let avatar_id = target.avatar_id.trim().to_string();
+    if avatar_id.is_empty() {
+        return;
+    }
+    let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
+        return;
+    };
+    let target = AvatarTarget {
+        avatar_id,
+        ..target
+    };
+    let view = cx.new(|cx| AvatarDialog::new(target, session, cx));
+    super::host::open(
+        DIALOG_ID,
+        view,
+        super::host::DialogSpec::panel(dialog_width, dialog_height),
+        window,
+        cx,
+    );
+}
+
+// ------------------------------------------------------------ State
+
+/// `loadStatus`.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Load {
+    Running,
+    Ready,
+    Error,
+}
+
+/// The gallery's load (`galleryStatus`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum GalleryLoad {
+    Idle,
+    Running,
+    Ready,
+    Error,
+}
+
+/// `useAvatarDialogState`'s state.
+pub struct AvatarDialog {
+    pub(super) session: Entity<Session>,
+    pub(super) avatar_id: String,
+    pub(super) title: String,
+    seed: Option<Value>,
+    pub(super) avatar: Option<Value>,
+    pub(super) load: Load,
+    pub(super) detail: String,
+    pub(super) memo: String,
+    /// `avatarBlocked`.
+    pub(super) blocked: bool,
+    pub(super) tab: SharedString,
+    /// `actionStatus`: `idle` or the running action.
+    pub(super) action_status: String,
+    pub(super) gallery: GalleryLoad,
+    /// The gallery's full-size image URLs and the one shown.
+    pub(super) gallery_images: Vec<String>,
+    pub(super) gallery_index: usize,
+    generation: u64,
+    _session: Subscription,
+}
+
+pub(super) fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
+    v.and_then(|v| v.get(k))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+}
+
+pub(super) fn strings(v: Option<&Value>, k: &str) -> Vec<String> {
+    v.and_then(|v| v.get(k))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+// ------------------------------------------------------------ Platforms
+
+/// One platform's row (`getPlatformInfo`): its label and performance rating.
+pub(super) struct PlatformRow {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub rating: String,
+}
+
+/// `normalizeRating`.
+fn normalize_rating(value: Option<&Value>) -> String {
+    let rating = value.and_then(Value::as_str).unwrap_or("").trim();
+    if rating == "None" {
+        String::new()
+    } else {
+        rating.to_string()
+    }
+}
+
+/// The packages `getPlatformInfo` and `getAvailablePlatforms` look at: no
+/// variant, `standard` or `security`.
+fn standard_packages(avatar: Option<&Value>) -> impl Iterator<Item = &Value> {
+    avatar
+        .and_then(|a| a.get("unityPackages"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|p| p.is_object())
+        .filter(|p| matches!(s(Some(p), "variant"), "" | "standard" | "security"))
+}
+
+/// `getAvailablePlatforms`: PC, Quest, iOS.
+pub(super) fn available_platforms(avatar: Option<&Value>) -> (bool, bool, bool) {
+    let (mut pc, mut quest, mut ios) = (false, false, false);
+    for package in standard_packages(avatar) {
+        match s(Some(package), "platform") {
+            "standalonewindows" => pc = true,
+            "android" => quest = true,
+            "ios" => ios = true,
+            _ => {}
+        }
+    }
+    (pc, quest, ios)
+}
+
+/// `getPlatformInfo` without a file analysis: the platforms the avatar has
+/// a package or a rating for.
+pub(super) fn platform_rows(avatar: Option<&Value>) -> Vec<PlatformRow> {
+    const PLATFORMS: [(&str, &str, &str); 3] = [
+        ("pc", "PC", "standalonewindows"),
+        ("android", "Android", "android"),
+        ("ios", "iOS", "ios"),
+    ];
+    PLATFORMS
+        .into_iter()
+        .filter_map(|(key, name, platform)| {
+            let mut current: Option<&Value> = None;
+            for package in standard_packages(avatar) {
+                if s(Some(package), "platform") != platform {
+                    continue;
+                }
+                if normalize_rating(package.get("performanceRating")).is_empty()
+                    && current
+                        .is_some_and(|c| !normalize_rating(c.get("performanceRating")).is_empty())
+                {
+                    continue;
+                }
+                current = Some(package);
+            }
+            let mut rating = normalize_rating(current.and_then(|c| c.get("performanceRating")));
+            if rating.is_empty() {
+                rating = normalize_rating(
+                    avatar
+                        .and_then(|a| a.get("performance"))
+                        .and_then(|p| p.get(platform)),
+                );
+            }
+            (current.is_some() || !rating.is_empty()).then_some(PlatformRow { key, name, rating })
+        })
+        .collect()
+}
+
+impl AvatarDialog {
+    fn new(target: AvatarTarget, session: Entity<Session>, cx: &mut Context<Self>) -> Self {
+        let sub = cx.observe(&session, |_, _, cx| cx.notify());
+        let seed = target.seed.filter(Value::is_object);
+        let memo = s(seed.as_ref(), "$memo").to_string();
+        let mut this = Self {
+            session,
+            avatar_id: target.avatar_id,
+            title: target.title,
+            avatar: seed.clone(),
+            seed,
+            load: Load::Running,
+            detail: String::new(),
+            memo,
+            blocked: false,
+            tab: "info".into(),
+            action_status: "idle".into(),
+            gallery: GalleryLoad::Idle,
+            gallery_images: Vec::new(),
+            gallery_index: 0,
+            generation: 0,
+            _session: sub,
+        };
+        this.load(false, cx);
+        this.load_moderations(cx);
+        this
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.action_status != "idle"
+    }
+
+    /// `currentUserId`.
+    pub(super) fn current_user_id(&self, cx: &App) -> String {
+        self.session.read(cx).user_id.to_string()
+    }
+
+    /// `isCurrentAvatar`.
+    pub(super) fn is_current_avatar(&self, cx: &App) -> bool {
+        let current = s(Some(&self.session.read(cx).current_user), "currentAvatar");
+        !current.is_empty() && current == s(self.avatar.as_ref(), "id")
+    }
+
+    /// `canManageAvatar`.
+    pub(super) fn can_manage(&self, cx: &App) -> bool {
+        let author = s(self.avatar.as_ref(), "authorId");
+        !author.is_empty() && author == self.current_user_id(cx)
+    }
+
+    /// `canSelectAvatar`.
+    pub(super) fn can_select(&self, cx: &App) -> bool {
+        let avatar = self.avatar.as_ref();
+        !self.blocked
+            && !self.is_current_avatar(cx)
+            && !s(avatar, "id").is_empty()
+            && (s(avatar, "releaseStatus") != "private" || self.can_manage(cx))
+    }
+
+    /// `canSelectFallbackAvatar`.
+    pub(super) fn can_select_fallback(&self) -> bool {
+        let (_, quest, ios) = available_platforms(self.avatar.as_ref());
+        !s(self.avatar.as_ref(), "id").is_empty() && (quest || ios)
+    }
+
+    /// The title while loading: the profile's name, else the one given.
+    pub(super) fn avatar_title(&self) -> String {
+        let name = s(self.avatar.as_ref(), "name");
+        if name.is_empty() {
+            self.title.trim().to_string()
+        } else {
+            name.to_string()
+        }
+    }
+
+    /// `applyCurrentAvatarUpdate`: the new profile, keeping the local data
+    /// (`$tags`, `$timeSpent`, `$memo`, `$isCached`).
+    pub(super) fn apply_update(&mut self, next: Value) {
+        let Some(mut next) = Some(next).filter(Value::is_object) else {
+            return;
+        };
+        let id = s(Some(&next), "id");
+        if !id.is_empty() && id != self.avatar_id {
+            return;
+        }
+        if let (Some(old), Some(map)) = (self.avatar.as_ref(), next.as_object_mut()) {
+            for key in ["$tags", "$timeSpent", "$memo", "$isCached"] {
+                if let Some(value) = old.get(key) {
+                    map.insert(key.into(), value.clone());
+                }
+            }
+        }
+        self.avatar = Some(next);
+    }
+
+    /// The profile read (`avatarProfileRepository.getAvatarProfile`).
+    pub(super) fn fetch(
+        session: &Entity<Session>,
+        avatar_id: String,
+        fresh: bool,
+        cx: &App,
+    ) -> Option<impl std::future::Future<Output = Result<Value, String>>> {
+        let backend = session.read(cx).backend.clone()?;
+        Some(async move {
+            backend
+                .call_async(move |h| async move {
+                    let input = serde_json::from_value(json!({
+                        "avatarId": avatar_id,
+                        "full": true,
+                        "fresh": fresh,
+                        "withLocalData": true,
+                        "allowCachedFallback": !fresh,
+                    }))
+                    .map_err(|e| e.to_string())?;
+                    h.local_data()
+                        .avatar_get(input)
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .map(|r| r.into_value())
+                        .filter(Value::is_object)
+                        .ok_or_else(|| "Avatar request failed".to_string())
+                })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()))
+        })
+    }
+
+    /// The first load (and `refreshAvatarProfile`'s data via [`actions`]).
+    pub(super) fn load(&mut self, force: bool, cx: &mut Context<Self>) {
+        self.generation += 1;
+        let generation = self.generation;
+        self.load = Load::Running;
+        cx.notify();
+        let Some(request) = Self::fetch(&self.session, self.avatar_id.clone(), force, cx) else {
+            self.fail("not signed in".into());
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |d, cx| {
+                if d.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(avatar) => {
+                        d.memo = s(Some(&avatar), "$memo").to_string();
+                        d.avatar = Some(avatar);
+                        d.load = Load::Ready;
+                        d.detail.clear();
+                    }
+                    Err(e) => d.fail(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A failed read: the seed stays when there is one.
+    fn fail(&mut self, error: String) {
+        if self.seed.is_some() {
+            self.avatar = self.seed.clone();
+            self.load = Load::Ready;
+        } else {
+            self.avatar = None;
+            self.load = Load::Error;
+        }
+        self.detail = error;
+    }
+
+    /// `avatarProfileRepository.getAvatarModerations`: is this avatar blocked.
+    fn load_moderations(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let id = self.avatar_id.clone();
+        cx.spawn(async move |this, cx| {
+            let blocked = backend
+                .call_async(move |h| async move {
+                    let response = h.avatars().moderations().await.ok()?;
+                    let rows: Value = serde_json::from_str(&response.data).ok()?;
+                    Some(rows.as_array()?.iter().any(|row| {
+                        s(Some(row), "targetAvatarId") == id
+                            && s(Some(row), "avatarModerationType").eq_ignore_ascii_case("block")
+                    }))
+                })
+                .await
+                .flatten()
+                .unwrap_or(false);
+            let _ = this.update(cx, |d, cx| {
+                d.blocked = blocked;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `avatarProfileRepository.getAvatarGallery`, when the tab opens.
+    pub(super) fn load_gallery(&mut self, cx: &mut Context<Self>) {
+        if self.gallery != GalleryLoad::Idle {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.gallery = GalleryLoad::Running;
+        let (id, endpoint) = (
+            self.avatar_id.clone(),
+            self.session.read(cx).endpoint.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            let rows = backend
+                .call_async(move |h| async move {
+                    let response = h.vrchat_remote().avatar_gallery(id).await.ok()?;
+                    serde_json::from_str::<Value>(&response.data).ok()
+                })
+                .await
+                .flatten();
+            let _ = this.update(cx, |d, cx| {
+                match rows.as_ref().and_then(Value::as_array) {
+                    Some(rows) => {
+                        d.gallery_images = rows
+                            .iter()
+                            .map(gallery_url)
+                            .filter(|u| !u.is_empty())
+                            .map(|u| crate::entity::user::image_url(&u, 1024, &endpoint))
+                            .collect();
+                        d.gallery_index = 0;
+                        d.gallery = GalleryLoad::Ready;
+                    }
+                    None => {
+                        d.gallery_images.clear();
+                        d.gallery = GalleryLoad::Error;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `AvatarDialogTabbedView`'s tabs: value, label key.
+    fn tabs(&self) -> Vec<(&'static str, &'static str)> {
+        vec![
+            ("info", "dialog.avatar.info.header"),
+            ("gallery", "dialog.avatar.info.gallery"),
+            ("json", "dialog.avatar.json.header"),
+        ]
+    }
+
+    /// `avatarJsonView`: the API's fields over `createDefaultAvatarRef`'s.
+    fn json_view(&self) -> Value {
+        let mut view = json!({
+            "acknowledgements": "",
+            "activeAssetReviewId": "",
+            "assetUrl": "",
+            "assetUrlObject": {},
+            "attribution": null,
+            "authorId": "",
+            "authorName": "",
+            "created_at": "",
+            "description": "",
+            "featured": false,
+            "highestPrice": null,
+            "id": "",
+            "imageUrl": "",
+            "listingDate": null,
+            "lock": false,
+            "lowestPrice": null,
+            "name": "",
+            "pendingUpload": false,
+            "performance": {},
+            "productId": null,
+            "publishedListings": [],
+            "releaseStatus": "private",
+            "searchable": false,
+            "styles": {},
+            "tags": [],
+            "thumbnailImageUrl": "",
+            "unityPackageUrl": "",
+            "unityPackageUrlObject": {},
+            "unityPackages": [],
+            "updated_at": "",
+            "version": 0,
+        });
+        if let (Some(map), Some(avatar)) = (
+            view.as_object_mut(),
+            self.avatar.as_ref().and_then(Value::as_object),
+        ) {
+            for (key, value) in avatar {
+                if key != "fileAnalysis" && key != "galleryImages" {
+                    map.insert(key.clone(), value.clone());
+                }
+            }
+        }
+        view
+    }
+
+    fn tab_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity();
+        match self.tab.as_ref() {
+            "gallery" => info_tab::gallery_tab(self, &this, cx),
+            "json" => entity_dialog_tab_content("avatar-dialog-json")
+                .child(EntityRawJson::new(
+                    "avatar-dialog-raw-json",
+                    self.json_view(),
+                ))
+                .into_any_element(),
+            _ => info_tab::info_tab(self, &this, window, cx),
+        }
+    }
+
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        if self.avatar.is_none() {
+            // `AvatarDialogEmptyState`.
+            let content = if self.load == Load::Running {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(spinner("avatar-dialog-loading", cx))
+                    .child(t("dialog.avatar.loading.loading_avatar_profile", cx))
+                    .child(t(
+                        "dialog.avatar.loading.fetching_the_current_vrchat_avatar_snapshot_for_this_dialog",
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                let detail = if self.detail.is_empty() {
+                    t(
+                        "dialog.avatar.description.avatar_snapshot_unavailable_description",
+                        cx,
+                    )
+                    .to_string()
+                } else {
+                    self.detail.clone()
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("person-standing", 24., p.get("muted-foreground")))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.get("foreground"))
+                            .child(t("dialog.avatar.error.avatar_profile_unavailable", cx)),
+                    )
+                    .child(detail)
+                    .into_any_element()
+            };
+            return div()
+                .flex()
+                .flex_1()
+                .min_h(px(240.))
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(p.get("muted-foreground"))
+                .child(content)
+                .into_any_element();
+        }
+        if self.tab.as_ref() == "gallery" {
+            self.load_gallery(cx);
+        }
+        let this = cx.entity();
+        let rail = header::header(self, &this, window, cx);
+        let mut tabs = EntityDialogTabs::new("avatar-dialog-tabs", self.tab.clone()).on_change({
+            let this = this.clone();
+            move |value, _, cx| {
+                this.update(cx, |d, cx| {
+                    d.tab = value.clone();
+                    cx.notify();
+                })
+            }
+        });
+        for (value, key) in self.tabs() {
+            tabs = tabs.tab(value, t(key, cx));
+        }
+        let panel = self.tab_panel(window, cx);
+        entity_dialog_scaffold()
+            .gap(px(12.))
+            .child(EntityDialogTwoColumnLayout::new(
+                "avatar-dialog-layout",
+                rail,
+                tabs.child(panel),
+            ))
+            .into_any_element()
+    }
+}
+
+/// `avatarGalleryImageUrl`: the newest version's file, else the file's own URL.
+fn gallery_url(file: &Value) -> String {
+    if !file.is_object() {
+        return String::new();
+    }
+    let latest = file
+        .get("versions")
+        .and_then(Value::as_array)
+        .and_then(|v| v.last())
+        .and_then(|v| v.get("file"))
+        .and_then(|f| f.get("url"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    [
+        latest,
+        s(Some(file), "url"),
+        s(Some(file), "fileUrl"),
+        s(Some(file), "imageUrl"),
+    ]
+    .into_iter()
+    .find(|u| !u.is_empty())
+    .unwrap_or("")
+    .to_string()
+}
+
+impl Render for AvatarDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.body(window, cx)
+    }
+}

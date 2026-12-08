@@ -1,0 +1,246 @@
+//! The login screen (`src/features/auth/`: `LoginPage`) and the gate that
+//! shows it instead of the shell while the session is signed out.
+//!
+//! The login calls are the ones `authExecutionService` makes through
+//! `appVrchatAuthSession*`: `start_login_session` (basic or saved
+//! credential), `respond_login_session` for the two-factor challenge,
+//! `cancel_login_session`; the saved accounts come from
+//! `saved_auth_snapshot` / `delete_saved_credential`. The runtime installs
+//! the authenticated session itself; the gate switches to the shell once the
+//! runtime's phase event gives the session a user.
+
+mod calls;
+mod two_factor;
+mod view;
+
+use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Subscription, Window};
+use gpui_component::input::{InputEvent, InputState};
+use vrcx_0_application::auth::LoginSessionStartInput;
+use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::input::{input_state, secret_input_state};
+use vrcx_0_native_kit::panels::ToastKind;
+
+use crate::entity::actions::toast;
+use crate::session::Session;
+use crate::shell::Shell;
+
+/// One saved account (`SavedCredentialRecord`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Account {
+    pub id: String,
+    pub display_name: String,
+    pub username: String,
+    /// `loginParams.username`: what the form is filled with.
+    pub login_username: String,
+    pub icon_url: String,
+    pub has_login_credentials: bool,
+}
+
+impl Account {
+    /// `getLoginUserDisplayName`.
+    pub fn name(&self) -> String {
+        [&self.display_name, &self.username, &self.id]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| "account".into())
+    }
+}
+
+/// What the page is waiting on.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Busy {
+    Idle,
+    /// A manual sign-in (`isSubmitting`).
+    Submitting,
+    /// A saved account's sign-in (`activeSavedUserId`).
+    Saved(String),
+    /// A two-factor code is being checked.
+    Verifying,
+    /// Signed in; waiting for the runtime to start the session.
+    Finishing,
+}
+
+pub struct LoginPage {
+    pub(crate) session: Entity<Session>,
+    pub(crate) accounts: Vec<Account>,
+    pub(crate) accounts_loaded: bool,
+    accounts_loading: bool,
+    /// `manualLoginSelected`: the form instead of the saved accounts.
+    pub(crate) manual: bool,
+    /// `preparedAccount`: a saved account without a password.
+    pub(crate) prepared: Option<Account>,
+    pub(crate) username: Entity<InputState>,
+    pub(crate) password: Entity<InputState>,
+    pub(crate) save_credentials: bool,
+    pub(crate) username_error: SharedString,
+    pub(crate) password_error: SharedString,
+    pub(crate) busy: Busy,
+    /// The last sign-in failure, drawn above the form.
+    pub(crate) failure: Option<SharedString>,
+    pub(crate) challenge: Option<two_factor::Challenge>,
+    /// What started the running attempt (for "Resend Email").
+    pub(crate) last_input: Option<LoginSessionStartInput>,
+    /// The saved account being signed in (its name for the toast).
+    pub(crate) saved_name: Option<String>,
+    pub(crate) explainer_open: bool,
+    /// Bumped per attempt so a late answer for a cancelled one is ignored.
+    pub(crate) attempt: u64,
+    was_ready: bool,
+    _subs: Vec<Subscription>,
+}
+
+impl LoginPage {
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let username = input_state("", "", window, cx);
+        let password = secret_input_state("", "", window, cx);
+        let mut subs = vec![cx.observe(&session, |this, session, cx| {
+            let ready = session.read(cx).ready();
+            if ready && !this.was_ready {
+                this.signed_in(cx);
+            } else if !ready && this.was_ready {
+                // Signed out: the saved accounts may have changed.
+                this.accounts_loaded = false;
+            }
+            this.was_ready = ready;
+            this.load_accounts(cx);
+            cx.notify();
+        })];
+        for (state, is_password) in [(&username, false), (&password, true)] {
+            subs.push(cx.subscribe_in(
+                state,
+                window,
+                move |this, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
+                        // `setLoginErrors`: typing clears that field's error.
+                        let _ = input;
+                        if is_password {
+                            this.password_error = SharedString::default();
+                        } else {
+                            this.username_error = SharedString::default();
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::PressEnter { .. } => this.submit(window, cx),
+                    _ => {}
+                },
+            ));
+        }
+        let was_ready = session.read(cx).ready();
+        let mut page = Self {
+            session,
+            accounts: Vec::new(),
+            accounts_loaded: false,
+            accounts_loading: false,
+            manual: false,
+            prepared: None,
+            username,
+            password,
+            save_credentials: true,
+            username_error: SharedString::default(),
+            password_error: SharedString::default(),
+            busy: Busy::Idle,
+            failure: None,
+            challenge: None,
+            last_input: None,
+            saved_name: None,
+            explainer_open: false,
+            attempt: 0,
+            was_ready,
+            _subs: subs,
+        };
+        page.load_accounts(cx);
+        page
+    }
+
+    /// The session got its user: the gate shows the shell now.
+    fn signed_in(&mut self, cx: &mut Context<Self>) {
+        self.busy = Busy::Idle;
+        self.challenge = None;
+        self.last_input = None;
+        self.failure = None;
+        self.manual = false;
+        self.prepared = None;
+        self.attempt += 1;
+        cx.notify();
+    }
+
+    /// `isAuthBusy`: the controls are disabled.
+    pub(crate) fn auth_busy(&self, cx: &gpui::App) -> bool {
+        let session = self.session.read(cx);
+        self.busy != Busy::Idle || session.auto_login || session.backend.is_none()
+    }
+
+    /// `getSavedAuthSnapshot`.
+    fn load_accounts(&mut self, cx: &mut Context<Self>) {
+        if self.accounts_loaded || self.accounts_loading {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.accounts_loading = true;
+        cx.spawn(async move |this, cx| {
+            let snapshot = backend.call(|h| h.saved_auth_snapshot()).await;
+            let _ = this.update(cx, |this, cx| {
+                this.accounts_loading = false;
+                this.accounts_loaded = true;
+                match snapshot {
+                    Some(Ok(snapshot)) => this.accounts = calls::accounts_of(&snapshot),
+                    Some(Err(error)) => {
+                        let text = t("view.auth.toast.failed_to_load_saved_auth_snapshot", cx);
+                        let message = if error.to_string().is_empty() {
+                            text
+                        } else {
+                            error.to_string().into()
+                        };
+                        toast(ToastKind::Error, message, cx);
+                    }
+                    None => {}
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `hasSavedAccounts`.
+    pub(crate) fn has_saved_accounts(&self) -> bool {
+        self.accounts_loaded && !self.accounts.is_empty()
+    }
+}
+
+/// The root view: the login screen while signed out, the shell once the
+/// session has a user.
+pub struct AuthGate {
+    session: Entity<Session>,
+    shell: Entity<Shell>,
+    login: Entity<LoginPage>,
+}
+
+impl AuthGate {
+    pub fn new(
+        session: Entity<Session>,
+        shell: Entity<Shell>,
+        login: Entity<LoginPage>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe(&session, |_, _, cx| cx.notify()).detach();
+        Self {
+            session,
+            shell,
+            login,
+        }
+    }
+}
+
+impl Render for AuthGate {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let child: AnyElement = if self.session.read(cx).ready() {
+            self.shell.clone().into_any_element()
+        } else {
+            self.login.clone().into_any_element()
+        };
+        div().size_full().child(child)
+    }
+}

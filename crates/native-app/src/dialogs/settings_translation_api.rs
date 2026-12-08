@@ -18,9 +18,11 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::host;
 use super::settings_integration_ui::{field, footer, header, read_config, width_2xl};
+use super::settings_llm_endpoints::{self, assistant_call};
 use crate::entity::actions::toast;
 use crate::session::Session;
 use crate::settings::state::Prefs;
+use vrcx_0_assistant::LlmTranslateInput;
 
 const DIALOG: &str = "settings-translation-api";
 const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
@@ -145,6 +147,26 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         window,
         cx,
     );
+}
+
+/// Reads the endpoint list and the assistant's selection again.
+fn reload_endpoints(dialog: &Entity<TranslationDialog>, cx: &mut App) {
+    let Some(backend) = dialog.read(cx).session.read(cx).backend.clone() else {
+        return;
+    };
+    let dialog = dialog.clone();
+    cx.spawn(async move |cx| {
+        let endpoints = read_config(&backend, "llm.endpoints", "[]").await;
+        let selection = read_config(&backend, "assistant.lastSelection", "{}").await;
+        cx.update(|cx| {
+            dialog.update(cx, |d, cx| {
+                d.endpoints = parse_endpoints(&endpoints);
+                d.default_model = Some(parse_selection(&selection));
+                cx.notify();
+            });
+        });
+    })
+    .detach();
 }
 
 fn parse_endpoints(raw: &str) -> Vec<Endpoint> {
@@ -333,9 +355,27 @@ fn test(dialog: &Entity<TranslationDialog>, cx: &mut App) {
                 "reasoningEffort": if effort.is_empty() { Value::Null } else { json!(effort) },
             }
         });
-        Some((d.session.clone(), input))
+        // An LLM endpoint translates through the assistant runtime.
+        let llm = (provider == "openai")
+            .then(|| {
+                let (endpoint_id, model) = resolved.clone()?;
+                Some(LlmTranslateInput {
+                    endpoint_id,
+                    model,
+                    text: "Hello world".to_string(),
+                    target_lang: if d.bio_language.is_empty() {
+                        "en".to_string()
+                    } else {
+                        d.bio_language.clone()
+                    },
+                    prompt: (!prompt.is_empty()).then(|| prompt.clone()),
+                    reasoning_effort: (!effort.is_empty()).then(|| effort.clone()),
+                })
+            })
+            .flatten();
+        Some((d.session.clone(), input, llm))
     });
-    let Some((session, input)) = draft else {
+    let Some((session, input, llm)) = draft else {
         return;
     };
     let Some(backend) = session.read(cx).backend.clone() else {
@@ -347,21 +387,26 @@ fn test(dialog: &Entity<TranslationDialog>, cx: &mut App) {
     });
     let dialog = dialog.clone();
     cx.spawn(async move |cx| {
-        let result: Result<String, String> = backend
-            .call_async(move |h| async move {
-                let input = serde_json::from_value(input).map_err(|e| e.to_string())?;
-                match h.translate_dispatch(input).await {
-                    Ok(vrcx_0_application::discovery::TranslationDispatch::Completed(r)) => {
-                        Ok(r.text)
-                    }
-                    // An LLM endpoint needs the assistant runtime, which the
-                    // native app does not host.
-                    Ok(_) => Err(String::new()),
-                    Err(e) => Err(e.to_string()),
-                }
+        let result: Result<String, String> = if let Some(llm) = llm {
+            assistant_call(Some(backend), move |a| async move {
+                a.translate(llm).await.map_err(|e| e.to_string())
             })
             .await
-            .unwrap_or_else(|| Err(String::new()));
+        } else {
+            backend
+                .call_async(move |h| async move {
+                    let input = serde_json::from_value(input).map_err(|e| e.to_string())?;
+                    match h.translate_dispatch(input).await {
+                        Ok(vrcx_0_application::discovery::TranslationDispatch::Completed(r)) => {
+                            Ok(r.text)
+                        }
+                        Ok(_) => Err(String::new()),
+                        Err(e) => Err(e.to_string()),
+                    }
+                })
+                .await
+                .unwrap_or_else(|| Err(String::new()))
+        };
         cx.update(|cx| {
             dialog.update(cx, |d, cx| {
                 d.busy = false;
@@ -400,14 +445,27 @@ fn footer_bar(dialog: &Entity<TranslationDialog>, cx: &App) -> AnyElement {
     };
     let mut buttons: Vec<AnyElement> = Vec::new();
     if api_type == "openai" {
-        // `openLlmEndpointsManager`: the native app has no endpoints manager.
+        // `openLlmEndpointsManager`: the endpoints and the assistant's
+        // selection are read again when it closes.
+        let manage_dialog = dialog.clone();
         buttons.push(
             Button::new(
                 "translation-manage-endpoints",
                 t("assistant.runtime.manage_endpoints", cx),
             )
             .variant(ButtonVariant::Outline)
-            .disabled(true)
+            .on_click(move |_, window, cx| {
+                let (session, reload) = (
+                    manage_dialog.read(cx).session.clone(),
+                    manage_dialog.clone(),
+                );
+                settings_llm_endpoints::open(
+                    &session,
+                    move |_, cx| reload_endpoints(&reload, cx),
+                    window,
+                    cx,
+                );
+            })
             .into_any_element(),
         );
     }

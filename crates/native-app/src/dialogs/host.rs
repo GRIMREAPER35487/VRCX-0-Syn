@@ -90,6 +90,8 @@ struct Entry {
     close_button: bool,
     footer: Option<Footer>,
     on_close: Option<OnClose>,
+    /// See [`set_busy`].
+    busy: bool,
     focus: FocusHandle,
     /// What had focus before the dialog opened, focused again when it
     /// closes from the top.
@@ -132,6 +134,7 @@ pub fn open(
         close_button: spec.close_button,
         footer: spec.footer,
         on_close: spec.on_close,
+        busy: false,
         focus: focus.clone(),
         restore,
     });
@@ -159,13 +162,41 @@ pub fn close(id: &'static str, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-/// Closes the top dialog (Escape).
+/// Closes the top dialog (Escape), unless it is busy.
 pub fn close_top(window: &mut Window, cx: &mut App) {
     if let Some(id) = cx
         .try_global::<AppDialogs>()
         .and_then(|d| d.stack.last())
         .map(|e| e.id)
     {
+        close_unless_busy(id, window, cx);
+    }
+}
+
+/// Marks dialog `id` busy (or not). While busy, Escape, a backdrop press
+/// and the close button do nothing; [`close`] still closes it.
+pub fn set_busy(id: &'static str, busy: bool, cx: &mut App) {
+    if cx.try_global::<AppDialogs>().is_none() {
+        return;
+    }
+    if let Some(e) = cx
+        .global_mut::<AppDialogs>()
+        .stack
+        .iter_mut()
+        .find(|e| e.id == id)
+    {
+        e.busy = busy;
+    }
+}
+
+fn is_busy(id: &'static str, cx: &App) -> bool {
+    cx.try_global::<AppDialogs>()
+        .is_some_and(|d| d.stack.iter().any(|e| e.id == id && e.busy))
+}
+
+/// The user's close gestures (Escape, backdrop, X): ignored while busy.
+fn close_unless_busy(id: &'static str, window: &mut Window, cx: &mut App) {
+    if !is_busy(id, cx) {
         close(id, window, cx);
     }
 }
@@ -242,7 +273,7 @@ pub fn host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             .bottom_0()
             .bg(gpui::black().opacity(0.4))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-                close(id, window, cx)
+                close_unless_busy(id, window, cx)
             });
         children.push(
             deferred(
@@ -353,7 +384,7 @@ fn surface(
                             .cursor_pointer()
                             .hover(move |s| s.bg(hover))
                             .child(icon("x", 16., p.get("foreground")))
-                            .on_click(move |_, window, cx| close(id, window, cx)),
+                            .on_click(move |_, window, cx| close_unless_busy(id, window, cx)),
                     )
                 })
                 .into_any_element()

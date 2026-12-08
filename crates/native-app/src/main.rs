@@ -4,6 +4,7 @@
 //! Don't run it beside VRCX-0: both use the same database and login (the
 //! shared single-instance mutex stops a second one).
 
+mod auth;
 mod backend;
 mod dialogs;
 mod entity;
@@ -83,7 +84,10 @@ fn main() {
                     let side: shell::AnyElementFactory =
                         Box::new(move |_, _, _| panel.clone().into_any_element());
                     let session = session.clone();
-                    let view = cx.new(|cx| Shell::new(session, main, side, cx));
+                    let shell = cx.new(|cx| Shell::new(session.clone(), main, side, cx));
+                    // The login screen replaces the shell while signed out.
+                    let login = cx.new(|cx| auth::LoginPage::new(session.clone(), window, cx));
+                    let view = cx.new(|cx| auth::AuthGate::new(session, shell, login, cx));
                     cx.new(|cx| Root::new(view, window, cx))
                 },
             )
