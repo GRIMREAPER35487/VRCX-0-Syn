@@ -669,6 +669,42 @@ impl ScreenshotMetadataPage {
         }
     }
 
+    /// The page's shortcuts while the fullscreen viewer is open (Space and
+    /// the arrows belong to the viewer): `i`, `f`, `Delete` and `Ctrl+C`.
+    pub(super) fn viewer_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.is_held || !self.is_detail_view() {
+            return false;
+        }
+        let key = event.keystroke.key.as_str();
+        let mods = event.keystroke.modifiers;
+        if mods.control || mods.platform {
+            if key == "c" && !mods.alt {
+                if mods.shift {
+                    self.copy_print(cx);
+                } else {
+                    self.copy_image(cx);
+                }
+                return true;
+            }
+            return false;
+        }
+        if mods.shift || mods.alt {
+            return false;
+        }
+        match key {
+            "i" => self.toggle_details(cx),
+            "f" => self.toggle_current_favorite(cx),
+            "delete" if !self.deleting_file => self.delete_file(window, cx),
+            _ => return false,
+        }
+        true
+    }
+
     /// `useClearSelectionOnEscape`.
     fn clear_active_selection(&mut self, cx: &mut Context<Self>) {
         if self.show_results() {

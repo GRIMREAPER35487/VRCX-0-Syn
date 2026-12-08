@@ -6,10 +6,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::scale::px;
 use gpui::{
-    div, percentage, point, prelude::*, px, svg, Animation, AnimationExt, AnyElement, App,
-    BoxShadow, ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, Pixels, SharedString, Stateful, Styled, Transformation, Window,
+    div, percentage, point, prelude::*, svg, Animation, AnimationExt, AnyElement, App, BoxShadow,
+    ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels,
+    SharedString, Stateful, Styled, Transformation, Window,
 };
 
 use crate::theme::{radius_lg, radius_md, radius_sm, radius_xl, text, theme, Palette};
@@ -1856,8 +1857,13 @@ fn paint_dashed(
     radius: f32,
     window: &mut Window,
 ) {
-    let (x0, y0) = (f32::from(b.origin.x), f32::from(b.origin.y));
-    let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
+    // Measured in scaled pixels; the geometry below is CSS pixels drawn
+    // through the scaled `px`.
+    let (x0, y0) = (crate::scale::css(b.origin.x), crate::scale::css(b.origin.y));
+    let (w, h) = (
+        crate::scale::css(b.size.width),
+        crate::scale::css(b.size.height),
+    );
     if width <= 0. || w <= 0. || h <= 0. {
         return;
     }

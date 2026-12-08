@@ -15,7 +15,8 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
+    div, prelude::*, px, Animation, AnimationExt, AnyElement, App, Context, Entity, FontWeight,
+    SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
@@ -44,6 +45,11 @@ const DIALOG_ID: &str = "custom-nav";
 const DIALOG_WIDTH: f32 = 768.;
 /// The hidden column: `15rem`.
 const HIDDEN_COLUMN: f32 = 240.;
+/// `JUST_MOVED_RESET_MS`: how long a moved row keeps its entrance class.
+const JUST_MOVED_RESET_MS: u64 = 260;
+/// `JUST_MOVED_CLASS`: `animate-in fade-in-0 slide-in-from-top-1
+/// duration-[160ms] ease-[cubic-bezier(0.23,1,0.32,1)]`.
+const JUST_MOVED_MS: u64 = 160;
 
 /// The icon picker's change callback (`onValueChange`): the chosen
 /// `lucide:Name` key.
@@ -62,6 +68,10 @@ struct CustomNavDialog {
     /// `defaultLayout`, to Restore Default.
     default_layout: Vec<Value>,
     sortable: Entity<SortableState>,
+    /// `justMovedKey`: the item that just changed column or folder.
+    just_moved: String,
+    /// Restarts the entrance animation and ignores stale reset timers.
+    just_moved_epoch: u64,
 }
 
 /// `definitionLabel`.
@@ -128,6 +138,43 @@ impl CustomNavDialog {
         }
     }
 
+    /// `setJustMovedKey(key)` and its `JUST_MOVED_RESET_MS` reset timer.
+    fn mark_moved(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.just_moved = key.to_string();
+        self.just_moved_epoch += 1;
+        let epoch = self.just_moved_epoch;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(JUST_MOVED_RESET_MS))
+                .await;
+            let _ = this.update(cx, |d, cx| {
+                if d.just_moved_epoch == epoch {
+                    d.just_moved.clear();
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// `JUST_MOVED_CLASS` on `el` while `key` is the just-moved item: a
+    /// 160ms fade in sliding down from 4px above.
+    fn entrance(&self, key: &str, el: impl IntoElement + Styled + 'static) -> AnyElement {
+        if self.just_moved != key {
+            return el.into_any_element();
+        }
+        el.with_animation(
+            SharedString::from(format!("cn-moved-{key}-{}", self.just_moved_epoch)),
+            Animation::new(std::time::Duration::from_millis(JUST_MOVED_MS)),
+            |el, delta| {
+                // `cubic-bezier(0.23, 1, 0.32, 1)`: a quint-like ease-out.
+                let eased = 1. - (1. - delta).powi(5);
+                el.relative().top(px(-4. * (1. - eased))).opacity(eased)
+            },
+        )
+        .into_any_element()
+    }
+
     /// `hideItem`.
     fn hide_item(&mut self, key: &str, cx: &mut Context<Self>) {
         let (next, _, placement) = remove_key_from_layout(&self.layout, key);
@@ -138,6 +185,7 @@ impl CustomNavDialog {
         if !is_tool_key(key) && !self.hidden.iter().any(|k| k == key) {
             self.hidden.push(key.to_string());
         }
+        self.mark_moved(key, cx);
         cx.notify();
     }
 
@@ -146,6 +194,7 @@ impl CustomNavDialog {
         let placement = self.placement.remove(key);
         self.hidden.retain(|k| k != key);
         self.layout = insert_key_into_layout(&self.layout, key, placement.as_ref());
+        self.mark_moved(key, cx);
         cx.notify();
     }
 
@@ -153,6 +202,7 @@ impl CustomNavDialog {
     fn move_to_folder(&mut self, key: &str, folder_id: &str, cx: &mut Context<Self>) {
         if let Some(next) = move_item_to_folder(&self.layout, key, folder_id) {
             self.layout = next;
+            self.mark_moved(key, cx);
             cx.notify();
         }
     }
@@ -175,8 +225,9 @@ impl CustomNavDialog {
             cancel_text: t("nav_menu.custom_nav.cancel", cx).to_string(),
             ..Default::default()
         };
-        modal::prompt(
+        modal::prompt_required(
             options,
+            "",
             move |value, _, cx| {
                 let Some(name) = value
                     .map(|v| v.trim().to_string())
@@ -214,8 +265,9 @@ impl CustomNavDialog {
             cancel_text: t("nav_menu.custom_nav.cancel", cx).to_string(),
             ..Default::default()
         };
-        modal::prompt(
+        modal::prompt_required(
             options,
+            "",
             move |value, _, cx| {
                 let Some(name) = value
                     .map(|v| v.trim().to_string())
@@ -273,8 +325,9 @@ impl CustomNavDialog {
             confirm_text: t("common.actions.confirm", cx).to_string(),
             cancel_text: t("nav_menu.custom_nav.cancel", cx).to_string(),
         };
-        modal::prompt(
+        modal::prompt_required(
             options,
+            "",
             move |value, _, cx| {
                 let Some(name) = value
                     .map(|v| v.trim().to_string())
@@ -632,6 +685,7 @@ impl CustomNavDialog {
             },
             cx,
         ));
+        let row = self.entrance(key, row);
         SortableItem::new(&self.sortable, SharedString::from(sortable_id), row).into_any_element()
     }
 
@@ -912,7 +966,7 @@ impl CustomNavDialog {
             .children(items.into_iter().map(|(key, label)| {
                 let (this, show) = (this.clone(), key.clone());
                 let hover = p.get("muted");
-                div()
+                let row = div()
                     .id(SharedString::from(format!("cn-show-{key}")))
                     .flex()
                     .items_center()
@@ -928,7 +982,8 @@ impl CustomNavDialog {
                     .child(div().flex_1().min_w(px(0.)).truncate().child(label.clone()))
                     .on_click(move |_, _, cx| {
                         this.update(cx, |d, cx| d.show_item(&show, cx));
-                    })
+                    });
+                self.entrance(&key, row)
             }))
             .into_any_element()
     }
@@ -1138,6 +1193,8 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             placement,
             default_layout: model.default_layout,
             sortable,
+            just_moved: String::new(),
+            just_moved_epoch: 0,
         }
     });
     let footer_state = state.clone();

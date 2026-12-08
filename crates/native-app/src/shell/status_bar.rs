@@ -485,7 +485,11 @@ fn persist_visibility(session: &Entity<Session>, map: Map<String, Value>, cx: &m
     let json = Value::Object(map).to_string();
     session.update(cx, |s, cx| {
         s.status_bar_visibility = json.clone();
-        s.set_config(vec![(VISIBILITY_KEY, json)], cx);
+        s.set_config_or(
+            vec![(VISIBILITY_KEY, json)],
+            "component.app_status_bar.toast.failed_to_save_status_bar_visibility",
+            cx,
+        );
         cx.notify();
     });
 }
@@ -521,7 +525,11 @@ fn set_clock_count(session: &Entity<Session>, count: u8, cx: &mut App) {
     }
     session.update(cx, |s, cx| {
         s.status_bar_clock_count = count.to_string();
-        s.set_config(vec![(CLOCK_COUNT_KEY, count.to_string())], cx);
+        s.set_config_or(
+            vec![(CLOCK_COUNT_KEY, count.to_string())],
+            "component.app_status_bar.toast.failed_to_save_clock_count",
+            cx,
+        );
         cx.notify();
     });
 }
@@ -814,6 +822,16 @@ pub(super) fn countdown_active(session: &Entity<Session>, cx: &App) -> bool {
     // the clocks once a minute; the sidebar window has none of them.
     if crate::platform::sidebar_mode::sidebar_mode(cx) {
         return false;
+    }
+    // The offline record icon's success cycle ends back at idle (one tick
+    // past it, so the last render sees the window over).
+    if let Some(seen) = SYNC_SEEN.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if seen.state == "finished"
+            && seen.after_sync
+            && now_ms() - seen.at_ms < (SYNC_CYCLE_MS + 1500) as f64
+        {
+            return true;
+        }
     }
     let vis = visibility(&s.status_bar_visibility);
     if is_visible(&vis, "uptime") {
@@ -1652,36 +1670,93 @@ impl Shell {
 
     /// `OfflineRecordIndicator`: the cloud icon follows the recorder's
     /// health probe (`platform::background_tasks::feed_probe`); a click opens
-    /// the offline record dialog. The sync animation and the "pulling /
-    /// writing" label need the dialog's sync events and are not shown.
+    /// the offline record dialog. The `feedLoggerSync` events (kept in the
+    /// session's ancillary state) drive `useOfflineRecordSyncAnimation`
+    /// (the blinking sync / success icon) and the "pulling / writing" label.
     fn offline_record_indicator(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let user_id = self.session.read(cx).user_id.to_string();
-        let probe = crate::platform::background_tasks::feed_probe();
-        let (icon_name, level, message) = offline_indicator(probe.as_ref(), &user_id);
-        let color = match level {
-            HealthLevel::Ok => p.get("muted-foreground"),
-            HealthLevel::Warning => p.get("status-askme"),
-            HealthLevel::Error => p.get("status-busy"),
+        let (user_id, anc) = {
+            let s = self.session.read(cx);
+            (s.user_id.to_string(), s.ancillary.clone())
         };
+        let probe = crate::platform::background_tasks::feed_probe();
+        let (mut icon_name, mut level, message) = offline_indicator(probe.as_ref(), &user_id);
+        let sync = offline_sync(&anc, now_ms());
+        // `syncOutcome === 'failed'` marks the icon as an error (unless the
+        // recorder is not in use).
+        if icon_name != "cloud-off" && sync.failed {
+            icon_name = "cloud-exclamation-point";
+            level = HealthLevel::Error;
+        }
+        match sync.phase {
+            SyncPhase::Syncing => icon_name = "cloud-sync",
+            SyncPhase::Success => icon_name = "cloud-check",
+            SyncPhase::Idle => {}
+        }
+        let color = if sync.phase != SyncPhase::Idle {
+            p.get("foreground")
+        } else {
+            match level {
+                HealthLevel::Ok => p.get("muted-foreground"),
+                HealthLevel::Warning => p.get("status-askme"),
+                HealthLevel::Error => p.get("status-busy"),
+            }
+        };
+        let progress_label = sync.progress.map(|(key, frames)| {
+            t_with(
+                &format!("offline_record.status_bar.{key}"),
+                &[("count", frames.to_string())],
+                cx,
+            )
+        });
         let mut card = Card::new(icon_name, t("offline_record.header", cx));
         card.description = Some(t("offline_record.tools_description", cx));
         card.click = Some(t("status_bar.card.offline_record_click", cx));
         card.preview = message.map(|key| t(key, cx));
         let session = self.session.clone();
+        // `SYNC_BLINK`: `dimBlink(icon, { opacity: .4, halfCycles: 2,
+        // halfCycleMs: 600, direction: 'alternate-reverse' })`, over an icon
+        // already at `opacity-40`.
+        let glyph = div().flex().flex_none().child(icon(icon_name, 16., color));
+        let glyph = match sync.phase {
+            SyncPhase::Idle => glyph.into_any_element(),
+            phase => {
+                let animation = Animation::new(Duration::from_millis(SYNC_CYCLE_MS));
+                let animation = if phase == SyncPhase::Syncing {
+                    animation.repeat()
+                } else {
+                    animation
+                };
+                glyph
+                    .with_animation(
+                        SharedString::from(format!("sb-offline-sync-{phase:?}")),
+                        animation,
+                        |el, delta| {
+                            let half = delta * 2.;
+                            let eased = gpui::ease_in_out(if half < 1. { half } else { 2. - half });
+                            el.opacity(SYNC_DIM + eased * (1. - SYNC_DIM))
+                        },
+                    )
+                    .into_any_element()
+            }
+        };
         let button = div()
             .id("sb-offline")
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(24.))
+            .when(progress_label.is_none(), |el| el.size(px(24.)))
+            .when(progress_label.is_some(), |el| {
+                el.h(px(24.)).gap(px(6.)).px(px(8.))
+            })
             .cursor_pointer()
             .hover({
                 let hover = p.get("muted");
                 move |st| st.bg(hover)
             })
-            .child(icon(icon_name, 16., color))
+            .child(glyph)
+            .children(progress_label.map(|label| div().flex_none().text_color(color).child(label)))
             .on_click(move |_, window, cx| {
                 crate::dialogs::tools::open_dialog(&session, "offline-record", window, cx);
             });
@@ -2640,6 +2715,92 @@ fn offline_indicator(
     }
 }
 
+/// `useOfflineRecordSyncAnimation`'s `SyncAnimationPhase`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SyncPhase {
+    Idle,
+    Syncing,
+    Success,
+}
+
+/// `SYNC_BLINK`: two half cycles of 600 ms, dimming to 40%.
+const SYNC_CYCLE_MS: u64 = 1200;
+const SYNC_DIM: f32 = 0.4;
+
+/// What the indicator shows of the recorder's sync.
+struct OfflineSync {
+    phase: SyncPhase,
+    /// `syncOutcome === 'failed'`.
+    failed: bool,
+    /// `syncProgress`: the `offline_record.status_bar.*` key and `frames`.
+    progress: Option<(&'static str, u64)>,
+}
+
+/// The last `feedLoggerSync` state seen, and when.
+struct SyncSeen {
+    state: String,
+    at_ms: f64,
+    /// A sync was running just before `state`.
+    after_sync: bool,
+}
+
+static SYNC_SEEN: Mutex<Option<SyncSeen>> = Mutex::new(None);
+
+/// A sync event's state that is still running (`syncProgress` set).
+fn sync_running(state: &str) -> bool {
+    matches!(state, "pulling" | "writing")
+}
+
+/// The animation phase: blinking while running; one cycle of the success
+/// icon after a run finished (`completeCycle`).
+fn sync_phase(state: &str, after_sync: bool, elapsed_ms: f64) -> SyncPhase {
+    if sync_running(state) {
+        SyncPhase::Syncing
+    } else if state == "finished" && after_sync && elapsed_ms < SYNC_CYCLE_MS as f64 {
+        SyncPhase::Success
+    } else {
+        SyncPhase::Idle
+    }
+}
+
+/// Reads `ancillary.feedLoggerSync` (`useOfflineRecordStore`'s
+/// `syncProgress` / `syncOutcome`).
+fn offline_sync(anc: &Value, now: f64) -> OfflineSync {
+    let event = anc.get("feedLoggerSync");
+    let state = event
+        .and_then(|e| e.get("state"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let frames = event
+        .and_then(|e| e.get("frames"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let mut seen = SYNC_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = seen
+        .as_ref()
+        .map_or(!state.is_empty(), |s| s.state != state);
+    if changed {
+        let after_sync = seen.as_ref().is_some_and(|s| sync_running(&s.state));
+        *seen = Some(SyncSeen {
+            state: state.to_string(),
+            at_ms: now,
+            after_sync,
+        });
+    }
+    let (after_sync, at_ms) = seen
+        .as_ref()
+        .map_or((false, now), |s| (s.after_sync, s.at_ms));
+    OfflineSync {
+        phase: sync_phase(state, after_sync, now - at_ms),
+        failed: state == "failed",
+        progress: match state {
+            "pulling" => Some(("pulling", frames)),
+            "writing" => Some(("writing", frames)),
+            _ => None,
+        },
+    }
+}
+
 /// `isFriendProfileLoadStatusVisible`.
 fn friend_profile_visible(status: &str) -> bool {
     matches!(status, "running" | "cancelling" | "completed" | "cancelled")
@@ -2879,7 +3040,7 @@ impl Shell {
 
     /// `NowPlayingSegment`: the track the world's video player plays
     /// (`ancillary.nowPlaying`); a click opens it, a right click copies the
-    /// link. The thumbnail in the tooltip is not shown.
+    /// link. The tooltip shows the track's thumbnail.
     fn now_playing_segment(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = theme(cx).palette().clone();
         let anc = self.session.read(cx).ancillary.clone();
@@ -2894,6 +3055,7 @@ impl Shell {
         let url = text("url")?;
         let name = text("name");
         let display_name = text("displayName");
+        let thumbnail = text("thumbnailUrl");
         let paused = np.get("paused").and_then(Value::as_bool).unwrap_or(false);
         let progress = now_playing_progress(np, now_ms());
         let lead = icon(
@@ -2950,6 +3112,21 @@ impl Shell {
         Some(with_tooltip("sb-now-playing", seg, move |_, cx| {
             let muted = theme(cx).palette().get("muted-foreground");
             tip_column()
+                // `FadeInImage className="mb-1 aspect-video w-full rounded-sm"`.
+                .children(thumbnail.clone().map(|src| {
+                    div()
+                        .mb(px(4.))
+                        .w(px(288.))
+                        .h(px(162.))
+                        .flex_none()
+                        .overflow_hidden()
+                        .rounded(px(2.))
+                        .child(
+                            vrcx_0_native_kit::images::RemoteImage::new(src)
+                                .size_hint(288.)
+                                .rounded(2.),
+                        )
+                }))
                 .children(
                     name.clone()
                         .filter(|name| *name != url)
@@ -3093,7 +3270,13 @@ impl Shell {
                     muted,
                     (total > 0).then(|| format!("{processed}/{total}").into()),
                     Some(t(tip_key, cx)),
-                    None,
+                    // The chip opens the load progress dialog.
+                    Some(Box::new({
+                        let session = self.session.clone();
+                        move |window: &mut Window, cx: &mut App| {
+                            crate::friend_list::profile_load::open_dialog(&session, window, cx);
+                        }
+                    })),
                 );
             }
         }
@@ -3178,6 +3361,17 @@ mod segment_tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn the_sync_icon_blinks_then_shows_success_for_one_cycle() {
+        assert_eq!(sync_phase("pulling", false, 0.), SyncPhase::Syncing);
+        assert_eq!(sync_phase("writing", false, 5000.), SyncPhase::Syncing);
+        assert_eq!(sync_phase("finished", true, 100.), SyncPhase::Success);
+        assert_eq!(sync_phase("finished", true, 1300.), SyncPhase::Idle);
+        // A finish nobody watched start does not animate.
+        assert_eq!(sync_phase("finished", false, 0.), SyncPhase::Idle);
+        assert_eq!(sync_phase("failed", true, 0.), SyncPhase::Idle);
+    }
 
     #[test]
     fn clock_offsets_parse_like_the_web_app() {

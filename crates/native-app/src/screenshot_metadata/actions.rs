@@ -479,7 +479,7 @@ impl ScreenshotMetadataPage {
             source_path: m.file_path.clone(),
         };
         let page = cx.weak_entity();
-        let (prev_page, next_page) = (page.clone(), page);
+        let (prev_page, next_page, key_page) = (page.clone(), page.clone(), page);
         let navigation = crate::dialogs::image_viewer::Navigation {
             can_prev: self.can_navigate(true),
             can_next: self.can_navigate(false),
@@ -490,6 +490,13 @@ impl ScreenshotMetadataPage {
                 let _ = next_page.update(cx, |page, cx| page.navigate(false, cx));
             }),
             close_on_space: true,
+            // `handleViewerShortcut` keeps firing under the viewer
+            // (`hasOpenDialogOutside` ignores the viewer itself).
+            on_key: Some(Rc::new(move |event, window, cx| {
+                key_page
+                    .update(cx, |page, cx| page.viewer_key(event, window, cx))
+                    .unwrap_or(false)
+            })),
         };
         Some((content, navigation))
     }

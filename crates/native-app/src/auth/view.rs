@@ -9,15 +9,35 @@ use vrcx_0_native_kit::components::{
     ButtonVariant, Checkbox,
 };
 use vrcx_0_native_kit::forms::{field, field_error, label};
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{current_locale, set_locale, t};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::TextInput;
-use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::panels::Toasts;
 use vrcx_0_native_kit::theme::{radius_xl, text, text_features, theme, Palette, FONT};
 
-use super::{Account, Busy, LoginPage};
+use super::qr::icon_alert;
+use super::{auto_login, legacy, Account, Busy, LoginPage};
 use crate::entity::actions::EntityActions;
+
+/// `languageCodes` with each language's own name (`getLanguageName`).
+const LANGUAGES: [(&str, &str); 11] = [
+    ("cs", "\u{10c}e\u{161}tina"),
+    ("de", "Deutsch"),
+    ("en", "English"),
+    ("es", "Espa\u{f1}ol"),
+    ("fr", "Fran\u{e7}ais"),
+    ("ja", "\u{65e5}\u{672c}\u{8a9e}"),
+    ("ko", "\u{d55c}\u{ad6d}\u{c5b4}"),
+    ("pt", "Portugu\u{ea}s"),
+    ("ru", "\u{420}\u{443}\u{441}\u{441}\u{43a}\u{438}\u{439}"),
+    ("zh-CN", "\u{7b80}\u{4f53}\u{4e2d}\u{6587}"),
+    ("zh-TW", "\u{7e41}\u{9ad4}\u{4e2d}\u{6587}"),
+];
+
+/// The legacy migration button's label.
+const LEGACY_MIGRATION_KEY: &str =
+    "view.settings.advanced.advanced.database_cleanup.legacy_migration";
 
 /// `links` (`shared/constants/link.ts`).
 const LINK_GITHUB: &str = "https://github.com/Map1en/VRCX-0";
@@ -34,7 +54,7 @@ const EXPLAINER_KEYS: [&str; 4] = [
 ];
 
 /// A bordered `bg-card` panel (`Card`).
-fn panel(p: &Palette) -> gpui::Div {
+pub(super) fn panel(p: &Palette) -> gpui::Div {
     div()
         .flex()
         .flex_col()
@@ -140,9 +160,30 @@ impl LoginPage {
             .into_any_element()
     }
 
-    /// `LoginPageHeader` and the proxy button of `LoginPageUtilities`.
+    /// `LoginPageHeader` (the title and the language) and
+    /// `LoginPageUtilities` (the menu at its end).
     fn header(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
+        let title = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .gap(px(2.))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(px(18.))
+                    .line_height(px(28.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("VRCX-0"),
+            )
+            .child(
+                div()
+                    .text_size(px(text::XS))
+                    .line_height(px(text::XS_LINE))
+                    .text_color(p.get("muted-foreground"))
+                    .child(t("view.login.tagline", cx)),
+            );
         div()
             .flex()
             .items_start()
@@ -150,53 +191,139 @@ impl LoginPage {
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .flex_wrap()
                     .flex_1()
                     .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_size(px(18.))
-                            .line_height(px(28.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("VRCX-0"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(text::XS))
-                            .line_height(px(text::XS_LINE))
-                            .text_color(p.get("muted-foreground"))
-                            .child(t("view.login.tagline", cx)),
-                    ),
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.))
+                    .child(title)
+                    .child(self.language_menu(cx)),
             )
-            .child(hint_tooltip(
-                "login-proxy-tip",
-                Button::new("login-proxy", "")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Icon)
-                    .icon("network")
-                    .text_color(p.get("muted-foreground"))
-                    .disabled(busy)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        // `openProxyDialog`: the preferences load first when
-                        // they are not there yet.
-                        let session = this.session.clone();
-                        let handle = window.window_handle();
-                        let open = session.clone();
-                        crate::session::Session::ensure_preferences(
-                            &session,
-                            "view.auth.toast.failed_to_load_proxy_settings",
-                            cx,
-                            move |cx| {
-                                let _ = handle.update(cx, |_, window, cx| {
-                                    crate::dialogs::settings_proxy::open(&open, window, cx)
-                                });
-                            },
-                        );
-                    })),
-                t("view.login.proxy_settings", cx),
-            ))
+            .child(self.utilities_menu(busy, cx))
             .into_any_element()
+    }
+
+    /// The language `Select` of `LoginPageHeader`: a muted globe trigger
+    /// with the current language's own name.
+    fn language_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let locale = current_locale(cx);
+        let selected = LANGUAGES.iter().position(|(code, _)| *code == locale);
+        let name = selected.map_or("English", |i| LANGUAGES[i].1);
+        let session = self.session.clone();
+        DropdownMenu::new(
+            "login-language",
+            Button::new("login-language-trigger", name)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Sm)
+                .icon("globe")
+                .icon_end("chevron-down")
+                .text_color(p.get("muted-foreground")),
+        )
+        .align(Align::End)
+        .width(144.)
+        .radio_group(
+            LANGUAGES.iter().map(|(_, name)| *name),
+            selected,
+            move |index, _, cx| {
+                let code = LANGUAGES[index].0;
+                // `handleLanguageChange`: `cancelPendingAutoLogin`, then
+                // `setAppLanguagePreference` (the kit's locale and the
+                // `appLanguage` config).
+                auto_login::cancel_pending(cx);
+                set_locale(code, cx);
+                session.update(cx, |s, cx| {
+                    s.set_config_or(
+                        vec![("appLanguage", code.to_string())],
+                        "view.auth.toast.failed_to_change_language",
+                        cx,
+                    );
+                    cx.notify();
+                });
+                cx.refresh_windows();
+            },
+        )
+        .into_any_element()
+    }
+
+    /// `LoginPageUtilities`: the settings menu with the proxy dialog and the
+    /// profile backup restore.
+    fn utilities_menu(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let page = cx.entity();
+        let restore_page = page.clone();
+        DropdownMenu::new(
+            "login-utilities",
+            Button::new("login-more", "")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconSm)
+                .icon("settings")
+                .text_color(p.get("foreground")),
+        )
+        .align(Align::End)
+        .fit()
+        .entry(
+            MenuItem::new(t("view.login.proxy_settings", cx))
+                .icon("network")
+                .on_select(move |window, cx| {
+                    page.update(cx, |this, cx| this.open_proxy(window, cx))
+                }),
+        )
+        .entry(
+            MenuItem::new(t("profile_backup.restore_from_backup", cx))
+                .icon("archive-restore")
+                .disabled(busy)
+                .on_select(move |window, cx| {
+                    restore_page.update(cx, |this, cx| this.restore_profile_backup(window, cx))
+                }),
+        )
+        .into_any_element()
+    }
+
+    /// `openProxyDialog`: the preferences load first when they are not
+    /// there yet.
+    fn open_proxy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        auto_login::cancel_pending(cx);
+        let session = self.session.clone();
+        let handle = window.window_handle();
+        let open = session.clone();
+        crate::session::Session::ensure_preferences(
+            &session,
+            "view.auth.toast.failed_to_load_proxy_settings",
+            cx,
+            move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    crate::dialogs::settings_proxy::open(&open, window, cx)
+                });
+            },
+        );
+    }
+
+    /// `restoreProfileBackup`: the profile backup dialog, whose restore
+    /// button picks the backup and validates it.
+    fn restore_profile_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.auth_busy(cx) {
+            return;
+        }
+        auto_login::cancel_pending(cx);
+        crate::dialogs::tools::profile_backup::open(&self.session, window, cx);
+    }
+
+    /// The expired account's `Alert` (`view.login.expired_account`).
+    fn expired_alert(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let account = self.prepared.as_ref().filter(|_| self.expired_account)?;
+        let p = theme(cx).palette().clone();
+        Some(icon_alert(
+            "triangle-alert",
+            Some(vrcx_0_native_kit::i18n::t_with(
+                "view.login.expired_account.title",
+                &[("name", account.name())],
+                cx,
+            )),
+            t("view.login.expired_account.description", cx),
+            &p,
+        ))
     }
 
     /// `LoginServerStatusAlert`: shown while VRChat reports an issue.
@@ -477,48 +604,53 @@ impl LoginPage {
                 .text_color(p.get("muted-foreground"))
                 .on_click(cx.listener(|this, _, _, cx| this.back_to_saved(cx)))
         });
-        let prepared = self.prepared.as_ref().map(|account| {
-            let name = account.name();
-            let initials: String = name
-                .trim()
-                .chars()
-                .take(2)
-                .collect::<String>()
-                .to_uppercase();
-            div()
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .px(px(12.))
-                .py(px(10.))
-                .rounded(px(8.))
-                .border_1()
-                .border_color(p.get("border"))
-                .bg(p.alpha("muted", 40.))
-                .child(avatar_fallback(
-                    if initials.is_empty() {
-                        "?".to_string()
-                    } else {
-                        initials
-                    },
-                    AvatarSize::Default,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .min_w_0()
-                        .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
-                        .child(
-                            div()
-                                .text_size(px(text::XS))
-                                .line_height(px(text::XS_LINE))
-                                .text_color(p.get("muted-foreground"))
-                                .child(t("view.login.passwordless_account_hint", cx)),
-                        ),
-                )
-        });
+        // An expired account is shown by the page's alert instead.
+        let prepared = self
+            .prepared
+            .as_ref()
+            .filter(|_| !self.expired_account)
+            .map(|account| {
+                let name = account.name();
+                let initials: String = name
+                    .trim()
+                    .chars()
+                    .take(2)
+                    .collect::<String>()
+                    .to_uppercase();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .px(px(12.))
+                    .py(px(10.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(p.get("border"))
+                    .bg(p.alpha("muted", 40.))
+                    .child(avatar_fallback(
+                        if initials.is_empty() {
+                            "?".to_string()
+                        } else {
+                            initials
+                        },
+                        AvatarSize::Default,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .min_w_0()
+                            .child(div().truncate().font_weight(FontWeight::MEDIUM).child(name))
+                            .child(
+                                div()
+                                    .text_size(px(text::XS))
+                                    .line_height(px(text::XS_LINE))
+                                    .text_color(p.get("muted-foreground"))
+                                    .child(t("view.login.passwordless_account_hint", cx)),
+                            ),
+                    )
+            });
         let save = self.save_credentials;
         panel(&p)
             .children(back)
@@ -566,6 +698,7 @@ impl LoginPage {
                     .child(Checkbox::new("login-save", save).disabled(busy).on_change({
                         let page = cx.entity().downgrade();
                         move |checked, _, cx| {
+                            auto_login::cancel_pending(cx);
                             let _ = page.update(cx, |this, cx| {
                                 this.save_credentials = checked;
                                 cx.notify();
@@ -593,6 +726,29 @@ impl LoginPage {
                     .loading(submitting)
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+                ),
+            )
+            .child(
+                // `view.login.or` between rules.
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(12.))
+                    .text_size(px(text::XS))
+                    .line_height(px(text::XS_LINE))
+                    .text_color(p.get("muted-foreground"))
+                    .child(div().flex_1().h(px(1.)).bg(p.get("border")))
+                    .child(t("view.login.or", cx))
+                    .child(div().flex_1().h(px(1.)).bg(p.get("border"))),
+            )
+            .child(
+                div().flex().flex_col().child(
+                    Button::new("login-qr", t("view.login.qr.button", cx))
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Lg)
+                        .icon("qr-code")
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, window, cx| this.start_qr(window, cx))),
                 ),
             )
             .child(
@@ -672,6 +828,28 @@ impl LoginPage {
             .into_any_element()
     }
 
+    /// The "Migrate VRCX Data" button under the cards.
+    fn migrate_button(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        div()
+            .flex()
+            .justify_center()
+            .child(
+                Button::new("login-legacy-migration", t(LEGACY_MIGRATION_KEY, cx))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Sm)
+                    .icon("database")
+                    .text_color(p.get("muted-foreground"))
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // `migrateLegacyVrcxData`.
+                        auto_login::cancel_pending(cx);
+                        legacy::prompt(this.session.clone(), window, cx);
+                    })),
+            )
+            .into_any_element()
+    }
+
     /// `LoginPageFooter`.
     fn footer(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
@@ -697,10 +875,12 @@ impl Render for LoginPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let busy = self.auth_busy(cx);
-        let (auto_login, auth_text) = {
-            let s = self.session.read(cx);
-            (s.auto_login, s.auth.clone())
-        };
+        // What the startup auto-login left for the page is taken outside
+        // this frame.
+        if auto_login::handoff_pending(cx) {
+            cx.defer_in(window, |this, window, cx| this.consume_handoff(window, cx));
+        }
+        let signing_in = self.session.read(cx).auto_login;
         let toaster = cx
             .try_global::<EntityActions>()
             .and_then(|a| a.toaster.clone());
@@ -713,22 +893,28 @@ impl Render for LoginPage {
                 cx,
             )
         });
-        let body: AnyElement = if auto_login {
-            self.waiting_card(auth_text, cx)
+        let qr_shown = self.qr_shown();
+        let body: AnyElement = if signing_in {
+            self.waiting_card(t("view.login.signingIn", cx), cx)
         } else if let Some(card) = self.challenge_card(cx) {
             card
         } else if self.busy == Busy::Finishing {
             self.waiting_card(t("view.login.signingIn", cx), cx)
+        } else if qr_shown {
+            self.qr_card(cx)
         } else if self.has_saved_accounts() && !self.manual {
             self.saved_accounts_card(busy, cx)
         } else {
             self.form_card(busy, cx)
         };
-        let form_shown = !auto_login
+        let form_shown = !signing_in
             && self.challenge.is_none()
             && self.busy != Busy::Finishing
+            && !qr_shown
             && !(self.has_saved_accounts() && !self.manual);
         let explainer = form_shown.then(|| self.explainer(cx));
+        let expired = self.expired_alert(cx);
+        let migrate = self.migrate_button(busy, cx);
         let header = self.header(busy, cx);
         let status = self.server_status(cx);
         let footer = self.footer(cx);
@@ -764,9 +950,11 @@ impl Render for LoginPage {
                             .gap(px(16.))
                             .child(header)
                             .children(status)
+                            .children(expired)
                             .children(failure)
                             .child(body)
-                            .children(explainer),
+                            .children(explainer)
+                            .child(migrate),
                     ),
             )
             .child(footer)

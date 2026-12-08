@@ -8,8 +8,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::scale::px;
 use chrono::{NaiveDate, Weekday};
-use gpui::{div, prelude::*, px, App, ElementId, Entity, SharedString, Window};
+use gpui::{div, prelude::*, App, ElementId, Entity, SharedString, Window};
 
 use crate::calendar::{Calendar, CalendarState, DateRange, Selection};
 use crate::components::{Button, ButtonSize, ButtonVariant};

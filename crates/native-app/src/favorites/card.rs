@@ -54,12 +54,14 @@ fn open_details(item: &Item, window: &mut gpui::Window, cx: &mut App) {
     let title = item.title.clone();
     match item.kind {
         Kind::Friend => actions::open_user((item.id.clone(), title), window, cx),
-        Kind::World => actions::open_world(
+        // `openWorldDialog({ worldId, title, seedData })`.
+        Kind::World => crate::dialogs::world::open_seeded(
             WorldTarget {
                 target: item.id.clone(),
                 title,
                 ..WorldTarget::default()
             },
+            (!item.seed.is_null()).then(|| item.seed.clone()),
             window,
             cx,
         ),
@@ -320,16 +322,18 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
             ),
         ] {
             let (id, title) = (item.id.clone(), item.title.clone());
+            let seed = (!item.seed.is_null()).then(|| item.seed.clone());
             entries.push(
                 MenuItem::new(t(key, cx))
                     .on_select(move |window, cx| {
-                        actions::open_world(
+                        crate::dialogs::world::open_seeded(
                             WorldTarget {
                                 target: id.clone(),
                                 title: title.clone(),
                                 new_instance: Some(self_invite),
                                 defaults: None,
                             },
+                            seed.clone(),
                             window,
                             cx,
                         )

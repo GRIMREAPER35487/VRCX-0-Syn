@@ -9,7 +9,10 @@
 //! the authenticated session itself; the gate switches to the shell once the
 //! runtime's phase event gives the session a user.
 
+pub mod auto_login;
 mod calls;
+mod legacy;
+mod qr;
 mod two_factor;
 mod view;
 
@@ -95,6 +98,8 @@ pub(crate) enum Busy {
     Verifying,
     /// Signed in; waiting for the runtime to start the session.
     Finishing,
+    /// A QR (device) sign-in is running (`executeDeviceLogin`).
+    Device,
 }
 
 pub struct LoginPage {
@@ -120,6 +125,12 @@ pub struct LoginPage {
     /// The saved account being signed in (its name for the toast).
     pub(crate) saved_name: Option<String>,
     pub(crate) explainer_open: bool,
+    /// `qrLogin`: the QR card's state.
+    pub(crate) qr: qr::QrView,
+    /// `pendingDeviceLogin`: the code being waited on.
+    pub(crate) device: Option<qr::DevicePending>,
+    /// `preparedAccountExpired`: the prepared account's session ran out.
+    pub(crate) expired_account: bool,
     /// Bumped per attempt so a late answer for a cancelled one is ignored.
     pub(crate) attempt: u64,
     was_ready: bool,
@@ -149,12 +160,16 @@ impl LoginPage {
         })];
         // `databaseReady` changing enables or disables the controls.
         subs.push(cx.observe_global::<DatabaseReady>(|_, cx| cx.notify()));
+        // The startup auto-login's results for this page (`render` takes them).
+        subs.push(cx.observe_global::<auto_login::Handoff>(|_, cx| cx.notify()));
         for (state, is_password) in [(&username, false), (&password, true)] {
             subs.push(cx.subscribe_in(
                 state,
                 window,
                 move |this, input, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
+                        // `onCancelAutoLogin`: typing stops the countdown.
+                        auto_login::cancel_pending(cx);
                         // `setLoginErrors`: typing clears that field's error.
                         let _ = input;
                         if is_password {
@@ -188,6 +203,9 @@ impl LoginPage {
             last_input: None,
             saved_name: None,
             explainer_open: false,
+            qr: qr::QrView::Closed,
+            device: None,
+            expired_account: false,
             attempt: 0,
             was_ready,
             _subs: subs,
@@ -204,7 +222,36 @@ impl LoginPage {
         self.failure = None;
         self.manual = false;
         self.prepared = None;
+        self.expired_account = false;
+        self.qr = qr::QrView::Closed;
+        self.device = None;
         self.attempt += 1;
+        // `closeAuthFailureToasts`.
+        auto_login::close_failure_toasts(cx);
+        cx.notify();
+    }
+
+    /// What the startup auto-login left for this page: the saved accounts
+    /// of its snapshot, an account to sign in again by hand
+    /// (`pendingLoginAccountStore`) or a two-factor challenge.
+    pub(crate) fn consume_handoff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handoff = auto_login::take_handoff(cx);
+        if let Some(accounts) = handoff.accounts {
+            self.accounts = accounts;
+            self.accounts_loaded = true;
+        }
+        if let Some(pending) = handoff.pending {
+            // `onCancelAutoLogin` + `onPrepareSavedAccount` +
+            // `setPreparedAccountExpired` + `setManualLoginSelected`.
+            auto_login::cancel_pending(cx);
+            self.use_other_account(Some(&pending.account), window, cx);
+            self.expired_account = pending.expired;
+        } else if let Some(challenge) = handoff.challenge {
+            self.last_input = Some(LoginSessionStartInput::SavedCredential {
+                user_id: challenge.user_id,
+            });
+            self.show_challenge(challenge.attempt_id, challenge.mode, false, window, cx);
+        }
         cx.notify();
     }
 

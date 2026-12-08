@@ -44,7 +44,7 @@ use super::{Load, NotificationsPage};
 use crate::entity::actions::{self as entity_actions, WorldTarget};
 use crate::entity::location::Location;
 use crate::entity::text::date_prefs;
-use crate::session::Session;
+use crate::session::{MarkAllRowState, Session};
 
 /// The title bar the overlay leaves uncovered.
 const TITLE_BAR: f32 = 32.;
@@ -188,7 +188,11 @@ impl gpui::Render for Drawer {
         self.ticking = ticking;
 
         let p = theme(cx).palette().clone();
-        let width = (f32::from(viewport.width) - 2. * INSET).min(MAX_WIDTH);
+        // The kit sheet's geometry: `max-w-[640px]`, and `variant="inset"`
+        // only from `sm` (640px) up.
+        let css_width = vrcx_0_native_kit::scale::css(viewport.width);
+        let width = (css_width - 48.).min(MAX_WIDTH);
+        let inset = css_width >= 640.;
         let backdrop = div()
             .id("notification-center-backdrop")
             .occlude()
@@ -203,15 +207,21 @@ impl gpui::Render for Drawer {
             .id("notification-center-popup")
             .occlude()
             .absolute()
-            .top(px(TITLE_BAR + INSET))
-            .right(px(INSET))
-            .bottom(px(INSET))
+            .map(|el| {
+                if inset {
+                    el.top(px(TITLE_BAR + INSET))
+                        .right(px(INSET))
+                        .bottom(px(INSET))
+                        .rounded(px(18.))
+                        .border_1()
+                } else {
+                    el.top(px(TITLE_BAR)).right_0().bottom_0().border_l_1()
+                }
+            })
             .w(px(width.max(0.)))
             .flex()
             .flex_col()
             .overflow_hidden()
-            .rounded(px(16.))
-            .border_1()
             .border_color(p.get("border"))
             .bg(p.get("popover"))
             .text_color(p.get("popover-foreground"))
@@ -768,15 +778,33 @@ impl NotificationsPage {
                 .child(self.actor_avatar(&row, &actor, 36., cx))
                 .on_click(move |_, window, cx| actions::open_sender(&row, window, cx))
         };
+        let mark_state = self.session.read(cx).mark_all_row_state(&row.id);
+        let failed_tip = t("side_panel.notification_center.mark_read_failed", cx);
         let dot = div()
             .flex()
             .flex_none()
             .justify_center()
             .w(px(8.))
             .mt(px(6.))
-            .when(!nested && show_dot, |el| {
-                el.child(div().size(px(8.)).rounded_full().bg(p.get("primary")))
-            });
+            .when(mark_state == Some(MarkAllRowState::Failed), |el| {
+                // `TriangleAlertIcon` `size-3 -translate-y-0.5 text-amber-500`.
+                el.child(
+                    div().mt(px(-2.)).child(
+                        Tooltip::new(
+                            SharedString::from(format!("drow-failed-{id}")),
+                            icon("triangle-alert", 12., gpui::rgb(0xf59e0b).into()),
+                            failed_tip,
+                        )
+                        .intent(),
+                    ),
+                )
+            })
+            .when(
+                mark_state != Some(MarkAllRowState::Failed)
+                    && !nested
+                    && (show_dot || mark_state == Some(MarkAllRowState::Active)),
+                |el| el.child(div().size(px(8.)).rounded_full().bg(p.get("primary"))),
+            );
 
         // The sender and the type.
         let name_button = (!sender.is_empty()).then(|| {
@@ -1080,6 +1108,9 @@ impl NotificationsPage {
             .w_full()
             .px(px(16.))
             .py(px(12.))
+            .when(mark_state == Some(MarkAllRowState::Queued), |el| {
+                el.opacity(0.6)
+            })
             .when(border, |el| {
                 el.border_b_1().border_color(p.alpha("border", 50.))
             })
@@ -1562,6 +1593,21 @@ impl NotificationsPage {
         let p = theme(cx).palette().clone();
         let page = cx.entity().downgrade();
         let muted = p.get("muted-foreground");
+        let (mark_progress, bar_percent) = {
+            let progress = self.session.read(cx).mark_all_progress.clone();
+            let percent = if self.bar_finishing {
+                Some(100.)
+            } else {
+                progress.as_ref().map(|pr| {
+                    if pr.total > 0 {
+                        pr.done as f32 / pr.total as f32 * 100.
+                    } else {
+                        0.
+                    }
+                })
+            };
+            (progress, percent)
+        };
         let mark_label = t(
             if self.marking_all {
                 "side_panel.notification_center.marking_all_read"
@@ -1669,12 +1715,34 @@ impl NotificationsPage {
                             .flex()
                             .items_center()
                             .gap(px(2.))
+                            .children(mark_progress.map(|pr| {
+                                div()
+                                    .mr(px(4.))
+                                    .text_size(px(text::XS))
+                                    .text_color(muted)
+                                    .font_features(vrcx_0_native_kit::theme::text_features(&[
+                                        "tnum",
+                                    ]))
+                                    .child(format!("{} / {}", pr.done, pr.total))
+                            }))
                             .child(mark_all)
                             .child(refresh)
                             .child(close),
                     ),
             )
             .children(detail)
+            .children(bar_percent.map(|percent| {
+                // `role="progressbar"`: `-bottom-px h-0.5`, fading out as it
+                // finishes.
+                div()
+                    .absolute()
+                    .bottom(px(-1.))
+                    .left(px(0.))
+                    .h(px(2.))
+                    .w(gpui::relative(percent / 100.))
+                    .bg(p.get("primary"))
+                    .when(self.bar_finishing, |el| el.opacity(0.))
+            }))
             .into_any_element()
     }
 

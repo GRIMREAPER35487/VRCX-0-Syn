@@ -305,11 +305,19 @@ impl ActivityPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // `useCountUp`: the headline counts up to the total.
+        let reduce = self
+            .session
+            .read(cx)
+            .pref_bool("reducedMotionAndBlur", false);
         let this = cx.entity();
         let p = theme(cx).palette().clone();
         let (foreground, muted) = (p.get("foreground"), p.get("muted-foreground"));
         let hours_unit = t("view.activity.unit.hours", cx).to_string();
         let summary = &view.summary;
+        let total_hours =
+            self.count_up
+                .value(summary.total_minutes as f64 / 60., 1, reduce, window);
         let (prefs, iso) = {
             let s = self.session.read(cx);
             (date_prefs(s), s.pref_bool("dtIsoFormat", false))
@@ -432,7 +440,7 @@ impl ActivityPage {
         );
         let spec = ExhibitSpec {
             label: t("view.activity.stat.total_time", cx),
-            headline: Some(format!("{:.1}", summary.total_minutes as f64 / 60.)),
+            headline: Some(format!("{total_hours:.1}")),
             unit: Some(hours_unit),
             caption,
             aside: Some(aside),
@@ -871,7 +879,22 @@ impl ActivityPage {
         trigger: impl IntoElement,
     ) -> AnyElement {
         let Some(info) = self.worlds.get(world_id) else {
-            return trigger.into_any_element();
+            // `useActivityWorldNames`' `resolveMissingEntities`: no local
+            // summary, so the card resolves the world's remote profile
+            // (`getWorldProfile`) when it first opens.
+            if world_id.is_empty() {
+                return trigger.into_any_element();
+            }
+            return WorldCard {
+                id: SharedString::from(format!("act-world-card-{kind}-{world_id}")).into(),
+                world_id: world_id.to_string(),
+                name: row_name.to_string(),
+                image: String::new(),
+                side,
+                trigger: trigger.into_any_element(),
+                remote: true,
+            }
+            .into_any_element();
         };
         let name = if info.name.is_empty() {
             row_name.to_string()
@@ -885,6 +908,7 @@ impl ActivityPage {
             image: info.image.clone(),
             side,
             trigger: trigger.into_any_element(),
+            remote: false,
         }
         .into_any_element()
     }
@@ -1656,6 +1680,9 @@ struct WorldCardState {
     requested: bool,
     author: String,
     description: String,
+    /// The remote profile's name and picture (`remote` cards only).
+    name: String,
+    image: String,
 }
 
 /// `WorldHoverCard` (`world-hover-card/WorldHoverCard.tsx`): opens 500ms
@@ -1669,6 +1696,8 @@ struct WorldCard {
     image: String,
     side: Side,
     trigger: AnyElement,
+    /// No local summary: fetch the remote world profile on first open.
+    remote: bool,
 }
 
 impl RenderOnce for WorldCard {
@@ -1676,7 +1705,7 @@ impl RenderOnce for WorldCard {
         let state = window.use_keyed_state((self.id.clone(), "world-card"), cx, |_, _| {
             WorldCardState::default()
         });
-        let (world_id, name, image) = (self.world_id, self.name, self.image);
+        let (world_id, name, image, remote) = (self.world_id, self.name, self.image, self.remote);
         HoverCard::new(self.id, self.trigger)
             .side(self.side)
             .align(Align::Center)
@@ -1691,11 +1720,23 @@ impl RenderOnce for WorldCard {
                 let first = !state.read(cx).requested;
                 if first {
                     state.update(cx, |s, _| s.requested = true);
-                    load_world_card(&state, world_id.clone(), cx);
+                    if remote {
+                        load_remote_world_card(&state, world_id.clone(), cx);
+                    } else {
+                        load_world_card(&state, world_id.clone(), cx);
+                    }
                 }
-                let (author, description) = {
-                    let s = state.read(cx);
-                    (s.author.clone(), s.description.clone())
+                let s = state.read(cx);
+                let (author, description) = (s.author.clone(), s.description.clone());
+                if remote && !s.name.trim().is_empty() {
+                    // `summary.name || row.worldName`.
+                    let (name, image) = (s.name.clone(), s.image.clone());
+                    return world_card_content(&name, &image, &author, &description, cx);
+                }
+                let image = if remote {
+                    s.image.clone()
+                } else {
+                    image.clone()
                 };
                 world_card_content(&name, &image, &author, &description, cx)
             })
@@ -1723,6 +1764,55 @@ fn load_world_card(state: &Entity<WorldCardState>, world_id: String, cx: &mut Ap
                 state.update(cx, |s, _| {
                     s.author = row.author_name.trim().to_string();
                     s.description = row.description.trim().to_string();
+                });
+                cx.refresh_windows();
+            });
+        }
+    })
+    .detach();
+}
+
+/// `worldProfileRepository.getWorldProfile({ worldId })` for a world with
+/// no local summary: its name, picture, author and description.
+fn load_remote_world_card(state: &Entity<WorldCardState>, world_id: String, cx: &mut App) {
+    let Some(backend) = cx
+        .try_global::<crate::entity::AppSession>()
+        .and_then(|session| session.0.read(cx).backend.clone())
+    else {
+        return;
+    };
+    let state = state.clone();
+    cx.spawn(async move |cx| {
+        let found = backend
+            .call_async(move |h| async move {
+                let input = vrcx_0_runtime_host_desktop::local_data::WorldGetInput {
+                    world_id,
+                    force: false,
+                    full: false,
+                };
+                let response = h.local_data().world_get(input).await.ok()?;
+                let json: serde_json::Value = serde_json::from_str(&response.data).ok()?;
+                let text = |k: &str| {
+                    json.get(k)
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string()
+                };
+                let image = Some(text("imageUrl"))
+                    .filter(|u| !u.is_empty())
+                    .unwrap_or_else(|| text("thumbnailImageUrl"));
+                Some((text("name"), image, text("authorName"), text("description")))
+            })
+            .await
+            .flatten();
+        if let Some((name, image, author, description)) = found {
+            cx.update(|cx| {
+                state.update(cx, |s, _| {
+                    s.name = name;
+                    s.image = image;
+                    s.author = author;
+                    s.description = description;
                 });
                 cx.refresh_windows();
             });

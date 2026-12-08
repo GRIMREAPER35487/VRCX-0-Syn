@@ -695,6 +695,17 @@ pub fn friend_card(
         window,
     );
 
+    let card = if pending_offline {
+        crate::sidepanel::pending_offline_blink(
+            SharedString::from(format!("{id}-pending-blink")),
+            card,
+            &ctx.session,
+            cx,
+        )
+    } else {
+        card.into_any_element()
+    };
+
     let menu_actions = actions;
     ContextMenu::deferred(
         SharedString::from(format!("{id}-menu")),

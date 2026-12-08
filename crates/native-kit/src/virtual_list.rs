@@ -11,13 +11,14 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::scale::px;
 use gpui::{
-    div, list, prelude::*, px, AnyElement, App, ElementId, FocusHandle, FontWeight, Hsla,
+    div, list, prelude::*, AnyElement, App, ElementId, Entity, FocusHandle, FontWeight, Hsla,
     ListAlignment, ListOffset, ListState, SharedString, Window,
 };
 
 use crate::components::{icon, text_sm, text_xs};
-use crate::data_table::scrollbar;
+use crate::data_table::{scrollbar, DataTableState};
 use crate::layout::ScrollArea;
 use crate::overlay::ring_shadow_md;
 use crate::theme::{theme, Palette};
@@ -65,9 +66,9 @@ impl VirtualListState {
         self.len() == 0
     }
 
-    /// Pixels scrolled from the top.
+    /// CSS pixels scrolled from the top (unscaled by the page zoom).
     pub fn scroll_top(&self) -> f32 {
-        -f32::from(self.list.scroll_px_offset_for_scrollbar().y)
+        -crate::scale::css(self.list.scroll_px_offset_for_scrollbar().y)
     }
 
     /// Replaces the rows. Rows are matched by key: the unchanged runs at
@@ -340,7 +341,8 @@ impl RenderOnce for VirtualList {
             let bounds = state.list.viewport_bounds();
             let near_end = count == 0
                 || (bounds.size.height > px(0.)
-                    && f32::from(state.list.max_offset_for_scrollbar().y) - state.scroll_top()
+                    && crate::scale::css(state.list.max_offset_for_scrollbar().y)
+                        - state.scroll_top()
                         <= LOAD_OLDER_MARGIN);
             if near_end && state.requested_at.get() != Some(count) {
                 state.requested_at.set(Some(count));
@@ -562,9 +564,38 @@ fn list_footer(footer: Option<AnyElement>, p: &Palette) -> AnyElement {
     .into_any_element()
 }
 
+/// `VirtualListColumnHeader`: the header strip of a live list whose
+/// columns are a [`DataTableState`]'s (the feed and friend log): each
+/// visible column's label with its grip (drag to reorder), resize line
+/// (drag, or ←/→) and column menu (sort, move, hide, lock, reset). The rows
+/// read the same state's widths, order and visibility, and persist it with
+/// [`crate::data_table::TableLayout`] (`DataTableState::layout_version`).
+/// Pass it to [`VirtualList::header`] with the density's header height
+/// (32px, 28px compact); the stretch column takes the width left over.
+#[derive(IntoElement)]
+pub struct ColumnHeader<T: 'static> {
+    id: ElementId,
+    state: Entity<DataTableState<T>>,
+}
+
+impl<T: 'static> ColumnHeader<T> {
+    pub fn new(id: impl Into<ElementId>, state: &Entity<DataTableState<T>>) -> Self {
+        Self {
+            id: id.into(),
+            state: state.clone(),
+        }
+    }
+}
+
+impl<T: 'static> RenderOnce for ColumnHeader<T> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        crate::data_table::live_header(&self.id, &self.state, window, cx)
+    }
+}
+
 /// The pill: a `secondary sm` button with `bg-popover/95 h-7 rounded-full
 /// border px-3 text-xs shadow-md` and an `ArrowUpToLine` (14px, 6px in).
-fn latest_pill(
+pub(crate) fn latest_pill(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
     on_click: impl Fn(&mut Window, &mut App) + 'static,

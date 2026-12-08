@@ -8,8 +8,9 @@
 
 use std::rc::Rc;
 
+use crate::scale::px;
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight,
+    div, prelude::*, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight,
     Hsla, SharedString, Stateful, Window,
 };
 use gpui_component::input::{InputEvent, InputState};

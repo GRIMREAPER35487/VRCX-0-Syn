@@ -6,9 +6,10 @@
 
 use std::time::Duration;
 
+use crate::scale::px;
 use gpui::{
-    div, prelude::*, px, App, ClipboardItem, ElementId, FontWeight, HighlightStyle, Hsla,
-    SharedString, StyledText, Window,
+    div, prelude::*, App, ClipboardItem, ElementId, FontWeight, HighlightStyle, Hsla, SharedString,
+    StyledText, Window,
 };
 
 use crate::components::{icon, text_xs, Button, ButtonSize, ButtonVariant};

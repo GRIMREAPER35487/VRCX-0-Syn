@@ -16,8 +16,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use crate::scale::px;
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, px, App, Bounds, ElementId,
+    canvas, div, linear_color_stop, linear_gradient, point, prelude::*, App, Bounds, ElementId,
     Entity, Hsla, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba,
     Window,
 };

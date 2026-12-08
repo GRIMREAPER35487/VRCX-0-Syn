@@ -6,12 +6,13 @@ use std::time::Duration;
 use gpui::{App, Context, SharedString, Window};
 use vrcx_0_application::auth::{
     LoginFailureKind, LoginSessionCancelInput, LoginSessionStartInput, LoginSessionState,
-    SavedAuthSnapshot,
+    SavedAuthSnapshot, SavedCredentialSnapshot,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 
-use super::{Account, Busy, LoginPage};
+use super::qr::QrView;
+use super::{auto_login, Account, Busy, LoginPage};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 
@@ -24,7 +25,6 @@ const SAVED_PASSWORD_TOAST_TIMEOUT: Duration = Duration::from_secs(12);
 
 /// Whether `snapshot` holds a saved password for `user_id`
 /// (`offerToClearSavedPassword`'s `hasSavedPassword`).
-#[allow(dead_code)] // Called once the login page has QR (device) sign-in.
 pub(crate) fn has_saved_password(snapshot: &SavedAuthSnapshot, user_id: &str) -> bool {
     !user_id.is_empty()
         && snapshot
@@ -36,7 +36,6 @@ pub(crate) fn has_saved_password(snapshot: &SavedAuthSnapshot, user_id: &str) ->
 /// `offerToClearSavedPassword`: after a QR (device) sign-in, an info toast
 /// with a "Clear" action when the account still has a saved password
 /// (`appVrchatAuthSavedPasswordClear`).
-#[allow(dead_code)] // Called once the login page has QR (device) sign-in.
 pub(crate) fn offer_to_clear_saved_password(
     backend: crate::backend::Backend,
     snapshot: &SavedAuthSnapshot,
@@ -95,21 +94,26 @@ pub(super) fn accounts_of(snapshot: &SavedAuthSnapshot) -> Vec<Account> {
     let mut accounts: Vec<Account> = snapshot
         .saved_credentials_list
         .iter()
-        .map(|c| Account {
-            id: c.user.id.clone(),
-            display_name: c.user.display_name.clone().unwrap_or_default(),
-            username: c.user.username.clone().unwrap_or_default(),
-            login_username: c.login_params.username.clone(),
-            icon_url: c.user.icon_url.clone().unwrap_or_default(),
-            has_login_credentials: c.has_login_credentials,
-        })
+        .map(account_of)
         .collect();
     accounts.sort_by_key(|a| !a.has_login_credentials);
     accounts
 }
 
+/// One `SavedCredentialRecord`.
+pub(super) fn account_of(c: &SavedCredentialSnapshot) -> Account {
+    Account {
+        id: c.user.id.clone(),
+        display_name: c.user.display_name.clone().unwrap_or_default(),
+        username: c.user.username.clone().unwrap_or_default(),
+        login_username: c.login_params.username.clone(),
+        icon_url: c.user.icon_url.clone().unwrap_or_default(),
+        has_login_credentials: c.has_login_credentials,
+    }
+}
+
 /// `getLoginErrorMessage`: VRChat's known messages translated.
-fn failure_message(
+pub(super) fn failure_message(
     reason: &str,
     kind: LoginFailureKind,
     saved_login: bool,
@@ -218,6 +222,7 @@ impl LoginPage {
     ) {
         self.failure = None;
         self.manual = true;
+        self.expired_account = false;
         self.prepared = account.filter(|a| !a.has_login_credentials).cloned();
         if let Some(account) = account {
             let name = if account.login_username.is_empty() {
@@ -257,6 +262,8 @@ impl LoginPage {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        // `cancelPendingAutoLogin`: a sign-in of the user's own wins.
+        auto_login::cancel_pending(cx);
         self.busy = busy;
         self.failure = None;
         self.saved_name = saved_name;
@@ -292,14 +299,24 @@ impl LoginPage {
             let message = t("view.auth.toast.failed_to_authenticate", cx);
             return self.fail(message, cx);
         };
+        // `executeDeviceLogin`: a QR sign-in's answer.
+        let device = self.busy == Busy::Device;
         match state {
-            LoginSessionState::Authenticated { snapshot, .. } => {
+            LoginSessionState::Authenticated { session, snapshot } => {
                 if let Some(snapshot) = snapshot {
                     self.accounts = accounts_of(&snapshot);
                     self.accounts_loaded = true;
+                    if device {
+                        // `offerToClearSavedPassword`.
+                        if let Some(backend) = self.session.read(cx).backend.clone() {
+                            offer_to_clear_saved_password(backend, &snapshot, &session.user_id, cx);
+                        }
+                    }
                 }
                 self.challenge = None;
                 self.last_input = None;
+                self.device = None;
+                self.qr = QrView::Closed;
                 self.busy = Busy::Finishing;
                 self.password
                     .update(cx, |i, cx| i.set_value("", window, cx));
@@ -345,11 +362,20 @@ impl LoginPage {
                     cx,
                 );
             }
-            LoginSessionState::DeviceApproval { attempt_id, .. } => {
-                // QR sign-in is not offered here; end what the runtime began.
-                self.cancel_attempt(attempt_id, cx);
-                let message = t("device_login.failed_title", cx);
-                self.fail(message, cx);
+            LoginSessionState::DeviceApproval {
+                attempt_id,
+                verification_url,
+                expires_at,
+            } => {
+                if device {
+                    self.show_device(attempt_id, verification_url, expires_at, window, cx);
+                } else {
+                    // Only the QR sign-in waits for an approval; end what
+                    // the runtime began.
+                    self.cancel_attempt(attempt_id, cx);
+                    let message = t("device_login.failed_title", cx);
+                    self.fail(message, cx);
+                }
             }
             LoginSessionState::Failed {
                 reason,
@@ -360,14 +386,20 @@ impl LoginPage {
                     self.accounts = accounts_of(&snapshot);
                     self.accounts_loaded = true;
                 }
-                let saved = self.saved_name.take().is_some();
-                let message = failure_message(&reason, kind, saved, cx);
-                self.fail(message, cx);
+                if device {
+                    self.fail_qr(&reason, kind, cx);
+                } else {
+                    let saved = self.saved_name.take().is_some();
+                    let message = failure_message(&reason, kind, saved, cx);
+                    self.fail(message, cx);
+                }
             }
             LoginSessionState::Cancelled => {
                 self.busy = Busy::Idle;
                 self.challenge = None;
                 self.last_input = None;
+                self.device = None;
+                self.qr = QrView::Closed;
                 cx.notify();
             }
         }
@@ -379,6 +411,8 @@ impl LoginPage {
         self.busy = Busy::Idle;
         self.challenge = None;
         self.last_input = None;
+        self.device = None;
+        self.qr = QrView::Closed;
         self.failure = Some(message);
         cx.notify();
     }
@@ -410,6 +444,8 @@ impl LoginPage {
         if self.auth_busy(cx) {
             return;
         }
+        // `onCancelAutoLogin` before `onDeleteStart`.
+        auto_login::cancel_pending(cx);
         let options = Confirm {
             title: t("view.login.saved_account_remove.title", cx).to_string(),
             description: t_with(

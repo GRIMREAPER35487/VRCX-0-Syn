@@ -5,9 +5,10 @@
 
 use std::rc::Rc;
 
+use crate::scale::px;
 use gpui::{
-    div, prelude::*, px, transparent_black, AnyElement, App, ClickEvent, ElementId, FontWeight,
-    Hsla, SharedString, Window,
+    div, prelude::*, transparent_black, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla,
+    SharedString, Window,
 };
 
 use crate::components::{dashed_border, icon, tab_stop, text_sm, Activate, Ring};
@@ -81,6 +82,7 @@ pub struct SidebarMenuButton {
     folder: Option<bool>,
     dashed: bool,
     disabled: bool,
+    action_slot: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -100,6 +102,7 @@ impl SidebarMenuButton {
             folder: None,
             dashed: false,
             disabled: false,
+            action_slot: false,
             on_click: None,
         }
     }
@@ -109,6 +112,13 @@ impl SidebarMenuButton {
     }
     pub fn notified(mut self, notified: bool) -> Self {
         self.notified = notified;
+        self
+    }
+    /// `pr-8` (`group-has-data-[sidebar=menu-action]/menu-item:pr-8`): the
+    /// right 32px belong to an action or shortcut hint laid over the row,
+    /// so a long label truncates before it. Ignored while collapsed.
+    pub fn action_slot(mut self, slot: bool) -> Self {
+        self.action_slot = slot;
         self
     }
     /// `border border-dashed`: the header's New Dashboard button.
@@ -163,6 +173,7 @@ impl RenderOnce for SidebarMenuButton {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(fill).text_color(on))
             })
+            .when(self.action_slot && !self.collapsed, |el| el.pr(px(32.)))
             .when(self.collapsed, |el| el.w(px(32.)))
             .when(!self.collapsed, |el| el.w_full())
             .when(self.dashed, |el| {
@@ -188,7 +199,7 @@ impl RenderOnce for SidebarMenuButton {
             el = el.child(dashed_border(
                 1.,
                 p.get("border"),
-                f32::from(radius_md()),
+                crate::scale::css(radius_md()),
                 1.,
             ));
         }
@@ -231,6 +242,7 @@ pub struct SidebarMenuSubButton {
     label: SharedString,
     active: bool,
     notified: bool,
+    action_slot: bool,
     on_click: Option<ClickHandler>,
 }
 
@@ -246,8 +258,14 @@ impl SidebarMenuSubButton {
             label: label.into(),
             active: false,
             notified: false,
+            action_slot: false,
             on_click: None,
         }
+    }
+    /// `pr-8`: room for the row's action or shortcut hint.
+    pub fn action_slot(mut self, slot: bool) -> Self {
+        self.action_slot = slot;
+        self
     }
     pub fn active(mut self, active: bool) -> Self {
         self.active = active;
@@ -280,6 +298,7 @@ impl RenderOnce for SidebarMenuSubButton {
             .gap(px(8.))
             .h(px(28.))
             .px(px(8.))
+            .when(self.action_slot, |el| el.pr(px(32.)))
             .w_full()
             .min_w_0()
             .rounded(radius_md())

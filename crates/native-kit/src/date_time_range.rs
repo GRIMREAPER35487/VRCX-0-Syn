@@ -6,8 +6,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::scale::px;
 use chrono::{Duration, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
-use gpui::{div, prelude::*, px, AnyElement, App, ElementId, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, ElementId, Entity, SharedString, Window};
 
 use crate::calendar::{Calendar, CalendarState, DateRange, Selection};
 use crate::components::{Button, ButtonSize, ButtonVariant, Expandable};

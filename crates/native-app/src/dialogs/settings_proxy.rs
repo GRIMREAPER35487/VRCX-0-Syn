@@ -88,8 +88,16 @@ fn save(dialog: &Entity<ProxyDialog>, restart: bool, window: &mut Window, cx: &m
     let dialog = dialog.clone();
     let window_handle = window.window_handle();
     cx.spawn(async move |cx| {
-        task.await;
+        let saved = task.await;
         cx.update(|cx| {
+            // A failed save has toasted its error: no restart, no "saved".
+            if !saved {
+                dialog.update(cx, |d, cx| {
+                    d.busy = false;
+                    cx.notify();
+                });
+                return;
+            }
             if restart {
                 cx.restart();
                 return;

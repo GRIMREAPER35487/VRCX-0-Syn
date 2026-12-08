@@ -13,8 +13,9 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::scale::px;
 use gpui::{
-    canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, Bounds,
+    canvas, div, img, linear_color_stop, linear_gradient, prelude::*, AnyElement, App, Bounds,
     BoxShadow, Div, ElementId, FontWeight, Hsla, ImageSource, Interactivity, ObjectFit, Pixels,
     Rgba, SharedString, Stateful, StyleRefinement, Window,
 };

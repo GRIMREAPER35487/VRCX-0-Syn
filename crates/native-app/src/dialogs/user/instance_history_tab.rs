@@ -72,6 +72,17 @@ thread_local! {
     static COUNTS: RefCell<HashMap<String, usize>> = RefCell::new(HashMap::new());
 }
 
+/// `openFullHistory(search)`: close the dialog and open the instance
+/// history page for the user (with the search, when there is one).
+fn open_full_history(user_id: &str, query: &str, window: &mut Window, cx: &mut App) {
+    super::super::host::close(super::DIALOG_ID, window, cx);
+    let mut params = vec![("userId", user_id)];
+    if !query.is_empty() {
+        params.push(("search", query));
+    }
+    crate::route_params::navigate_with("instance-history", &params, window, cx);
+}
+
 /// `previousInstances.length` of the cached history.
 pub(super) fn cached_count(user_id: &str) -> usize {
     COUNTS.with(|c| c.borrow().get(user_id).copied().unwrap_or(0))
@@ -589,14 +600,7 @@ impl HistoryTab {
             false,
             false,
             false,
-            move |_, window, cx| {
-                super::super::host::close(super::DIALOG_ID, window, cx);
-                let mut params = vec![("userId", user_id.as_str())];
-                if !query.is_empty() {
-                    params.push(("search", query.as_str()));
-                }
-                crate::route_params::navigate_with("instance-history", &params, window, cx);
-            },
+            move |_, window, cx| open_full_history(&user_id, &query, window, cx),
         );
         div()
             .flex()
@@ -648,6 +652,8 @@ impl HistoryTab {
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
         let capped = matched.len() > LIMIT;
+        // `isTruncated`: the loaded history hit its limit.
+        let truncated = !self.user_id.is_empty() && self.rows.len() >= LIMIT;
         let toolbar = self.toolbar(matched.len(), cx);
         let body: AnyElement = if matched.is_empty() {
             Empty::new(t("dialog.previous_instances.empty.no_instance_records", cx))
@@ -732,7 +738,31 @@ impl HistoryTab {
             .min_h_0()
             .child(toolbar)
             .child(body)
-            .when(capped, |el| {
+            .when(truncated, |el| {
+                let key = if query.is_empty() {
+                    "dialog.previous_instances.label.showing_recent_only"
+                } else {
+                    "dialog.previous_instances.label.search_limited_to_recent"
+                };
+                let label = t_with(key, &[("count", self.rows.len().to_string())], cx);
+                let (user_id, search) = (self.user_id.clone(), query.clone());
+                el.child(
+                    div()
+                        .id("user-history-truncated")
+                        .text_center()
+                        .text_size(px(text::XS))
+                        .line_height(px(text::XS_LINE))
+                        .text_color(p.get("muted-foreground"))
+                        .rounded(radius_md())
+                        .cursor_pointer()
+                        .hover(|s| s.text_color(p.get("foreground")))
+                        .on_click(move |_, window, cx| {
+                            open_full_history(&user_id, &search, window, cx)
+                        })
+                        .child(label),
+                )
+            })
+            .when(!truncated && capped, |el| {
                 el.child(
                     div()
                         .text_center()

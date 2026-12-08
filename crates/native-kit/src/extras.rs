@@ -5,10 +5,10 @@
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::scale::px;
 use gpui::{
-    div, prelude::*, px, Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div,
-    ElementId, Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, SharedString,
-    Window,
+    div, prelude::*, Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId,
+    Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, SharedString, Window,
 };
 
 use crate::components::{corners, icon, tab_stop, text_sm, text_xs, Activate, Ring};

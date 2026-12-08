@@ -3,7 +3,8 @@
 //! pressed surface, replies as ghost bubbles (bare text), errors in a
 //! destructive bubble. Gallery: `--page chat`, the web's `?page=chat`.
 
-use gpui::{div, prelude::*, px, relative, AnyElement, App, SharedString, Window};
+use crate::scale::px;
+use gpui::{div, prelude::*, relative, AnyElement, App, SharedString, Window};
 
 use crate::theme::{text, theme};
 

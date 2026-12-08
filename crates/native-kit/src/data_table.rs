@@ -31,8 +31,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::scale::px;
 use gpui::{
-    canvas, div, font, list, prelude::*, px, AnyElement, App, CursorStyle, Div, ElementId, Entity,
+    canvas, div, list, prelude::*, AnyElement, App, CursorStyle, Div, ElementId, Entity,
     FocusHandle, FontWeight, Hsla, KeyDownEvent, ListAlignment, ListState, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString, Stateful,
     StyleRefinement, Subscription, TextRun, Window,
@@ -43,7 +44,7 @@ use crate::components::{icon, tab_stop, text_xs, Activate, Ring};
 use crate::i18n::t;
 use crate::layout::ScrollArea;
 use crate::overlay::{ContextMenu, MenuEntry, MenuItem, Select};
-use crate::theme::{radius_lg, radius_md, radius_sm, text, text_features, theme, Palette, FONT};
+use crate::theme::{radius_lg, radius_md, radius_sm, text, text_features, theme, Palette};
 
 /// `--vrcx-0-table-header-height`; its `border-b` comes after it, as the
 /// web table draws it.
@@ -331,6 +332,9 @@ pub struct DataTableState<T> {
     order: Rc<Vec<usize>>,
     sort: Option<(usize, Sort)>,
     widths: Vec<f32>,
+    /// Each column's width when not resized (its `size`, or what
+    /// [`Self::set_default_width_of`] gave it).
+    default_widths: Vec<f32>,
     hidden: Vec<bool>,
     /// Columns in display order (indices into `columns`).
     column_order: Vec<usize>,
@@ -364,7 +368,8 @@ pub struct DataTableState<T> {
 
 impl<T: 'static> DataTableState<T> {
     pub fn new(columns: Vec<Column<T>>, rows: Vec<T>) -> Self {
-        let widths = columns.iter().map(|c| c.size).collect();
+        let widths: Vec<f32> = columns.iter().map(|c| c.size).collect();
+        let default_widths = widths.clone();
         let hidden = vec![false; columns.len()];
         let column_order = (0..columns.len()).collect();
         let mut s = Self {
@@ -373,6 +378,7 @@ impl<T: 'static> DataTableState<T> {
             order: Rc::new(Vec::new()),
             sort: None,
             widths,
+            default_widths,
             hidden,
             column_order,
             expanded: HashSet::new(),
@@ -604,7 +610,7 @@ impl<T: 'static> DataTableState<T> {
 
     /// `resetTableLayout`: visibility, column order and sizes (not sort).
     pub fn reset_layout(&mut self) {
-        self.widths = self.columns.iter().map(|c| c.size).collect();
+        self.widths = self.default_widths.clone();
         self.hidden.iter_mut().for_each(|h| *h = false);
         self.column_order = (0..self.columns.len()).collect();
         self.slides.borrow_mut().clear();
@@ -632,6 +638,43 @@ impl<T: 'static> DataTableState<T> {
             .iter()
             .map(|&c| self.columns[c].id.clone())
             .collect()
+    }
+
+    /// The shown columns' ids in display order (what a live list draws,
+    /// `table.getVisibleLeafColumns()`).
+    pub fn visible_column_ids(&self) -> Vec<SharedString> {
+        self.visible()
+            .into_iter()
+            .map(|c| self.columns[c].id.clone())
+            .collect()
+    }
+
+    /// `getStretchColumnId`: the shown column that takes the width left
+    /// over (the one marked [`Column::stretch`], else the last one with no
+    /// maximum width).
+    pub fn stretch_column_id(&self) -> Option<SharedString> {
+        let visible = self.visible();
+        self.stretch_column(&visible)
+            .map(|c| self.columns[c].id.clone())
+    }
+
+    /// A column's width when it has not been resized.
+    pub fn default_width_of(&self, id: &str) -> Option<f32> {
+        self.column_index(id).map(|c| self.default_widths[c])
+    }
+
+    /// Changes a column's unresized width (a column definition whose `size`
+    /// depends on the page's mode, as the feed's date column does): a column
+    /// still at its old default follows it, a resized one stays. This is not
+    /// a layout change.
+    pub fn set_default_width_of(&mut self, id: &str, width: f32) {
+        if let Some(c) = self.column_index(id) {
+            let width = self.columns[c].clamp(width);
+            if self.widths[c] == self.default_widths[c] {
+                self.widths[c] = width;
+            }
+            self.default_widths[c] = width;
+        }
     }
 
     /// `setColumnOrder`: the listed columns, in that order, first; unknown
@@ -922,6 +965,7 @@ pub struct DataTable<T: 'static> {
     footer_start: Option<AnyElement>,
     keys_scope: Option<FocusHandle>,
     on_layout: Option<LayoutChange>,
+    back_to_top: Option<SharedString>,
     style: StyleRefinement,
 }
 
@@ -948,6 +992,7 @@ impl<T: 'static> DataTable<T> {
             footer_start: None,
             keys_scope: None,
             on_layout: None,
+            back_to_top: None,
             style: StyleRefinement::default(),
         }
     }
@@ -984,6 +1029,15 @@ impl<T: 'static> DataTable<T> {
         f: impl Fn(&TableLayout, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_layout = Some(Rc::new(f));
+        self
+    }
+    /// The "back to top" pill of a [`Self::virtualized`] table (the
+    /// virtual list's "Latest" pill: `ModerationVirtualList`'s
+    /// `latestLabel`): once the list is scrolled more than a row down, a
+    /// pill with `label` floats 8px under the header; a click scrolls back
+    /// to the first row.
+    pub fn back_to_top(mut self, label: impl Into<SharedString>) -> Self {
+        self.back_to_top = Some(label.into());
         self
     }
     /// The "Rows per page" choices.
@@ -1091,7 +1145,7 @@ fn text_width(text: &str, weight: FontWeight, window: &Window) -> f32 {
     if text.is_empty() {
         return 0.;
     }
-    let mut f = font(FONT);
+    let mut f = crate::theme::current_font();
     f.weight = weight;
     f.features = text_features(&["tnum"]);
     let run = TextRun {
@@ -1107,7 +1161,8 @@ fn text_width(text: &str, weight: FontWeight, window: &Window) -> f32 {
             .text_system()
             .shape_line(
                 SharedString::from(text.to_string()),
-                px(text::SM),
+                // CSS pixels: callers compare with unscaled widths.
+                gpui::px(text::SM),
                 &[run],
                 None,
             )
@@ -1558,6 +1613,178 @@ fn page_keys<T: 'static>(
     })
 }
 
+/// The pointer drives a resize or a column drag anywhere in the window.
+fn pointer_tracker<T: 'static>(entity: &Entity<DataTableState<T>>) -> impl IntoElement {
+    let drag = entity.clone();
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let e = drag.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, _, _, cx| {
+                let (resizing, dragging) = {
+                    let s = e.read(cx);
+                    (s.resizing, s.dragging)
+                };
+                if let Some((c, x0, w0)) = resizing {
+                    e.update(cx, |s, cx| {
+                        s.set_width(c, w0 + crate::scale::css(ev.position.x - x0));
+                        cx.notify();
+                    });
+                } else if let Some(d) = dragging.filter(|d| !d.keyboard) {
+                    let dx = crate::scale::css(ev.position.x - d.x0);
+                    e.update(cx, |s, cx| {
+                        if let Some(d) = s.dragging.as_mut() {
+                            d.dx = dx;
+                            d.active |= dx.abs() >= DRAG_START;
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+            let e = drag.clone();
+            window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                let (resizing, dragging) = {
+                    let s = e.read(cx);
+                    (
+                        s.resizing.is_some(),
+                        s.dragging.is_some_and(|d| !d.keyboard),
+                    )
+                };
+                if resizing || dragging {
+                    e.update(cx, |s, cx| {
+                        s.resizing = None;
+                        if dragging {
+                            s.drop_column();
+                        }
+                        cx.notify();
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
+/// `VirtualListColumnHeader` (the header strip of the feed and friend log
+/// live lists): each visible column's label with its grip (drag to
+/// reorder), resize line and column menu, on the table's own state, so the
+/// rows read the same widths, order and visibility. The cells are laid out
+/// to the surface's width (the stretch column takes the spare), so give it
+/// the list's full width; its height is the density's header height.
+pub(crate) fn live_header<T: 'static>(
+    id: &ElementId,
+    entity: &Entity<DataTableState<T>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let compact = table_compact(cx);
+    if entity.read(cx).compact != compact {
+        entity.update(cx, |s, _| s.set_compact(compact));
+    }
+    entity.read(cx).gutter.set(0.);
+    let v = entity.read(cx).view();
+    let (resizing, dragging) = {
+        let s = entity.read(cx);
+        (s.resizing.map(|(c, _, _)| c), s.dragging)
+    };
+    let fades: Vec<(f32, bool)> = (0..v.columns.len())
+        .map(|c| entity.read(cx).line_alpha(c))
+        .collect();
+    if v.sliding || fades.iter().any(|f| f.1) {
+        window.request_animation_frame();
+    }
+    let can_reorder = entity.read(cx).can_reorder();
+    let mut header_cells = Vec::new();
+    for &c in &v.visible {
+        let col = &v.columns[c];
+        let group: SharedString = format!("{id}-head-{c}").into();
+        let grip = (col.movable && can_reorder).then(|| {
+            let lifted = dragging.is_some_and(|d| d.column == c && d.active);
+            grip(id, c, &group, lifted, entity, &p, window, cx).into_any_element()
+        });
+        let cell = cell_box(v.widths[c], v.density.pad_x)
+            .id(ElementId::NamedChild(
+                Arc::new(id.clone()),
+                format!("head-{c}").into(),
+            ))
+            .group(group.clone())
+            .relative()
+            .h(px(v.density.header))
+            .flex()
+            .items_center()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .pr(px(8.))
+                    .w_full()
+                    .min_w(px(0.))
+                    .relative()
+                    .top(px(XS_NUDGE))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .items_center()
+                            .gap(px(6.))
+                            .child(div().min_w(px(0.)).child(col.label.clone()))
+                            .children(grip),
+                    ),
+            )
+            .child(resize_handle(
+                id,
+                c,
+                resizing == Some(c),
+                fades[c].0,
+                entity,
+                &p,
+                window,
+                cx,
+            ));
+        let menu = column_menu(id, c, entity, cx).child_of(cell);
+        header_cells.push((v.widths[c], menu.into_any_element()));
+    }
+    let header_cells = lay_out_cells(header_cells, &v.drag);
+    let measure = {
+        let cell = entity.read(cx).surface_width.clone();
+        canvas(
+            move |bounds, window, _| {
+                let w = crate::scale::css(bounds.size.width);
+                if (cell.get() - w).abs() > 0.5 {
+                    cell.set(w);
+                    window.refresh();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    };
+    layout_menu(
+        ContextMenu::new(
+            keyed(id, "header-menu"),
+            div()
+                .relative()
+                .flex()
+                .w_full()
+                .h(px(v.density.header))
+                .text_color(p.get("vrcx-0-table-header-foreground"))
+                .font_weight(FontWeight::MEDIUM)
+                .map(text_xs)
+                .child(measure)
+                .children(header_cells)
+                .child(pointer_tracker(entity)),
+        ),
+        entity,
+        cx,
+    )
+    .into_any_element()
+}
+
 impl<T: 'static> RenderOnce for DataTable<T> {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette().clone();
@@ -1869,6 +2096,34 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             )
         };
 
+        // The back-to-top pill: scrolled more than a row down.
+        let pill = self
+            .back_to_top
+            .clone()
+            .filter(|_| self.virtualized && count > 0)
+            .filter(|_| {
+                -crate::scale::css(list_state.scroll_px_offset_for_scrollbar().y) > v.density.row
+            })
+            .map(|label| {
+                let top = list_state.clone();
+                div()
+                    .absolute()
+                    .top(px(v.density.header + 1. + 8.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(crate::virtual_list::latest_pill(
+                        keyed(&id, "back-to-top"),
+                        label,
+                        move |window, _| {
+                            top.scroll_to(gpui::ListOffset::default());
+                            window.refresh();
+                        },
+                        &p,
+                    ))
+            });
+
         // `DataTableSurface` > `DataTableScrollArea`: the table keeps its
         // columns' width and scrolls sideways when the surface is narrower;
         // the vertical bar runs down the surface's right edge.
@@ -1898,6 +2153,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                     ),
             )
             .child(div().absolute().inset_0().child(bar))
+            .children(pill)
             .child({
                 // Measures the surface for the stretch column; a new width
                 // draws again.
@@ -1905,7 +2161,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 div().absolute().inset_0().child(
                     canvas(
                         move |bounds, window, _| {
-                            let w = f32::from(bounds.size.width);
+                            let w = crate::scale::css(bounds.size.width);
                             if (cell.get() - w).abs() > 0.5 {
                                 cell.set(w);
                                 window.refresh();
@@ -1917,57 +2173,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 )
             });
 
-        // The pointer drives a resize or a column drag anywhere in the
-        // window.
-        let drag = entity.clone();
-        let tracker = canvas(
-            |_, _, _| {},
-            move |_, _, window, _| {
-                let e = drag.clone();
-                window.on_mouse_event(move |ev: &MouseMoveEvent, _, _, cx| {
-                    let (resizing, dragging) = {
-                        let s = e.read(cx);
-                        (s.resizing, s.dragging)
-                    };
-                    if let Some((c, x0, w0)) = resizing {
-                        e.update(cx, |s, cx| {
-                            s.set_width(c, w0 + f32::from(ev.position.x - x0));
-                            cx.notify();
-                        });
-                    } else if let Some(d) = dragging.filter(|d| !d.keyboard) {
-                        let dx = f32::from(ev.position.x - d.x0);
-                        e.update(cx, |s, cx| {
-                            if let Some(d) = s.dragging.as_mut() {
-                                d.dx = dx;
-                                d.active |= dx.abs() >= DRAG_START;
-                            }
-                            cx.notify();
-                        });
-                    }
-                });
-                let e = drag.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
-                    let (resizing, dragging) = {
-                        let s = e.read(cx);
-                        (
-                            s.resizing.is_some(),
-                            s.dragging.is_some_and(|d| !d.keyboard),
-                        )
-                    };
-                    if resizing || dragging {
-                        e.update(cx, |s, cx| {
-                            s.resizing = None;
-                            if dragging {
-                                s.drop_column();
-                            }
-                            cx.notify();
-                        });
-                    }
-                });
-            },
-        )
-        .absolute()
-        .size_0();
+        let tracker = pointer_tracker(&entity);
 
         let cursor = if resizing.is_some() {
             Some(CursorStyle::ResizeColumn)
@@ -3441,6 +3647,47 @@ mod tests {
         t.drop_column();
         assert_eq!(t.visible(), [1, 0, 2]);
         assert!(t.dragging.is_none());
+    }
+
+    #[test]
+    fn visible_ids_follow_order_and_visibility_and_the_stretch_column_is_last() {
+        let mut t = table();
+        let ids = |t: &DataTableState<Row>| -> Vec<String> {
+            t.visible_column_ids()
+                .iter()
+                .map(|s| s.to_string())
+                .collect()
+        };
+        assert_eq!(ids(&t), ["n", "name", "x"]);
+        // No column is marked, so the last shown one without a max stretches.
+        assert_eq!(t.stretch_column_id().as_deref(), Some("x"));
+        t.set_column_order(&["x", "n"]);
+        t.set_visible_of("name", false);
+        assert_eq!(ids(&t), ["x", "n"]);
+        assert_eq!(t.stretch_column_id().as_deref(), Some("n"));
+    }
+
+    #[test]
+    fn a_default_width_moves_unresized_columns_only() {
+        let mut t = table();
+        let version = t.layout_version();
+        t.set_default_width_of("n", 120.);
+        assert_eq!(
+            (t.width_of("n"), t.default_width_of("n")),
+            (Some(120.), Some(120.))
+        );
+        // Changing a default is not a layout change.
+        assert_eq!(t.layout_version(), version);
+        t.set_width_of("name", 140.);
+        t.set_default_width_of("name", 200.);
+        assert_eq!(t.width_of("name"), Some(140.));
+        assert_eq!(t.default_width_of("name"), Some(200.));
+        // Reset returns to the defaults.
+        t.reset_layout();
+        assert_eq!(
+            (t.width_of("n"), t.width_of("name")),
+            (Some(120.), Some(200.))
+        );
     }
 
     #[test]

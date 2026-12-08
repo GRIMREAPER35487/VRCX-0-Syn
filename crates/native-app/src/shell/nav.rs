@@ -297,17 +297,22 @@ impl Shell {
         for (i, item) in items.iter().enumerate() {
             match item {
                 MenuItem::Entry(entry) => {
+                    let hint = hints.then(|| positions.get(&entry.key).copied()).flatten();
+                    // `(isDashboardEntry || isToolEntry) && 'pr-8'`, `showShortcut && 'pr-8'`.
+                    let slot = dashboard_id(&entry.key).is_some()
+                        || is_tool_key(&entry.key)
+                        || hint.is_some();
                     let button =
                         SidebarMenuButton::new(("nav", i), entry.icon.clone(), label(entry, cx))
                             .active(route.as_ref() == entry.key)
                             .notified(notified.contains(&entry.key))
                             .collapsed(collapsed)
+                            .action_slot(slot)
                             .on_click(row.select(&entry.key))
                             .into_any_element();
                     let button = if collapsed {
                         button
                     } else {
-                        let hint = hints.then(|| positions.get(&entry.key).copied()).flatten();
                         with_action(i, &entry.key, false, button, hint, cx)
                     };
                     content.push(with_menu(("nav-menu", i).into(), entry.key.clone(), button));
@@ -376,6 +381,10 @@ impl Shell {
                     let sub = open.then(|| {
                         let subs = children.iter().enumerate().map(|(j, child)| {
                             let ix = i * 100 + j;
+                            let hint = hints.then(|| positions.get(&child.key).copied()).flatten();
+                            let slot = dashboard_id(&child.key).is_some()
+                                || is_tool_key(&child.key)
+                                || hint.is_some();
                             let sub_button = SidebarMenuSubButton::new(
                                 ("nav-sub", ix),
                                 child.icon.clone(),
@@ -383,9 +392,9 @@ impl Shell {
                             )
                             .active(route.as_ref() == child.key)
                             .notified(notified.contains(&child.key))
+                            .action_slot(slot)
                             .on_click(row.select(&child.key))
                             .into_any_element();
-                            let hint = hints.then(|| positions.get(&child.key).copied()).flatten();
                             let sub_button =
                                 with_action(ix, &child.key, true, sub_button, hint, cx);
                             with_menu(("nav-sub-menu", ix).into(), child.key.clone(), sub_button)
@@ -468,6 +477,7 @@ impl Shell {
             SidebarMenuButton::new("nav-settings", "settings", t("nav_tooltip.settings", cx))
                 .active(route.as_ref() == "settings")
                 .collapsed(collapsed)
+                .action_slot(hints)
                 .on_click(row.select("settings"))
                 .into_any_element();
         let toggle_button = SidebarMenuButton::new(
@@ -487,6 +497,7 @@ impl Shell {
             ),
         )
         .collapsed(collapsed)
+        .action_slot(hints)
         .on_click(move |_, cx| toggle.update(cx, |shell, cx| shell.toggle_nav(cx)))
         .into_any_element();
         let footer = [

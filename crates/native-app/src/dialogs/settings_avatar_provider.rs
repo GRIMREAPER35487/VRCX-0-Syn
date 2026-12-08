@@ -83,6 +83,11 @@ impl AvatarProviderModel {
                 })
                 .await;
             let Some((enabled, list, selected)) = stored else {
+                // The backend call did not answer.
+                let _ = this.update(cx, |_, cx| {
+                    let title = t("view.settings.toast.failed_to_load_settings", cx);
+                    toast(ToastKind::Error, title, cx);
+                });
                 return;
             };
             let _ = this.update(cx, |model, cx| {

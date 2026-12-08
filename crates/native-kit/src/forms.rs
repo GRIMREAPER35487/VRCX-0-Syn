@@ -5,8 +5,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::scale::px;
 use gpui::{
-    canvas, div, prelude::*, px, relative, App, Bounds, BoxShadow, CursorStyle, ElementId, Entity,
+    canvas, div, prelude::*, relative, App, Bounds, BoxShadow, CursorStyle, ElementId, Entity,
     Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, SharedString, TextAlign, Window,
 };
@@ -336,8 +337,9 @@ impl RenderOnce for NumberField {
                                     let Some((x0, v0)) = scrub.read(cx).from else {
                                         return;
                                     };
-                                    let steps =
-                                        (f32::from(e.position.x - x0) / SCRUB_PX).trunc() as f64;
+                                    let steps = (crate::scale::css(e.position.x - x0) / SCRUB_PX)
+                                        .trunc()
+                                        as f64;
                                     let v = b.clamp(v0 + steps * b.step);
                                     set_number(&state, v, window, cx);
                                 });
@@ -438,8 +440,8 @@ fn set_value(
 /// The value under `x`, for a track whose thumbs travel `THUMB` less than
 /// its width.
 fn value_at(bounds: Bounds<Pixels>, x: Pixels, (min, max): (f32, f32)) -> f32 {
-    let travel = (f32::from(bounds.size.width) - THUMB).max(1.);
-    let t = ((f32::from(x - bounds.origin.x) - THUMB / 2.) / travel).clamp(0., 1.);
+    let travel = (crate::scale::css(bounds.size.width) - THUMB).max(1.);
+    let t = ((crate::scale::css(x - bounds.origin.x) - THUMB / 2.) / travel).clamp(0., 1.);
     min + t * (max - min)
 }
 

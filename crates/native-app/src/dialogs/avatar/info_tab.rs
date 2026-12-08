@@ -40,6 +40,36 @@ fn tag_list(tags: &[String], trim_prefix: &str) -> AnyElement {
         .into_any_element()
 }
 
+/// `getCurrentAvatarLiveWearTime` (`avatarWearTimeService.ts`): the stored
+/// `$timeSpent` plus, while the game runs and this is the avatar the user
+/// wears now, the time since `$previousAvatarSwapTime`.
+fn current_avatar_live_wear_time(
+    avatar_id: &str,
+    base: f64,
+    game_running: bool,
+    current_user: &Value,
+    now_ms: f64,
+) -> f64 {
+    let avatar_id = avatar_id.trim();
+    let worn = current_user
+        .get("currentAvatar")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if avatar_id.is_empty() || !game_running || worn != avatar_id {
+        return base;
+    }
+    let started = current_user
+        .get("$previousAvatarSwapTime")
+        .and_then(Value::as_f64)
+        .filter(|t| t.is_finite() && *t > 0.)
+        .unwrap_or(0.);
+    if started == 0. {
+        return base;
+    }
+    base + (now_ms - started).max(0.)
+}
+
 /// `getAttributes`: the styles and the future-proofing note.
 fn attributes(d: &AvatarDialog, cx: &App) -> Vec<String> {
     let avatar = d.avatar.as_ref();
@@ -109,10 +139,20 @@ pub(super) fn info_tab(
             cx,
         ),
     );
-    let time_spent = avatar
+    let base_time_spent = avatar
         .and_then(|a| a.get("$timeSpent"))
         .and_then(Value::as_f64)
         .unwrap_or(0.);
+    let time_spent = {
+        let session = d.session.read(cx);
+        current_avatar_live_wear_time(
+            &d.avatar_id,
+            base_time_spent,
+            session.game_running,
+            &session.current_user,
+            chrono::Utc::now().timestamp_millis() as f64,
+        )
+    };
     if time_spent > 0. {
         personal = personal.block(
             EntityInfoBlock::new(
@@ -513,4 +553,21 @@ pub(super) fn gallery_tab(
     entity_dialog_tab_content("avatar-dialog-gallery")
         .child(grid)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod wear_time_tests {
+    use super::current_avatar_live_wear_time as live;
+    use serde_json::json;
+
+    #[test]
+    fn adds_live_time_only_for_the_running_current_avatar() {
+        let user = json!({"currentAvatar": "avtr_live", "$previousAvatarSwapTime": 1000.});
+        assert_eq!(live(" avtr_live ", 250., true, &user, 3500.), 2750.);
+        assert_eq!(live("avtr_other", 250., true, &user, 3500.), 250.);
+        assert_eq!(live("avtr_live", 250., true, &user, 500.), 250.);
+        assert_eq!(live("avtr_live", 250., false, &user, 3500.), 250.);
+        let unset = json!({"currentAvatar": "avtr_live"});
+        assert_eq!(live("avtr_live", 250., true, &unset, 3500.), 250.);
+    }
 }

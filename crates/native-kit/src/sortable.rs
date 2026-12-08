@@ -45,11 +45,12 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use crate::scale::px;
 use gpui::{
-    canvas, deferred, div, point, prelude::*, px, AnyElement, App, Bounds, CursorStyle,
-    DispatchPhase, Div, Element, ElementId, Entity, GlobalElementId, InspectorElementId,
-    KeyDownEvent, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    Point, ScrollHandle, SharedString, Size, StyleRefinement, Window,
+    canvas, deferred, div, point, prelude::*, AnyElement, App, Bounds, CursorStyle, DispatchPhase,
+    Div, Element, ElementId, Entity, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
+    SharedString, Size, StyleRefinement, Window,
 };
 
 use crate::data_table::cubic_bezier;
@@ -1036,7 +1037,8 @@ impl RenderOnce for SortableArea {
                                     return false;
                                 }
                                 let d = e.position - p.at;
-                                if f32::from(d.x).hypot(f32::from(d.y)) > s.distance {
+                                if crate::scale::css(d.x).hypot(crate::scale::css(d.y)) > s.distance
+                                {
                                     let started = s.start(p.id, p.at, false, s.area_viewport());
                                     if started {
                                         if let Some(d) = s.drag.as_mut() {

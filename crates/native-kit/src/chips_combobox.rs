@@ -9,8 +9,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
+use crate::scale::px;
 use gpui::{
-    anchored, canvas, deferred, div, prelude::*, px, Anchor, AnyElement, App, Bounds, Context,
+    anchored, canvas, deferred, div, prelude::*, Anchor, AnyElement, App, Bounds, Context,
     ElementId, Entity, Focusable as _, FontWeight, KeyDownEvent, Pixels, SharedString,
     Subscription, Window,
 };
@@ -377,8 +378,8 @@ impl RenderOnce for ChipsCombobox {
             Bounds::<Pixels>::default()
         });
         let field_bounds = *field.read(cx);
-        let field_width = f32::from(field_bounds.size.width);
-        let viewport = f32::from(window.viewport_size().height);
+        let field_width = crate::scale::css(field_bounds.size.width);
+        let viewport = crate::scale::css(window.viewport_size().height);
         let mut prefixes: Vec<Option<AnyElement>> = match &self.prefix {
             Some(f) => {
                 let items = self.state.read(cx).items.clone();
@@ -624,8 +625,8 @@ impl RenderOnce for ChipsCombobox {
                 // Rows are 28px (`py-1` around a 20px line) in `p-1`.
                 let want = (matches.len().max(1) as f32 * row_h + 8.).min(self.list_height);
                 place_list(
-                    f32::from(field_bounds.top()),
-                    f32::from(field_bounds.bottom()),
+                    crate::scale::css(field_bounds.top()),
+                    crate::scale::css(field_bounds.bottom()),
                     viewport,
                     want,
                     self.list_height,

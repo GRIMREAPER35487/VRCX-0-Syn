@@ -5,7 +5,6 @@
 use gpui::{prelude::*, App, Context, Entity, SharedString, WindowAppearance};
 use serde_json::Value;
 use tokio::sync::mpsc;
-use vrcx_0_application::auth::AutoLoginStartInput;
 use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput};
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -112,6 +111,12 @@ pub struct Session {
     /// A projection asked for `clearNotificationMenuIfNoUnseen`; the title
     /// bell takes it once it has counted the unseen rows.
     pub notification_menu_clear: bool,
+    /// `vrcNotificationStore.markAllSeenProgress`: set while "mark all as
+    /// seen" runs, filled from `notificationMarkAllSeenProgress`.
+    pub mark_all_progress: Option<MarkAllProgress>,
+    /// `markAllSeenFailedIds`: the rows the last mark-all (or a single
+    /// mark-read) could not sync to VRChat.
+    pub mark_all_failed_ids: Vec<String>,
     /// Bumped on each `favoriteImportStatus` / `groupBanImportStatus` event
     /// (the latest payload is in `ancillary` under the event name).
     pub favorite_import_revision: u64,
@@ -412,6 +417,89 @@ fn epoch_ms(value: &Value) -> f64 {
     }
 }
 
+/// `MarkAllSeenProgress`.
+#[derive(Default, Clone, Debug, PartialEq, Eq)]
+pub struct MarkAllProgress {
+    pub total: u32,
+    pub done: u32,
+    pub active_id: String,
+    pub queued_ids: Vec<String>,
+}
+
+/// `MarkAllSeenRowState`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkAllRowState {
+    Queued,
+    Active,
+    Failed,
+}
+
+impl Session {
+    /// `startMarkAllSeen`.
+    pub fn start_mark_all(&mut self) {
+        self.mark_all_progress = Some(MarkAllProgress::default());
+        self.mark_all_failed_ids.clear();
+    }
+
+    /// `finishMarkAllSeen`.
+    pub fn finish_mark_all(&mut self, failed_ids: Vec<String>) {
+        self.mark_all_progress = None;
+        self.mark_all_failed_ids = failed_ids;
+    }
+
+    /// `flagReadFailure`.
+    pub fn flag_read_failure(&mut self, id: &str) {
+        self.mark_all_failed_ids.retain(|f| f != id);
+        self.mark_all_failed_ids.push(id.to_string());
+    }
+
+    /// `selectMarkAllSeenRowState`.
+    pub fn mark_all_row_state(&self, id: &str) -> Option<MarkAllRowState> {
+        if id.is_empty() {
+            return None;
+        }
+        if let Some(progress) = &self.mark_all_progress {
+            if progress.active_id == id {
+                return Some(MarkAllRowState::Active);
+            }
+            if progress.queued_ids.iter().any(|q| q == id) {
+                return Some(MarkAllRowState::Queued);
+            }
+        }
+        self.mark_all_failed_ids
+            .iter()
+            .any(|f| f == id)
+            .then_some(MarkAllRowState::Failed)
+    }
+
+    /// `updateMarkAllSeenProgress`: only while a mark-all is running.
+    fn apply_mark_all_progress(&mut self, payload: &Value) {
+        if self.mark_all_progress.is_none() {
+            return;
+        }
+        let count = |key: &str| payload.get(key).and_then(Value::as_u64).unwrap_or(0) as u32;
+        self.mark_all_progress = Some(MarkAllProgress {
+            total: count("total"),
+            done: count("done"),
+            active_id: payload
+                .get("activeId")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            queued_ids: payload
+                .get("queuedIds")
+                .and_then(Value::as_array)
+                .map(|ids| {
+                    ids.iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        });
+    }
+}
+
 impl Session {
     /// `recordInstanceJoin`: keeps the first and the last join.
     pub fn record_instance_join(&mut self, location: &str, joined_at: &Value) {
@@ -626,6 +714,11 @@ impl Session {
                 tracing::warn!("config write failed: {error}");
                 let message = error.to_string();
                 cx.update(|cx| {
+                    // A database error gets its own dialog
+                    // (`sqliteErrorDialogService`) instead of the toast.
+                    if crate::dialogs::system::report_sqlite_error(&message, cx) {
+                        return;
+                    }
                     let title = if message.trim().is_empty() {
                         t(failure_key, cx).to_string()
                     } else {
@@ -1388,8 +1481,8 @@ impl Session {
         let session = this.downgrade();
         cx.spawn(async move |cx| {
             let saved = backend.call(|h| h.saved_auth_snapshot()).await;
-            let user = match saved {
-                Some(Ok(snapshot)) => snapshot.last_user_logged_in.unwrap_or_default(),
+            let snapshot = match saved {
+                Some(Ok(snapshot)) => snapshot,
                 Some(Err(error)) => {
                     let _ = session.update(cx, |s, cx| {
                         s.auth = format!("Saved login unreadable: {error}").into();
@@ -1399,7 +1492,13 @@ impl Session {
                 }
                 None => return,
             };
-            if user.is_empty() {
+            if snapshot
+                .last_user_logged_in
+                .as_deref()
+                .unwrap_or_default()
+                .trim()
+                .is_empty()
+            {
                 let _ = session.update(cx, |s, cx| {
                     s.auth = "No saved login.".into();
                     cx.notify();
@@ -1408,26 +1507,7 @@ impl Session {
             }
             // `isAutoLoginStartBlocked`: wait for the database upgrade.
             crate::auth::wait_database_ready(cx).await;
-            let _ = session.update(cx, |s, cx| {
-                s.auth = format!("Logging in as {user}…").into();
-                s.auto_login = true;
-                cx.notify();
-            });
-            let outcome = backend
-                .call_async(move |h| async move {
-                    h.start_auto_login(AutoLoginStartInput { user_id: user })
-                        .await
-                })
-                .await;
-            let text: SharedString = match outcome {
-                Some(Ok(outcome)) => serde_json::to_value(&outcome)
-                    .ok()
-                    .and_then(|v| v.get("status").and_then(Value::as_str).map(str::to_string))
-                    .unwrap_or_else(|| "done".into())
-                    .into(),
-                Some(Err(error)) => format!("Login failed: {error}").into(),
-                None => "Login task stopped.".into(),
-            };
+            let text = crate::auth::auto_login::run(&backend, snapshot, &session, cx).await;
             let _ = session.update(cx, |s, cx| {
                 s.auth = text;
                 s.auto_login = false;
@@ -1521,6 +1601,7 @@ impl Session {
                 }
                 self.set_ancillary(name, payload)
             }
+            "notificationMarkAllSeenProgress" => self.apply_mark_all_progress(payload),
             "realtimeNotificationProjection" => self.apply_notification_projection(payload),
             "realtimeEntryCorrection" => {
                 if payload.get("stream").and_then(Value::as_str) == Some("notification") {
@@ -1638,6 +1719,24 @@ impl Session {
 mod event_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn mark_all_progress_only_updates_while_running() {
+        let payload = json!({
+            "total": 3, "done": 1, "activeId": "n1", "queuedIds": ["n2", "n3"]
+        });
+        let mut s = Session::default();
+        s.apply("notificationMarkAllSeenProgress", &payload);
+        assert!(s.mark_all_progress.is_none());
+        s.start_mark_all();
+        s.apply("notificationMarkAllSeenProgress", &payload);
+        assert_eq!(s.mark_all_progress.as_ref().map(|p| p.done), Some(1));
+        assert_eq!(s.mark_all_row_state("n1"), Some(MarkAllRowState::Active));
+        assert_eq!(s.mark_all_row_state("n3"), Some(MarkAllRowState::Queued));
+        s.finish_mark_all(vec!["n2".into()]);
+        assert_eq!(s.mark_all_row_state("n2"), Some(MarkAllRowState::Failed));
+        assert_eq!(s.mark_all_row_state("n1"), None);
+    }
 
     #[test]
     fn notification_projection_bumps_and_marks_the_menu() {

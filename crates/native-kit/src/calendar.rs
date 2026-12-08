@@ -5,9 +5,10 @@
 
 use std::rc::Rc;
 
+use crate::scale::px;
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use gpui::{
-    div, prelude::*, px, App, Context, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent,
+    div, prelude::*, App, Context, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent,
     MouseButton, SharedString, Window,
 };
 

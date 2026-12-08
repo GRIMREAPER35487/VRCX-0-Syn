@@ -9,9 +9,10 @@
 
 use std::rc::Rc;
 
+use crate::scale::px;
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, BoxShadow, ClipboardItem, Div, ElementId,
-    FontWeight, Hsla, SharedString, Stateful, Window,
+    canvas, div, prelude::*, AnyElement, App, BoxShadow, ClipboardItem, Div, ElementId, FontWeight,
+    Hsla, SharedString, Stateful, Window,
 };
 use serde_json::Value;
 
@@ -1302,7 +1303,7 @@ impl RenderOnce for EntityInfoGrid {
         let columns = auto_fill_columns(*width.read(cx), 208., 24.);
         let measure = canvas(
             move |bounds, _, cx| {
-                let w = f32::from(bounds.size.width);
+                let w = crate::scale::css(bounds.size.width);
                 if (w - *width.read(cx)).abs() > 0.5 {
                     width.update(cx, |v, cx| {
                         *v = w;

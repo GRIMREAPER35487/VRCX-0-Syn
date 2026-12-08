@@ -795,12 +795,14 @@ impl FavoriteImportPage {
                 window,
                 cx,
             ),
-            Kind::World => actions::open_world(
+            // `openWorldDialog({ worldId, seedData: row })`.
+            Kind::World => crate::dialogs::world::open_seeded(
                 WorldTarget {
                     target: row.id.clone(),
                     title: name,
                     ..Default::default()
                 },
+                Some(row.entity.clone()),
                 window,
                 cx,
             ),

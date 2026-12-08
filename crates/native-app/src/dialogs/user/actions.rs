@@ -26,6 +26,7 @@ use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::friend_actions;
 use crate::entity::modal::{confirm, Confirm};
+use crate::entity::recent_action::{self, Action as RecentAction};
 use crate::roster::Place;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -361,6 +362,8 @@ pub(super) fn friend_request(
                                 None
                             };
                             if let Some(target) = incoming {
+                                let target_id = target.id.clone();
+                                let owner_id = owner.clone();
                                 let outcome = h
                                     .social()
                                     .hide_and_expire_notification(NotificationHideExpireInput {
@@ -370,6 +373,12 @@ pub(super) fn friend_request(
                                     })
                                     .await
                                     .map_err(|e| e.to_string())?;
+                                // The 404 path: the request is gone on
+                                // VRChat, so `expireNotificationLocally`.
+                                if outcome.status == NotificationActionStatus::AlreadyResolved {
+                                    let _ = h.local_data().notification_expire(owner_id, target_id);
+                                    return Ok(RequestResult::Inactive);
+                                }
                                 if outcome.status != NotificationActionStatus::Applied {
                                     return Err(outcome
                                         .remote_error
@@ -408,6 +417,15 @@ pub(super) fn friend_request(
                                 "accept" => patch_request(d, Some(true), false),
                                 "send" => patch_request(d, Some(false), true),
                                 _ => patch_request(d, None, false),
+                            }
+                            if action == "send" {
+                                let (session, user) = (d.session.clone(), d.user_id.clone());
+                                recent_action::record(
+                                    &session,
+                                    &user,
+                                    RecentAction::SendFriendRequest,
+                                    cx,
+                                );
                             }
                             let key = if local_failed {
                                 "dialog.user.toast.applied_on_vrchat_but_local_update_failed"
@@ -718,7 +736,11 @@ pub(super) fn invite(this: &Entity<UserDialog>, window: &mut Window, cx: &mut Ap
                 },
                 Box::new(|result, d, cx| {
                     match result {
-                        Ok(()) => toast(ToastKind::Success, t("message.invite.sent", cx), cx),
+                        Ok(()) => {
+                            let (session, user) = (d.session.clone(), d.user_id.clone());
+                            recent_action::record(&session, &user, RecentAction::Invite, cx);
+                            toast(ToastKind::Success, t("message.invite.sent", cx), cx)
+                        }
                         Err(e) => {
                             let text =
                                 error_text(&e, "dialog.user.toast.failed_to_send_invite", cx);
@@ -767,11 +789,15 @@ pub(super) fn request_invite(this: &Entity<UserDialog>, window: &mut Window, cx:
                 },
                 Box::new(|result, d, cx| {
                     match result {
-                        Ok(()) => toast(
-                            ToastKind::Success,
-                            t("common.friend_action.invite_request_sent", cx),
-                            cx,
-                        ),
+                        Ok(()) => {
+                            let (session, user) = (d.session.clone(), d.user_id.clone());
+                            recent_action::record(&session, &user, RecentAction::RequestInvite, cx);
+                            toast(
+                                ToastKind::Success,
+                                t("common.friend_action.invite_request_sent", cx),
+                                cx,
+                            )
+                        }
                         Err(e) => {
                             let text =
                                 error_text(&e, "common.friend_action.failed_to_request_invite", cx);
@@ -1047,6 +1073,8 @@ pub(super) fn invite_with_message(this: &Entity<UserDialog>, window: &mut Window
             return cx.spawn(async move |_| Ok::<bool, String>(false));
         }
         let backend = this.read(cx).session.read(cx).backend.clone();
+        let recent_session = this.read(cx).session.clone();
+        let recent_user = user_id.clone();
         let weak = this.downgrade();
         let input = NotificationInstanceInviteInput {
             endpoint: context.endpoint.clone(),
@@ -1081,11 +1109,19 @@ pub(super) fn invite_with_message(this: &Entity<UserDialog>, window: &mut Window
             let sent = result.is_ok();
             cx.update(|cx| {
                 match result {
-                    Ok(()) => toast(
-                        ToastKind::Success,
-                        t("dialog.user.toast.invite_message_sent", cx),
-                        cx,
-                    ),
+                    Ok(()) => {
+                        recent_action::record(
+                            &recent_session,
+                            &recent_user,
+                            RecentAction::InviteMessage,
+                            cx,
+                        );
+                        toast(
+                            ToastKind::Success,
+                            t("dialog.user.toast.invite_message_sent", cx),
+                            cx,
+                        )
+                    }
                     Err(e) => {
                         let text = error_text(&e, "dialog.user.toast.failed_to_send_invite", cx);
                         toast(ToastKind::Error, text, cx);
@@ -1136,8 +1172,10 @@ pub(super) fn request_invite_with_message(
             return cx.spawn(async move |_| Ok::<bool, String>(false));
         }
         let backend = this.read(cx).session.read(cx).backend.clone();
+        let recent_session = this.read(cx).session.clone();
         let weak = this.downgrade();
         let user_id = user_id.clone();
+        let recent_user = user_id.clone();
         let params = RequestInviteRequest {
             request_slot: Some(used.row.slot as i32),
         };
@@ -1162,11 +1200,19 @@ pub(super) fn request_invite_with_message(
             let sent = result.is_ok();
             cx.update(|cx| {
                 match result {
-                    Ok(()) => toast(
-                        ToastKind::Success,
-                        t("dialog.user.toast.invite_request_message_sent", cx),
-                        cx,
-                    ),
+                    Ok(()) => {
+                        recent_action::record(
+                            &recent_session,
+                            &recent_user,
+                            RecentAction::RequestInviteMessage,
+                            cx,
+                        );
+                        toast(
+                            ToastKind::Success,
+                            t("dialog.user.toast.invite_request_message_sent", cx),
+                            cx,
+                        )
+                    }
                     Err(e) => {
                         let text =
                             error_text(&e, "common.friend_action.failed_to_request_invite", cx);

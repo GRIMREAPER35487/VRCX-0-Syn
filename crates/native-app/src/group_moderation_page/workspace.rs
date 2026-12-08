@@ -33,6 +33,7 @@ use super::table::{columns, Shared};
 use super::ui::disabled_wrap;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::feed::table_store::TableStore;
 use crate::session::Session;
 
 const MEMBER_SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -78,6 +79,8 @@ pub struct Workspace {
     pub(super) members: Members,
     pub(super) tab_rows: HashMap<Tab, Rows>,
     tables: HashMap<Tab, Entity<DataTableState<Value>>>,
+    /// Each table's saved layout and sorting (`group-moderation:<tab>`).
+    stores: HashMap<Tab, TableStore>,
     member_input: Entity<InputState>,
     member_query: String,
     member_sort_desc: bool,
@@ -116,11 +119,32 @@ impl Workspace {
         }));
         let ws = cx.weak_entity();
         let mut tables = HashMap::new();
+        let mut stores = HashMap::new();
         for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
             let cols = columns(tab, selectable(tab), tab != Tab::Members, &ws, &shared, cx);
-            tables.insert(tab, cx.new(|_| DataTableState::new(cols, Vec::new())));
+            let table = cx.new(|_| DataTableState::new(cols, Vec::new()));
+            let state = table.read(cx);
+            stores.insert(
+                tab,
+                TableStore::new(
+                    format!("group-moderation:{}", tab.value()),
+                    &state.column_ids()[..],
+                    state,
+                )
+                .without_page_size(),
+            );
+            tables.insert(tab, table);
         }
         let mut subs: Vec<Subscription> = Vec::new();
+        for (tab, table) in &tables {
+            let tab = *tab;
+            subs.push(cx.observe(table, move |w, table, cx| {
+                if let Some(store) = w.stores.get_mut(&tab) {
+                    store.changed(&table, &w.session, cx);
+                }
+                cx.notify();
+            }));
+        }
         let member_input = input_state(&Self::search_placeholder(Tab::Members, cx), "", window, cx);
         subs.push(cx.subscribe_in(
             &member_input,
@@ -171,6 +195,7 @@ impl Workspace {
             members: Members::default(),
             tab_rows: HashMap::new(),
             tables,
+            stores,
             member_input,
             member_query: String::new(),
             member_sort_desc: true,
@@ -182,8 +207,38 @@ impl Workspace {
             logs,
             _subs: subs,
         };
+        workspace.read_tables(cx);
         workspace.load_active(cx);
         workspace
+    }
+
+    /// `usePersistedDataTableLayout`'s read: each tab's saved column order,
+    /// sizes, visibility and sorting.
+    fn read_tables(&mut self, cx: &mut Context<Self>) {
+        for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
+            let Some(read) = self
+                .stores
+                .get(&tab)
+                .and_then(|store| store.read(&self.session, cx))
+            else {
+                continue;
+            };
+            cx.spawn(async move |this, cx| {
+                let saved = read.await;
+                let _ = this.update(cx, |w, cx| {
+                    let (Some(table), Some(store)) = (w.tables.get(&tab), w.stores.get_mut(&tab))
+                    else {
+                        return;
+                    };
+                    table.update(cx, |t, _| {
+                        let size = t.rows_per_page();
+                        store.apply(&saved, &[size], size, t);
+                    });
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     /// `dialog.group.dynamic.search_value` with the tab's label.

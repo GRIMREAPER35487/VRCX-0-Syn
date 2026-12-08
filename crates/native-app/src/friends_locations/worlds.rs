@@ -284,6 +284,16 @@ fn friend_chip(
                         .child(status)
                 })),
         );
+    let chip = if pending {
+        crate::sidepanel::pending_offline_blink(
+            SharedString::from(format!("{id}-pending-blink")),
+            chip,
+            &ctx.session,
+            cx,
+        )
+    } else {
+        chip.into_any_element()
+    };
     UserHoverCard::new(
         SharedString::from(format!("{id}-chip-hover")),
         friend.id.clone(),

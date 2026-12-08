@@ -21,10 +21,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, point, prelude::*, px, AnyElement, App, Bounds, ClipboardItem, Context,
-    CursorStyle, Entity, FocusHandle, Image, ImageFormat, ImageSource, KeyDownEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
-    ScrollEvent, SharedString, Window,
+    canvas, div, img, point, prelude::*, px, AnyElement, App, Bounds, ClickEvent, ClipboardItem,
+    Context, CursorStyle, Entity, FocusHandle, Image, ImageFormat, ImageSource, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point,
+    RenderImage, ScrollEvent, SharedString, Window,
 };
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
@@ -49,6 +49,10 @@ const BUSY_TOAST: &str = "fullscreen-image-viewer-busy";
 const TITLE_BAR: f32 = 32.;
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+/// The owner's own key shortcuts, run while the viewer is open (the
+/// screenshot page's window `keydown` listener keeps firing under the
+/// fullscreen viewer). Returns whether it took the key.
+pub type KeyHandler = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App) -> bool>;
 type ToolAction = fn(&mut ImageViewer, &mut Context<ImageViewer>);
 
 /// What the viewer shows (the viewer's props).
@@ -74,6 +78,8 @@ pub struct Navigation {
     /// The screenshot page's Space shortcut toggles the viewer: Space
     /// closes it.
     pub close_on_space: bool,
+    /// The owner's other shortcuts (`f`, `i`, `Delete`, `Ctrl+C`).
+    pub on_key: Option<KeyHandler>,
 }
 
 /// The `image_preview` hook: opens the viewer on `(url, title)`.
@@ -109,6 +115,26 @@ pub fn open_with(
     // The host focuses its own handle; the viewer's keys need its own.
     viewer.read(cx).focus.clone().focus(window, cx);
     viewer
+}
+
+/// Opens the viewer on `items[index]` with previous / next buttons over the
+/// list (each item carries its own `file_name` and `source_path`). The
+/// arrows and the buttons step through it; the transform resets per image.
+#[allow(dead_code)]
+pub fn open_list(
+    items: Vec<Content>,
+    index: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<Entity<ImageViewer>> {
+    let index = index.min(items.len().checked_sub(1)?);
+    let content = items[index].clone();
+    let viewer = open_with(content, None, window, cx);
+    viewer.update(cx, |viewer, cx| {
+        viewer.list = Some((Rc::new(items), index));
+        cx.notify();
+    });
+    Some(viewer)
 }
 
 /// Closes the viewer.
@@ -151,6 +177,8 @@ pub struct ImageViewer {
     natural: Cell<(f32, f32)>,
     /// The rotated bitmap: the source it rotates, the turns, the result.
     rotated: Option<(Arc<RenderImage>, u8, Arc<RenderImage>)>,
+    /// [`open_list`]: the images and the shown index.
+    list: Option<(Rc<Vec<Content>>, usize)>,
     focus: FocusHandle,
 }
 
@@ -168,6 +196,7 @@ impl ImageViewer {
             bounds: Rc::new(Cell::new(None)),
             natural: Cell::new((0., 0.)),
             rotated: None,
+            list: None,
             focus: cx.focus_handle(),
         };
         viewer.apply_content(content);
@@ -205,6 +234,34 @@ impl ImageViewer {
             self.content = content;
         }
         self.navigation = navigation;
+        cx.notify();
+    }
+
+    /// Whether the list has an image before (`prev`) or after the shown one.
+    fn list_can_step(&self, prev: bool) -> bool {
+        match &self.list {
+            Some((items, index)) => {
+                if prev {
+                    *index > 0
+                } else {
+                    index + 1 < items.len()
+                }
+            }
+            None => false,
+        }
+    }
+
+    /// Shows the previous / next image of the list.
+    fn list_step(&mut self, prev: bool, cx: &mut Context<Self>) {
+        if !self.list_can_step(prev) {
+            return;
+        }
+        let Some((items, index)) = self.list.as_mut() else {
+            return;
+        };
+        *index = if prev { *index - 1 } else { *index + 1 };
+        let content = items[*index].clone();
+        self.apply_content(content);
         cx.notify();
     }
 
@@ -354,6 +411,12 @@ impl ImageViewer {
             self.rotate_clockwise(cx);
             return;
         }
+        if let Some(handler) = self.navigation.as_ref().and_then(|n| n.on_key.clone()) {
+            if handler(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+        }
         if mods.control || mods.platform {
             return;
         }
@@ -371,6 +434,16 @@ impl ImageViewer {
             cx.stop_propagation();
             close(window, cx);
         } else if !mods.shift {
+            if self.list.is_some() {
+                if key == "left" && self.list_can_step(true) {
+                    cx.stop_propagation();
+                    self.list_step(true, cx);
+                } else if key == "right" && self.list_can_step(false) {
+                    cx.stop_propagation();
+                    self.list_step(false, cx);
+                }
+                return;
+            }
             let Some(nav) = self.navigation.clone() else {
                 return;
             };
@@ -660,13 +733,27 @@ impl ImageViewer {
         area_height: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let nav = self.navigation.clone()?;
-        let enabled = if prev { nav.can_prev } else { nav.can_next };
+        let is_list = self.list.is_some();
+        let nav = self.navigation.clone();
+        let enabled = if is_list {
+            self.list_can_step(prev)
+        } else {
+            let nav = nav.as_ref()?;
+            if prev {
+                nav.can_prev
+            } else {
+                nav.can_next
+            }
+        };
         if !enabled {
             return None;
         }
         let p = theme(cx).palette().clone();
-        let handler = if prev { nav.on_prev } else { nav.on_next };
+        let handler: Option<Handler> = nav.map(|nav| if prev { nav.on_prev } else { nav.on_next });
+        let list_click = cx.listener(move |this, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
+            this.list_step(prev, cx);
+        });
         let (name, id) = if prev {
             ("chevron-left", "fullscreen-viewer-prev")
         } else {
@@ -700,9 +787,12 @@ impl ImageViewer {
             .shadow_sm()
             .hover(move |s| s.bg(hover))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, window, cx| {
-                cx.stop_propagation();
-                handler(window, cx);
+            .when(is_list, |el| el.on_click(list_click))
+            .when_some(handler.filter(|_| !is_list), |el, handler| {
+                el.on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    handler(window, cx);
+                })
             })
             .child(icon(name, 16., p.get("secondary-foreground")));
         let label = t(label_key, cx);

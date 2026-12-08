@@ -482,7 +482,6 @@ pub fn language_rows(instance: Option<&Value>, name: &dyn Fn(&str) -> String) ->
 
 /// `InstanceLanguageBadge`: an ISO 639 code (upper case) and its tooltip.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub struct LanguageBadge {
     pub code: String,
     pub tooltip: String,
@@ -492,7 +491,6 @@ pub struct LanguageBadge {
 /// with none declared, per observed language). `declared` and `current`
 /// make the tooltip lines ("Set by host: {languages}", "In instance now:
 /// {languages}").
-#[allow(dead_code)] // The world dialog's instance rows take it (dialogs/world/instances_tab.rs).
 pub fn language_badges(
     rows: &[LanguageRow],
     declared: &dyn Fn(&str) -> String,

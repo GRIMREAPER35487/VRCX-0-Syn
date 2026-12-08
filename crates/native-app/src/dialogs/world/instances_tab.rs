@@ -7,15 +7,16 @@ use std::collections::HashSet;
 use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant};
-use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::overlay::{MenuEntry, MenuItem};
+use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry, MenuItem};
 use vrcx_0_native_kit::page::{toolbar_filter_menu, toolbar_refresh_button, toolbar_toggle};
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::{actions, num, s, strings, WorldDialog};
 use crate::entity::actions::open_user;
 use crate::entity::instance::{
-    language_name, language_rows, ActionVariant, InstanceActionBar, InstanceTarget, SummaryOrder,
+    language_badges, language_name, language_rows, ActionVariant, InstanceActionBar,
+    InstanceTarget, SummaryOrder,
 };
 use crate::entity::location::{access_label, region_code_badge, resolve_region};
 use crate::entity::user::{image_url, status_dot, trust_color, AvatarSize, UserListItem};
@@ -576,11 +577,43 @@ fn instance_row(
     let p = theme(cx).palette().clone();
     let world_name = s(d.world.as_ref(), "name").to_string();
     let title = row_title(row, d, cx);
-    let languages = language_rows(row.detail.as_ref(), &|k| language_name(k, cx))
-        .iter()
-        .map(|r| r.text())
-        .collect::<Vec<_>>()
-        .join(", ");
+    // `WorldInstanceLanguage`: the first badge's language and "+N", with
+    // every badge's tooltip.
+    let language_rows = language_rows(row.detail.as_ref(), &|k| language_name(k, cx));
+    let badges = language_badges(
+        &language_rows,
+        &|languages| {
+            t_with(
+                "dialog.world.instances.languages_declared",
+                &[("languages", languages.to_string())],
+                cx,
+            )
+            .to_string()
+        },
+        &|languages| {
+            t_with(
+                "dialog.world.instances.languages_current",
+                &[("languages", languages.to_string())],
+                cx,
+            )
+            .to_string()
+        },
+    );
+    let languages = badges.first().map(|first| {
+        let more = badges.len() - 1;
+        let label = language_name(&first.code, cx).to_string();
+        let label = if more > 0 {
+            format!("{label} +{more}")
+        } else {
+            label
+        };
+        let tooltip = badges
+            .iter()
+            .map(|b| b.tooltip.clone())
+            .collect::<Vec<_>>()
+            .join(" \u{b7} ");
+        (label, tooltip)
+    });
     let place = Place::parse(&row.location);
     let target = InstanceTarget {
         location: row.location.clone(),
@@ -630,15 +663,17 @@ fn instance_row(
                         .min_w_0()
                         .items_center()
                         .gap(px(12.))
-                        .when(!languages.is_empty(), |el| {
-                            el.child(
+                        .when_some(languages, |el, (label, tooltip)| {
+                            el.child(hint_tooltip(
+                                SharedString::from(format!("world-dialog-language-{index}")),
                                 div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_size(px(13.))
+                                    .flex_none()
+                                    .whitespace_nowrap()
+                                    .text_size(px(12.))
                                     .text_color(p.get("muted-foreground"))
-                                    .child(languages),
-                            )
+                                    .child(label),
+                                tooltip,
+                            ))
                         })
                         .child(bar),
                 ),

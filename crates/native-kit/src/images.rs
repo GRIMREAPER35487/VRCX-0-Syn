@@ -23,8 +23,9 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::scale::px;
 use gpui::{
-    div, img, prelude::*, px, AnyElement, App, Global, ImageSource, ObjectFit, RenderImage,
+    div, img, prelude::*, AnyElement, App, Global, ImageSource, ObjectFit, RenderImage,
     SharedString, Window,
 };
 use image::{Frame, ImageReader};

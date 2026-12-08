@@ -15,7 +15,6 @@ use super::batch::Target;
 use super::membership::{Action, Kind, MembershipRow};
 use super::rows::{GroupRow, SectionKey, Visibility};
 use super::MyGroupsPage;
-use crate::entity::actions;
 use crate::entity::user::image_url;
 
 /// The group icon, `EntityAvatar kind="group"`.
@@ -61,7 +60,25 @@ fn meta_line(group: &GroupRow) -> String {
 
 impl MyGroupsPage {
     fn open_group_dialog(group: &GroupRow, window: &mut gpui::Window, cx: &mut gpui::App) {
-        actions::open_group((group.id.clone(), group.name.clone()), window, cx);
+        // `openGroupDialog({ groupId, title, seedData: group })`: the card's
+        // own record shows while the remote one loads.
+        let seed = serde_json::json!({
+            "id": group.id,
+            "groupId": group.id,
+            "name": group.name,
+            "shortCode": group.short_code,
+            "discriminator": group.discriminator,
+            "memberCount": group.member_count,
+            "iconUrl": group.icon_url,
+            "bannerUrl": group.banner_url,
+            "ownerId": group.owner_id,
+        });
+        crate::dialogs::group::open_seeded(
+            (group.id.clone(), group.name.clone()),
+            Some(seed),
+            window,
+            cx,
+        );
     }
 
     /// `MyGroupCard`.

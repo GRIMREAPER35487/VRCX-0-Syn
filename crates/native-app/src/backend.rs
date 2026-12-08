@@ -66,6 +66,9 @@ impl Backend {
         let (tx, rx) = mpsc::unbounded_channel();
         host.set_runtime_event_sink(ChannelSink(tx));
         host.set_runtime_host_actions(NativeHostActions);
+        host.set_notification_desktop_notifier(Arc::new(
+            crate::platform::desktop_notifier::NativeDesktopNotifier,
+        ));
         host.start_telemetry_runtime();
         host.start_data_services();
         host.start_game_services();

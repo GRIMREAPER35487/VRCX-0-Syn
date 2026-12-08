@@ -460,6 +460,7 @@ pub fn host(cx: &mut App) -> Option<AnyElement> {
     let body = div().flex().flex_col().gap(px(24.)).children(sections);
     Some(
         Sheet::new(&handle, t("shortcuts.title", cx))
+            .inset()
             .body(body)
             .into_any_element(),
     )

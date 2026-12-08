@@ -32,6 +32,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 use crate::entity::actions;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::TimestampText;
+use crate::feed::table_store::TableStore;
 use crate::session::Session;
 
 /// `moderationTypes` (`shared/constants/moderation.ts`).
@@ -47,19 +48,10 @@ const TYPES: [&str; 8] = [
 ];
 /// `MODERATION_TYPE_FILTERS_CONFIG_KEY`.
 const TYPE_FILTERS_KEY: &str = "VRCX_playerModerationTableFilters";
-/// The hidden columns. The WebView keeps them in localStorage; the native
-/// app stores them in config under its own key.
-const HIDDEN_COLUMNS_KEY: &str = "VRCX_nativeModerationHiddenColumns";
-/// `MODERATION_COLUMN_IDS`.
-const COLUMN_IDS: [&str; 7] = [
-    "spacer",
-    "created",
-    "type",
-    "sourceDisplayName",
-    "targetDisplayName",
-    "action",
-    "trailing",
-];
+/// The table's storage id (`getDataTableStorageKey('moderation')`) and the
+/// columns it sorts by (`MODERATION_SORTING_COLUMN_IDS`).
+const TABLE_ID: &str = "moderation";
+const SORT_IDS: [&str; 5] = ["spacer", "created", "type", "action", "trailing"];
 
 /// `RemoteModerationRow`.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -225,8 +217,8 @@ pub struct ModerationPage {
     query: String,
     /// `deletingModerationKey`, shared with the action cells.
     deleting: Rc<RefCell<String>>,
-    /// The hidden columns as last saved; `None` until read.
-    hidden_cols: Option<Vec<bool>>,
+    /// The saved column layout and sorting (`readModerationPersistedState`).
+    store: TableStore,
     _subs: Vec<Subscription>,
 }
 
@@ -240,10 +232,11 @@ impl ModerationPage {
                 .sort_by("created", true)
                 .order_lock(false)
         });
+        let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
-            cx.observe(&table, |page, _, cx| {
-                page.save_hidden_columns(cx);
+            cx.observe(&table, |page, table, cx| {
+                page.store.changed(&table, &page.session, cx);
                 cx.notify()
             }),
             cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
@@ -270,7 +263,7 @@ impl ModerationPage {
             filters_ready: false,
             query: String::new(),
             deleting,
-            hidden_cols: None,
+            store,
             _subs: subs,
         };
         page.on_session(cx);
@@ -448,6 +441,7 @@ impl ModerationPage {
             return;
         };
         self.filters_ready = true;
+        let saved_table = self.store.read(&self.session, cx);
         cx.spawn(async move |this, cx| {
             let values = backend
                 .call(|h| h.local_data().config_list_values())
@@ -462,50 +456,22 @@ impl ModerationPage {
                     .map(|e| e.value.clone())
             };
             let types = parse_types(&get(TYPE_FILTERS_KEY).unwrap_or_else(|| "[]".into()));
-            let hidden: Vec<String> = get(HIDDEN_COLUMNS_KEY)
-                .and_then(|v| serde_json::from_str(&v).ok())
-                .unwrap_or_default();
+            let saved = match saved_table {
+                Some(read) => read.await,
+                None => Value::Null,
+            };
             let _ = this.update(cx, |page, cx| {
                 page.selected_types = types;
                 page.table.update(cx, |t, _| {
-                    for (c, id) in COLUMN_IDS.iter().enumerate() {
-                        t.set_hidden(c, hidden.iter().any(|h| h == id));
-                    }
+                    let size = t.rows_per_page();
+                    page.store.apply(&saved, &[size], size, t);
                 });
-                page.hidden_cols = Some(page.hidden_now(cx));
                 page.on_session(cx);
                 page.sync_table(cx);
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    fn hidden_now(&self, cx: &App) -> Vec<bool> {
-        let t = self.table.read(cx);
-        (0..COLUMN_IDS.len()).map(|c| t.is_hidden(c)).collect()
-    }
-
-    /// Stores the column menu's choices when they change (once read).
-    fn save_hidden_columns(&mut self, cx: &mut Context<Self>) {
-        let Some(saved) = &self.hidden_cols else {
-            return;
-        };
-        let now = self.hidden_now(cx);
-        if *saved == now {
-            return;
-        }
-        let ids: Vec<&str> = COLUMN_IDS
-            .iter()
-            .zip(&now)
-            .filter(|(_, h)| **h)
-            .map(|(id, _)| *id)
-            .collect();
-        let json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into());
-        self.hidden_cols = Some(now);
-        self.session.update(cx, |s, cx| {
-            s.set_config(vec![(HIDDEN_COLUMNS_KEY, json)], cx)
-        });
     }
 
     fn save_types(&self, cx: &mut Context<Self>) {
@@ -862,6 +828,7 @@ impl ModerationPage {
         DataTable::new("moderation-table", &self.table)
             .virtualized()
             .unpaginated()
+            .back_to_top(t("view.moderation.label.back_to_top", cx))
             .striped(striped)
             .empty(Self::empty_state(
                 t(

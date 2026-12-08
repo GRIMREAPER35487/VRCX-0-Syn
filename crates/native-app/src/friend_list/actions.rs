@@ -353,7 +353,7 @@ impl FriendListPage {
         let Some((owner, endpoint)) = self.user_and_endpoint(cx) else {
             return;
         };
-        if self.is_mutual_fetching(cx) {
+        if self.is_mutual_fetching(cx) || crate::mutual_graph::context::room_scan_running() {
             return;
         }
         let opted_out = self

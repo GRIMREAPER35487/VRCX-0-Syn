@@ -514,23 +514,18 @@ fn open_history_item(item: &BrowseHistoryItemOutput, window: &mut Window, cx: &m
     let title = item.title.clone();
     match item.entity_kind {
         BrowseHistoryEntityKind::User => actions::open_user((id, title), window, cx),
-        BrowseHistoryEntityKind::World => actions::open_world(
+        BrowseHistoryEntityKind::World => crate::dialogs::world::open_seeded(
             WorldTarget {
-                target: id,
-                title,
+                target: id.clone(),
+                title: title.clone(),
                 ..Default::default()
             },
+            Some(history_seed(&id, &title, &item.image_url)),
             window,
             cx,
         ),
         BrowseHistoryEntityKind::Avatar => {
-            let seed = json!({
-                "id": id,
-                "name": title,
-                "displayName": title,
-                "thumbnailImageUrl": item.image_url,
-                "iconUrl": item.image_url,
-            });
+            let seed = history_seed(&id, &title, &item.image_url);
             actions::open_avatar(
                 AvatarTarget {
                     avatar_id: id,
@@ -541,8 +536,22 @@ fn open_history_item(item: &BrowseHistoryItemOutput, window: &mut Window, cx: &m
                 cx,
             )
         }
-        BrowseHistoryEntityKind::Group => actions::open_group((id, title), window, cx),
+        BrowseHistoryEntityKind::Group => {
+            let seed = history_seed(&id, &title, &item.image_url);
+            crate::dialogs::group::open_seeded((id, title), Some(seed), window, cx)
+        }
     }
+}
+
+/// `openHistoryItem`'s `seedData`.
+fn history_seed(id: &str, title: &str, image_url: &str) -> serde_json::Value {
+    json!({
+        "id": id,
+        "name": title,
+        "displayName": title,
+        "thumbnailImageUrl": image_url,
+        "iconUrl": image_url,
+    })
 }
 
 // ---------------------------------------------------------------- Drawing

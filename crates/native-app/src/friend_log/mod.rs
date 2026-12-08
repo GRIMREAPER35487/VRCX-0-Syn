@@ -41,7 +41,7 @@ use vrcx_0_native_kit::page::{
     toolbar_status, toolbar_views, ToolbarFilterChips, ToolbarSearch,
 };
 use vrcx_0_native_kit::theme::{text, theme};
-use vrcx_0_native_kit::virtual_list::{row_content, VirtualList, VirtualListState};
+use vrcx_0_native_kit::virtual_list::{row_content, ColumnHeader, VirtualList, VirtualListState};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use self::cells::{delete_action, type_indicator, type_label, user_cell, Shared};
@@ -52,26 +52,15 @@ use self::logic::{
 };
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::TimestampText;
+use crate::feed::table_store::TableStore;
 use crate::session::Session;
 
 /// The saved type filters (`friendLogTableFilters`).
 const TYPE_FILTERS_KEY: &str = "VRCX_friendLogTableFilters";
-/// The hidden columns. The WebView keeps them in localStorage; the native
-/// app stores them in config under its own key.
-const HIDDEN_COLUMNS_KEY: &str = "VRCX_nativeFriendLogHiddenColumns";
-/// `COLUMN_IDS`.
-const COLUMN_IDS: [&str; 6] = [
-    "spacer",
-    "created_at",
-    "type",
-    "displayName",
-    "action",
-    "trailing",
-];
-const COL_DATE: usize = 1;
-const COL_TYPE: usize = 2;
-const COL_NAME: usize = 3;
-const COL_ACTION: usize = 4;
+/// The table's storage id (`getDataTableStorageKey('friendLog')`) and the
+/// columns it sorts by (`DATE_AND_TYPE_SORT_COLUMN_IDS`).
+const TABLE_ID: &str = "friendLog";
+const SORT_IDS: [&str; 2] = ["created_at", "type"];
 /// `LOOKUP_LIMIT`: names asked for at once.
 const LOOKUP_LIMIT: usize = 100;
 /// How long after a friend change the history is read again.
@@ -134,10 +123,8 @@ pub struct FriendLogPage {
     /// friends added, removed or changed (`useFriendLogStore.revision`).
     roster_rev: u64,
     roster_sig: Option<u64>,
-    /// The hidden columns as last saved; `None` until read.
-    hidden_cols: Option<Vec<bool>>,
-    /// The table's page size as last set here.
-    page_size: usize,
+    /// The saved column layout, sorting and page size.
+    store: TableStore,
     _subs: Vec<Subscription>,
 }
 
@@ -150,15 +137,19 @@ impl FriendLogPage {
         );
         let shared: Rc<Shared> = Rc::default();
         let columns = Self::columns(&session, &shared, cx);
-        let table =
-            cx.new(|_| DataTableState::new(columns, Vec::new()).page_size(DEFAULT_PAGE_SIZES[1]));
+        let table = cx.new(|_| {
+            DataTableState::new(columns, Vec::new())
+                .page_size(DEFAULT_PAGE_SIZES[1])
+                .order_lock(false)
+        });
+        let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
         let subs = vec![
             on_search_commit(&search, true, window, cx, |page, text, _, cx| {
                 page.commit_search(text, cx)
             }),
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
-            cx.observe(&table, |page, _, cx| {
-                page.save_hidden_columns(cx);
+            cx.observe(&table, |page, table, cx| {
+                page.store.changed(&table, &page.session, cx);
                 cx.notify()
             }),
         ];
@@ -198,8 +189,7 @@ impl FriendLogPage {
             name_counter: 0,
             roster_rev: 0,
             roster_sig: None,
-            hidden_cols: None,
-            page_size: DEFAULT_PAGE_SIZES[1],
+            store,
             _subs: subs,
         };
         page.on_session(cx);
@@ -390,6 +380,7 @@ impl FriendLogPage {
             return;
         };
         self.hydrating = true;
+        let saved_table = self.store.read(&self.session, cx);
         cx.spawn(async move |this, cx| {
             let values = backend
                 .call(|h| h.local_data().config_list_values())
@@ -404,21 +395,17 @@ impl FriendLogPage {
                     .map(|e| e.value.clone())
             };
             let types = parse_type_filters(&get(TYPE_FILTERS_KEY).unwrap_or_else(|| "[]".into()));
-            let hidden: Vec<String> = get(HIDDEN_COLUMNS_KEY)
-                .and_then(|v| serde_json::from_str(&v).ok())
-                .unwrap_or_default();
+            let saved = match saved_table {
+                Some(read) => read.await,
+                None => Value::Null,
+            };
             let _ = this.update(cx, |page, cx| {
                 page.hydrated = true;
                 page.selected_types = types;
-                let (_, size) = page.page_sizes(cx);
-                page.page_size = size;
+                let (sizes, size) = page.page_sizes(cx);
                 page.table.update(cx, |t, _| {
-                    t.set_page_size(size);
-                    for (c, id) in COLUMN_IDS.iter().enumerate() {
-                        t.set_hidden(c, hidden.iter().any(|h| h == id));
-                    }
+                    page.store.apply(&saved, &sizes, size, t);
                 });
-                page.hidden_cols = Some(page.hidden_now(cx));
                 page.on_session(cx);
             });
         })
@@ -442,33 +429,6 @@ impl FriendLogPage {
             sizes.clone(),
             resolve_page_size(size, &sizes, DEFAULT_PAGE_SIZES[1]),
         )
-    }
-
-    fn hidden_now(&self, cx: &App) -> Vec<bool> {
-        let t = self.table.read(cx);
-        (0..COLUMN_IDS.len()).map(|c| t.is_hidden(c)).collect()
-    }
-
-    /// Stores the column menu's choices when they change (once read).
-    fn save_hidden_columns(&mut self, cx: &mut Context<Self>) {
-        let Some(saved) = &self.hidden_cols else {
-            return;
-        };
-        let now = self.hidden_now(cx);
-        if *saved == now {
-            return;
-        }
-        let ids: Vec<&str> = COLUMN_IDS
-            .iter()
-            .zip(&now)
-            .filter(|(_, h)| **h)
-            .map(|(id, _)| *id)
-            .collect();
-        let json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into());
-        self.hidden_cols = Some(now);
-        self.session.update(cx, |s, cx| {
-            s.set_config(vec![(HIDDEN_COLUMNS_KEY, json)], cx)
-        });
     }
 
     fn save_types(&self, cx: &mut Context<Self>) {
@@ -1220,52 +1180,27 @@ impl FriendLogPage {
 
     /// `FriendLogVirtualList`.
     fn live_list(&self, commands: LogFilterCommands, cx: &mut Context<Self>) -> AnyElement {
-        let p = theme(cx).palette().clone();
         let s = self.session.read(cx);
         let striped = s.pref_bool("dataTableStriped", false);
         let compact = s.pref_str("tableDensity") == "compact";
         let row_h = if compact { 32. } else { 40. };
         let header_h = if compact { 28. } else { 32. };
         self.table.update(cx, |t, _| t.set_compact(compact));
+        let pad = if compact { 8. } else { 12. };
+        // The table's visible columns, in its order (`getVisibleLeafColumns`).
         let table = self.table.read(cx);
-        let shown: [bool; 6] = std::array::from_fn(|c| !table.is_hidden(c));
-        let widths: [f32; 6] = std::array::from_fn(|c| table.width(c));
-        let min_width: f32 = (0..6).filter(|&c| shown[c]).map(|c| widths[c]).sum();
-
-        let header_cell = |label: SharedString, w: Option<f32>| {
-            div()
-                .px(px(12.))
-                .min_w(px(0.))
-                .truncate()
-                .map(|el| match w {
-                    Some(w) => el.w(px(w)).flex_none(),
-                    None => el.flex_1(),
-                })
-                .child(label)
-        };
-        let labels = [
-            SharedString::default(),
-            t("table.friendLog.date", cx),
-            t("table.friendLog.type", cx),
-            t("table.friendLog.user", cx),
-            t("table.friendLog.action", cx),
-            SharedString::default(),
-        ];
-        let header = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(header_h))
-            .text_size(px(text::XS))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.get("vrcx-0-table-header-foreground"))
-            .children((0..6).filter(|&c| shown[c]).map(|c| {
-                if c == 0 || c == 5 {
-                    div().w(px(widths[c])).flex_none()
-                } else {
-                    header_cell(labels[c].clone(), (c != COL_NAME).then_some(widths[c]))
-                }
-            }));
+        let stretch = table.stretch_column_id();
+        let columns: Vec<(SharedString, f32, bool)> = table
+            .visible_column_ids()
+            .into_iter()
+            .map(|id| {
+                let width = table.width_of(&id).unwrap_or(0.);
+                let stretches = stretch.as_ref() == Some(&id);
+                (id, width, stretches)
+            })
+            .collect();
+        let min_width: f32 = columns.iter().map(|c| c.1).sum();
+        let header = ColumnHeader::new("fl-header", &self.table);
 
         let page = cx.entity().downgrade();
         let (ordered, shared, session, commands) = (
@@ -1285,48 +1220,43 @@ impl FriendLogPage {
             let muted = p.get("muted-foreground");
             let owner = shared.owner.borrow().clone();
             let key = row.key(&owner);
-            let cell = |w: Option<f32>| {
-                div()
-                    .px(px(12.))
-                    .min_w(px(0.))
-                    .overflow_hidden()
-                    .map(|el| match w {
-                        Some(w) => el.w(px(w)).flex_none(),
-                        None => el.flex_1(),
-                    })
-            };
             let mut line = row_content(row_h)
                 .id(SharedString::from(format!("fl-line-{key}")))
                 .border_b_1()
                 .border_color(p.get("vrcx-0-table-divider"))
                 .text_size(px(text::SM))
                 .hover(|st| st.bg(p.get("vrcx-0-table-row-hover-surface")));
-            if shown[0] {
-                line = line.child(div().w(px(widths[0])).flex_none());
-            }
-            if shown[COL_DATE] {
-                line = line.child(
-                    cell(Some(widths[COL_DATE]))
+            for (id, width, stretches) in columns.iter() {
+                let cell = || {
+                    div().px(px(pad)).min_w(px(0.)).overflow_hidden().map(|el| {
+                        if *stretches {
+                            el.flex_1().min_w(px(*width))
+                        } else {
+                            el.w(px(*width)).flex_none()
+                        }
+                    })
+                };
+                line = line.child(match &**id {
+                    "created_at" => cell()
                         .truncate()
                         .text_color(muted)
                         .font_features(vrcx_0_native_kit::theme::text_features(&["tnum"]))
-                        .child(date_cell(&row)),
-                );
-            }
-            if shown[COL_TYPE] {
-                line =
-                    line.child(cell(Some(widths[COL_TYPE])).child(type_indicator(&row.kind, cx)));
-            }
-            if shown[COL_NAME] {
-                line = line.child(cell(None).child(user_cell(format!("fl-c-{key}"), &row, cx)));
-            }
-            if shown[COL_ACTION] {
-                line = line.child(cell(Some(widths[COL_ACTION])).child(delete_action(
-                    &row, &shared, &session, &row_page, window, cx,
-                )));
-            }
-            if shown[5] {
-                line = line.child(div().w(px(widths[5])).flex_none());
+                        .child(date_cell(&row))
+                        .into_any_element(),
+                    "type" => cell()
+                        .child(type_indicator(&row.kind, cx))
+                        .into_any_element(),
+                    "displayName" => cell()
+                        .child(user_cell(format!("fl-c-{key}"), &row, cx))
+                        .into_any_element(),
+                    "action" => cell()
+                        .child(delete_action(
+                            &row, &shared, &session, &row_page, window, cx,
+                        ))
+                        .into_any_element(),
+                    // The spacer and trailing gutters.
+                    _ => div().w(px(*width)).flex_none().into_any_element(),
+                });
             }
             // `LogFilterContextMenu` on the row.
             let target = filter_target(&row, cx);
@@ -1421,12 +1351,11 @@ impl FriendLogPage {
         let total = self.ordered.borrow().len();
         let shown = {
             let t = self.table.read(cx);
+            let page_size = t.rows_per_page();
             if t.page_count() <= 1 {
                 total
             } else {
-                total
-                    .saturating_sub(t.page() * self.page_size)
-                    .min(self.page_size)
+                total.saturating_sub(t.page() * page_size).min(page_size)
             }
         };
         let p = theme(cx).palette().clone();

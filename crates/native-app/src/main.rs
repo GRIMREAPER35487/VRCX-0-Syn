@@ -73,7 +73,7 @@ fn main() {
     let (backend, events) = match Backend::boot() {
         Ok(booted) => booted,
         Err(error) => {
-            eprintln!("VRCX-0 native could not start: {error}");
+            dialogs::system::startup_failure::show(&error);
             std::process::exit(1);
         }
     };

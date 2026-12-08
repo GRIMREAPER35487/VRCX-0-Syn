@@ -13,8 +13,9 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::scale::px;
 use chrono::{Local, NaiveDate, Weekday};
-use gpui::{div, prelude::*, px, App, ElementId, Entity, Window};
+use gpui::{div, prelude::*, App, ElementId, Entity, Window};
 use gpui_component::input::InputState;
 
 use crate::calendar::{Calendar, CalendarState, Selection};

@@ -29,6 +29,7 @@ use super::{b, s, Load, UserDialog, OWNER_USER_ID};
 use crate::entity::actions::image_preview;
 use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
 use crate::entity::instance::language_name;
+use crate::entity::recent_action::Action as RecentAction;
 use crate::entity::text::date_prefs;
 use crate::entity::user::{image_url, status_dot, user_status_dot, DotVariant};
 use crate::roster::{status_of, Kind};
@@ -983,6 +984,18 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
     let is_moderator = b(profile, "$isModerator");
 
     let item = |label: SharedString, glyph: &str| entity_action_item(label).icon(glyph.to_string());
+    // `recentDialogShortcut(actionType)`: a clock while the action is within
+    // its cooldown.
+    let recent = |action: RecentAction| {
+        crate::entity::recent_action::is_recent(session, &d.user_id, action, cx)
+    };
+    let clock = |item: MenuItem, recent: bool| {
+        if recent {
+            item.trailing_icon("clock")
+        } else {
+            item
+        }
+    };
     let on = |f: fn(&Entity<UserDialog>, &mut Window, &mut App)| {
         let this = this.clone();
         move |window: &mut Window, cx: &mut App| f(&this, window, cx)
@@ -1111,41 +1124,56 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
             );
         } else if !friend {
             entries.push(
-                item(
-                    t("dialog.user.actions.send_friend_request", cx),
-                    "user-plus",
+                clock(
+                    item(
+                        t("dialog.user.actions.send_friend_request", cx),
+                        "user-plus",
+                    )
+                    .disabled(disabled)
+                    .on_select(request("send")),
+                    recent(RecentAction::SendFriendRequest),
                 )
-                .disabled(disabled)
-                .on_select(request("send"))
                 .into(),
             );
         }
         if friend {
             entries.push(
-                item(t("dialog.user.actions.invite", cx), "mail-plus")
-                    .disabled(disabled || !can_invite)
-                    .on_select(on(actions::invite))
-                    .into(),
-            );
-            entries.push(
-                item(t("dialog.invite_message.header", cx), "message-square-plus")
-                    .disabled(disabled || !can_invite)
-                    .on_select(on(actions::invite_with_message))
-                    .into(),
-            );
-            entries.push(
-                item(t("dialog.user.actions.request_invite", cx), "mail-question")
-                    .disabled(disabled)
-                    .on_select(on(actions::request_invite))
-                    .into(),
-            );
-            entries.push(
-                item(
-                    t("dialog.invite_request_message.header", cx),
-                    "message-square-text",
+                clock(
+                    item(t("dialog.user.actions.invite", cx), "mail-plus")
+                        .disabled(disabled || !can_invite)
+                        .on_select(on(actions::invite)),
+                    recent(RecentAction::Invite),
                 )
-                .disabled(disabled)
-                .on_select(on(actions::request_invite_with_message))
+                .into(),
+            );
+            entries.push(
+                clock(
+                    item(t("dialog.invite_message.header", cx), "message-square-plus")
+                        .disabled(disabled || !can_invite)
+                        .on_select(on(actions::invite_with_message)),
+                    recent(RecentAction::InviteMessage),
+                )
+                .into(),
+            );
+            entries.push(
+                clock(
+                    item(t("dialog.user.actions.request_invite", cx), "mail-question")
+                        .disabled(disabled)
+                        .on_select(on(actions::request_invite)),
+                    recent(RecentAction::RequestInvite),
+                )
+                .into(),
+            );
+            entries.push(
+                clock(
+                    item(
+                        t("dialog.invite_request_message.header", cx),
+                        "message-square-text",
+                    )
+                    .disabled(disabled)
+                    .on_select(on(actions::request_invite_with_message)),
+                    recent(RecentAction::RequestInviteMessage),
+                )
                 .into(),
             );
             entries.push(

@@ -153,6 +153,10 @@ impl NotificationsPage {
                             .iter()
                             .any(|i| i.state == NotificationMarkSeenItemState::RemoteFailed)
                         {
+                            page.session.update(cx, |s, cx| {
+                                s.flag_read_failure(&id);
+                                cx.notify();
+                            });
                             toast(
                                 ToastKind::Warning,
                                 t("view.notifications.toast.marked_read_locally_only", cx),
@@ -192,6 +196,10 @@ impl NotificationsPage {
             return;
         };
         self.marking_all = true;
+        self.session.update(cx, |s, cx| {
+            s.start_mark_all();
+            cx.notify();
+        });
         // `Math.max(NOTIFICATION_LIST_LOAD_LIMIT, store.rows.length)`.
         let limit = NOTIFICATION_LIST_LOAD_LIMIT.max(self.source.len() as i64);
         cx.notify();
@@ -205,6 +213,15 @@ impl NotificationsPage {
                 .await;
             let _ = this.update(cx, |page, cx| {
                 page.marking_all = false;
+                let failed = match &result {
+                    Some(Ok(done)) => done.failed_ids.clone(),
+                    _ => Vec::new(),
+                };
+                page.session.update(cx, |s, cx| {
+                    s.finish_mark_all(failed);
+                    cx.notify();
+                });
+                page.finish_mark_all_bar(cx);
                 match result {
                     Some(Ok(done)) if !done.failed_ids.is_empty() => toast(
                         ToastKind::Warning,

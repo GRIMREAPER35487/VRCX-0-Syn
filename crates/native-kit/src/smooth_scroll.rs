@@ -10,8 +10,9 @@
 
 use std::time::Instant;
 
+use crate::scale::px;
 use gpui::{
-    canvas, div, point, prelude::*, px, App, DispatchPhase, ElementId, Global, HitboxBehavior,
+    canvas, div, point, prelude::*, App, DispatchPhase, ElementId, Global, HitboxBehavior,
     HitboxId, ListState, ScrollEvent, ScrollHandle, Window,
 };
 
@@ -37,12 +38,14 @@ impl ScrollTarget {
         }
         .max(0.)
     }
+    /// `top` is in the same (zoom-scaled) pixels as `top()`/`max()`, so it
+    /// goes in unscaled.
     fn set(&self, top: f32) {
         match self {
-            Self::List(l) => l.set_offset_from_scrollbar(point(px(0.), px(-top))),
+            Self::List(l) => l.set_offset_from_scrollbar(point(gpui::px(0.), gpui::px(-top))),
             Self::Handle(h) => {
                 let x = h.offset().x;
-                h.set_offset(point(x, px(-top)));
+                h.set_offset(point(x, gpui::px(-top)));
             }
         }
     }

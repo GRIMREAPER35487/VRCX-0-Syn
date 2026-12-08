@@ -3,7 +3,8 @@
 //! the mask with the lowest penalty. The native app has no QR crate, and
 //! the device verification URL is short. `qr_view` draws a symbol.
 
-use gpui::{canvas, div, point, prelude::*, px, size, Bounds, IntoElement};
+use crate::scale::px;
+use gpui::{canvas, div, point, prelude::*, size, Bounds, IntoElement};
 
 use crate::theme::radius_lg;
 

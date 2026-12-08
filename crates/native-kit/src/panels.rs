@@ -10,10 +10,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::scale::px;
 use gpui::{
-    anchored, canvas, deferred, div, point, prelude::*, px, AnyElement, App, Axis, BoxShadow,
-    Context, CursorStyle, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Radians, SharedString,
+    anchored, canvas, deferred, div, point, prelude::*, AnyElement, App, Axis, BoxShadow, Context,
+    CursorStyle, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Radians, SharedString,
     StyleRefinement, Subscription, Task, Transformation, Window,
 };
 use gpui_base::{DialogHandle, MotionReveal};
@@ -399,6 +400,8 @@ pub struct Sheet {
     footer: Vec<AnyElement>,
     side: SheetSide,
     close_button: bool,
+    inset: bool,
+    max_width: Option<f32>,
 }
 
 impl Sheet {
@@ -411,6 +414,8 @@ impl Sheet {
             footer: Vec::new(),
             side: SheetSide::Right,
             close_button: true,
+            inset: false,
+            max_width: None,
         }
     }
     pub fn description(mut self, text: impl Into<SharedString>) -> Self {
@@ -436,10 +441,25 @@ impl Sheet {
         self.close_button = false;
         self
     }
+    /// `variant="inset"`: from `sm` (640px) up the viewport has `p-4` and
+    /// the popup floats inside it with `rounded-2xl border`, the footer
+    /// rounded to match. Under `sm` it is the default full-height sheet.
+    pub fn inset(mut self) -> Self {
+        self.inset = true;
+        self
+    }
+    /// The popup's `max-w-*` in px (default `max-w-md`, 448).
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = Some(width);
+        self
+    }
 }
 
 /// The title bar the app's overlays leave uncovered.
 const TITLE_BAR: f32 = 32.;
+/// The inset variant's `sm:p-4` and `rounded-2xl` (`--radius * 1.8`).
+const INSET_GAP: f32 = 16.;
+const INSET_RADIUS: f32 = 18.;
 
 impl RenderOnce for Sheet {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -452,7 +472,10 @@ impl RenderOnce for Sheet {
         let dark = t.is_dark();
         let p = t.palette().clone();
         let viewport = window.viewport_size();
-        let width = (f32::from(viewport.width) - 48.).min(448.);
+        let css_width = crate::scale::css(viewport.width);
+        let width = (css_width - 48.).min(self.max_width.unwrap_or(448.));
+        // `variant="inset"` applies from `sm` up (`sm:p-4`, `sm:rounded-2xl`).
+        let inset = self.inset && css_width >= 640.;
         let has_body = self.body.is_some();
         let header = div()
             .flex()
@@ -494,6 +517,8 @@ impl RenderOnce for Sheet {
                 .border_t_1()
                 .border_color(p.get("border"))
                 .bg(p.alpha("muted", 72.))
+                // `sm:**:data-[slot=sheet-footer]:rounded-b-[calc(2xl - 1px)]`.
+                .when(inset, |el| el.rounded_b(px(INSET_RADIUS - 1.)))
                 .children(self.footer)
         });
         let close = self.close_button.then(|| {
@@ -522,11 +547,25 @@ impl RenderOnce for Sheet {
             .id("sheet-popup")
             .occlude()
             .absolute()
-            .top(px(TITLE_BAR))
-            .bottom_0()
-            .map(|el| match self.side {
-                SheetSide::Right => el.right_0().border_l_1(),
-                SheetSide::Left => el.left_0().border_r_1(),
+            .top(px(if inset {
+                TITLE_BAR + INSET_GAP
+            } else {
+                TITLE_BAR
+            }))
+            .map(|el| {
+                if inset {
+                    el.bottom(px(INSET_GAP))
+                        .border_1()
+                        .rounded(px(INSET_RADIUS))
+                } else {
+                    el.bottom_0()
+                }
+            })
+            .map(|el| match (self.side, inset) {
+                (SheetSide::Right, true) => el.right(px(INSET_GAP)),
+                (SheetSide::Left, true) => el.left(px(INSET_GAP)),
+                (SheetSide::Right, false) => el.right_0().border_l_1(),
+                (SheetSide::Left, false) => el.left_0().border_r_1(),
             })
             .w(px(width))
             .flex()
@@ -739,7 +778,7 @@ impl RenderOnce for ResizablePanelGroup {
                             hit_focus.focus(window, cx);
                             let pos = if vertical { e.position.y } else { e.position.x };
                             state.update(cx, |s, cx| {
-                                s.drag = Some((ix, f32::from(pos), s.sizes.clone()));
+                                s.drag = Some((ix, crate::scale::css(pos), s.sizes.clone()));
                                 cx.notify();
                             });
                             cx.stop_propagation();
@@ -820,7 +859,7 @@ impl RenderOnce for ResizablePanelGroup {
             let state = self.state.clone();
             canvas(
                 move |bounds, _, _| {
-                    length.set(f32::from(if vertical {
+                    length.set(crate::scale::css(if vertical {
                         bounds.size.height
                     } else {
                         bounds.size.width
@@ -835,7 +874,7 @@ impl RenderOnce for ResizablePanelGroup {
                         let Some((ix, start, sizes)) = e.read(cx).drag.clone() else {
                             return;
                         };
-                        let pos = f32::from(if vertical {
+                        let pos = crate::scale::css(if vertical {
                             ev.position.y
                         } else {
                             ev.position.x
@@ -1451,7 +1490,7 @@ impl RenderOnce for Toasts {
             window.request_animation_frame();
         }
         let viewport = window.viewport_size();
-        let width = (f32::from(viewport.width) - 2. * TOAST_INSET).min(TOAST_WIDTH);
+        let width = (crate::scale::css(viewport.width) - 2. * TOAST_INSET).min(TOAST_WIDTH);
         let origin = point(
             viewport.width - px(TOAST_INSET + width),
             viewport.height - px(TOAST_INSET),
@@ -1500,7 +1539,7 @@ impl RenderOnce for Toasts {
             let measured = item.height.clone();
             let measure = canvas(
                 move |bounds, window, _| {
-                    let h = f32::from(bounds.size.height);
+                    let h = crate::scale::css(bounds.size.height);
                     if (measured.get() - h).abs() > 0.1 {
                         measured.set(h);
                         window.refresh();
@@ -1626,7 +1665,10 @@ impl RenderOnce for Toasts {
                     .shadow(shadow_lg_5(dark))
                     .on_hover(hover(&self.toaster))
                     .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
-                        let (x, y) = (f32::from(e.position.x), f32::from(e.position.y));
+                        let (x, y) = (
+                            crate::scale::css(e.position.x),
+                            crate::scale::css(e.position.y),
+                        );
                         press.update(cx, |s, cx| {
                             s.swipe_start(id, x, y);
                             cx.notify();
@@ -1703,7 +1745,10 @@ impl RenderOnce for Toasts {
                     }
                     let e = toaster.clone();
                     window.on_mouse_event(move |ev: &MouseMoveEvent, _, _, cx| {
-                        let (x, y) = (f32::from(ev.position.x), f32::from(ev.position.y));
+                        let (x, y) = (
+                            crate::scale::css(ev.position.x),
+                            crate::scale::css(ev.position.y),
+                        );
                         e.update(cx, |s, cx| {
                             s.swipe_move(x, y);
                             cx.notify();
@@ -2186,6 +2231,9 @@ pub struct ComboboxState {
     filter: Option<String>,
     input: Entity<InputState>,
     on_change: Option<PickFn>,
+    /// Sample text drawn after each value, in the value's own font
+    /// (`ComboboxItem`'s `Aa 中 あ 한` of the custom font dialog).
+    preview: Option<SharedString>,
     _input: Subscription,
 }
 
@@ -2218,11 +2266,26 @@ impl ComboboxState {
             filter: None,
             input,
             on_change: None,
+            preview: None,
             _input: sub,
         }
     }
     pub fn selected(&self) -> Option<usize> {
         self.selected
+    }
+    /// Draws `sample` after every value, in that value taken as a font
+    /// family name, muted and not shrinking (the label truncates).
+    pub fn font_preview(&mut self, sample: impl Into<SharedString>) {
+        self.preview = Some(sample.into());
+    }
+    /// Clears the choice and the field (`showClear`); does not call
+    /// `on_change`.
+    pub fn clear(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.selected = None;
+        self.input
+            .update(cx, |s, cx| s.set_value(String::new(), window, cx));
+        self.set_open(false);
+        cx.notify();
     }
     pub fn on_change(&mut self, f: impl Fn(usize, &mut Window, &mut App) + 'static) {
         self.on_change = Some(Rc::new(f));
@@ -2348,7 +2411,31 @@ impl RenderOnce for Combobox {
                         .when(s.highlighted == Some(pos), |el| {
                             el.bg(dp.alpha("foreground", 10.))
                         })
-                        .child(s.items[item].clone())
+                        .child(match &s.preview {
+                            Some(sample) => div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .w_full()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.))
+                                        .overflow_hidden()
+                                        .text_ellipsis()
+                                        .whitespace_nowrap()
+                                        .child(s.items[item].clone()),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_color(dp.get("muted-foreground"))
+                                        .font_family(s.items[item].clone())
+                                        .child(sample.clone()),
+                                )
+                                .into_any_element(),
+                            None => s.items[item].clone().into_any_element(),
+                        })
                         .when(s.selected == Some(item), |el| {
                             el.child(
                                 div()

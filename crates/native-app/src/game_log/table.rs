@@ -24,16 +24,6 @@ use crate::entity::text::TimestampText;
 use crate::entity::user::affinity_badge;
 use crate::session::Session;
 
-/// The columns in table order, by id (`GAME_LOG_COLUMN_IDS`).
-pub const COLUMN_IDS: [&str; 6] = [
-    "spacer",
-    "created_at",
-    "type",
-    "displayName",
-    "detail",
-    "action",
-];
-
 /// `useGameLogColumns`.
 pub fn columns(
     session: &Entity<Session>,

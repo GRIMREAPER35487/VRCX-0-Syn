@@ -11,6 +11,8 @@ pub(crate) mod cells;
 mod columns;
 mod columns_manager;
 mod diff;
+mod first_run_tip;
+pub(crate) mod table_store;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -46,7 +48,7 @@ use vrcx_0_native_kit::page::{
     toolbar_segmented, toolbar_views, LeadingChip, SegmentOption, ToolbarFilterChips, SM,
 };
 use vrcx_0_native_kit::theme::{text, theme};
-use vrcx_0_native_kit::virtual_list::{row_content, VirtualList, VirtualListState};
+use vrcx_0_native_kit::virtual_list::{row_content, ColumnHeader, VirtualList, VirtualListState};
 
 use self::cells::{
     detail_cell, display_name, expanded_cell, filter_target, time_cell, type_cell, user_id_of,
@@ -54,6 +56,8 @@ use self::cells::{
 };
 use crate::entity::text::date_prefs;
 use crate::session::Session;
+
+use self::table_store::TableStore;
 
 /// `FEED_PAGE_SIZE`.
 const PAGE_SIZE: usize = 80;
@@ -92,15 +96,14 @@ fn filter_of(name: &str) -> Option<FeedFilter> {
 /// The data columns (`useFeedColumns`) as table columns: date 96 (150
 /// when searching), user 180, type 150 (TanStack's default), detail the
 /// rest. The expander sits before them.
-const COL_DATE: usize = 1;
-const COL_USER: usize = 2;
-const COL_TYPE: usize = 3;
 const EXPANDER: f32 = 40.;
-/// The columns in table order, by id.
-const COLUMN_IDS: [&str; 5] = ["expander", "created_at", "displayName", "type", "detail"];
-/// The hidden Feed columns. The WebView keeps them in localStorage; the
-/// native app stores them in config under its own key.
-const HIDDEN_COLUMNS_KEY: &str = "VRCX_nativeFeedHiddenColumns";
+/// `FeedColumns`' date width in the live list and in the search results.
+const DATE_WIDTH: f32 = 96.;
+const DATE_WIDTH_SEARCH: f32 = 150.;
+/// The table's storage id (`getDataTableStorageKey('feed')`) and the
+/// columns it sorts by (`FEED_TABLE_SORT_COLUMN_IDS`).
+const TABLE_ID: &str = "feed";
+const SORT_IDS: [&str; 3] = ["created_at", "type", "displayName"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Load {
@@ -176,8 +179,12 @@ pub struct FeedPage {
     hidden_for: Vec<String>,
     /// The results table needs the new rows.
     table_dirty: bool,
-    /// The hidden columns as last saved; `None` until read.
-    hidden_cols: Option<Vec<bool>>,
+    /// The saved column layout, sorting and page size.
+    store: TableStore,
+    /// `FeedFirstRunTip`: shown, dismissed, and the user it was checked for.
+    tip: bool,
+    tip_dismissed: bool,
+    tip_checked_for: Option<SharedString>,
     /// Columns mode (`FeedColumnsMode`) and the saved view mode.
     columns: Entity<columns::FeedColumns>,
     _subs: Vec<Subscription>,
@@ -218,13 +225,18 @@ impl FeedPage {
             });
         });
         let columns = Self::columns(&session, cx);
-        let table = cx.new(|_| DataTableState::new(columns, Vec::new()).page_size(20));
+        let table = cx.new(|_| {
+            DataTableState::new(columns, Vec::new())
+                .page_size(20)
+                .order_lock(false)
+        });
+        let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
         let columns_view = cx.new(|cx| columns::FeedColumns::new(session.clone(), cx));
         let subs = vec![
             cx.observe(&columns_view, |_, _, cx| cx.notify()),
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
-            cx.observe(&table, |page, _, cx| {
-                page.save_hidden_columns(cx);
+            cx.observe(&table, |page, table, cx| {
+                page.store.changed(&table, &page.session, cx);
                 cx.notify()
             }),
         ];
@@ -257,7 +269,10 @@ impl FeedPage {
             arrivals: Rc::default(),
             hidden_for: Vec::new(),
             table_dirty: false,
-            hidden_cols: None,
+            store,
+            tip: false,
+            tip_dismissed: false,
+            tip_checked_for: None,
             columns: columns_view,
             _subs: subs,
         };
@@ -281,7 +296,7 @@ impl FeedPage {
             .fixed()
             .always_shown()
             .cell(|row, open, _, cx| expander(row, open, cx)),
-            Column::new("created_at", t("table.feed.date", cx), 150., created).cell(
+            Column::new("created_at", t("table.feed.date", cx), DATE_WIDTH, created).cell(
                 |row, _, _, _| {
                     let id = format!("feed-t-{}", row_id(row));
                     time_cell(id.into(), row, DateFilter::Short)
@@ -375,6 +390,7 @@ impl FeedPage {
             _ => {}
         }
         self.refresh_candidates(cx);
+        self.check_first_run_tip(cx);
         cx.notify();
     }
 
@@ -385,6 +401,7 @@ impl FeedPage {
             return;
         };
         self.prefs_ready = true;
+        let saved_table = self.store.read(&self.session, cx);
         cx.spawn(async move |this, cx| {
             let values = backend
                 .call(|h| h.local_data().config_list_values())
@@ -405,49 +422,86 @@ impl FeedPage {
                 .filter_map(|n| filter_of(n))
                 .collect();
             let vip = get("VRCX_feedTableVIPFilter").is_some_and(|v| v == "true");
-            let hidden: Vec<String> = get(HIDDEN_COLUMNS_KEY)
-                .and_then(|v| serde_json::from_str(&v).ok())
-                .unwrap_or_default();
+            let saved = match saved_table {
+                Some(read) => read.await,
+                None => Value::Null,
+            };
             let _ = this.update(cx, |page, cx| {
                 page.filters = normalize_filters(filters);
                 page.favorites_only = vip;
+                let (sizes, size) = page.page_sizes(cx);
                 page.table.update(cx, |t, _| {
-                    for (c, id) in COLUMN_IDS.iter().enumerate() {
-                        t.set_hidden(c, hidden.iter().any(|h| h == id));
-                    }
+                    page.store.apply(&saved, &sizes, size, t);
                 });
-                page.hidden_cols = Some(page.hidden_now(cx));
                 page.on_session(cx);
             });
         })
         .detach();
     }
 
-    fn hidden_now(&self, cx: &App) -> Vec<bool> {
-        let t = self.table.read(cx);
-        (0..COLUMN_IDS.len()).map(|c| t.is_hidden(c)).collect()
+    /// `sanitizeFeedPageSizes` of `tablePageSizes` and the starting size
+    /// (`tablePageSize`, 20, resolved against them).
+    fn page_sizes(&self, cx: &App) -> (Vec<usize>, usize) {
+        let prefs = &self.session.read(cx).preferences;
+        let mut sizes: Vec<usize> = prefs
+            .get("tablePageSizes")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_i64)
+                    .filter(|n| *n > 0 && *n <= 1000)
+                    .map(|n| n as usize)
+                    .collect()
+            })
+            .unwrap_or_default();
+        sizes.sort_unstable();
+        sizes.dedup();
+        if sizes.is_empty() {
+            sizes = PAGE_SIZES.to_vec();
+        }
+        let size = prefs
+            .get("tablePageSize")
+            .and_then(Value::as_i64)
+            .unwrap_or(20);
+        let fallback = sizes.get(1).copied().unwrap_or(PAGE_SIZES[1]);
+        let size = table_store::resolve_page_size(Some(size), &sizes, fallback);
+        (sizes, size)
     }
 
-    /// Stores the column menu's choices when they change (once read).
-    fn save_hidden_columns(&mut self, cx: &mut Context<Self>) {
-        let Some(saved) = &self.hidden_cols else {
-            return;
-        };
-        let now = self.hidden_now(cx);
-        if *saved == now {
+    /// `useFirstRunTipVisibility`: once per user, the tip shows when it was
+    /// not dismissed before and the feed has no row.
+    fn check_first_run_tip(&mut self, cx: &mut Context<Self>) {
+        let user = self.session.read(cx).user_id.clone();
+        if user.is_empty() || self.tip_dismissed || self.tip_checked_for.as_ref() == Some(&user) {
             return;
         }
-        let ids: Vec<&str> = COLUMN_IDS
-            .iter()
-            .zip(&now)
-            .filter(|(_, h)| **h)
-            .map(|(id, _)| *id)
-            .collect();
-        let json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into());
-        self.hidden_cols = Some(now);
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.tip_checked_for = Some(user.clone());
+        cx.spawn(async move |this, cx| {
+            let needed = first_run_tip::needs_tip(backend, user.to_string()).await;
+            let _ = this.update(cx, |page, cx| {
+                if needed && !page.tip_dismissed && page.tip_checked_for.as_ref() == Some(&user) {
+                    page.tip = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The tip's dismiss button: hidden and remembered (`setBool`).
+    fn dismiss_tip(&mut self, cx: &mut Context<Self>) {
+        self.tip = false;
+        self.tip_dismissed = true;
         self.session.update(cx, |s, cx| {
-            s.set_config(vec![(HIDDEN_COLUMNS_KEY, json)], cx)
+            s.set_config(
+                vec![(first_run_tip::WELCOME_SEEN_KEY, "true".to_string())],
+                cx,
+            )
         });
+        cx.notify();
     }
 
     /// Saves the type filters and the favourites toggle.
@@ -1399,57 +1453,29 @@ impl FeedPage {
     }
 
     fn list(&self, cx: &mut Context<Self>, commands: LogFilterCommands) -> AnyElement {
-        let p = theme(cx).palette().clone();
         let session = self.session.read(cx);
         let striped = session.pref_bool("dataTableStriped", false);
         let compact = session.pref_str("tableDensity") == "compact";
         let row_h = if compact { 32. } else { 40. };
         let header_h = if compact { 28. } else { 32. };
-        let table = self.table.read(cx);
-        // The table's column choices drive the list too
+        let pad = if compact { 8. } else { 12. };
+        // The table's visible columns, in its order, drive the list too
         // (`table.getVisibleLeafColumns()`).
-        let shown: [bool; 5] = std::array::from_fn(|c| !table.is_hidden(c));
-        let widths: [f32; 5] = [
-            EXPANDER,
-            96.,
-            table.width(COL_USER),
-            table.width(COL_TYPE),
-            0.,
-        ];
-        let min_width: f32 = (0..4).filter(|&c| shown[c]).map(|c| widths[c]).sum::<f32>()
-            + if shown[4] { 150. } else { 0. };
-
-        let header_cell = |label: SharedString, w: Option<f32>| {
-            div()
-                .px(px(12.))
-                .min_w(px(0.))
-                .truncate()
-                .map(|el| match w {
-                    Some(w) => el.w(px(w)).flex_none(),
-                    None => el.flex_1(),
-                })
-                .child(label)
-        };
-        let labels = [
-            SharedString::default(),
-            t("table.feed.date", cx),
-            t("table.feed.user", cx),
-            t("table.feed.type", cx),
-            t("table.feed.detail", cx),
-        ];
-        let header = div()
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(header_h))
-            .text_size(px(text::XS))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.get("vrcx-0-table-header-foreground"))
-            .children(
-                (0..5)
-                    .filter(|&c| shown[c])
-                    .map(|c| header_cell(labels[c].clone(), (c < 4).then_some(widths[c]))),
-            );
+        let table = self.table.read(cx);
+        let stretch = table.stretch_column_id();
+        let columns: Vec<(SharedString, f32, bool)> = table
+            .visible_column_ids()
+            .into_iter()
+            .map(|id| {
+                let width = table.width_of(&id).unwrap_or(0.);
+                let stretches = stretch.as_ref() == Some(&id);
+                (id, width, stretches)
+            })
+            .collect();
+        let min_width: f32 = columns.iter().map(|c| c.1).sum();
+        // The day headings start under the second column.
+        let day_inset = columns.first().map_or(0., |c| c.1);
+        let header = ColumnHeader::new("feed-header", &self.table);
 
         let (rows, entries, expanded, session, arrivals) = (
             self.rows.clone(),
@@ -1476,7 +1502,7 @@ impl FeedPage {
                         .items_end()
                         .h(px(32.))
                         .pb(px(6.))
-                        .pl(px(widths[0]))
+                        .pl(px(day_inset))
                         .border_b_1()
                         .border_color(p.get("vrcx-0-table-divider"))
                         .child(
@@ -1499,16 +1525,6 @@ impl FeedPage {
                     let expands = can_expand(&row);
                     let muted = p.get("muted-foreground");
                     let group = SharedString::from(format!("feed-row-{key}"));
-                    let cell = |w: Option<f32>| {
-                        div()
-                            .px(px(12.))
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .map(|el| match w {
-                                Some(w) => el.w(px(w)).flex_none(),
-                                None => el.flex_1(),
-                            })
-                    };
                     let toggle = {
                         let (expanded, pg, key) = (expanded.clone(), pg.clone(), key.clone());
                         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| {
@@ -1535,10 +1551,19 @@ impl FeedPage {
                         .text_size(px(text::SM))
                         .hover(|st| st.bg(p.get("vrcx-0-table-row-hover-surface")))
                         .when(expands, |el| el.cursor_pointer().on_click(toggle));
-                    if shown[0] {
-                        line = line.child(
-                            div()
-                                .w(px(widths[0]))
+                    for (id, width, stretches) in columns.iter() {
+                        let cell = || {
+                            div().px(px(pad)).min_w(px(0.)).overflow_hidden().map(|el| {
+                                if *stretches {
+                                    el.flex_1().min_w(px(*width))
+                                } else {
+                                    el.w(px(*width)).flex_none()
+                                }
+                            })
+                        };
+                        line = line.child(match &**id {
+                            "expander" => div()
+                                .w(px(*width))
                                 .flex_none()
                                 .flex()
                                 .justify_center()
@@ -1564,12 +1589,9 @@ impl FeedPage {
                                                 muted,
                                             )),
                                     )
-                                }),
-                        );
-                    }
-                    if shown[COL_DATE] {
-                        line = line.child(
-                            cell(Some(widths[1]))
+                                })
+                                .into_any_element(),
+                            "created_at" => cell()
                                 .truncate()
                                 .text_color(muted)
                                 .font_features(vrcx_0_native_kit::theme::text_features(&["tnum"]))
@@ -1577,32 +1599,31 @@ impl FeedPage {
                                     format!("feed-t-{key}").into(),
                                     &row,
                                     DateFilter::Time,
-                                )),
-                        );
-                    }
-                    if shown[COL_USER] {
-                        line = line.child(cell(Some(widths[2])).child(user_link(
-                            format!("feed-u-{key}").into(),
-                            &row,
-                            &session,
-                            &commands,
-                            cx,
-                        )));
-                    }
-                    if shown[COL_TYPE] {
-                        line = line.child(
-                            cell(Some(widths[3]))
-                                .child(type_cell(row.r#type.as_deref().unwrap_or(""), cx)),
-                        );
-                    }
-                    if shown[4] {
-                        line = line.child(cell(None).child(detail_cell(
-                            format!("feed-d-{key}").into(),
-                            &row,
-                            &session,
-                            Some(&commands),
-                            cx,
-                        )));
+                                ))
+                                .into_any_element(),
+                            "displayName" => cell()
+                                .child(user_link(
+                                    format!("feed-u-{key}").into(),
+                                    &row,
+                                    &session,
+                                    &commands,
+                                    cx,
+                                ))
+                                .into_any_element(),
+                            "type" => cell()
+                                .child(type_cell(row.r#type.as_deref().unwrap_or(""), cx))
+                                .into_any_element(),
+                            "detail" => cell()
+                                .child(detail_cell(
+                                    format!("feed-d-{key}").into(),
+                                    &row,
+                                    &session,
+                                    Some(&commands),
+                                    cx,
+                                ))
+                                .into_any_element(),
+                            _ => div().w(px(*width)).flex_none().into_any_element(),
+                        });
                     }
                     // `feed-column-row-new`: the arrival surface holds,
                     // then fades from 40% of 1.4s.
@@ -1698,25 +1719,7 @@ impl FeedPage {
                 String::new()
             }
         );
-        let sizes: Vec<usize> = self
-            .session
-            .read(cx)
-            .preferences
-            .get("tablePageSizes")
-            .and_then(Value::as_array)
-            .map(|a| {
-                let mut v: Vec<usize> = a
-                    .iter()
-                    .filter_map(Value::as_u64)
-                    .map(|n| n as usize)
-                    .filter(|n| *n > 0 && *n <= 1000)
-                    .collect();
-                v.sort_unstable();
-                v.dedup();
-                v
-            })
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| PAGE_SIZES.to_vec());
+        let (sizes, _) = self.page_sizes(cx);
         let commands_holder = cx
             .try_global::<FeedCommands>()
             .map(|c| c.1.clone())
@@ -1807,6 +1810,17 @@ impl Render for FeedPage {
         if self.search_mode() {
             self.sync_table(cx);
         }
+        // `size: searchMode ? 150 : 96`: the date column's width when it
+        // has not been resized.
+        let date_width = if self.search_mode() {
+            DATE_WIDTH_SEARCH
+        } else {
+            DATE_WIDTH
+        };
+        if self.table.read(cx).default_width_of("created_at") != Some(date_width) {
+            self.table
+                .update(cx, |t, _| t.set_default_width_of("created_at", date_width));
+        }
         let toolbar = self.toolbar(window, cx);
         let body = if self.columns.read(cx).active() {
             self.columns.clone().into_any_element()
@@ -1816,8 +1830,12 @@ impl Render for FeedPage {
             self.list(cx, commands)
         };
         let _ = (display_name, user_id_of);
+        let tip = self
+            .tip
+            .then(|| first_run_tip::view(cx.entity().downgrade(), cx));
         page_scaffold(false)
             .track_focus(&self.focus)
+            .children(tip)
             .child(toolbar)
             .child(page_body().child(body))
     }

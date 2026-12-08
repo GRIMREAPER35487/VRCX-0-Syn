@@ -10,9 +10,10 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::scale::px;
 use gpui::{
-    anchored, canvas, deferred, div, point, prelude::*, px, Anchor, AnyElement, App, Bounds,
-    BoxShadow, DispatchPhase, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    anchored, canvas, deferred, div, point, prelude::*, Anchor, AnyElement, App, Bounds, BoxShadow,
+    DispatchPhase, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
     PathBuilder, Pixels, Point, SharedString, Task, Window,
 };
 use gpui_base::Popover as BasePopover;
@@ -687,13 +688,13 @@ impl FlipState {
     ) -> impl Fn(gpui_base::ResolvedPosition, Bounds<Pixels>) + 'static {
         let this = self.clone();
         move |position, trigger| {
-            let above = f32::from(trigger.top()) - offset - 8.;
-            let below = viewport_height - f32::from(trigger.bottom()) - offset - 8.;
+            let above = crate::scale::css(trigger.top()) - offset - 8.;
+            let below = viewport_height - crate::scale::css(trigger.bottom()) - offset - 8.;
             let top = choose_top(
                 prefer == Side::Top,
                 above,
                 below,
-                f32::from(position.bounds.size.height),
+                crate::scale::css(position.bounds.size.height),
             );
             this.top.set(Some(top));
         }
@@ -813,7 +814,7 @@ impl RenderOnce for Popover {
         track.0.set(false);
         let flip = flip_state(&self.id, window, cx);
         let side = self.side;
-        let viewport_height = f32::from(window.viewport_size().height);
+        let viewport_height = crate::scale::css(window.viewport_size().height);
         BasePopover::new(self.id)
             .anchor(side_anchor(flip.top(side), self.align))
             .offset(px(4.))
@@ -1886,7 +1887,7 @@ impl RenderOnce for DropdownMenu {
         let flip = flip_state(&self.id, window, cx);
         let side = self.side;
         let offset = if compact { 8. } else { 4. };
-        let viewport_height = f32::from(window.viewport_size().height);
+        let viewport_height = crate::scale::css(window.viewport_size().height);
         BasePopover::new(self.id)
             .anchor(side_anchor(flip.top(side), self.align))
             .offset(px(offset))

@@ -4,14 +4,17 @@
 //! The restore flow (`ProfileBackupDialogs.tsx`, `profileRestoreSelectionService`)
 //! is a second dialog that opens once a backup file is picked.
 //!
-//! The `profileBackupStatus` and `profileRestoreProgress` events are not
-//! forwarded to the app session, so the status is read every second while
-//! the dialog is open and a restore shows no percentage. Nothing here runs
-//! unless the user presses its button.
+//! The `profileBackupStatus` status is read every second while the dialog is
+//! open; the restore flow follows the session's `profileRestoreProgress`
+//! slice (`applyRestoreProgress`) and shows its stage and percentage. The
+//! result of a restore the previous run made is read at launch by
+//! `dialogs::system::profile_restore_result`. Nothing here runs unless the
+//! user presses its button.
 
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use gpui::{
@@ -636,9 +639,17 @@ impl ProfileBackupDialog {
         let receiver = cx.prompt_for_paths(folder_options());
         self.toggling_auto = true;
         cx.spawn_in(window, async move |this, cx| {
+            // `selectBackupFolder`: a picker that fails toasts and picks nothing.
             let picked = match receiver.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                _ => None,
+                Ok(Ok(None)) => None,
+                _ => {
+                    let _ = cx.update(|_, cx| {
+                        let title = t("profile_backup.folder_selection_failed", cx);
+                        toast(ToastKind::Error, title, cx);
+                    });
+                    None
+                }
             };
             let folder = Self::grant_folder(&backend, picked).await;
             let _ = this.update_in(cx, |d, window, cx| {
@@ -662,9 +673,17 @@ impl ProfileBackupDialog {
         };
         let receiver = cx.prompt_for_paths(folder_options());
         cx.spawn_in(window, async move |this, cx| {
+            // `selectBackupFolder`: a picker that fails toasts and picks nothing.
             let picked = match receiver.await {
                 Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                _ => None,
+                Ok(Ok(None)) => None,
+                _ => {
+                    let _ = cx.update(|_, cx| {
+                        let title = t("profile_backup.folder_selection_failed", cx);
+                        toast(ToastKind::Error, title, cx);
+                    });
+                    None
+                }
             };
             let folder = Self::grant_folder(&backend, picked).await;
             let _ = this.update_in(cx, |d, window, cx| {
@@ -893,6 +912,7 @@ impl ProfileBackupDialog {
                             d.rollback = Some(rollback_of(state));
                         }
                         if value.get("accepted").and_then(Value::as_bool) == Some(true) {
+                            dismiss_rollback_toast(cx);
                             let title = t("profile_backup.rollback_cleanup_succeeded", cx);
                             toast(ToastKind::Success, title, cx);
                         } else {
@@ -916,6 +936,77 @@ impl ProfileBackupDialog {
         })
         .detach();
     }
+}
+
+/// `PROFILE_RESTORE_ROLLBACK_TOAST_ID`.
+pub const PROFILE_RESTORE_ROLLBACK_TOAST_ID: &str = "profile-restore-rollback-retained";
+
+/// `toast.close(PROFILE_RESTORE_ROLLBACK_TOAST_ID)`.
+fn dismiss_rollback_toast(cx: &mut App) {
+    let toaster = cx
+        .try_global::<crate::entity::actions::EntityActions>()
+        .and_then(|actions| actions.toaster.clone());
+    if let Some(toaster) = toaster {
+        toaster.update(cx, |toaster, cx| {
+            toaster.dismiss_key(PROFILE_RESTORE_ROLLBACK_TOAST_ID, cx)
+        });
+    }
+}
+
+/// `confirmAndClearRollback` for a caller without the dialog (the startup
+/// restore result's toast): the confirm, then the cleanup, its toast, and
+/// the retained-rollback toast closed on success.
+pub fn confirm_and_clear_rollback(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+    let Some(backend) = session.read(cx).backend.clone() else {
+        return;
+    };
+    confirm(
+        Confirm {
+            title: t("profile_backup.rollback_cleanup_confirm_title", cx).to_string(),
+            description: t("profile_backup.rollback_cleanup_confirm_description", cx).to_string(),
+            confirm_text: t("profile_backup.clear_rollback", cx).to_string(),
+            cancel_text: t("common.actions.cancel", cx).to_string(),
+            destructive: true,
+        },
+        move |ok, _, cx| {
+            if !ok {
+                return;
+            }
+            cx.spawn(async move |cx| {
+                let outcome = backend
+                    .call(|h| {
+                        serde_json::to_value(h.profile_backup().clear_restore_rollback())
+                            .unwrap_or(Value::Null)
+                    })
+                    .await;
+                cx.update(|cx| {
+                    let accepted = outcome
+                        .as_ref()
+                        .and_then(|o| o.get("accepted"))
+                        .and_then(Value::as_bool)
+                        == Some(true);
+                    if accepted {
+                        dismiss_rollback_toast(cx);
+                        let title = t("profile_backup.rollback_cleanup_succeeded", cx);
+                        toast(ToastKind::Success, title, cx);
+                        return;
+                    }
+                    let key = outcome
+                        .as_ref()
+                        .and_then(|o| o.get("error"))
+                        .and_then(|e| e.get("code"))
+                        .and_then(Value::as_str)
+                        .map_or("profile_backup.rollback_error.io", |code| {
+                            profile_restore_rollback_error_key(code)
+                        });
+                    toast(ToastKind::Error, t(key, cx), cx);
+                });
+            })
+            .detach();
+        },
+        window,
+        cx,
+    );
 }
 
 fn rollback_of(state: &Value) -> (u32, bool) {
@@ -1463,9 +1554,61 @@ impl Validated {
     }
 }
 
+/// `lastRestoreProgressRevision`: kept for the whole run, so a progress
+/// event an earlier flow already showed is not shown again.
+static LAST_PROGRESS_REVISION: AtomicI64 = AtomicI64::new(-1);
+
+/// `RESTORE_PHASE_KEYS`.
+pub fn restore_phase_key(phase: &str) -> Option<&'static str> {
+    match phase {
+        "copyArchive" => Some("profile_backup.restore_progress_copy"),
+        "extractDatabase" => Some("profile_backup.restore_progress_extract"),
+        "checkDatabase" => Some("profile_backup.restore_progress_database_check"),
+        "verifyStaging" => Some("profile_backup.restore_progress_verify_staging"),
+        _ => None,
+    }
+}
+
+/// A `ProfileRestoreProgress` as the view needs it: the stage's label key
+/// and the percentage, when known.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RestoreProgress {
+    label_key: &'static str,
+    percent: Option<u8>,
+}
+
+/// `applyRestoreProgress`: whether `value` is newer than the last one shown
+/// and belongs to `operation` (`restoreOperationForFlow`). Returns the
+/// progress to show and records its revision.
+fn accept_progress(
+    value: &Value,
+    operation: Option<&str>,
+    last_revision: &AtomicI64,
+) -> Option<RestoreProgress> {
+    let revision = value.get("revision").and_then(Value::as_i64)?;
+    if revision <= last_revision.load(Ordering::Relaxed)
+        || operation != value.get("operation").and_then(Value::as_str)
+    {
+        return None;
+    }
+    let label_key = restore_phase_key(value.get("phase").and_then(Value::as_str)?)?;
+    last_revision.store(revision, Ordering::Relaxed);
+    Some(RestoreProgress {
+        label_key,
+        percent: value
+            .get("percent")
+            .and_then(Value::as_u64)
+            .map(|p| p.min(100) as u8),
+    })
+}
+
 struct RestoreFlow {
     session: Entity<Session>,
     flow: Flow,
+    /// `restoreProgress`.
+    progress: Option<RestoreProgress>,
+    /// Follows the session's `profileRestoreProgress` slice.
+    _progress_sub: Subscription,
     /// Shared with the dialog's `on_close`: the staged backup is discarded
     /// when the dialog closes while it waits for the confirmation.
     confirming: Rc<Cell<bool>>,
@@ -1483,9 +1626,11 @@ fn open_restore_flow(session: &Entity<Session>, path: PathBuf, window: &mut Wind
         return;
     };
     let confirming = Rc::new(Cell::new(false));
-    let flow = cx.new(|_| RestoreFlow {
+    let flow = cx.new(|cx| RestoreFlow {
         session: session.clone(),
         flow: Flow::Validating,
+        progress: None,
+        _progress_sub: cx.observe(session, |f: &mut RestoreFlow, _, cx| f.follow_progress(cx)),
         confirming: confirming.clone(),
     });
     let mut spec = host::DialogSpec::popover(restore_width);
@@ -1534,6 +1679,7 @@ fn open_restore_flow(session: &Entity<Session>, path: PathBuf, window: &mut Wind
                 match validated {
                     Some(validated) => {
                         f.flow = Flow::Confirm(Box::new(validated));
+                        f.progress = None;
                         f.confirming.set(true);
                         cx.notify();
                     }
@@ -1557,6 +1703,28 @@ fn open_restore_flow(session: &Entity<Session>, path: PathBuf, window: &mut Wind
 }
 
 impl RestoreFlow {
+    /// `applyRestoreProgress` for the session's latest progress event.
+    fn follow_progress(&mut self, cx: &mut Context<Self>) {
+        let operation = match self.flow {
+            Flow::Validating => Some("validate"),
+            Flow::Preparing => Some("prepare"),
+            Flow::Confirm(_) => None,
+        };
+        let Some(value) = self
+            .session
+            .read(cx)
+            .ancillary
+            .get("profileRestoreProgress")
+            .cloned()
+        else {
+            return;
+        };
+        if let Some(progress) = accept_progress(&value, operation, &LAST_PROGRESS_REVISION) {
+            self.progress = Some(progress);
+            cx.notify();
+        }
+    }
+
     /// `confirmRestore`: asks the backend to prepare the restore and, when
     /// it needs a restart, restarts.
     fn confirm_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1567,6 +1735,7 @@ impl RestoreFlow {
             return;
         };
         self.flow = Flow::Preparing;
+        self.progress = None;
         self.confirming.set(false);
         host::set_busy(RESTORE_DIALOG, true, cx);
         cx.notify();
@@ -1727,25 +1896,56 @@ impl Render for RestoreFlow {
                 )
             }
             _ => {
-                let label_key = match self.flow {
+                let fallback_key = match self.flow {
                     Flow::Preparing => "profile_backup.preparing_restore",
                     _ => "profile_backup.validating_restore",
                 };
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .text_size(px(text::SM))
-                        .text_color(p.get("muted-foreground"))
-                        .child(spinner_sized(
-                            "profile-restore-spinner",
-                            20.,
-                            p.get("muted-foreground"),
-                        ))
-                        .child(t(label_key, cx))
-                        .into_any_element(),
-                )
+                // `RestoreProgressView`: the stage label, and a bar once the
+                // percentage is known.
+                let (label_key, percent) = match &self.progress {
+                    Some(progress) => (progress.label_key, progress.percent),
+                    None => (fallback_key, None),
+                };
+                if let Some(percent) = percent {
+                    Some(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(16.))
+                                    .text_size(px(text::SM))
+                                    .child(t(label_key, cx))
+                                    .child(
+                                        div()
+                                            .text_color(p.get("muted-foreground"))
+                                            .child(format!("{percent}%")),
+                                    ),
+                            )
+                            .child(progress(f32::from(percent), 464., cx))
+                            .into_any_element(),
+                    )
+                } else {
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(12.))
+                            .text_size(px(text::SM))
+                            .text_color(p.get("muted-foreground"))
+                            .child(spinner_sized(
+                                "profile-restore-spinner",
+                                20.,
+                                p.get("muted-foreground"),
+                            ))
+                            .child(t(label_key, cx))
+                            .into_any_element(),
+                    )
+                }
             }
         };
         let footer = matches!(self.flow, Flow::Confirm(_)).then(|| {
@@ -1881,6 +2081,51 @@ mod tests {
             profile_restore_failure_key("other"),
             "profile_backup.error.unknown"
         );
+    }
+
+    #[test]
+    fn restore_progress_follows_revision_and_operation() {
+        use serde_json::json;
+        let last = AtomicI64::new(-1);
+        let event = |revision: i64, operation: &str, percent: Value| {
+            json!({"revision": revision, "operation": operation, "phase": "copyArchive",
+                   "processedBytes": 1, "totalBytes": 2, "percent": percent})
+        };
+        // The wrong operation is dropped without moving the revision.
+        assert_eq!(
+            accept_progress(&event(3, "prepare", json!(10)), Some("validate"), &last),
+            None
+        );
+        let first = accept_progress(&event(3, "validate", json!(40)), Some("validate"), &last);
+        assert_eq!(
+            first,
+            Some(RestoreProgress {
+                label_key: "profile_backup.restore_progress_copy",
+                percent: Some(40)
+            })
+        );
+        // The same or an older revision is not shown again.
+        assert_eq!(
+            accept_progress(&event(3, "validate", json!(50)), Some("validate"), &last),
+            None
+        );
+        // No percentage: a spinner with the label.
+        let unknown = accept_progress(&event(4, "validate", Value::Null), Some("validate"), &last);
+        assert_eq!(unknown.map(|p| p.percent), Some(None));
+        // The confirmation shows no progress.
+        assert_eq!(
+            accept_progress(&event(5, "validate", json!(1)), None, &last),
+            None
+        );
+    }
+
+    #[test]
+    fn restore_phase_keys_cover_the_phases() {
+        assert_eq!(
+            restore_phase_key("verifyStaging"),
+            Some("profile_backup.restore_progress_verify_staging")
+        );
+        assert_eq!(restore_phase_key("other"), None);
     }
 
     #[test]

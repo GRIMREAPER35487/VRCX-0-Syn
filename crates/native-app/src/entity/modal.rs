@@ -2,13 +2,12 @@
 //! one alert dialog and one prompt dialog at a time. A newer request
 //! replaces the open one, which resolves as not ok.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, Global, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, Global, SharedString, Window};
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Dialog, DialogHandle};
-use vrcx_0_native_kit::theme::{text, theme};
 
 type ConfirmDone = Box<dyn FnOnce(ConfirmChoice, &mut Window, &mut App)>;
 type PromptDone = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
@@ -62,11 +61,9 @@ struct ConfirmRequest {
 
 struct PromptRequest {
     options: Prompt,
-    /// `pattern: /\S+/` with this `errorMessage`: a blank value keeps the
-    /// prompt open and shows the message.
+    /// `pattern: /\S+/` with this `errorMessage`: a blank value cannot be
+    /// confirmed. The TS never shows the message.
     required: Option<SharedString>,
-    /// The confirm button was pressed on a blank value.
-    refused: bool,
     handle: DialogHandle,
     input: Option<Entity<InputState>>,
     done: Option<PromptDone>,
@@ -168,7 +165,6 @@ fn prompt_checked(
             .replace(PromptRequest {
                 options,
                 required,
-                refused: false,
                 handle: DialogHandle::new(true),
                 input: None,
                 done: Some(Box::new(done)),
@@ -192,21 +188,14 @@ fn finish_confirm(host: &Entity<Modals>, choice: ConfirmChoice, window: &mut Win
 
 fn finish_prompt(host: &Entity<Modals>, ok: bool, window: &mut Window, cx: &mut App) {
     if ok {
-        let refused = host.update(cx, |m, cx| {
-            let Some(r) = m.prompt.as_mut() else {
-                return false;
-            };
-            let blank = r.required.is_some()
+        // `handlePromptOk` ignores an invalid value (Enter on a blank field).
+        let blank = host.read(cx).prompt.as_ref().is_some_and(|r| {
+            r.required.is_some()
                 && r.input
                     .as_ref()
-                    .is_some_and(|i| i.read(cx).value().trim().is_empty());
-            if blank {
-                r.refused = true;
-                cx.notify();
-            }
-            blank
+                    .is_some_and(|i| i.read(cx).value().trim().is_empty())
         });
-        if refused {
+        if blank {
             return;
         }
     }
@@ -323,27 +312,14 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             o.confirm_text.clone().into()
         };
         let mut dialog = Dialog::new(&r.handle, o.title.clone()).description(o.description.clone());
+        // `disabled={!promptValueIsValid}`: a required prompt cannot be
+        // confirmed blank (the TS shows no message for it).
+        let blank = r.required.is_some()
+            && r.input
+                .as_ref()
+                .is_some_and(|i| i.read(cx).value().trim().is_empty());
         if let Some(input) = &r.input {
-            // The refusal message stays until the field has text again.
-            let error = r
-                .required
-                .clone()
-                .filter(|_| r.refused && input.read(cx).value().trim().is_empty());
-            let destructive = theme(cx).palette().get("destructive");
-            dialog = dialog.body(
-                div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(TextInput::new(input))
-                    .children(error.map(|message| {
-                        div()
-                            .text_size(px(text::SM))
-                            .text_color(destructive)
-                            .child(message)
-                    })),
-            );
+            dialog = dialog.body(div().w_full().child(TextInput::new(input)));
         }
         children.push(
             dialog
@@ -354,6 +330,7 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 )
                 .footer(
                     Button::new("modal-prompt-ok", ok)
+                        .disabled(blank)
                         .on_click(move |_, w, cx| finish_prompt(&ok_host, true, w, cx)),
                 )
                 .into_any_element(),

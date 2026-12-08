@@ -138,7 +138,12 @@ impl FriendListPage {
                 .variant(ButtonVariant::Outline)
                 .icon("waypoints")
                 .loading(fetching)
-                .disabled(opted_out || fetching || !can)
+                .disabled(
+                    opted_out
+                        || fetching
+                        || !can
+                        || crate::mutual_graph::context::room_scan_running(),
+                )
                 .on_click(move |_, _, cx| {
                     let _ = page.update(cx, |p, cx| p.load_mutual_friends(cx));
                 })

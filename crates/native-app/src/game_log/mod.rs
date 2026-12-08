@@ -53,11 +53,13 @@ use self::sessions::{
 use crate::entity::actions;
 use crate::entity::modal::{self, Confirm};
 use crate::entity::text::date_prefs;
+use crate::feed::table_store::TableStore;
 use crate::session::Session;
 
-/// The hidden Game Log columns. The WebView keeps them in localStorage;
-/// the native app stores them in config under its own key.
-const HIDDEN_COLUMNS_KEY: &str = "VRCX_nativeGameLogHiddenColumns";
+/// The table's storage id (`getDataTableStorageKey('gameLog')`) and the
+/// columns it sorts by (`DATE_AND_TYPE_SORT_COLUMN_IDS`).
+const TABLE_ID: &str = "gameLog";
+const SORT_IDS: [&str; 2] = ["created_at", "type"];
 /// `GAME_LOG_SESSION_HEAD_QUERY_LIMIT`.
 const HEAD_QUERY_LIMIT: usize = 3;
 
@@ -224,9 +226,8 @@ pub struct GameLogPage {
     live_query: Option<Query>,
     live_pending: bool,
     last_log_ms: f64,
-    hidden_cols: Option<Vec<bool>>,
-    /// The table's page size as last set here.
-    page_size: usize,
+    /// The saved column layout, sorting and page size.
+    store: TableStore,
     _subs: Vec<Subscription>,
 }
 
@@ -241,13 +242,14 @@ impl GameLogPage {
                 .page_size(DEFAULT_PAGE_SIZES[1])
                 .sort_by("created_at", true)
         });
+        let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
         let subs = vec![
             on_search_commit(&search, true, window, cx, |page, text, _, cx| {
                 page.commit_search(text, cx)
             }),
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
-            cx.observe(&table, |page, _, cx| {
-                page.save_hidden_columns(cx);
+            cx.observe(&table, |page, table, cx| {
+                page.store.changed(&table, &page.session, cx);
                 cx.notify()
             }),
         ];
@@ -282,8 +284,7 @@ impl GameLogPage {
             live_query: None,
             live_pending: false,
             last_log_ms: 0.,
-            hidden_cols: None,
-            page_size: DEFAULT_PAGE_SIZES[1],
+            store,
             _subs: subs,
         };
         page.on_session(cx);
@@ -407,6 +408,7 @@ impl GameLogPage {
             self.prefs_ready = false;
             return;
         };
+        let saved_table = self.store.read(&self.session, cx);
         cx.spawn(async move |this, cx| {
             let values = backend
                 .call(|h| h.local_data().config_list_values())
@@ -439,9 +441,10 @@ impl GameLogPage {
                 None | Some("sessions") => Mode::Sessions,
                 Some(_) => Mode::Table,
             };
-            let hidden: Vec<String> = get(HIDDEN_COLUMNS_KEY)
-                .and_then(|v| serde_json::from_str(&v).ok())
-                .unwrap_or_default();
+            let saved = match saved_table {
+                Some(read) => read.await,
+                None => Value::Null,
+            };
             let _ = this.update(cx, |page, cx| {
                 page.table_types = table_types;
                 page.session_types = session_types;
@@ -451,15 +454,9 @@ impl GameLogPage {
                 page.date_to = date_to;
                 page.mode = mode;
                 let (sizes, size) = page.page_sizes(cx);
-                page.page_size = size;
                 page.table.update(cx, |t, _| {
-                    t.set_page_size(size);
-                    for (c, id) in table::COLUMN_IDS.iter().enumerate() {
-                        t.set_hidden(c, hidden.iter().any(|h| h == id));
-                    }
+                    page.store.apply(&saved, &sizes, size, t);
                 });
-                let _ = sizes;
-                page.hidden_cols = Some(page.hidden_now(cx));
                 page.on_session(cx);
             });
         })
@@ -483,35 +480,6 @@ impl GameLogPage {
             sizes.clone(),
             rows::resolve_page_size(size, &sizes, DEFAULT_PAGE_SIZES[1]),
         )
-    }
-
-    fn hidden_now(&self, cx: &App) -> Vec<bool> {
-        let t = self.table.read(cx);
-        (0..table::COLUMN_IDS.len())
-            .map(|c| t.is_hidden(c))
-            .collect()
-    }
-
-    /// Stores the column menu's choices when they change (once read).
-    fn save_hidden_columns(&mut self, cx: &mut Context<Self>) {
-        let Some(saved) = &self.hidden_cols else {
-            return;
-        };
-        let now = self.hidden_now(cx);
-        if *saved == now {
-            return;
-        }
-        let ids: Vec<&str> = table::COLUMN_IDS
-            .iter()
-            .zip(&now)
-            .filter(|(_, h)| **h)
-            .map(|(id, _)| *id)
-            .collect();
-        let json = serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into());
-        self.hidden_cols = Some(now);
-        self.session.update(cx, |s, cx| {
-            s.set_config(vec![(HIDDEN_COLUMNS_KEY, json)], cx)
-        });
     }
 
     fn save(&self, entries: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
@@ -1574,15 +1542,13 @@ impl GameLogPage {
             .unwrap_or_default();
         let total = self.rows.len();
         let shown = {
-            // The table keeps its page size private: a single page shows
-            // every row, otherwise the size the page last set.
+            // A single page shows every row.
             let t = self.table.read(cx);
+            let page_size = t.rows_per_page();
             if t.page_count() <= 1 {
                 total
             } else {
-                total
-                    .saturating_sub(t.page() * self.page_size)
-                    .min(self.page_size)
+                total.saturating_sub(t.page() * page_size).min(page_size)
             }
         };
         let p = theme(cx).palette().clone();

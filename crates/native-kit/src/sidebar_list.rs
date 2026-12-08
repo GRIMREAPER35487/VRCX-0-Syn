@@ -10,8 +10,9 @@
 
 use std::rc::Rc;
 
+use crate::scale::px;
 use gpui::{
-    div, list, prelude::*, px, relative, AnyElement, App, ClickEvent, Div, ElementId, FocusHandle,
+    div, list, prelude::*, relative, AnyElement, App, ClickEvent, Div, ElementId, FocusHandle,
     FontWeight, KeyDownEvent, SharedString, Window,
 };
 

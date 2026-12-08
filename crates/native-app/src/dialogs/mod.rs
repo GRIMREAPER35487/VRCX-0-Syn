@@ -10,7 +10,7 @@ mod boop;
 pub(crate) mod calendar_link;
 pub mod custom_nav;
 mod direct_access;
-mod group;
+pub(crate) mod group;
 /// `pub` for the shell: it renders [`host::host`] once per frame.
 pub mod host;
 pub(crate) mod image_viewer;
@@ -42,7 +42,7 @@ pub mod social_status;
 pub mod system;
 pub mod tools;
 mod user;
-mod world;
+pub(crate) mod world;
 
 use crate::entity::actions::EntityActions;
 

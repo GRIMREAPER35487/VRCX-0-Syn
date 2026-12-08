@@ -29,8 +29,9 @@ pub fn flag((snapshot, storage): (&'static str, &'static str), value: bool) -> S
 
 /// `storageRepository.setString` + `patchPreferences`: patches the session's
 /// snapshot at once and writes (and flushes) the storage in the background.
-/// The task finishes when the write has.
-pub fn save(session: &Entity<Session>, entries: Vec<StorageEntry>, cx: &mut App) -> Task<()> {
+/// The task finishes when the write has, with whether it succeeded (a
+/// failure has already toasted).
+pub fn save(session: &Entity<Session>, entries: Vec<StorageEntry>, cx: &mut App) -> Task<bool> {
     let backend = session.update(cx, |s, cx| {
         if !s.preferences.is_object() {
             s.preferences = json!({});
@@ -56,7 +57,7 @@ pub fn save(session: &Entity<Session>, entries: Vec<StorageEntry>, cx: &mut App)
         .any(|(_, key, _)| *key == PROXY_SERVER.1 || *key == PROXY_ENABLED.1);
     cx.spawn(async move |cx| {
         let Some(backend) = backend else {
-            return;
+            return false;
         };
         let failure = backend
             .call(move |h| {
@@ -67,6 +68,7 @@ pub fn save(session: &Entity<Session>, entries: Vec<StorageEntry>, cx: &mut App)
             })
             .await
             .flatten();
+        let saved = failure.is_none();
         if let Some(message) = failure {
             tracing::warn!("storage flush failed: {message}");
             // `saveProxySettings` / `useSettingsCommit`: the error's own
@@ -85,5 +87,6 @@ pub fn save(session: &Entity<Session>, entries: Vec<StorageEntry>, cx: &mut App)
                 crate::entity::actions::toast(ToastKind::Error, title, cx);
             });
         }
+        saved
     })
 }

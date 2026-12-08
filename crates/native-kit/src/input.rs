@@ -7,10 +7,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use crate::scale::px;
 use gpui::{
-    anchored, canvas, deferred, div, prelude::*, px, Action, AnyElement, App, Bounds,
-    DispatchPhase, ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, Hsla,
-    KeyDownEvent, MouseDownEvent, Pixels, Point, ScrollEvent, SharedString, Size, Window,
+    anchored, canvas, deferred, div, prelude::*, Action, AnyElement, App, Bounds, DispatchPhase,
+    ElementId, Entity, EntityId, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
+    MouseDownEvent, Pixels, Point, ScrollEvent, SharedString, Size, Window,
 };
 use gpui_base::input::InputContextMenuCapabilities;
 use gpui_component::input::{

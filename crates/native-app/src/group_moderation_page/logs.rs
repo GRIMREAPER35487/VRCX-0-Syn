@@ -32,6 +32,7 @@ use crate::dialogs::host;
 use crate::entity::actions::{self, copy_text};
 use crate::entity::location::Location;
 use crate::entity::text::TimestampText;
+use crate::feed::table_store::TableStore;
 use crate::session::Session;
 
 const EXPORT_DIALOG: &str = "group-moderation-logs-export";
@@ -60,6 +61,8 @@ pub struct LogsPanel {
     search: Entity<InputState>,
     query: String,
     table: Entity<DataTableState<Value>>,
+    /// The saved layout and sorting (`group-moderation:logs`).
+    store: TableStore,
     active: bool,
     _subs: Vec<Subscription>,
 }
@@ -83,20 +86,46 @@ impl LogsPanel {
         let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
         let columns = Self::columns(&session, cx);
         let table = cx.new(|_| DataTableState::new(columns, Vec::new()));
-        let subs = vec![cx.subscribe_in(
-            &search,
-            window,
-            |panel, input, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    let value = input.read(cx).value().to_string();
-                    if panel.query != value {
-                        panel.query = value;
-                        panel.sync_table(cx);
-                        cx.notify();
+        let store = {
+            let state = table.read(cx);
+            TableStore::new("group-moderation:logs", &state.column_ids()[..], state)
+                .without_page_size()
+        };
+        let saved_table = store.read(&session, cx);
+        cx.spawn(async move |this, cx| {
+            let Some(read) = saved_table else {
+                return;
+            };
+            let saved = read.await;
+            let _ = this.update(cx, |panel, cx| {
+                panel.table.update(cx, |t, _| {
+                    let size = t.rows_per_page();
+                    panel.store.apply(&saved, &[size], size, t);
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+        let subs = vec![
+            cx.observe(&table, |panel, table, cx| {
+                panel.store.changed(&table, &panel.session, cx);
+                cx.notify();
+            }),
+            cx.subscribe_in(
+                &search,
+                window,
+                |panel, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let value = input.read(cx).value().to_string();
+                        if panel.query != value {
+                            panel.query = value;
+                            panel.sync_table(cx);
+                            cx.notify();
+                        }
                     }
-                }
-            },
-        )];
+                },
+            ),
+        ];
         Self {
             session,
             group_id,
@@ -117,6 +146,7 @@ impl LogsPanel {
             search,
             query: String::new(),
             table,
+            store,
             active: false,
             _subs: subs,
         }

@@ -10,6 +10,7 @@
 //! two reads, `appAvatarUsageRanking` and `appWorldSummariesGet` the rest.
 
 mod chart;
+mod count_up;
 mod data;
 mod exhibits;
 mod journey;
@@ -96,6 +97,8 @@ pub struct ActivityPage {
     /// The exhibits' open folds.
     pub(super) open: HashSet<&'static str>,
     pub(super) journey: JourneyState,
+    /// `useCountUp` for the time exhibit's total.
+    pub(super) count_up: count_up::CountUp,
     _subs: Vec<gpui::Subscription>,
 }
 
@@ -133,6 +136,7 @@ impl ActivityPage {
             mutuals_requested: HashSet::new(),
             open: HashSet::new(),
             journey: JourneyState::default(),
+            count_up: count_up::CountUp::default(),
             _subs: subs,
         };
         page.sync(cx);

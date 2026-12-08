@@ -3,7 +3,8 @@
 //! Items up to the active step are completed: their indicator ring is
 //! `primary`, and the line leading to a completed item is too.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Div, FontWeight, Hsla, SharedString, Window};
+use crate::scale::px;
+use gpui::{div, prelude::*, AnyElement, App, Div, FontWeight, Hsla, SharedString, Window};
 
 use crate::components::text_xs;
 use crate::theme::{text, theme};

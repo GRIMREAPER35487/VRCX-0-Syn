@@ -22,8 +22,8 @@ use vrcx_0_native_kit::tile::TileShell;
 
 use super::scrubber::{self, Mark, Rail};
 use super::values::{
-    build_grid_rows, captured_time, day_key, file_name_from_path, grid_columns, Density, GridRow,
-    GridRowKind, GRID_HORIZONTAL_INSET,
+    build_grid_rows, captured_time, day_key, file_name_from_path, find_current_section,
+    grid_columns, Density, GridRow, GridRowKind, GRID_HORIZONTAL_INSET,
 };
 use super::{ScreenshotMetadataPage, Thumb};
 use crate::entity::text::date_prefs;
@@ -389,6 +389,25 @@ impl ScreenshotMetadataPage {
             })
             .flatten();
         let list_element = scrolling_list_with(id, &state, rows_list, rail.is_none(), window, cx);
+        // `stickySection`: the current day's header pinned over the top once
+        // the grid has scrolled (`findCurrentSection`).
+        let sticky = sections
+            .then(|| {
+                let offset = state.logical_scroll_top();
+                scrub_rows
+                    .get(offset.item_ix)
+                    .map(|row| row.top + f32::from(offset.offset_in_item))
+            })
+            .flatten()
+            .filter(|top| *top > 0.)
+            .and_then(|top| {
+                let section = find_current_section(&scrub_rows, top)?;
+                let height = scrub_rows
+                    .iter()
+                    .find(|r| matches!(&r.kind, GridRowKind::Header(s) if s.key == section.key))
+                    .map_or(0., |r| r.height);
+                Some(sticky_header(&section.label, section.count, height, cx))
+            });
         div()
             .flex()
             .flex_1()
@@ -402,7 +421,8 @@ impl ScreenshotMetadataPage {
                     .min_w_0()
                     .min_h_0()
                     .child(measure)
-                    .child(list_element),
+                    .child(list_element)
+                    .children(sticky),
             )
             .children(rail)
             .into_any_element()
@@ -443,7 +463,7 @@ struct CardEnv {
 }
 
 /// A section header (`GALLERY_GRID_SECTION_HEADER_HEIGHT`): the day and its
-/// count.
+/// count (`flex items-end gap-2 px-1 pb-2`).
 fn section_header(
     label: &str,
     count: usize,
@@ -453,10 +473,11 @@ fn section_header(
     let p = theme(cx).palette().clone();
     div()
         .flex()
-        .items_center()
+        .items_end()
         .gap(px(8.))
         .h(px(height))
         .px(px(4.))
+        .pb(px(8.))
         .child(
             div()
                 .truncate()
@@ -470,6 +491,24 @@ fn section_header(
                 .text_color(p.get("muted-foreground"))
                 .child(count.to_string()),
         )
+        .into_any_element()
+}
+
+/// The pinned header: `bg-background/85 absolute inset-x-0 top-0 z-10`.
+fn sticky_header(
+    label: &str,
+    count: usize,
+    height: f32,
+    cx: &mut Context<ScreenshotMetadataPage>,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bg(p.alpha("background", 85.))
+        .child(section_header(label, count, height, cx))
         .into_any_element()
 }
 

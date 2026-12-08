@@ -3,14 +3,15 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::scale::px;
 use gpui::{
-    div, font, prelude::*, px, AnyElement, App, ElementId, FontWeight, ScrollHandle, SharedString,
+    div, prelude::*, AnyElement, App, ElementId, FontWeight, ScrollHandle, SharedString,
     StyleRefinement, TextRun, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 
 use crate::components::icon;
-use crate::theme::{radius_lg, radius_xl, text, text_features, theme, FONT};
+use crate::theme::{radius_lg, radius_xl, text, text_features, theme};
 
 // ------------------------------------------------------------ Scroll area
 
@@ -305,7 +306,12 @@ impl RenderOnce for Empty {
         // The border takes its 1px on each side, as on the web.
         root.when(self.bordered, |el| {
             el.border_1().border_color(gpui::transparent_black()).child(
-                crate::components::dashed_border(1., p.get("border"), f32::from(radius_xl()), 1.),
+                crate::components::dashed_border(
+                    1.,
+                    p.get("border"),
+                    crate::scale::css(radius_xl()),
+                    1.,
+                ),
             )
         })
         .when(has_header, |el| el.child(header))
@@ -378,7 +384,7 @@ fn measure(text: &SharedString, weight: FontWeight, window: &Window) -> f32 {
     if text.is_empty() {
         return 0.;
     }
-    let mut f = font(FONT);
+    let mut f = crate::theme::current_font();
     f.weight = weight;
     f.features = text_features(&[]);
     let run = TextRun {
@@ -392,7 +398,7 @@ fn measure(text: &SharedString, weight: FontWeight, window: &Window) -> f32 {
     f32::from(
         window
             .text_system()
-            .shape_line(text.clone(), px(text::SM), &[run], None)
+            .shape_line(text.clone(), gpui::px(text::SM), &[run], None)
             .width,
     )
 }

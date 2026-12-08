@@ -10,9 +10,11 @@
 //! decorations), the date and time format, the feed time mode, the nickname
 //! / note / memo hiding, instance-id and age-gated display, the profile
 //! decorations, and the new-dashboard button in the nav. The language
-//! switches the kit's locale. Settings with no native consumer yet (zoom
-//! scaling, fonts, accessible status dots, user-name colours, trust colours,
-//! ctrl+wheel zoom, table page sizes and entry limits) are persisted in the
+//! switches the kit's locale. The zoom level scales the whole UI
+//! (`platform::zoom`) and the font choices set the UI font
+//! (`vrcx_0_native_kit::fonts`). Settings with no native consumer yet
+//! (accessible status dots, user-name colours, trust colours, ctrl+wheel
+//! zoom, table page sizes and entry limits) are persisted in the
 //! TSX's config keys and formats, ready for their consumers.
 
 use gpui::{
@@ -38,6 +40,8 @@ use super::state::Prefs;
 use super::TabEnv;
 use crate::dialogs::host;
 use crate::entity::actions::toast;
+
+mod custom_font;
 
 pub fn view(env: &TabEnv, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| InterfaceTab::new(env.clone(), window, cx))
@@ -389,8 +393,8 @@ impl InterfaceTab {
     }
 
     /// `saveInterfaceZoomLevel` / `setZoomLevelPreference`: stores
-    /// `VRCX_ZoomLevel` (the status bar's zoom reads it). The native UI is
-    /// not scaled by it yet (see `shell/status_bar.rs`'s `set_zoom`).
+    /// `VRCX_ZoomLevel` (the status bar's zoom reads it) and applies it: the
+    /// kit scales every length by it (`platform::zoom::apply_level`).
     fn save_zoom(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let level = normalize_zoom(text);
         self.env.session.update(cx, |s, cx| {
@@ -398,6 +402,7 @@ impl InterfaceTab {
             s.set_config(vec![("VRCX_ZoomLevel", level.to_string())], cx);
             cx.notify();
         });
+        crate::platform::zoom::apply_level(&level.to_string(), cx);
         self.zoom.update(cx, |input, cx| {
             input.set_value(level.to_string(), window, cx)
         });
@@ -1347,6 +1352,8 @@ fn save_fonts(prefs: &Prefs, family: &str, pack: &str, cx: &mut App) {
         ],
         cx,
     );
+    // `applyAppFontPreferences`.
+    custom_font::apply_prefs(prefs, cx);
 }
 
 // --------------------------------------------------------------- Dialogs
@@ -1810,157 +1817,10 @@ fn open_table_limits(prefs: &Prefs, window: &mut Window, cx: &mut App) {
 
 // ---- Custom font
 
-struct FontDialog {
-    primary: Entity<InputState>,
-    secondary: Entity<InputState>,
-    over: Entity<InputState>,
-}
-
-impl Render for FontDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let text_of = |s: &Entity<InputState>| s.read(cx).value().trim().to_string();
-        let over_active = !text_of(&self.over).is_empty();
-        let field =
-            |title: &str, description: Option<&str>, state: &Entity<InputState>, cx: &App| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.))
-                    .child(label(t(title, cx), cx))
-                    .child(TextInput::new(state).width(440.))
-                    .children(description.map(|d| field_description(t(d, cx), cx)))
-            };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .child(dialog_header(
-                t(
-                    "view.settings.appearance.appearance.font_family_custom_dialog_title",
-                    cx,
-                ),
-                t(
-                    "view.settings.appearance.appearance.font_family_custom_dialog_description",
-                    cx,
-                ),
-                cx,
-            ))
-            .child(field(
-                "view.settings.appearance.appearance.font_family_custom_primary",
-                Some("view.settings.appearance.appearance.font_family_custom_primary_description"),
-                &self.primary,
-                cx,
-            ))
-            .child(field(
-                "view.settings.appearance.appearance.font_family_custom_secondary",
-                Some(
-                    "view.settings.appearance.appearance.font_family_custom_secondary_description",
-                ),
-                &self.secondary,
-                cx,
-            ))
-            .child(field(
-                "view.settings.appearance.appearance.font_family_custom_override",
-                Some("view.settings.appearance.appearance.font_family_custom_override_description"),
-                &self.over,
-                cx,
-            ))
-            .children(over_active.then(|| {
-                field_description(
-                    t(
-                        "view.settings.appearance.appearance.font_family_custom_override_active",
-                        cx,
-                    ),
-                    cx,
-                )
-            }))
-    }
-}
-
-/// `openCustomFontDialog`: installed fonts cannot be listed natively, so the
-/// names are typed (the TSX's own fallback when detection is unavailable).
+/// `openCustomFontDialog`: the dialog (installed-fonts and CSS-stack modes)
+/// lives in `interface/custom_font.rs`.
 fn open_custom_font(prefs: &Prefs, window: &mut Window, cx: &mut App) {
-    let prefs = prefs.clone();
-    // `createCustomFontDraftFromPrefs`.
-    let mut primary = prefs.string("customFontPrimary", cx).trim().to_string();
-    let mut secondary = prefs.string("customFontSecondary", cx).trim().to_string();
-    let mut over = prefs.string("customFontOverride", cx).trim().to_string();
-    let legacy = prefs.string("customFontFamily", cx).trim().to_string();
-    if prefs.string("appFontFamily", cx) == "custom"
-        && primary.is_empty()
-        && secondary.is_empty()
-        && over.is_empty()
-        && !legacy.is_empty()
-    {
-        over = legacy;
-    }
-    primary.shrink_to_fit();
-    secondary.shrink_to_fit();
-    let dialog = cx.new(|cx| FontDialog {
-        primary: fields::text_state("", &primary, window, cx),
-        secondary: fields::text_state("", &secondary, window, cx),
-        over: fields::text_state(
-            &t(
-                "view.settings.appearance.appearance.font_family_custom_override_placeholder",
-                cx,
-            ),
-            &over,
-            window,
-            cx,
-        ),
-    });
-    let footer_dialog = dialog.clone();
-    host::open(
-        FONT_DIALOG,
-        dialog,
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| {
-            let dialog = footer_dialog.clone();
-            let prefs = prefs.clone();
-            dialog_footer(
-                vec![
-                    Button::new("font-cancel", t("common.actions.cancel", cx))
-                        .variant(ButtonVariant::Outline)
-                        .on_click(|_, window, cx| host::close(FONT_DIALOG, window, cx))
-                        .into_any_element(),
-                    Button::new("font-save", t("prompt.table_entries_settings.save", cx))
-                        .on_click(move |_, window, cx| {
-                            let d = dialog.read(cx);
-                            let read = |s: &Entity<InputState>| s.read(cx).value().trim().to_string();
-                            let (primary, secondary, over) =
-                                (read(&d.primary), read(&d.secondary), read(&d.over));
-                            // `saveCustomFontFamily`.
-                            let family = compose_custom_font(&primary, &secondary, &over);
-                            if !is_valid_font_list(&family) {
-                                toast(
-                                    ToastKind::Error,
-                                    t(
-                                        "view.settings.appearance.appearance.font_family_custom_invalid",
-                                        cx,
-                                    ),
-                                    cx,
-                                );
-                                return;
-                            }
-                            prefs.set_many(
-                                vec![
-                                    ("customFontPrimary", json!(primary), primary.clone()),
-                                    ("customFontSecondary", json!(secondary), secondary.clone()),
-                                    ("customFontOverride", json!(over), over.clone()),
-                                    ("customFontFamily", json!(family), family.clone()),
-                                    ("appFontFamily", json!("custom"), "custom".to_string()),
-                                ],
-                                cx,
-                            );
-                            host::close(FONT_DIALOG, window, cx);
-                        })
-                        .into_any_element(),
-                ],
-                cx,
-            )
-        }),
-        window,
-        cx,
-    );
+    custom_font::open(prefs, window, cx);
 }
 
 #[cfg(test)]

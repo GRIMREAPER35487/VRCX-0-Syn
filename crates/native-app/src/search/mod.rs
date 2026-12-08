@@ -858,6 +858,7 @@ impl SearchPage {
         let s = |key: &str| group.get(key).and_then(Value::as_str).unwrap_or("");
         let id = s("id").to_string();
         let name = s("name").to_string();
+        let seed = group.clone();
         let code = match (s("shortCode"), s("discriminator")) {
             ("", "") => String::new(),
             (short, "") => short.to_string(),
@@ -888,7 +889,15 @@ impl SearchPage {
                 meta,
                 description: s("description").to_string(),
             },
-            Box::new(move |window, cx| actions::open_group((id.clone(), name.clone()), window, cx)),
+            // `openGroupDialog({ groupId, title, seedData: group })`.
+            Box::new(move |window, cx| {
+                crate::dialogs::group::open_seeded(
+                    (id.clone(), name.clone()),
+                    Some(seed.clone()),
+                    window,
+                    cx,
+                )
+            }),
             cx,
         )
     }
@@ -915,7 +924,7 @@ impl SearchPage {
                 overlay: None,
                 fallback_icon: "globe",
             },
-            open_world_action(id, name),
+            open_world_action(id, name, Some(world.clone())),
             cx,
         )
     }
@@ -982,7 +991,7 @@ impl SearchPage {
                 overlay: cards::hot_world_friends(&format!("search-hot-{}", world.id), friends, cx),
                 fallback_icon: "globe",
             },
-            open_world_action(world.id.clone(), world.name.clone()),
+            open_world_action(world.id.clone(), world.name.clone(), None),
             cx,
         )
     }
@@ -1353,7 +1362,7 @@ impl SearchPage {
                     ),
                     user_count: hero.user_count,
                 },
-                open_world_action(hero.id.clone(), hero.name.clone()),
+                open_world_action(hero.id.clone(), hero.name.clone(), None),
                 cx,
             );
             let (cols, card_width) = self.columns(window, 220., 16.);
@@ -1507,15 +1516,17 @@ fn plain(text: &str) -> AnyElement {
         .into_any_element()
 }
 
-/// `openWorldDialog({ worldId, title })`.
-fn open_world_action(id: String, name: String) -> Click {
+/// `openWorldDialog({ worldId, title, seedData })`: the world record at
+/// hand (`None` for the hot worlds, which carry only a summary).
+fn open_world_action(id: String, name: String, seed: Option<Value>) -> Click {
     Box::new(move |window, cx| {
-        actions::open_world(
+        crate::dialogs::world::open_seeded(
             WorldTarget {
                 target: id.clone(),
                 title: name.clone(),
                 ..Default::default()
             },
+            seed.clone(),
             window,
             cx,
         )

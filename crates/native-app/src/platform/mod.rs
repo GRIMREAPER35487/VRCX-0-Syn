@@ -13,6 +13,7 @@
 pub mod autostart;
 pub mod background_tasks;
 pub mod deep_link;
+pub mod desktop_notifier;
 pub mod launch;
 pub mod notification_activation;
 pub mod sidebar_mode;

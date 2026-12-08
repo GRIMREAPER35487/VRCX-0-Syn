@@ -680,7 +680,20 @@ fn instance_row(
     };
     let open: vrcx_0_native_kit::components::Activate = {
         let (gid, title) = (group_id.clone(), name.clone());
-        Rc::new(move |window, cx| actions::open_group((gid.clone(), title.clone()), window, cx))
+        // `seedData: instance?.group || instance`.
+        let seed = instance
+            .get("group")
+            .filter(|g| g.is_object())
+            .unwrap_or(instance)
+            .clone();
+        Rc::new(move |window, cx| {
+            crate::dialogs::group::open_seeded(
+                (gid.clone(), title.clone()),
+                Some(seed.clone()),
+                window,
+                cx,
+            )
+        })
     };
     let row = div()
         .id(SharedString::from(format!("group-instance-{key}")))

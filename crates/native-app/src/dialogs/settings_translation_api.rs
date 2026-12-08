@@ -23,6 +23,7 @@ use crate::entity::actions::toast;
 use crate::session::Session;
 use crate::settings::state::Prefs;
 use vrcx_0_assistant::LlmTranslateInput;
+use vrcx_0_contracts::llm::LlmModelReasoning;
 
 const DIALOG: &str = "settings-translation-api";
 const OPENROUTER_BASE_URL: &str = "https://openrouter.ai/api/v1";
@@ -68,6 +69,44 @@ struct Endpoint {
     name: String,
     base_url: String,
     models: Vec<String>,
+    /// `modelReasoning`: the efforts each model offers.
+    model_reasoning: Vec<LlmModelReasoning>,
+}
+
+impl Endpoint {
+    /// `getModelReasoning`.
+    fn reasoning(&self, model: &str) -> Option<&LlmModelReasoning> {
+        (!model.is_empty())
+            .then(|| self.model_reasoning.iter().find(|r| r.model_id == model))
+            .flatten()
+    }
+}
+
+/// `getValidReasoningEfforts`: a mandatory model cannot turn reasoning off.
+fn valid_reasoning_efforts(reasoning: Option<&LlmModelReasoning>) -> Vec<String> {
+    let Some(reasoning) = reasoning else {
+        return Vec::new();
+    };
+    let efforts = reasoning.supported_efforts.iter().filter(|e| !e.is_empty());
+    if reasoning.mandatory {
+        efforts.filter(|e| e.as_str() != "none").cloned().collect()
+    } else {
+        efforts.cloned().collect()
+    }
+}
+
+/// `getEffectiveReasoningEffort`: the saved effort when the model offers it.
+fn effective_reasoning_effort(
+    saved: &str,
+    reasoning: Option<&LlmModelReasoning>,
+) -> Option<String> {
+    reasoning?;
+    if saved.is_empty() {
+        return None;
+    }
+    valid_reasoning_efforts(reasoning)
+        .into_iter()
+        .find(|effort| effort == saved)
 }
 
 struct TranslationDialog {
@@ -191,6 +230,10 @@ fn parse_endpoints(raw: &str) -> Vec<Endpoint> {
                             .collect()
                     })
                     .unwrap_or_default(),
+                model_reasoning: item
+                    .get("modelReasoning")
+                    .and_then(|r| serde_json::from_value(r.clone()).ok())
+                    .unwrap_or_default(),
             })
         })
         .collect()
@@ -247,6 +290,39 @@ impl TranslationDialog {
             self.effort.clone()
         } else {
             String::new()
+        }
+    }
+
+    /// The endpoint and model translation will use (`selectedEndpoint`,
+    /// `selectedModel`): the assignment, else the assistant's default.
+    fn selected_model(&self) -> Option<(&Endpoint, String)> {
+        let (endpoint_id, model) = self.resolve_model().ok().flatten()?;
+        Some((self.endpoint(&endpoint_id)?, model))
+    }
+
+    /// `shouldShowReasoningEffortSelector` with the options
+    /// (`getValidReasoningEfforts`): OpenRouter models that offer any.
+    fn reasoning_options(&self) -> Vec<String> {
+        match self.selected_model() {
+            Some((endpoint, model))
+                if !model.is_empty()
+                    && endpoint.base_url.trim().trim_end_matches('/') == OPENROUTER_BASE_URL =>
+            {
+                valid_reasoning_efforts(endpoint.reasoning(&model))
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// `normalizeReasoningEffortForModel`: a saved effort the new model
+    /// does not offer is cleared.
+    fn normalize_effort(&mut self, endpoint_id: &str, model: &str) {
+        if self.effort.trim().is_empty() {
+            return;
+        }
+        let reasoning = self.endpoint(endpoint_id).and_then(|e| e.reasoning(model));
+        if effective_reasoning_effort(&self.effort, reasoning).is_none() {
+            self.effort.clear();
         }
     }
 
@@ -574,6 +650,7 @@ impl Render for TranslationDialog {
 
         if self.api_type == "openai" {
             fields.push(self.model_field(&this, cx));
+            fields.extend(self.effort_field(&this, cx));
             fields.push(field(
                 t("dialog.translation_api.openai.prompt_optional", cx),
                 Some(t(
@@ -611,6 +688,49 @@ impl Render for TranslationDialog {
 }
 
 impl TranslationDialog {
+    /// The reasoning effort field (`settings-translation-reasoning-effort`):
+    /// "provider default" and the model's efforts.
+    fn effort_field(&self, this: &Entity<TranslationDialog>, cx: &App) -> Option<AnyElement> {
+        let options = self.reasoning_options();
+        if options.is_empty() {
+            return None;
+        }
+        let effective = self
+            .selected_model()
+            .and_then(|(endpoint, model)| {
+                effective_reasoning_effort(&self.effort, endpoint.reasoning(&model))
+            })
+            .unwrap_or_default();
+        let selected = options
+            .iter()
+            .position(|e| *e == effective)
+            .map_or(0, |ix| ix + 1);
+        let mut labels: Vec<SharedString> = vec![t(
+            "dialog.translation_api.openai.reasoning_effort_provider_default",
+            cx,
+        )];
+        labels.extend(options.iter().map(|e| SharedString::from(e.clone())));
+        let this = this.clone();
+        let select = Select::new("translation-reasoning-effort", labels, selected, 384.).on_change(
+            move |index, _, cx| {
+                this.update(cx, |d, cx| {
+                    d.effort = index
+                        .checked_sub(1)
+                        .and_then(|ix| options.get(ix))
+                        .cloned()
+                        .unwrap_or_default();
+                    cx.notify();
+                });
+            },
+        );
+        Some(field(
+            t("dialog.translation_api.openai.reasoning_effort", cx),
+            None,
+            div().flex().child(select),
+            cx,
+        ))
+    }
+
     /// `RuntimeModelSelect` with a "follow the default model" entry, and the
     /// notice for an assignment whose endpoint or model is gone.
     fn model_field(&self, this: &Entity<TranslationDialog>, cx: &App) -> AnyElement {
@@ -670,17 +790,18 @@ impl TranslationDialog {
             Select::new("translation-model", labels, selected, 384.).on_change(
                 move |index, _, cx| {
                     this.update(cx, |d, cx| {
-                        // A new model clears the reasoning effort chosen for
-                        // the old one.
-                        d.effort.clear();
                         match index.checked_sub(1).and_then(|ix| refs.get(ix)) {
                             Some((endpoint, model)) => {
                                 d.endpoint_id = endpoint.clone();
                                 d.model = model.clone();
+                                d.normalize_effort(endpoint, model);
                             }
                             None => {
                                 d.endpoint_id.clear();
                                 d.model.clear();
+                                if let Some(Some((endpoint, model))) = d.default_model.clone() {
+                                    d.normalize_effort(&endpoint, &model);
+                                }
                             }
                         }
                         cx.notify();
@@ -708,5 +829,51 @@ impl TranslationDialog {
                 })),
             cx,
         )
+    }
+}
+
+#[cfg(test)]
+mod reasoning_tests {
+    use super::*;
+
+    fn reasoning(efforts: &[&str], mandatory: bool) -> LlmModelReasoning {
+        LlmModelReasoning {
+            model_id: "m".into(),
+            supported_efforts: efforts.iter().map(|e| e.to_string()).collect(),
+            mandatory,
+        }
+    }
+
+    #[test]
+    fn a_mandatory_model_cannot_turn_reasoning_off() {
+        let r = reasoning(&["none", "low", "high"], true);
+        assert_eq!(valid_reasoning_efforts(Some(&r)), vec!["low", "high"]);
+        let r = reasoning(&["none", "low"], false);
+        assert_eq!(valid_reasoning_efforts(Some(&r)), vec!["none", "low"]);
+        assert!(valid_reasoning_efforts(None).is_empty());
+    }
+
+    #[test]
+    fn the_saved_effort_counts_only_when_the_model_offers_it() {
+        let r = reasoning(&["low", "high"], false);
+        assert_eq!(
+            effective_reasoning_effort("low", Some(&r)).as_deref(),
+            Some("low")
+        );
+        assert_eq!(effective_reasoning_effort("medium", Some(&r)), None);
+        assert_eq!(effective_reasoning_effort("", Some(&r)), None);
+        assert_eq!(effective_reasoning_effort("low", None), None);
+    }
+
+    #[test]
+    fn parses_the_model_reasoning_of_an_endpoint() {
+        let raw = r#"[{"id":"e","name":"OR","baseUrl":"https://openrouter.ai/api/v1/","models":["m"],
+            "modelReasoning":[{"modelId":"m","supportedEfforts":["low"],"mandatory":false}]}]"#;
+        let endpoints = parse_endpoints(raw);
+        assert_eq!(
+            endpoints[0].reasoning("m").unwrap().supported_efforts,
+            ["low"]
+        );
+        assert!(endpoints[0].reasoning("other").is_none());
     }
 }

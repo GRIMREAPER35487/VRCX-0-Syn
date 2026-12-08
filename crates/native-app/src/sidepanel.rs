@@ -7,8 +7,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, ClickEvent, Context, Entity, FocusHandle,
-    FontWeight, KeyDownEvent, SharedString, Subscription, Window,
+    div, prelude::*, px, relative, Animation, AnimationExt, AnyElement, App, ClickEvent, Context,
+    ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{
@@ -802,6 +802,16 @@ fn friend_row(
         Some(open),
         window,
     );
+    let row = if pending_offline {
+        pending_offline_blink(
+            SharedString::from(format!("{row_id}-pending-blink")),
+            row,
+            session,
+            cx,
+        )
+    } else {
+        row.into_any_element()
+    };
     // `FriendActionItems` on right click.
     let row = {
         let (id, name, sess) = (
@@ -822,6 +832,46 @@ fn friend_row(
         SharedString::from(format!("{row_id}-hover")),
         friend.id.clone(),
         row,
+    )
+    .into_any_element()
+}
+
+/// `PENDING_OFFLINE_BLINK` (`usePendingOfflineBlink`): `dimBlink(child,
+/// { opacity: .6, halfCycles: 5, halfCycleMs: 650 })`, ease-in-out
+/// alternating, resting at the dimmed 0.6 (`[data-pending-offline] >
+/// :not([data-dim-exempt])`). Skipped under `reduce-effects`
+/// (`reducedMotionAndBlur`); the caller keeps its static 0.6 then.
+pub(crate) fn pending_offline_blink<E>(
+    id: impl Into<ElementId>,
+    el: E,
+    session: &Entity<Session>,
+    cx: &App,
+) -> AnyElement
+where
+    E: Styled + IntoElement + 'static,
+{
+    const OPACITY: f32 = 0.6;
+    const HALF_CYCLES: u32 = 5;
+    const HALF_CYCLE_MS: u64 = 650;
+    if session.read(cx).pref_bool("reducedMotionAndBlur", false) {
+        return el.into_any_element();
+    }
+    el.with_animation(
+        id,
+        Animation::new(std::time::Duration::from_millis(
+            HALF_CYCLE_MS * u64::from(HALF_CYCLES),
+        )),
+        |el, delta| {
+            let half = (delta * HALF_CYCLES as f32).min(HALF_CYCLES as f32);
+            let index = (half.floor() as u32).min(HALF_CYCLES - 1);
+            let eased = gpui::ease_in_out(half - index as f32);
+            let dim = 1. - OPACITY;
+            el.opacity(if index.is_multiple_of(2) {
+                1. - eased * dim
+            } else {
+                OPACITY + eased * dim
+            })
+        },
     )
     .into_any_element()
 }

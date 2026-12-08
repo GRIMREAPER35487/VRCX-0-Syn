@@ -210,6 +210,10 @@ fn run<T: Send + 'static>(
             .await
             .unwrap_or_else(|| Err(String::new()));
         cx.update(|cx| {
+            if let Err(error) = &result {
+                // `notifySQLiteError` for a failed command.
+                crate::dialogs::system::report_sqlite_error(error, cx);
+            }
             dialog.update(cx, |d, cx| {
                 match result {
                     Ok(value) => apply(d, value, cx),

@@ -98,6 +98,10 @@ pub(super) struct GroupCalendarDialog {
     discover: Discover,
     timeline_scroll: ScrollHandle,
     timeline_centered: bool,
+    /// The Gantt's zoom (`viewConfig.zoom`, 0.5 to 3).
+    timeline_zoom: f32,
+    /// A jump chip's scroll in flight: from, to (px) and when it began.
+    timeline_glide: Option<(f32, f32, std::time::Instant)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -191,6 +195,8 @@ impl GroupCalendarDialog {
             discover: Discover::default(),
             timeline_scroll: ScrollHandle::new(),
             timeline_centered: false,
+            timeline_zoom: 1.,
+            timeline_glide: None,
             _subscriptions: subscriptions,
         };
         dialog.load_featured_setting(cx);

@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 
-use gpui::{px, App, Global, Hsla, Pixels, Window};
+use crate::scale::px;
+use gpui::{App, Global, Hsla, Pixels, Window};
 use serde::Deserialize;
 
 const COLORS_JSON: &str = include_str!("../assets/vrcx-0-colors.json");
@@ -35,7 +36,88 @@ pub mod text {
     pub const BASE_LINE: f32 = 24.;
 }
 
+/// The bundled default font (the `geist` preset). The font in use is a
+/// runtime value ([`font_family`], [`app_font`]), set with [`set_font_stack`]
+/// from the font preferences; this is only its default.
 pub const FONT: &str = "Geist";
+
+/// The UI font and its fallbacks as the font preferences resolved them.
+#[derive(Clone, Debug)]
+struct FontStack {
+    family: gpui::SharedString,
+    fallbacks: Vec<String>,
+}
+
+static FONT_STACK: std::sync::RwLock<Option<FontStack>> = std::sync::RwLock::new(None);
+
+fn stack() -> FontStack {
+    FONT_STACK
+        .read()
+        .ok()
+        .and_then(|s| s.clone())
+        .unwrap_or(FontStack {
+            family: FONT.into(),
+            fallbacks: Vec::new(),
+        })
+}
+
+/// The UI font family (`--vrcx-app-font-family`'s first usable entry):
+/// [`FONT`] unless the font preferences chose another. Use it where the
+/// kit used to write `.font_family(FONT)`.
+pub fn font_family(_cx: &App) -> gpui::SharedString {
+    stack().family
+}
+
+/// The fonts tried, in order, for glyphs the family lacks (CJK packs, the
+/// system UI font).
+pub fn font_fallbacks() -> Option<gpui::FontFallbacks> {
+    let stack = stack();
+    (!stack.fallbacks.is_empty()).then(|| gpui::FontFallbacks::from_fonts(stack.fallbacks))
+}
+
+/// The UI font with its fallbacks and kerning, for `.font(app_font(cx))`
+/// on a root element (replaces `.font_family(FONT)` +
+/// `.font_features(text_features(&[]))`).
+pub fn app_font(cx: &App) -> gpui::Font {
+    let mut f = gpui::font(font_family(cx));
+    f.features = text_features(&[]);
+    f.fallbacks = font_fallbacks();
+    f
+}
+
+/// [`app_font`] without an `App`, for text measuring (`shape_line`).
+pub fn current_font() -> gpui::Font {
+    let stack = stack();
+    let mut f = gpui::font(stack.family);
+    f.features = text_features(&[]);
+    f.fallbacks =
+        (!stack.fallbacks.is_empty()).then(|| gpui::FontFallbacks::from_fonts(stack.fallbacks));
+    f
+}
+
+/// Sets the UI font and fallbacks, restyles gpui-component and repaints.
+/// Returns whether anything changed.
+pub fn set_font_stack(family: &str, fallbacks: Vec<String>, cx: &mut App) -> bool {
+    let next = FontStack {
+        family: family.to_string().into(),
+        fallbacks,
+    };
+    let changed = {
+        let current = stack();
+        current.family != next.family || current.fallbacks != next.fallbacks
+    };
+    if !changed {
+        return false;
+    }
+    if let Ok(mut slot) = FONT_STACK.write() {
+        *slot = Some(next);
+    }
+    if cx.has_global::<KitTheme>() {
+        apply_component_theme(None, cx);
+    }
+    cx.refresh_windows();
+    true
+}
 
 /// OpenType features for UI text: kerning (Chrome's default; GPUI's
 /// DirectWrite path leaves it off, which makes text 1-3% wider), plus any
@@ -340,6 +422,7 @@ pub(crate) fn apply_component_theme(window: Option<&mut Window>, cx: &mut App) {
     let kit = theme(cx);
     let dark = kit.is_dark();
     let p = kit.palette().clone();
+    let family = font_family(cx);
     gpui_component::Theme::change(
         if dark {
             gpui_component::ThemeMode::Dark
@@ -350,7 +433,7 @@ pub(crate) fn apply_component_theme(window: Option<&mut Window>, cx: &mut App) {
         cx,
     );
     gpui_component::Theme::update(cx, |t| {
-        t.font_family = FONT.into();
+        t.font_family = family;
         // The rem size: gpui-component sizes text in rems, like Tailwind (16px).
         t.font_size = px(text::BASE);
         t.radius = radius_lg();

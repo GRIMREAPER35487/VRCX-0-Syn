@@ -733,3 +733,4 @@ view.tools.vrchat_log.copy_failed  # NA: native clipboard write is infallible (v
 # --- gap wave 2026-12-08: called through host functions the audit can't trace ---
 appSystemLanguage  # PORTED: session.rs first-run language via runtime_host_desktop::system_language
 appSetTaskbarOverlayNotification  # PORTED: platform/taskbar.rs via host_desktop::taskbar_overlay
+appStartupBootstrapSnapshotGet  # NA: web-only startup prefetch; native reads config, language and capabilities directly

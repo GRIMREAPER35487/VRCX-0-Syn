@@ -52,6 +52,8 @@ use crate::session::Session;
 
 /// `NOTIFICATION_LIST_LOAD_LIMIT`.
 const NOTIFICATION_LIST_LOAD_LIMIT: i64 = 500;
+/// `PROGRESS_FINISH_MS` (`useFinishingProgress`).
+const PROGRESS_FINISH_MS: u64 = 600;
 /// `NOTIFICATION_OLDER_PAGE_SIZE`.
 const NOTIFICATION_OLDER_PAGE_SIZE: i64 = 100;
 /// `NOTIFICATION_RENDER_STEP`.
@@ -130,6 +132,9 @@ pub struct NotificationsPage {
     expanded: HashSet<String>,
     marking_all: bool,
     can_mark_all: bool,
+    /// `useFinishingProgress`'s `isFinishing`: the mark-all bar sits full
+    /// for `PROGRESS_FINISH_MS` after the run.
+    bar_finishing: bool,
     /// The notification center drawer's list (`VrcNotificationCenterHost`):
     /// reloads go through `refreshVrcNotificationsForCurrentUser`.
     drawer: bool,
@@ -190,6 +195,7 @@ impl NotificationsPage {
             expanded: HashSet::new(),
             marking_all: false,
             can_mark_all: false,
+            bar_finishing: false,
             drawer: false,
             profiles: Rc::default(),
             requested: HashSet::new(),
@@ -226,6 +232,22 @@ impl NotificationsPage {
             return;
         }
         self.sync_revision(cx);
+    }
+
+    /// The end of a mark-all run: the bar shows full for
+    /// `PROGRESS_FINISH_MS`.
+    fn finish_mark_all_bar(&mut self, cx: &mut Context<Self>) {
+        self.bar_finishing = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(PROGRESS_FINISH_MS))
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.bar_finishing = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// A notification projection arrived: re-read the rows (once settled)
