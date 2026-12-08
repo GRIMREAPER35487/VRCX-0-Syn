@@ -124,6 +124,9 @@ pub struct UserDialog {
     location_key: String,
     pub(super) instance: Option<Value>,
     pub(super) world: Option<Value>,
+    /// The `profile/{id}` response (`getUserAppearanceProfile`); `users/{id}`
+    /// no longer carries `bio`, `bioLinks` or `badges`.
+    appearance: Option<Value>,
     generation: u64,
     /// The Activity and Mutual friends tab views, kept while the dialog is open.
     pub(super) tab_views: activity_tab::TabViews,
@@ -141,6 +144,48 @@ pub(super) fn b(v: Option<&Value>, k: &str) -> bool {
     v.and_then(|v| v.get(k))
         .and_then(Value::as_bool)
         .unwrap_or(false)
+}
+
+/// `PROFILE_ENDPOINT_FIELDS`: what `profile/{id}` owns over `users/{id}`.
+const PROFILE_ENDPOINT_FIELDS: [&str; 25] = [
+    "ageVerificationStatus",
+    "ageVerified",
+    "backgroundGradientBottom",
+    "backgroundGradientTop",
+    "backgroundTemplateId",
+    "backgroundTextureId",
+    "backgroundType",
+    "badges",
+    "bannerColor",
+    "bannerCustomUrl",
+    "bannerType",
+    "bannerUrl",
+    "bio",
+    "bioLinks",
+    "hasVrcPlus",
+    "iconFrame",
+    "iconType",
+    "iconUrl",
+    "isEconomyCreator",
+    "nameplateEffect",
+    "profileEffect",
+    "pronouns",
+    "themeId",
+    "themes",
+    "userIcon",
+];
+
+/// `mergeUserDialogProfileAppearance`: copy the profile-endpoint fields the
+/// appearance response has.
+fn merge_profile_endpoint_fields(profile: &mut Value, appearance: &Value) {
+    let (Some(p), Some(a)) = (profile.as_object_mut(), appearance.as_object()) else {
+        return;
+    };
+    for field in PROFILE_ENDPOINT_FIELDS {
+        if let Some(v) = a.get(field) {
+            p.insert(field.to_string(), v.clone());
+        }
+    }
 }
 
 /// `isOfflineLikeValue`.
@@ -173,6 +218,7 @@ impl UserDialog {
             location_key: String::new(),
             instance: None,
             world: None,
+            appearance: None,
             generation: 0,
             tab_views: Default::default(),
             _session: sub,
@@ -276,6 +322,7 @@ impl UserDialog {
         self.load = Load::Running;
         self.represented = Represented::Running;
         self.location_key.clear();
+        self.appearance = None;
         cx.notify();
         let (backend, owner, endpoint, current) = {
             let s = self.session.read(cx);
@@ -329,17 +376,13 @@ impl UserDialog {
                                 }
                             }
                         }
-                        // A cached record can be a trimmed user without the
-                        // profile fields (no `bio` key); fetch it fresh once.
-                        let trimmed = profile.get("bio").is_none();
+                        if let Some(appearance) = &d.appearance {
+                            merge_profile_endpoint_fields(&mut profile, appearance);
+                        }
                         d.profile = Some(profile);
                         d.load = Load::Ready;
                         d.detail.clear();
                         d.load_stats(cx);
-                        if trimmed && !force && !is_me {
-                            d.load(true, cx);
-                            return;
-                        }
                     }
                     Ok(_) => {
                         d.load = Load::Error;
@@ -349,6 +392,42 @@ impl UserDialog {
                         d.detail = e;
                     }
                 }
+                cx.notify();
+            });
+        })
+        .detach();
+
+        // Appearance profile (`getUserAppearanceProfile`).
+        let (bk, id) = (backend.clone(), uid.clone());
+        cx.spawn(async move |this, cx| {
+            let appearance = bk
+                .call_async(move |h| async move {
+                    h.vrchat_remote()
+                        .user_profile(id, is_me)
+                        .await
+                        .ok()
+                        .filter(|r| (200..300).contains(&r.status))
+                        .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
+                })
+                .await
+                .flatten()
+                .filter(Value::is_object);
+            let _ = this.update(cx, |d, cx| {
+                if d.generation != generation {
+                    return;
+                }
+                let Some(appearance) = appearance else {
+                    return;
+                };
+                if s(Some(&appearance), "id") != d.user_id.trim()
+                    && !s(Some(&appearance), "id").is_empty()
+                {
+                    return;
+                }
+                if let Some(profile) = d.profile.as_mut() {
+                    merge_profile_endpoint_fields(profile, &appearance);
+                }
+                d.appearance = Some(appearance);
                 cx.notify();
             });
         })
