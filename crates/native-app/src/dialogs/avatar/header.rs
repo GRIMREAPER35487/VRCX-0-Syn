@@ -523,12 +523,7 @@ fn action_row(d: &AvatarDialog, this: &Entity<AvatarDialog>, cx: &App) -> AnyEle
         )
         .child(
             // `FavoriteActionMenu`.
-            Button::new("avatar-dialog-favorite", "")
-                .size(ButtonSize::IconSm)
-                .variant(ButtonVariant::Outline)
-                .icon("star")
-                .title(t("view.favorite.label.favorite", cx))
-                .on_click(|_, _, cx| actions::not_ported("Favorite", cx)),
+            d.favorite.clone(),
         )
         .child(action_menu(d, this, cx))
         .into_any_element()

@@ -8,8 +8,10 @@
 //! It opens on the app's dialog stack ([`super::host`]), under the app's
 //! alert dialogs and over the page.
 //!
-//! Not ported: the Visit history, Screenshots and Store tabs (they show a
-//! placeholder), the owner edit dialogs (`WorldOwnerEditDialogs`: details,
+//! The Visit history ([`visit_history_tab`], reduced), Screenshots
+//! ([`screenshots_tab`]) and Store ([`store_tab`]) tabs are ported.
+//!
+//! Not ported: the owner edit dialogs (`WorldOwnerEditDialogs`: details,
 //! tags, allowed domains), the image upload (`useWorldImageUpload`), the new
 //! instance form (`WorldNewInstanceDialog`), the favourites menu
 //! (`FavoriteActionMenu`), the sidebar pin button and the file analysis
@@ -19,6 +21,9 @@ mod actions;
 mod header;
 mod info_tab;
 mod instances_tab;
+mod screenshots_tab;
+mod store_tab;
+mod visit_history_tab;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -246,8 +251,12 @@ pub struct WorldDialog {
     pub(super) details: HashMap<String, Value>,
     requested: HashSet<String>,
     pub(super) filter: Filter,
+    screens: screenshots_tab::State,
+    store: store_tab::State,
     /// `initialAction`, until the world is known.
     initial: Option<bool>,
+    /// `FavoriteActionMenu`.
+    pub(super) favorite: Entity<crate::entity::favorite_menu::FavoriteMenu>,
     _session: Subscription,
 }
 
@@ -294,7 +303,10 @@ impl WorldDialog {
             details: HashMap::new(),
             requested: HashSet::new(),
             filter: Filter::default(),
+            screens: Default::default(),
+            store: Default::default(),
             initial: target.new_instance,
+            favorite: actions::new_favorite_menu(cx),
             _session: sub,
         };
         this.load_all(cx);
@@ -437,6 +449,8 @@ impl WorldDialog {
                 match result {
                     Ok(world) if world.is_object() => {
                         d.world = Some(world);
+                        let menu = d.favorite.clone();
+                        actions::sync_favorite_menu(&menu, &d.profile_id, d.world.as_ref(), cx);
                         d.load = Load::Ready;
                         d.detail.clear();
                         d.after_world(cx);
@@ -578,7 +592,8 @@ impl WorldDialog {
         let mut tabs = vec![
             ("instances", "dialog.world.instances.header"),
             ("visit-history", "dialog.previous_instances.header"),
-            // The screenshot tab needs `hostCapabilities.screenshotCache`.
+            // `hostCapabilities.screenshotCache`: the desktop backend has it.
+            ("screenshots", "dialog.world.screenshots.header"),
             ("info", "dialog.world.info.header"),
         ];
         if !s(self.world.as_ref(), "storeId").is_empty() {
@@ -618,18 +633,10 @@ impl WorldDialog {
                     self.json_view(),
                 ))
                 .into_any_element(),
-            other => {
-                let muted = theme(cx).palette().get("muted-foreground");
-                entity_dialog_tab_content("world-dialog-placeholder")
-                    .child(
-                        div()
-                            .p(px(16.))
-                            .text_size(px(14.))
-                            .text_color(muted)
-                            .child(format!("{other}: not ported yet")),
-                    )
-                    .into_any_element()
-            }
+            "visit-history" => visit_history_tab::visit_history_tab(self, cx),
+            "screenshots" => screenshots_tab::screenshots_tab(self, &this, window, cx),
+            "store" => store_tab::store_tab(self, &this, window, cx),
+            _ => div().into_any_element(),
         }
     }
 

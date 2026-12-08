@@ -127,6 +127,8 @@ pub struct UserDialog {
     /// The `profile/{id}` response (`getUserAppearanceProfile`); `users/{id}`
     /// no longer carries `bio`, `bioLinks` or `badges`.
     appearance: Option<Value>,
+    /// `FavoriteActionSub`'s menu.
+    pub(super) favorite: Entity<crate::entity::favorite_menu::FavoriteMenu>,
     generation: u64,
     /// The Activity and Mutual friends tab views, kept while the dialog is open.
     pub(super) tab_views: activity_tab::TabViews,
@@ -219,6 +221,7 @@ impl UserDialog {
             instance: None,
             world: None,
             appearance: None,
+            favorite: actions::new_favorite_menu(cx),
             generation: 0,
             tab_views: Default::default(),
             _session: sub,
@@ -380,6 +383,14 @@ impl UserDialog {
                             merge_profile_endpoint_fields(&mut profile, appearance);
                         }
                         d.profile = Some(profile);
+                        let (menu, friend) = (d.favorite.clone(), d.is_friend(cx));
+                        actions::sync_favorite_menu(
+                            &menu,
+                            &d.user_id,
+                            d.profile.as_ref(),
+                            friend,
+                            cx,
+                        );
                         d.load = Load::Ready;
                         d.detail.clear();
                         d.load_stats(cx);

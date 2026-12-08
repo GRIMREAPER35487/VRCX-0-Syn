@@ -111,6 +111,8 @@ pub struct AvatarDialog {
     pub(super) gallery_images: Vec<String>,
     pub(super) gallery_index: usize,
     generation: u64,
+    /// `FavoriteActionMenu`.
+    pub(super) favorite: Entity<crate::entity::favorite_menu::FavoriteMenu>,
     _session: Subscription,
 }
 
@@ -236,6 +238,7 @@ impl AvatarDialog {
             gallery_images: Vec::new(),
             gallery_index: 0,
             generation: 0,
+            favorite: actions::new_favorite_menu(cx),
             _session: sub,
         };
         this.load(false, cx);
@@ -361,6 +364,8 @@ impl AvatarDialog {
                     Ok(avatar) => {
                         d.memo = s(Some(&avatar), "$memo").to_string();
                         d.avatar = Some(avatar);
+                        let menu = d.favorite.clone();
+                        actions::sync_favorite_menu(&menu, &d.avatar_id, d.avatar.as_ref(), cx);
                         d.load = Load::Ready;
                         d.detail.clear();
                     }

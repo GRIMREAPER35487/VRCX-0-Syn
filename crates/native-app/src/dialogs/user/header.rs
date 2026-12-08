@@ -820,12 +820,10 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
     let mut entries: Vec<MenuEntry> = Vec::new();
     if !me {
         // `FavoriteActionSub`.
-        entries.push(
-            item(t("dialog.user.actions.favorite", cx), "star")
-                .on_select(|_, cx| actions::not_ported("Favorite", cx))
-                .into(),
-        );
-        entries.push(MenuEntry::Separator);
+        if let Some(entry) = actions::favorite_entry(&d.favorite, cx) {
+            entries.push(entry);
+            entries.push(MenuEntry::Separator);
+        }
     }
     {
         let this = this.clone();

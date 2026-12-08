@@ -1,0 +1,686 @@
+//! `openGroupDialog`: the group dialog (`DialogHost` with
+//! `GroupDialogContent`, `GroupDialogTabbedView`): the header rail
+//! (`GroupDialogHeaderSection`, [`header`]), the tab strip
+//! (`getGroupDialogTabs`), the Overview tab (`GroupDialogTabPanels`,
+//! [`info_tab`]) and the JSON tab. The outward actions behind the header
+//! (`useGroupDialogState`) live in [`actions`].
+//!
+//! It opens on the app's dialog stack ([`super::host`]), under the app's
+//! alert dialogs and over the page.
+//!
+//! Not ported: the Instances (active group instances), Events, Posts,
+//! Members, Photos, Instance History and Store tabs (they show a
+//! placeholder), the Overview's recent events section, the profile and
+//! media editors (`GroupProfileEditDialog`, `ProfileMediaPanel`), the post
+//! and event editors, the roles dialog, the moderation page link and the
+//! seeded group (`seedData`).
+
+mod actions;
+mod header;
+mod info_tab;
+
+use std::collections::HashSet;
+use std::future::Future;
+use std::sync::Mutex;
+
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window,
+};
+use serde_json::Value;
+use vrcx_0_application::social::VrchatGroupProfileInput;
+use vrcx_0_contracts::game_log::GameLogPreviousInstanceGroupOutput;
+use vrcx_0_native_kit::components::{icon, spinner};
+use vrcx_0_native_kit::entity_dialog::{
+    entity_dialog_scaffold, entity_dialog_tab_content, EntityDialogTabs,
+    EntityDialogTwoColumnLayout, EntityRawJson,
+};
+use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::theme::theme;
+
+use crate::entity::hover_card::AppSession;
+use crate::session::Session;
+
+/// The group dialog's id on the dialog stack. A newer `openGroupDialog`
+/// replaces the open one (the web keeps a breadcrumb trail).
+pub(super) const DIALOG_ID: &str = "group-dialog";
+
+/// `lastGroupDialogTab`: the tab a new dialog opens on.
+static LAST_TAB: Mutex<String> = Mutex::new(String::new());
+
+/// `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)]`.
+fn dialog_width(viewport: Size<Pixels>) -> f32 {
+    let vw = f32::from(viewport.width);
+    if vw >= 640. {
+        (vw * 0.96).min(1152.)
+    } else {
+        vw - 32.
+    }
+}
+
+/// `max-h-[90vh]`, as a fixed height.
+fn dialog_height(viewport: Size<Pixels>) -> f32 {
+    (f32::from(viewport.height) * 0.9).max(200.)
+}
+
+/// `openGroupDialog({ groupId, title })`.
+pub fn open((group_id, title): (String, String), window: &mut Window, cx: &mut App) {
+    let id = group_id.trim().to_string();
+    if id.is_empty() {
+        return;
+    }
+    let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
+        return;
+    };
+    let view = cx.new(|cx| GroupDialog::new(id, title, session, cx));
+    super::host::open(
+        DIALOG_ID,
+        view,
+        super::host::DialogSpec::panel(dialog_width, dialog_height),
+        window,
+        cx,
+    );
+}
+
+// ------------------------------------------------------------ Helpers
+
+pub(super) fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
+    v.and_then(|v| v.get(k))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+}
+
+pub(super) fn b(v: Option<&Value>, k: &str) -> bool {
+    v.and_then(|v| v.get(k))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// A number or a numeric string, else 0 (`parseInteger`).
+pub(super) fn num(v: Option<&Value>, k: &str) -> i64 {
+    match v.and_then(|v| v.get(k)) {
+        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f as i64)),
+        Some(Value::String(s)) => s.trim().parse().ok(),
+        _ => None,
+    }
+    .unwrap_or(0)
+}
+
+pub(super) fn strings(v: Option<&Value>, k: &str) -> Vec<String> {
+    v.and_then(|v| v.get(k))
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The body of a VRChat response, or the failure `unwrapVrchatResponse`
+/// throws (the API's own message when it sent one).
+pub(super) fn response_json(
+    response: &vrcx_0_contracts::vrchat_api::VrchatResponse,
+    fallback: &str,
+) -> Result<Value, String> {
+    let json = serde_json::from_str::<Value>(&response.data).ok();
+    let api_error = json
+        .as_ref()
+        .and_then(|j| j.get("error"))
+        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
+    if (200..300).contains(&response.status) && api_error.is_none() {
+        return Ok(json.unwrap_or(Value::Null));
+    }
+    let message = api_error
+        .and_then(|e| {
+            e.as_str()
+                .map(str::to_string)
+                .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
+        })
+        .filter(|m| !m.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_string());
+    Err(message)
+}
+
+/// `groupProfileRepository.fetchGroupProfile({ groupId, includeRoles })`:
+/// `appVrchatGroupGet`, already shaped by the host.
+pub(super) async fn fetch_group(
+    h: std::sync::Arc<vrcx_0_runtime_host_desktop::DesktopRuntimeHostState>,
+    id: String,
+) -> Result<Value, String> {
+    let input = VrchatGroupProfileInput {
+        group_id: id,
+        include_roles: true,
+    };
+    let response = h.groups().get(input).await.map_err(|e| e.to_string())?;
+    response_json(&response, "VRChat group request failed")
+}
+
+/// `normalizeProfileLanguageRows`: the language keys of `$languages` then
+/// `languages`, strings or objects, without repeats.
+pub(super) fn language_keys(group: &Value) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for field in ["$languages", "languages"] {
+        let Some(entries) = group.get(field).and_then(Value::as_array) else {
+            continue;
+        };
+        for entry in entries {
+            let raw = match entry {
+                Value::String(text) => text.as_str(),
+                Value::Object(_) => ["key", "id", "value", "label", "name"]
+                    .into_iter()
+                    .map(|k| s(Some(entry), k))
+                    .find(|v| !v.is_empty())
+                    .unwrap_or(""),
+                _ => "",
+            };
+            let key = raw.trim().to_lowercase();
+            let key = key.strip_prefix("language_").unwrap_or(&key).to_string();
+            if !key.is_empty() && !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+    }
+    keys
+}
+
+/// `groupValueLabel`: `dialog.group.values.<kind>.<value>`, else the value.
+pub(super) fn value_label(kind: &str, value: &str, cx: &App) -> String {
+    if value.is_empty() {
+        return String::new();
+    }
+    let key = format!("dialog.group.values.{kind}.{value}");
+    let label = t(&key, cx).to_string();
+    if label == key {
+        value.to_string()
+    } else {
+        label
+    }
+}
+
+// ------------------------------------------------------------ State
+
+/// `loadStatus`.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Load {
+    Running,
+    Ready,
+    Error,
+}
+
+/// A saved group collection (`SavedGroupFavoritesSnapshot.collections`).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Collection {
+    pub id: String,
+    pub name: String,
+    pub group_ids: Vec<String>,
+}
+
+/// `buildGroupDialogViewState` and the permissions `GroupDialogTabbedView`
+/// derives from the group.
+pub(super) struct View {
+    pub member_status: String,
+    pub is_member: bool,
+    pub is_owner: bool,
+    pub can_join: bool,
+    pub can_leave: bool,
+    pub can_delete: bool,
+    pub is_blocked: bool,
+    pub is_representing: bool,
+    pub is_subscribed: bool,
+    pub member_visibility: String,
+    pub join_state: String,
+    pub owner_display_name: String,
+    pub can_manage_posts: bool,
+    pub can_invite: bool,
+    pub can_manage_calendar: bool,
+    pub can_manage_roles: bool,
+    pub can_moderate: bool,
+    pub can_edit_profile: bool,
+    pub can_set_visibility: bool,
+}
+
+/// `GROUP_JOIN_STATES`.
+fn is_join_state(value: &str) -> bool {
+    matches!(value, "open" | "request" | "invite" | "closed")
+}
+
+/// `GROUP_MODERATION_TAB_PERMISSIONS`, every permission once.
+const MODERATION_PERMISSIONS: [&str; 6] = [
+    "group-members-manage",
+    "group-members-remove",
+    "group-bans-manage",
+    "group-roles-assign",
+    "group-invites-manage",
+    "group-audit-view",
+];
+
+/// `GroupDialogContent`'s state (`useGroupDialogState`).
+pub struct GroupDialog {
+    pub(super) session: Entity<Session>,
+    pub(super) group_id: String,
+    pub(super) title: String,
+    pub(super) group: Option<Value>,
+    pub(super) load: Load,
+    pub(super) detail: String,
+    pub(super) tab: String,
+    /// `actionStatus`: `idle` or the running action.
+    pub(super) action_status: String,
+    pub(super) previous: Vec<GameLogPreviousInstanceGroupOutput>,
+    /// `useGroupOwnerProfile`: the owner's display name, when fetched.
+    pub(super) owner_profile_name: String,
+    pub(super) saved: Vec<Collection>,
+    pub(super) saved_busy: bool,
+    /// `ExpandableText`'s expanded sections.
+    pub(super) expanded: HashSet<&'static str>,
+    _session: Subscription,
+}
+
+impl GroupDialog {
+    fn new(
+        group_id: String,
+        title: String,
+        session: Entity<Session>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let sub = cx.observe(&session, |_, _, cx| cx.notify());
+        let tab = {
+            let last = LAST_TAB.lock().map(|t| t.clone()).unwrap_or_default();
+            if last.is_empty() {
+                "overview".to_string()
+            } else {
+                last
+            }
+        };
+        let mut this = Self {
+            session,
+            group_id,
+            title: title.trim().to_string(),
+            group: None,
+            load: Load::Running,
+            detail: String::new(),
+            tab,
+            action_status: "idle".into(),
+            previous: Vec::new(),
+            owner_profile_name: String::new(),
+            saved: Vec::new(),
+            saved_busy: false,
+            expanded: HashSet::new(),
+            _session: sub,
+        };
+        this.load_all(cx);
+        this
+    }
+
+    pub(super) fn busy(&self) -> bool {
+        self.action_status != "idle"
+    }
+
+    pub(super) fn current_user_id(&self, cx: &App) -> String {
+        self.session.read(cx).user_id.to_string()
+    }
+
+    /// Runs `f` on the backend, then `done` here (if the dialog is still
+    /// open).
+    pub(super) fn run<T, F, Fut>(
+        &self,
+        cx: &mut Context<Self>,
+        f: F,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(std::sync::Arc<vrcx_0_runtime_host_desktop::DesktopRuntimeHostState>) -> Fut
+            + Send
+            + 'static,
+        Fut: Future<Output = T> + Send + 'static,
+    {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Some(out) = backend.call_async(f).await else {
+                return;
+            };
+            let _ = this.update(cx, |d, cx| done(d, out, cx));
+        })
+        .detach();
+    }
+
+    /// The first load: `useGroupDialogState`'s profile and previous
+    /// instances effects, plus the saved collections.
+    fn load_all(&mut self, cx: &mut Context<Self>) {
+        self.load_group(cx);
+        let id = self.group_id.clone();
+        // `gameLogRepository.getPreviousInstancesByGroupId`.
+        self.run(
+            cx,
+            move |h| async move {
+                h.local_data()
+                    .previous_instances_by_group_id(id)
+                    .unwrap_or_default()
+            },
+            |d, rows, cx| {
+                d.previous = rows;
+                cx.notify();
+            },
+        );
+        actions::load_saved(self, cx);
+    }
+
+    /// `groupProfileRepository.getGroupProfile({ groupId, dialog: true })`.
+    fn load_group(&mut self, cx: &mut Context<Self>) {
+        let id = self.group_id.clone();
+        let wanted = id.clone();
+        self.run(
+            cx,
+            move |h| fetch_group(h, id),
+            move |d, result: Result<Value, String>, cx| {
+                if d.group_id != wanted {
+                    return;
+                }
+                match result {
+                    Ok(group) if group.is_object() => {
+                        d.group = Some(group);
+                        d.load = Load::Ready;
+                        d.detail.clear();
+                        d.after_group(cx);
+                    }
+                    Ok(_) => d.load = Load::Error,
+                    Err(e) => {
+                        d.load = Load::Error;
+                        d.detail = if e.trim().is_empty() {
+                            t("dialog.group.error.failed_to_load_the_group_profile", cx).to_string()
+                        } else {
+                            e
+                        };
+                    }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// `useGroupOwnerProfile`: the owner's profile, only when neither the
+    /// group nor the friends roster names the owner.
+    pub(super) fn after_group(&mut self, cx: &mut Context<Self>) {
+        let group = self.group.as_ref();
+        let owner_id = s(group, "ownerId").to_string();
+        let known = !s(group, "ownerDisplayName").is_empty()
+            || self
+                .session
+                .read(cx)
+                .roster
+                .friends
+                .get(&owner_id)
+                .is_some_and(|f| !f.display_name.is_empty());
+        if owner_id.is_empty() || known {
+            return;
+        }
+        let wanted = owner_id.clone();
+        self.run(
+            cx,
+            move |h| async move {
+                let response = h
+                    .get_user_via_cache(owner_id, false, true, Some(false))
+                    .await
+                    .ok()?;
+                let json = serde_json::from_str::<Value>(&response.data).ok()?;
+                ["displayName", "username", "name"]
+                    .into_iter()
+                    .map(|k| s(Some(&json), k).to_string())
+                    .find(|v| !v.is_empty())
+            },
+            move |d, name, cx| {
+                if s(d.group.as_ref(), "ownerId") == wanted {
+                    d.owner_profile_name = name.unwrap_or_default();
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    /// `buildGroupDialogViewState` plus the permission flags of
+    /// `GroupDialogTabbedView`.
+    pub(super) fn view(&self, cx: &App) -> View {
+        let group = self.group.as_ref();
+        let my_member = group.and_then(|g| g.get("myMember"));
+        let current = self.current_user_id(cx);
+        let member_status = {
+            let own = s(my_member, "membershipStatus");
+            if own.is_empty() {
+                s(group, "membershipStatus")
+            } else {
+                own
+            }
+            .to_lowercase()
+        };
+        let is_member = member_status == "member";
+        let owner_id = s(group, "ownerId");
+        let is_owner = !current.is_empty() && owner_id == current;
+        let join_state = s(group, "joinState").to_lowercase();
+        let visibility = s(my_member, "visibility");
+        let owner_display_name = {
+            let nested = group
+                .and_then(|g| g.get("owner"))
+                .filter(|o| o.is_object())
+                .map(|o| s(Some(o), "displayName").to_string())
+                .unwrap_or_default();
+            let friend = self
+                .session
+                .read(cx)
+                .roster
+                .friends
+                .get(owner_id)
+                .map(|f| f.display_name.trim().to_string())
+                .unwrap_or_default();
+            [
+                s(group, "ownerDisplayName").to_string(),
+                s(group, "ownerName").to_string(),
+                nested,
+                self.owner_profile_name.clone(),
+                friend,
+                owner_id.to_string(),
+            ]
+            .into_iter()
+            .find(|v| !v.is_empty())
+            .unwrap_or_default()
+        };
+        let member_count = num(group, "memberCount");
+        let has =
+            |permission: &str| crate::entity::instance::has_group_permission(group, permission);
+        let manage_data = has("group-data-manage");
+        View {
+            can_join: !is_member
+                && member_status != "requested"
+                && member_status != "userblocked"
+                && (join_state == "open" || join_state == "request" || member_status == "invited"),
+            can_leave: is_member && !is_owner,
+            can_delete: is_member && is_owner && member_count <= 1,
+            is_blocked: member_status == "userblocked",
+            is_representing: b(my_member, "isRepresenting"),
+            is_subscribed: b(my_member, "isSubscribedToAnnouncements"),
+            member_visibility: if visibility.is_empty() {
+                "visible".to_string()
+            } else {
+                visibility.to_string()
+            },
+            can_manage_posts: is_owner || has("group-announcement-manage"),
+            can_invite: is_owner || has("group-invites-manage"),
+            can_manage_calendar: is_owner || has("group-calendar-manage"),
+            can_manage_roles: has("group-roles-manage") || has("group-default-role-manage"),
+            can_moderate: MODERATION_PERMISSIONS.iter().any(|p| has(p)),
+            can_edit_profile: is_join_state(&join_state) && (is_owner || manage_data),
+            can_set_visibility: s(group, "privacy") == "default",
+            member_status,
+            is_member,
+            is_owner,
+            join_state,
+            owner_display_name,
+        }
+    }
+
+    pub(super) fn set_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
+        let tab = if self.tabs().iter().any(|(v, _)| *v == tab) {
+            tab.to_string()
+        } else {
+            "overview".to_string()
+        };
+        if let Ok(mut last) = LAST_TAB.lock() {
+            *last = tab.clone();
+        }
+        self.tab = tab;
+        cx.notify();
+    }
+
+    /// `getGroupDialogTabs`: value, label key (the Instances tab needs the
+    /// active group instances, which this dialog does not load).
+    fn tabs(&self) -> Vec<(&'static str, &'static str)> {
+        let mut tabs = vec![
+            ("overview", "dialog.group.overview.header"),
+            ("events", "dialog.group.events.header"),
+            ("posts", "dialog.group.posts.header"),
+            ("members", "dialog.group.members.header"),
+            ("photos", "dialog.group.gallery.header"),
+            ("instance-history", "dialog.previous_instances.header"),
+        ];
+        if !s(self.group.as_ref(), "storeId").is_empty() {
+            tabs.push(("store", "economy.store_header"));
+        }
+        tabs.push(("json", "dialog.group.json.header"));
+        tabs
+    }
+
+    fn tab_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity();
+        match self.tab.as_str() {
+            "overview" => info_tab::info_tab(self, &this, window, cx),
+            "json" => entity_dialog_tab_content("group-dialog-json")
+                .child(EntityRawJson::new(
+                    "group-dialog-raw-json",
+                    self.group.clone().unwrap_or(Value::Null),
+                ))
+                .into_any_element(),
+            other => {
+                let muted = theme(cx).palette().get("muted-foreground");
+                entity_dialog_tab_content("group-dialog-placeholder")
+                    .child(
+                        div()
+                            .p(px(16.))
+                            .text_size(px(14.))
+                            .text_color(muted)
+                            .child(format!("{other}: not ported yet")),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
+    /// `GroupDialogEmptyState`, or the dialog.
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        if self.group.is_none() {
+            let content = if self.load == Load::Running {
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(spinner("group-dialog-loading", cx))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.get("foreground"))
+                            .child(t("dialog.group.loading.loading_group_profile", cx)),
+                    )
+                    .child(t(
+                        "dialog.group.loading.fetching_the_current_vrchat_group_snapshot_for_this_dialog",
+                        cx,
+                    ))
+                    .into_any_element()
+            } else {
+                let detail = if self.detail.is_empty() {
+                    t(
+                        "dialog.group.description.group_snapshot_unavailable_description",
+                        cx,
+                    )
+                    .to_string()
+                } else {
+                    self.detail.clone()
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(icon("users-round", 24., p.get("muted-foreground")))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(p.get("foreground"))
+                            .child(t("dialog.group.error.group_profile_unavailable", cx)),
+                    )
+                    .child(detail)
+                    .into_any_element()
+            };
+            return div()
+                .flex()
+                .flex_1()
+                .min_h(px(240.))
+                .items_center()
+                .justify_center()
+                .text_size(px(13.))
+                .text_color(p.get("muted-foreground"))
+                .child(content)
+                .into_any_element();
+        }
+        let this = cx.entity();
+        let rail = header::header(self, &this, window, cx);
+        let mut tabs = EntityDialogTabs::new("group-dialog-tabs", self.tab.clone()).on_change({
+            let this = this.clone();
+            move |value, _, cx| {
+                this.update(cx, |d, cx| d.set_tab(value.as_ref(), cx));
+            }
+        });
+        for (value, key) in self.tabs() {
+            tabs = tabs.tab(value, t(key, cx));
+        }
+        let panel = self.tab_panel(window, cx);
+        entity_dialog_scaffold()
+            .gap(px(12.))
+            .child(
+                EntityDialogTwoColumnLayout::new("group-dialog-layout", rail, tabs.child(panel))
+                    .rail_width(304.)
+                    .rail_max_height(0.5),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for GroupDialog {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.body(window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn language_keys_dedupe_and_strip_prefix() {
+        let group = json!({ "languages": ["language_eng", "JPN", {"key": "eng"}, ""] });
+        assert_eq!(language_keys(&group), vec!["eng", "jpn"]);
+    }
+
+    #[test]
+    fn counts_parse_numbers_and_strings() {
+        let group = json!({ "a": 5, "b": "7", "c": "x" });
+        assert_eq!(num(Some(&group), "a"), 5);
+        assert_eq!(num(Some(&group), "b"), 7);
+        assert_eq!(num(Some(&group), "c"), 0);
+    }
+}

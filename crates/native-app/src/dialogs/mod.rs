@@ -6,6 +6,7 @@
 
 mod avatar;
 mod boop;
+mod group;
 /// `pub` for the shell: it renders [`host::host`] once per frame.
 pub mod host;
 mod instance_history;
@@ -44,4 +45,5 @@ pub fn register(actions: &mut EntityActions) {
     actions.open_user = Some(std::rc::Rc::new(user::open));
     actions.open_avatar = Some(std::rc::Rc::new(avatar::open));
     actions.open_world = Some(std::rc::Rc::new(world::open));
+    actions.open_group = Some(std::rc::Rc::new(group::open));
 }

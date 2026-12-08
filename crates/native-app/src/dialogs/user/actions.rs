@@ -17,11 +17,13 @@ use vrcx_0_application::social::{
     SocialFriendRequestNotificationAcceptStatus,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::overlay::MenuEntry;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::{s, UserDialog};
 use crate::entity::actions::{copy_text, toast};
+use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::friend_actions;
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
 use crate::roster::Place;
@@ -839,6 +841,38 @@ pub(super) fn edit_memo(this: &Entity<UserDialog>, window: &mut Window, cx: &mut
         window,
         cx,
     );
+}
+
+/// `<FavoriteActionSub kind="friend" entityId={profile.id} entity={profile}
+/// localOnly={!isFriend} />` (`UserDialogHeaderActions`): the dialog's menu,
+/// created once with the dialog.
+pub(super) fn new_favorite_menu(cx: &mut App) -> Entity<FavoriteMenu> {
+    FavoriteMenu::new(
+        "user-dialog-favorite",
+        FavoriteMenuStyle::Button,
+        FavoriteKind::Friend,
+        "",
+        true,
+        cx,
+    )
+}
+
+/// Points the menu at the open profile; call when the profile loads or the
+/// friendship changes.
+pub(super) fn sync_favorite_menu(
+    menu: &Entity<FavoriteMenu>,
+    user_id: &str,
+    profile: Option<&Value>,
+    is_friend: bool,
+    cx: &mut App,
+) {
+    FavoriteMenu::set_target(menu, user_id, profile.cloned(), cx);
+    FavoriteMenu::set_local_only(menu, !is_friend, cx);
+}
+
+/// The "Favorite" submenu row (`FavoriteActionSub`).
+pub(super) fn favorite_entry(menu: &Entity<FavoriteMenu>, cx: &App) -> Option<MenuEntry> {
+    FavoriteMenu::sub_entry(menu, cx)
 }
 
 /// The hooks the dialog cannot reach yet (other dialogs).

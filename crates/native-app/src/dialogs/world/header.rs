@@ -7,9 +7,7 @@ use gpui::{
     div, prelude::*, px, relative, AnyElement, App, Entity, FontWeight, SharedString, Window,
 };
 use serde_json::Value;
-use vrcx_0_native_kit::components::{
-    icon, separator, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
-};
+use vrcx_0_native_kit::components::{icon, separator, Badge, BadgeVariant, Button, ButtonSize};
 use vrcx_0_native_kit::dates::{format_date_time, DateOptions, FormatStyle};
 use vrcx_0_native_kit::entity_dialog::{
     entity_action_item, entity_action_sub, entity_fact_action, entity_fact_list,
@@ -544,19 +542,8 @@ fn actions_row(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
         .disabled(d.action_status == "new-instance")
         .on_click(move |_, _, cx| actions::not_ported(&this, "New instance", cx))
     };
-    let favorite = {
-        let this = this.clone();
-        hint_tooltip(
-            "world-dialog-favorite-tip",
-            Button::new("world-dialog-favorite", "")
-                .icon("star")
-                .size(ButtonSize::Icon)
-                .variant(ButtonVariant::Outline)
-                .geometry(36., 0., 6.)
-                .on_click(move |_, _, cx| actions::not_ported(&this, "Favorite", cx)),
-            t("dialog.world.actions.favorite", cx),
-        )
-    };
+    // `FavoriteActionMenu`.
+    let favorite = d.favorite.clone();
     div()
         .flex()
         .flex_wrap()

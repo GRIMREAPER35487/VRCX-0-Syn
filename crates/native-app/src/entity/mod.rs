@@ -5,6 +5,7 @@
 
 pub mod actions;
 pub mod decorations;
+pub mod favorite_menu;
 pub mod friend_actions;
 pub mod hover_card;
 pub mod instance;

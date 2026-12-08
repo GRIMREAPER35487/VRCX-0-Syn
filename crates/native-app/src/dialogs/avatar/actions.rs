@@ -13,6 +13,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::{s, AvatarDialog, GalleryLoad, DIALOG_ID};
 use crate::entity::actions::{copy_text, toast};
+use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::modal::{confirm, Confirm};
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -112,6 +113,30 @@ pub(super) fn copy_avatar_text(text: &str, label_key: &str, cx: &mut App) {
         cx,
     );
     copy_text(text, message, cx);
+}
+
+/// `<FavoriteActionMenu kind="avatar" entityId={avatar.id} entity={avatar} iconOnly />`
+/// (`AvatarDialogHeaderActions`): the dialog's menu, created once with the
+/// dialog; draw it with `.child(menu.clone())`.
+pub(super) fn new_favorite_menu(cx: &mut App) -> Entity<FavoriteMenu> {
+    FavoriteMenu::new(
+        "avatar-dialog-favorite",
+        FavoriteMenuStyle::IconButton,
+        FavoriteKind::Avatar,
+        "",
+        false,
+        cx,
+    )
+}
+
+/// Points the menu at the open avatar; call when the avatar loads.
+pub(super) fn sync_favorite_menu(
+    menu: &Entity<FavoriteMenu>,
+    id: &str,
+    avatar: Option<&Value>,
+    cx: &mut App,
+) {
+    FavoriteMenu::set_target(menu, id, avatar.cloned(), cx);
 }
 
 /// The hooks the dialog cannot reach yet (other dialogs).

@@ -11,6 +11,7 @@ mod entity;
 mod feed;
 mod names;
 mod nav;
+mod notifications;
 mod roster;
 mod session;
 mod settings;
@@ -69,12 +70,16 @@ fn main() {
                 },
                 |window, cx| {
                     let feed = cx.new(|cx| feed::FeedPage::new(session.clone(), window, cx));
+                    let notifications = cx.new(|cx| {
+                        notifications::NotificationsPage::new(session.clone(), window, cx)
+                    });
                     let settings =
                         cx.new(|cx| settings::SettingsPage::new(session.clone(), window, cx));
                     let main: shell::AnyElementFactory =
                         Box::new(move |route, _, _| match route.as_ref() {
                             "feed" => feed.clone().into_any_element(),
                             "settings" => settings.clone().into_any_element(),
+                            "notification" => notifications.clone().into_any_element(),
                             _ => gpui::div()
                                 .p(px(24.))
                                 .child(format!("{route}: not ported yet"))
