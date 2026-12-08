@@ -225,6 +225,7 @@ pub(super) fn columns(
                 .child(
                     DropdownMenu::new(format!("my-av-menu-{}", row.id), trigger)
                         .align(Align::End)
+                        .width(super::grid::MENU_WIDTH)
                         .entries(entries),
                 )
                 .into_any_element()
