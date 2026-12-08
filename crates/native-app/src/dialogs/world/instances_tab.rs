@@ -502,7 +502,7 @@ fn user_tiles(row: &Row, index: usize, d: &WorldDialog, cx: &App) -> Option<AnyE
             item = item.subline(
                 div()
                     .truncate()
-                    .text_size(px(12.))
+                    .text_size(px(13.))
                     .text_color(p.get("muted-foreground"))
                     .child(t("dialog.world.instances.instance_creator", cx)),
             );
@@ -594,7 +594,7 @@ fn instance_row(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(px(13.))
                                     .text_color(p.get("muted-foreground"))
                                     .child(languages),
                             )

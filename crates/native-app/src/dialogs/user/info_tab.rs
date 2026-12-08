@@ -172,8 +172,8 @@ fn info_stat(
         .child(
             div()
                 .truncate()
-                .text_size(px(12.))
-                .line_height(px(12. * 1.375))
+                .text_size(px(13.))
+                .line_height(px(13. * 1.375))
                 .text_color(p.get("content-tertiary"))
                 .child(label),
         )
@@ -228,8 +228,8 @@ fn text_block(id: &'static str, text: String, max_h: f32, cx: &App) -> AnyElemen
         .id(id)
         .max_h(px(max_h))
         .overflow_y_scroll()
-        .text_size(px(12.))
-        .line_height(px(16.))
+        .text_size(px(13.))
+        .line_height(px(18.))
         .text_color(p.get("muted-foreground"))
         .whitespace_normal()
         .child(if text.trim().is_empty() {
@@ -383,7 +383,7 @@ fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> 
                                 .min_w_0()
                                 .items_center()
                                 .gap(px(12.))
-                                .text_size(px(12.))
+                                .text_size(px(13.))
                                 .text_color(p.get("muted-foreground"))
                                 .child(
                                     Location::new(
@@ -453,7 +453,7 @@ fn notes_panel(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> Option<An
         div()
             .mb(px(4.))
             .truncate()
-            .text_size(px(12.))
+            .text_size(px(13.))
             .text_color(p.get("content-tertiary"))
             .child(t(key, cx))
     };
@@ -642,7 +642,7 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
     // Represented group.
     let group_body = match &d.represented {
         Represented::Running => div()
-            .text_size(px(12.))
+            .text_size(px(13.))
             .text_color(p.get("muted-foreground"))
             .child(t("dialog.user.loading.loading", cx))
             .into_any_element(),
@@ -724,7 +724,7 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
                                     .flex()
                                     .items_center()
                                     .gap(px(4.))
-                                    .text_size(px(12.))
+                                    .text_size(px(13.))
                                     .text_color(p.get("content-tertiary"))
                                     .child(icon("users", 12., p.get("content-tertiary")))
                                     // `GroupMemberCount`: just the number
@@ -736,7 +736,7 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
                 .into_any_element()
         }
         _ => div()
-            .text_size(px(12.))
+            .text_size(px(13.))
             .text_color(p.get("muted-foreground"))
             .child(DASH)
             .into_any_element(),

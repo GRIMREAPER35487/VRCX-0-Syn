@@ -294,8 +294,8 @@ fn chip(lead: AnyElement, label: SharedString, bg: Hsla, fg: Hsla, border: Hsla)
         .border_color(border)
         .bg(bg)
         .text_color(fg)
-        .text_size(px(12.))
-        .line_height(px(16.))
+        .text_size(px(13.))
+        .line_height(px(18.))
         .font_weight(FontWeight::MEDIUM)
         .child(lead)
         .child(label)
@@ -519,7 +519,7 @@ fn previous_names_badge(names: Vec<(String, String)>, cx: &App) -> Option<AnyEle
                         el.child(
                             div()
                                 .flex_none()
-                                .text_size(px(12.))
+                                .text_size(px(13.))
                                 .text_color(p.get("muted-foreground"))
                                 .child(at.chars().take(10).collect::<String>()),
                         )
@@ -1568,8 +1568,8 @@ pub(super) fn header(
             .flex_col()
             .min_w_0()
             .gap(px(6.))
-            .text_size(px(12.))
-            .line_height(px(16.))
+            .text_size(px(13.))
+            .line_height(px(18.))
             .text_color(muted)
             .children(meta),
     );
@@ -1600,7 +1600,7 @@ pub(super) fn header(
     if !d.detail.is_empty() {
         card = card.child(
             div()
-                .text_size(px(12.))
+                .text_size(px(13.))
                 .text_color(muted)
                 .child(d.detail.clone()),
         );

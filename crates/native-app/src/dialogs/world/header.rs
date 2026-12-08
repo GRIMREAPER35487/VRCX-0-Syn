@@ -254,7 +254,7 @@ fn rail_stat(
                     div()
                         .min_w_0()
                         .truncate()
-                        .text_size(px(12.))
+                        .text_size(px(13.))
                         .text_color(muted)
                         .child(label),
                 ),
@@ -279,7 +279,7 @@ fn rail_meter(id: &'static str, label: SharedString, value: f64, cx: &App) -> Op
                 .min_w_0()
                 .items_center()
                 .gap(px(6.))
-                .text_size(px(12.))
+                .text_size(px(13.))
                 .child(
                     div()
                         .w(px(56.))
@@ -1008,7 +1008,7 @@ pub(super) fn header(
                                 div()
                                     .min_w_0()
                                     .truncate()
-                                    .text_size(px(12.))
+                                    .text_size(px(13.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(muted)
                                     .child(t("dialog.world.info.description", cx)),
@@ -1051,7 +1051,7 @@ pub(super) fn header(
     if !d.detail.is_empty() {
         card = card.child(
             div()
-                .text_size(px(12.))
+                .text_size(px(13.))
                 .text_color(muted)
                 .child(d.detail.clone()),
         );

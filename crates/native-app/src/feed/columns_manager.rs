@@ -238,8 +238,8 @@ impl Render for ColumnsManager {
                             .child(
                                 div()
                                     .truncate()
-                                    .text_size(px(12.))
-                                    .line_height(px(16.))
+                                    .text_size(px(13.))
+                                    .line_height(px(18.))
                                     .text_color(p.get("muted-foreground"))
                                     .child(describe(column, cx)),
                             ),
@@ -283,7 +283,7 @@ impl Render for ColumnsManager {
                             .flex_1()
                             .min_w(px(0.))
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(px(13.))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.get("muted-foreground"))
                             .child(t("view.feed.columns.manage", cx)),

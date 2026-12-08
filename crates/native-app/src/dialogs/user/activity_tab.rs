@@ -988,7 +988,7 @@ impl ActivityTab {
                             });
                         },
                     ))
-                    .child(div().text_size(px(12.)).text_color(muted).child("-"))
+                    .child(div().text_size(px(13.)).text_color(muted).child("-"))
                     .child(select_control(
                         "user-activity-exclude-end",
                         hour_options,
@@ -1209,7 +1209,7 @@ impl Render for ActivityTab {
                     )
                     .child(
                         div()
-                            .text_size(px(12.))
+                            .text_size(px(13.))
                             .child(t("dialog.user.activity.preparing_data_hint", cx)),
                     ),
             );

@@ -165,7 +165,7 @@ pub(super) fn info_tab(
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(12.))
+                                .text_size(px(13.))
                                 .text_color(p.get("muted-foreground"))
                                 .child(initial),
                         ),
@@ -208,7 +208,7 @@ pub(super) fn info_tab(
                         div()
                             .min_w_0()
                             .truncate()
-                            .text_size(px(12.))
+                            .text_size(px(13.))
                             .text_color(p.get("muted-foreground"))
                             .child(visit_summary(&names, visits.friend_count)),
                     ),

@@ -1342,8 +1342,12 @@ impl RenderOnce for InstanceActionBar {
         } else {
             (None, summary)
         };
+        // Wraps so the summary drops to a new line instead of overflowing
+        // a narrow card.
         div()
             .flex()
+            .flex_wrap()
+            .min_w_0()
             .items_center()
             .gap(px(6.))
             .children(start)

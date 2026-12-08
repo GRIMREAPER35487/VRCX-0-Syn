@@ -324,7 +324,7 @@ pub(super) fn gallery_tab(
             .rounded(radius_md())
             .border_1()
             .border_color(p.get("border"))
-            .text_size(px(12.))
+            .text_size(px(13.))
             .text_color(muted)
             .child(t("dialog.avatar.empty.no_gallery_images", cx))
             .into_any_element(),
@@ -394,7 +394,7 @@ pub(super) fn gallery_tab(
                         .items_center()
                         .justify_between()
                         .gap(px(8.))
-                        .text_size(px(12.))
+                        .text_size(px(13.))
                         .text_color(muted)
                         .child(page(
                             "avatar-dialog-gallery-prev",
