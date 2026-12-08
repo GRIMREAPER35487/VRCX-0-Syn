@@ -66,6 +66,9 @@ pub struct EntityActions {
     /// `boopPrompt` then `deliverFriendBoop` (`BoopEmojiDialog`): user id
     /// and label.
     pub boop: Hook<(String, String)>,
+    /// `router.push(path)`: switch the shell to a nav route key such as
+    /// `notification` or `favorite-friend`. Set by the shell.
+    pub navigate: Hook<String>,
 }
 
 /// What `showLaunchDialog` opens.
@@ -124,6 +127,7 @@ opener!(launch, launch, (String, String, bool));
 opener!(launch_dialog, launch_dialog, LaunchDialogTarget);
 opener!(calendar_link, calendar_link, (String, String, String));
 opener!(boop, boop, (String, String));
+opener!(navigate, navigate, String);
 
 /// `runJoinAction`: `appVrchatInstanceJoin` with a mode.
 async fn join(

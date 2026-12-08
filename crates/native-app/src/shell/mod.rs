@@ -104,6 +104,14 @@ impl Shell {
             ..Default::default()
         };
         crate::dialogs::register(&mut actions);
+        // Route changes from anywhere (dialog buttons): `navigate(key)`.
+        let shell = cx.weak_entity();
+        actions.navigate = Some(std::rc::Rc::new(move |key: String, _, cx| {
+            let _ = shell.update(cx, |shell: &mut Shell, cx| {
+                shell.select_entry(&key, cx);
+                cx.notify();
+            });
+        }));
         cx.set_global(actions);
         // `statusBarTicker`: one 1s tick for every live timer.
         cx.spawn(async move |this, cx| loop {
