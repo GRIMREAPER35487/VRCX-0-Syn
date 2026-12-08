@@ -77,6 +77,7 @@ mod prefs_table;
 mod social;
 pub mod state;
 mod system;
+pub mod system_storage;
 mod vr;
 
 use std::time::Duration;

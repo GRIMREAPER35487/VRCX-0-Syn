@@ -41,8 +41,15 @@ pub struct PrefDef {
 
 /// The definition of a snapshot key (`tableLimits.maxTableSize` for the
 /// nested ones).
+/// The manifest spells some keys with other casing than the runtime
+/// (`notificationTTS` / `notificationTts`, `relaunchVRChatAfterCrash` /
+/// `relaunchVrchatAfterCrash`), so an exact miss falls back to a
+/// case-insensitive match.
 pub fn def(key: &str) -> Option<&'static PrefDef> {
-    PREFS.iter().find(|d| d.key == key)
+    PREFS
+        .iter()
+        .find(|d| d.key == key)
+        .or_else(|| PREFS.iter().find(|d| d.key.eq_ignore_ascii_case(key)))
 }
 
 /// `SETTINGS_DEFAULT_VALUES[key]` as a bool; `false` when not a bool.

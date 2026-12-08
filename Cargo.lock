@@ -12018,6 +12018,7 @@ dependencies = [
  "tokio",
  "tracing",
  "vrcx-0-application",
+ "vrcx-0-application-activity",
  "vrcx-0-application-core",
  "vrcx-0-contracts",
  "vrcx-0-core",

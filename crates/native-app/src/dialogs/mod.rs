@@ -10,6 +10,9 @@ pub mod host;
 mod instance_history;
 /// `pub` for the shell: the title bar and Ctrl+K / Ctrl+D open it.
 pub mod quick_search;
+pub mod settings_activity_filters;
+pub mod settings_proxy;
+pub mod settings_webhook_fields;
 pub mod side_panel_group_order;
 pub mod side_panel_tabs;
 /// `pub` for the side panel's self header, which opens it and shares `save_user`.
