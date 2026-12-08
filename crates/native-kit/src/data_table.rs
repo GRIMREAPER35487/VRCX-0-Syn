@@ -121,6 +121,8 @@ pub struct Column<T> {
     desc_first: bool,
     movable: bool,
     hideable: bool,
+    /// `meta.stretch`: takes the surface's spare width.
+    stretch: bool,
     kind: CellKind,
     text: CellText<T>,
     render: Option<CellRender<T>>,
@@ -145,6 +147,7 @@ impl<T> Column<T> {
             desc_first: false,
             movable: true,
             hideable: true,
+            stretch: false,
             kind: CellKind::Plain,
             text: Rc::new(text),
             render: None,
@@ -153,6 +156,12 @@ impl<T> Column<T> {
     }
     pub fn min(mut self, min: f32) -> Self {
         self.min = min;
+        self
+    }
+    /// `meta.stretch`: this column, not the default one, fills the spare
+    /// width (see [`DataTableState::stretch_column`]).
+    pub fn stretch(mut self) -> Self {
+        self.stretch = true;
         self
     }
     pub fn max(mut self, max: f32) -> Self {
@@ -328,6 +337,8 @@ pub struct DataTableState<T> {
     /// The list width its row-height hints were given for (GPUI drops
     /// them whenever the list's width changes).
     hinted_width: std::cell::Cell<Option<Pixels>>,
+    /// The scroll surface's width last frame, for the stretch column.
+    surface_width: Rc<std::cell::Cell<f32>>,
     /// `tableDensity === 'compact'`.
     compact: bool,
 }
@@ -355,6 +366,7 @@ impl<T: 'static> DataTableState<T> {
             fade: None,
             list: ListState::new(0, ListAlignment::Top, px(ROW_H * 4.)),
             hinted_width: std::cell::Cell::new(None),
+            surface_width: Rc::new(std::cell::Cell::new(0.)),
             compact: false,
         };
         s.reorder();
@@ -1010,6 +1022,36 @@ struct View<T> {
 }
 
 impl<T: 'static> DataTableState<T> {
+    /// `getStretchColumnId`: the visible column marked [`Column::stretch`],
+    /// else the last visible one with no max size (spacers have one).
+    fn stretch_column(&self, visible: &[usize]) -> Option<usize> {
+        visible
+            .iter()
+            .copied()
+            .find(|&c| self.columns[c].stretch)
+            .or_else(|| {
+                visible
+                    .iter()
+                    .rev()
+                    .copied()
+                    .find(|&c| self.columns[c].max == f32::MAX)
+            })
+    }
+
+    /// The widths drawn: the stretch column takes whatever the surface has
+    /// spare (`width: max(100%, sum)` with that column's `<col>` unsized).
+    fn drawn_widths(&self, visible: &[usize]) -> Vec<f32> {
+        let mut widths = self.widths.clone();
+        let total: f32 = visible.iter().map(|&c| widths[c]).sum();
+        let spare = self.surface_width.get() - total;
+        if spare > 0.5 {
+            if let Some(c) = self.stretch_column(visible) {
+                widths[c] += spare;
+            }
+        }
+        widths
+    }
+
     fn view(&self) -> View<T> {
         let visible = self.visible();
         let (lifted, offsets, sliding) = self.offsets(&visible);
@@ -1017,7 +1059,7 @@ impl<T: 'static> DataTableState<T> {
             columns: self.columns.clone(),
             rows: self.rows.clone(),
             order: self.order.clone(),
-            widths: self.widths.clone(),
+            widths: self.drawn_widths(&visible),
             drag: (lifted, offsets),
             sliding,
             visible,
@@ -1517,7 +1559,25 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                             .child(div().flex_1().min_h(px(0.)).child(body)),
                     ),
             )
-            .child(div().absolute().inset_0().child(bar));
+            .child(div().absolute().inset_0().child(bar))
+            .child({
+                // Measures the surface for the stretch column; a new width
+                // draws again.
+                let cell = entity.read(cx).surface_width.clone();
+                div().absolute().inset_0().child(
+                    canvas(
+                        move |bounds, window, _| {
+                            let w = f32::from(bounds.size.width);
+                            if (cell.get() - w).abs() > 0.5 {
+                                cell.set(w);
+                                window.refresh();
+                            }
+                        },
+                        |_, _, _, _| {},
+                    )
+                    .size_full(),
+                )
+            });
 
         // The pointer drives a resize or a column drag anywhere in the
         // window.

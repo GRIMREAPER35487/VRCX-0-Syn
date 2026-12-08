@@ -296,10 +296,12 @@ impl ModerationPage {
             .fixed()
             .always_shown()
             .cell(|_, _, _, _| div().into_any_element()),
+            // DELIBERATE: 140 (TSX 120): the short date ("Nov 24 12:02 AM")
+            // runs a little wider here and was clipped at 120.
             Column::new(
                 "created",
                 t("table.moderation.date", cx),
-                120.,
+                140.,
                 |r: &ModerationRow| SharedString::from(r.created.clone()),
             )
             .compare(|a, b| {
