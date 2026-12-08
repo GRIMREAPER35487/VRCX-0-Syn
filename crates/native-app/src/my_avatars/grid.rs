@@ -213,8 +213,9 @@ fn card(
             .disabled(busy),
     )
     .align(Align::End)
-    // `w-max min-w-52`: room for the longest row on one line.
-    .width(MENU_WIDTH)
+    // `w-max min-w-52`: as wide as the longest row, at least 208.
+    .fit()
+    .min_width(MENU_WIDTH)
     .entries(entries);
 
     let menu_avatar = avatar.clone();
@@ -239,11 +240,11 @@ fn card(
         move |_, cx| action_entries(&menu_avatar, active, disabled, &menu_dispatch, cx),
     )
     .fill()
-    .width(MENU_WIDTH)
+    .min_width(MENU_WIDTH)
     .into_any_element()
 }
 
-/// The avatar menus' width (`min-w-52`): longest row on one line.
+/// The avatar menus' `min-w-52` (they are `w-max`).
 pub(super) const MENU_WIDTH: f32 = 208.;
 
 impl MyAvatarsPage {

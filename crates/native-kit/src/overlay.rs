@@ -1261,7 +1261,11 @@ fn sub_open(state: &gpui::Entity<MenuState>, cx: &App) -> bool {
 /// it opens.
 struct MenuLayout {
     padding: f32,
-    width: Pixels,
+    /// A fixed width (`w-*`); `None` sizes the list to its rows (`w-max`),
+    /// as an unsized popup does on the web.
+    width: Option<Pixels>,
+    /// `min-w-*`; `None` is the shadcn minimum (`min-w-32`, submenus 96px).
+    min_width: Option<Pixels>,
     initial: Option<usize>,
     /// The title bar's menubar rows (`AppMenuBar`): `min-h-7 text-xs` items,
     /// `text-[11px] uppercase px-2 py-1.5` group labels, monospace shortcuts,
@@ -1273,10 +1277,11 @@ struct MenuLayout {
 }
 
 impl MenuLayout {
-    fn new(padding: f32, width: Pixels) -> Self {
+    fn new(padding: f32, width: Option<Pixels>) -> Self {
         Self {
             padding,
             width,
+            min_width: None,
             initial: None,
             compact: false,
             back: None,
@@ -1344,6 +1349,7 @@ fn menu_surface(
     let MenuLayout {
         padding,
         width,
+        min_width,
         initial,
         compact,
         back,
@@ -1409,7 +1415,7 @@ fn menu_surface(
                     )
                     .when(sub.disabled, |el| el.opacity(0.5))
                     .when_some(sub.icon.clone(), |el, name| el.child(icon(&name, 16., fg)))
-                    .child(div().flex_1().min_w_0().child(sub.label.clone()))
+                    .child(div().flex_grow(1.).min_w_0().child(sub.label.clone()))
                     .child(icon("chevron-right", 16., fg));
                 if !sub.disabled {
                     let hover_state = state.clone();
@@ -1440,7 +1446,8 @@ fn menu_surface(
                         ),
                         MenuLayout {
                             padding: 4.,
-                            width: px(sub.width),
+                            width: None,
+                            min_width: Some(px(sub.width)),
                             initial: if keyboard { first } else { None },
                             compact,
                             back: Some(back),
@@ -1500,7 +1507,7 @@ fn menu_surface(
                     })
                     .when(item.disabled, |el| el.opacity(0.5)))
                 .when_some(item.icon.clone(), |el, name| el.child(icon(&name, 16., fg)))
-                .child(div().flex_1().min_w_0().child(item.label.clone()))
+                .child(div().flex_grow(1.).min_w_0().child(item.label.clone()))
                 .when_some(item.shortcut.clone(), |el, keys| {
                     el.child(if compact {
                         text_xs(div())
@@ -1568,8 +1575,8 @@ fn menu_surface(
         .track_focus(&focus)
         .flex()
         .flex_col()
-        .w(width)
-        .min_w(px(if is_sub { 96. } else { 128. }))
+        .when_some(width, |el, w| el.w(w))
+        .min_w(min_width.unwrap_or(px(if is_sub { 96. } else { 128. })))
         .when(compact && !is_sub, |el| el.relative().left(px(-4.)))
         .p(px(padding))
         .rounded(radius_lg())
@@ -1639,7 +1646,8 @@ pub struct DropdownMenu {
     id: ElementId,
     trigger: TriggerFn,
     entries: Vec<MenuEntry>,
-    width: f32,
+    width: Option<f32>,
+    min_width: Option<f32>,
     default_open: bool,
     menubar: bool,
     align: Align,
@@ -1652,7 +1660,8 @@ impl DropdownMenu {
             id: id.into(),
             trigger: trigger_fn(trigger),
             entries: Vec::new(),
-            width: 128.,
+            width: Some(128.),
+            min_width: None,
             default_open: false,
             menubar: false,
             align: Align::Start,
@@ -1685,7 +1694,17 @@ impl DropdownMenu {
     }
     /// `w-*` on the content; the default is the shadcn minimum, `min-w-32`.
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
+        self.width = Some(width);
+        self
+    }
+    /// `w-max` / `w-auto`: the list as wide as its widest row.
+    pub fn fit(mut self) -> Self {
+        self.width = None;
+        self
+    }
+    /// `min-w-*` on the content (with [`DropdownMenu::fit`]).
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = Some(width);
         self
     }
     pub fn default_open(mut self, open: bool) -> Self {
@@ -1696,7 +1715,7 @@ impl DropdownMenu {
     /// [`MenubarTrigger`] and 4px left of it, compact rows `min-w-48`.
     pub fn menubar(mut self) -> Self {
         self.menubar = true;
-        self.width = self.width.max(200.);
+        self.width = self.width.map(|w| w.max(200.));
         self
     }
 }
@@ -1706,7 +1725,8 @@ impl RenderOnce for DropdownMenu {
         let focus = menu_focus(&self.id, window, cx);
         let entries = Rc::new(self.entries);
         let trigger = self.trigger;
-        let width = px(self.width);
+        let width = self.width.map(px);
+        let min_width = self.min_width.map(px);
         let id = self.id.clone();
         let compact = self.menubar;
         let max_height = self.max_height;
@@ -1729,6 +1749,7 @@ impl RenderOnce for DropdownMenu {
                     id,
                     MenuLayout {
                         compact,
+                        min_width,
                         ..MenuLayout::new(4., width)
                     },
                     entries,
@@ -1817,7 +1838,9 @@ pub struct ContextMenu {
     child: AnyElement,
     entries: Vec<MenuEntry>,
     build: Option<BuildEntries>,
-    width: f32,
+    /// `None`: as wide as the widest row, at least `min-w-36`.
+    width: Option<f32>,
+    min_width: f32,
     fill: bool,
 }
 
@@ -1831,7 +1854,8 @@ impl ContextMenu {
             child: child.into_any_element(),
             entries: Vec::new(),
             build: None,
-            width: 144.,
+            width: None,
+            min_width: 144.,
             fill: false,
         }
     }
@@ -1867,8 +1891,14 @@ impl ContextMenu {
     pub fn separator(self) -> Self {
         self.entry(MenuEntry::Separator)
     }
+    /// A fixed `w-*`.
     pub fn width(mut self, width: f32) -> Self {
-        self.width = width;
+        self.width = Some(width);
+        self
+    }
+    /// `min-w-*` on the content (the default is `min-w-36`).
+    pub fn min_width(mut self, width: f32) -> Self {
+        self.min_width = width;
         self
     }
 }
@@ -1909,7 +1939,10 @@ impl RenderOnce for ContextMenu {
                 window.use_keyed_state((list_id.clone(), "menu"), cx, |_, _| MenuState::default());
             let menu = menu_surface(
                 list_id,
-                MenuLayout::new(4., px(self.width)),
+                MenuLayout {
+                    min_width: Some(px(self.min_width)),
+                    ..MenuLayout::new(4., self.width.map(px))
+                },
                 Rc::new(match &self.build {
                     Some(build) => build(window, cx),
                     None => self.entries,
@@ -2057,7 +2090,7 @@ impl RenderOnce for Select {
                     id,
                     MenuLayout {
                         initial: Some(selected),
-                        ..MenuLayout::new(0., width)
+                        ..MenuLayout::new(0., Some(width))
                     },
                     entries,
                     focus,

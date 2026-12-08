@@ -701,7 +701,8 @@ pub fn friend_card(
         card,
         move |_, cx| menu_entries(&menu_actions, true, cx),
     )
-    .width(224.)
+    // `w-max min-w-56`.
+    .min_width(224.)
     .fill()
     .into_any_element()
 }
