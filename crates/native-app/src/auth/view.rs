@@ -289,7 +289,7 @@ impl LoginPage {
                 .gap(px(12.))
                 .p(px(8.))
                 .rounded(px(8.))
-                .bg(p.get("muted/40"))
+                .bg(p.alpha("muted", 40.))
                 .when(!busy, |el| {
                     el.cursor_pointer()
                         .hover(|s| s.bg(p.get("muted")))
@@ -379,7 +379,7 @@ impl LoginPage {
             .child(
                 div()
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.get("foreground/80"))
+                    .text_color(p.alpha("foreground", 80.))
                     .child(title),
             )
             .child(div().text_color(p.get("muted-foreground")).child(hint))
@@ -481,7 +481,7 @@ impl LoginPage {
                 .rounded(px(8.))
                 .border_1()
                 .border_color(p.get("border"))
-                .bg(p.get("muted/40"))
+                .bg(p.alpha("muted", 40.))
                 .child(avatar_fallback(
                     if initials.is_empty() {
                         "?".to_string()

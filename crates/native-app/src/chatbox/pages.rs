@@ -494,7 +494,7 @@ impl PagesCard {
             .children(add_menu);
 
         let border = if active {
-            p.get("foreground/30")
+            p.alpha("foreground", 30.)
         } else {
             p.get("border")
         };

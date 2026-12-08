@@ -778,7 +778,7 @@ impl Rows {
                 .mt(px(4.))
                 .pt(px(8.))
                 .border_t_1()
-                .border_color(p.get("border/60"))
+                .border_color(p.alpha("border", 60.))
                 .child(
                     div()
                         .px(px(8.))

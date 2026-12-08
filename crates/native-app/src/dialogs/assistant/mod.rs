@@ -1290,7 +1290,7 @@ impl AssistantDialog {
             .pr(px(12.))
             .pl(px(16.))
             .border_b_1()
-            .border_color(p.get("border/40"))
+            .border_color(p.alpha("border", 40.))
             .child(
                 div()
                     .flex()
@@ -1311,7 +1311,7 @@ impl AssistantDialog {
                             .min_w_0()
                             .items_center()
                             .gap(px(6.))
-                            .child(icon("chevron-right", 14., p.get("muted-foreground/60")))
+                            .child(icon("chevron-right", 14., p.alpha("muted-foreground", 60.)))
                             .child(
                                 div()
                                     .truncate()

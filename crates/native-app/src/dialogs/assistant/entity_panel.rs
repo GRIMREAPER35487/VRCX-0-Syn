@@ -34,8 +34,8 @@ impl AssistantDialog {
                 .overflow_hidden()
                 .rounded(radius_lg())
                 .border_1()
-                .border_color(p.get("border/40"))
-                .bg(p.get("card/40"));
+                .border_color(p.alpha("border", 40.))
+                .bg(p.alpha("card", 40.));
             if entity.kind == "world" {
                 let id = entity.id.clone();
                 card.child(

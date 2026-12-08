@@ -31,6 +31,8 @@ mod my_groups;
 mod names;
 mod nav;
 mod notifications;
+#[cfg(test)]
+mod palette_names;
 mod player_list;
 mod privacy_lock;
 mod roster;

@@ -121,7 +121,7 @@ impl AssistantDialog {
                     .pb(px(4.))
                     .text_size(px(text::XS))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(p.get("muted-foreground/70"))
+                    .text_color(p.alpha("muted-foreground", 70.))
                     .child(t(&label_key, cx)),
             );
             for session in rows {

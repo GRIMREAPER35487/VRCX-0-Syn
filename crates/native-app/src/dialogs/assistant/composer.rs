@@ -335,7 +335,7 @@ impl AssistantDialog {
                 .p(px(4.))
                 .rounded(radius_xl())
                 .border_1()
-                .border_color(p.get("border/70"))
+                .border_color(p.alpha("border", 70.))
                 .bg(p.get("popover"))
                 .text_color(p.get("popover-foreground"))
                 .shadow_md()
@@ -389,7 +389,7 @@ impl AssistantDialog {
             .border_color(if focused {
                 p.get("ring")
             } else {
-                p.get("border/70")
+                p.alpha("border", 70.)
             })
             .bg(fill)
             .shadow_sm()
@@ -448,7 +448,7 @@ impl AssistantDialog {
                             .mt(px(8.))
                             .text_center()
                             .text_size(px(11.))
-                            .text_color(p.get("muted-foreground/70"))
+                            .text_color(p.alpha("muted-foreground", 70.))
                             .child(t("assistant.disclaimer", cx)),
                     ),
             )
@@ -467,7 +467,7 @@ impl AssistantDialog {
             Health::Checking => amber,
             Health::Ok => gpui::hsla(160. / 360., 0.84, 0.39, 1.),
             Health::Error => p.get("destructive"),
-            Health::Unconfigured => p.get("muted-foreground/50"),
+            Health::Unconfigured => p.alpha("muted-foreground", 50.),
         };
         let toggle = |menu: Menu, this: gpui::WeakEntity<AssistantDialog>| {
             move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {

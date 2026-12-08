@@ -151,7 +151,7 @@ impl OfflineRecordDialog {
                         .rounded(radius_lg())
                         .border_1()
                         .border_color(p.get("border"))
-                        .bg(p.get("muted/40"))
+                        .bg(p.alpha("muted", 40.))
                         .px(px(10.))
                         .child(
                             div()

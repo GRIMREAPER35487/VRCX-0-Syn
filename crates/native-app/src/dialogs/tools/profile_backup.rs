@@ -1076,7 +1076,7 @@ impl ProfileBackupDialog {
                         .rounded(radius_md())
                         .border_1()
                         .border_color(p.get("border"))
-                        .bg(p.get("background/60"))
+                        .bg(p.alpha("background", 60.))
                         .p(px(8.))
                         .text_size(px(text::XS))
                         .child(path)
@@ -1193,7 +1193,7 @@ impl ProfileBackupDialog {
                 .rounded(radius_md())
                 .border_1()
                 .border_color(p.get("border"))
-                .bg(p.get("muted/30"))
+                .bg(p.alpha("muted", 30.))
                 .p(px(12.))
                 .child(heading(
                     t("profile_backup.rollback_data_retained", cx),
@@ -1696,7 +1696,7 @@ impl Render for RestoreFlow {
                                 .rounded(radius_md())
                                 .border_1()
                                 .border_color(p.get("border"))
-                                .bg(p.get("muted/20"))
+                                .bg(p.alpha("muted", 20.))
                                 .p(px(16.))
                                 .children(rows.into_iter().map(|(name, value)| {
                                     div()
