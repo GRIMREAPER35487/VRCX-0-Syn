@@ -10,7 +10,7 @@
 //! The batch progress is read from `Session::ancillary` under
 //! [`bulk::PROGRESS_EVENT`].
 
-mod ban_import;
+pub(crate) mod ban_import;
 mod bulk;
 mod fetch;
 mod files;

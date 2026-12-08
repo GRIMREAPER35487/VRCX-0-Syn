@@ -1573,7 +1573,7 @@ impl Render for PageSizesDialog {
     }
 }
 
-fn open_page_sizes(prefs: &Prefs, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_page_sizes(prefs: &Prefs, window: &mut Window, cx: &mut App) {
     let prefs = prefs.clone();
     let draft = stored_page_sizes(&prefs, cx);
     let input = fields::text_state("", "", window, cx);
@@ -1747,7 +1747,7 @@ impl Render for LimitsDialog {
     }
 }
 
-fn open_table_limits(prefs: &Prefs, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_table_limits(prefs: &Prefs, window: &mut Window, cx: &mut App) {
     let prefs = prefs.clone();
     let max = prefs.int("tableLimits.maxTableSize", cx);
     let search = prefs.int("tableLimits.searchLimit", cx);
@@ -1825,7 +1825,7 @@ fn open_table_limits(prefs: &Prefs, window: &mut Window, cx: &mut App) {
 
 /// `openCustomFontDialog`: the dialog (installed-fonts and CSS-stack modes)
 /// lives in `interface/custom_font.rs`.
-fn open_custom_font(prefs: &Prefs, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_custom_font(prefs: &Prefs, window: &mut Window, cx: &mut App) {
     custom_font::open(prefs, window, cx);
 }
 

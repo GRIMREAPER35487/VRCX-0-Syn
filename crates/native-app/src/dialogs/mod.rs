@@ -41,7 +41,7 @@ pub mod side_panel_tabs;
 pub mod social_status;
 pub mod system;
 pub mod tools;
-mod user;
+pub(crate) mod user;
 pub(crate) mod world;
 
 use crate::entity::actions::EntityActions;

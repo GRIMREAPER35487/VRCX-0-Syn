@@ -377,6 +377,18 @@ pub fn toggle(window: &mut Window, cx: &mut App) {
     }
 }
 
+/// Closes the sheet if it is open (the harness, between cases).
+#[cfg(feature = "harness")]
+pub fn close(window: &mut Window, cx: &mut App) {
+    if let Some(handle) = cx
+        .try_global::<SheetHost>()
+        .and_then(|host| host.handle.clone())
+        .filter(DialogHandle::is_open)
+    {
+        handle.close(window, cx);
+    }
+}
+
 /// `KeyboardShortcutsDialog`'s sheet (a right side sheet, closed by Escape,
 /// its close button or a press on the backdrop).
 pub fn host(cx: &mut App) -> Option<AnyElement> {

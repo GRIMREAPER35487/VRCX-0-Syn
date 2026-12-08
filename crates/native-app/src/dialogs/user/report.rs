@@ -366,7 +366,7 @@ fn dialog_footer(state: &Entity<ReportDialog>, cx: &App) -> gpui::AnyElement {
 }
 
 /// Opens the dialog for the dialog's user (`reportOpen`).
-pub(super) fn open(target_id: String, target_label: String, window: &mut Window, cx: &mut App) {
+pub(crate) fn open(target_id: String, target_label: String, window: &mut Window, cx: &mut App) {
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };

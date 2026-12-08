@@ -62,7 +62,7 @@ struct LocalTestDialog {
 
 /// Opens the dialog (`LocalTestAvatarsButton`'s `setOpen(true)`) and
 /// lists the files.
-pub(super) fn open(_session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+pub(crate) fn open(_session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let input = input_state(&t("common.actions.search", cx), "", window, cx);
     let dialog = cx.new(|cx| {
         let subscription = cx.subscribe_in(

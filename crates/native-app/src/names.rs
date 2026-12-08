@@ -61,6 +61,28 @@ impl Names {
         }
     }
 
+    /// Records a world's name without a fetch (the harness fixture).
+    #[cfg(feature = "harness")]
+    pub(crate) fn seed_world(&self, world_id: &str, name: &str) {
+        self.0.borrow_mut().insert(
+            (Kind::World as u8, world_id.to_string()),
+            Lookup::Known(name.to_string()),
+        );
+        self.0.borrow_mut().insert(
+            (Kind::WorldThumb as u8, world_id.to_string()),
+            Lookup::Missing,
+        );
+    }
+
+    /// Records a group's name without a fetch (the harness fixture).
+    #[cfg(feature = "harness")]
+    pub(crate) fn seed_group(&self, group_id: &str, name: &str) {
+        self.0.borrow_mut().insert(
+            (Kind::Group as u8, group_id.to_string()),
+            Lookup::Known(name.to_string()),
+        );
+    }
+
     /// The world name lookup: pending while fetching (the first call starts
     /// it), then known or missing.
     pub fn world_lookup(&self, world_id: &str, session: &Entity<Session>, cx: &mut App) -> Lookup {

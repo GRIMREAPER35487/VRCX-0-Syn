@@ -884,7 +884,7 @@ fn radius_xl_() -> gpui::Pixels {
 
 /// Opens the dialog for the dialog's user (`groupQuickModerationOpen`).
 /// The caller has checked it is another user and nothing is running.
-pub(super) fn open(
+pub(crate) fn open(
     target_id: String,
     target_label: String,
     target_image: String,

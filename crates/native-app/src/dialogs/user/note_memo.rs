@@ -28,7 +28,7 @@ pub(super) const NOTE_MAX: usize = 256;
 
 /// What a save changed: the user, then the note and the memo that were
 /// saved (`None` when that part did not save or did not change).
-pub(super) type OnSaved = Rc<dyn Fn(&str, Option<String>, Option<String>, &mut App)>;
+pub(crate) type OnSaved = Rc<dyn Fn(&str, Option<String>, Option<String>, &mut App)>;
 
 /// `createMemoDialogState`'s fields.
 pub struct NoteMemoDialog {
@@ -222,7 +222,7 @@ fn dialog_footer(state: &Entity<NoteMemoDialog>, cx: &App) -> gpui::AnyElement {
 }
 
 /// `editMemo`: opens the dialog for the profile's note and the memo.
-pub(super) fn open(
+pub(crate) fn open(
     user_id: String,
     label: String,
     note: String,

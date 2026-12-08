@@ -11,7 +11,7 @@ mod game_log_widget;
 mod instance_widget;
 mod model;
 mod panels;
-mod selector;
+pub(crate) mod selector;
 mod widget;
 mod workspace;
 

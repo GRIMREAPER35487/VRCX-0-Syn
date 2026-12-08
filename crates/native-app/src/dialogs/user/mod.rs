@@ -29,20 +29,20 @@ mod avatars_tab;
 mod current_avatar;
 mod favorite_worlds_tab;
 mod feed_tab;
-mod group_invite;
-mod group_moderation;
+pub(crate) mod group_invite;
+pub(crate) mod group_moderation;
 mod groups_tab;
 mod header;
 mod info_tab;
 mod instance_history_tab;
 mod location_panel;
 mod mutual_tab;
-mod note_memo;
+pub(crate) mod note_memo;
 mod parts;
-mod profile_edit;
-mod report;
+pub(crate) mod profile_edit;
+pub(crate) mod report;
 mod supplemental;
-mod vrchat_account;
+pub(crate) mod vrchat_account;
 mod worlds_tab;
 
 use gpui::{

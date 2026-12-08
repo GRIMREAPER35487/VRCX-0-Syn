@@ -1,6 +1,6 @@
 //! The fixture session: a signed-in user with no backend. Without
-//! `--fixture`, only the shell's own state is seeded (the user, the nav
-//! menu); with `--fixture <dir>`, every `<event>.json` there is replayed
+//! `--fixture`, the made-up data of [`super::synthetic`] is replayed (a
+//! roster, feed, notifications, game log, groups); with `--fixture <dir>`, every `<event>.json` there is replayed
 //! through the session's event handler first, in file-name order (the format
 //! `VRCX0_NATIVE_DUMP` writes, so a dump of a test account works as is).
 
@@ -14,12 +14,30 @@ use crate::session::Session;
 
 /// The fixture user's id (no real account has it).
 pub const USER_ID: &str = "usr_00000000-0000-4000-8000-00000000c0de";
+/// A friend of the fixture user, online in [`INSTANCE`].
+pub const FRIEND_ID: &str = "usr_00000000-0000-4000-8000-00000000f001";
+/// A world the fixture records use.
+pub const WORLD_ID: &str = "wrld_00000000-0000-4000-8000-00000000a001";
+/// An instance of [`WORLD_ID`].
+pub const INSTANCE: &str = "wrld_00000000-0000-4000-8000-00000000a001:12345~friends(usr_00000000-0000-4000-8000-00000000c0de)~region(us)";
+/// An avatar the fixture records use.
+pub const AVATAR_ID: &str = "avtr_00000000-0000-4000-8000-00000000b001";
+/// A group the fixture user belongs to.
+pub const GROUP_ID: &str = "grp_00000000-0000-4000-8000-00000000d001";
 
 /// Seeds `session` (see the module doc).
 pub fn seed(session: &mut Session, fixture: Option<&Path>, cx: &mut Context<Session>) {
-    if let Some(dir) = fixture {
-        for (name, payload) in events(dir) {
-            session.apply_event(&name, &payload);
+    match fixture {
+        Some(dir) => {
+            for (name, payload) in events(dir) {
+                session.apply_event(&name, &payload);
+            }
+        }
+        None => {
+            for (name, payload) in super::synthetic::events() {
+                session.apply_event(&name, &payload);
+            }
+            super::synthetic::seed_state(session);
         }
     }
     if session.user_id.is_empty() {

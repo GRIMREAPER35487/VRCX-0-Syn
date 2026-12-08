@@ -67,7 +67,7 @@ use crate::session::Session;
 pub(super) const DIALOG_ID: &str = "group-dialog";
 
 /// `lastGroupDialogTab`: the tab a new dialog opens on.
-static LAST_TAB: Mutex<String> = Mutex::new(String::new());
+pub(crate) static LAST_TAB: Mutex<String> = Mutex::new(String::new());
 
 /// `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)]`.
 fn dialog_width(viewport: Size<Pixels>) -> f32 {

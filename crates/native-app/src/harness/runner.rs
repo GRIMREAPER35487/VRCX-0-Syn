@@ -209,6 +209,7 @@ fn apply(case: &Case, session: &Entity<Session>, window: &mut Window, cx: &mut A
 /// Back to the feed, signed in, at 100%, with nothing open.
 fn reset(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     crate::dialogs::host::close_all(window, cx);
+    crate::dialogs::shortcuts::close(window, cx);
     crate::notifications::set_open(false, cx);
     session.update(cx, |s, cx| {
         s.user_id = fixture::USER_ID.into();

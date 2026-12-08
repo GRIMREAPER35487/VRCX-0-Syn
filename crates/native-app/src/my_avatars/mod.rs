@@ -9,7 +9,7 @@
 
 mod actions;
 mod grid;
-mod local_test;
+pub(crate) mod local_test;
 mod model;
 mod parts;
 mod table;

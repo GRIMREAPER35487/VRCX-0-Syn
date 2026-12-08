@@ -22,6 +22,7 @@
 mod cases;
 mod fixture;
 mod runner;
+mod synthetic;
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};

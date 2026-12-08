@@ -66,7 +66,7 @@ mod ai;
 pub mod fields;
 mod integrations;
 mod integrations_api;
-mod interface;
+pub(crate) mod interface;
 pub mod manifest;
 mod manifest_data;
 mod media;
