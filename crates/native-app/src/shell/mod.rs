@@ -51,6 +51,9 @@ pub struct Shell {
     resizing: bool,
     /// The nav's resize edge is being dragged.
     nav_resizing: bool,
+    /// The startup hosts (changelog toast, data-dir cleanup) have run for
+    /// this sign-in.
+    startup_ran: bool,
     /// The status bar's zoom popover is open.
     zoom_open: bool,
     /// The last zoom shortcut toast (`ZOOM_TOAST_ID`).
@@ -93,6 +96,8 @@ impl Shell {
         sync_table_density(&session, cx);
         cx.observe(&session, |shell, session, cx| {
             sync_table_density(&session, cx);
+            // `CommunityThemeUpdateToastHost` follows the theme state.
+            crate::themes::update::sync_update_toast(&session, cx);
             shell.sync_isolation_prompt(cx);
             cx.notify()
         })
@@ -133,6 +138,7 @@ impl Shell {
         .detach();
         Self::spawn_notification_poll(cx);
         Self {
+            startup_ran: false,
             toaster,
             session,
             status_hover: false,
@@ -214,6 +220,17 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The startup hosts, once the runtime snapshot is in.
+        let ready = self.session.read(cx).ready();
+        if ready && !self.startup_ran {
+            self.startup_ran = true;
+            let session = self.session.clone();
+            cx.defer_in(window, move |_, window, cx| {
+                crate::dialogs::system::on_startup(&session, window, cx);
+            });
+        } else if !ready {
+            self.startup_ran = false;
+        }
         let p = theme(cx).palette().clone();
         let (collapsed, right_open, side_width) = {
             let s = self.session.read(cx);

@@ -470,7 +470,11 @@ impl Shell {
                 .menubar()
                 .entry(Item::new(t("app_menu.settings", cx)).on_select(go("settings")))
                 .entry(Item::new(t("app.routes.themes", cx)).on_select(go("themes")))
-                .entry(Item::new(t("app_menu.check_updates", cx)))
+                .entry(Item::new(t("app_menu.check_updates", cx)).on_select(
+                    |window: &mut Window, cx: &mut App| {
+                        crate::dialogs::system::open_updater(window, cx)
+                    },
+                ))
                 // `runRestartApplication`: a new copy, then quit.
                 .entry(Item::new(t("app_menu.restart", cx)).on_select(|_, cx| {
                     if let Ok(exe) = std::env::current_exe() {
@@ -489,7 +493,12 @@ impl Shell {
             )
             .menubar()
             .width(232.)
-            .entry(Item::new(t("nav_menu.changelog", cx)))
+            .entry(Item::new(t("nav_menu.changelog", cx)).on_select({
+                let session = self.session.clone();
+                move |window: &mut Window, cx: &mut App| {
+                    crate::dialogs::system::open_changelog(&session, "", window, cx)
+                }
+            }))
             .entry(Item::new(t("app_menu.keyboard_shortcuts", cx)))
             .separator()
             .entry(Item::new(t("app_menu.send_feedback", cx)).on_select(go("settings")))

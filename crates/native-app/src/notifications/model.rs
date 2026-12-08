@@ -439,9 +439,7 @@ pub struct Emoji {
 
 #[derive(Clone, Debug)]
 pub struct View {
-    /// Only broadcasts offer translation (`translatable`), which the
-    /// native app has no piece for yet.
-    #[allow(dead_code)]
+    /// Only broadcasts offer translation (`translatable`).
     pub template: Template,
     pub type_label_key: String,
     pub created_at: String,
@@ -637,9 +635,9 @@ fn boop_emoji(row: &Row, endpoint: &str) -> Option<Emoji> {
     }
     if id.starts_with("default_") {
         return Some(Emoji {
-            name: id.trim_start_matches("default_").replace('_', " "),
+            name: super::emoji::name(&id),
+            image_url: super::emoji::preview_url(&id),
             id,
-            image_url: String::new(),
             kind: EmojiKind::Default,
         });
     }

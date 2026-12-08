@@ -8,8 +8,11 @@
 //! the data rules in `model.rs`.
 
 mod actions;
+mod emoji;
+mod media;
 mod model;
 mod rows;
+mod translation;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -127,6 +130,10 @@ pub struct NotificationsPage {
     profiles: Rc<RefCell<HashMap<String, String>>>,
     requested: HashSet<String>,
     missing: RefCell<Vec<String>>,
+    /// A group actor's icon and an inventory boop emoji's image, looked up.
+    media: media::Media,
+    /// A broadcast row's translation state (`NotificationText`).
+    translations: translation::Translations,
     last_render: Instant,
     /// The session's `notifications_revision` the rows were last read for.
     seen_revision: u64,
@@ -178,6 +185,8 @@ impl NotificationsPage {
             profiles: Rc::default(),
             requested: HashSet::new(),
             missing: RefCell::default(),
+            media: media::Media::default(),
+            translations: Rc::default(),
             last_render: Instant::now() - Duration::from_secs(3600),
             seen_revision,
             _subs: subs,
@@ -1051,6 +1060,7 @@ impl gpui::Render for NotificationsPage {
         self.last_render = Instant::now();
         self.sync_revision(cx);
         self.missing.borrow_mut().clear();
+        self.media.begin_frame();
         let shown = self.derive();
         let toolbar = self.toolbar(&shown, cx);
         let body = self.feed(&shown, window, cx);
@@ -1058,6 +1068,7 @@ impl gpui::Render for NotificationsPage {
         if !missing.is_empty() {
             self.fetch_profiles(missing, cx);
         }
+        self.fetch_media(cx);
         page_scaffold(false)
             .pb_0()
             .track_focus(&self.focus)

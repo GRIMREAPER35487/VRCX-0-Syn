@@ -153,32 +153,32 @@ impl Render for ThemeDetail {
             cx,
         ));
 
-        // Installing and updating download the theme: not wired here, so
-        // an uninstalled theme or an update has no primary button.
         let primary: Option<AnyElement> = if entry.active && entry.latest_version.is_none() {
             Some(
                 Badge::new(t("view.community_themes.status.active", cx))
                     .variant(BadgeVariant::Secondary)
                     .into_any_element(),
             )
-        } else if entry.installed && entry.latest_version.is_none() {
-            let (page, id) = (weak.clone(), entry.id.clone());
-            Some(
-                Button::new(
-                    "theme-detail-enable",
-                    t("view.community_themes.action.enable_theme", cx),
-                )
-                .size(ButtonSize::Sm)
-                .icon("brush")
-                .disabled(loading)
-                .on_click(move |_, window, cx| {
-                    let id = id.clone();
-                    let _ = page.update(cx, |p, cx| p.enable_theme(id, window, cx));
-                })
-                .into_any_element(),
-            )
         } else {
-            None
+            let (label, icon) = if entry.latest_version.is_some() {
+                ("view.community_themes.action.update", "download")
+            } else if entry.installed {
+                ("view.community_themes.action.enable_theme", "brush")
+            } else {
+                ("view.community_themes.action.install", "download")
+            };
+            let (page, entry) = (weak.clone(), entry.clone());
+            Some(
+                Button::new("theme-detail-primary", t(label, cx))
+                    .size(ButtonSize::Sm)
+                    .icon(icon)
+                    .disabled(loading)
+                    .on_click(move |_, window, cx| {
+                        let entry = entry.clone();
+                        let _ = page.update(cx, |p, cx| p.run_primary_action(&entry, window, cx));
+                    })
+                    .into_any_element(),
+            )
         };
         let github = entry.manifest.is_some().then(|| {
             let url = theme_repository_page_url(&entry.id);

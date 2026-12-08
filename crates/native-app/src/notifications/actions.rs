@@ -7,16 +7,18 @@
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{App, Context, WeakEntity, Window};
 use serde_json::Value;
 use vrcx_0_application::social::{
     NotificationActionOutcome, NotificationActionStatus, NotificationHideExpireInput,
-    NotificationMarkSeenBatchInput, NotificationMarkSeenBatchItem, NotificationMarkSeenItemState,
-    NotificationRequestInviteAcceptInput, NotificationRespondInput, NotificationTarget,
-    SocialFriendMutationStatus, SocialFriendRequestAcceptInput,
+    NotificationInviteResponseInput, NotificationMarkSeenBatchInput, NotificationMarkSeenBatchItem,
+    NotificationMarkSeenItemState, NotificationRequestInviteAcceptInput, NotificationRespondInput,
+    NotificationTarget, SocialFriendMutationStatus, SocialFriendRequestAcceptInput,
     SocialFriendRequestNotificationAcceptStatus,
 };
+use vrcx_0_contracts::vrchat_requests::InviteMessageType;
 use vrcx_0_core::json::RawJson;
 use vrcx_0_core::OwnerId;
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -25,10 +27,14 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::model::{self, field, Row};
 use super::{NotificationsPage, NOTIFICATION_LIST_LOAD_LIMIT};
+use crate::dialogs::invite_messages::pick::{OnUse, PickOptions};
 use crate::entity::actions::{self as entity_actions, toast, AvatarTarget, WorldTarget};
 use crate::entity::friend_actions;
 use crate::entity::modal::{confirm, Confirm};
 use crate::roster::Place;
+
+/// `UPLOAD_TIMEOUT_MS` of `withUploadTimeout`.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 type Host = Arc<DesktopRuntimeHostState>;
 pub(super) type Page = WeakEntity<NotificationsPage>;
@@ -701,6 +707,120 @@ pub(super) fn accept_request_invite(page: &Page, row: Rc<Row>, window: &mut Wind
                     p.run_accept_request_invite(&row, instance, world, cx)
                 });
             }
+        },
+        window,
+        cx,
+    );
+}
+
+/// `isLocalUserVrcPlusSupporter`: `$isVRCPlus` or the `system_supporter` tag.
+fn is_vrc_plus_supporter(user: &Value) -> bool {
+    user.get("$isVRCPlus")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || user
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("system_supporter")))
+}
+
+/// `sendInviteResponseWithMessage` then the page's `InviteMessageDialog`:
+/// the picker lists the user's `message_type` templates; using one sends
+/// that reply (`sendInviteResponseSlot`, `appNotificationInviteResponseSend`)
+/// and expires the notification. Nothing is sent until a template is used.
+pub(super) fn send_invite_response_with_message(
+    page: &Page,
+    row: Rc<Row>,
+    message_type: InviteMessageType,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some((session, user, supporter)) = page
+        .read_with(cx, |p, cx| {
+            let s = p.session.read(cx);
+            (
+                p.session.clone(),
+                s.user_id.to_string(),
+                is_vrc_plus_supporter(&s.current_user),
+            )
+        })
+        .ok()
+    else {
+        return;
+    };
+    if user.is_empty() {
+        let text = t(
+            "view.notification.error.cannot_send_invite_response_no_current_user_session_is_available",
+            cx,
+        );
+        return toast(ToastKind::Error, text, cx);
+    }
+    // `String(senderUsername || senderUserId || 'this user')`.
+    let target_label = [&row.sender_username, &row.sender_user_id]
+        .into_iter()
+        .find(|v| !v.is_empty())
+        .cloned()
+        .unwrap_or_else(|| "this user".to_string());
+    let on_use: OnUse = {
+        let (page, row) = (page.clone(), row.clone());
+        Rc::new(move |used, cx| {
+            let backend = page
+                .read_with(cx, |p, cx| p.session.read(cx).backend.clone())
+                .ok()
+                .flatten();
+            let input = NotificationInviteResponseInput {
+                owner_user_id: OwnerId::new(user.clone()),
+                endpoint: String::new(),
+                target: target(&row),
+                response_slot: used.row.slot as i32,
+                image_data: used.image_data.trim().to_string(),
+            };
+            let sent_photo = !input.image_data.is_empty();
+            let page = page.clone();
+            cx.spawn(async move |cx| {
+                let result: Result<(), String> = match backend {
+                    Some(backend) => backend
+                        .call_async(move |h| async move {
+                            let send = h.social().send_invite_response_notification(input);
+                            // `withUploadTimeout` wraps a photo reply only.
+                            let sent = if sent_photo {
+                                tokio::time::timeout(UPLOAD_TIMEOUT, send)
+                                    .await
+                                    .map_err(|_| "Upload timed out".to_string())?
+                            } else {
+                                send.await
+                            };
+                            unwrap_outcome(sent.map_err(|e| e.to_string())?)
+                        })
+                        .await
+                        .unwrap_or_else(|| Err("runtime stopped".into())),
+                    None => Err("not signed in".into()),
+                };
+                let sent = result.is_ok();
+                cx.update(|cx| {
+                    if sent {
+                        let _ = page.update(cx, |p, cx| p.reload(cx));
+                        let key = if sent_photo {
+                            "view.notifications.toast.invite_response_photo_sent"
+                        } else {
+                            "view.notifications.toast.invite_response_sent"
+                        };
+                        let text = t(key, cx);
+                        toast(ToastKind::Success, text, cx);
+                    }
+                });
+                result.map(|()| true)
+            })
+        })
+    };
+    crate::dialogs::invite_messages::pick::open(
+        &session,
+        PickOptions {
+            message_type,
+            target_label: Some(target_label),
+            allow_edit: true,
+            allow_image_upload: supporter,
+            on_use,
         },
         window,
         cx,

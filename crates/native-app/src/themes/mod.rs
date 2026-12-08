@@ -10,15 +10,16 @@
 //! background image are stored but not drawn natively yet.
 //!
 //! The community catalog and its download counts are fetched like
-//! `loadCatalog` / `loadCommunityThemeStats`. Installing and updating a
-//! theme (which downloads its CSS) and the install report (an upload) are
-//! not wired here. The local theme preview is part of dev builds only
+//! `loadCatalog` / `loadCommunityThemeStats`. Install, update, update all
+//! and the install report run from the page's buttons only; the update
+//! available toast lives in [`update`]. The local theme preview is part of dev builds only
 //! (`isDevToolsBuild`), which this app is not.
 
 mod background;
 mod community;
 mod detail;
 mod logic;
+pub mod update;
 mod view;
 
 use gpui::{
@@ -29,8 +30,9 @@ use gpui_component::input::{InputState, TextareaState};
 use vrcx_0_application::profile::{
     BackgroundImageMode, BackgroundImageProjection, CommunityThemeConfigureInput,
     CommunityThemeManifest, CommunityThemeProjection, CommunityThemeStatsById,
+    CommunityThemeStatsEntry,
 };
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::page::{
@@ -113,7 +115,10 @@ impl ThemesPage {
                 page.commit_rotation(&text, window, cx)
             }),
             cx.observe(&css, |_, _, cx| cx.notify()),
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.observe_in(&session, window, |page, _, window, cx| {
+                page.follow_session_projection(window, cx);
+                cx.notify();
+            }),
         ];
         Self {
             session,
@@ -526,6 +531,214 @@ impl ThemesPage {
             });
         })
         .detach();
+    }
+
+    /// `installTheme` (a user action from the Install button): installs
+    /// and enables the theme, then reports the install (`reportCommunityThemeInstall`)
+    /// and counts it in the shown downloads.
+    fn install_theme(&mut self, theme_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let id = theme_id.clone();
+            let result = backend
+                .call_async(move |h| async move {
+                    h.configure_community_theme(CommunityThemeConfigureInput::Install {
+                        theme_id: id,
+                    })
+                    .await
+                    .map_err(|e| e.to_string())
+                })
+                .await;
+            let installed = matches!(&result, Some(Ok(p)) if p.installed_theme.is_some());
+            let reported = if installed {
+                let id = theme_id.clone();
+                backend
+                    .call_async(move |h| async move { h.report_community_theme_install(&id).await })
+                    .await
+                    .unwrap_or(false)
+            } else {
+                false
+            };
+            let _ = this.update_in(cx, |page, window, cx| {
+                page.loading = false;
+                match result {
+                    Some(Ok(projection)) if installed => {
+                        page.apply_projection(Some(projection), window, cx);
+                        if reported {
+                            page.stats
+                                .entry(theme_id.clone())
+                                .or_insert(CommunityThemeStatsEntry { downloads: 0 })
+                                .downloads += 1;
+                        }
+                        toast(
+                            ToastKind::Success,
+                            t("view.community_themes.toast.theme_enabled", cx),
+                            cx,
+                        );
+                        if page.enabled() && page.background_enabled() {
+                            page.refresh_background_state(window, cx);
+                        }
+                    }
+                    other => {
+                        // `Community theme was not installed: {id}.`
+                        let message = match other {
+                            Some(Err(message)) => message,
+                            Some(Ok(_)) => {
+                                format!("Community theme was not installed: {theme_id}.")
+                            }
+                            None => String::new(),
+                        };
+                        let title = if message.is_empty() {
+                            t("view.community_themes.toast.theme_failed", cx).to_string()
+                        } else {
+                            page.error = Some(message.clone());
+                            message
+                        };
+                        toast(ToastKind::Error, title, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `updateTheme` / `updateCommunityTheme`: updates one installed theme.
+    fn update_theme(&mut self, theme_id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = update::update_installed(&backend, theme_id).await;
+            let _ = this.update_in(cx, |page, window, cx| {
+                page.loading = false;
+                match result {
+                    Ok(projection) => {
+                        let version = projection.version.clone();
+                        page.apply_projection(Some(projection.projection), window, cx);
+                        toast(
+                            ToastKind::Success,
+                            t_with(
+                                "view.community_themes.toast.theme_updated",
+                                &[("version", version)],
+                                cx,
+                            ),
+                            cx,
+                        );
+                    }
+                    Err(message) => {
+                        page.error = Some(message.clone());
+                        toast(ToastKind::Error, update::failure_title(message, cx), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `updateAllThemes`: every theme with an update, one after the other,
+    /// stopping at the first failure.
+    fn update_all_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let ids: Vec<String> = self.projection.as_ref().map_or_else(Vec::new, |p| {
+            p.updates.iter().map(|u| u.theme_id.clone()).collect()
+        });
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move {
+                    let mut last = None;
+                    for theme_id in ids {
+                        last = Some(
+                            h.configure_community_theme(CommunityThemeConfigureInput::Update {
+                                theme_id,
+                            })
+                            .await
+                            .map_err(|e| e.to_string())?,
+                        );
+                    }
+                    Ok::<_, String>(last)
+                })
+                .await;
+            let _ = this.update_in(cx, |page, window, cx| {
+                page.loading = false;
+                match result {
+                    Some(Ok(last)) => {
+                        page.apply_projection(last, window, cx);
+                        toast(
+                            ToastKind::Success,
+                            t("view.community_themes.toast.all_updated", cx),
+                            cx,
+                        );
+                    }
+                    other => {
+                        let message = other.and_then(Result::err).unwrap_or_default();
+                        page.error = Some(message.clone());
+                        toast(ToastKind::Error, update::failure_title(message, cx), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `runPrimaryAction` (the detail dialog's button): update, enable the
+    /// installed theme, or install it.
+    fn run_primary_action(
+        &mut self,
+        entry: &logic::ThemeEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if entry.latest_version.is_some() {
+            self.update_theme(entry.id.clone(), window, cx);
+        } else if entry.installed {
+            self.enable_theme(entry.id.clone(), window, cx);
+        } else if entry.manifest.is_some() {
+            self.install_theme(entry.id.clone(), window, cx);
+        }
+    }
+
+    /// Re-reads the host's community theme state when the session has seen
+    /// a newer `communityThemeState` event than the page shows.
+    fn follow_session_projection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.started || self.loading {
+            return;
+        }
+        let revision = self.session.read(cx).ancillary["communityThemeState"]["revision"].as_u64();
+        let shown = self.projection.as_ref().map(|p| p.revision);
+        if let (Some(revision), Some(shown)) = (revision, shown) {
+            if revision > shown {
+                let Some(backend) = self.session.read(cx).backend.clone() else {
+                    return;
+                };
+                cx.spawn_in(window, async move |this, cx| {
+                    let projection = backend
+                        .call_async(|h| async move { h.initialize_community_theme().await.ok() })
+                        .await
+                        .flatten();
+                    let _ = this.update_in(cx, |page, window, cx| {
+                        page.apply_projection(projection, window, cx);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
     }
 
     /// `disableTheme`.

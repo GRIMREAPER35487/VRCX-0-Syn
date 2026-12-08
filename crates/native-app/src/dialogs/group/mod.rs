@@ -14,9 +14,11 @@
 //! [`roles_dialog`] (over [`role_rules`]); the two editors share
 //! [`gallery_field`].
 //!
-//! Not ported: the profile and media editors (`GroupProfileEditDialog`,
-//! `ProfileMediaPanel`), the moderation page link (dialogs have no route
-//! hook) and the seeded group (`seedData`).
+//! The profile editor ([`profile_edit`], `GroupProfileEditDialog`) and the
+//! banner and icon panel ([`profile_media`], `ProfileMediaPanel`) are the
+//! header menu's. The moderation link closes the dialog and opens the group
+//! moderation page; the page has no route parameter here, so it opens on
+//! its own group picker. Not ported: the seeded group (`seedData`).
 
 mod actions;
 mod event_editor;
@@ -32,6 +34,8 @@ mod members_tab;
 mod photos_tab;
 mod post_editor;
 mod posts_tab;
+mod profile_edit;
+mod profile_media;
 mod role_rules;
 mod roles_dialog;
 mod store_tab;
@@ -298,6 +302,8 @@ pub struct GroupDialog {
     history: history_tab::HistoryState,
     store: store_tab::StoreState,
     instances: instances_tab::InstancesState,
+    /// `profileMediaOpen`: the banner and icon panel, while it is shown.
+    media: Option<profile_media::MediaState>,
     _session: Subscription,
 }
 
@@ -338,6 +344,7 @@ impl GroupDialog {
             history: Default::default(),
             store: Default::default(),
             instances: Default::default(),
+            media: None,
             _session: sub,
         };
         this.load_all(cx);
@@ -691,11 +698,18 @@ impl GroupDialog {
         for (value, key) in self.tabs(cx) {
             tabs = tabs.tab(value, t(key, cx));
         }
-        let panel = self.tab_panel(window, cx);
+        // `canEditProfile && profileMediaOpen` shows the media panel in
+        // place of the tab panels.
+        let content: AnyElement = if self.media.is_some() && self.view(cx).can_edit_profile {
+            profile_media::media_panel(self, &this, window, cx)
+        } else {
+            let panel = self.tab_panel(window, cx);
+            tabs.child(panel).into_any_element()
+        };
         entity_dialog_scaffold()
             .gap(px(12.))
             .child(
-                EntityDialogTwoColumnLayout::new("group-dialog-layout", rail, tabs.child(panel))
+                EntityDialogTwoColumnLayout::new("group-dialog-layout", rail, content)
                     .rail_width(304.)
                     .rail_max_height(0.5),
             )

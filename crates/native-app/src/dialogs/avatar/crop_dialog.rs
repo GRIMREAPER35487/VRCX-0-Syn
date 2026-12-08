@@ -52,7 +52,28 @@ const STAGE_BACKGROUND: [u8; 3] = [10, 10, 10];
 /// and a `done` to call once the caller's upload has finished, which
 /// closes the dialog.
 pub type Done = Box<dyn FnOnce(&mut App)>;
-pub type OnConfirm = Rc<dyn Fn(Vec<u8>, Done, &mut App)>;
+pub type OnConfirm = Rc<dyn Fn(Vec<u8>, UploadOptions, Done, &mut App)>;
+
+/// `ImageCropDialogConfirmOptions`: what the dialog's extra fields held
+/// (`None` for a field the request did not ask for).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UploadOptions {
+    pub note: Option<String>,
+    pub crop_white_border: Option<bool>,
+}
+
+/// `ImageCropDialogNoteField`.
+pub struct NoteField {
+    pub label: SharedString,
+    pub placeholder: SharedString,
+    pub max_length: usize,
+}
+
+/// `ImageCropDialogCropWhiteBorderField`.
+pub struct BorderField {
+    pub label: SharedString,
+    pub default_checked: bool,
+}
 
 /// `sm:max-w-3xl`.
 fn width(viewport: GpuiSize<Pixels>) -> f32 {
@@ -63,12 +84,18 @@ fn width(viewport: GpuiSize<Pixels>) -> f32 {
 type ToolAction = Rc<dyn Fn(&mut CropDialog, &mut Context<CropDialog>)>;
 
 /// What opens the dialog: `ImageCropDialogProps`.
+#[allow(clippy::type_complexity)]
 pub struct CropRequest {
     pub title: SharedString,
     /// The picked file's bytes.
     pub bytes: Vec<u8>,
     pub aspect: f64,
+    pub note_field: Option<NoteField>,
+    pub crop_white_border_field: Option<BorderField>,
     pub on_confirm: OnConfirm,
+    /// Called when the dialog closes, however it closes
+    /// (`onOpenChange(false)`).
+    pub on_close: Option<Rc<dyn Fn(&mut App)>>,
 }
 
 pub fn open(request: CropRequest, window: &mut Window, cx: &mut App) {
@@ -76,9 +103,26 @@ pub fn open(request: CropRequest, window: &mut Window, cx: &mut App) {
         title,
         bytes,
         aspect,
+        note_field,
+        crop_white_border_field,
         on_confirm,
+        on_close,
     } = request;
-    let dialog = cx.new(|cx| CropDialog::new(title, bytes, aspect, on_confirm, cx));
+    let note = note_field.map(|field| {
+        let input = input_state(&field.placeholder, "", window, cx);
+        (field, input)
+    });
+    let dialog = cx.new(|cx| {
+        CropDialog::new(
+            title,
+            bytes,
+            aspect,
+            note,
+            crop_white_border_field,
+            on_confirm,
+            cx,
+        )
+    });
     let footer_dialog = dialog.clone();
     let close_dialog = dialog.clone();
     let mut spec =
@@ -89,6 +133,9 @@ pub fn open(request: CropRequest, window: &mut Window, cx: &mut App) {
                 let _ = window.drop_image(image);
             }
         });
+        if let Some(on_close) = &on_close {
+            on_close(cx);
+        }
     }));
     host::open(ID, dialog, spec, window, cx);
 }
@@ -167,6 +214,11 @@ struct CropDialog {
     rotation_input: Option<Entity<InputState>>,
     rotation_subscription: Option<Subscription>,
     focus: FocusHandle,
+    /// The note field and its input (`noteField`, `note`).
+    note: Option<(NoteField, Entity<InputState>)>,
+    /// The border field and its box (`cropWhiteBorderField`,
+    /// `cropWhiteBorder`).
+    border: Option<(BorderField, bool)>,
     on_confirm: OnConfirm,
 }
 
@@ -184,6 +236,8 @@ impl CropDialog {
         title: SharedString,
         bytes: Vec<u8>,
         aspect: f64,
+        note: Option<(NoteField, Entity<InputState>)>,
+        border: Option<BorderField>,
         on_confirm: OnConfirm,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -237,6 +291,11 @@ impl CropDialog {
             rotation_input: None,
             rotation_subscription: None,
             focus: cx.focus_handle(),
+            note,
+            border: border.map(|field| {
+                let checked = field.default_checked;
+                (field, checked)
+            }),
             on_confirm,
         }
     }
@@ -738,8 +797,19 @@ impl CropDialog {
         let done: Done = Box::new(move |cx| {
             let _ = handle.update(cx, |_, window, cx| host::close(ID, window, cx));
         });
+        let options = UploadOptions {
+            note: self.note.as_ref().map(|(field, input)| {
+                input
+                    .read(cx)
+                    .value()
+                    .chars()
+                    .take(field.max_length)
+                    .collect()
+            }),
+            crop_white_border: self.border.as_ref().map(|(_, checked)| *checked),
+        };
         let on_confirm = self.on_confirm.clone();
-        on_confirm(bytes, done, cx);
+        on_confirm(bytes, options, done, cx);
     }
 
     // ------------------------------------------------------ Stage
@@ -896,12 +966,54 @@ impl Render for CropDialog {
                     .flex_col()
                     .gap(px(16.))
                     .child(wrapper)
-                    .child(self.toolbar(&this, cx)),
+                    .child(self.toolbar(&this, cx))
+                    .children(self.upload_fields(&this, cx)),
             )
     }
 }
 
 impl CropDialog {
+    /// The note field and the crop-border checkbox (`noteEnabled`,
+    /// `cropWhiteBorderEnabled`).
+    fn upload_fields(&self, this: &Entity<Self>, cx: &App) -> Vec<AnyElement> {
+        let mut fields = Vec::new();
+        if let Some((field, input)) = &self.note {
+            fields.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(vrcx_0_native_kit::forms::label(field.label.clone(), cx))
+                    .child(TextInput::new(input))
+                    .into_any_element(),
+            );
+        }
+        if let Some((field, checked)) = &self.border {
+            let toggle = this.clone();
+            let on_change = Rc::new(move |value: bool, _: &mut Window, cx: &mut App| {
+                toggle.update(cx, |d, cx| {
+                    if let Some((_, checked)) = d.border.as_mut() {
+                        *checked = value;
+                    }
+                    cx.notify();
+                });
+            });
+            fields.push(
+                div()
+                    .h(px(36.))
+                    .child(crate::dialogs::screenshot_share::check_row(
+                        "image-crop-white-border",
+                        *checked,
+                        self.confirming,
+                        field.label.clone(),
+                        on_change,
+                    ))
+                    .into_any_element(),
+            );
+        }
+        fields
+    }
+
     fn stage_view(
         &mut self,
         stage_width: f32,

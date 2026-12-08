@@ -57,7 +57,6 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 
 /// A group dialog that joined or left a group calls this; the page
 /// reloads its groups the next time it is drawn.
-#[allow(dead_code)] // called by the group dialog once it is ported
 pub fn notify_changed() {
     REVISION.fetch_add(1, Ordering::AcqRel);
 }

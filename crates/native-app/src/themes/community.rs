@@ -184,6 +184,7 @@ impl ThemesPage {
         let page = cx.weak_entity();
         let entries = self.entries();
         let updates = self.update_count();
+        let loading = self.loading;
         let filter = if self.filter == ThemeFilter::Updates && updates == 0 {
             ThemeFilter::All
         } else {
@@ -281,6 +282,20 @@ impl ThemesPage {
                         .items_center()
                         .gap(px(6.))
                         .ml_auto()
+                        .children(entry.latest_version.is_some().then(|| {
+                            let (page, id) = (page.clone(), entry.id.clone());
+                            Button::new(
+                                "themes-current-update",
+                                t("view.community_themes.action.update", cx),
+                            )
+                            .size(ButtonSize::Sm)
+                            .icon("download")
+                            .disabled(loading)
+                            .on_click(move |_, window, cx| {
+                                let id = id.clone();
+                                let _ = page.update(cx, |p, cx| p.update_theme(id, window, cx));
+                            })
+                        }))
                         .children(mode_control)
                         .children(actions_menu("themes-current-menu".into(), &page, entry, cx)),
                 )
@@ -353,6 +368,19 @@ impl ThemesPage {
                     .items_center()
                     .gap(px(8.))
                     .ml_auto()
+                    .children((updates > 0).then(|| {
+                        let page = page.clone();
+                        Button::new(
+                            "themes-update-all",
+                            t("view.community_themes.action.update_all", cx),
+                        )
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(loading)
+                        .on_click(move |_, window, cx| {
+                            let _ = page.update(cx, |p, cx| p.update_all_themes(window, cx));
+                        })
+                    }))
                     .child(refresh)
                     .child(contribute),
             );

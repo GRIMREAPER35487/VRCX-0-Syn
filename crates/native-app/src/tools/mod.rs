@@ -45,7 +45,6 @@ const REMOUNT_AFTER: Duration = Duration::from_millis(800);
 static UNOPENED_BUNDLES: AtomicUsize = AtomicUsize::new(0);
 
 /// Sets the unopened bundle count shown on the Inventory tool card.
-#[allow(dead_code)] // called by the inventory bundle watch once it is ported
 pub fn set_unopened_bundles(count: usize) {
     UNOPENED_BUNDLES.store(count, Ordering::Relaxed);
 }

@@ -111,6 +111,7 @@ pub enum PrintFont {
 }
 
 impl PrintFont {
+    #[allow(dead_code)]
     pub const ALL: [PrintFont; 7] = [
         Self::Caption,
         Self::Extra,

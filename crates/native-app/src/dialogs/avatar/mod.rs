@@ -18,16 +18,16 @@
 
 mod actions;
 mod content_tags;
-mod crop_dialog;
-mod crop_image;
+pub(crate) mod crop_dialog;
+pub(crate) mod crop_image;
 mod crop_math;
 mod details;
 mod gallery;
 mod header;
-mod image_upload;
+pub(crate) mod image_upload;
 mod info_tab;
 mod owner_edit;
-mod performance_data;
+pub(crate) mod performance_data;
 mod performance_tab;
 
 use gpui::{

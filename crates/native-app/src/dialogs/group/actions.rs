@@ -13,9 +13,11 @@ use gpui::{App, AppContext as _, Context, Entity, Window};
 use serde_json::Value;
 use vrcx_0_application::social::{
     VrchatGroupIdInput, VrchatGroupMemberPropsInput, VrchatGroupRepresentationInput,
-    VrchatGroupUserInput,
+    VrchatGroupUpdateInput, VrchatGroupUserInput,
 };
-use vrcx_0_contracts::vrchat_requests::{GroupMemberPatch, GroupMemberVisibility};
+use vrcx_0_contracts::vrchat_requests::{
+    GroupMemberPatch, GroupMemberVisibility, GroupProfileUpdate,
+};
 use vrcx_0_contracts::{
     SavedGroupCollectionCreateInput, SavedGroupFavoriteAddInput, SavedGroupFavoriteRemoveInput,
 };
@@ -28,11 +30,6 @@ use crate::entity::actions::{copy_text, toast};
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
 
 type Host = Arc<DesktopRuntimeHostState>;
-
-/// The hooks the dialog cannot reach yet (other dialogs and pages).
-pub(super) fn not_ported(name: &str, cx: &mut App) {
-    toast(ToastKind::Info, format!("{name}: not ported yet"), cx);
-}
 
 /// `error.message`, else the fallback key's text.
 fn error_text(error: &str, fallback: &str, cx: &App) -> String {
@@ -94,6 +91,26 @@ fn run_here<T, F, Fut>(
     this.update(cx, |d, cx| d.run(cx, f, done));
 }
 
+/// What follows a [`perform`] that succeeded.
+#[derive(Default)]
+#[allow(clippy::type_complexity)]
+struct Then {
+    /// `bumpMyGroupsRevision()`: My Groups reloads when next drawn.
+    bump_my_groups: bool,
+    /// Runs with whether the action went through (after the dialog's own
+    /// update, so it may update other entities and windows).
+    done: Option<Box<dyn FnOnce(bool, &mut App)>>,
+}
+
+impl Then {
+    fn bump() -> Self {
+        Self {
+            bump_my_groups: true,
+            done: None,
+        }
+    }
+}
+
 /// The shared tail of the web's actions: `call` (the mutation), then
 /// `refreshGroupProfile()` (a forced profile fetch), then the success
 /// toast. A failing refresh is an error when `refresh_required` (every
@@ -103,6 +120,30 @@ fn perform<F, Fut>(
     this: &Entity<GroupDialog>,
     fail_key: &'static str,
     refresh_required: bool,
+    success: impl FnOnce(&Value, &App) -> String + 'static,
+    call: F,
+    cx: &mut App,
+) where
+    F: FnOnce(Host) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<Value, String>> + Send + 'static,
+{
+    perform_then(
+        this,
+        fail_key,
+        refresh_required,
+        Then::default(),
+        success,
+        call,
+        cx,
+    );
+}
+
+/// [`perform`], with what follows it.
+fn perform_then<F, Fut>(
+    this: &Entity<GroupDialog>,
+    fail_key: &'static str,
+    refresh_required: bool,
+    then: Then,
     success: impl FnOnce(&Value, &App) -> String + 'static,
     call: F,
     cx: &mut App,
@@ -127,33 +168,42 @@ fn perform<F, Fut>(
               (mutated, refreshed): (Result<Value, String>, Option<Result<Value, String>>),
               cx| {
             finish(d, cx);
-            if d.group_id != wanted {
-                return;
-            }
-            let json = match mutated {
-                Ok(json) => json,
-                Err(e) => {
-                    let text = error_text(&e, fail_key, cx);
-                    toast(ToastKind::Error, text, cx);
-                    return;
+            let ok = 'run: {
+                if d.group_id != wanted {
+                    break 'run false;
                 }
-            };
-            match refreshed {
-                Some(Ok(group)) if group.is_object() => d.group = Some(group),
-                Some(Err(e)) if refresh_required => {
-                    let text = error_text(&e, fail_key, cx);
-                    toast(ToastKind::Error, text, cx);
-                    return;
-                }
-                _ => {
-                    if let Value::Object(mut object) = json.clone() {
-                        vrcx_0_core::entity_profile::shape_group_profile(&mut object);
-                        d.group = Some(Value::Object(object));
+                let json = match mutated {
+                    Ok(json) => json,
+                    Err(e) => {
+                        let text = error_text(&e, fail_key, cx);
+                        toast(ToastKind::Error, text, cx);
+                        break 'run false;
+                    }
+                };
+                match refreshed {
+                    Some(Ok(group)) if group.is_object() => d.group = Some(group),
+                    Some(Err(e)) if refresh_required => {
+                        let text = error_text(&e, fail_key, cx);
+                        toast(ToastKind::Error, text, cx);
+                        break 'run false;
+                    }
+                    _ => {
+                        if let Value::Object(mut object) = json.clone() {
+                            vrcx_0_core::entity_profile::shape_group_profile(&mut object);
+                            d.group = Some(Value::Object(object));
+                        }
                     }
                 }
+                if then.bump_my_groups {
+                    crate::my_groups::notify_changed();
+                }
+                let text = success(&json, cx);
+                toast(ToastKind::Success, text, cx);
+                true
+            };
+            if let Some(done) = then.done {
+                cx.defer(move |cx| done(ok, cx));
             }
-            let text = success(&json, cx);
-            toast(ToastKind::Success, text, cx);
         },
         cx,
     );
@@ -203,10 +253,11 @@ pub(super) fn join(this: &Entity<GroupDialog>, cx: &mut App) {
     if !can_join || !begin(this, "join", cx) {
         return;
     }
-    perform(
+    perform_then(
         this,
         "dialog.group.toast.failed_to_join_group",
         false,
+        Then::bump(),
         |json, cx| {
             let next = s(Some(json), "membershipStatus").to_lowercase();
             if next == "requested" {
@@ -252,10 +303,11 @@ pub(super) fn leave(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut Ap
                 this.update(cx, finish);
                 return;
             }
-            perform(
+            perform_then(
                 &this,
                 "dialog.group.toast.failed_to_leave_group",
                 false,
+                Then::bump(),
                 |_, cx| t("dialog.group.label.group_left", cx).to_string(),
                 move |h| async move {
                     let response = h
@@ -313,6 +365,7 @@ pub(super) fn delete(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut A
                     finish(d, cx);
                     match result {
                         Ok(()) => {
+                            crate::my_groups::notify_changed();
                             toast(
                                 ToastKind::Success,
                                 t("dialog.group.toast.group_deleted", cx),
@@ -374,10 +427,11 @@ pub(super) fn represent(this: &Entity<GroupDialog>, enabled: bool, cx: &mut App)
     if !is_member || !begin(this, "represent", cx) {
         return;
     }
-    perform(
+    perform_then(
         this,
         "dialog.group.toast.failed_to_update_group_representation",
         true,
+        Then::bump(),
         move |_, cx| {
             t(
                 if enabled {
@@ -422,10 +476,11 @@ fn member_props(
     if !is_member || user_id.is_empty() || !begin(this, "member-props", cx) {
         return;
     }
-    perform(
+    perform_then(
         this,
         "dialog.group.toast.failed_to_update_group_member_settings",
         true,
+        Then::bump(),
         move |_, cx| t(label_key, cx).to_string(),
         move |h| async move {
             let response = h
@@ -626,6 +681,54 @@ pub(super) fn open_owner(this: &Entity<GroupDialog>, window: &mut Window, cx: &m
     crate::entity::actions::open_user((owner_id, label), window, cx);
 }
 
+// ------------------------------------------------------------ Profile
+
+/// `updateGroupProfile`: `appVrchatGroupUpdate`, then the profile again.
+/// `done` runs with whether it was saved. Nothing goes out until the
+/// profile editor's Save (or the media panel's tile) is clicked.
+pub(super) fn update_profile(
+    this: &Entity<GroupDialog>,
+    params: GroupProfileUpdate,
+    done: impl FnOnce(bool, &mut App) + 'static,
+    cx: &mut App,
+) {
+    let id = this.read(cx).group_id.clone();
+    if !begin(this, "profile", cx) {
+        cx.defer(move |cx| done(false, cx));
+        return;
+    }
+    perform_then(
+        this,
+        "dialog.group.toast.failed_to_update_group_profile",
+        false,
+        Then {
+            bump_my_groups: true,
+            done: Some(Box::new(done)),
+        },
+        |_, cx| t("dialog.group.toast.group_profile_updated", cx).to_string(),
+        move |h| async move {
+            let response = h
+                .groups()
+                .update(VrchatGroupUpdateInput {
+                    group_id: id,
+                    params,
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+            response_json(&response, "VRChat group request failed")
+        },
+        cx,
+    );
+}
+
+/// `onOpenModeration`: `closeDialog()` then `navigate('/tools/group-moderation/<id>')`.
+/// The route has no parameter here, so the page opens on its own group
+/// picker.
+pub(super) fn open_moderation(_: &Entity<GroupDialog>, window: &mut Window, cx: &mut App) {
+    super::super::host::close(DIALOG_ID, window, cx);
+    crate::entity::actions::navigate("tool-group-moderation".to_string(), window, cx);
+}
+
 // ------------------------------------------------------------ Saved groups
 
 /// `SavedGroupFavoriteButton.load`: `appSavedGroupFavoritesGet`.
@@ -674,8 +777,10 @@ where
         operation,
         |d, result: Result<(), String>, cx| {
             d.saved_busy = false;
-            if let Err(e) = result {
-                toast(ToastKind::Error, e, cx);
+            match result {
+                // `window.dispatchEvent(SAVED_GROUP_FAVORITES_CHANGED_EVENT)`.
+                Ok(()) => crate::saved_groups::notify_changed(),
+                Err(e) => toast(ToastKind::Error, e, cx),
             }
             load_saved(d, cx);
             cx.notify();

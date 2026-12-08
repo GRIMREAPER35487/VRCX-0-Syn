@@ -390,18 +390,22 @@ pub(super) fn info_tab(
         cx,
     ));
 
-    // Technical. The per-platform sizes (`fileAnalysis`) are not ported, so
-    // each platform shows the check.
+    // Technical: the per-platform sizes (`fileAnalysis`), else the check.
     let platforms = strings(world, "platforms");
     if !platforms.is_empty() || d.has_persist || (d.cache.in_cache && !d.cache.size.is_empty()) {
         let mut tech = EntityInfoGrid::new("world-dialog-technical");
         for (i, platform) in platforms.iter().enumerate() {
+            let size = super::file_analysis::size_for_platform(&d.analysis, platform);
             tech = tech.block(
                 EntityInfoBlock::new(
                     SharedString::from(format!("world-dialog-platform-{i}")),
                     platform_name(platform).to_string(),
                 )
-                .value("\u{2713}"),
+                .value(if size.is_empty() {
+                    "\u{2713}".to_string()
+                } else {
+                    size
+                }),
             );
         }
         if d.has_persist {

@@ -170,16 +170,22 @@ fn open_crop(change: Rc<ImageChange>, bytes: Vec<u8>, window: &mut Window, cx: &
     let title = change.crop_title.clone();
     let on_confirm = {
         let change = change.clone();
-        Rc::new(move |bytes: Vec<u8>, done: Done, cx: &mut App| {
-            upload(change.clone(), bytes, done, cx)
-        })
+        Rc::new(
+            move |bytes: Vec<u8>,
+                  _options: crop_dialog::UploadOptions,
+                  done: Done,
+                  cx: &mut App| { upload(change.clone(), bytes, done, cx) },
+        )
     };
     crop_dialog::open(
         CropRequest {
             title,
             bytes,
             aspect: ASPECT,
+            note_field: None,
+            crop_white_border_field: None,
             on_confirm,
+            on_close: None,
         },
         window,
         cx,

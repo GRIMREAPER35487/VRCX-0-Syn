@@ -1073,6 +1073,9 @@ impl Session {
             | "profileRestoreProgress"
             | "feedLoggerHealth"
             | "feedLoggerSync"
+            // The Themes page and its update toast.
+            | "communityThemeState"
+            | "backgroundImageState"
             | "favoritesChanged" => {
                 match name {
                     "favoritesChanged" => self.favorites_revision += 1,

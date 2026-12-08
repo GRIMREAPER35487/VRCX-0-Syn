@@ -2,6 +2,7 @@
 //! the header with its status badges and the search box (people and world
 //! chips, the text, the date range) with the result controls.
 
+use crate::dialogs::assistant::{Draft, DraftTopic, MentionTarget};
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Window};
 use serde_json::Value;
 use vrcx_0_core::screenshots::ScreenshotPeopleMatch;
@@ -107,10 +108,44 @@ impl ScreenshotMetadataPage {
         cx.notify();
     }
 
-    /// `askAssistant`: the assistant dialog (the topic draft has no native
-    /// counterpart).
+    /// `askAssistant`: the assistant on the screenshots topic, aimed at the
+    /// one person or world the search is scoped to.
     fn ask_assistant(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        crate::dialogs::assistant::open(&self.session, window, cx);
+        let people = &self.scope.people;
+        let worlds = &self.scope.worlds;
+        let only_person = people.len() == 1 && worlds.is_empty();
+        let only_world = worlds.len() == 1 && people.is_empty();
+        let target = if only_person {
+            self.people_facets
+                .iter()
+                .find(|f| f.id == people[0])
+                .map(|f| (f, "user"))
+        } else if only_world {
+            self.world_facets
+                .iter()
+                .find(|f| f.id == worlds[0])
+                .map(|f| (f, "world"))
+        } else {
+            None
+        }
+        .map(|(facet, kind)| MentionTarget {
+            kind,
+            id: facet.id.clone(),
+            name: if facet.name.is_empty() {
+                facet.id.clone()
+            } else {
+                facet.name.clone()
+            },
+        });
+        crate::dialogs::assistant::open_with_draft(
+            &self.session,
+            Draft {
+                topic: DraftTopic::Screenshots,
+                target,
+            },
+            window,
+            cx,
+        );
     }
 
     /// `ToolPageHeader toolKey="screenshot-metadata"`.

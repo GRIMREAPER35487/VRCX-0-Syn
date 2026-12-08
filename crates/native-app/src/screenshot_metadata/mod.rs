@@ -18,8 +18,8 @@ mod grid;
 mod library;
 mod results;
 mod toolbar;
-// The scroll-position persistence and the `?filter=` entry of the TSX page
-// have no native counterpart yet; their logic is ported and tested.
+// The `?filter=` entry of the TSX page has no native counterpart yet; its
+// logic is ported and tested.
 #[allow(dead_code)]
 mod values;
 
@@ -50,6 +50,10 @@ use crate::session::Session;
 const DETAILS_VISIBLE_KEY: &str = "VRCX_nativeScreenshotDetailsVisible";
 const DENSITY_KEY: &str = "VRCX_nativeScreenshotGridDensity";
 const SORT_KEY: &str = "VRCX_nativeScreenshotGridSort";
+/// `STORAGE_KEYS.screenshotGalleryScrollPositions`.
+const SCROLL_KEY: &str = "VRCX_nativeScreenshotGalleryScrollPositions";
+/// `SCREENSHOT_GALLERY_SCROLL_SAVE_DELAY_MS`.
+const SCROLL_SAVE_DELAY_MS: u64 = 500;
 /// `SCREENSHOT_GALLERY_CONFIG_KEYS`.
 const FOLDER_KEY: &str = "screenshotGalleryFolder";
 const LAYOUT_KEY: &str = "screenshotSearchResultLayout";
@@ -230,6 +234,9 @@ pub struct ScreenshotMetadataPage {
     images_key: String,
     images_request: u64,
     scan_task: Option<Task<()>>,
+    /// `galleryScrollPositionsRef`: the scroll top of each folder, oldest first.
+    scroll_positions: Vec<(String, f64)>,
+    scroll_save_task: Option<Task<()>>,
     folder_open: HashMap<String, bool>,
 
     // Favorites, facets and people.
@@ -321,6 +328,8 @@ impl ScreenshotMetadataPage {
             images_key: String::new(),
             images_request: 0,
             scan_task: None,
+            scroll_positions: Vec::new(),
+            scroll_save_task: None,
             folder_open: HashMap::new(),
             favorite_images: Vec::new(),
             favorite_paths: Rc::default(),
@@ -463,6 +472,12 @@ impl ScreenshotMetadataPage {
                 if get(LAYOUT_KEY) == "list" {
                     page.layout = SearchLayout::List;
                 }
+                page.scroll_positions = serde_json::from_str(&get(SCROLL_KEY))
+                    .map(|value| values::normalize_scroll_positions(&value))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|(folder, top)| (folder, top as f64))
+                    .collect();
                 page.details_visible = get(DETAILS_VISIBLE_KEY) != "false";
                 page.density = Density::parse(&get(DENSITY_KEY));
                 page.gallery_sort = GridSort::parse(&get(SORT_KEY));
@@ -587,8 +602,12 @@ impl ScreenshotMetadataPage {
             return;
         }
         if mods.control || mods.platform {
-            if key == "c" && !mods.alt && !mods.shift {
-                self.copy_image(cx);
+            if key == "c" && !mods.alt {
+                if mods.shift {
+                    self.copy_print(cx);
+                } else {
+                    self.copy_image(cx);
+                }
             }
             return;
         }

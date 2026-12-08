@@ -326,7 +326,7 @@ fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> 
             .show_launch(false)
             .show_invite(false)
             .show_refresh(false);
-        let bar = InstanceActionBar::new("user-dialog-instance-bar", target)
+        let mut bar = InstanceActionBar::new("user-dialog-instance-bar", target)
             .instance(instance)
             .friend_count(friend_count)
             .counts(players, capacity)
@@ -338,6 +338,12 @@ fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> 
                 refresh_this.update(cx, |d, cx| d.refresh_location(cx));
                 None
             }));
+        // `showHistory={Boolean(previousInstances.length)}`,
+        // `onHistory={onShowInstanceHistory}`.
+        if super::instance_history_tab::cached_count(&d.user_id) > 0 {
+            let history_this = this.clone();
+            bar = bar.history(move |_, cx| history_this.update(cx, |d, cx| d.open_history(cx)));
+        }
         children.push(
             div()
                 .flex()
@@ -544,7 +550,7 @@ fn bio_panel(d: &UserDialog, window: &mut Window, cx: &mut App) -> Option<AnyEle
                 .size(ButtonSize::IconXsMd)
                 .variant(ButtonVariant::Ghost)
                 .text_color(muted)
-                .on_click(|_, _, cx| actions::not_ported("Profile editor", cx)),
+                .on_click(|_, window, cx| super::profile_edit::open(window, cx)),
             t("dialog.user.actions.edit_profile", cx),
         );
         Some(
@@ -884,9 +890,11 @@ fn activity_panel(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyEle
             cx,
         ));
     }
+    // `onOpenInstanceHistory`: the hidden instance history tab.
     let history = || -> OnClick {
-        Some(Box::new(|_: &mut Window, cx: &mut App| {
-            actions::not_ported("Instance history", cx)
+        let this = this.clone();
+        Some(Box::new(move |_: &mut Window, cx: &mut App| {
+            this.update(cx, |d, cx| d.open_history(cx))
         }))
     };
     if me {
@@ -940,8 +948,11 @@ fn activity_panel(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyEle
             t("dialog.user.info.vrc_credits", cx),
             None,
             None,
-            Some(Box::new(|_, cx| {
-                actions::not_ported("Purchase history", cx)
+            Some(Box::new({
+                let session = d.session.clone();
+                move |window, cx| {
+                    crate::dialogs::tools::purchase_history::open(&session, window, cx)
+                }
             })),
             cx,
         ));

@@ -13,7 +13,7 @@
 
 mod cards;
 mod colour;
-mod requests;
+pub(crate) mod requests;
 
 use std::collections::HashMap;
 use std::rc::Rc;

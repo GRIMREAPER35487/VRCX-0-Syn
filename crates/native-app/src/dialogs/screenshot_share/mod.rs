@@ -3,15 +3,13 @@
 //! `ScreenshotShareDialog`, `ScreenshotShareTargetsDialog`) and make framed
 //! prints (`ScreenshotPrintButton`, `ScreenshotPrintDialog`).
 //!
-//! The screenshot page and the world dialog's Screenshots tab call the
-//! openers below; until they are wired, most of them have no caller.
+//! The screenshot page calls the openers below (the world dialog's
+//! Screenshots tab has no share or print UI in the TSX).
 //!
-//! - [`open_share`] / [`open_share_many`]: the send dialog for screenshots.
 //! - [`open_print`]: the print (frame) dialog.
 //! - [`open_targets`]: the webhooks dialog.
 //! - [`share_menu`]: the toolbar's Send to Discord split button.
 //! - [`print_button`]: the toolbar's Add frame button.
-#![allow(dead_code)]
 
 use gpui::{App, Entity, Window};
 
@@ -29,30 +27,8 @@ mod state;
 mod targets_dialog;
 mod ui;
 
-#[allow(unused_imports)]
 pub(crate) use menu::{print_button, share_menu};
-
-/// Opens the share dialog for a screenshot file (the webhooks dialog first
-/// when none is set up yet, as the Send button does).
-pub fn open_share(session: &Entity<Session>, path: &str, window: &mut Window, cx: &mut App) {
-    open_share_many(session, vec![path.to_string()], window, cx);
-}
-
-/// [`open_share`] for several screenshots.
-pub fn open_share_many(
-    session: &Entity<Session>,
-    paths: Vec<String>,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    when_targets_loaded(session, window, cx, move |session, window, cx| {
-        if state::store(cx).read(cx).targets.is_empty() {
-            targets_dialog::open(session, window, cx);
-        } else {
-            share_dialog::open(session, paths, None, window, cx);
-        }
-    });
-}
+pub(crate) use ui::check_row;
 
 /// Opens the print (frame) dialog for `paths` (`ScreenshotPrintButton`).
 pub fn open_print(
@@ -62,6 +38,26 @@ pub fn open_print(
     cx: &mut App,
 ) {
     print_dialog::open(session, paths, window, cx);
+}
+
+/// `copyScreenshotPrint(path)` with the saved options and no extra content
+/// (the screenshot page's Ctrl+Shift+C).
+pub fn copy_saved_print(session: &Entity<Session>, path: String, cx: &mut App) {
+    let options = service::load_print_options(session, cx);
+    let session = session.clone();
+    cx.spawn(async move |cx| match options.await {
+        Ok(options) => cx.update(|cx| {
+            service::copy_print(
+                &session,
+                path,
+                options,
+                caption::PrintContent::default(),
+                cx,
+            )
+        }),
+        Err(error) => cx.update(|cx| service::print_failed(&error, cx)),
+    })
+    .detach();
 }
 
 /// Opens the webhooks dialog (Manage webhooks).

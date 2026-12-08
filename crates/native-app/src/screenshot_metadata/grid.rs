@@ -47,6 +47,8 @@ pub(super) struct GridView {
     to_top: bool,
     /// A path to scroll into view once the rows exist.
     pub reveal: Option<String>,
+    /// A scroll top to restore once the rows exist (`initialScrollTop`).
+    pub restore: Option<f32>,
 }
 
 impl GridView {
@@ -59,6 +61,7 @@ impl GridView {
             dirty: true,
             to_top: false,
             reveal: None,
+            restore: None,
         }
     }
 
@@ -199,6 +202,20 @@ impl ScreenshotMetadataPage {
                 });
             }
         }
+        if !view.rows.is_empty() {
+            if let Some(top) = view.restore.take() {
+                // The row holding `top`, and how far into it.
+                let row = view
+                    .rows
+                    .iter()
+                    .rposition(|r| r.top <= top)
+                    .unwrap_or_default();
+                view.list.scroll_to(ListOffset {
+                    item_ix: row,
+                    offset_in_item: px((top - view.rows[row].top).max(0.)),
+                });
+            }
+        }
         if let Some(path) = view.reveal.take() {
             if let Some(index) = images.iter().position(|i| i.path == path) {
                 if let Some(row) = view.rows.iter().position(|r| {
@@ -210,6 +227,22 @@ impl ScreenshotMetadataPage {
         }
         let rows = view.rows.clone();
         let state = view.list.clone();
+        // The scroll top the folder is left at; every scroll re-renders the
+        // page, so it is read here (`onScrollPositionChange`).
+        let scrolled = (kind == GridKind::Gallery
+            && view.restore.is_none()
+            && !rows.is_empty()
+            && !self.selected_folder.is_empty())
+        .then(|| {
+            let offset = state.logical_scroll_top();
+            rows.get(offset.item_ix)
+                .map(|row| row.top + f32::from(offset.offset_in_item))
+        })
+        .flatten();
+        if let Some(top) = scrolled {
+            let folder = self.selected_folder.clone();
+            self.update_scroll_position(&folder, top, cx);
+        }
 
         let selection = match kind {
             GridKind::Gallery => self.browse_sel.set.clone(),

@@ -37,7 +37,7 @@ fn black(a: f32) -> Hsla {
 
 /// `ring-1 ring-foreground/10` (a ring takes no layout space, so it is a
 /// spread shadow here, not a border) plus `shadow-md`.
-pub(crate) fn ring_shadow_md(p: &Palette, shadow: bool) -> Vec<BoxShadow> {
+pub fn ring_shadow_md(p: &Palette, shadow: bool) -> Vec<BoxShadow> {
     let mut shadows = Vec::new();
     if shadow {
         shadows.push(BoxShadow {

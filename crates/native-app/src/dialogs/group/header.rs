@@ -160,8 +160,6 @@ fn action_menu(
         let this = this.clone();
         move |window: &mut Window, cx: &mut App| f(&this, window, cx)
     };
-    let not_ported =
-        |name: &'static str| move |_: &mut Window, cx: &mut App| actions::not_ported(name, cx);
 
     let mut entries: Vec<MenuEntry> = Vec::new();
     entries.push(
@@ -241,13 +239,16 @@ fn action_menu(
             entries.push(
                 item(t("dialog.group.actions.edit_profile", cx), "pencil")
                     .disabled(is("profile"))
-                    .on_select(not_ported("Edit group details"))
+                    .on_select(on_w(super::profile_edit::open))
                     .into(),
             );
             entries.push(
                 item(t("dialog.group.actions.edit_profile_media", cx), "image")
                     .disabled(is("profile"))
-                    .on_select(not_ported("Edit banner and icon"))
+                    .on_select({
+                        let this = this.clone();
+                        move |_, cx| this.update(cx, |d, cx| d.open_media(cx))
+                    })
                     .into(),
             );
         }
@@ -292,10 +293,11 @@ fn action_menu(
         );
         if v.can_moderate {
             // `onOpenModeration`: closes the dialog and navigates to
-            // `/tools/group-moderation/<id>`; dialogs have no route hook.
+            // `/tools/group-moderation/<id>`; the route has no parameter
+            // here, so the page opens on its group picker.
             entries.push(
                 item(t("dialog.group.actions.moderation_tools", cx), "settings")
-                    .on_select(not_ported("Moderation tools"))
+                    .on_select(on_w(actions::open_moderation))
                     .into(),
             );
         }

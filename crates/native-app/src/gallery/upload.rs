@@ -1,13 +1,13 @@
 //! Uploading to the gallery: `useImageUploadIntake` (the picker, the
 //! clipboard and a dropped file) and `confirmCroppedUpload`.
 
-use std::io::Cursor;
 use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::Engine;
-use gpui::{AppContext, ClipboardEntry, Context, PathPromptOptions};
+use gpui::{App, AppContext, ClipboardEntry, Context, PathPromptOptions};
 use serde_json::{json, Value};
+use std::rc::Rc;
 use vrcx_0_application::remote::MediaAssetUploadRequest;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
@@ -17,44 +17,19 @@ use super::model::{
     validate_image_file, Tab, UploadTarget,
 };
 use super::GalleryPage;
+use crate::dialogs::avatar::crop_dialog::{
+    self, BorderField, CropRequest, Done, NoteField, UploadOptions,
+};
 use crate::entity::actions::toast;
-use crate::entity::modal::{prompt, Prompt};
 
 /// `UPLOAD_TIMEOUT_MS`.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
-
-/// The picture as PNG bytes.
-fn encode_png(image: &image::DynamicImage) -> Result<Vec<u8>, String> {
-    let mut out = Cursor::new(Vec::new());
-    image
-        .write_to(&mut out, image::ImageFormat::Png)
-        .map_err(|e| e.to_string())?;
-    Ok(out.into_inner())
-}
-
-/// The largest centred area of the picture with the aspect ratio, as a PNG:
-/// the crop dialog's starting selection, taken as is.
-pub fn center_crop(bytes: &[u8], aspect: f64) -> Result<Vec<u8>, String> {
-    let image = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
-    let (width, height) = (image.width() as f64, image.height() as f64);
-    if width < 1. || height < 1. || aspect <= 0. {
-        return Err("empty image".into());
-    }
-    let (crop_w, crop_h) = if width / height > aspect {
-        ((height * aspect).round().clamp(1., width), height)
-    } else {
-        (width, (width / aspect).round().clamp(1., height))
-    };
-    let x = ((width - crop_w) / 2.).floor() as u32;
-    let y = ((height - crop_h) / 2.).floor() as u32;
-    encode_png(&image.crop_imm(x, y, crop_w as u32, crop_h as u32))
-}
 
 /// `uploadAsset`'s request for a tab.
 fn upload_request(
     tab: Tab,
     image_data: String,
-    note: &str,
+    options: &UploadOptions,
     timestamp: &str,
 ) -> Result<MediaAssetUploadRequest, String> {
     let value = match UploadTarget::from_tab(tab) {
@@ -64,11 +39,11 @@ fn upload_request(
             return Err("Unsupported upload target".into());
         }
         UploadTarget::Prints => {
-            let (note, timestamp) = build_print_upload_params(Some(note), timestamp);
+            let (note, timestamp) = build_print_upload_params(options.note.as_deref(), timestamp);
             json!({
                 "assetKind": "prints",
                 "imageData": image_data,
-                "cropWhiteBorder": true,
+                "cropWhiteBorder": options.crop_white_border.unwrap_or(true),
                 "params": { "note": note, "timestamp": timestamp },
             })
         }
@@ -210,8 +185,9 @@ impl GalleryPage {
         cx.notify();
     }
 
-    /// `requestUpload` then `openCropRequest`: the checks, then (for a print)
-    /// the note, then the upload.
+    /// `requestUpload` then `openCropRequest`: the checks, then the crop
+    /// dialog (a print also asks for its note and whether to crop the
+    /// border).
     fn request_upload(
         &mut self,
         bytes: Vec<u8>,
@@ -222,90 +198,94 @@ impl GalleryPage {
         if !self.ensure_can_upload(tab, cx) || !self.is_current(&target, cx) {
             return;
         }
-        if tab != Tab::Prints {
-            self.upload(bytes, tab, String::new(), target, cx);
-            return;
-        }
-        // The crop dialog's upload options: the print's note.
-        let options = Prompt {
-            title: t("dialog.gallery_icons.upload_options", cx).to_string(),
-            description: t("dialog.gallery_icons.note", cx).to_string(),
-            input_value: String::new(),
-            confirm_text: t("dialog.gallery_icons.upload", cx).to_string(),
-            cancel_text: t("common.actions.cancel", cx).to_string(),
-        };
-        let page = cx.weak_entity();
-        self.upload_pending = true;
-        cx.notify();
-        // `prompt` needs a window: the page's own.
-        let window = self.window;
-        cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| {
-                prompt(
-                    options,
-                    move |note, _, cx| {
+        let prints = tab == Tab::Prints;
+        let note = t("dialog.gallery_icons.note", cx);
+        let request = CropRequest {
+            title: t("dialog.change_content_image.upload", cx),
+            bytes,
+            aspect: UploadTarget::from_tab(tab).aspect(),
+            note_field: prints.then(|| NoteField {
+                label: note.clone(),
+                placeholder: note,
+                max_length: 32,
+            }),
+            crop_white_border_field: prints.then(|| BorderField {
+                label: t("dialog.gallery_icons.crop_print_border", cx),
+                default_checked: true,
+            }),
+            on_confirm: {
+                let page = cx.weak_entity();
+                Rc::new(
+                    move |bytes: Vec<u8>, options: UploadOptions, done: Done, cx: &mut App| {
+                        let target = target.clone();
                         let _ = page.update(cx, |page, cx| {
-                            page.upload_pending = false;
-                            if let Some(note) = note {
-                                page.upload(bytes, Tab::Prints, note, target, cx);
-                            }
-                            cx.notify();
+                            page.upload(bytes, tab, options, target, done, cx)
                         });
                     },
-                    window,
-                    cx,
-                );
-            });
+                )
+            },
+            on_close: {
+                let page = cx.weak_entity();
+                Some(Rc::new(move |cx: &mut App| {
+                    let _ = page.update(cx, |page, cx| {
+                        page.upload_pending = false;
+                        cx.notify();
+                    });
+                }))
+            },
+        };
+        self.upload_pending = true;
+        cx.notify();
+        // The dialog needs a window: the page's own.
+        let window = self.window;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| crop_dialog::open(request, window, cx));
         });
     }
 
-    /// `confirmCroppedUpload`.
+    /// `confirmCroppedUpload`: `done` closes the crop dialog once the upload
+    /// has finished (`setCropRequest(null)`).
     fn upload(
         &mut self,
         bytes: Vec<u8>,
         tab: Tab,
-        note: String,
+        options: UploadOptions,
         target: (String, String),
+        done: Done,
         cx: &mut Context<Self>,
     ) {
-        if !self.is_current(&target, cx) {
-            return;
-        }
-        let Some(backend) = self.session.read(cx).backend.clone() else {
+        let backend = self.session.read(cx).backend.clone();
+        let (true, Some(backend)) = (self.is_current(&target, cx), backend) else {
+            done(cx);
             return;
         };
         self.uploading = Some(tab);
         cx.notify();
-        let aspect = tab.upload_aspect();
         cx.spawn(async move |this, cx| {
             let prepared = cx
-                .background_spawn(async move {
-                    let png = center_crop(&bytes, aspect)?;
-                    Ok::<_, String>(base64::engine::general_purpose::STANDARD.encode(png))
-                })
+                .background_spawn(
+                    async move { base64::engine::general_purpose::STANDARD.encode(bytes) },
+                )
                 .await;
-            let result: Result<Value, String> = match prepared {
-                Err(error) => Err(error),
-                Ok(encoded) => backend
-                    .call_async(move |h| async move {
-                        let resized = h
-                            .media()
-                            .resize_image_to_fit_limits(&encoded)
-                            .map_err(|e| e.to_string())?;
-                        drop(encoded);
-                        let request = upload_request(tab, resized, &note, &local_timestamp())?;
-                        let response = tokio::time::timeout(
-                            UPLOAD_TIMEOUT,
-                            h.vrchat_remote().upload_media_asset(request),
-                        )
-                        .await
-                        .map_err(|_| "Upload timed out".to_string())?
+            let result: Result<Value, String> = backend
+                .call_async(move |h| async move {
+                    let resized = h
+                        .media()
+                        .resize_image_to_fit_limits(&prepared)
                         .map_err(|e| e.to_string())?;
-                        response_json(response.status, &response.data, "")
-                    })
+                    drop(prepared);
+                    let request = upload_request(tab, resized, &options, &local_timestamp())?;
+                    let response = tokio::time::timeout(
+                        UPLOAD_TIMEOUT,
+                        h.vrchat_remote().upload_media_asset(request),
+                    )
                     .await
-                    .unwrap_or_else(|| Err(String::new())),
-            };
+                    .map_err(|_| "Upload timed out".to_string())?
+                    .map_err(|e| e.to_string())?;
+                    response_json(response.status, &response.data, "")
+                })
+                .await
+                .unwrap_or_else(|| Err(String::new()));
             let _ = this.update(cx, |page, cx| {
                 page.uploading = None;
                 if page.is_current(&target, cx) {
@@ -331,6 +311,7 @@ impl GalleryPage {
                 }
                 cx.notify();
             });
+            cx.update(done);
         })
         .detach();
     }
@@ -340,62 +321,30 @@ impl GalleryPage {
 mod tests {
     use super::*;
 
-    fn png(width: u32, height: u32) -> Vec<u8> {
-        let image = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
-            width,
-            height,
-            image::Rgba([10, 20, 30, 255]),
-        ));
-        encode_png(&image).unwrap()
-    }
-
-    fn size(bytes: &[u8]) -> (u32, u32) {
-        let image = image::load_from_memory(bytes).unwrap();
-        (image.width(), image.height())
-    }
-
-    #[test]
-    fn a_wide_picture_is_cropped_to_the_aspect_from_the_middle() {
-        assert_eq!(size(&center_crop(&png(400, 100), 1.).unwrap()), (100, 100));
-        assert_eq!(
-            size(&center_crop(&png(400, 300), 4. / 3.).unwrap()),
-            (400, 300)
-        );
-        assert_eq!(
-            size(&center_crop(&png(800, 300), 4. / 3.).unwrap()),
-            (400, 300)
-        );
-    }
-
-    #[test]
-    fn a_tall_picture_is_cropped_to_the_aspect_from_the_middle() {
-        assert_eq!(size(&center_crop(&png(100, 400), 1.).unwrap()), (100, 100));
-        assert_eq!(
-            size(&center_crop(&png(160, 900), 16. / 9.).unwrap()),
-            (160, 90)
-        );
-    }
-
-    #[test]
-    fn a_broken_picture_is_an_error() {
-        assert!(center_crop(b"not an image", 1.).is_err());
-        assert!(center_crop(&png(10, 10), 0.).is_err());
-    }
-
     #[test]
     fn uploads_ask_for_their_asset_kind() {
-        let gallery = upload_request(Tab::Gallery, "a".into(), "", "t").unwrap();
+        let gallery =
+            upload_request(Tab::Gallery, "a".into(), &UploadOptions::default(), "t").unwrap();
         assert!(matches!(gallery, MediaAssetUploadRequest::Gallery { .. }));
-        let icons = upload_request(Tab::Icons, "a".into(), "", "t").unwrap();
+        let icons = upload_request(Tab::Icons, "a".into(), &UploadOptions::default(), "t").unwrap();
         assert!(matches!(icons, MediaAssetUploadRequest::Icons { .. }));
-        let print = upload_request(Tab::Prints, "a".into(), "hello", "2026-01-01").unwrap();
+        let print = upload_request(
+            Tab::Prints,
+            "a".into(),
+            &UploadOptions {
+                note: Some("hello".into()),
+                crop_white_border: Some(false),
+            },
+            "2026-01-01",
+        )
+        .unwrap();
         match print {
             MediaAssetUploadRequest::Prints {
                 crop_white_border,
                 params,
                 ..
             } => {
-                assert!(crop_white_border);
+                assert!(!crop_white_border);
                 assert_eq!(params.note, "hello");
                 assert_eq!(params.timestamp, "2026-01-01");
             }

@@ -222,7 +222,7 @@ impl ScreenshotMetadataPage {
                 !has_file,
                 |page, window, cx| {
                     if let Some(path) = page.metadata.as_ref().map(|m| m.file_path.clone()) {
-                        page.share(&[path], window, cx);
+                        page.open_print(vec![path], window, cx);
                     }
                 },
             ))

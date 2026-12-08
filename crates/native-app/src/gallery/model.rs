@@ -3,8 +3,6 @@
 //! `inventoryHelpers.ts` (`getLatestFileUrl`, `getUsefulDisplayName`),
 //! `currentUserMedia.ts`, `printFavoriteMessages.ts` and the visible-print
 //! rules of `GalleryPrintsTab.tsx`.
-// Inventory (not ported yet) reuses the emoji/sticker and inventory helpers.
-#![allow(dead_code)]
 
 use std::future::Future;
 
@@ -36,6 +34,7 @@ impl Tab {
     }
 
     /// `sanitizeGalleryTab`: anything unknown is the first tab.
+    #[allow(dead_code)]
     pub fn sanitize(value: &str) -> Tab {
         match value {
             "icons" => Tab::Icons,
@@ -64,6 +63,7 @@ impl Tab {
     }
 
     /// `FILE_TABS[tab].tag`: the media file tag the list asks for.
+    #[allow(dead_code)]
     pub fn file_tag(self) -> Option<&'static str> {
         match self {
             Tab::Gallery => Some("gallery"),
@@ -114,7 +114,11 @@ pub enum UploadTarget {
     Gallery,
     Icons,
     Prints,
+    // Inventory has its own upload targets; the Gallery page has no emoji or
+    // sticker tab.
+    #[allow(dead_code)]
     Emojis,
+    #[allow(dead_code)]
     Stickers,
 }
 
@@ -402,6 +406,7 @@ fn is_blob_name(name: &str) -> bool {
 }
 
 /// `alt`: `displayName || name || id`.
+#[allow(dead_code)]
 pub fn file_alt(file: &Value) -> String {
     for key in ["displayName", "name", "id"] {
         let value = text(file, key);
@@ -413,6 +418,7 @@ pub fn file_alt(file: &Value) -> String {
 }
 
 /// `print.note || printId`.
+#[allow(dead_code)]
 pub fn print_label(print: &Value) -> String {
     let note = text(print, "note");
     if note.is_empty() {
@@ -649,6 +655,7 @@ pub fn favorite_warning_key(kind: Option<&str>) -> &'static str {
     }
 }
 
+#[allow(dead_code)]
 pub fn cleanup_warning_key(kind: Option<&str>) -> &'static str {
     match kind {
         Some("too_many_favorites") => {
@@ -688,6 +695,7 @@ impl Selection {
         self.selected.iter().any(|k| k == key)
     }
 
+    #[allow(dead_code)]
     pub fn selected(&self) -> &[String] {
         &self.selected
     }

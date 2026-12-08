@@ -18,7 +18,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry};
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
-use super::{actions, group_digits, num, s, strings, WorldDialog};
+use super::{actions, group_digits, num, owner_edit, s, strings, WorldDialog};
 use crate::entity::actions::{image_preview, open_user};
 use crate::entity::text::{date_prefs, translatable_text, Density};
 use crate::entity::user::image_url;
@@ -337,10 +337,6 @@ fn action_menu(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
             actions::new_instance(&this, follow_up, None, window, cx)
         }
     };
-    let not_ported = |name: &'static str| {
-        let this = this.clone();
-        move |_: &mut Window, cx: &mut App| actions::not_ported(&this, name, cx)
-    };
 
     let mut entries: Vec<MenuEntry> = Vec::new();
     entries.push(
@@ -424,18 +420,18 @@ fn action_menu(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
         let mut manage: Vec<MenuEntry> = vec![
             item(t("dialog.world.actions.edit_details", cx), "pencil")
                 .disabled(is("save-world"))
-                .on_select(not_ported("Edit details"))
+                .on_select(on_w(owner_edit::edit_details))
                 .into(),
             item(t("dialog.world.actions.change_image", cx), "image")
                 .disabled(is("image-upload"))
-                .on_select(not_ported("Change image"))
+                .on_select(on_w(owner_edit::change_image))
                 .into(),
             item(
                 t("dialog.world.actions.change_warnings_settings_tags", cx),
                 "settings",
             )
             .disabled(is("save-world"))
-            .on_select(not_ported("Change tags"))
+            .on_select(on_w(owner_edit::edit_tags))
             .into(),
             item(
                 t(
@@ -445,7 +441,7 @@ fn action_menu(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
                 "link",
             )
             .disabled(is("save-world"))
-            .on_select(not_ported("Allowed domains"))
+            .on_select(on_w(owner_edit::edit_domains))
             .into(),
         ];
         if !package.is_empty() {
@@ -957,13 +953,28 @@ pub(super) fn header(
                         .gap(px(4.))
                         .text_color(p.alpha("muted-foreground", 80.))
                         .children(platforms.iter().enumerate().map(|(i, platform)| {
+                            let name = platform_name(platform).to_string();
+                            let size =
+                                super::file_analysis::size_for_platform(&d.analysis, platform);
+                            // `HintTooltip`: the name and, once analysed, the size.
+                            let hint = if size.is_empty() {
+                                name.clone()
+                            } else {
+                                format!("{name} {size}")
+                            };
                             div()
                                 .flex()
                                 .flex_none()
                                 .items_center()
                                 .gap(px(4.))
-                                .child(platform_name(platform).to_string())
-                                .when(i + 1 < count, |el| el.child("\u{b7}"))
+                                .child(hint_tooltip(
+                                    SharedString::from(format!("world-dialog-platform-tip-{i}")),
+                                    div().cursor_default().child(name),
+                                    hint,
+                                ))
+                                .when(i + 1 < count, |el| {
+                                    el.child(div().opacity(0.5).child("\u{b7}"))
+                                })
                         })),
                 ),
             );

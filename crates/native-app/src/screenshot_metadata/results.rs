@@ -107,7 +107,7 @@ impl ScreenshotMetadataPage {
             .min_h_0()
             .child(grid)
             .when(self.search_sel.has(), |d| {
-                d.child(self.selection_bar(GridKind::Results, cx))
+                d.child(self.selection_bar(GridKind::Results, window, cx))
             })
             .into_any_element()
     }

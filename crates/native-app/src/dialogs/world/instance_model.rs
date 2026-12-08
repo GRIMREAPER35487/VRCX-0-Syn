@@ -798,7 +798,7 @@ pub(super) fn normalize_language_key(value: &str) -> String {
 }
 
 /// `normalizeProfileLanguageKeys`.
-pub(super) fn normalize_language_keys(values: &[String]) -> Vec<String> {
+pub(crate) fn normalize_language_keys(values: &[String]) -> Vec<String> {
     let mut keys: Vec<String> = Vec::new();
     for value in values {
         let key = normalize_language_key(value);
@@ -873,7 +873,7 @@ pub(super) fn language_option_label(key: &str, value: &str) -> String {
 
 /// `useSpokenLanguageSelection`: the options, then the selected keys the
 /// options lack (as `KEY` rows), the label of each.
-pub(super) fn language_items(config: Option<&Value>, selected: &[String]) -> Vec<(String, String)> {
+pub(crate) fn language_items(config: Option<&Value>, selected: &[String]) -> Vec<(String, String)> {
     let mut options = config.map(language_options_from_config).unwrap_or_default();
     if options.is_empty() {
         options = fallback_language_options();

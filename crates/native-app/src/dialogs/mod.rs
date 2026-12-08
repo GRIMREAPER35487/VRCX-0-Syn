@@ -13,6 +13,7 @@ pub mod host;
 pub(crate) mod instance_history;
 pub mod instance_invite;
 pub mod invite_messages;
+pub mod launch;
 /// `pub` for the shell: the title bar and Ctrl+K / Ctrl+D open it.
 pub mod quick_search;
 pub mod screenshot_share;
@@ -33,6 +34,7 @@ pub mod side_panel_group_order;
 pub mod side_panel_tabs;
 /// `pub` for the side panel's self header, which opens it and shares `save_user`.
 pub mod social_status;
+pub mod system;
 pub mod tools;
 mod user;
 mod world;
@@ -51,4 +53,6 @@ pub fn register(actions: &mut EntityActions) {
     actions.open_avatar = Some(std::rc::Rc::new(avatar::open));
     actions.open_world = Some(std::rc::Rc::new(world::open));
     actions.open_group = Some(std::rc::Rc::new(group::open));
+    actions.launch = Some(std::rc::Rc::new(launch::quick_launch));
+    actions.launch_dialog = Some(std::rc::Rc::new(launch::open_target));
 }

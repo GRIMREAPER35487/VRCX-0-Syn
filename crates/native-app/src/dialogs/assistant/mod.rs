@@ -19,6 +19,9 @@ mod prompts;
 mod sidebar;
 mod store;
 
+pub use mentions::MentionTarget;
+pub use prompts::DraftTopic;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -47,7 +50,6 @@ use crate::entity::actions::{navigate, toast, EntityActions};
 use crate::session::Session;
 use composer::MentionQuery;
 use logic::{effective_reasoning_effort, model_reasoning, show_reasoning_effort};
-use mentions::MentionTarget;
 use message::{prompt_list, prompts_for, Rows, Strip};
 use prompts::brief_target;
 use sidebar::Renaming;
@@ -185,7 +187,6 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
 
 /// Opens the dialog on a draft (`startAssistantDraft`): the composer starts
 /// with the target mentioned, and the prompts for it are offered.
-#[allow(dead_code)]
 pub fn open_with_draft(session: &Entity<Session>, draft: Draft, window: &mut Window, cx: &mut App) {
     open_with(session, Some(draft), window, cx);
 }

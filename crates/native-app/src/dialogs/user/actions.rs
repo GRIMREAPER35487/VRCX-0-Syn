@@ -875,9 +875,40 @@ pub(super) fn favorite_entry(menu: &Entity<FavoriteMenu>, cx: &App) -> Option<Me
     FavoriteMenu::sub_entry(menu, cx)
 }
 
-/// The hooks the dialog cannot reach yet (other dialogs).
-pub(super) fn not_ported(name: &str, cx: &mut App) {
-    toast(ToastKind::Info, format!("{name}: not ported yet"), cx);
+/// `showAvatarAuthor`: the profile of the avatar the user wears, then the
+/// author's user dialog.
+pub(super) fn show_avatar_author(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
+    let d = this.read(cx);
+    let avatar_id = s(d.profile.as_ref(), "currentAvatar").to_string();
+    if avatar_id.is_empty() {
+        return;
+    }
+    let session = d.session.clone();
+    let Some(request) = crate::dialogs::avatar::AvatarDialog::fetch(&session, avatar_id, false, cx)
+    else {
+        let text = t("dialog.user.toast.failed_to_load_avatar_author", cx);
+        return toast(ToastKind::Error, text, cx);
+    };
+    window
+        .spawn(cx, async move |cx| {
+            let result = request.await;
+            let _ = cx.update(|window, cx| match result {
+                Ok(avatar) => {
+                    let author = s(Some(&avatar), "authorId").to_string();
+                    if author.is_empty() {
+                        let text = t("dialog.user.error.avatar_author_unavailable", cx);
+                        return toast(ToastKind::Error, text, cx);
+                    }
+                    let name = s(Some(&avatar), "authorName").to_string();
+                    crate::entity::actions::open_user((author, name), window, cx);
+                }
+                Err(e) => {
+                    let text = error_text(&e, "dialog.user.toast.failed_to_load_avatar_author", cx);
+                    toast(ToastKind::Error, text, cx);
+                }
+            });
+        })
+        .detach();
 }
 
 /// `targetLabel`: the display name, else the id.
@@ -939,4 +970,296 @@ pub(super) fn save_self_setting(
         let _ = weak.update(cx, finish);
     })
     .detach();
+}
+
+/// `isLocalUserVrcPlusSupporter`: `$isVRCPlus` or the `system_supporter` tag.
+fn is_vrc_plus(user: &Value) -> bool {
+    user.get("$isVRCPlus")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || user
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("system_supporter")))
+}
+
+/// `InviteContext`, as `buildInviteContext({ requireCurrentUser: true })`
+/// resolves it: the location to invite to.
+struct InviteContext {
+    endpoint: String,
+    place: Place,
+    invite_location: String,
+}
+
+/// `sendUserInvite({ withMessage: true })`: the message picker; the invite
+/// is only sent when a template is used.
+pub(super) fn invite_with_message(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
+    let d = this.read(cx);
+    if d.is_current_user(cx) || !d.is_friend(cx) || d.busy() {
+        return;
+    }
+    let (user_id, name) = (d.user_id.clone(), label(d));
+    let session = d.session.clone();
+    let s_ = session.read(cx);
+    if s_.user_id.is_empty() {
+        let text = t(
+            "dialog.user.error.cannot_load_message_templates_no_current_user_session_is_available",
+            cx,
+        );
+        return toast(ToastKind::Error, text, cx);
+    }
+    let location = friend_actions::invite_location(s_);
+    if location.is_empty() {
+        let text = t(
+            "dialog.user.error.cannot_invite_no_current_vrchat_location_is_available",
+            cx,
+        );
+        return toast(ToastKind::Error, text, cx);
+    }
+    if !friend_actions::can_invite(&location, &s_.user_id, &location, &s_.group_instances) {
+        let text = t(
+            "dialog.user.error.cannot_invite_from_the_current_instance_type",
+            cx,
+        );
+        return toast(ToastKind::Error, text, cx);
+    }
+    let place = Place::parse(&location);
+    if place.world_id.is_empty() || place.instance_id.is_empty() {
+        let text = t(
+            "dialog.user.error.cannot_invite_current_location_is_not_a_concrete_instance",
+            cx,
+        );
+        return toast(ToastKind::Error, text, cx);
+    }
+    let context = std::rc::Rc::new(InviteContext {
+        endpoint: s_.endpoint.clone(),
+        invite_location: if place.tag.is_empty() {
+            location
+        } else {
+            place.tag.clone()
+        },
+        place,
+    });
+    let allow_image = is_vrc_plus(&s_.current_user);
+    let this = this.clone();
+    let on_use: crate::dialogs::invite_messages::pick::OnUse = std::rc::Rc::new(move |used, cx| {
+        if !begin(&this, "invite", cx) {
+            return cx.spawn(async move |_| Ok::<bool, String>(false));
+        }
+        let backend = this.read(cx).session.read(cx).backend.clone();
+        let weak = this.downgrade();
+        let input = NotificationInstanceInviteInput {
+            endpoint: context.endpoint.clone(),
+            receiver_user_id: user_id.clone(),
+            instance_id: context.invite_location.clone(),
+            world_id: context.place.world_id.clone(),
+            world_name: String::new(),
+            message_slot: Some(used.row.slot as i32),
+            image_data: used.image_data.trim().to_string(),
+            rsvp: Some(true),
+        };
+        cx.spawn(async move |cx| {
+            let result: Result<(), String> = match backend {
+                Some(backend) => backend
+                    .call_async(move |h| async move {
+                        let outcome = h
+                            .social()
+                            .send_instance_invite_notification(input)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        if outcome.status == NotificationActionStatus::RemoteFailed {
+                            return Err(outcome
+                                .remote_error
+                                .unwrap_or_else(|| "VRChat notification request failed".into()));
+                        }
+                        Ok(())
+                    })
+                    .await
+                    .unwrap_or_else(|| Err("runtime stopped".into())),
+                None => Err("not signed in".into()),
+            };
+            let sent = result.is_ok();
+            cx.update(|cx| {
+                match result {
+                    Ok(()) => toast(
+                        ToastKind::Success,
+                        t("dialog.user.toast.invite_message_sent", cx),
+                        cx,
+                    ),
+                    Err(e) => {
+                        let text = error_text(&e, "dialog.user.toast.failed_to_send_invite", cx);
+                        toast(ToastKind::Error, text, cx);
+                    }
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.update(cx, finish);
+                }
+            });
+            Ok::<bool, String>(sent)
+        })
+    });
+    open_message_picker(
+        &session,
+        vrcx_0_contracts::vrchat_requests::InviteMessageType::Message,
+        name,
+        allow_image,
+        on_use,
+        window,
+        cx,
+    );
+}
+
+/// `sendUserInviteRequest({ withMessage: true })`.
+pub(super) fn request_invite_with_message(
+    this: &Entity<UserDialog>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let d = this.read(cx);
+    if d.is_current_user(cx) || !d.is_friend(cx) || d.busy() {
+        return;
+    }
+    let (user_id, name) = (d.user_id.clone(), label(d));
+    let session = d.session.clone();
+    let s_ = session.read(cx);
+    if s_.user_id.is_empty() {
+        let text = t(
+            "dialog.user.error.cannot_load_message_templates_no_current_user_session_is_available",
+            cx,
+        );
+        return toast(ToastKind::Error, text, cx);
+    }
+    let allow_image = is_vrc_plus(&s_.current_user);
+    let this = this.clone();
+    let on_use: crate::dialogs::invite_messages::pick::OnUse = std::rc::Rc::new(move |used, cx| {
+        if !begin(&this, "request-invite", cx) {
+            return cx.spawn(async move |_| Ok::<bool, String>(false));
+        }
+        let backend = this.read(cx).session.read(cx).backend.clone();
+        let weak = this.downgrade();
+        let user_id = user_id.clone();
+        let params = RequestInviteRequest {
+            request_slot: Some(used.row.slot as i32),
+        };
+        let image_data = used.image_data.trim().to_string();
+        cx.spawn(async move |cx| {
+            let result: Result<(), String> = match backend {
+                Some(backend) => backend
+                    .call_async(move |h| async move {
+                        let response = if image_data.is_empty() {
+                            h.vrchat_remote().request_invite(user_id, params).await
+                        } else {
+                            h.vrchat_remote()
+                                .request_invite_photo(user_id, params, image_data)
+                                .await
+                        };
+                        response.map(|_| ()).map_err(|e| e.to_string())
+                    })
+                    .await
+                    .unwrap_or_else(|| Err("runtime stopped".into())),
+                None => Err("not signed in".into()),
+            };
+            let sent = result.is_ok();
+            cx.update(|cx| {
+                match result {
+                    Ok(()) => toast(
+                        ToastKind::Success,
+                        t("dialog.user.toast.invite_request_message_sent", cx),
+                        cx,
+                    ),
+                    Err(e) => {
+                        let text =
+                            error_text(&e, "common.friend_action.failed_to_request_invite", cx);
+                        toast(ToastKind::Error, text, cx);
+                    }
+                }
+                if let Some(this) = weak.upgrade() {
+                    this.update(cx, finish);
+                }
+            });
+            Ok::<bool, String>(sent)
+        })
+    });
+    open_message_picker(
+        &session,
+        vrcx_0_contracts::vrchat_requests::InviteMessageType::Request,
+        name,
+        allow_image,
+        on_use,
+        window,
+        cx,
+    );
+}
+
+/// `InviteMessageDialog` with `allowEdit={false}`.
+fn open_message_picker(
+    session: &Entity<crate::session::Session>,
+    message_type: vrcx_0_contracts::vrchat_requests::InviteMessageType,
+    target_label: String,
+    allow_image_upload: bool,
+    on_use: crate::dialogs::invite_messages::pick::OnUse,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    crate::dialogs::invite_messages::pick::open(
+        session,
+        crate::dialogs::invite_messages::pick::PickOptions {
+            message_type,
+            target_label: Some(target_label),
+            allow_edit: false,
+            allow_image_upload,
+            on_use,
+        },
+        window,
+        cx,
+    );
+}
+
+/// `toggleBadgeVisibility` / `toggleBadgeShowcased`:
+/// `appVrchatCurrentUserBadgeUpdate`, then the profile reloads. Only the
+/// toggle buttons of the self badge card call this.
+pub(super) fn toggle_badge(
+    this: &Entity<UserDialog>,
+    badge_id: String,
+    hidden: bool,
+    showcased: bool,
+    cx: &mut App,
+) {
+    let d = this.read(cx);
+    let badge_id = badge_id.trim().to_string();
+    if !d.is_current_user(cx) || badge_id.is_empty() || !begin(this, "self-profile", cx) {
+        return;
+    }
+    run::<(), _, _>(
+        this,
+        move |h| async move {
+            let input: vrcx_0_application::social::VrchatCurrentUserBadgeInput =
+                serde_json::from_value(json!({
+                    "badgeId": badge_id,
+                    "hidden": hidden,
+                    "showcased": showcased,
+                }))
+                .map_err(|e| e.to_string())?;
+            let response = h
+                .current_user_mutations()
+                .update_badge(input)
+                .await
+                .map_err(|e| e.to_string())?;
+            super::parts::response_ok(response.status, &response.data)
+        },
+        Box::new(|result, d, cx| {
+            match result {
+                Ok(()) => {
+                    toast(ToastKind::Success, t("message.badge.updated", cx), cx);
+                    d.load(true, cx);
+                }
+                Err(e) => {
+                    let text = error_text(&e, "dialog.user.toast.failed_to_update_badge", cx);
+                    toast(ToastKind::Error, text, cx);
+                }
+            }
+            finish(d, cx);
+        }),
+        cx,
+    );
 }

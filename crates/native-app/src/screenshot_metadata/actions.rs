@@ -18,7 +18,7 @@ use super::values::{
     path_after_delete, sort_search_rows, GridSort, NavTarget, SearchScope,
 };
 use super::{ScreenshotMetadataPage, ViewMode};
-use crate::dialogs::screenshot_share::open_share;
+use crate::dialogs::screenshot_share::{copy_saved_print, open_print};
 use crate::entity::actions::{image_preview, toast};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
@@ -431,11 +431,23 @@ impl ScreenshotMetadataPage {
         );
     }
 
-    /// The share action: `ScreenshotShareMenu` is the share dialog's.
-    pub(super) fn share(&mut self, paths: &[String], window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = paths.first() {
-            open_share(&self.session, path, window, cx);
+    /// `copyPrint`: copies the framed screenshot with the saved options.
+    pub(super) fn copy_print(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.metadata.as_ref().map(|m| m.file_path.clone()) {
+            if !path.is_empty() {
+                copy_saved_print(&self.session, path, cx);
+            }
         }
+    }
+
+    /// `onOpenPrint`: the print (frame) dialog for the screenshots.
+    pub(super) fn open_print(
+        &mut self,
+        paths: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        open_print(&self.session, paths, window, cx);
     }
 
     // ------------------------------------------------------------ Delete
@@ -801,8 +813,9 @@ impl ScreenshotMetadataPage {
         .detach();
     }
 
-    /// The export has no progress toast here (it needs the runtime's export
-    /// events); the badge in the header shows that it runs.
+    /// The export has no progress toast yet: it needs the runtime's
+    /// `screenshotExportProgress` event and a toast that can be updated by
+    /// id; the badge in the header shows that it runs.
     fn start_export_notice(&mut self, cx: &mut Context<Self>) {
         cx.notify();
     }

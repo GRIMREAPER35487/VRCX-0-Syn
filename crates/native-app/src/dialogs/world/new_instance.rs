@@ -42,9 +42,7 @@ use super::{actions, response_json, CreateOptions, WorldDialog};
 use crate::backend::Backend;
 use crate::dialogs::host;
 use crate::dialogs::instance_invite::{self, InviteTarget};
-use crate::entity::actions::{
-    copy_text, launch_dialog, launch_location, toast, LaunchDialogTarget,
-};
+use crate::entity::actions::{copy_text, launch_location, toast};
 use crate::roster::Place;
 use crate::session::Session;
 
@@ -944,36 +942,20 @@ async fn open_in_game_request(
     Ok(())
 }
 
-/// `launchCreatedInstance`: `showLaunchDialog(location, shortName,
-/// secureOrShortName, { createdInstance, worldName })`.
+/// `launchCreatedInstance`: `showLaunchDialog(location, ...)`
+/// (`LaunchDialogHost`).
 fn launch_created(
     world: &Entity<WorldDialog>,
     created: &Created,
-    world_name: &str,
+    _world_name: &str,
     window: &mut Window,
     cx: &mut App,
 ) {
     if created.location.is_empty() {
         return;
     }
-    let name = {
-        let d = world.read(cx);
-        super::s(d.world.as_ref(), "name").to_string()
-    };
-    launch_dialog(
-        LaunchDialogTarget {
-            tag: created.location.clone(),
-            short_name: created.short_name.clone(),
-            launch_token: created.secure_or_short_name.clone(),
-            world_name: if name.is_empty() {
-                world_name.to_string()
-            } else {
-                name
-            },
-        },
-        window,
-        cx,
-    );
+    let session = world.read(cx).session.clone();
+    crate::dialogs::launch::open(&session, &created.location, window, cx);
 }
 
 // ------------------------------------------------------------ Legacy actions
@@ -1175,7 +1157,7 @@ fn select_field(
 
 /// `WorldNewInstanceMultiSelectField`.
 #[allow(clippy::too_many_arguments)]
-fn multi_select(
+pub(crate) fn multi_select(
     id: &'static str,
     caption: SharedString,
     placeholder: SharedString,

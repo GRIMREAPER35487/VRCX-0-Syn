@@ -41,13 +41,8 @@ pub(super) fn sync_favorite_menu(
     FavoriteMenu::set_target(menu, id, world.cloned(), cx);
 }
 
-/// The hooks the dialog cannot reach yet (other dialogs).
-pub(super) fn not_ported(_this: &Entity<WorldDialog>, name: &str, cx: &mut App) {
-    toast(ToastKind::Info, format!("{name}: not ported yet"), cx);
-}
-
 /// `error.message`, else the fallback key's text.
-fn error_text(error: &str, fallback: &str, cx: &App) -> String {
+pub(super) fn error_text(error: &str, fallback: &str, cx: &App) -> String {
     if error.trim().is_empty() {
         t(fallback, cx).to_string()
     } else {

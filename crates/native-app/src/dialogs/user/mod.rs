@@ -10,17 +10,17 @@
 //! ([`group_moderation`]), report user ([`report`]), the self preference
 //! toggles, edit social status and the fallback avatar entry.
 //!
-//! Not ported: the Avatars tab, the own-profile editor (details, media,
-//! decorations, background), the VRChat account dialog, badge visibility
-//! toggles, "Show avatar author", "Show previous instances" (needs a user
-//! instance-history dialog), invite messages (the dialog is a stub), and the
-//! Info tab's instance and purchase history.
+//! Not ported: the own-profile editor's languages, media, decorations and
+//! background tabs (the details are `profile_edit`), the instance-history
+//! page's user scope (`instance_history_tab` is its own list), and
+//! `recordRecentAction`.
 //!
 //! It opens on the app's dialog stack ([`super::host`]), under the app's
 //! alert dialogs and over the page.
 
 mod actions;
 mod activity_tab;
+mod avatars_tab;
 mod favorite_worlds_tab;
 mod feed_tab;
 mod group_invite;
@@ -28,9 +28,12 @@ mod group_moderation;
 mod groups_tab;
 mod header;
 mod info_tab;
+mod instance_history_tab;
 mod mutual_tab;
 mod parts;
+mod profile_edit;
 mod report;
+mod vrchat_account;
 mod worlds_tab;
 
 use gpui::{
@@ -148,6 +151,8 @@ pub struct UserDialog {
     generation: u64,
     /// Bumped each time the Feed tab opens, so it reloads (`active`).
     feed_epoch: u32,
+    /// Bumped each time the hidden instance history tab opens, so it reloads.
+    history_epoch: u32,
     /// The Activity and Mutual friends tab views, kept while the dialog is open.
     pub(super) tab_views: activity_tab::TabViews,
     _session: Subscription,
@@ -242,6 +247,7 @@ impl UserDialog {
             favorite: actions::new_favorite_menu(cx),
             generation: 0,
             feed_epoch: 0,
+            history_epoch: 0,
             tab_views: Default::default(),
             _session: sub,
         };
@@ -672,6 +678,13 @@ impl UserDialog {
         cx.notify();
     }
 
+    /// `openInstanceHistory`: the hidden instance history tab.
+    pub(super) fn open_history(&mut self, cx: &mut Context<Self>) {
+        self.history_epoch += 1;
+        self.tab = "instance-history".into();
+        cx.notify();
+    }
+
     /// `refreshLocationPanel`.
     pub(super) fn refresh_location(&mut self, cx: &mut Context<Self>) {
         let key = std::mem::take(&mut self.location_key);
@@ -712,24 +725,15 @@ impl UserDialog {
             "activity" => activity_tab::activity_tab(self, cx),
             "mutual" => mutual_tab::mutual_tab(self, window, cx),
             "feed" => feed_tab::feed_tab(self, &this, window, cx),
+            "avatars" => avatars_tab::avatars_tab(self, window, cx),
+            "instance-history" => instance_history_tab::history_tab(self, &this, window, cx),
             "json" => entity_dialog_tab_content("user-dialog-json")
                 .child(EntityRawJson::new(
                     "user-dialog-raw-json",
                     self.profile.clone().unwrap_or(Value::Null),
                 ))
                 .into_any_element(),
-            _ => {
-                let muted = theme(cx).palette().get("muted-foreground");
-                entity_dialog_tab_content("user-dialog-placeholder")
-                    .child(
-                        div()
-                            .p(px(16.))
-                            .text_size(px(14.))
-                            .text_color(muted)
-                            .child(format!("{}: not ported yet", self.tab)),
-                    )
-                    .into_any_element()
-            }
+            _ => div().into_any_element(),
         }
     }
 

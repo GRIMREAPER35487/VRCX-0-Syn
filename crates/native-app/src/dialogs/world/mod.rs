@@ -15,23 +15,30 @@
 //! its pure logic ([`instance_model`]) are ported with the create flow, the
 //! legacy tab's actions and the invite dialog.
 //!
-//! Not ported: the owner edit dialogs (`WorldOwnerEditDialogs`: details,
-//! tags, allowed domains), the image upload (`useWorldImageUpload`), the file
-//! analysis sizes, and the launch dialog host (`LaunchDialogHost`): the
-//! created instance's launch step calls the `launch_dialog` hook, which does
-//! nothing until that host registers it.
+//! The owner editors (`WorldOwnerEditDialogs`: details, tags and allowed
+//! domains, and the image change) are in [`owner_edit`]. The file analysis
+//! sizes (`getFileAnalysisForUnityPackages`) are loaded by
+//! [`file_analysis`]. The created instance's launch step opens the launch
+//! dialog (`LaunchDialogHost`).
 
 mod actions;
 mod current_instance;
+mod file_analysis;
 mod header;
 mod info_tab;
 mod instance_model;
 mod instances_tab;
 mod new_instance;
+mod owner_edit;
 mod screenshots_tab;
 mod sidebar_pin;
 pub(crate) mod store_tab;
 mod visit_history_tab;
+
+/// The language picker and its options, shared with the group dialog's
+/// profile editor (`ProfileLanguagesField`).
+pub(crate) use instance_model::{language_items, normalize_language_keys};
+pub(crate) use new_instance::multi_select;
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -266,6 +273,9 @@ pub struct WorldDialog {
     /// `useWorldDialogCurrentInstance`'s player list.
     live: Option<current_instance::Live>,
     live_loading: bool,
+    /// `fileAnalysis`: VRChat's analysis per platform name.
+    pub(super) analysis: serde_json::Map<String, Value>,
+    analysis_generation: u64,
     screens: screenshots_tab::State,
     store: store_tab::State,
     /// `initialAction`, until the world is known.
@@ -330,6 +340,8 @@ impl WorldDialog {
             pinned: None,
             live: None,
             live_loading: false,
+            analysis: serde_json::Map::new(),
+            analysis_generation: 0,
             screens: Default::default(),
             store: Default::default(),
             initial: target.new_instance,
@@ -510,6 +522,7 @@ impl WorldDialog {
     /// data flag, the rating and `initialAction`.
     pub(super) fn after_world(&mut self, cx: &mut Context<Self>) {
         self.requested.clear();
+        self.load_analysis(cx);
         let world = self.world.clone().unwrap_or(Value::Null);
         let user_id = self.current_user_id(cx);
         let hint = b(Some(&world), "hasPersistData");
@@ -668,10 +681,10 @@ impl WorldDialog {
             "instances" => instances_tab::instances_tab(self, &this, window, cx),
             "info" => info_tab::info_tab(self, &this, window, cx),
             "json" => entity_dialog_tab_content("world-dialog-json")
-                .child(EntityRawJson::new(
-                    "world-dialog-raw-json",
-                    self.json_view(),
-                ))
+                .child(
+                    EntityRawJson::new("world-dialog-raw-json", self.json_view())
+                        .file_analysis(Some(Value::Object(self.analysis.clone()))),
+                )
                 .into_any_element(),
             "visit-history" => visit_history_tab::visit_history_tab(self, window, cx),
             "screenshots" => screenshots_tab::screenshots_tab(self, &this, window, cx),

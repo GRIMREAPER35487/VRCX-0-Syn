@@ -654,7 +654,7 @@ pub fn render_captions(
     })
 }
 
-fn print_failed(reason: &str, cx: &mut App) {
+pub(super) fn print_failed(reason: &str, cx: &mut App) {
     let title = t_with(
         "view.tools.screenshot_print.failed",
         &[("reason", reason.to_string())],

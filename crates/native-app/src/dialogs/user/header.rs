@@ -21,6 +21,7 @@ use vrcx_0_native_kit::entity_dialog::{
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, HoverCard, MenuEntry, MenuItem};
+use vrcx_0_native_kit::page::{toolbar_segmented, SegmentOption};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, theme, Palette};
 
 use super::actions;
@@ -563,12 +564,18 @@ fn previous_names_badge(names: Vec<(String, String)>, cx: &App) -> Option<AnyEle
     Some(card.into_any_element())
 }
 
-/// `UserDialogHeaderMediaBadges`: the profile's badges (images), each
-/// opening its image.
-fn media_badges(d: &UserDialog, cx: &App) -> Option<AnyElement> {
+/// `UserDialogHeaderMediaBadges`: the profile's badges, each a hover card
+/// with its image (opening the preview), name, description and assigned
+/// date; on your own profile the card also toggles the badge's visibility
+/// (`onToggleBadgeShowcased` / `onToggleBadgeVisibility`).
+fn media_badges(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> Option<AnyElement> {
     let p = theme(cx).palette().clone();
     let endpoint = d.session.read(cx).endpoint.clone();
     let title = d.profile_title();
+    let profile_id = s(d.profile.as_ref(), "id").to_string();
+    let me = d.is_current_user(cx);
+    let busy = d.busy();
+    let prefs = date_prefs(d.session.read(cx));
     let badges = d.profile.as_ref()?.get("badges")?.as_array()?;
     let items: Vec<AnyElement> = badges
         .iter()
@@ -580,41 +587,204 @@ fn media_badges(d: &UserDialog, cx: &App) -> Option<AnyElement> {
                 .find(|v| !v.is_empty())
                 .map(|u| image_url(u, 128, &endpoint))
                 .unwrap_or_default();
-            let name = ["badgeName", "name"]
+            let badge_id = [s(Some(badge), "badgeId"), s(Some(badge), "id")]
+                .into_iter()
+                .find(|v| !v.is_empty())
+                .unwrap_or("")
+                .to_string();
+            let raw_name = ["badgeName", "name"]
                 .into_iter()
                 .map(|k| s(Some(badge), k))
                 .find(|v| !v.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| title.clone());
-            let renderable = !image.is_empty()
-                || !s(Some(badge), "badgeId").is_empty()
-                || !s(Some(badge), "id").is_empty()
-                || !name.is_empty();
-            if !renderable || image.is_empty() {
+                .unwrap_or("");
+            // `isRenderableBadge`.
+            if image.is_empty() && raw_name.is_empty() && badge_id.is_empty() {
                 return None;
             }
-            let hidden = b(Some(badge), "hidden");
-            let (url, label) = (image.clone(), name.clone());
-            Some(
-                hint_tooltip(
-                    ("user-dialog-badge-tip", i),
-                    div()
-                        .id(("user-dialog-badge", i))
-                        .size(px(32.))
-                        .flex_none()
-                        .rounded(radius_md())
-                        .overflow_hidden()
-                        .bg(p.get("muted"))
-                        .cursor_pointer()
-                        .when(hidden, |el| el.opacity(0.4))
-                        .on_click(move |_, window, cx| {
-                            image_preview((url.clone(), label.clone()), window, cx)
-                        })
-                        .child(RemoteImage::new(image).size_hint(32.).rounded(6.)),
-                    name,
+            // `resolveBadgeName`.
+            let name = [raw_name, title.as_str(), profile_id.as_str()]
+                .into_iter()
+                .find(|v| !v.is_empty())
+                .unwrap_or("")
+                .to_string();
+            let description = s(Some(badge), "badgeDescription").to_string();
+            let assigned = s(Some(badge), "assignedAt").to_string();
+            let assigned_text = (!assigned.is_empty()).then(|| {
+                vrcx_0_native_kit::dates::format_date_filter(
+                    assigned.as_str(),
+                    vrcx_0_native_kit::dates::DateFilter::Long,
+                    &prefs,
                 )
-                .into_any_element(),
-            )
+            });
+            let hidden = b(Some(badge), "hidden");
+            let showcased = b(Some(badge), "showcased");
+            let visible = showcased && !hidden;
+            let label = if name.is_empty() {
+                badge_id.clone()
+            } else {
+                name.clone()
+            };
+            let trigger = if image.is_empty() {
+                div()
+                    .id(("user-dialog-badge", i))
+                    .flex()
+                    .items_center()
+                    .h(px(32.))
+                    .max_w(px(128.))
+                    .px(px(8.))
+                    .rounded(radius_md())
+                    .text_size(px(12.))
+                    .cursor_pointer()
+                    .when(!visible, |el| el.opacity(0.6))
+                    .child(div().min_w_0().truncate().child(label.clone()))
+                    .into_any_element()
+            } else {
+                div()
+                    .id(("user-dialog-badge", i))
+                    .size(px(32.))
+                    .flex_none()
+                    .rounded(radius_md())
+                    .overflow_hidden()
+                    .bg(p.get("muted"))
+                    .cursor_pointer()
+                    .when(!visible, |el| el.opacity(0.6))
+                    .child(RemoteImage::new(image.clone()).size_hint(32.).rounded(6.))
+                    .into_any_element()
+            };
+            let this = this.clone();
+            let card = HoverCard::new(("user-dialog-badge-card", i), trigger)
+                .width(320.)
+                .padding(0.)
+                .content(move |_, cx| {
+                    let p = theme(cx).palette().clone();
+                    let preview = (image.clone(), name.clone());
+                    let head: AnyElement = if image.is_empty() {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .min_h(px(96.))
+                            .p(px(12.))
+                            .bg(p.alpha("muted", 20.))
+                            .child(Badge::new(label.clone()).variant(BadgeVariant::Outline))
+                            .into_any_element()
+                    } else {
+                        div()
+                            .id(("user-dialog-badge-preview", i))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .w_full()
+                            .h(px(160.))
+                            .p(px(12.))
+                            .bg(p.alpha("muted", 20.))
+                            .cursor_pointer()
+                            .when(!visible, |el| el.opacity(0.6))
+                            .on_click(move |_, window, cx| {
+                                image_preview(preview.clone(), window, cx)
+                            })
+                            .child(RemoteImage::new(image.clone()).size_hint(160.).rounded(6.))
+                            .into_any_element()
+                    };
+                    let mut info = div().flex().min_w_0().flex_col().gap(px(4.)).child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name.clone()),
+                    );
+                    if !description.is_empty() {
+                        info = info.child(
+                            div()
+                                .text_size(px(12.))
+                                .text_color(p.get("muted-foreground"))
+                                .child(description.clone()),
+                        );
+                    }
+                    let mut body = div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .p(px(12.))
+                        .text_size(px(14.))
+                        .child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_start()
+                                .justify_between()
+                                .gap(px(12.))
+                                .child(info)
+                                .when(!visible, |el| {
+                                    el.child(
+                                        Badge::new(t("dialog.user.badges.hidden", cx))
+                                            .variant(BadgeVariant::Outline),
+                                    )
+                                }),
+                        );
+                    if let Some(text) = assigned_text.clone() {
+                        body = body.child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(8.))
+                                .text_size(px(12.))
+                                .text_color(p.get("muted-foreground"))
+                                .child(t("dialog.user.badges.assigned", cx))
+                                .child(div().min_w_0().truncate().child(text)),
+                        );
+                    }
+                    if me {
+                        let (show_this, hide_this) = (this.clone(), this.clone());
+                        let (show_id, hide_id) = (badge_id.clone(), badge_id.clone());
+                        let toggles = toolbar_segmented(
+                            ("user-dialog-badge-visibility", i),
+                            &[
+                                SegmentOption::new(t("dialog.user.badges.visible", cx)).icon("eye"),
+                                SegmentOption::new(t("dialog.user.badges.hidden", cx))
+                                    .icon("eye-off"),
+                            ],
+                            Some(if visible { 0 } else { 1 }),
+                            false,
+                            move |index, _, cx| {
+                                if busy {
+                                    return;
+                                }
+                                match (index, visible) {
+                                    // `onToggleBadgeShowcased(badge, true)`.
+                                    (0, false) => actions::toggle_badge(
+                                        &show_this,
+                                        show_id.clone(),
+                                        false,
+                                        true,
+                                        cx,
+                                    ),
+                                    // `onToggleBadgeVisibility(badge, true)`.
+                                    (1, true) => actions::toggle_badge(
+                                        &hide_this,
+                                        hide_id.clone(),
+                                        true,
+                                        false,
+                                        cx,
+                                    ),
+                                    _ => {}
+                                }
+                            },
+                        );
+                        body = body
+                            .child(separator(cx))
+                            .child(div().flex().w_full().child(toggles));
+                    }
+                    div()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .child(head)
+                        .child(body)
+                });
+            Some(card.into_any_element())
         })
         .collect();
     (!items.is_empty()).then(|| {
@@ -842,7 +1012,7 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
     if !avatar_target.is_empty() {
         entries.push(
             item(t("dialog.user.actions.show_avatar_author", cx), "user")
-                .on_select(|_, cx| actions::not_ported("Avatar author", cx))
+                .on_select(on(actions::show_avatar_author))
                 .into(),
         );
     }
@@ -870,7 +1040,10 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
                 t("dialog.user.actions.show_previous_instances", cx),
                 "history",
             )
-            .on_select(|_, cx| actions::not_ported("Previous instances", cx))
+            .on_select({
+                let this = this.clone();
+                move |_, cx| this.update(cx, |d, cx| d.open_history(cx))
+            })
             .into(),
         );
     }
@@ -885,7 +1058,7 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
         entries.push(
             item(t("dialog.user.actions.edit_profile", cx), "pencil")
                 .disabled(disabled)
-                .on_select(|_, cx| actions::not_ported("Profile editor", cx))
+                .on_select(super::profile_edit::open)
                 .into(),
         );
         entries.push(
@@ -897,7 +1070,7 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
                     "user-cog"
                 },
             )
-            .on_select(|_, cx| actions::not_ported("VRChat account", cx))
+            .on_select(super::vrchat_account::open)
             .into(),
         );
     }
@@ -957,7 +1130,7 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
             entries.push(
                 item(t("dialog.invite_message.header", cx), "message-square-plus")
                     .disabled(disabled || !can_invite)
-                    .on_select(|_, cx| actions::not_ported("Invite message", cx))
+                    .on_select(on(actions::invite_with_message))
                     .into(),
             );
             entries.push(
@@ -972,7 +1145,7 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
                     "message-square-text",
                 )
                 .disabled(disabled)
-                .on_select(|_, cx| actions::not_ported("Invite request message", cx))
+                .on_select(on(actions::request_invite_with_message))
                 .into(),
             );
             entries.push(
@@ -1663,7 +1836,7 @@ pub(super) fn header(
             .children(meta),
     );
 
-    if let Some(badges) = media_badges(d, cx) {
+    if let Some(badges) = media_badges(d, this, cx) {
         card = card.child(separator(cx)).child(badges);
     }
     let status = s(profile, "statusDescription").to_string();

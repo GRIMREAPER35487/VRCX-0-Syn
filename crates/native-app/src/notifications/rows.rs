@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, SharedString, Window};
 use serde_json::Value;
+use vrcx_0_contracts::vrchat_requests::InviteMessageType;
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
     format_clock, format_date_filter, format_relative_time, parse_date, DateFilter, MinUnit,
@@ -18,7 +19,7 @@ use vrcx_0_native_kit::overlay::{hint_tooltip, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::actions::{self, Page};
-use super::model::{self, field, Actor, EmojiKind, Row};
+use super::model::{self, field, Actor, EmojiKind, Row, Template};
 use super::NotificationsPage;
 use crate::entity::location::Location;
 use crate::entity::text::date_prefs;
@@ -28,6 +29,8 @@ use crate::entity::text::date_prefs;
 pub(super) enum Kind {
     AcceptFriend,
     AcceptRequestInvite,
+    /// `onSendInviteResponseWithMessage`, for the message type.
+    DeclineWithMessage(InviteMessageType),
     ReplyBoop,
     Response(Value),
     Hide,
@@ -87,9 +90,7 @@ fn response_icon(response: &Value, notification_type: &str) -> &'static str {
     }
 }
 
-/// `buildOrderedActions`. The decline-with-message actions open the
-/// invite-message dialog, which the native app does not have yet: they are
-/// left out.
+/// `buildOrderedActions`.
 pub(super) fn ordered_actions(
     row: &Row,
     current_user: &str,
@@ -117,6 +118,22 @@ pub(super) fn ordered_actions(
             label: t("view.notification.actions.invite", cx).to_string(),
             icon: "send",
             kind: Kind::AcceptRequestInvite,
+        });
+    }
+    if kind == "invite" {
+        out.push(Action {
+            key: "decline-with-message".into(),
+            label: t("view.notification.actions.decline_with_message", cx).to_string(),
+            icon: "message-circle",
+            kind: Kind::DeclineWithMessage(InviteMessageType::Response),
+        });
+    }
+    if kind == "requestInvite" {
+        out.push(Action {
+            key: "decline-with-message-request".into(),
+            label: t("view.notification.actions.decline_with_message", cx).to_string(),
+            icon: "message-circle",
+            kind: Kind::DeclineWithMessage(InviteMessageType::RequestResponse),
         });
     }
     if can_reply_to_boop {
@@ -178,6 +195,9 @@ pub(super) fn perform(kind: &Kind, page: &Page, row: Rc<Row>, window: &mut Windo
     match kind {
         Kind::AcceptFriend => actions::accept_friend_request(page, row, window, cx),
         Kind::AcceptRequestInvite => actions::accept_request_invite(page, row, window, cx),
+        Kind::DeclineWithMessage(message_type) => {
+            actions::send_invite_response_with_message(page, row, *message_type, window, cx)
+        }
         Kind::ReplyBoop => actions::send_notification_response(
             page,
             row,
@@ -200,10 +220,14 @@ impl NotificationsPage {
         if !actor.image().is_empty() {
             return actor.image().to_string();
         }
+        let s = self.session.read(cx);
         let Actor::User { id, .. } = actor else {
+            // A group's icon, from its profile.
+            if let Actor::Group { id, .. } = actor {
+                return self.group_image(id, &s.endpoint);
+            }
             return String::new();
         };
-        let s = self.session.read(cx);
         if let Some(friend) = s.roster.friends.get(id.as_str()) {
             return crate::entity::user::image_url(&friend.icon_url, 64, &s.endpoint);
         }
@@ -342,6 +366,16 @@ impl NotificationsPage {
         } else {
             view.body.clone()
         };
+        // `NotificationText`: a broadcast offers translation.
+        let content = self.notification_text(
+            &row.id,
+            view.template == Template::Broadcast,
+            &view.headline,
+            &body,
+            &group,
+            cx,
+        );
+        let translated = content.is_translated;
 
         // The actor's avatar, which opens the sender.
         let avatar = {
@@ -383,14 +417,15 @@ impl NotificationsPage {
             .child(type_label.clone());
 
         // Headline, message and the emoji.
-        let message_text = (!body.is_empty()).then(|| self.message(row, &body, has_headline, cx));
-        let headline = has_headline.then(|| {
+        let message_text = (!content.message.is_empty())
+            .then(|| self.message(row, &content.message, has_headline, translated, cx));
+        let headline = (has_headline && !content.headline.is_empty()).then(|| {
             div()
                 .text_size(px(text::SM))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.get("foreground"))
-                .line_clamp(2)
-                .child(view.headline.clone())
+                .when(!translated, |el| el.line_clamp(2))
+                .child(content.headline.clone())
         });
         let emoji = view.emoji.as_ref().map(|emoji| {
             let fallback = div()
@@ -402,7 +437,11 @@ impl NotificationsPage {
                 .rounded(px(6.))
                 .bg(p.get("muted"))
                 .child(icon("smile", 16., muted));
-            let url = emoji.image_url.clone();
+            let url = if emoji.kind == EmojiKind::Inventory {
+                self.inventory_emoji_image(row.sender_user_id.trim(), &emoji.id, &endpoint)
+            } else {
+                emoji.image_url.clone()
+            };
             let body = if url.is_empty() {
                 fallback.into_any_element()
             } else {
@@ -451,10 +490,13 @@ impl NotificationsPage {
                         .flex_1()
                         .min_w(px(0.))
                         .gap(px(4.))
+                        .children(content.meta)
                         .children(headline)
-                        .children(message_text),
+                        .children(message_text)
+                        .children(content.error),
                 )
                 .children(emoji)
+                .children(content.action)
         });
 
         // The meta line: time, expiry, expired badge, place, link.
@@ -729,7 +771,14 @@ impl NotificationsPage {
 
     /// `NotificationMessage`: the text, with a group invite's manager name
     /// as a link to their profile.
-    fn message(&self, row: &Row, body: &str, has_headline: bool, cx: &App) -> AnyElement {
+    fn message(
+        &self,
+        row: &Row,
+        body: &str,
+        has_headline: bool,
+        translated: bool,
+        cx: &App,
+    ) -> AnyElement {
         let p = theme(cx).palette();
         let color = if has_headline {
             p.get("muted-foreground")
@@ -777,7 +826,7 @@ impl NotificationsPage {
                     .into_any_element()
             }
             _ => base
-                .line_clamp(2)
+                .when(!translated, |el| el.line_clamp(2))
                 .child(body.to_string())
                 .into_any_element(),
         }

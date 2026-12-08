@@ -49,7 +49,6 @@ const SCREENSHOT_WORLD: [&str; 2] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DraftTopic {
     Profile,
-    #[allow(dead_code)]
     Screenshots,
 }
 

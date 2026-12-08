@@ -153,7 +153,10 @@ impl ScreenshotMetadataPage {
         self.selected_folder = folder.clone();
         if changed {
             self.browse_sel.clear();
+            self.persist_scroll_positions(cx);
+            let top = self.saved_scroll_top(&folder);
             self.gallery_grid.reset();
+            self.gallery_grid.restore = (top > 0.).then_some(top);
         }
         if !folder.is_empty() && folder != self.stored_folder {
             self.stored_folder = folder.clone();
@@ -455,5 +458,53 @@ impl ScreenshotMetadataPage {
         .filter(|(_, items)| !items.is_empty())
         .map(|(key, items)| (t(key, cx).to_string(), items))
         .collect()
+    }
+}
+
+impl ScreenshotMetadataPage {
+    /// `galleryScrollPositionsRef.current.get(folder) || 0`.
+    fn saved_scroll_top(&self, folder: &str) -> f32 {
+        self.scroll_positions
+            .iter()
+            .find(|(path, _)| path == folder)
+            .map(|(_, top)| *top as f32)
+            .unwrap_or(0.)
+    }
+
+    /// `updateGalleryScrollPosition`: remembers the gallery's scroll top for
+    /// the folder and saves it after the delay.
+    pub(super) fn update_scroll_position(
+        &mut self,
+        folder: &str,
+        scroll_top: f32,
+        cx: &mut Context<Self>,
+    ) {
+        if folder.is_empty() {
+            return;
+        }
+        let top = super::values::normalize_scroll_top(f64::from(scroll_top)) as f64;
+        if let Some(last) = self.scroll_positions.last() {
+            if last.0 == folder && last.1 == top {
+                return;
+            }
+        }
+        self.scroll_positions.retain(|(path, _)| path != folder);
+        self.scroll_positions.push((folder.to_string(), top));
+        self.scroll_save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(super::SCROLL_SAVE_DELAY_MS))
+                .await;
+            let _ = this.update(cx, |page, cx| page.persist_scroll_positions(cx));
+        }));
+    }
+
+    /// `persistGalleryScrollPositions`.
+    pub(super) fn persist_scroll_positions(&mut self, cx: &mut Context<Self>) {
+        self.scroll_save_task = None;
+        if self.scroll_positions.is_empty() {
+            return;
+        }
+        let json = super::values::serialize_scroll_positions(&self.scroll_positions).to_string();
+        self.save_config(vec![(super::SCROLL_KEY, json)], cx);
     }
 }

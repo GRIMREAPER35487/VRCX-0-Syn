@@ -27,6 +27,7 @@ use super::values::{
     PEOPLE_FOLDER, TIMELINE_FOLDER, WORLDS_FOLDER,
 };
 use super::{ScreenshotMetadataPage, Thumb};
+use crate::dialogs::screenshot_share::{print_button, share_menu};
 
 /// `ALBUM_TILE_MIN_WIDTH`, `ALBUM_TILE_GAP`, `ALBUM_CAPTION_HEIGHT`.
 const ALBUM_MIN_WIDTH: f32 = 180.;
@@ -530,7 +531,7 @@ impl ScreenshotMetadataPage {
             .child(header)
             .child(body)
             .when(self.browse_sel.has() && !album, |d| {
-                d.child(self.selection_bar(GridKind::Gallery, cx))
+                d.child(self.selection_bar(GridKind::Gallery, window, cx))
             })
             .into_any_element()
     }
@@ -678,11 +679,17 @@ impl ScreenshotMetadataPage {
     // ------------------------------------------------------------ Selection
 
     /// `GallerySelectionBar` with the export and share actions.
-    pub(super) fn selection_bar(&self, kind: GridKind, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn selection_bar(
+        &self,
+        kind: GridKind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = theme(cx).palette().clone();
         let count = self.sel(kind).paths.len();
         let all = self.sel(kind).all_selected(&self.keys(kind));
         let disabled = self.bulk_running;
+        let selected: Vec<String> = self.sel(kind).paths.clone();
         let ghost = |id: &'static str, label: SharedString| {
             Button::new(id, label)
                 .variant(ButtonVariant::Ghost)
@@ -763,20 +770,21 @@ impl ScreenshotMetadataPage {
                     .items_center()
                     .gap(px(4.))
                     .child(export)
-                    .child(
-                        ghost(
-                            "screenshot-bar-share",
-                            t("view.tools.screenshot_print.menu", cx),
-                        )
-                        .icon("share-2")
-                        .disabled(disabled)
-                        .on_click(cx.listener(
-                            move |page, _, window, cx| {
-                                let paths = page.sel(kind).paths.clone();
-                                page.share(&paths, window, cx)
-                            },
-                        )),
-                    )
+                    .child(print_button(
+                        "screenshot-bar-print",
+                        &self.session,
+                        selected.clone(),
+                        disabled,
+                        cx,
+                    ))
+                    .child(share_menu(
+                        "screenshot-bar-share",
+                        &self.session,
+                        selected.clone(),
+                        disabled,
+                        window,
+                        cx,
+                    ))
                     .child(
                         ghost("screenshot-bar-delete", t("common.actions.delete", cx))
                             .icon("trash-2")
