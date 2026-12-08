@@ -930,6 +930,9 @@ impl ActivityPage {
             ));
 
         // The location links to the instance history.
+        let history_day = super::journey_model::local_day_key_of(visit.end_ms);
+        let history_location = visit.location.clone();
+        let history_at = visit.end_ms.to_string();
         let location = Location::new(
             SharedString::from(format!("act-jloc-{}", view.key)),
             visit.location.clone(),
@@ -947,7 +950,19 @@ impl ActivityPage {
             .text_size(px(text::XS))
             .cursor_pointer()
             .hover(|s| s.opacity(0.85))
-            .on_click(|_, window, cx| actions::navigate("instance-history".into(), window, cx))
+            .on_click(move |_, window, cx| {
+                // `openInInstanceHistory`: `mode=day&day&location&at`.
+                crate::route_params::navigate_with(
+                    "instance-history",
+                    &[
+                        ("date", history_day.as_str()),
+                        ("location", history_location.as_str()),
+                        ("at", history_at.as_str()),
+                    ],
+                    window,
+                    cx,
+                )
+            })
             .child(location);
 
         let friends: Vec<&Person> = view
@@ -1254,6 +1269,12 @@ impl ActivityPage {
         if hidden > 0 {
             let label = t("view.activity.journey.open_in_screenshots", cx);
             let track = act.track;
+            // `openInManager`: the first photo's `path`.
+            let first_path = photos
+                .images
+                .first()
+                .map(|image| image.path.clone())
+                .unwrap_or_default();
             row = row.child(hint_tooltip(
                 SharedString::from(format!("act-jmore-tip-{visit_key}")),
                 div()
@@ -1271,8 +1292,16 @@ impl ActivityPage {
                     .text_color(muted)
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.85))
-                    .on_click(|_, window, cx| {
-                        actions::navigate("tool-screenshot-metadata".into(), window, cx)
+                    .on_click(move |_, window, cx| {
+                        if first_path.is_empty() {
+                            return;
+                        }
+                        crate::route_params::navigate_with(
+                            "tool-screenshot-metadata",
+                            &[("path", first_path.as_str())],
+                            window,
+                            cx,
+                        )
                     })
                     .child(format!("+{hidden}")),
                 label,

@@ -34,7 +34,6 @@ impl Tab {
     }
 
     /// `sanitizeGalleryTab`: anything unknown is the first tab.
-    #[allow(dead_code)]
     pub fn sanitize(value: &str) -> Tab {
         match value {
             "icons" => Tab::Icons,
@@ -841,6 +840,14 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+
+    #[test]
+    fn route_tab_is_sanitized() {
+        assert_eq!(Tab::sanitize("prints"), Tab::Prints);
+        assert_eq!(Tab::sanitize("icons"), Tab::Icons);
+        assert_eq!(Tab::sanitize("bogus"), Tab::Gallery);
+        assert_eq!(Tab::sanitize(""), Tab::Gallery);
+    }
 
     /// Polls a future that never waits to its end.
     fn block_on<T>(future: impl Future<Output = T>) -> T {

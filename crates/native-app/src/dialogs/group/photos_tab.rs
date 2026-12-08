@@ -1,15 +1,16 @@
-//! The group dialog's `photos` tab: `GroupGalleryPanel` (display only: the
-//! gallery tabs, each one's description, visibility and image grid, and
-//! the image preview). The gallery editor (create / edit / delete a
-//! gallery, add / delete an image: `useGroupGalleryEditor`,
-//! `GroupGalleryImageField`) is outward, so it is not ported.
+//! The group dialog's `photos` tab: `GroupGalleryPanel` (the gallery tabs,
+//! each one's description, visibility and image grid, the image preview and
+//! the gallery editor's buttons: new / edit / delete gallery, add / delete
+//! image, behind [`super::gallery_editor`]).
 
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, FontWeight, ObjectFit, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_application::social::VrchatGroupGalleryInput;
-use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant, Tabs};
+use vrcx_0_native_kit::components::{
+    icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Tabs,
+};
 use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::AnimatedImage;
@@ -17,6 +18,7 @@ use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, loading_state};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
+use super::gallery_editor::{self, Target};
 use super::{response_json, s, GroupDialog};
 use crate::entity::actions::image_preview;
 use crate::entity::user::image_url;
@@ -181,25 +183,6 @@ fn row_label(photo: &Photo) -> String {
     }
 }
 
-/// `groupGalleryVisibility`.
-fn visibility(gallery: &Value) -> &'static str {
-    if !gallery
-        .get("membersOnly")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        "public"
-    } else if gallery
-        .get("roleIdsToView")
-        .and_then(Value::as_array)
-        .is_some_and(|a| !a.is_empty())
-    {
-        "roles"
-    } else {
-        "members"
-    }
-}
-
 /// `GroupDialogTabPanels`' `photos` tab: `GroupGalleryPanel`.
 pub(super) fn photos_tab(
     d: &mut GroupDialog,
@@ -237,7 +220,22 @@ pub(super) fn photos_tab(
         .min_h(px(128.))
         .into_any_element()
     } else if list.is_empty() {
-        empty(cx)
+        let access = d
+            .group
+            .as_ref()
+            .map(|g| gallery_editor::access(g, &d.current_user_id(cx)));
+        let target = gallery_target(d, this);
+        let create = access
+            .as_ref()
+            .is_some_and(|a| a.manage_all)
+            .then(|| create_button(&target, cx));
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .children(create)
+            .child(empty(cx))
+            .into_any_element()
     } else {
         let active = list
             .iter()
@@ -273,6 +271,11 @@ pub(super) fn photos_tab(
             }
         });
         let endpoint = d.session.read(cx).endpoint.clone();
+        let access = d
+            .group
+            .as_ref()
+            .map(|g| gallery_editor::access(g, &d.current_user_id(cx)));
+        let target = gallery_target(d, this);
         let rows: Vec<&Photo> = d
             .photos
             .rows
@@ -310,13 +313,8 @@ pub(super) fn photos_tab(
                     } else {
                         image_url(&raw, 1024, &endpoint)
                     };
-                    div()
+                    let inner = div()
                         .id(("group-photo", index))
-                        .min_w_0()
-                        .overflow_hidden()
-                        .rounded(radius_md())
-                        .border_1()
-                        .border_color(p.get("border"))
                         .cursor_pointer()
                         .hover(|s| s.bg(p.get("state-hover-surface")))
                         .on_click(move |_, window, cx| {
@@ -350,7 +348,37 @@ pub(super) fn photos_tab(
                                         .size_hint(256.),
                                 )
                                 .into_any_element()
-                        })
+                        });
+                    let delete = access
+                        .as_ref()
+                        .filter(|a| gallery_editor::can_delete_image(a, &gallery, &photo.row));
+                    let delete_button = delete.map(|_| {
+                        let target = target.clone();
+                        let row = photo.row.clone();
+                        let gallery_id = photo.gallery_id.clone();
+                        div().flex().justify_end().p(px(4.)).child(
+                            Button::new(
+                                ("group-photo-delete", index),
+                                t("dialog.group.gallery.delete_image", cx),
+                            )
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm)
+                            .icon("trash-2")
+                            .disabled(gallery_editor::saving(cx))
+                            .on_click(move |_, window, cx| {
+                                gallery_editor::remove_image(&target, &row, &gallery_id, window, cx)
+                            }),
+                        )
+                    });
+                    div()
+                        .id(("group-photo-wrap", index))
+                        .min_w_0()
+                        .overflow_hidden()
+                        .rounded(radius_md())
+                        .border_1()
+                        .border_color(p.get("border"))
+                        .child(inner)
+                        .children(delete_button)
                 }))
                 .into_any_element()
         };
@@ -374,21 +402,141 @@ pub(super) fn photos_tab(
             )
             .child(
                 Badge::new(t(
-                    &format!("dialog.group.gallery.visibility_{}", visibility(&gallery)),
+                    &format!(
+                        "dialog.group.gallery.visibility_{}",
+                        super::gallery_editor::visibility(&gallery)
+                    ),
                     cx,
                 ))
                 .variant(BadgeVariant::Outline),
             );
+        let toolbar = gallery_toolbar(access.as_ref(), &gallery, &target, cx);
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(div().flex().items_center().gap(px(8.)).child(tabs))
             .child(info)
+            .children(toolbar)
             .child(grid)
             .into_any_element()
     };
     entity_dialog_tab_content("group-dialog-photos")
         .child(content)
         .into_any_element()
+}
+
+/// The editor's target: the group, and what to reload after a change
+/// (`onGalleriesChanged` loads the group, `onImagesChanged` the photos).
+fn gallery_target(d: &GroupDialog, this: &Entity<GroupDialog>) -> Target {
+    let group = d.group.as_ref();
+    let name = s(group, "name");
+    let name = if name.is_empty() {
+        d.group_id.as_str()
+    } else {
+        name
+    };
+    let (on_galleries, on_images) = (this.clone(), this.clone());
+    Target {
+        session: d.session.clone(),
+        group_id: d.group_id.clone(),
+        group_name: name.to_string(),
+        galleries_changed: std::rc::Rc::new(move |cx| super::actions::refresh(&on_galleries, cx)),
+        images_changed: std::rc::Rc::new(move |cx| {
+            on_images.update(cx, |d, cx| {
+                d.photos.status = Status::Idle;
+                cx.notify();
+            })
+        }),
+    }
+}
+
+fn create_button(target: &Target, cx: &gpui::App) -> AnyElement {
+    let target = target.clone();
+    div()
+        .flex()
+        .justify_end()
+        .child(
+            Button::new("group-gallery-create", t("dialog.group.gallery.create", cx))
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .icon("plus")
+                .disabled(gallery_editor::saving(cx))
+                .on_click(move |_, window, cx| {
+                    gallery_editor::open_form(&target, None, window, cx)
+                }),
+        )
+        .into_any_element()
+}
+
+/// `GroupGalleryPanel`'s buttons: new gallery (managers of the group), edit
+/// and delete (managers of this gallery), add image (who may submit).
+fn gallery_toolbar(
+    access: Option<&gallery_editor::Access>,
+    gallery: &Value,
+    target: &Target,
+    cx: &gpui::App,
+) -> Option<AnyElement> {
+    let access = access?;
+    let busy = gallery_editor::saving(cx);
+    let mut row = div().flex().flex_wrap().justify_end().gap(px(8.));
+    let mut any = false;
+    if access.manage_all {
+        any = true;
+        let target = target.clone();
+        row = row.child(
+            Button::new("group-gallery-create", t("dialog.group.gallery.create", cx))
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .icon("plus")
+                .disabled(busy)
+                .on_click(move |_, window, cx| {
+                    gallery_editor::open_form(&target, None, window, cx)
+                }),
+        );
+    }
+    if gallery_editor::can_submit(access, gallery) {
+        any = true;
+        let (target, gallery) = (target.clone(), gallery.clone());
+        row = row.child(
+            Button::new(
+                "group-gallery-add-image",
+                t("dialog.group.gallery.add_image", cx),
+            )
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .icon("image-plus")
+            .disabled(busy)
+            .on_click(move |_, window, cx| {
+                gallery_editor::open_add_image(&target, &gallery, window, cx)
+            }),
+        );
+    }
+    if gallery_editor::can_manage(access, gallery) {
+        any = true;
+        let (edit_target, edit_gallery) = (target.clone(), gallery.clone());
+        let (del_target, del_gallery) = (target.clone(), gallery.clone());
+        row = row
+            .child(
+                Button::new("group-gallery-edit", t("dialog.group.gallery.edit", cx))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .icon("pencil")
+                    .disabled(busy)
+                    .on_click(move |_, window, cx| {
+                        gallery_editor::open_form(&edit_target, Some(&edit_gallery), window, cx)
+                    }),
+            )
+            .child(
+                Button::new("group-gallery-delete", t("dialog.group.gallery.delete", cx))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .icon("trash-2")
+                    .disabled(busy)
+                    .on_click(move |_, window, cx| {
+                        gallery_editor::remove_gallery(&del_target, &del_gallery, window, cx)
+                    }),
+            );
+    }
+    any.then(|| row.into_any_element())
 }

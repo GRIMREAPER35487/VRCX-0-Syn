@@ -77,6 +77,14 @@ impl Tab {
         Self::ALL.iter().position(|t| *t == self).unwrap_or(0)
     }
 
+    /// `isSearchPageTab`: the `?tab=` value, anything else is Explore.
+    fn from_param(value: &str) -> Tab {
+        Self::ALL
+            .into_iter()
+            .find(|tab| tab.key() == value)
+            .unwrap_or(Tab::Hot)
+    }
+
     /// The tab's name in the translation keys.
     pub fn key(self) -> &'static str {
         match self {
@@ -1402,6 +1410,12 @@ impl SearchPage {
 
 impl Render for SearchPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `?tab=` (`navigate_with("search", ..)`), read once.
+        if let Some(params) = crate::route_params::take("search", cx) {
+            if let Some(tab) = params.get("tab") {
+                self.set_tab(Tab::from_param(tab), window, cx);
+            }
+        }
         self.ensure_ready(cx);
         if self.tab == Tab::Hot {
             self.ensure_hot(cx);
@@ -1669,6 +1683,14 @@ fn items_of<E: std::fmt::Display>(response: Result<VrchatResponse, E>, what: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn route_tab_param() {
+        assert_eq!(Tab::from_param("world"), Tab::World);
+        assert_eq!(Tab::from_param("user"), Tab::User);
+        assert_eq!(Tab::from_param("group"), Tab::Group);
+        assert_eq!(Tab::from_param("bogus"), Tab::Hot);
+    }
 
     #[test]
     fn page_sizes_fall_back_to_the_default() {

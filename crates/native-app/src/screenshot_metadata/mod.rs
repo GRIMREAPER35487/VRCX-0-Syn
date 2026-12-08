@@ -18,8 +18,6 @@ mod grid;
 mod library;
 mod results;
 mod toolbar;
-// The `?filter=` entry of the TSX page has no native counterpart yet; its
-// logic is ported and tested.
 #[allow(dead_code)]
 mod values;
 
@@ -184,6 +182,8 @@ pub struct ScreenshotMetadataPage {
     config_requested: bool,
     /// The screenshot the viewer shows (`?path=`); empty shows the gallery.
     route_path: String,
+    /// Route params (`path`, `filter`) waiting for the page to start.
+    pending_route: Option<HashMap<String, String>>,
 
     // The search (`useScreenshotMetadataSearch`).
     pub(crate) combo: Entity<ChipsComboboxState>,
@@ -286,6 +286,7 @@ impl ScreenshotMetadataPage {
             started: false,
             config_requested: false,
             route_path: String::new(),
+            pending_route: None,
             combo,
             scope: SearchScope::default(),
             draft: String::new(),
@@ -497,6 +498,42 @@ impl ScreenshotMetadataPage {
         (status.available, status.reason.unwrap_or_default())
     }
 
+    /// Reads the route params once (`navigate_with`) and applies them when
+    /// the page has started: `?path=` opens the viewer, `?filter=` runs the
+    /// search (`applyRouteFilter`).
+    fn apply_route_params(&mut self, cx: &mut Context<Self>) {
+        if let Some(params) = crate::route_params::take("tool-screenshot-metadata", cx) {
+            self.pending_route = Some(params);
+        }
+        if !self.started {
+            return;
+        }
+        let Some(params) = self.pending_route.take() else {
+            return;
+        };
+        let (path, filter) = Self::route_request(&params);
+        if let Some(scope) = filter {
+            self.draft = scope.text.clone();
+            self.scope = scope.clone();
+            self.run_search(scope, cx);
+        }
+        if let Some(path) = path {
+            self.open_detail_path(&path, true, cx);
+        }
+    }
+
+    /// The `path` and `filter` params of the page.
+    fn route_request(
+        params: &HashMap<String, String>,
+    ) -> (Option<String>, Option<values::SearchScope>) {
+        let path = params.get("path").filter(|p| !p.is_empty()).cloned();
+        let filter = params
+            .get("filter")
+            .and_then(|f| values::parse_filter_param(f))
+            .map(|f| values::scope_from_filter(&f));
+        (path, filter)
+    }
+
     fn is_gallery_mode(&self) -> bool {
         self.route_path.is_empty()
     }
@@ -660,6 +697,7 @@ impl Render for ScreenshotMetadataPage {
             return self.unavailable(reason, cx);
         }
         self.sync_combo(cx);
+        self.apply_route_params(cx);
         let body: AnyElement = if !self.started {
             div().flex_1().into_any_element()
         } else if self.show_results() {
@@ -688,5 +726,33 @@ impl Render for ScreenshotMetadataPage {
                     .child(body),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn route_request_reads_path_and_filter() {
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), "C:/a.png".to_string());
+        params.insert(
+            "filter".to_string(),
+            r#"{"people":["usr_1"],"text":"hi"}"#.to_string(),
+        );
+        let (path, scope) = ScreenshotMetadataPage::route_request(&params);
+        assert_eq!(path.as_deref(), Some("C:/a.png"));
+        let scope = scope.unwrap();
+        assert_eq!(scope.people, vec!["usr_1".to_string()]);
+        assert_eq!(scope.text, "hi");
+    }
+
+    #[test]
+    fn route_request_ignores_bad_values() {
+        let mut params = HashMap::new();
+        params.insert("path".to_string(), String::new());
+        params.insert("filter".to_string(), "{not json".to_string());
+        assert_eq!(ScreenshotMetadataPage::route_request(&params), (None, None));
     }
 }

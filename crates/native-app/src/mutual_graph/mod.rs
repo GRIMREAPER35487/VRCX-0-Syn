@@ -157,6 +157,8 @@ pub struct MutualGraphPage {
     layout_running: bool,
     layout_generation: u64,
     // Fetching.
+    /// `?fetch=1` (`MutualFriendsAutoFetch`): fetch once the account is known.
+    auto_fetch: bool,
     fetch_status: FetchStatus,
     accepted: (u64, u64),
     last_handled_run: u64,
@@ -232,6 +234,7 @@ impl MutualGraphPage {
             layout_keyed: None,
             layout_running: false,
             layout_generation: 0,
+            auto_fetch: false,
             fetch_status: FetchStatus::default(),
             accepted: (0, 0),
             last_handled_run: 0,
@@ -1423,6 +1426,16 @@ impl MutualGraphPage {
 
 impl Render for MutualGraphPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `?fetch=1` (`navigate_with("charts-mutual", ..)`), read once.
+        for route in ["charts-mutual", "charts"] {
+            if let Some(params) = crate::route_params::take(route, cx) {
+                self.auto_fetch |= wants_auto_fetch(&params);
+            }
+        }
+        if self.auto_fetch && !self.user_id.is_empty() {
+            self.auto_fetch = false;
+            self.fetch_graph(cx);
+        }
         let p = theme(cx).palette().clone();
         let stage = self.stage(window, cx);
         div()
@@ -1441,5 +1454,25 @@ impl Render for MutualGraphPage {
             .children(self.node_card(cx))
             .children(self.stage_overlay(cx))
             .children(self.settings_panel(window, cx))
+    }
+}
+
+/// `MUTUAL_GRAPH_AUTO_FETCH_PARAM` is `fetch`, and `1` asks for the fetch.
+fn wants_auto_fetch(params: &HashMap<String, String>) -> bool {
+    params.get("fetch").map(String::as_str) == Some("1")
+}
+
+#[cfg(test)]
+mod route_param_tests {
+    use super::*;
+
+    #[test]
+    fn fetch_param_must_be_one() {
+        let mut params = HashMap::new();
+        assert!(!wants_auto_fetch(&params));
+        params.insert("fetch".to_string(), "0".to_string());
+        assert!(!wants_auto_fetch(&params));
+        params.insert("fetch".to_string(), "1".to_string());
+        assert!(wants_auto_fetch(&params));
     }
 }

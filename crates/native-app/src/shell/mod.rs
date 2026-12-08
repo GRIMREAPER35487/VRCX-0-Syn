@@ -94,6 +94,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         sync_table_density(&session, cx);
+        crate::themes::apply::init(&session, cx);
         cx.observe(&session, |shell, session, cx| {
             sync_table_density(&session, cx);
             // `CommunityThemeUpdateToastHost` follows the theme state.
@@ -439,12 +440,14 @@ impl Render for Shell {
                     cx.stop_propagation();
                 }
             })
+            .relative()
             .flex()
             .flex_col()
             .font_family(vrcx_0_native_kit::theme::FONT)
             .font_features(vrcx_0_native_kit::theme::text_features(&[]))
             .bg(p.get("vrcx-0-app-surface"))
             .text_color(p.get("foreground"))
+            .children(crate::themes::background_layer(window, cx))
             .child(self.title_bar(window, cx))
             .child(
                 div()
@@ -461,7 +464,9 @@ impl Render for Shell {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
+                            .relative()
                             .bg(p.get("vrcx-0-main-surface"))
+                            .children(crate::themes::main_content_background_layer(window, cx))
                             .child(workspace),
                     )
                     .children(nav_resizer),

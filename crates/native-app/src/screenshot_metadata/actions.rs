@@ -5,21 +5,23 @@
 
 use std::collections::HashSet;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-use gpui::{Context, Window};
+use gpui::{App, Context, Entity, Window};
 use serde_json::Value;
-use vrcx_0_core::screenshots::ScreenshotLibraryImage;
+use vrcx_0_core::screenshots::{ScreenshotExportProgress, ScreenshotLibraryImage};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, Toaster};
 
 use super::grid::GridKind;
 use super::values::{
-    filter_from_scope, has_search, is_virtual_folder, library_image_search_row, normalize_metadata,
-    path_after_delete, sort_search_rows, GridSort, NavTarget, SearchScope,
+    export_toast_view, filter_from_scope, has_search, is_virtual_folder, library_image_search_row,
+    normalize_metadata, path_after_delete, sort_search_rows, ExportToastView, GridSort, NavTarget,
+    SearchScope,
 };
 use super::{ScreenshotMetadataPage, ViewMode};
 use crate::dialogs::screenshot_share::{copy_saved_print, open_print};
-use crate::entity::actions::{image_preview, toast};
+use crate::entity::actions::{image_preview, toast, EntityActions};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
 
@@ -27,6 +29,77 @@ use crate::entity::text::date_prefs;
 /// many bytes are not uploaded.
 const MAX_UPLOAD_BYTES: i64 = 10_000_000;
 const INVALID_FILE: &str = "\u{0}invalid-file";
+/// `SCREENSHOT_EXPORT_TOAST_ID`.
+const EXPORT_TOAST_KEY: &str = "screenshot-export-progress";
+/// How often the runtime's `screenshotExportProgress` event is read.
+const EXPORT_POLL: Duration = Duration::from_millis(150);
+
+fn export_toaster(cx: &App) -> Option<Entity<Toaster>> {
+    cx.try_global::<EntityActions>()
+        .and_then(|actions| actions.toaster.clone())
+}
+
+/// `startScreenshotExportProgressToast().update`: one loading toast, updated
+/// in place by its id, with a progress bar (or a spinner once the archive is
+/// being finalized) and a cancel action.
+fn show_export_progress(
+    progress: &ScreenshotExportProgress,
+    finalizing_for: Duration,
+    backend: &Option<crate::backend::Backend>,
+    cx: &mut App,
+) {
+    let Some(toaster) = export_toaster(cx) else {
+        return;
+    };
+    let view = export_toast_view(progress, finalizing_for.as_millis() as u64);
+    let cancel = t("common.actions.cancel", cx);
+    let options = match view {
+        ExportToastView::Spinner { .. } => ToastOptions::new(
+            ToastKind::Loading,
+            t("dialog.screenshot_metadata.export_finalizing", cx),
+        )
+        .spinner(),
+        ExportToastView::Progress {
+            percent,
+            written_files,
+        } => ToastOptions::new(
+            ToastKind::Loading,
+            t_with(
+                "dialog.screenshot_metadata.exporting_progress",
+                &[
+                    ("done", written_files.to_string()),
+                    ("total", progress.total_files.to_string()),
+                ],
+                cx,
+            ),
+        )
+        .progress(percent as f32),
+    };
+    let backend = backend.clone();
+    let options = options
+        .key(EXPORT_TOAST_KEY)
+        .timeout(None)
+        .action(cancel, move |_, cx| {
+            // `appCancelScreenshotExport`.
+            if let Some(backend) = backend.clone() {
+                cx.spawn(async move |_| {
+                    backend
+                        .call(|h| h.screenshots().request_export_cancel())
+                        .await;
+                })
+                .detach();
+            }
+        });
+    toaster.update(cx, |toaster, cx| {
+        toaster.show(options, cx);
+    });
+}
+
+fn close_export_progress(cx: &mut App) {
+    if let Some(toaster) = export_toaster(cx) {
+        toaster.update(cx, |toaster, cx| toaster.dismiss_key(EXPORT_TOAST_KEY, cx));
+    }
+}
 
 fn destructive(
     title: String,
@@ -731,6 +804,7 @@ impl ScreenshotMetadataPage {
             return;
         };
         let total = paths.len();
+        let session = self.session.clone();
         cx.spawn(async move |this, cx| {
             let plan_paths = paths.clone();
             let plan = backend
@@ -760,6 +834,50 @@ impl ScreenshotMetadataPage {
             let _ = this.update(cx, |page, cx| {
                 page.start_export_notice(cx);
             });
+            // `subscribeScreenshotExportProgress`: reads the latest event
+            // while the export runs and updates the toast in place.
+            let poller = {
+                let session = session.clone();
+                let backend = Some(backend.clone());
+                cx.spawn(async move |cx| {
+                    let mut seen: Option<Value> = cx.update(|cx| {
+                        session
+                            .read(cx)
+                            .ancillary
+                            .get("screenshotExportProgress")
+                            .cloned()
+                    });
+                    let mut finalizing_since: Option<Instant> = None;
+                    loop {
+                        cx.background_executor().timer(EXPORT_POLL).await;
+                        let latest: Option<Value> = cx.update(|cx| {
+                            session
+                                .read(cx)
+                                .ancillary
+                                .get("screenshotExportProgress")
+                                .cloned()
+                        });
+                        // The event of an earlier export is not this one's.
+                        if latest.is_none() || latest == seen {
+                            continue;
+                        }
+                        seen = latest.clone();
+                        let Some(progress) = latest
+                            .and_then(|v| {
+                                serde_json::from_value::<ScreenshotExportProgress>(v).ok()
+                            })
+                            .filter(|p| p.running)
+                        else {
+                            continue;
+                        };
+                        if progress.finalizing {
+                            finalizing_since.get_or_insert_with(Instant::now);
+                        }
+                        let elapsed = finalizing_since.map(|t| t.elapsed()).unwrap_or_default();
+                        cx.update(|cx| show_export_progress(&progress, elapsed, &backend, cx));
+                    }
+                })
+            };
             let result = backend
                 .call(move |h| {
                     h.register_host_file_access(&output);
@@ -768,6 +886,8 @@ impl ScreenshotMetadataPage {
                         .map_err(|e| e.to_string())
                 })
                 .await;
+            drop(poller);
+            cx.update(close_export_progress);
             cx.update(|cx| match result {
                 Some(Ok(outcome)) if outcome.cancelled => toast(
                     ToastKind::Warning,
@@ -813,9 +933,8 @@ impl ScreenshotMetadataPage {
         .detach();
     }
 
-    /// The export has no progress toast yet: it needs the runtime's
-    /// `screenshotExportProgress` event and a toast that can be updated by
-    /// id; the badge in the header shows that it runs.
+    /// The progress toast is shown by the poller in `export_screenshots`;
+    /// this repaints the header badge that shows the export runs.
     fn start_export_notice(&mut self, cx: &mut Context<Self>) {
         cx.notify();
     }

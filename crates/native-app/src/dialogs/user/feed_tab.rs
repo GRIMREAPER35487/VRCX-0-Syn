@@ -17,7 +17,6 @@ use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use super::parts::call;
 use super::UserDialog;
-use crate::entity::actions::navigate;
 use crate::entity::text::date_prefs;
 use crate::feed::cells::{detail_cell, type_cell};
 use crate::session::Session;
@@ -149,11 +148,14 @@ impl Render for FeedTab {
             false,
             false,
             move |_, window, cx| {
-                // `closeDialog(); navigate(buildFeedRoute([targetUserId]))`:
-                // the feed page has no scope parameter yet.
-                let _ = &target;
+                // `closeDialog(); navigate(buildFeedRoute([targetUserId]))`.
                 super::super::host::close(super::DIALOG_ID, window, cx);
-                navigate("feed".to_string(), window, cx);
+                crate::route_params::navigate_with(
+                    "feed",
+                    &[("userId", target.as_str())],
+                    window,
+                    cx,
+                );
             },
         );
         let top = div()

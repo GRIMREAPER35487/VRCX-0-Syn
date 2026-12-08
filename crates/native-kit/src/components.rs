@@ -714,6 +714,8 @@ pub enum BadgeVariant {
 pub struct Badge {
     label: SharedString,
     variant: BadgeVariant,
+    icon_start: Option<SharedString>,
+    icon_end: Option<SharedString>,
 }
 
 impl Badge {
@@ -721,7 +723,20 @@ impl Badge {
         Self {
             label: label.into(),
             variant: BadgeVariant::Default,
+            icon_start: None,
+            icon_end: None,
         }
+    }
+    /// A leading icon (`data-icon="inline-start"`: `pl-1.5`, `size-3`,
+    /// `gap-1`).
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon_start = Some(name.into());
+        self
+    }
+    /// A trailing icon (`data-icon="inline-end"`: `pr-1.5`).
+    pub fn icon_end(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon_end = Some(name.into());
+        self
     }
     pub fn variant(mut self, variant: BadgeVariant) -> Self {
         self.variant = variant;
@@ -751,14 +766,20 @@ impl RenderOnce for Badge {
             ),
             BadgeVariant::Outline => (transparent(), p.get("foreground"), p.get("border")),
         };
+        let pad_left = if self.icon_start.is_some() { 6. } else { 8. };
+        let pad_right = if self.icon_end.is_some() { 6. } else { 8. };
+        let start = self.icon_start.as_ref().map(|name| icon(name, 12., fg));
+        let end = self.icon_end.as_ref().map(|name| icon(name, 12., fg));
         text_xs(
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .justify_center()
+                .gap(px(4.))
                 .h(px(20.))
-                .px(px(8.))
+                .pl(px(pad_left))
+                .pr(px(pad_right))
                 .rounded(px(super::theme::RADIUS * 2.6))
                 .border_1()
                 .border_color(border)
@@ -767,7 +788,9 @@ impl RenderOnce for Badge {
                 .font_weight(FontWeight::MEDIUM)
                 .whitespace_nowrap(),
         )
+        .children(start)
         .child(self.label)
+        .children(end)
     }
 }
 

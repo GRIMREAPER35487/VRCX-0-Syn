@@ -51,7 +51,7 @@ impl Backend {
         let executor = Arc::new(HandleExecutor(handle.clone()));
         let host = DesktopRuntimeHostState::new(DesktopRuntimeHostOptions {
             realtime_origin: "http://tauri.localhost".into(),
-            launched_from_autostart: false,
+            launched_from_autostart: crate::platform::launch::launched_from_autostart(),
             app_data_dir,
             app_version: env!("CARGO_PKG_VERSION").into(),
             app_update_build_label: String::new(),
@@ -146,17 +146,22 @@ impl RuntimeEventSink for ChannelSink {
     }
 }
 
-/// Tray and window actions the runtime asks for. The native app has no tray
-/// yet; the window is always the main window.
+/// Tray and window actions the runtime asks for, forwarded to `platform`.
 struct NativeHostActions;
 
 impl RuntimeHostActions for NativeHostActions {
-    fn focus_main_window(&self) {}
-    fn set_tray_icon_notification(&self, _notify: bool) {}
+    fn focus_main_window(&self) {
+        crate::platform::request_focus();
+    }
+    fn set_tray_icon_notification(&self, notify: bool) {
+        crate::platform::request_tray_notify(notify);
+    }
     fn vrchat_auth_failed(&self, failure: &RuntimeVrchatAuthFailurePayload) {
         tracing::warn!(?failure, "VRChat authentication failed");
     }
-    fn refresh_tray_menu(&self) {}
+    fn refresh_tray_menu(&self) {
+        crate::platform::request_tray_refresh();
+    }
 }
 
 /// `RuntimeTaskExecutor` on the runtime's handle (tasks may be spawned from

@@ -11,7 +11,6 @@ mod actions;
 mod lock_screen;
 mod model;
 mod password_dialog;
-mod qr;
 mod qr_verify;
 
 use std::time::Duration;

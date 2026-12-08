@@ -20,8 +20,8 @@ use gpui_base::{DialogHandle, MotionReveal};
 use gpui_component::input::{InputEvent, InputState};
 
 use crate::components::{
-    focus_for, icon, tab_stop, tab_stop_with, text_sm, text_xs, tracked, Activate, Button,
-    ButtonSize, ButtonVariant, Ring, TRACKING_WIDEST_XS,
+    focus_for, icon, spinner_sized, tab_stop, tab_stop_with, text_sm, text_xs, tracked, Activate,
+    Button, ButtonSize, ButtonVariant, Ring, TRACKING_WIDEST_XS,
 };
 use crate::data_table::cubic_bezier;
 use crate::input::TextInput;
@@ -901,9 +901,16 @@ const TOAST_GAP: f32 = 12.;
 
 struct ToastItem {
     id: u64,
+    /// The caller's stable id (sonner's `id`): showing again with the same
+    /// key updates this toast in place.
+    key: Option<SharedString>,
     kind: ToastKind,
     title: SharedString,
     description: Option<SharedString>,
+    /// A `Progress` bar under the description, 0 to 100.
+    progress: Option<f32>,
+    /// A `Spinner` under the description.
+    spinner: bool,
     /// Time left before it closes; `None` stays until dismissed.
     left: Option<Duration>,
     closing: Option<Instant>,
@@ -928,9 +935,12 @@ type ToastAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What [`Toaster::show`] adds: `toastManager.add`'s options.
 pub struct ToastOptions {
+    key: Option<SharedString>,
     kind: ToastKind,
     title: SharedString,
     description: Option<SharedString>,
+    progress: Option<f32>,
+    spinner: bool,
     timeout: Option<Duration>,
     action: Option<(SharedString, ToastAction)>,
     close_button: bool,
@@ -940,9 +950,12 @@ impl ToastOptions {
     /// A toast with the app's timeout (none for `Loading`).
     pub fn new(kind: ToastKind, title: impl Into<SharedString>) -> Self {
         Self {
+            key: None,
             kind,
             title: title.into(),
             description: None,
+            progress: None,
+            spinner: false,
             timeout: (kind != ToastKind::Loading).then_some(TOAST_TIMEOUT),
             action: None,
             close_button: false,
@@ -950,6 +963,22 @@ impl ToastOptions {
     }
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+    /// `toast.add({ id })`: a stable id. Showing a toast with the key of a
+    /// live one updates that toast in place instead of stacking another.
+    pub fn key(mut self, key: impl Into<SharedString>) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+    /// `<Progress value={percent} />` in the description (0 to 100).
+    pub fn progress(mut self, percent: f32) -> Self {
+        self.progress = Some(percent.clamp(0., 100.));
+        self
+    }
+    /// `<Spinner />` in the description.
+    pub fn spinner(mut self) -> Self {
+        self.spinner = true;
         self
     }
     /// Closes after `timeout`; `None` stays until dismissed.
@@ -1060,15 +1089,25 @@ impl Toaster {
     }
 
     /// Adds a toast. Returns its id.
+    /// With a [`ToastOptions::key`] that a live toast already has, that
+    /// toast is updated in place (title, description, progress, action) and
+    /// keeps its place in the stack.
     pub fn show(&mut self, options: ToastOptions, cx: &mut Context<Self>) -> u64 {
+        if let Some(id) = options.key.as_ref().and_then(|k| self.find(k)) {
+            self.update(id, options, cx);
+            return id;
+        }
         let id = self.next;
         self.next += 1;
         let start = -(68. + TOAST_INSET);
         self.items.push(ToastItem {
             id,
+            key: options.key,
             kind: options.kind,
             title: options.title,
             description: options.description,
+            progress: options.progress,
+            spinner: options.spinner,
             action: options.action,
             close_button: options.close_button,
             dx: Tween::new(0., TOAST_MOVE, EASE_TOAST),
@@ -1087,6 +1126,47 @@ impl Toaster {
         self.start_ticking(cx);
         cx.notify();
         id
+    }
+
+    /// The live toast shown with `key`.
+    pub fn find(&self, key: &str) -> Option<u64> {
+        self.items
+            .iter()
+            .find(|t| t.closing.is_none() && t.key.as_deref() == Some(key))
+            .map(|t| t.id)
+    }
+
+    /// Replaces what toast `id` shows (`toast.update`), without moving or
+    /// re-animating it. Its timer restarts. Returns whether it was live.
+    pub fn update(&mut self, id: u64, options: ToastOptions, cx: &mut Context<Self>) -> bool {
+        let Some(t) = self
+            .items
+            .iter_mut()
+            .find(|t| t.id == id && t.closing.is_none())
+        else {
+            return false;
+        };
+        t.kind = options.kind;
+        t.title = options.title;
+        t.description = options.description;
+        t.progress = options.progress;
+        t.spinner = options.spinner;
+        t.action = options.action;
+        t.close_button = options.close_button;
+        t.left = options.timeout;
+        if t.key.is_none() {
+            t.key = options.key;
+        }
+        self.start_ticking(cx);
+        cx.notify();
+        true
+    }
+
+    /// `toast.close(key)`.
+    pub fn dismiss_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(id) = self.find(key) {
+            self.dismiss(id, cx);
+        }
     }
 
     pub fn dismiss(&mut self, id: u64, cx: &mut Context<Self>) {
@@ -1462,6 +1542,7 @@ impl RenderOnce for Toasts {
                                 div()
                                     .flex()
                                     .flex_col()
+                                    .flex_1()
                                     .min_w(px(0.))
                                     .gap(px(2.))
                                     .child(
@@ -1471,6 +1552,29 @@ impl RenderOnce for Toasts {
                                     )
                                     .children(item.description.clone().map(|d| {
                                         div().text_color(p.get("muted-foreground")).child(d)
+                                    }))
+                                    .children(item.progress.map(|value| {
+                                        // `<Progress />`: `h-1` track, `w-full`.
+                                        div()
+                                            .w_full()
+                                            .h(px(4.))
+                                            .mt(px(4.))
+                                            .rounded_full()
+                                            .overflow_hidden()
+                                            .bg(p.get("muted"))
+                                            .child(
+                                                div()
+                                                    .h_full()
+                                                    .w(gpui::relative(value / 100.))
+                                                    .bg(p.get("primary")),
+                                            )
+                                    }))
+                                    .children(item.spinner.then(|| {
+                                        div().mt(px(4.)).child(spinner_sized(
+                                            ("toast-spinner", id),
+                                            16.,
+                                            p.get("muted-foreground"),
+                                        ))
                                     })),
                             ),
                     )

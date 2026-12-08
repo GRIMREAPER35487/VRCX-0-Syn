@@ -77,6 +77,9 @@ fn failure_message(
 impl LoginPage {
     /// `validateLoginForm` then `executeManualLogin`.
     pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.database_pending(cx) {
+            return;
+        }
         if self.auth_busy(cx) || self.challenge.is_some() {
             return;
         }
@@ -111,11 +114,16 @@ impl LoginPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.auth_busy(cx) || account.id.is_empty() {
+        if account.id.is_empty() {
             return;
         }
         if !account.has_login_credentials {
-            self.use_other_account(Some(account), window, cx);
+            if !self.auth_busy(cx) {
+                self.use_other_account(Some(account), window, cx);
+            }
+            return;
+        }
+        if self.database_pending(cx) || self.auth_busy(cx) {
             return;
         }
         let input = LoginSessionStartInput::SavedCredential {

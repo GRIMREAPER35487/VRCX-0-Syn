@@ -19,7 +19,7 @@ use super::model::{char_count, PauseReason, SendOutcome};
 use super::translate::{shorten_prompt, translate, Translated};
 use super::ui::{card_content, card_sm, limit_area};
 use super::PageHandle;
-use crate::entity::actions::{navigate, toast};
+use crate::entity::actions::toast;
 use crate::entity::text::language_name;
 use crate::session::Session;
 
@@ -35,6 +35,19 @@ const HISTORY_LIMIT: usize = 20;
 pub struct History {
     entries: Vec<String>,
     index: Option<usize>,
+}
+
+/// `openTranslationSettings`: `TRANSLATION_SETTINGS_PATH`.
+fn open_translation_settings(window: &mut gpui::Window, cx: &mut gpui::App) {
+    crate::route_params::navigate_with(
+        "settings",
+        &[
+            ("tab", "integrations"),
+            ("setting", "integrations.translation.enabled"),
+        ],
+        window,
+        cx,
+    );
 }
 
 impl History {
@@ -569,7 +582,7 @@ impl Render for Composer {
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
                 .icon("languages")
-                .on_click(|_, window, cx| navigate("settings".to_string(), window, cx)),
+                .on_click(|_, window, cx| open_translation_settings(window, cx)),
             );
         }
         let options = {
@@ -638,7 +651,7 @@ impl Render for Composer {
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)
                             .icon("languages")
-                            .on_click(|_, window, cx| navigate("settings".to_string(), window, cx)),
+                            .on_click(|_, window, cx| open_translation_settings(window, cx)),
                         ),
                     );
                 }
@@ -825,7 +838,7 @@ impl Render for Composer {
                     )
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
-                    .on_click(|_, window, cx| navigate("settings".to_string(), window, cx)),
+                    .on_click(|_, window, cx| open_translation_settings(window, cx)),
                 );
             }
             let (cancel_this, send_this) = (this.clone(), this.clone());

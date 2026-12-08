@@ -16,7 +16,7 @@ use vrcx_0_native_kit::panels::{Combobox, ComboboxState, ToastKind};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::parts::call;
-use crate::entity::actions::{navigate, toast};
+use crate::entity::actions::toast;
 use crate::entity::user::image_url;
 use crate::entity::AppSession;
 use crate::session::Session;
@@ -865,11 +865,15 @@ fn dialog_footer(state: &Entity<GroupModerationDialog>, cx: &App) -> AnyElement 
             .icon_end("arrow-right")
             .disabled(group_id.is_empty())
             .on_click(move |_, window, cx| {
-                // `closeDialog()` then `navigate('/tools/group-moderation/<id>')`:
-                // the native page has no group parameter.
+                // `closeDialog()` then `navigate('/tools/group-moderation/<id>')`.
                 super::super::host::close(DIALOG_ID, window, cx);
                 super::super::host::close(super::DIALOG_ID, window, cx);
-                navigate("tool-group-moderation".to_string(), window, cx);
+                crate::route_params::navigate_with(
+                    "tool-group-moderation",
+                    &[("groupId", group_id.as_str())],
+                    window,
+                    cx,
+                );
             }),
         )
         .into_any_element()

@@ -91,9 +91,11 @@ impl Global for Shared {}
 
 /// `CommunityThemeUpdateToastHost`'s effect: shows the sticky update toast
 /// for the active theme (once per `themeId@latestVersion`), and closes it
-/// when there is no update for the active theme. A toast closed by the user
-/// is not shown again for the same version (the key stays until the update
-/// goes away).
+/// when there is no update for the active theme. Like `dismissedUpdateKeyRef`
+/// the key is remembered for the life of the app, whether the user closed the
+/// toast or the update went away for a moment (the theme state flaps while
+/// the page checks or updates), so a dismissed toast does not come back for
+/// the same version; a newer version shows it again.
 pub fn sync_update_toast(session: &Entity<Session>, cx: &mut App) {
     if !cx.has_global::<Shared>() {
         cx.set_global(Shared::default());
@@ -106,11 +108,7 @@ pub fn sync_update_toast(session: &Entity<Session>, cx: &mut App) {
         return;
     };
     let Some(active) = active else {
-        let id = {
-            let mut state = cx.global::<Shared>().0.lock().unwrap();
-            state.shown_key = None;
-            state.toast_id.take()
-        };
+        let id = cx.global::<Shared>().0.lock().unwrap().toast_id.take();
         if let Some(id) = id {
             toaster.update(cx, |toaster, cx| toaster.dismiss(id, cx));
         }

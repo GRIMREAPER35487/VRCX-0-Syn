@@ -722,11 +722,15 @@ pub(super) fn update_profile(
 }
 
 /// `onOpenModeration`: `closeDialog()` then `navigate('/tools/group-moderation/<id>')`.
-/// The route has no parameter here, so the page opens on its own group
-/// picker.
-pub(super) fn open_moderation(_: &Entity<GroupDialog>, window: &mut Window, cx: &mut App) {
+pub(super) fn open_moderation(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut App) {
+    let group_id = this.read(cx).group_id.clone();
     super::super::host::close(DIALOG_ID, window, cx);
-    crate::entity::actions::navigate("tool-group-moderation".to_string(), window, cx);
+    crate::route_params::navigate_with(
+        "tool-group-moderation",
+        &[("groupId", group_id.as_str())],
+        window,
+        cx,
+    );
 }
 
 // ------------------------------------------------------------ Saved groups

@@ -5,15 +5,15 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{canvas, div, point, prelude::*, px, size, App, Bounds, Context, Entity, Window};
+use gpui::{div, prelude::*, px, App, Context, Entity, Window};
 use vrcx_0_native_kit::components::{spinner, Button};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::theme::{radius_lg, text, theme};
+use vrcx_0_native_kit::qr::{encode, qr_view, QrCode};
+use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::{PrivacyLockDeviceStart, PrivacyLockOutcome};
 
 use super::actions::{self, device_start, device_wait, Outcome};
 use super::model::{outcome_message, Message};
-use super::qr::{encode, QrCode};
 use super::PrivacyLockHost;
 use crate::session::{now_ms, Session};
 
@@ -197,45 +197,6 @@ pub(crate) fn seconds_until(expires_at: f64, now: f64) -> i64 {
     (((expires_at - now) / 1000.).ceil() as i64).max(0)
 }
 
-/// `DeviceLoginQrCode`: `rounded-lg bg-white p-2.5` around the code.
-fn qr_code(code: &QrCode) -> impl IntoElement {
-    let code = code.clone();
-    div()
-        .flex_none()
-        .rounded(radius_lg())
-        .bg(gpui::white())
-        .p(px(10.))
-        .child(
-            canvas(
-                |_, _, _| (),
-                move |bounds: Bounds<gpui::Pixels>, _, window, _| {
-                    let cell = f32::from(bounds.size.width) / code.size as f32;
-                    for y in 0..code.size {
-                        let mut x = 0;
-                        while x < code.size {
-                            if !code.dark(x, y) {
-                                x += 1;
-                                continue;
-                            }
-                            let start = x;
-                            while x < code.size && code.dark(x, y) {
-                                x += 1;
-                            }
-                            let origin = point(
-                                bounds.origin.x + px(start as f32 * cell),
-                                bounds.origin.y + px(y as f32 * cell),
-                            );
-                            // A hair over so neighbouring rows do not show seams.
-                            let run = size(px((x - start) as f32 * cell), px(cell + 0.5));
-                            window.paint_quad(gpui::fill(Bounds::new(origin, run), gpui::black()));
-                        }
-                    }
-                },
-            )
-            .size(px(QR_SIZE)),
-        )
-}
-
 impl Render for QrVerify {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
@@ -245,7 +206,7 @@ impl Render for QrVerify {
             Phase::Waiting if self.code.is_some() => {
                 let remaining = seconds_until(self.expires_at, now_ms());
                 column = column
-                    .children(self.code.as_ref().map(qr_code))
+                    .children(self.code.as_ref().map(|code| qr_view(code, QR_SIZE)))
                     .child(
                         div()
                             .text_size(px(text::XS))

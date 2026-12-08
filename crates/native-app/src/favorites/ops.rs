@@ -1311,6 +1311,11 @@ impl FavoritesPage {
 
     /// `view.favorite.search`: finds more favourites to add.
     pub(crate) fn open_search(&self, window: &mut Window, cx: &mut Context<Self>) {
-        actions::navigate("search".to_string(), window, cx);
+        // `navigate('/search?tab=${searchTab}')`: friends search the user tab.
+        let tab = match self.kind {
+            Kind::Friend => "user",
+            other => other.key(),
+        };
+        crate::route_params::navigate_with("search", &[("tab", tab)], window, cx);
     }
 }

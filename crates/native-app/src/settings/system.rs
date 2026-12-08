@@ -6,8 +6,7 @@
 //! (start minimized, close to tray, system window frame, proxy) are written
 //! to the backend storage in `system_storage.rs`, as the TSX does.
 //!
-//! Settings with no native consumer or backend yet: start at system startup
-//! (the OS autostart entry is not registered; only the flag is stored), the
+//! Settings with no native consumer or backend yet: the
 //! tray shortcut, software and Linux rendering (their commands live in
 //! `src-tauri`), start minimized / close to tray / background mode / system
 //! window frame (there is no tray or window-frame switch in the native
@@ -200,12 +199,32 @@ impl Render for SystemTab {
         } else {
             t("view.settings.general.application.startup_system", cx)
         };
-        let mut start_row = switch_row(
+        // `app__set_startup`: writes the OS startup entry and stores the flag.
+        let startup_backend = self.env.session.read(cx).backend.clone();
+        let startup_prefs = p.clone();
+        let mut start_row = switch_row_with(
             &p,
             "system.startup.start-at-login",
             startup_label,
-            "isStartAtWindowsStartup",
-            cx,
+            p.bool("isStartAtWindowsStartup", cx),
+            move |value, _, cx| {
+                startup_prefs.set_bool("isStartAtWindowsStartup", value, cx);
+                let Some(backend) = startup_backend.clone() else {
+                    return;
+                };
+                let prefs = startup_prefs.clone();
+                let task = crate::platform::autostart::set_startup(&backend, value);
+                cx.spawn(async move |cx| {
+                    if let Err(error) = task.await {
+                        tracing::warn!(%error, "failed to set startup entry");
+                        cx.update(|cx| {
+                            prefs.set_bool("isStartAtWindowsStartup", !value, cx);
+                            toast(ToastKind::Error, error, cx);
+                        });
+                    }
+                })
+                .detach();
+            },
         );
         if !windows {
             start_row = start_row.description(t(

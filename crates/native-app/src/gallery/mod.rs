@@ -348,6 +348,11 @@ impl GalleryPage {
 
 impl Render for GalleryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `?tab=` (`navigate_with("tool-gallery", ..)`), read once.
+        if let Some(params) = crate::route_params::take("tool-gallery", cx) {
+            let tab = Tab::sanitize(params.get("tab").map(String::as_str).unwrap_or_default());
+            self.set_tab(tab, cx);
+        }
         let header = self.header(cx);
         let tabs = self.tabs_section(window, cx);
         let overlay = self.drop_overlay(cx);

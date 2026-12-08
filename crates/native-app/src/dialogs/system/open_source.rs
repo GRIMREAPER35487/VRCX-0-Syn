@@ -3,8 +3,6 @@
 //! license text on the right. The manifest is
 //! `licenses/third-party-licenses.json`, read from beside the executable (or
 //! the repository's `dist` / `public` folders when run from the source tree).
-// Not wired yet: the TS opens it from the About dialog, which is not ported.
-#![allow(dead_code)]
 
 use std::path::PathBuf;
 

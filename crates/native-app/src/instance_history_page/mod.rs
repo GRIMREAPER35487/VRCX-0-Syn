@@ -77,8 +77,7 @@ enum Status {
 }
 
 /// What another screen asks the page to show (the web's search params).
-#[derive(Clone, Debug, Default)]
-#[allow(dead_code)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Show {
     /// `id`: whose history; `None` keeps the current scope.
     pub user_id: Option<String>,
@@ -89,6 +88,30 @@ pub struct Show {
     /// `location` and `at`: the visit to open in that day, by where it was
     /// and when you left (ms).
     pub visit: Option<(String, f64)>,
+}
+
+impl Show {
+    /// The page's route params: `userId` (`?id=`), `search` (`?q=`), `date`
+    /// (`?day=`, opening Day mode), `location` and `at` (`?location=`,
+    /// `?at=`, the visit to open in that day).
+    pub fn from_params(params: &HashMap<String, String>) -> Self {
+        let get = |key: &str| {
+            params
+                .get(key)
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        };
+        let at = get("at")
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.);
+        Self {
+            user_id: get("userId"),
+            search: get("search"),
+            day: get("date"),
+            visit: get("location").map(|location| (location, at)),
+        }
+    }
 }
 
 /// One `InstanceHistoryEntryOutput`, off the database thread.
@@ -255,7 +278,6 @@ impl InstanceHistoryPage {
     }
 
     /// The `?id=`, `?q=` and `?day=` the other screens link with.
-    #[allow(dead_code)]
     pub fn show(&mut self, request: Show, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(user_id) = request.user_id {
             let user_id = user_id.trim().to_string();
@@ -1091,6 +1113,10 @@ impl InstanceHistoryPage {
 
 impl Render for InstanceHistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Route params (`navigate_with("instance-history", ..)`), read once.
+        if let Some(params) = crate::route_params::take("instance-history", cx) {
+            self.show(Show::from_params(&params), window, cx);
+        }
         self.sync(cx);
         let scope = self.scope(cx);
         let is_day = scope.is_day;
@@ -1255,5 +1281,44 @@ impl InstanceHistoryPage {
                 .collect()
         };
         (chart_rows, total)
+    }
+}
+
+#[cfg(test)]
+mod route_param_tests {
+    use super::*;
+
+    fn params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn user_and_search() {
+        let show = Show::from_params(&params(&[("userId", " usr_1 "), ("search", "abc")]));
+        assert_eq!(show.user_id.as_deref(), Some("usr_1"));
+        assert_eq!(show.search.as_deref(), Some("abc"));
+        assert!(show.day.is_none() && show.visit.is_none());
+    }
+
+    #[test]
+    fn day_and_visit() {
+        let show = Show::from_params(&params(&[
+            ("date", "2026-01-02"),
+            ("location", "wrld_1:2"),
+            ("at", "1500"),
+        ]));
+        assert_eq!(show.day.as_deref(), Some("2026-01-02"));
+        assert_eq!(show.visit, Some(("wrld_1:2".to_string(), 1500.)));
+    }
+
+    #[test]
+    fn empty_values_are_ignored() {
+        assert_eq!(
+            Show::from_params(&params(&[("userId", ""), ("date", " ")])),
+            Show::default()
+        );
     }
 }

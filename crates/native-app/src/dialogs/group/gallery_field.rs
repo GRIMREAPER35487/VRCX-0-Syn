@@ -3,9 +3,11 @@
 //! one. The group event and post editors share it.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, ObjectFit, SharedString, Window,
+    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, ObjectFit, ScrollHandle,
+    SharedString, Window,
 };
 use gpui_component::input::InputState;
+use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use serde_json::Value;
 use vrcx_0_application::remote::{MediaFileListParams, MediaFileTag};
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
@@ -13,6 +15,7 @@ use vrcx_0_native_kit::forms::{field, label};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::AnimatedImage;
 use vrcx_0_native_kit::input::{input_state, TextInput};
+use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::photos_tab::raw_image;
@@ -114,10 +117,14 @@ impl GalleryField {
                             .iter()
                             .rev()
                             .filter_map(|row| {
-                                let id = [s(Some(row), "id"), s(Some(row), "fileId")]
-                                    .into_iter()
-                                    .find(|v| !v.is_empty())?
-                                    .to_string();
+                                let id = [
+                                    s(Some(row), "id"),
+                                    s(Some(row), "fileId"),
+                                    s(Some(row), "file_id"),
+                                ]
+                                .into_iter()
+                                .find(|v| !v.is_empty())?
+                                .to_string();
                                 let raw = raw_image(row);
                                 let image = if raw.is_empty() {
                                     String::new()
@@ -141,8 +148,64 @@ impl GalleryField {
     }
 }
 
+/// A `max-h-*` `overflow-auto` box that scrolls smoothly and shows the kit's
+/// scrollbar (a `ScrollArea` needs a fixed height, a max height does not
+/// give it one).
+pub(super) fn smooth_box(
+    id: SharedString,
+    max_height: f32,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let handle = window
+        .use_keyed_state((ElementId::from(id.clone()), "scroll"), cx, |_, _| {
+            ScrollHandle::new()
+        })
+        .read(cx)
+        .clone();
+    let thumb = theme(cx).palette().get("border");
+    div()
+        .relative()
+        .max_h(px(max_height))
+        .child(
+            div()
+                .id((ElementId::from(id.clone()), "viewport"))
+                .max_h(px(max_height))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(content),
+        )
+        .child(smooth_wheel(
+            (ElementId::from(id.clone()), "smooth"),
+            ScrollTarget::Handle(handle.clone()),
+            window,
+            cx,
+        ))
+        .child(
+            div().absolute().inset_0().child(
+                Scrollbar::new(&handle)
+                    .axis(ScrollbarAxis::Vertical)
+                    .id((ElementId::from(id), "bar"))
+                    .mode(ScrollbarMode::Always)
+                    .viewport_from_layout()
+                    .styles(move |s| {
+                        let t = move |t: gpui_component::scroll::ScrollbarThumbStyle| {
+                            t.bg(thumb).width(px(7.)).inset(px(1.)).radius(px(3.5))
+                        };
+                        s.track(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                            .track_hover(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                            .track_active(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                            .thumb(t)
+                            .thumb_hover(t)
+                            .thumb_active(t)
+                    }),
+            ),
+        )
+}
+
 impl Render for GalleryField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let current = self.image_id(cx);
@@ -219,6 +282,13 @@ impl Render for GalleryField {
                 .child(note)
                 .into_any_element()
         } else {
+            // `grid max-h-56 grid-cols-4 gap-2 overflow-auto rounded-md border
+            // p-2 sm:grid-cols-6`.
+            let columns = if f32::from(window.viewport_size().width) >= 640. {
+                6
+            } else {
+                4
+            };
             let tiles = self.options.iter().enumerate().map(|(i, option)| {
                 let selected = option.id == current;
                 let pick = this.clone();
@@ -228,7 +298,9 @@ impl Render for GalleryField {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(72.))
+                    .w_full()
+                    .min_w_0()
+                    .aspect_ratio(1.)
                     .overflow_hidden()
                     .rounded(radius_md())
                     .border(px(if selected { 2. } else { 1. }))
@@ -252,23 +324,27 @@ impl Render for GalleryField {
                             option.image.clone(),
                         )
                         .fit(ObjectFit::Cover)
-                        .size_hint(72.),
+                        .size_hint(96.),
                     )
                 }
             });
-            div()
-                .id(SharedString::from(format!("{}-grid", self.key)))
-                .flex()
-                .flex_wrap()
+            let grid = div()
+                .grid()
+                .grid_cols(columns)
                 .gap(px(8.))
-                .max_h(px(224.))
-                .overflow_y_scroll()
                 .p(px(8.))
-                .rounded(radius_md())
-                .border_1()
-                .border_color(p.get("border"))
-                .children(tiles)
-                .into_any_element()
+                .children(tiles);
+            smooth_box(
+                SharedString::from(format!("{}-grid", self.key)),
+                224.,
+                grid,
+                window,
+                cx,
+            )
+            .rounded(radius_md())
+            .border_1()
+            .border_color(p.get("border"))
+            .into_any_element()
         };
         field()
             .child(label(t("table.import.image", cx), cx))

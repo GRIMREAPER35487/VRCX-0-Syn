@@ -13,7 +13,12 @@ mod calls;
 mod two_factor;
 mod view;
 
-use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Subscription, Window};
+use std::time::Duration;
+
+use gpui::{
+    div, prelude::*, AnyElement, App, AsyncApp, Context, Entity, Global, SharedString,
+    Subscription, Window,
+};
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_application::auth::LoginSessionStartInput;
 use vrcx_0_native_kit::i18n::t;
@@ -23,6 +28,37 @@ use vrcx_0_native_kit::panels::ToastKind;
 use crate::entity::actions::toast;
 use crate::session::Session;
 use crate::shell::Shell;
+
+/// `sessionStore.databaseReady`: false until the database upgrade flow
+/// (`dialogs::system::database_upgrade::initialize`) says the database is
+/// usable. Sign-in and the startup auto-login wait for it.
+#[derive(Default)]
+struct DatabaseReady(bool);
+
+impl Global for DatabaseReady {}
+
+/// `setSessionState({ databaseReady })`; the login page follows it.
+pub fn set_database_ready(ready: bool, cx: &mut App) {
+    cx.set_global(DatabaseReady(ready));
+}
+
+/// `databaseReady`.
+pub fn database_ready(cx: &App) -> bool {
+    cx.try_global::<DatabaseReady>().is_some_and(|g| g.0)
+}
+
+/// Resolves once `databaseReady` is true: the startup auto-login's wait
+/// (`isAutoLoginStartBlocked` while `!databaseReady`).
+pub async fn wait_database_ready(cx: &mut AsyncApp) {
+    loop {
+        if cx.update(|cx| database_ready(cx)) {
+            return;
+        }
+        cx.background_executor()
+            .timer(Duration::from_millis(100))
+            .await;
+    }
+}
 
 /// One saved account (`SavedCredentialRecord`).
 #[derive(Clone, Debug, PartialEq)]
@@ -111,6 +147,8 @@ impl LoginPage {
             this.load_accounts(cx);
             cx.notify();
         })];
+        // `databaseReady` changing enables or disables the controls.
+        subs.push(cx.observe_global::<DatabaseReady>(|_, cx| cx.notify()));
         for (state, is_password) in [(&username, false), (&password, true)] {
             subs.push(cx.subscribe_in(
                 state,
@@ -170,10 +208,28 @@ impl LoginPage {
         cx.notify();
     }
 
-    /// `isAuthBusy`: the controls are disabled.
+    /// `isAuthBusy`: the controls are disabled (`isDatabaseBlocked` is
+    /// `!databaseReady`).
     pub(crate) fn auth_busy(&self, cx: &gpui::App) -> bool {
         let session = self.session.read(cx);
-        self.busy != Busy::Idle || session.auto_login || session.backend.is_none()
+        !database_ready(cx)
+            || self.busy != Busy::Idle
+            || session.auto_login
+            || session.backend.is_none()
+    }
+
+    /// The `!databaseReady` guard every sign-in starts with: the error
+    /// toast and true while the database is still starting up.
+    pub(crate) fn database_pending(&self, cx: &mut Context<Self>) -> bool {
+        if database_ready(cx) {
+            return false;
+        }
+        toast(
+            ToastKind::Error,
+            t("common.status.database_initialization_is_still_pending", cx),
+            cx,
+        );
+        true
     }
 
     /// `getSavedAuthSnapshot`.

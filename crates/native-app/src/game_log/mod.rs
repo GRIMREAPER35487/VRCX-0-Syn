@@ -1517,15 +1517,17 @@ impl GameLogPage {
         }
         // `resolveNoHistoryCopy`: the log is readable on this system.
         let disabled = self.session.read(cx).pref_bool("gameLogDisabled", false);
-        let (description, action) = if disabled {
+        let (description, action, setting) = if disabled {
             (
                 "empty_state.game_log_disabled_description",
                 "empty_state.game_log_enable_action",
+                "advanced.storage.gamelog",
             )
         } else {
             (
                 "empty_state.game_log_description",
                 "view.settings.advanced.advanced_ui.import_recovery.game_log.label",
+                "advanced.import-recovery.gamelog-import",
             )
         };
         Empty::new(t("empty_state.game_log_title", cx))
@@ -1536,10 +1538,14 @@ impl GameLogPage {
                 Button::new("gl-empty-action", t(action, cx))
                     .variant(ButtonVariant::Outline)
                     .size(vrcx_0_native_kit::components::ButtonSize::Sm)
-                    .on_click(|_, window, cx| {
-                        // `navigate(getSettingDeepLinkPath(...))`: the
-                        // settings page (no deep link to the card yet).
-                        actions::navigate("settings".into(), window, cx)
+                    .on_click(move |_, window, cx| {
+                        // `navigate(getSettingDeepLinkPath(settingId))`.
+                        crate::route_params::navigate_with(
+                            "settings",
+                            &[("tab", "advanced"), ("setting", setting)],
+                            window,
+                            cx,
+                        )
                     }),
             )
             .into_any_element()

@@ -12,8 +12,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    div, list, prelude::*, px, AnyElement, App, ElementId, FocusHandle, FontWeight, ListAlignment,
-    ListOffset, ListState, SharedString, Window,
+    div, list, prelude::*, px, AnyElement, App, ElementId, FocusHandle, FontWeight, Hsla,
+    ListAlignment, ListOffset, ListState, SharedString, Window,
 };
 
 use crate::components::{icon, text_sm, text_xs};
@@ -179,6 +179,8 @@ impl VirtualListState {
 
 type RowFn = Rc<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A row's tint (a row class name's background), by row index.
+type RowTint = Rc<dyn Fn(usize, &Palette) -> Option<Hsla>>;
 
 struct Latest {
     label: SharedString,
@@ -199,6 +201,7 @@ pub struct VirtualList {
     footer: Option<AnyElement>,
     empty: Option<AnyElement>,
     striped: bool,
+    tint: Option<RowTint>,
     surface: &'static str,
     min_width: Option<f32>,
     has_more: bool,
@@ -224,6 +227,7 @@ impl VirtualList {
             footer: None,
             empty: None,
             striped: false,
+            tint: None,
             surface: "vrcx-0-main-content-surface",
             min_width: None,
             has_more: false,
@@ -255,6 +259,14 @@ impl VirtualList {
     /// The striped-tables preference (`is-striped-table`).
     pub fn striped(mut self, striped: bool) -> Self {
         self.striped = striped;
+        self
+    }
+
+    /// `rowClassName`: a background tint per row (the feed's new rows, the
+    /// friend and favorite highlights). It shows over the stripes; hover
+    /// still takes over.
+    pub fn row_tint(mut self, f: impl Fn(usize, &Palette) -> Option<Hsla> + 'static) -> Self {
+        self.tint = Some(Rc::new(f));
         self
     }
 
@@ -343,13 +355,20 @@ impl RenderOnce for VirtualList {
             let row = self.row.clone();
             let footer = Rc::new(Cell::new(self.footer));
             let striped = self.striped;
+            let tint = self.tint.clone();
             let pal = p.clone();
             let rows = list(state.list.clone(), move |ix, window, cx| {
                 if ix >= count {
                     return list_footer(footer.take(), &pal);
                 }
                 let content = row(ix, window, cx);
-                list_row(ix, striped, content, &pal)
+                list_row(
+                    ix,
+                    striped,
+                    tint.as_ref().and_then(|f| f(ix, &pal)),
+                    content,
+                    &pal,
+                )
             })
             .size_full();
             rows.into_any_element()
@@ -498,7 +517,13 @@ pub fn row_content(row_height: f32) -> gpui::Div {
 /// striped surface. Like the web's `h-10 border-b` (39px and a line), the
 /// row's content is one pixel shorter than the row: draw it 39px tall for
 /// the 40px rows (31px for compact).
-fn list_row(ix: usize, striped: bool, content: AnyElement, p: &Palette) -> AnyElement {
+fn list_row(
+    ix: usize,
+    striped: bool,
+    tint: Option<Hsla>,
+    content: AnyElement,
+    p: &Palette,
+) -> AnyElement {
     let divider = p.get(if striped {
         "vrcx-0-table-striped-divider"
     } else {
@@ -513,6 +538,7 @@ fn list_row(ix: usize, striped: bool, content: AnyElement, p: &Palette) -> AnyEl
         .when(striped && ix % 2 == 1, |el| {
             el.bg(p.get("vrcx-0-table-row-striped-surface"))
         })
+        .when_some(tint, |el, tint| el.bg(tint))
         .hover(move |s| s.bg(hover))
         .child(content)
         .into_any_element()

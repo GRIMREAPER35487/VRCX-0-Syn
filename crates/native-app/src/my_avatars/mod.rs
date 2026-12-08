@@ -378,6 +378,15 @@ impl MyAvatarsPage {
         let locked = layout
             .and_then(|l| l.get("locked"))
             .and_then(Value::as_bool);
+        let order: Option<Vec<String>> = layout
+            .and_then(|l| l.get("order"))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .map(String::from)
+                    .collect()
+            });
         let size = layout
             .and_then(|l| l.get("pageSize"))
             .and_then(Value::as_i64);
@@ -398,6 +407,9 @@ impl MyAvatarsPage {
             }
             if let Some(locked) = locked {
                 t.set_order_locked(locked);
+            }
+            if let Some(order) = &order {
+                t.set_column_order(order);
             }
             if let Some(c) = COLUMN_IDS.iter().position(|id| *id == sort_id) {
                 t.set_sort(c, Some(if sort_desc { Sort::Desc } else { Sort::Asc }));
@@ -432,6 +444,7 @@ impl MyAvatarsPage {
             "hidden": hidden,
             "widths": widths,
             "locked": t.order_locked(),
+            "order": t.column_order_ids().iter().map(ToString::to_string).collect::<Vec<_>>(),
             "pageSize": self.page_size,
         })
         .to_string()

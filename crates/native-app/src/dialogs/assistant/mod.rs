@@ -46,7 +46,7 @@ use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::host;
 use super::settings_llm_endpoints::assistant_call;
-use crate::entity::actions::{navigate, toast, EntityActions};
+use crate::entity::actions::{toast, EntityActions};
 use crate::session::Session;
 use composer::MentionQuery;
 use logic::{effective_reasoning_effort, model_reasoning, show_reasoning_effort};
@@ -996,21 +996,21 @@ impl AssistantDialog {
         .detach();
     }
 
-    /// `setOpen(false)` and `navigate(...)`.
-    pub(super) fn close_and_navigate(
+    /// `setOpen(false)` and `navigate(`${page}?${params}`)`.
+    pub(super) fn close_and_navigate_with(
         &mut self,
         key: &str,
+        params: &[(&str, &str)],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         host::close(DIALOG, window, cx);
-        navigate(key.to_string(), window, cx);
+        crate::route_params::navigate_with(key, params, window, cx);
     }
 
-    /// `openAssistantSettings`: `/settings?tab=ai`. The native settings page
-    /// has no tab parameter, so it opens on its first tab.
+    /// `openAssistantSettings`: `/settings?tab=ai`.
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_and_navigate("settings", window, cx);
+        self.close_and_navigate_with("settings", &[("tab", "ai")], window, cx);
     }
 
     // --------------------------------------------------------- Events

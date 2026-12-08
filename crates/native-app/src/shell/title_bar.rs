@@ -477,6 +477,7 @@ impl Shell {
                 ))
                 // `runRestartApplication`: a new copy, then quit.
                 .entry(Item::new(t("app_menu.restart", cx)).on_select(|_, cx| {
+                    crate::platform::single_instance::release();
                     if let Ok(exe) = std::env::current_exe() {
                         if std::process::Command::new(exe).spawn().is_ok() {
                             cx.quit();
@@ -508,7 +509,16 @@ impl Shell {
             .entry(Item::new("GitHub").on_select(link(LINK_GITHUB)))
             .entry(Item::new("Discord").on_select(link(LINK_DISCORD)))
             .separator()
-            .entry(Item::new(t("app_menu.about", cx)).shortcut(env!("CARGO_PKG_VERSION")));
+            .entry(
+                Item::new(t("app_menu.about", cx))
+                    .shortcut(env!("CARGO_PKG_VERSION"))
+                    .on_select({
+                        let session = self.session.clone();
+                        move |window: &mut Window, cx: &mut App| {
+                            crate::dialogs::system::open_about(&session, window, cx)
+                        }
+                    }),
+            );
             div()
                 .h_full()
                 .flex_none()

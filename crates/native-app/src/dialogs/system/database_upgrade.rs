@@ -290,11 +290,17 @@ pub fn initialize(
     window: &mut Window,
     cx: &mut App,
 ) {
+    // `databaseReady` is false until the flow says otherwise: the login
+    // page and the startup auto-login wait for it (`crate::auth`).
+    crate::auth::set_database_ready(false, cx);
     let flow = Flow {
         session: session.clone(),
         dialog: cx.new(|_| DatabaseUpgradeDialog::new()),
         handle: window.window_handle(),
-        ready: Arc::new(ready),
+        ready: Arc::new(move |is_ready, cx| {
+            crate::auth::set_database_ready(is_ready, cx);
+            ready(is_ready, cx);
+        }),
     };
     flow.dialog.update(cx, |d, _| d.flow = Some(flow.clone()));
     flow.initialize(cx);

@@ -24,7 +24,6 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 
 use super::WorldDialog;
-use crate::entity::actions::image_preview;
 use crate::entity::text::date_prefs;
 
 /// `ScreenshotGridDensity` `compact`: `cardMinWidth`, `cardHeight`,
@@ -269,12 +268,20 @@ fn card(
                 .child(date),
         );
     let path = item.path.clone();
-    let file_name = item.file_name.clone();
     TileShell::new(format!("world-shot-{}", item.path), false, cx)
         .on_activate(move |window, cx| {
-            // `onOpenScreenshot`: the screenshot's own page; here its full
-            // image in the app's preview.
-            image_preview((path.clone(), file_name.clone()), window, cx);
+            // `openScreenshotMetadata`: `closeDialog()`, then the screenshot
+            // page with `?path=`.
+            if path.is_empty() {
+                return;
+            }
+            super::super::host::close(super::DIALOG_ID, window, cx);
+            crate::route_params::navigate_with(
+                "tool-screenshot-metadata",
+                &[("path", path.as_str())],
+                window,
+                cx,
+            );
         })
         .w_full()
         .h(px(CARD_HEIGHT))

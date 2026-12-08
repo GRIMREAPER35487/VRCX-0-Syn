@@ -455,7 +455,9 @@ impl Rows {
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Xs)
                     .on_click(move |_, window, cx| {
-                        let _ = dialog.update(cx, |d, cx| d.close_and_navigate(page, window, cx));
+                        let _ = dialog.update(cx, |d, cx| {
+                            d.close_and_navigate_with(page, &[("export", "1")], window, cx)
+                        });
                     }),
             );
         }
@@ -669,6 +671,7 @@ impl Rows {
         let p = theme(cx).palette().clone();
         let thumbs = images.into_iter().flatten().map(|(path, thumb)| {
             let dialog = self.dialog.clone();
+            let open_path = path.clone();
             let tile = div()
                 .id(SharedString::from(format!("shot-{path}")))
                 .flex()
@@ -681,7 +684,12 @@ impl Rows {
                 .cursor_pointer()
                 .on_click(move |_, window, cx| {
                     let _ = dialog.update(cx, |d, cx| {
-                        d.close_and_navigate("tool-screenshot-metadata", window, cx)
+                        d.close_and_navigate_with(
+                            "tool-screenshot-metadata",
+                            &[("path", open_path.as_str())],
+                            window,
+                            cx,
+                        )
                     });
                 });
             div().flex_none().w(px(132.)).h(px(88.)).child(match thumb {
@@ -694,6 +702,7 @@ impl Rows {
             })
         });
         let dialog = self.dialog.clone();
+        let filter = strip.filter.to_string();
         div()
             .flex()
             .flex_col()
@@ -721,8 +730,14 @@ impl Rows {
                 .size(ButtonSize::Xs)
                 .text_color(p.get("muted-foreground"))
                 .on_click(move |_, window, cx| {
+                    let filter = filter.clone();
                     let _ = dialog.update(cx, |d, cx| {
-                        d.close_and_navigate("tool-screenshot-metadata", window, cx)
+                        d.close_and_navigate_with(
+                            "tool-screenshot-metadata",
+                            &[("filter", filter.as_str())],
+                            window,
+                            cx,
+                        )
                     });
                 }),
             )

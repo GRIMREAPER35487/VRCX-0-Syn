@@ -119,6 +119,8 @@ struct Layout {
     hidden: Vec<bool>,
     widths: Vec<f32>,
     locked: bool,
+    /// `columnOrder`: the column ids in display order.
+    order: Vec<String>,
 }
 
 /// `usePlayerListGroupRoles`' state.
@@ -1178,6 +1180,20 @@ impl PlayerListPage {
                 table.set_sort(c, Some(if sort.1 { Sort::Desc } else { Sort::Asc }));
             }
             table.set_order_locked(locked);
+            // `sanitizeTableColumnOrder`: the known ids, in the stored order.
+            let order: Vec<&str> = saved
+                .get("columnOrder")
+                .and_then(Value::as_array)
+                .map(|list| {
+                    list.iter()
+                        .filter_map(Value::as_str)
+                        .filter(|id| (0..COLUMN_COUNT).any(|c| column_id(c) == *id))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !order.is_empty() {
+                table.set_column_order(&order);
+            }
             cx.notify();
         });
         self.layout_saved = Some(self.layout_now(cx));
@@ -1193,6 +1209,11 @@ impl PlayerListPage {
             hidden: (0..COLUMN_COUNT).map(|c| table.is_hidden(c)).collect(),
             widths: (0..COLUMN_COUNT).map(|c| table.width(c)).collect(),
             locked: table.order_locked(),
+            order: table
+                .column_order_ids()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
         }
     }
 
@@ -1236,6 +1257,7 @@ impl PlayerListPage {
                 "hidden": hidden,
                 "widths": widths,
                 "columnOrderLocked": now.locked,
+                "columnOrder": now.order,
             })
             .to_string();
             session.update(cx, |s, cx| s.set_config(vec![(LAYOUT_KEY, json)], cx));

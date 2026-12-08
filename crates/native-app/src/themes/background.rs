@@ -128,6 +128,7 @@ impl ThemesPage {
         }
         self.write_config(CONFIG_DECORATION, String::new(), cx);
         self.decoration_url.clear();
+        super::apply::set_decoration("", cx);
     }
 
     /// `setBackgroundImageDecoration`.
@@ -146,6 +147,7 @@ impl ThemesPage {
             );
         }
         self.write_config(CONFIG_DECORATION, url.clone(), cx);
+        super::apply::set_decoration(&url, cx);
         self.decoration_url = url;
         cx.notify();
     }
@@ -220,6 +222,7 @@ impl ThemesPage {
     /// `updateScrim`: kept in config.
     fn update_scrim(&mut self, level: &'static str, cx: &mut Context<Self>) {
         self.scrim = level.to_string();
+        super::apply::set_scrim(level, cx);
         self.write_config(CONFIG_SCRIM, level.to_string(), cx);
         cx.notify();
     }

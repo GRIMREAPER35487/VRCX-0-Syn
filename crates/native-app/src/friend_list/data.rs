@@ -9,7 +9,7 @@ use gpui::{App, Context};
 use serde_json::Value;
 use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput};
 use vrcx_0_core::OwnerId;
-use vrcx_0_native_kit::data_table::Sort;
+use vrcx_0_native_kit::data_table::{Sort, TableLayout};
 
 use super::rows::{
     aggregate_user_stats, build_row, filter_rows, normalize_id, Bio, Extra, FriendRow, Stats,
@@ -246,6 +246,12 @@ impl FriendListPage {
                         }
                     }
                     t.set_order_locked(layout.locked);
+                    if !layout.order.is_empty() {
+                        t.set_column_order(&layout.order);
+                    }
+                    for (id, width) in &layout.sizing {
+                        t.set_width_of(id, *width as f32);
+                    }
                     if let Some((id, desc)) = &layout.sort {
                         if let Some(c) = COLUMN_IDS.iter().position(|c| c == id) {
                             t.set_sort(c, Some(if *desc { Sort::Desc } else { Sort::Asc }));
@@ -261,10 +267,13 @@ impl FriendListPage {
 
     fn current_layout(&self, cx: &App) -> SavedLayout {
         let t = self.table.read(cx);
+        let table = TableLayout::capture(t);
         SavedLayout {
             hidden: hidden_columns(t),
             sort: sort_of(t),
             locked: t.order_locked(),
+            order: table.column_order,
+            sizing: table.column_sizing,
         }
     }
 

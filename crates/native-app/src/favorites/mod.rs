@@ -149,6 +149,8 @@ pub struct FavoritesPage {
     pub(crate) sortable: Entity<SortableState>,
     pub(crate) rail_sortable: Entity<SortableState>,
     pub(crate) coachmark_open: bool,
+    /// `?export=1`: open the export dialog once the favorites are loaded.
+    pub(crate) export_requested: bool,
     pub(crate) focus: FocusHandle,
     roster_revision: u64,
     /// `Session::favorites_revision` last seen.
@@ -263,6 +265,7 @@ impl FavoritesPage {
             sortable,
             rail_sortable,
             coachmark_open: false,
+            export_requested: false,
             focus: cx.focus_handle(),
             roster_revision,
             favorites_revision,
@@ -482,6 +485,18 @@ impl FavoritesPage {
 
 impl Render for FavoritesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `?export=1` (`useFavoriteExportDeepLink`), read once. The dialog
+        // opens once the favorites have loaded, like the toolbar's Export.
+        let route = format!("favorite-{}s", self.kind.key());
+        if let Some(params) = crate::route_params::take(&route, cx) {
+            self.export_requested |= params.get("export").map(String::as_str) == Some("1");
+        }
+        if self.export_requested
+            && (!self.view.all_items.is_empty() || matches!(self.status, LoadStatus::Ready))
+        {
+            self.export_requested = false;
+            self.open_export(window, cx);
+        }
         let toolbar = self.toolbar(cx);
         let rail = self.rail(cx);
         let content = self.content(window, cx);

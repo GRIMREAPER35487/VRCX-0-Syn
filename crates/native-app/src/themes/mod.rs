@@ -5,9 +5,11 @@
 //!
 //! Appearance reads and writes the same config as the WebView app
 //! (`ThemeMode`, `VRCX_themeColor`, the community theme and background
-//! image state in the host). The native kit paints light and dark only, so
-//! a community theme's CSS, custom CSS, the accent colour and the
-//! background image are stored but not drawn natively yet.
+//! image state in the host). [`apply`] draws it: the accent colour, a
+//! community theme's and the custom CSS's colour variables (through
+//! [`css`]) and the background image with its scrim become palette
+//! overrides in the kit, and the image itself a layer behind the shell
+//! ([`background_layer`]).
 //!
 //! The community catalog and its download counts are fetched like
 //! `loadCatalog` / `loadCommunityThemeStats`. Install, update, update all
@@ -15,12 +17,17 @@
 //! available toast lives in [`update`]. The local theme preview is part of dev builds only
 //! (`isDevToolsBuild`), which this app is not.
 
+pub mod apply;
 mod background;
 mod community;
+mod css;
 mod detail;
 mod logic;
+pub(crate) use logic::{PROFILE_BACKGROUND_ASSET_URL, PROFILE_BACKGROUND_FILES};
 pub mod update;
 mod view;
+
+pub use apply::{background_layer, main_content_background_layer};
 
 use gpui::{
     div, prelude::*, px, AnyElement, Context, Entity, FocusHandle, Subscription, Window,
@@ -361,6 +368,7 @@ impl ThemesPage {
             return;
         }
         self.theme_mode = mode.to_string();
+        apply::set_theme_mode(mode, cx);
         let mut entries = vec![(CONFIG_THEME_MODE, mode.to_string())];
         if mode != "system" && mode != "light" {
             entries.push(("lastDarkTheme", mode.to_string()));
@@ -374,7 +382,10 @@ impl ThemesPage {
                 _ => Mode::Dark,
             },
         };
-        set_mode(resolved, Some(window), cx);
+        // A background image fixes dark: the saved mode comes back with it.
+        if !apply::mode_forced(cx) {
+            set_mode(resolved, Some(window), cx);
+        }
         cx.notify();
     }
 
@@ -385,6 +396,7 @@ impl ThemesPage {
         }
         let color = normalize_theme_color(color);
         self.theme_color = color.clone();
+        apply::set_theme_color(&color, cx);
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(CONFIG_THEME_COLOR, color)], cx)
         });
@@ -411,6 +423,7 @@ impl ThemesPage {
     /// `setCommunityThemeAccentOverride`.
     fn update_accent_override(&mut self, value: bool, cx: &mut Context<Self>) {
         self.accent_override = value;
+        apply::set_accent_override(value, cx);
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(CONFIG_ACCENT_OVERRIDE, value.to_string())], cx)
         });

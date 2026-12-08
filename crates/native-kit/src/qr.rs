@@ -1,7 +1,51 @@
-//! A small QR code encoder (`QRCodeSVG` in `DeviceLoginQrCode`): byte mode,
+//! QR codes: a small encoder (`QRCodeSVG` in `DeviceLoginQrCode`): byte mode,
 //! error correction level L (the component's default), versions 1 to 10,
 //! the mask with the lowest penalty. The native app has no QR crate, and
-//! the device verification URL is short.
+//! the device verification URL is short. `qr_view` draws a symbol.
+
+use gpui::{canvas, div, point, prelude::*, px, size, Bounds, IntoElement};
+
+use crate::theme::radius_lg;
+
+/// `QRCodeSVG` in a `rounded-lg bg-white p-2.5` box: `size_px` is the symbol
+/// edge (the box adds 10px padding on each side).
+pub fn qr_view(code: &QrCode, size_px: f32) -> impl IntoElement {
+    let code = code.clone();
+    div()
+        .flex_none()
+        .rounded(radius_lg())
+        .bg(gpui::white())
+        .p(px(10.))
+        .child(
+            canvas(
+                |_, _, _| (),
+                move |bounds: Bounds<gpui::Pixels>, _, window, _| {
+                    let cell = f32::from(bounds.size.width) / code.size as f32;
+                    for y in 0..code.size {
+                        let mut x = 0;
+                        while x < code.size {
+                            if !code.dark(x, y) {
+                                x += 1;
+                                continue;
+                            }
+                            let start = x;
+                            while x < code.size && code.dark(x, y) {
+                                x += 1;
+                            }
+                            let origin = point(
+                                bounds.origin.x + px(start as f32 * cell),
+                                bounds.origin.y + px(y as f32 * cell),
+                            );
+                            // A hair over so neighbouring rows do not show seams.
+                            let run = size(px((x - start) as f32 * cell), px(cell + 0.5));
+                            window.paint_quad(gpui::fill(Bounds::new(origin, run), gpui::black()));
+                        }
+                    }
+                },
+            )
+            .size(px(size_px)),
+        )
+}
 
 /// Error correction codewords per block, by version (index 0 unused).
 const EC_PER_BLOCK: [usize; 11] = [0, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18];
@@ -38,7 +82,7 @@ const MAX_VERSION: usize = 10;
 
 /// An encoded symbol: `size` x `size` modules, `true` dark.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct QrCode {
+pub struct QrCode {
     pub size: usize,
     modules: Vec<bool>,
 }
@@ -89,7 +133,7 @@ fn gf_mul(a: u8, b: u8, exp: &[u8; 256], log: &[u8; 256]) -> u8 {
 }
 
 /// The `degree` error correction codewords of `data`.
-pub(crate) fn reed_solomon(data: &[u8], degree: usize) -> Vec<u8> {
+pub fn reed_solomon(data: &[u8], degree: usize) -> Vec<u8> {
     let (exp, log) = gf_tables();
     // The generator polynomial: (x - a^0)(x - a^1)...
     let mut generator = vec![1u8];
@@ -398,7 +442,7 @@ fn mask_flips(mask: usize, x: usize, y: usize) -> bool {
 }
 
 /// The 15 format bits for level L and `mask` (BCH(15,5), masked).
-pub(crate) fn format_bits(mask: usize) -> u32 {
+pub fn format_bits(mask: usize) -> u32 {
     let data = (0b01u32 << 3) | mask as u32;
     let mut rem = data;
     for _ in 0..10 {
@@ -408,7 +452,7 @@ pub(crate) fn format_bits(mask: usize) -> u32 {
 }
 
 /// The 18 version information bits (BCH(18,6)).
-pub(crate) fn version_info(version: usize) -> u32 {
+pub fn version_info(version: usize) -> u32 {
     let mut rem = version as u32;
     for _ in 0..12 {
         rem = (rem << 1) ^ ((rem >> 11) * 0x1F25);
@@ -418,7 +462,7 @@ pub(crate) fn version_info(version: usize) -> u32 {
 
 /// Encodes `text` as a QR code; `None` when it is longer than version 10
 /// holds.
-pub(crate) fn encode(text: &str) -> Option<QrCode> {
+pub fn encode(text: &str) -> Option<QrCode> {
     let bytes = text.as_bytes();
     let version = pick_version(bytes.len())?;
     let codewords = interleaved(&data_codewords(bytes, version), version);

@@ -321,11 +321,11 @@ pub fn directory_from_path(path: &str) -> String {
 pub const SCRIM_LEVELS: [&str; 3] = ["subtle", "balanced", "clear"];
 
 /// `profileBackgroundAssetUrl`.
-const PROFILE_BACKGROUND_ASSET_URL: &str =
+pub const PROFILE_BACKGROUND_ASSET_URL: &str =
     "https://assets.vrchat.com/www/profile_decorations/profile_backgrounds/";
 
 /// `profileBackgroundFileList`.
-const PROFILE_BACKGROUND_FILES: [(&str, &str); 34] = [
+pub const PROFILE_BACKGROUND_FILES: [(&str, &str); 34] = [
     ("grid", "BG_Grid.png"),
     ("filigree", "BG_Cascade.png"),
     ("bit-mountain", "BG_GRID_BITS.png"),

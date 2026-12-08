@@ -134,6 +134,10 @@ pub struct SavedLayout {
     pub hidden: Vec<String>,
     pub sort: Option<(String, bool)>,
     pub locked: bool,
+    /// `columnOrder`: every column id, in display order.
+    pub order: Vec<String>,
+    /// `columnSizing`: whole-pixel widths by column id.
+    pub sizing: std::collections::BTreeMap<String, u32>,
 }
 
 impl SavedLayout {
@@ -161,6 +165,7 @@ impl SavedLayout {
                     entry.get("desc").and_then(Value::as_bool).unwrap_or(false),
                 )
             });
+        let table = vrcx_0_native_kit::data_table::TableLayout::from_value(&value);
         Self {
             hidden: sanitize_hidden(&hidden),
             sort,
@@ -168,6 +173,8 @@ impl SavedLayout {
                 .get("columnOrderLocked")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            order: table.column_order,
+            sizing: table.column_sizing,
         }
     }
 
@@ -180,6 +187,8 @@ impl SavedLayout {
             "hidden": self.hidden,
             "sorting": [{ "id": id, "desc": desc }],
             "columnOrderLocked": self.locked,
+            "columnOrder": self.order,
+            "columnSizing": self.sizing,
         })
         .to_string()
     }
@@ -241,6 +250,8 @@ mod tests {
             hidden: vec!["avatar".into()],
             sort: Some(("lastSeen".into(), false)),
             locked: true,
+            order: vec!["avatar".into(), "friendNumber".into()],
+            sizing: [("avatar".to_string(), 64)].into(),
         };
         assert_eq!(SavedLayout::parse(&layout.to_json()), layout);
         assert_eq!(SavedLayout::parse("not json"), SavedLayout::default());

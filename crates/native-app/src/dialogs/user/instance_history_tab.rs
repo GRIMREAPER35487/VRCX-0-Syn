@@ -40,7 +40,7 @@ use super::UserDialog;
 use crate::dialogs::instance_history::details::DetailsPanel;
 use crate::dialogs::instance_history::rows::{format_count, matches_search, InstanceRow, LIMIT};
 use crate::dialogs::instance_history::UserNames;
-use crate::entity::actions::{self, copy_text, navigate, toast};
+use crate::entity::actions::{self, copy_text, toast};
 use crate::entity::instance::{InstanceActionBar, InstanceTarget};
 use crate::entity::location::Location;
 use crate::entity::text::date_prefs;
@@ -579,8 +579,9 @@ impl HistoryTab {
             format!("{matched}/{}", self.rows.len())
         };
         let open_label = t("view.instance_history.action.open_full", cx);
-        // `closeDialog(); navigate('/instance-history?scope=user&id=…&q=…')`:
-        // the history page has no scope parameter from here yet.
+        // `closeDialog(); navigate('/instance-history?scope=user&id=…&q=…')`.
+        let user_id = self.user_id.clone();
+        let query = self.query.trim().to_string();
         let open_full = toolbar_icon_button(
             "user-history-open-full",
             "arrow-up-right",
@@ -590,7 +591,11 @@ impl HistoryTab {
             false,
             move |_, window, cx| {
                 super::super::host::close(super::DIALOG_ID, window, cx);
-                navigate("instance-history".to_string(), window, cx);
+                let mut params = vec![("userId", user_id.as_str())];
+                if !query.is_empty() {
+                    params.push(("search", query.as_str()));
+                }
+                crate::route_params::navigate_with("instance-history", &params, window, cx);
             },
         );
         div()

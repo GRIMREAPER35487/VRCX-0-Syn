@@ -997,6 +997,8 @@ impl Session {
                 });
                 return;
             }
+            // `isAutoLoginStartBlocked`: wait for the database upgrade.
+            crate::auth::wait_database_ready(cx).await;
             let _ = session.update(cx, |s, cx| {
                 s.auth = format!("Logging in as {user}…").into();
                 s.auto_login = true;
@@ -1068,6 +1070,7 @@ impl Session {
             // Tool status the chatbox, tools page and tool dialogs read.
             | "heartRateState"
             | "noteExportStatus"
+            | "screenshotExportProgress"
             | "appLauncherSnapshot"
             | "profileBackupStatus"
             | "profileRestoreProgress"

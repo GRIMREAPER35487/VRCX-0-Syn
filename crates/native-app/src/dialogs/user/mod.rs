@@ -10,9 +10,10 @@
 //! ([`group_moderation`]), report user ([`report`]), the self preference
 //! toggles, edit social status and the fallback avatar entry.
 //!
-//! Not ported: the own-profile editor's languages, media, decorations and
-//! background tabs (the details are `profile_edit`), the instance-history
-//! page's user scope (`instance_history_tab` is its own list), and
+//! The own-profile editor (details, languages, media, decorations and
+//! background tabs) is [`profile_edit`].
+//!
+//! Not ported: the instance-history page's user scope (`instance_history_tab` is its own list), and
 //! `recordRecentAction`.
 //!
 //! It opens on the app's dialog stack ([`super::host`]), under the app's

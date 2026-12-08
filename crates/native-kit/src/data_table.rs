@@ -15,18 +15,26 @@
 //! A dragged column's neighbours slide aside as it passes them (200ms, like
 //! the header's `horizontalListSortingStrategy`), and
 //! [`DataTableState::order_lock`] keeps `columnOrderLocked`.
+//!
+//! The header stays pinned while the rows scroll (it sits above the body's
+//! scroll area; sideways, both move together). Row selection
+//! ([`DataTable::row_select`]) adds a checkbox column with a select-all
+//! header checkbox, [`DataTable::row_tint`] tints rows, and
+//! [`TableLayout`] with [`DataTable::on_layout_change`] /
+//! [`DataTableState::layout_version`] persists the column order, widths,
+//! visibility, order lock and page size in the web's storage shape.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, font, list, prelude::*, px, AnyElement, App, CursorStyle, ElementId, Entity,
+    canvas, div, font, list, prelude::*, px, AnyElement, App, CursorStyle, Div, ElementId, Entity,
     FocusHandle, FontWeight, Hsla, KeyDownEvent, ListAlignment, ListState, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, SharedString, Stateful,
     StyleRefinement, Subscription, TextRun, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -100,6 +108,12 @@ type RowClick<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 type RowTest<T> = Rc<dyn Fn(&T) -> bool>;
 type RowDetail<T> = Rc<dyn Fn(&T, &mut Window, &mut App) -> AnyElement>;
 type RowMenu<T> = Rc<dyn Fn(&T, &App) -> Vec<MenuEntry>>;
+/// A row's background tint (a row class name such as the friend, favorite
+/// or highlight rows'), given the palette.
+type RowTint<T> = Rc<dyn Fn(&T, &Palette) -> Option<Hsla>>;
+type RowToggle<T> = Rc<dyn Fn(&T, bool, &mut Window, &mut App)>;
+type ToggleAll = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+type LayoutChange = Rc<dyn Fn(&TableLayout, &mut Window, &mut App)>;
 
 /// How a column's cells are set (`dataTableStyles.ts`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -341,6 +355,11 @@ pub struct DataTableState<T> {
     surface_width: Rc<std::cell::Cell<f32>>,
     /// `tableDensity === 'compact'`.
     compact: bool,
+    /// Bumped by every change to the column order, widths, visibility,
+    /// order lock or page size (see [`Self::layout_version`]).
+    layout_version: u64,
+    /// The select column's width this frame (0 without row selection).
+    gutter: std::cell::Cell<f32>,
 }
 
 impl<T: 'static> DataTableState<T> {
@@ -368,6 +387,8 @@ impl<T: 'static> DataTableState<T> {
             hinted_width: std::cell::Cell::new(None),
             surface_width: Rc::new(std::cell::Cell::new(0.)),
             compact: false,
+            layout_version: 0,
+            gutter: std::cell::Cell::new(0.),
         };
         s.reorder();
         s
@@ -409,6 +430,9 @@ impl<T: 'static> DataTableState<T> {
     }
     pub fn set_order_locked(&mut self, locked: bool) {
         if self.order_lock.is_some() {
+            if self.order_lock != Some(locked) {
+                self.layout_version += 1;
+            }
             self.order_lock = Some(locked);
             self.dragging = None;
         }
@@ -503,8 +527,16 @@ impl<T: 'static> DataTableState<T> {
         self.page = 0;
     }
     pub fn set_page_size(&mut self, size: usize) {
-        self.page_size = size.max(1);
+        let size = size.max(1);
+        if self.page_size != size {
+            self.layout_version += 1;
+        }
+        self.page_size = size;
         self.page = 0;
+    }
+    /// Rows per page now.
+    pub fn rows_per_page(&self) -> usize {
+        self.page_size
     }
     pub fn previous_page(&mut self) -> bool {
         let can = self.page > 0;
@@ -525,12 +557,19 @@ impl<T: 'static> DataTableState<T> {
         self.widths[column]
     }
     pub fn set_width(&mut self, column: usize, width: f32) {
-        self.widths[column] = self.columns[column].clamp(width);
+        let width = self.columns[column].clamp(width);
+        if self.widths[column] != width {
+            self.layout_version += 1;
+        }
+        self.widths[column] = width;
     }
     pub fn set_hidden(&mut self, column: usize, hidden: bool) {
         // One column always stays.
         if hidden && self.visible().len() <= 1 {
             return;
+        }
+        if self.hidden[column] != hidden {
+            self.layout_version += 1;
         }
         self.hidden[column] = hidden;
     }
@@ -546,6 +585,7 @@ impl<T: 'static> DataTableState<T> {
             if from != to {
                 let c = self.column_order.remove(from);
                 self.column_order.insert(to, c);
+                self.layout_version += 1;
             }
         }
     }
@@ -568,6 +608,88 @@ impl<T: 'static> DataTableState<T> {
         self.hidden.iter_mut().for_each(|h| *h = false);
         self.column_order = (0..self.columns.len()).collect();
         self.slides.borrow_mut().clear();
+        self.layout_version += 1;
+    }
+
+    // ---- Layout persistence (`usePersistedDataTableLayout`)
+
+    /// A counter that changes whenever the column order, widths,
+    /// visibility, order lock or page size do. Pages that persist the
+    /// layout keep the last value they saved and compare it (from a
+    /// `cx.observe` on the state), or use [`DataTable::on_layout_change`].
+    pub fn layout_version(&self) -> u64 {
+        self.layout_version
+    }
+
+    /// Every column's id, in the order the columns were defined.
+    pub fn column_ids(&self) -> Vec<SharedString> {
+        self.columns.iter().map(|c| c.id.clone()).collect()
+    }
+
+    /// Every column's id (hidden ones too) in display order (`columnOrder`).
+    pub fn column_order_ids(&self) -> Vec<SharedString> {
+        self.column_order
+            .iter()
+            .map(|&c| self.columns[c].id.clone())
+            .collect()
+    }
+
+    /// `setColumnOrder`: the listed columns, in that order, first; unknown
+    /// and repeated ids are dropped, and columns not listed follow in their
+    /// current order (TanStack appends them).
+    pub fn set_column_order<S: AsRef<str>>(&mut self, ids: &[S]) {
+        let mut order: Vec<usize> = Vec::with_capacity(self.columns.len());
+        for id in ids {
+            if let Some(c) = self.column_index(id.as_ref()) {
+                if !order.contains(&c) {
+                    order.push(c);
+                }
+            }
+        }
+        for &c in &self.column_order {
+            if !order.contains(&c) {
+                order.push(c);
+            }
+        }
+        if order != self.column_order {
+            self.column_order = order;
+            self.layout_version += 1;
+        }
+    }
+
+    /// Every column's id and width (`columnSizing`), in definition order.
+    pub fn widths_by_id(&self) -> Vec<(SharedString, f32)> {
+        self.columns
+            .iter()
+            .zip(&self.widths)
+            .map(|(c, w)| (c.id.clone(), *w))
+            .collect()
+    }
+
+    /// A column's width by id.
+    pub fn width_of(&self, id: &str) -> Option<f32> {
+        self.column_index(id).map(|c| self.widths[c])
+    }
+
+    /// Sets a column's width by id (clamped to its limits); unknown ids
+    /// are ignored.
+    pub fn set_width_of(&mut self, id: &str, width: f32) {
+        if let Some(c) = self.column_index(id) {
+            self.set_width(c, width);
+        }
+    }
+
+    /// Shows or hides a column by id (`columnVisibility`); columns that
+    /// cannot be hidden and unknown ids are ignored.
+    pub fn set_visible_of(&mut self, id: &str, visible: bool) {
+        if let Some(c) = self.column_index(id).filter(|&c| self.columns[c].hideable) {
+            self.set_hidden(c, !visible);
+        }
+    }
+
+    /// Whether a column is shown, by id.
+    pub fn is_visible_of(&self, id: &str) -> Option<bool> {
+        self.column_index(id).map(|c| !self.hidden[c])
     }
 
     /// Opens or closes the detail row under `row` (an index into `rows`).
@@ -750,6 +872,24 @@ struct RowLook<T> {
     can_expand: Option<RowTest<T>>,
     menu: Option<RowMenu<T>>,
     striped: bool,
+    tint: Option<RowTint<T>>,
+    select: Option<RowSelect<T>>,
+}
+
+/// Row selection controls: a checkbox on each row and the header's
+/// select-all one.
+struct RowSelect<T> {
+    on_row: RowToggle<T>,
+    on_all: ToggleAll,
+}
+
+impl<T> Clone for RowSelect<T> {
+    fn clone(&self) -> Self {
+        Self {
+            on_row: self.on_row.clone(),
+            on_all: self.on_all.clone(),
+        }
+    }
 }
 
 impl<T> Clone for RowLook<T> {
@@ -761,6 +901,8 @@ impl<T> Clone for RowLook<T> {
             can_expand: self.can_expand.clone(),
             menu: self.menu.clone(),
             striped: self.striped,
+            tint: self.tint.clone(),
+            select: self.select.clone(),
         }
     }
 }
@@ -779,6 +921,7 @@ pub struct DataTable<T: 'static> {
     empty_content: Option<AnyElement>,
     footer_start: Option<AnyElement>,
     keys_scope: Option<FocusHandle>,
+    on_layout: Option<LayoutChange>,
     style: StyleRefinement,
 }
 
@@ -797,13 +940,51 @@ impl<T: 'static> DataTable<T> {
                 can_expand: None,
                 menu: None,
                 striped: false,
+                tint: None,
+                select: None,
             },
             empty: SharedString::default(),
             empty_content: None,
             footer_start: None,
             keys_scope: None,
+            on_layout: None,
             style: StyleRefinement::default(),
         }
+    }
+    /// A background tint per row (a row class name: friend, favorite or
+    /// highlight rows). Selected rows keep the selected surface; the tint
+    /// replaces the stripe, and hover still takes over.
+    pub fn row_tint(mut self, f: impl Fn(&T, &Palette) -> Option<Hsla> + 'static) -> Self {
+        self.look.tint = Some(Rc::new(f));
+        self
+    }
+    /// Row selection with checkboxes: a leading select column whose header
+    /// checkbox selects all rows (checked when every row passes
+    /// [`Self::selected`], indeterminate when only some do) and whose row
+    /// checkboxes toggle one. `on_row` gets the row and whether it should
+    /// be selected; `on_all` whether every row should be. Needs
+    /// [`Self::selected`] to say which rows are.
+    pub fn row_select(
+        mut self,
+        on_row: impl Fn(&T, bool, &mut Window, &mut App) + 'static,
+        on_all: impl Fn(bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.look.select = Some(RowSelect {
+            on_row: Rc::new(on_row),
+            on_all: Rc::new(on_all),
+        });
+        self
+    }
+    /// Runs after the column order, widths, visibility, order lock or page
+    /// size changed (once per frame, deferred), with the layout to store:
+    /// persist it (debounce the writes while a column is being resized) and
+    /// read it back with [`TableLayout::apply`].
+    pub fn on_layout_change(
+        mut self,
+        f: impl Fn(&TableLayout, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_layout = Some(Rc::new(f));
+        self
     }
     /// The "Rows per page" choices.
     pub fn page_sizes(mut self, sizes: impl IntoIterator<Item = usize>) -> Self {
@@ -1019,6 +1200,8 @@ struct View<T> {
     /// A column is sliding: draw again next frame.
     sliding: bool,
     density: Density,
+    /// The select column's width (0 without row selection).
+    gutter: f32,
 }
 
 impl<T: 'static> DataTableState<T> {
@@ -1043,7 +1226,7 @@ impl<T: 'static> DataTableState<T> {
     fn drawn_widths(&self, visible: &[usize]) -> Vec<f32> {
         let mut widths = self.widths.clone();
         let total: f32 = visible.iter().map(|&c| widths[c]).sum();
-        let spare = self.surface_width.get() - total;
+        let spare = self.surface_width.get() - total - self.gutter.get();
         if spare > 0.5 {
             if let Some(c) = self.stretch_column(visible) {
                 widths[c] += spare;
@@ -1064,13 +1247,14 @@ impl<T: 'static> DataTableState<T> {
             sliding,
             visible,
             density: self.density(),
+            gutter: self.gutter.get(),
         }
     }
 }
 
 impl<T> View<T> {
     fn total(&self) -> f32 {
-        self.visible.iter().map(|&c| self.widths[c]).sum()
+        self.gutter + self.visible.iter().map(|&c| self.widths[c]).sum::<f32>()
     }
 }
 
@@ -1144,11 +1328,30 @@ fn body_item<T: 'static>(
                 )
             } else {
                 (
-                    (look.striped && child % 2 == 1)
-                        .then(|| p.get("vrcx-0-table-row-striped-surface")),
+                    look.tint.as_ref().and_then(|f| f(row, p)).or_else(|| {
+                        (look.striped && child % 2 == 1)
+                            .then(|| p.get("vrcx-0-table-row-striped-surface"))
+                    }),
                     p.get("vrcx-0-table-row-hover-surface"),
                 )
             };
+            let gutter = look.select.as_ref().map(|sel| {
+                let (on_row, rows) = (sel.on_row.clone(), v.rows.clone());
+                let act: Activate = Rc::new(move |w, cx| on_row(&rows[index], !selected, w, cx));
+                gutter_cell(
+                    v.gutter,
+                    check_box(
+                        ElementId::from(("row-check", index)),
+                        Some(selected),
+                        Some(act),
+                        p,
+                        window,
+                        cx,
+                    ),
+                )
+            });
+            let cells = lay_out_cells(cells, &v.drag);
+            let cells = with_gutter(gutter, total - v.gutter, cells);
             let on_click = look.on_click.clone();
             let expands = look.detail.is_some() && look.can_expand.as_ref().is_none_or(|f| f(row));
             let menu = look
@@ -1180,7 +1383,7 @@ fn body_item<T: 'static>(
                         }
                     })
                 })
-                .children(lay_out_cells(cells, &v.drag));
+                .children(cells);
             match menu {
                 Some(entries) => ContextMenu::new(("row-menu", index), line)
                     .width(224.)
@@ -1218,6 +1421,97 @@ fn body_item<T: 'static>(
             el.child(div().w(px(total)).h(px(1.)).bg(divider))
         })
         .into_any_element()
+}
+
+/// The select column's cell (`w-10`-ish: the cell padding both sides and a
+/// 16px checkbox), centring `child`.
+fn gutter_cell(width: f32, child: impl IntoElement) -> AnyElement {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .w(px(width))
+        .h_full()
+        .child(child)
+        .into_any_element()
+}
+
+/// The select column (when there is one) followed by the cells in a box of
+/// their own, so a lifted column is placed from the cells' left edge.
+fn with_gutter(
+    gutter: Option<AnyElement>,
+    cells_width: f32,
+    cells: Vec<AnyElement>,
+) -> Vec<AnyElement> {
+    match gutter {
+        None => cells,
+        Some(g) => vec![
+            g,
+            div()
+                .relative()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h_full()
+                .w(px(cells_width))
+                .children(cells)
+                .into_any_element(),
+        ],
+    }
+}
+
+/// `checkbox.tsx` for the select column: `checked` is `Some(true)`,
+/// `Some(false)` or `None` (indeterminate, a minus on the primary
+/// surface). Without `activate` it is inert.
+fn check_box(
+    key: ElementId,
+    checked: Option<bool>,
+    activate: Option<Activate>,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let on = checked != Some(false);
+    let dark = theme(cx).is_dark();
+    let (bg, border) = if on {
+        (p.get("primary"), p.get("primary"))
+    } else if dark {
+        (p.get("input/30"), p.get("input"))
+    } else {
+        (gpui::transparent_black(), p.get("input"))
+    };
+    let mut el = div()
+        .id(key.clone())
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(16.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(border)
+        .bg(bg)
+        .when(on, |el| {
+            el.child(icon(
+                if checked == Some(true) {
+                    "check"
+                } else {
+                    "minus"
+                },
+                14.,
+                p.get("primary-foreground"),
+            ))
+        });
+    if let Some(act) = activate {
+        let click = act.clone();
+        el = el.cursor_pointer().on_click(move |_, w, cx| {
+            click(w, cx);
+            cx.stop_propagation();
+        });
+        return tab_stop(el, &key, Ring::standard(p), px(4.), Some(act), window, cx);
+    }
+    el
 }
 
 /// Turns pages on ←/→ anywhere in the window, as
@@ -1274,6 +1568,11 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             entity.update(cx, |s, _| s.set_compact(compact));
         }
         let look = self.look.clone();
+        entity.read(cx).gutter.set(if look.select.is_some() {
+            Density::of(compact).pad_x * 2. + 16.
+        } else {
+            0.
+        });
         let v = entity.read(cx).view();
         let (sort, resizing, dragging, page, page_size, list_state) = {
             let s = entity.read(cx);
@@ -1299,6 +1598,17 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             .use_keyed_state(keyed(&id, "focus"), cx, |_, cx| cx.focus_handle())
             .read(cx)
             .clone();
+        if let Some(on_layout) = self.on_layout.clone() {
+            // Fires (deferred, once) for each change since the last frame;
+            // the first frame only records where the layout stands.
+            let version = entity.read(cx).layout_version;
+            let seen = window.use_keyed_state(keyed(&id, "layout-seen"), cx, move |_, _| version);
+            if *seen.read(cx) != version {
+                seen.update(cx, |s, _| *s = version);
+                let layout = TableLayout::capture(entity.read(cx));
+                window.defer(cx, move |window, cx| on_layout(&layout, window, cx));
+            }
+        }
         let paged = self.paginated && !self.virtualized;
         if paged {
             let scope = self.keys_scope.clone().unwrap_or(root_focus.clone());
@@ -1371,6 +1681,34 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             let menu = column_menu(&id, c, &entity, cx).child_of(cell);
             header_cells.push((v.widths[c], menu.into_any_element()));
         }
+        let head_gutter = look.select.as_ref().map(|sel| {
+            let selected_rows = look
+                .selected
+                .as_ref()
+                .map_or(0, |f| v.rows.iter().filter(|r| f(r)).count());
+            let n = v.rows.len();
+            let state = if n > 0 && selected_rows == n {
+                Some(true)
+            } else if selected_rows == 0 {
+                Some(false)
+            } else {
+                None
+            };
+            let on_all = sel.on_all.clone();
+            let to = selected_rows != n;
+            let act: Option<Activate> = (n > 0).then(|| {
+                Rc::new(move |w: &mut Window, cx: &mut App| on_all(to, w, cx)) as Activate
+            });
+            gutter_cell(
+                v.gutter,
+                check_box(keyed(&id, "select-all"), state, act, &p, window, cx),
+            )
+        });
+        let header_cells = with_gutter(
+            head_gutter,
+            total - v.gutter,
+            lay_out_cells(header_cells, &v.drag),
+        );
         let header = layout_menu(
             ContextMenu::new(
                 keyed(&id, "header-menu"),
@@ -1382,7 +1720,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                     .text_color(p.get("vrcx-0-table-header-foreground"))
                     .font_weight(FontWeight::MEDIUM)
                     .map(text_xs)
-                    .children(lay_out_cells(header_cells, &v.drag)),
+                    .children(header_cells),
             ),
             &entity,
             cx,
@@ -2757,6 +3095,260 @@ impl RenderOnce for Pagination {
     }
 }
 
+// ------------------------------------------------------------ Layout persistence
+
+/// `dataTablePrefix` (`STORAGE_KEYS`): the web stores each table's layout
+/// under this plus the table's id.
+pub const TABLE_STORAGE_PREFIX: &str = "vrcx-0:table:";
+/// `COLUMN_SIZING_SAVE_DELAY_MS`: how long a resize waits before it is
+/// written.
+pub const COLUMN_SIZING_SAVE_DELAY: Duration = Duration::from_millis(300);
+
+/// `getDataTableStorageKey`.
+pub fn table_storage_key(table_id: &str) -> String {
+    format!("{TABLE_STORAGE_PREFIX}{table_id}")
+}
+
+/// A table's persisted layout, in the shape `usePersistedDataTableLayout`
+/// stores (`columnOrder`, `columnSizing`, `columnVisibility`,
+/// `columnOrderLocked`, plus a `pageSize` for the tables that keep one).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TableLayout {
+    /// Column ids in display order.
+    pub column_order: Vec<String>,
+    /// Column widths in whole pixels.
+    pub column_sizing: BTreeMap<String, u32>,
+    /// `true` for shown columns.
+    pub column_visibility: BTreeMap<String, bool>,
+    pub column_order_locked: bool,
+    pub page_size: Option<usize>,
+}
+
+/// `Number.parseInt(String(value), 10)` for a stored size.
+fn parse_int(value: &serde_json::Value) -> Option<i64> {
+    match value {
+        serde_json::Value::Number(n) => n
+            .as_f64()
+            .filter(|f| f.is_finite())
+            .map(|f| f.trunc() as i64),
+        serde_json::Value::String(s) => {
+            let t = s.trim_start();
+            let (sign, digits) = match t.strip_prefix('-') {
+                Some(rest) => (-1, rest),
+                None => (1, t.strip_prefix('+').unwrap_or(t)),
+            };
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
+            digits[..end].parse::<i64>().ok().map(|n| n * sign)
+        }
+        _ => None,
+    }
+}
+
+/// `sanitizeTableColumnSizing`: positive whole widths of the known columns.
+pub fn sanitize_column_sizing(
+    value: &serde_json::Value,
+    column_ids: &[&str],
+) -> BTreeMap<String, u32> {
+    let mut sizing = BTreeMap::new();
+    let Some(map) = value.as_object() else {
+        return sizing;
+    };
+    for id in column_ids {
+        if let Some(width) = map.get(*id).and_then(parse_int).filter(|w| *w > 0) {
+            sizing.insert((*id).to_string(), width.min(u32::MAX as i64) as u32);
+        }
+    }
+    sizing
+}
+
+/// `sanitizeTableColumnVisibility`: the known columns with a boolean.
+pub fn sanitize_column_visibility(
+    value: &serde_json::Value,
+    column_ids: &[&str],
+) -> BTreeMap<String, bool> {
+    let mut visibility = BTreeMap::new();
+    let Some(map) = value.as_object() else {
+        return visibility;
+    };
+    for id in column_ids {
+        if let Some(shown) = map.get(*id).and_then(serde_json::Value::as_bool) {
+            visibility.insert((*id).to_string(), shown);
+        }
+    }
+    visibility
+}
+
+/// `sanitizeTableColumnOrder`: the known column ids in the stored order
+/// (repeats dropped); `fallback` when the value is not a list.
+pub fn sanitize_column_order(
+    value: &serde_json::Value,
+    column_ids: &[&str],
+    fallback: Vec<String>,
+) -> Vec<String> {
+    let Some(list) = value.as_array() else {
+        return fallback;
+    };
+    let mut order: Vec<String> = Vec::new();
+    for id in list.iter().filter_map(serde_json::Value::as_str) {
+        if column_ids.contains(&id) && !order.iter().any(|o| o == id) {
+            order.push(id.to_string());
+        }
+    }
+    order
+}
+
+impl TableLayout {
+    /// The table's layout now.
+    pub fn capture<T: 'static>(state: &DataTableState<T>) -> Self {
+        Self {
+            column_order: state
+                .column_order_ids()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            column_sizing: state
+                .widths_by_id()
+                .into_iter()
+                .map(|(id, w)| (id.to_string(), w.round().max(1.) as u32))
+                .collect(),
+            column_visibility: state
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(c, col)| (col.id.to_string(), !state.hidden[c]))
+                .collect(),
+            column_order_locked: state.order_locked(),
+            page_size: Some(state.page_size),
+        }
+    }
+
+    /// Reads a stored layout (`readPersistedTableState`); anything that is
+    /// not JSON gives the empty layout. Ids are checked against the table's
+    /// columns when it is applied.
+    pub fn parse(raw: &str) -> Self {
+        serde_json::from_str::<serde_json::Value>(raw)
+            .map(|v| Self::from_value(&v))
+            .unwrap_or_default()
+    }
+
+    /// As [`Self::parse`], from a value.
+    pub fn from_value(value: &serde_json::Value) -> Self {
+        let ids = |v: Option<&serde_json::Value>| -> Vec<String> {
+            v.and_then(serde_json::Value::as_object)
+                .map(|m| m.keys().cloned().collect())
+                .unwrap_or_default()
+        };
+        let order: Vec<String> = value
+            .get("columnOrder")
+            .and_then(serde_json::Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let sizing_ids = ids(value.get("columnSizing"));
+        let visibility_ids = ids(value.get("columnVisibility"));
+        let (sizing_ids, visibility_ids): (Vec<&str>, Vec<&str>) = (
+            sizing_ids.iter().map(String::as_str).collect(),
+            visibility_ids.iter().map(String::as_str).collect(),
+        );
+        let null = serde_json::Value::Null;
+        Self {
+            column_order: order,
+            column_sizing: sanitize_column_sizing(
+                value.get("columnSizing").unwrap_or(&null),
+                &sizing_ids,
+            ),
+            column_visibility: sanitize_column_visibility(
+                value.get("columnVisibility").unwrap_or(&null),
+                &visibility_ids,
+            ),
+            column_order_locked: value.get("columnOrderLocked")
+                == Some(&serde_json::Value::Bool(true)),
+            page_size: value
+                .get("pageSize")
+                .and_then(parse_int)
+                .filter(|n| *n > 0)
+                .map(|n| n as usize),
+        }
+    }
+
+    /// The layout's keys as the web stores them.
+    pub fn to_value(&self) -> serde_json::Value {
+        let mut map = serde_json::Map::new();
+        map.insert("columnOrder".into(), serde_json::json!(self.column_order));
+        map.insert("columnSizing".into(), serde_json::json!(self.column_sizing));
+        map.insert(
+            "columnVisibility".into(),
+            serde_json::json!(self.column_visibility),
+        );
+        map.insert(
+            "columnOrderLocked".into(),
+            serde_json::json!(self.column_order_locked),
+        );
+        if let Some(size) = self.page_size {
+            map.insert("pageSize".into(), serde_json::json!(size));
+        }
+        serde_json::Value::Object(map)
+    }
+
+    pub fn to_json(&self) -> String {
+        self.to_value().to_string()
+    }
+
+    /// `writePersistedTableState`: this layout's keys over what is stored
+    /// (`existing`, other keys kept) with `updatedAt` set to `now_ms`.
+    pub fn merged_into(&self, existing: Option<&str>, now_ms: i64) -> String {
+        let mut base = existing
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .and_then(|v| match v {
+                serde_json::Value::Object(m) => Some(m),
+                _ => None,
+            })
+            .unwrap_or_default();
+        if let serde_json::Value::Object(patch) = self.to_value() {
+            base.extend(patch);
+        }
+        base.insert("updatedAt".into(), serde_json::json!(now_ms));
+        serde_json::Value::Object(base).to_string()
+    }
+
+    /// Applies the stored layout to a table: the column order (listed
+    /// columns first), widths, visibility (columns that must stay shown
+    /// are left), the order lock (when the table offers one) and the page
+    /// size. Ids the table does not have are ignored; what is not stored
+    /// is left as it is.
+    pub fn apply<T: 'static>(&self, state: &mut DataTableState<T>) {
+        let ids = state.column_ids();
+        let known: Vec<&str> = ids.iter().map(|s| &**s).collect();
+        let order =
+            sanitize_column_order(&serde_json::json!(self.column_order), &known, Vec::new());
+        if !order.is_empty() {
+            state.set_column_order(&order);
+        }
+        for (id, width) in &self.column_sizing {
+            state.set_width_of(id, *width as f32);
+        }
+        // Show before hiding, so the last visible column is never the
+        // one asked to go.
+        for (id, shown) in self.column_visibility.iter().filter(|(_, s)| **s) {
+            state.set_visible_of(id, *shown);
+        }
+        for (id, shown) in self.column_visibility.iter().filter(|(_, s)| !**s) {
+            state.set_visible_of(id, *shown);
+        }
+        if state.order_lock.is_some() {
+            state.set_order_locked(self.column_order_locked);
+        }
+        if let Some(size) = self.page_size {
+            state.set_page_size(size);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2908,5 +3500,106 @@ mod tests {
         assert_eq!(fade.alpha(), (0., true));
         assert!((ease_out_ui(1.) - 1.).abs() < 1e-3);
         assert!(ease_out_ui(0.5) > 0.9);
+    }
+
+    #[test]
+    fn layout_changes_bump_the_version() {
+        let mut t = table();
+        let v = t.layout_version();
+        t.set_width(0, 90.);
+        t.set_hidden(1, true);
+        t.move_column(0, 2);
+        t.set_page_size(25);
+        assert_eq!(t.layout_version(), v + 4);
+        // Setting what is already there changes nothing.
+        t.set_width(0, 90.);
+        t.set_page_size(25);
+        assert_eq!(t.layout_version(), v + 4);
+        t.reset_layout();
+        assert_eq!(t.layout_version(), v + 5);
+    }
+
+    #[test]
+    fn the_column_order_can_be_read_and_set_by_id() {
+        let mut t = table();
+        assert_eq!(t.column_order_ids(), ["n", "name", "x"]);
+        t.set_column_order(&["x", "nope", "x", "n"]);
+        // Listed first, the rest after in their current order.
+        assert_eq!(t.column_order_ids(), ["x", "n", "name"]);
+        assert_eq!(t.visible(), [2, 0, 1]);
+        t.set_width_of("name", 10.);
+        assert_eq!(t.width_of("name"), Some(60.));
+        assert_eq!(t.rows_per_page(), 3);
+    }
+
+    #[test]
+    fn a_stored_layout_round_trips_through_a_table() {
+        let mut t = table().order_lock(false);
+        t.set_column_order(&["name", "x", "n"]);
+        t.set_width(0, 120.);
+        t.set_hidden(2, true);
+        t.set_order_locked(true);
+        t.set_page_size(25);
+        let layout = TableLayout::capture(&t);
+        assert_eq!(layout.column_order, ["name", "x", "n"]);
+        assert_eq!(layout.column_sizing["n"], 120);
+        assert!(!layout.column_visibility["x"]);
+        let back = TableLayout::parse(&layout.to_json());
+        assert_eq!(back, layout);
+
+        let mut fresh = table().order_lock(false);
+        back.apply(&mut fresh);
+        assert_eq!(fresh.column_order_ids(), ["name", "x", "n"]);
+        assert_eq!(fresh.width(0), 120.);
+        assert!(fresh.is_hidden(2));
+        assert!(fresh.order_locked());
+        assert_eq!(fresh.rows_per_page(), 25);
+    }
+
+    #[test]
+    fn stored_layouts_are_sanitised_like_the_web_does() {
+        let raw = r#"{"columnOrder":["x","ghost",5,"x","n"],
+            "columnSizing":{"n":"120.7px","name":-4,"x":0,"ghost":9,"y":"abc"},
+            "columnVisibility":{"n":false,"name":"no","x":true},
+            "columnOrderLocked":"yes","pageSize":"50","other":1}"#;
+        let layout = TableLayout::parse(raw);
+        let mut t = table();
+        layout.apply(&mut t);
+        assert_eq!(t.column_order_ids(), ["x", "n", "name"]);
+        assert_eq!(t.width(0), 120.);
+        assert_eq!(t.width(1), 100., "a non-positive width is ignored");
+        assert!(t.is_hidden(0) && !t.is_hidden(1) && !t.is_hidden(2));
+        assert!(!layout.column_order_locked);
+        assert_eq!(t.rows_per_page(), 50);
+        assert_eq!(TableLayout::parse("not json"), TableLayout::default());
+        let ids = ["a", "b"];
+        assert_eq!(
+            sanitize_column_order(&serde_json::json!("x"), &ids, vec!["a".into()]),
+            ["a"]
+        );
+    }
+
+    #[test]
+    fn writing_a_layout_keeps_the_other_stored_keys() {
+        let layout = TableLayout {
+            column_order: vec!["a".into()],
+            ..Default::default()
+        };
+        let out = layout.merged_into(Some(r#"{"sorting":[1],"columnOrder":["z"]}"#), 42);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["sorting"], serde_json::json!([1]));
+        assert_eq!(v["columnOrder"], serde_json::json!(["a"]));
+        assert_eq!(v["updatedAt"], 42);
+        assert_eq!(table_storage_key("feed"), "vrcx-0:table:feed");
+    }
+
+    #[test]
+    fn the_select_column_widens_the_table() {
+        let t = table();
+        t.gutter.set(40.);
+        let v = t.view();
+        assert_eq!(v.total(), 40. + 230.);
+        t.gutter.set(0.);
+        assert_eq!(t.view().total(), 230.);
     }
 }

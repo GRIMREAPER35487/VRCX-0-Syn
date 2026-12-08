@@ -4,6 +4,7 @@
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Switch, ToggleGroup, ToggleGroupVariant};
+use vrcx_0_native_kit::date_time_input::DateTimeInput;
 use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
@@ -15,7 +16,7 @@ use super::widgets::{
     self, action_fields, choice_select, editor_panel, field_block, hint, rule_item, rule_list,
     split_layout, ActionHandlers, ActionValues, ItemProps, ListProps,
 };
-use super::{rule_id, set_text, shared, PresenceDialog};
+use super::{rule_id, set_text, shared, Field, PresenceDialog};
 
 const FALLBACK_KEY: &str = "view.tools.social_automation.schedule_rule_default";
 
@@ -148,16 +149,36 @@ impl PresenceDialog {
                 div()
                     .flex()
                     .gap(px(12.))
-                    .child(div().flex_1().min_w_0().child(field_block(
-                        t(&format!("{I18N_ROOT}.start"), cx),
-                        TextInput::new(&self.start).disabled(disabled),
-                        cx,
-                    )))
-                    .child(div().flex_1().min_w_0().child(field_block(
-                        t(&format!("{I18N_ROOT}.end"), cx),
-                        TextInput::new(&self.end).disabled(disabled),
-                        cx,
-                    ))),
+                    .child(
+                        div().flex_1().min_w_0().child(field_block(
+                            t(&format!("{I18N_ROOT}.start"), cx),
+                            DateTimeInput::time("presence-time-start", &self.start)
+                                .disabled(disabled)
+                                .on_change({
+                                    let changed =
+                                        Self::changed(this, |d, value: String, window, cx| {
+                                            d.field_changed(Field::Start, value, window, cx)
+                                        });
+                                    move |value, window, cx| changed(value, window, cx)
+                                }),
+                            cx,
+                        )),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(field_block(
+                            t(&format!("{I18N_ROOT}.end"), cx),
+                            DateTimeInput::time("presence-time-end", &self.end)
+                                .disabled(disabled)
+                                .on_change({
+                                    let changed =
+                                        Self::changed(this, |d, value: String, window, cx| {
+                                            d.field_changed(Field::End, value, window, cx)
+                                        });
+                                    move |value, window, cx| changed(value, window, cx)
+                                }),
+                            cx,
+                        )),
+                    ),
             )
             .child(hint(t(&format!("{I18N_ROOT}.same_start_end_hint"), cx), cx));
 

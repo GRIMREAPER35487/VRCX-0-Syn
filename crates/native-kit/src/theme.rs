@@ -75,6 +75,72 @@ impl Palette {
         color.a *= percent / 100.;
         color
     }
+
+    /// Whether `name` is an entry (`get` would not fall back to red).
+    pub fn contains(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    /// The entry names, for mapping CSS variables onto the palette.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
+
+    /// Replaces (or adds) one entry.
+    pub fn set(&mut self, name: &str, color: Hsla) {
+        self.0.insert(name.to_string(), color);
+    }
+}
+
+/// Colours that replace palette entries at runtime: what an accent colour,
+/// a community theme's CSS variables or the background image's scrim set
+/// on top of the exported palette. Names are the palette's (a CSS variable
+/// without `--`). Entries of the `name/NN` kind follow their base colour
+/// (`primary/80` is `primary` at 80% alpha) unless set themselves.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ThemeOverrides {
+    pub light: HashMap<String, Hsla>,
+    pub dark: HashMap<String, Hsla>,
+}
+
+impl ThemeOverrides {
+    pub fn is_empty(&self) -> bool {
+        self.light.is_empty() && self.dark.is_empty()
+    }
+
+    /// Sets one colour in both modes.
+    pub fn set_both(&mut self, name: &str, color: Hsla) {
+        self.light.insert(name.to_string(), color);
+        self.dark.insert(name.to_string(), color);
+    }
+}
+
+/// `name/NN` split into the base name and NN as a fraction.
+fn derived_alpha(key: &str) -> Option<(&str, f32)> {
+    let (base, percent) = key.split_once('/')?;
+    Some((base, percent.parse::<f32>().ok()? / 100.))
+}
+
+/// `base` with `overrides` on top.
+fn layered(base: &Palette, overrides: &HashMap<String, Hsla>) -> Palette {
+    let mut palette = base.clone();
+    for (name, color) in overrides {
+        palette.0.insert(name.clone(), *color);
+    }
+    // `primary/80` and the like follow an overridden base colour.
+    let derived: Vec<(String, Hsla)> = base
+        .0
+        .keys()
+        .filter(|key| !overrides.contains_key(key.as_str()))
+        .filter_map(|key| {
+            let (name, fraction) = derived_alpha(key)?;
+            let mut color = *overrides.get(name)?;
+            color.a *= fraction;
+            Some((key.clone(), color))
+        })
+        .collect();
+    palette.0.extend(derived);
+    palette
 }
 
 fn srgb_to_linear(c: f32) -> f32 {
@@ -162,8 +228,13 @@ fn palette(colors: &HashMap<String, String>) -> Palette {
 
 pub struct KitTheme {
     pub mode: Mode,
+    /// The exported palettes, as loaded.
+    base_light: Palette,
+    base_dark: Palette,
+    /// The palettes in use: the exported ones with `overrides` on top.
     light: Palette,
     dark: Palette,
+    overrides: ThemeOverrides,
 }
 
 impl Global for KitTheme {}
@@ -172,11 +243,39 @@ impl KitTheme {
     pub fn load(mode: Mode) -> Self {
         let file: ColorsFile =
             serde_json::from_str(COLORS_JSON).expect("assets/vrcx-0-colors.json");
+        let (light, dark) = (palette(&file.light), palette(&file.dark));
         Self {
             mode,
-            light: palette(&file.light),
-            dark: palette(&file.dark),
+            base_light: light.clone(),
+            base_dark: dark.clone(),
+            light,
+            dark,
+            overrides: ThemeOverrides::default(),
         }
+    }
+
+    /// The exported palette of `mode`, without any override (the values
+    /// theme CSS is measured against).
+    pub fn base_palette(&self, mode: Mode) -> &Palette {
+        match mode {
+            Mode::Light => &self.base_light,
+            Mode::Dark => &self.base_dark,
+        }
+    }
+
+    /// The overrides in effect.
+    pub fn overrides(&self) -> &ThemeOverrides {
+        &self.overrides
+    }
+
+    /// Replaces the overrides and rebuilds the palettes. Unknown names are
+    /// ignored; an empty set restores the exported palettes.
+    pub fn apply_overrides(&mut self, mut overrides: ThemeOverrides) {
+        overrides.light.retain(|k, _| self.base_light.contains(k));
+        overrides.dark.retain(|k, _| self.base_dark.contains(k));
+        self.light = layered(&self.base_light, &overrides.light);
+        self.dark = layered(&self.base_dark, &overrides.dark);
+        self.overrides = overrides;
     }
 
     pub fn palette(&self) -> &Palette {
@@ -208,8 +307,29 @@ pub fn set_mode(mode: Mode, window: Option<&mut Window>, cx: &mut App) {
     apply_component_theme(window, cx);
 }
 
-/// Points gpui-component's theme at the same colours, for the parts the kit
-/// takes from it (text editing: caret, selection, placeholder).
+/// Sets the palette overrides (accent, theme variables, scrim) and repaints
+/// with them: every `palette.get` / `alpha` reads them from then on. An empty
+/// set removes them. Keeps the current light/dark mode.
+pub fn set_overrides(overrides: ThemeOverrides, window: Option<&mut Window>, cx: &mut App) {
+    if cx.global::<KitTheme>().overrides() == &overrides {
+        return;
+    }
+    cx.global_mut::<KitTheme>().apply_overrides(overrides);
+    apply_component_theme(window, cx);
+}
+
+/// Removes every palette override.
+pub fn clear_overrides(window: Option<&mut Window>, cx: &mut App) {
+    set_overrides(ThemeOverrides::default(), window, cx);
+}
+
+/// Overrides one colour in both modes, keeping the other overrides.
+pub fn set_color_override(name: &str, color: Hsla, window: Option<&mut Window>, cx: &mut App) {
+    let mut overrides = cx.global::<KitTheme>().overrides().clone();
+    overrides.set_both(name, color);
+    set_overrides(overrides, window, cx);
+}
+
 /// A CSS `box-shadow` blur radius as GPUI's: the browser blurs with a
 /// Gaussian of half the radius, GPUI takes the deviation itself.
 pub(crate) fn css_blur(radius: f32) -> gpui::Pixels {
@@ -273,6 +393,44 @@ mod tests {
             assert!(parse_hex(hex).is_some(), "{name} = {hex}");
         }
         assert_eq!(file.light.len(), file.dark.len());
+    }
+
+    #[test]
+    fn overrides_are_honoured_and_removable() {
+        let mut kit = KitTheme::load(Mode::Dark);
+        let base = kit.palette().get("primary");
+        let blue = parse_hex("#155dfc").unwrap();
+        let mut overrides = ThemeOverrides::default();
+        overrides.dark.insert("primary".into(), blue);
+        overrides.dark.insert("not-a-colour".into(), blue);
+        kit.apply_overrides(overrides);
+        assert_eq!(kit.palette().get("primary"), blue);
+        // `primary/80` follows its base at 80% alpha.
+        let derived = kit.palette().get("primary/80");
+        assert_eq!((derived.h, derived.s, derived.l), (blue.h, blue.s, blue.l));
+        assert!((derived.a - 0.8).abs() < 1e-5);
+        assert!((kit.palette().alpha("primary", 50.).a - 0.5).abs() < 1e-5);
+        // Light is untouched, the base palette stays, unknown names drop.
+        assert_ne!(kit.base_palette(Mode::Light).get("primary"), blue);
+        assert_eq!(kit.base_palette(Mode::Dark).get("primary"), base);
+        assert!(!kit.overrides().dark.contains_key("not-a-colour"));
+        kit.apply_overrides(ThemeOverrides::default());
+        assert_eq!(kit.palette().get("primary"), base);
+        assert_eq!(
+            kit.palette().get("primary/80"),
+            kit.base_palette(Mode::Dark).get("primary/80")
+        );
+    }
+
+    #[test]
+    fn an_explicit_derived_override_wins() {
+        let mut kit = KitTheme::load(Mode::Dark);
+        let (blue, red) = (parse_hex("#155dfc").unwrap(), parse_hex("#ff0000").unwrap());
+        let mut overrides = ThemeOverrides::default();
+        overrides.dark.insert("primary".into(), blue);
+        overrides.dark.insert("primary/80".into(), red);
+        kit.apply_overrides(overrides);
+        assert_eq!(kit.palette().get("primary/80"), red);
     }
 
     #[test]

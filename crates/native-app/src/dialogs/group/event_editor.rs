@@ -2,7 +2,8 @@
 //! and edit dialog over [`super::event_form`]. Saving calls
 //! `createGroupEvent` / `updateGroupEvent`, Delete asks first and calls
 //! `deleteGroupEvent`; each only on its click. The web `datetime-local`
-//! inputs are text inputs in `YYYY-MM-DDTHH:MM` (local time).
+//! inputs are [`DateTimeInput`]s: a field in `YYYY-MM-DDTHH:MM` (local
+//! time) with a calendar and time picker.
 
 use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
@@ -12,6 +13,7 @@ use vrcx_0_native_kit::chips_combobox::{ChipItem, ChipsCombobox, ChipsComboboxSt
 use vrcx_0_native_kit::components::{
     Button, ButtonSize, ButtonVariant, Checkbox, ToggleGroup, ToggleGroupVariant,
 };
+use vrcx_0_native_kit::date_time_input::DateTimeInput;
 use vrcx_0_native_kit::dates::system_time_zone;
 use vrcx_0_native_kit::forms::{field, field_description, field_error, field_row, label};
 use vrcx_0_native_kit::i18n::t;
@@ -522,13 +524,15 @@ impl Render for EventEditor {
                 cx,
             ))
             .child(text_area(&self.description, window, cx));
+        let week_start = week_start(self.session.read(cx));
         let start_bad = errors.contains(&FormError::StartInPast);
         let range_bad = errors.contains(&FormError::DateRange);
         let dates = pair(
             field()
                 .child(label(tr("starts_at", cx), cx))
                 .child(
-                    TextInput::new(&self.starts_at)
+                    DateTimeInput::new("group-event-starts-at", &self.starts_at)
+                        .week_start(week_start)
                         .disabled(saving)
                         .invalid(start_bad),
                 )
@@ -539,7 +543,8 @@ impl Render for EventEditor {
             field()
                 .child(label(tr("ends_at", cx), cx))
                 .child(
-                    TextInput::new(&self.ends_at)
+                    DateTimeInput::new("group-event-ends-at", &self.ends_at)
+                        .week_start(week_start)
                         .disabled(saving)
                         .invalid(range_bad),
                 )
@@ -636,7 +641,11 @@ impl Render for EventEditor {
                         .into_any_element(),
                     RepeatEnd::AfterDate => field()
                         .child(label(tr("end_date", cx), cx))
-                        .child(TextInput::new(&self.end_date).disabled(saving))
+                        .child(
+                            DateTimeInput::new("group-event-repeat-end", &self.end_date)
+                                .week_start(week_start)
+                                .disabled(saving),
+                        )
                         .into_any_element(),
                     RepeatEnd::Never => div().into_any_element(),
                 };
@@ -900,4 +909,22 @@ fn footer(state: &Entity<EventEditor>, cx: &App) -> AnyElement {
         .on_click(move |_, _, cx| submit.update(cx, |e, cx| e.submit(cx))),
     )
     .into_any_element()
+}
+
+/// `weekStartsOn` (Monday by default).
+fn week_start(session: &Session) -> chrono::Weekday {
+    use chrono::Weekday;
+    match session
+        .preferences
+        .get("weekStartsOn")
+        .and_then(Value::as_i64)
+    {
+        Some(0) => Weekday::Sun,
+        Some(2) => Weekday::Tue,
+        Some(3) => Weekday::Wed,
+        Some(4) => Weekday::Thu,
+        Some(5) => Weekday::Fri,
+        Some(6) => Weekday::Sat,
+        _ => Weekday::Mon,
+    }
 }

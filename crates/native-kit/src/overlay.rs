@@ -611,6 +611,95 @@ pub fn popover_header(
         )
 }
 
+/// Which side a popup opens on, and whether the other side suits it
+/// better: Floating UI's `flip`. The popup's real size is only known once
+/// it is placed, so the first frames open on the preferred side and, when
+/// it does not fit there but fits (or has more room) on the other, the next
+/// frame moves it.
+#[derive(Default)]
+struct FlipState {
+    /// `Some(top)`: the side the popup was last found to fit best on.
+    top: Cell<Option<bool>>,
+    /// Frames spent settling since the popup opened.
+    frames: Cell<u8>,
+}
+
+fn flip_state(id: &ElementId, window: &mut Window, cx: &mut App) -> Rc<FlipState> {
+    window
+        .use_keyed_state((id.clone(), "flip"), cx, |_, _| {
+            Rc::new(FlipState::default())
+        })
+        .read(cx)
+        .clone()
+}
+
+/// Whether a popup of `height` goes above its trigger, given the room on
+/// each side and the side it prefers.
+fn choose_top(prefer_top: bool, room_above: f32, room_below: f32, height: f32) -> bool {
+    let (preferred, other) = if prefer_top {
+        (room_above, room_below)
+    } else {
+        (room_below, room_above)
+    };
+    if preferred >= height || preferred >= other {
+        prefer_top
+    } else {
+        !prefer_top
+    }
+}
+
+/// The corner of the popup that touches the trigger.
+fn side_anchor(top: bool, align: Align) -> Anchor {
+    match (top, align) {
+        (false, Align::Start) => Anchor::TopLeft,
+        (false, Align::Center) => Anchor::TopCenter,
+        (false, Align::End) => Anchor::TopRight,
+        (true, Align::Start) => Anchor::BottomLeft,
+        (true, Align::Center) => Anchor::BottomCenter,
+        (true, Align::End) => Anchor::BottomRight,
+    }
+}
+
+impl FlipState {
+    /// The side to draw on this frame.
+    fn top(&self, prefer: Side) -> bool {
+        self.top.get().unwrap_or(prefer == Side::Top)
+    }
+    /// A closed popup forgets where it settled.
+    fn closed(&self) {
+        self.top.set(None);
+        self.frames.set(0);
+    }
+    /// Called while the popup's content is built: asks for a few more frames
+    /// so the side found by [`FlipState::on_position`] is applied.
+    fn settle(&self, window: &mut Window) {
+        if self.frames.get() < 3 {
+            self.frames.set(self.frames.get() + 1);
+            window.request_animation_frame();
+        }
+    }
+    /// The `on_position` callback: records the side that fits.
+    fn on_position(
+        self: &Rc<Self>,
+        prefer: Side,
+        offset: f32,
+        viewport_height: f32,
+    ) -> impl Fn(gpui_base::ResolvedPosition, Bounds<Pixels>) + 'static {
+        let this = self.clone();
+        move |position, trigger| {
+            let above = f32::from(trigger.top()) - offset - 8.;
+            let below = viewport_height - f32::from(trigger.bottom()) - offset - 8.;
+            let top = choose_top(
+                prefer == Side::Top,
+                above,
+                below,
+                f32::from(position.bounds.size.height),
+            );
+            this.top.set(Some(top));
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Align {
     Start,
@@ -635,6 +724,7 @@ pub struct Popover {
     width: Option<f32>,
     padding: f32,
     align: Align,
+    side: Side,
     default_open: bool,
 }
 
@@ -647,8 +737,16 @@ impl Popover {
             width: Some(288.),
             padding: 10.,
             align: Align::Center,
+            side: Side::Bottom,
             default_open: false,
         }
+    }
+    /// `side`: [`Side::Top`] opens above the trigger. Either side flips to
+    /// the other when its content does not fit (`Side::Left` and
+    /// `Side::Right` open below).
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
+        self
     }
     pub fn content<E: IntoElement>(
         mut self,
@@ -713,16 +811,25 @@ impl RenderOnce for Popover {
             track.1.set(false);
         }
         track.0.set(false);
+        let flip = flip_state(&self.id, window, cx);
+        let side = self.side;
+        let viewport_height = f32::from(window.viewport_size().height);
         BasePopover::new(self.id)
-            .anchor(match self.align {
-                Align::Start => Anchor::TopLeft,
-                Align::Center => Anchor::TopCenter,
-                Align::End => Anchor::TopRight,
-            })
+            .anchor(side_anchor(flip.top(side), self.align))
             .offset(px(4.))
+            .on_position(flip.on_position(side, 4., viewport_height))
             .default_open(self.default_open)
-            .trigger_with(move |open, _, _| trigger(open))
+            .trigger_with({
+                let flip = flip.clone();
+                move |open, _, _| {
+                    if !open {
+                        flip.closed();
+                    }
+                    trigger(open)
+                }
+            })
             .content(move |_, window, cx| {
+                flip.settle(window);
                 track.0.set(true);
                 if !track.1.replace(true) {
                     let guard = guard.clone();
@@ -1082,6 +1189,12 @@ impl MenuItem {
         self.checked = Some(checked);
         self
     }
+    /// `DropdownMenuRadioItem` / `ContextMenuRadioItem`: drawn as a checkbox
+    /// row (the indicator is the same `CheckIcon` at the right), chosen when
+    /// `selected`.
+    pub fn radio(self, selected: bool) -> Self {
+        self.checked(selected)
+    }
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
         self
@@ -1110,6 +1223,28 @@ impl From<MenuItem> for MenuEntry {
     fn from(item: MenuItem) -> Self {
         MenuEntry::Item(item)
     }
+}
+
+/// `DropdownMenuRadioGroup` with its `DropdownMenuRadioItem`s (and the
+/// context menu's): one row per label, the `selected` one checked, choosing
+/// a row calls `on_change` with its index. Pass the result to `.entries(..)`.
+pub fn radio_group(
+    labels: impl IntoIterator<Item = impl Into<SharedString>>,
+    selected: Option<usize>,
+    on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+) -> Vec<MenuEntry> {
+    let on_change = Rc::new(on_change);
+    labels
+        .into_iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let on_change = on_change.clone();
+            MenuItem::new(label)
+                .radio(selected == Some(i))
+                .on_select(move |window, cx| on_change(i, window, cx))
+                .into()
+        })
+        .collect()
 }
 
 /// `DropdownMenuSub` (`EntityActionSub`): a row with a chevron that opens
@@ -1651,6 +1786,7 @@ pub struct DropdownMenu {
     default_open: bool,
     menubar: bool,
     align: Align,
+    side: Side,
     max_height: Option<f32>,
 }
 
@@ -1665,8 +1801,25 @@ impl DropdownMenu {
             default_open: false,
             menubar: false,
             align: Align::Start,
+            side: Side::Bottom,
             max_height: None,
         }
+    }
+    /// `side`: [`Side::Top`] opens the menu above the trigger. Either side
+    /// flips to the other when the menu does not fit there (`Side::Left` and
+    /// `Side::Right` open below).
+    pub fn side(mut self, side: Side) -> Self {
+        self.side = side;
+        self
+    }
+    /// `DropdownMenuRadioGroup`: see [`radio_group`].
+    pub fn radio_group(
+        self,
+        labels: impl IntoIterator<Item = impl Into<SharedString>>,
+        selected: Option<usize>,
+        on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.entries(radio_group(labels, selected, on_change))
     }
     pub fn entry(mut self, entry: impl Into<MenuEntry>) -> Self {
         self.entries.push(entry.into());
@@ -1730,17 +1883,27 @@ impl RenderOnce for DropdownMenu {
         let id = self.id.clone();
         let compact = self.menubar;
         let max_height = self.max_height;
+        let flip = flip_state(&self.id, window, cx);
+        let side = self.side;
+        let offset = if compact { 8. } else { 4. };
+        let viewport_height = f32::from(window.viewport_size().height);
         BasePopover::new(self.id)
-            .anchor(match self.align {
-                Align::Start => Anchor::TopLeft,
-                Align::Center => Anchor::TopCenter,
-                Align::End => Anchor::TopRight,
-            })
-            .offset(px(if compact { 8. } else { 4. }))
+            .anchor(side_anchor(flip.top(side), self.align))
+            .offset(px(offset))
+            .on_position(flip.on_position(side, offset, viewport_height))
             .default_open(self.default_open)
             .track_focus(&focus)
-            .trigger_with(move |open, _, _| trigger(open))
+            .trigger_with({
+                let flip = flip.clone();
+                move |open, _, _| {
+                    if !open {
+                        flip.closed();
+                    }
+                    trigger(open)
+                }
+            })
             .content(move |_, window, cx| {
+                flip.settle(window);
                 let state = cx.entity();
                 let close: Action = Rc::new(move |window, cx| {
                     state.update(cx, |s, cx| s.dismiss(window, cx));
@@ -1891,6 +2054,15 @@ impl ContextMenu {
     pub fn separator(self) -> Self {
         self.entry(MenuEntry::Separator)
     }
+    /// `ContextMenuRadioGroup`: see [`radio_group`].
+    pub fn radio_group(
+        self,
+        labels: impl IntoIterator<Item = impl Into<SharedString>>,
+        selected: Option<usize>,
+        on_change: impl Fn(usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.entries(radio_group(labels, selected, on_change))
+    }
     /// A fixed `w-*`.
     pub fn width(mut self, width: f32) -> Self {
         self.width = Some(width);
@@ -1996,6 +2168,8 @@ pub struct Select {
     small: bool,
     fg: Option<Hsla>,
     default_open: bool,
+    placeholder: Option<SharedString>,
+    disabled_options: Vec<usize>,
     on_change: Option<ChangeFn>,
 }
 
@@ -2014,11 +2188,25 @@ impl Select {
             small: false,
             fg: None,
             default_open: false,
+            placeholder: None,
+            disabled_options: Vec::new(),
             on_change: None,
         }
     }
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+    /// `SelectValue placeholder`: shown muted when `selected` is past the
+    /// options (no value chosen).
+    pub fn placeholder(mut self, text: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(text.into());
+        self
+    }
+    /// `SelectItem disabled`: these options (by index) are dimmed and cannot
+    /// be chosen.
+    pub fn disabled_options(mut self, indices: impl IntoIterator<Item = usize>) -> Self {
+        self.disabled_options = indices.into_iter().collect();
         self
     }
     /// The trigger's text colour (default `foreground`).
@@ -2041,13 +2229,19 @@ const SELECT_ROW: f32 = 28.;
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = menu_focus(&self.id, window, cx);
-        let value = self.options.get(self.selected).cloned().unwrap_or_default();
-        let mut trigger =
-            crate::components::SelectTrigger::new((self.id.clone(), "trigger"), value, self.width);
+        let chosen = self.options.get(self.selected).cloned();
+        let value = chosen.clone().or_else(|| self.placeholder.clone());
+        let mut trigger = crate::components::SelectTrigger::new(
+            (self.id.clone(), "trigger"),
+            value.unwrap_or_default(),
+            self.width,
+        );
         if self.small {
             trigger = trigger.small();
         }
-        if let Some(fg) = self.fg {
+        if chosen.is_none() && self.placeholder.is_some() {
+            trigger = trigger.text_color(theme(cx).palette().get("muted-foreground"));
+        } else if let Some(fg) = self.fg {
             trigger = trigger.text_color(fg);
         }
         let trigger_h = if self.small { 28. } else { 32. };
@@ -2059,6 +2253,7 @@ impl RenderOnce for Select {
                 let on_change = self.on_change.clone();
                 MenuItem::new(option.clone())
                     .checked(i == self.selected)
+                    .disabled(self.disabled_options.contains(&i))
                     .on_select(move |window, cx| {
                         if let Some(f) = &on_change {
                             f(i, window, cx);
@@ -2069,10 +2264,13 @@ impl RenderOnce for Select {
             .collect();
         let entries = Rc::new(entries);
         let selected = self.selected;
+        let has_value = selected < self.options.len();
         let width = px(self.width.max(144.));
         let id = self.id.clone();
-        // Lift the list so the chosen row is centred on the trigger.
-        let lift = trigger_h - (trigger_h - SELECT_ROW) / 2. + selected as f32 * SELECT_ROW;
+        // Lift the list so the chosen row is centred on the trigger (the
+        // first row, with nothing chosen).
+        let lift = trigger_h - (trigger_h - SELECT_ROW) / 2.
+            + if has_value { selected } else { 0 } as f32 * SELECT_ROW;
         BasePopover::new(self.id)
             .anchor(Anchor::TopLeft)
             .offset(px(-lift))
@@ -2089,7 +2287,7 @@ impl RenderOnce for Select {
                 menu_surface(
                     id,
                     MenuLayout {
-                        initial: Some(selected),
+                        initial: has_value.then_some(selected),
                         ..MenuLayout::new(0., Some(width))
                     },
                     entries,
@@ -2290,6 +2488,32 @@ impl RenderOnce for Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn menus_flip_to_the_side_with_room() {
+        // Fits on the preferred side: stays.
+        assert!(!choose_top(false, 500., 300., 200.));
+        assert!(choose_top(true, 300., 500., 200.));
+        // Does not fit below, fits above: flips.
+        assert!(choose_top(false, 400., 100., 200.));
+        // Does not fit above, fits below: flips.
+        assert!(!choose_top(true, 100., 400., 200.));
+        // Fits nowhere: the side with more room.
+        assert!(choose_top(false, 150., 100., 200.));
+        assert!(!choose_top(true, 100., 150., 200.));
+        assert_eq!(side_anchor(true, Align::Start), Anchor::BottomLeft);
+        assert_eq!(side_anchor(false, Align::End), Anchor::TopRight);
+    }
+
+    #[test]
+    fn radio_groups_check_the_selected_row() {
+        let entries = radio_group(["a", "b", "c"], Some(1), |_, _, _| {});
+        let checked: Vec<_> = entries
+            .iter()
+            .map(|e| matches!(e, MenuEntry::Item(i) if i.checked == Some(true)))
+            .collect();
+        assert_eq!(checked, [false, true, false]);
+    }
 
     fn menu() -> Vec<MenuEntry> {
         vec![

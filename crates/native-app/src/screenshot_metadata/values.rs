@@ -129,7 +129,6 @@ fn finite_number(value: Option<&Value>) -> Option<i64> {
 
 /// `parseScreenshotFilterParam`: a filter from a link, `None` when it is not
 /// a JSON object.
-#[allow(dead_code)]
 pub fn parse_filter_param(value: &str) -> Option<ScreenshotFilter> {
     let parsed: Value = serde_json::from_str(value).ok()?;
     let object = parsed.as_object()?;

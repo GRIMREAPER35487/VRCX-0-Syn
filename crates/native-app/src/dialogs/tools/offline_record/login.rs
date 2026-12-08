@@ -1,9 +1,9 @@
 //! `VrchatLoginForm.tsx`: the risk notice and the password, two-factor and
 //! device login (QR) forms that sign the recorder in to VRChat.
 //!
-//! The device login shows its verification URL where the web renders a QR
-//! code of it (the kit has no QR encoder). The forms only send what the
-//! user types when they press their button.
+//! The device login renders its verification URL as a QR code
+//! (`DeviceLoginQrCode`, 184px) with the URL kept as a clickable fallback.
+//! The forms only send what the user types when they press their button.
 
 use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString};
 use vrcx_0_native_kit::components::{
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::forms::{field_description, label};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{SecretInput, TextInput};
 use vrcx_0_native_kit::overlay::Select;
+use vrcx_0_native_kit::qr::{encode, qr_view};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::model::{DeviceLogin, Session};
@@ -359,6 +360,7 @@ impl OfflineRecordDialog {
         }) = device_login.clone()
         {
             let url = verification_url.clone();
+            let qr = encode(&verification_url);
             let remaining = seconds_until(expires_at, now_ms());
             return div()
                 .flex()
@@ -367,53 +369,67 @@ impl OfflineRecordDialog {
                 .child(
                     div()
                         .flex()
-                        .flex_col()
-                        .gap(px(12.))
+                        .items_center()
+                        .gap(px(20.))
+                        .children(qr.map(|code| qr_view(&code, 184.)))
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(4.))
-                                .text_size(px(text::SM))
-                                .child(format!("1. {}", t("device_login.steps.scan", cx)))
-                                .child(format!("2. {}", t("device_login.steps.approve", cx))),
-                        )
-                        .child(small(t("offline_record.qr_description", cx), cx))
-                        .child(
-                            div()
-                                .id("offline-record-device-url")
-                                .cursor_pointer()
-                                .font_family(MONO)
-                                .text_size(px(text::XS))
-                                .text_color(p.get("muted-foreground"))
-                                .hover(|s| s.text_color(p.get("foreground")))
-                                .child(verification_url)
-                                .on_click(move |_, _, cx| cx.open_url(&url)),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_between()
+                                .flex_1()
+                                .min_w_0()
                                 .gap(px(12.))
-                                .text_size(px(text::SM))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.))
+                                        .text_size(px(text::SM))
+                                        .child(format!("1. {}", t("device_login.steps.scan", cx)))
+                                        .child(format!(
+                                            "2. {}",
+                                            t("device_login.steps.approve", cx)
+                                        )),
+                                )
+                                .child(small(t("offline_record.qr_description", cx), cx))
+                                .child(
+                                    div()
+                                        .id("offline-record-device-url")
+                                        .cursor_pointer()
+                                        .font_family(MONO)
+                                        .text_size(px(text::XS))
+                                        .text_color(p.get("muted-foreground"))
+                                        .hover(|s| s.text_color(p.get("foreground")))
+                                        .child(verification_url)
+                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                )
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(8.))
-                                        .child(spinner_sized(
-                                            "offline-record-device-wait",
-                                            16.,
-                                            p.get("muted-foreground"),
-                                        ))
-                                        .child(t("device_login.waiting", cx)),
-                                )
-                                .child(div().text_color(p.get("muted-foreground")).child(t_with(
-                                    "device_login.expires_in",
-                                    &[("time", format_remaining(remaining))],
-                                    cx,
-                                ))),
+                                        .justify_between()
+                                        .gap(px(12.))
+                                        .text_size(px(text::SM))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(8.))
+                                                .child(spinner_sized(
+                                                    "offline-record-device-wait",
+                                                    16.,
+                                                    p.get("muted-foreground"),
+                                                ))
+                                                .child(t("device_login.waiting", cx)),
+                                        )
+                                        .child(div().text_color(p.get("muted-foreground")).child(
+                                            t_with(
+                                                "device_login.expires_in",
+                                                &[("time", format_remaining(remaining))],
+                                                cx,
+                                            ),
+                                        )),
+                                ),
                         ),
                 )
                 .child(notice)

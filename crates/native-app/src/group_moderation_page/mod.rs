@@ -514,6 +514,12 @@ impl GroupModerationPage {
 
 impl Render for GroupModerationPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `/tools/group-moderation/:groupId` (`navigate_with`), read once.
+        if let Some(params) = crate::route_params::take("tool-group-moderation", cx) {
+            if let Some(id) = route_group_id(&params) {
+                self.show(Some(id), cx);
+            }
+        }
         let back = page_back_button(
             "group-moderation-back",
             t("nav_tooltip.tools", cx),
@@ -531,5 +537,28 @@ impl Render for GroupModerationPage {
         page_scaffold(true)
             .child(header)
             .child(page_body().child(div().flex().flex_1().min_h_0().child(rail).child(main)))
+    }
+}
+
+/// The `groupId` route param, when it names a group.
+fn route_group_id(params: &std::collections::HashMap<String, String>) -> Option<String> {
+    params
+        .get("groupId")
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+}
+
+#[cfg(test)]
+mod route_param_tests {
+    use super::*;
+
+    #[test]
+    fn group_id_param() {
+        let mut params = std::collections::HashMap::new();
+        assert_eq!(route_group_id(&params), None);
+        params.insert("groupId".to_string(), " ".to_string());
+        assert_eq!(route_group_id(&params), None);
+        params.insert("groupId".to_string(), "grp_1".to_string());
+        assert_eq!(route_group_id(&params).as_deref(), Some("grp_1"));
     }
 }

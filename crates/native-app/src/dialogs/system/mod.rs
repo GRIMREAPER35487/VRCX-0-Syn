@@ -12,6 +12,7 @@
 //! [`open_changelog`], [`open_open_source_notice`] and [`open_updater`];
 //! the database flow starts only from [`database_upgrade::initialize`].
 
+mod about;
 mod changelog;
 mod changelog_model;
 mod data_dir_cleanup;
@@ -60,9 +61,13 @@ pub fn open_changelog(
 }
 
 /// `OpenSourceNoticeDialog` (the About card's open source notices).
-#[allow(dead_code)] // the About dialog (not ported) opens it
 pub fn open_open_source_notice(window: &mut Window, cx: &mut App) {
     open_source::open(window, cx);
+}
+
+/// `AboutVrcxDialog` (the app menu's About item).
+pub fn open_about(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+    about::open(session, window, cx);
 }
 
 /// `UpdaterDialog` (the update-check-disabled build's variant).

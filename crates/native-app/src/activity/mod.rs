@@ -41,7 +41,6 @@ use self::model::{
     can_page_back, custom_window, next_window, previous_window, utc_offset_minutes,
     window_date_range, window_ends_now, Range, WindowOverride, RANGE_OPTIONS,
 };
-use crate::entity::actions;
 use crate::entity::text::date_prefs;
 use crate::session::Session;
 
@@ -601,7 +600,18 @@ pub(super) fn no_history(
             } else {
                 ButtonVariant::Secondary
             })
-            .on_click(|_, window, cx| actions::navigate("settings".into(), window, cx)),
+            // `openImport`: `/settings?tab=advanced&setting=<import entry>`.
+            .on_click(|_, window, cx| {
+                crate::route_params::navigate_with(
+                    "settings",
+                    &[
+                        ("tab", "advanced"),
+                        ("setting", "advanced.import-recovery.gamelog-import"),
+                    ],
+                    window,
+                    cx,
+                )
+            }),
         )
         .into_any_element()
 }

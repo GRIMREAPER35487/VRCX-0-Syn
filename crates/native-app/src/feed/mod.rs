@@ -1776,6 +1776,13 @@ fn friend_avatar(session: &Entity<Session>, id: &str, name: &str, cx: &mut App) 
 
 impl Render for FeedPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `?user=` (`readFeedRouteUserIds`), read once.
+        if let Some(params) = crate::route_params::take("feed", cx) {
+            let ids = route_user_ids(&params);
+            if !ids.is_empty() {
+                self.set_scope(ids, cx);
+            }
+        }
         // Back at the top: the arrivals have been seen.
         if self.list.scroll_top() < 1. && self.new_count > 0 {
             self.new_count = 0;
@@ -1823,5 +1830,32 @@ mod tests {
         assert!(start.ends_with('Z') && end.ends_with(".999Z"));
         assert!(start < end);
         assert_eq!(iso_range("nope", false), "");
+    }
+}
+
+/// The `userId` route param: the scoped users, comma separated
+/// (`buildFeedRoute`'s repeated `user=`).
+fn route_user_ids(params: &HashMap<String, String>) -> Vec<String> {
+    params
+        .get("userId")
+        .map(|ids| {
+            ids.split(',')
+                .map(|id| id.trim().to_string())
+                .filter(|id| !id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod route_param_tests {
+    use super::*;
+
+    #[test]
+    fn user_ids_param() {
+        let mut params = HashMap::new();
+        assert!(route_user_ids(&params).is_empty());
+        params.insert("userId".to_string(), " usr_1, ,usr_2 ".to_string());
+        assert_eq!(route_user_ids(&params), vec!["usr_1", "usr_2"]);
     }
 }

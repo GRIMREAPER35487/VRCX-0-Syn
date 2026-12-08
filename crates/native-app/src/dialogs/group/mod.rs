@@ -12,7 +12,8 @@
 //! Store each live in their own `*_tab.rs`. The editors the header and tabs
 //! open are [`event_editor`] (over [`event_form`]), [`post_editor`] and
 //! [`roles_dialog`] (over [`role_rules`]); the two editors share
-//! [`gallery_field`].
+//! [`gallery_field`]; the gallery editor behind the Photos tab is
+//! [`gallery_editor`].
 //!
 //! The profile editor ([`profile_edit`], `GroupProfileEditDialog`) and the
 //! banner and icon panel ([`profile_media`], `ProfileMediaPanel`) are the
@@ -24,6 +25,7 @@ mod actions;
 mod event_editor;
 mod event_form;
 mod events_tab;
+mod gallery_editor;
 mod gallery_field;
 mod header;
 mod history_tab;

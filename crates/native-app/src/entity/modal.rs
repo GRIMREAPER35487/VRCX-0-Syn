@@ -9,7 +9,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Dialog, DialogHandle};
 
-type ConfirmDone = Box<dyn FnOnce(bool, &mut Window, &mut App)>;
+type ConfirmDone = Box<dyn FnOnce(ConfirmChoice, &mut Window, &mut App)>;
 type PromptDone = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
 
 /// `AlertDialogOptions` for `confirm`.
@@ -20,6 +20,25 @@ pub struct Confirm {
     pub confirm_text: String,
     pub cancel_text: String,
     pub destructive: bool,
+}
+
+/// What a confirm resolved as: the web's `{ ok, reason }` (`ok` for
+/// `Ok` and `Alternative`, which carries `reason: 'alternative'`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConfirmChoice {
+    /// `reason: 'ok'`.
+    Ok,
+    /// `reason: 'alternative'`: the extra middle button.
+    Alternative,
+    /// `reason: 'cancel'`, `'dismiss'` or `'replaced'`.
+    Cancel,
+}
+
+impl ConfirmChoice {
+    /// `result.ok`.
+    pub fn ok(self) -> bool {
+        self != ConfirmChoice::Cancel
+    }
 }
 
 /// `PromptDialogOptions`.
@@ -34,6 +53,8 @@ pub struct Prompt {
 
 struct ConfirmRequest {
     options: Confirm,
+    /// `alternativeText`: an extra outline button between cancel and ok.
+    alternative: Option<SharedString>,
     handle: DialogHandle,
     done: Option<ConfirmDone>,
 }
@@ -63,21 +84,43 @@ pub fn confirm(
     window: &mut Window,
     cx: &mut App,
 ) {
+    confirm_with_alternative(
+        options,
+        None,
+        move |choice, window, cx| done(choice.ok(), window, cx),
+        window,
+        cx,
+    );
+}
+
+/// `confirm({ ..., alternativeText })`: a third, outline button between
+/// cancel and confirm. `done` gets which one was pressed.
+pub fn confirm_with_alternative(
+    options: Confirm,
+    alternative_text: Option<String>,
+    done: impl FnOnce(ConfirmChoice, &mut Window, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let Some(host) = cx.try_global::<ModalHost>().map(|h| h.0.clone()) else {
-        return done(false, window, cx);
+        return done(ConfirmChoice::Cancel, window, cx);
     };
+    let alternative = alternative_text
+        .filter(|text| !text.is_empty())
+        .map(SharedString::from);
     let replaced = host.update(cx, |m, cx| {
         cx.notify();
         m.confirm
             .replace(ConfirmRequest {
                 options,
+                alternative,
                 handle: DialogHandle::new(true),
                 done: Some(Box::new(done)),
             })
             .and_then(|mut old| old.done.take())
     });
     if let Some(old) = replaced {
-        old(false, window, cx);
+        old(ConfirmChoice::Cancel, window, cx);
     }
 }
 
@@ -107,13 +150,13 @@ pub fn prompt(
     }
 }
 
-fn finish_confirm(host: &Entity<Modals>, ok: bool, window: &mut Window, cx: &mut App) {
+fn finish_confirm(host: &Entity<Modals>, choice: ConfirmChoice, window: &mut Window, cx: &mut App) {
     let done = host.update(cx, |m, cx| {
         cx.notify();
         m.confirm.take().and_then(|mut r| r.done.take())
     });
     if let Some(done) = done {
-        done(ok, window, cx);
+        done(choice, window, cx);
     }
 }
 
@@ -146,7 +189,7 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         )
     };
     if confirm_closed {
-        finish_confirm(&host, false, window, cx);
+        finish_confirm(&host, ConfirmChoice::Cancel, window, cx);
     }
     if prompt_closed {
         finish_prompt(&host, false, window, cx);
@@ -172,7 +215,7 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let mut children: Vec<AnyElement> = Vec::new();
     if let Some(r) = &m.confirm {
         let o = &r.options;
-        let (cancel_host, ok_host) = (host.clone(), host.clone());
+        let (cancel_host, ok_host, alt_host) = (host.clone(), host.clone(), host.clone());
         let cancel: SharedString = if o.cancel_text.is_empty() {
             t("dialog.alertdialog.cancel", cx)
         } else {
@@ -183,14 +226,26 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         } else {
             o.confirm_text.clone().into()
         };
+        let alternative = r.alternative.clone().map(|text| {
+            Button::new("modal-confirm-alternative", text)
+                .variant(ButtonVariant::Outline)
+                .on_click(move |_, w, cx| {
+                    finish_confirm(&alt_host, ConfirmChoice::Alternative, w, cx)
+                })
+        });
+        let mut dialog = Dialog::new(&r.handle, o.title.clone()).description(o.description.clone());
+        dialog = dialog.footer(
+            Button::new("modal-confirm-cancel", cancel)
+                .variant(ButtonVariant::Outline)
+                .on_click(move |_, w, cx| {
+                    finish_confirm(&cancel_host, ConfirmChoice::Cancel, w, cx)
+                }),
+        );
+        if let Some(alternative) = alternative {
+            dialog = dialog.footer(alternative);
+        }
         children.push(
-            Dialog::new(&r.handle, o.title.clone())
-                .description(o.description.clone())
-                .footer(
-                    Button::new("modal-confirm-cancel", cancel)
-                        .variant(ButtonVariant::Outline)
-                        .on_click(move |_, w, cx| finish_confirm(&cancel_host, false, w, cx)),
-                )
+            dialog
                 .footer(
                     Button::new("modal-confirm-ok", ok)
                         .variant(if o.destructive {
@@ -198,7 +253,9 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                         } else {
                             ButtonVariant::Default
                         })
-                        .on_click(move |_, w, cx| finish_confirm(&ok_host, true, w, cx)),
+                        .on_click(move |_, w, cx| {
+                            finish_confirm(&ok_host, ConfirmChoice::Ok, w, cx)
+                        }),
                 )
                 .into_any_element(),
         );

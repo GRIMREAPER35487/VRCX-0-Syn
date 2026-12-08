@@ -475,6 +475,14 @@ impl SettingsPage {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `?tab=` / `?setting=` (`navigate_with("settings", ..)`), read once.
+        if let Some(params) = crate::route_params::take("settings", cx) {
+            if let Some(id) = params.get("setting").filter(|v| !v.is_empty()) {
+                self.open_setting_id(id, window, cx);
+            } else if let Some(tab) = params.get("tab").filter(|v| !v.is_empty()) {
+                self.show_tab(tab, cx);
+            }
+        }
         let searching = !self.query.trim().is_empty();
         let body = if searching {
             self.search_results(cx)
