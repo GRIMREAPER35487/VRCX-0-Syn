@@ -21,7 +21,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, point, prelude::*, px, AnyElement, App, Bounds, ClickEvent, ClipboardItem,
+    canvas, div, img, point, prelude::*, AnyElement, App, Bounds, ClickEvent, ClipboardItem,
     Context, CursorStyle, Entity, FocusHandle, Image, ImageFormat, ImageSource, KeyDownEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point,
     RenderImage, ScrollEvent, SharedString, Window,
@@ -31,6 +31,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::{image_state, ImageState};
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::scale::{css, css_size, px};
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use self::math::{
@@ -273,7 +274,7 @@ impl ImageViewer {
 
     /// The viewer area's padding (`p-4 sm:p-10`).
     fn padding(window: &Window) -> f32 {
-        if f32::from(window.viewport_size().width) >= 640. {
+        if css(window.viewport_size().width) >= 640. {
             40.
         } else {
             16.
@@ -285,7 +286,7 @@ impl ImageViewer {
         if let Some(bounds) = self.bounds.get() {
             return bounds;
         }
-        let viewport = window.viewport_size();
+        let viewport = css_size(window.viewport_size());
         let pad = Self::padding(window);
         Bounds {
             origin: point(px(pad), px(TITLE_BAR + pad)),
@@ -325,10 +326,10 @@ impl ImageViewer {
     fn zoom_at(&mut self, position: Point<Pixels>, factor: f32, window: &Window) {
         let area = self.area(window);
         self.transform.zoom_at(
-            f32::from(position.x - area.origin.x),
-            f32::from(position.y - area.origin.y),
-            f32::from(area.size.width),
-            f32::from(area.size.height),
+            css(position.x - area.origin.x),
+            css(position.y - area.origin.y),
+            css(area.size.width),
+            css(area.size.height),
             factor,
         );
     }
@@ -361,10 +362,7 @@ impl ImageViewer {
             } else {
                 let area = self.area(window);
                 let natural = self.natural.get();
-                let fit = contain_size(
-                    natural,
-                    (f32::from(area.size.width), f32::from(area.size.height)),
-                );
+                let fit = contain_size(natural, (css(area.size.width), css(area.size.height)));
                 let actual = actual_size_scale(natural, fit);
                 let factor = if actual > 1. {
                     actual.min(MAX_SCALE)
@@ -389,8 +387,8 @@ impl ImageViewer {
         let Some(drag) = &self.drag else {
             return;
         };
-        self.transform.tx = drag.tx + f32::from(event.position.x - drag.from.x);
-        self.transform.ty = drag.ty + f32::from(event.position.y - drag.from.y);
+        self.transform.tx = drag.tx + css(event.position.x - drag.from.x);
+        self.transform.ty = drag.ty + css(event.position.y - drag.from.y);
         cx.notify();
     }
 
@@ -807,7 +805,7 @@ impl Render for ImageViewer {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let pad = Self::padding(window);
-        let viewport = window.viewport_size();
+        let viewport = css_size(window.viewport_size());
         let area_w = (f32::from(viewport.width) - 2. * pad).max(0.);
         let area_h = (f32::from(viewport.height) - TITLE_BAR - 2. * pad).max(0.);
         let muted = p.get("muted-foreground");

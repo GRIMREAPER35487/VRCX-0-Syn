@@ -6,11 +6,12 @@
 //! The sheet is drawn by [`host`] (the shell renders it once per frame, like
 //! `entity::modal::modal_host`); [`toggle`] opens or closes it.
 
-use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, Global, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, FontWeight, Global, SharedString, Window};
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{ring_shadow_md, DialogHandle};
 use vrcx_0_native_kit::panels::Sheet;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 /// `SHORTCUT_DIGIT_RANGE_KEY`.
@@ -266,7 +267,7 @@ pub fn hint_panel(groups: Vec<Vec<HintItem>>, window: &Window, cx: &App) -> Opti
         return None;
     }
     let p = theme(cx).palette().clone();
-    let max_h = (f32::from(window.viewport_size().height) - 64.).max(120.);
+    let max_h = (css(window.viewport_size().height) - 64.).max(120.);
     Some(
         div()
             .id("shortcut-hint-panel")

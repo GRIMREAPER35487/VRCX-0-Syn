@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Global, SharedString,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Global, SharedString,
     Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -34,6 +34,7 @@ use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::Tooltip;
 use vrcx_0_native_kit::page::page_scaffold;
 use vrcx_0_native_kit::panels::{ResizablePanelGroup, ResizableState, ToastKind};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_xl, text, theme};
 
 use self::editor::Editor;

@@ -17,12 +17,13 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{div, prelude::*, px, AnyView, App, Context, Entity, Render, Window};
+use gpui::{div, prelude::*, AnyView, App, Context, Entity, Render, Window};
 use vrcx_0_native_kit::components::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch,
 };
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 
 use super::fields::{card, switch_row, switch_row_with, tab_page, Row};
 use super::state::{mark_restart_pending, Prefs};

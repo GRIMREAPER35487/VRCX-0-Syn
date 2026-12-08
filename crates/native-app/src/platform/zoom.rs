@@ -40,11 +40,6 @@ pub fn rem_size_for(level: i64) -> f32 {
     BASE_REM * level.clamp(MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL) as f32 / 100.
 }
 
-/// Sets the window's rem size for `level` (the stored `VRCX_ZoomLevel`).
-pub fn apply(window: &mut Window, level: &str) {
-    window.set_rem_size(gpui::px(rem_size_for(normalize_zoom_level(level))));
-}
-
 /// `level` moved by `delta` percent, clamped (`stepQueuedZoomLevelPreference`).
 pub fn stepped(level: &str, delta: i64) -> i64 {
     (normalize_zoom_level(level) + delta).clamp(MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL)

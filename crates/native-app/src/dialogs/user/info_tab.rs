@@ -2,7 +2,7 @@
 //! notes and memo, the bio, profile details and the activity summary.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Div, Entity, FontWeight, RenderOnce, SharedString, Window,
+    div, prelude::*, AnyElement, App, Div, Entity, FontWeight, RenderOnce, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{
@@ -15,6 +15,7 @@ use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Popover};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, theme};
 use vrcx_0_native_kit::timeline::{Timeline, TimelineGeometry};
 
@@ -1241,7 +1242,7 @@ pub(super) fn info_tab(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let wide = f32::from(window.viewport_size().width) >= 1280.;
+    let wide = css(window.viewport_size().width) >= 1280.;
     let mut left: Vec<AnyElement> = Vec::new();
     left.extend(presence_section(d, this, window, cx));
     left.extend(notes_panel(d, this, cx));

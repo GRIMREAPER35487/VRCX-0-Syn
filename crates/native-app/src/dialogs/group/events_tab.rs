@@ -14,9 +14,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::{Map, Value};
 use vrcx_0_contracts::vrchat_requests::CalendarListParams;
 use vrcx_0_core::entity_profile::replace_bio_symbols;
@@ -34,6 +32,7 @@ use vrcx_0_native_kit::page::{
     at_least, toolbar_actions, toolbar_icon_button, toolbar_refresh_button, toolbar_status, MD,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text_features, theme};
 
 use super::{response_json, s, GroupDialog};

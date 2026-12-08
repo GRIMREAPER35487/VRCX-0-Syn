@@ -35,8 +35,8 @@ mod performance_tab;
 pub(crate) use super::user::provider_search;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, SharedString, Size,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, Pixels, SharedString, Size, Subscription,
+    Window,
 };
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, spinner};
@@ -45,6 +45,7 @@ use vrcx_0_native_kit::entity_dialog::{
     EntityDialogTwoColumnLayout, EntityRawJson,
 };
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use crate::entity::actions::AvatarTarget;

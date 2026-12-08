@@ -10,9 +10,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use gpui_component::text::TextView;
 use serde_json::Value;
 use vrcx_0_native_kit::components::{
@@ -23,6 +21,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::changelog_model::{

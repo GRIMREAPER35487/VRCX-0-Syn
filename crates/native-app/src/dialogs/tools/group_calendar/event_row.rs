@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
@@ -18,6 +18,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, HoverCard, MenuItem, Side};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text_features, theme};
 
 use super::model::{

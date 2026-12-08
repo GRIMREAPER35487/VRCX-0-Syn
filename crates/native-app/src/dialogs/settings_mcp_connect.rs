@@ -9,7 +9,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, FontWeight, Window};
+use gpui::{div, prelude::*, App, Context, Entity, FontWeight, Window};
 use tokio::sync::OnceCell;
 use vrcx_0_mcp::{ClientConfigSnippets, McpCaller, McpInstallClient, McpServerController};
 use vrcx_0_native_kit::code::CodeBlock;
@@ -17,6 +17,7 @@ use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::host;

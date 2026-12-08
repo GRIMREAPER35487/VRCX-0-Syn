@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton,
+    div, prelude::*, AnyElement, App, Context, ElementId, Entity, FontWeight, MouseButton,
     SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -33,6 +33,7 @@ use vrcx_0_native_kit::page::{
     ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use super::parts::call;
@@ -803,8 +804,7 @@ impl Render for HistoryTab {
             Status::Ready => match &self.detail {
                 Some((_, panel)) => {
                     // `max-h-[90vh]`, less the dialog's chrome and tab strip.
-                    let max =
-                        (f32::from(window.viewport_size().height) * 0.9 - 32. - 96.).max(240.);
+                    let max = (css(window.viewport_size().height) * 0.9 - 32. - 96.).max(240.);
                     panel.update(cx, |p, _| p.set_max_height(max));
                     panel.clone().into_any_element()
                 }

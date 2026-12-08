@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, MouseButton, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -37,6 +37,7 @@ use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::page::{toolbar_search_state, toolbar_status, ToolbarSearch};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use self::details::DetailsPanel;
@@ -1043,7 +1044,7 @@ impl Render for InstanceHistory {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (title, description) = self.header(cx);
         // `max-h-[90vh]`, less the dialog's padding and header.
-        let body_max = (f32::from(window.viewport_size().height) * 0.9 - 32. - 72.).max(240.);
+        let body_max = (css(window.viewport_size().height) * 0.9 - 32. - 72.).max(240.);
         let body: AnyElement = match &self.detail {
             Some((_, panel)) => {
                 panel.update(cx, |p, _| p.set_max_height(body_max));

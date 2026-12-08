@@ -3,9 +3,7 @@
 //! `WorldRailMeter`s, the last visit and platforms, the description and
 //! `WorldOverviewFacts`).
 
-use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, relative, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, separator, Badge, BadgeVariant, Button, ButtonSize};
 use vrcx_0_native_kit::dates::{format_date_time, DateOptions, FormatStyle};
@@ -16,6 +14,7 @@ use vrcx_0_native_kit::entity_dialog::{
 use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::{actions, group_digits, num, owner_edit, s, strings, WorldDialog};

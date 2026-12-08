@@ -1,12 +1,13 @@
 //! The page body: `InventoryPage`'s category tabs, the sub-tab toolbar
 //! (`MediaLibraryToolbar`) and `InventoryRows`.
 
-use gpui::{canvas, div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Window};
+use gpui::{canvas, div, prelude::*, AnyElement, Context, FontWeight, SharedString, Window};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Tabs, ToggleGroup};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{Align, Popover};
 use vrcx_0_native_kit::page::loading_state;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{
@@ -231,7 +232,7 @@ impl InventoryPage {
         // that fits exactly that many.
         let density = self.density;
         let gap = density.inventory_gap();
-        let columns = density.inventory_columns(f32::from(window.viewport_size().width));
+        let columns = density.inventory_columns(css(window.viewport_size().width));
         let width = self.grid_width.get();
         let min_tile_width = if width > 0. {
             min_width_for_columns((width - GRID_INSET).max(0.), columns, gap)
@@ -282,7 +283,7 @@ impl InventoryPage {
         let view = window.current_view();
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
+                let width = css(bounds.size.width);
                 if (measured.get() - width).abs() > 0.5 {
                     measured.set(width);
                     cx.notify(view);

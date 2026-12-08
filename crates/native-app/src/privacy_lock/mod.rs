@@ -16,10 +16,11 @@ mod qr_verify;
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, AnyElement, AnyWindowHandle, App, Context,
-    Entity, FocusHandle, Global, KeyDownEvent, MouseButton, Window,
+    anchored, deferred, div, point, prelude::*, AnyElement, AnyWindowHandle, App, Context, Entity,
+    FocusHandle, Global, KeyDownEvent, MouseButton, Window,
 };
 use vrcx_0_native_kit::components::spinner;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 use vrcx_0_runtime_host_desktop::PrivacyLockSnapshot;
 

@@ -3,13 +3,14 @@
 //! switch and the type column.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Hsla, SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, Hsla, SharedString, Subscription, Window,
 };
 use vrcx_0_contracts::feed::{FeedFilter, FeedLatestQueryInput, FeedRowOutput};
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::{user_facing_error, ScrollArea};
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry, MenuItem};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use super::model::{filter_active, next_filter_config, Config};

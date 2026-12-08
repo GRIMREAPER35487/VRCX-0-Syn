@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{
     avatar_fallback, skeleton, AvatarSize, Button, ButtonSize, ButtonVariant,
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::components::{
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::Tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::changelog_model::format_release_display_version;

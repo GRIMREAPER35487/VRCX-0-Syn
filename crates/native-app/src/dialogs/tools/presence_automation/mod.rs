@@ -16,9 +16,7 @@ mod widgets;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use vrcx_0_application::social::VrchatGroupUserGroupsInput;
@@ -29,6 +27,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 
 use self::model::{
     normalize_context_rule, normalize_time_rule, parse_json_array, update_rule, Choice, Rule,

@@ -4,8 +4,8 @@
 //! (`GroupOverviewSection`, `ExpandableText`, `GroupAnnouncementPanel`).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Div, ElementId, Entity, FontWeight,
-    SharedString, Window,
+    div, prelude::*, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, SharedString,
+    Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
@@ -15,6 +15,7 @@ use vrcx_0_native_kit::entity_dialog::{
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::{s, strings, GroupDialog};

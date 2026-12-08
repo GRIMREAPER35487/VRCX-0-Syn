@@ -18,7 +18,7 @@
 //! TSX's config keys and formats, ready for their consumers.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, Entity, FontWeight, SharedString,
+    div, prelude::*, AnyElement, AnyView, App, Context, Entity, FontWeight, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -30,6 +30,7 @@ use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::fields::{

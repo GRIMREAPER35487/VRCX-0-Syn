@@ -4,9 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, ElementId, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, ElementId, Entity, FontWeight, SharedString, Window};
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::components::SelectTrigger;
 use vrcx_0_native_kit::components::{
@@ -17,6 +15,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Select};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::model::{update_array_value, Choice, I18N_ROOT, STATUS_OPTIONS};

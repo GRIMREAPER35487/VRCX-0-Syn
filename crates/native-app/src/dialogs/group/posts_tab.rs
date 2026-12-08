@@ -8,7 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString,
+    div, prelude::*, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -27,6 +27,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{toolbar_search_state, toolbar_status, ToolbarSearch};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text_features, theme};
 
 use super::{response_json, s, strings, GroupDialog};

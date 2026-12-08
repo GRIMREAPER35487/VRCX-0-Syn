@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ElementId, Entity, FontWeight, Hsla, SharedString, Window,
+    div, prelude::*, AnyElement, App, ElementId, Entity, FontWeight, Hsla, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
@@ -16,6 +16,7 @@ use vrcx_0_native_kit::dates::{format_date_filter, time_to_text, DateFilter, Tim
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{tooltip_text, Tooltip};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::actions::{self, LaunchDialogTarget};

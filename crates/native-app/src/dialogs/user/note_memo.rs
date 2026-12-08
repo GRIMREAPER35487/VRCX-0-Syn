@@ -5,13 +5,14 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, Entity, SharedString, Window};
 use gpui_component::input::TextareaState;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::forms::{field, field_description, field_group, label};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{text_area, textarea_state};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::text;
 
 use super::parts::{call, footer, header, response_ok};

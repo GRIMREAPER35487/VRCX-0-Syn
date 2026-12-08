@@ -5,7 +5,7 @@
 //! languages, `UserDialogHeaderMediaBadges`, the status and
 //! `UserDialogHeaderFacts`).
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, Hsla, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, Hsla, SharedString, Window};
 use serde_json::{json, Value};
 use vrcx_0_core::trust::compute_trust_level;
 use vrcx_0_native_kit::components::{
@@ -22,6 +22,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, HoverCard, MenuEntry, MenuItem};
 use vrcx_0_native_kit::page::{toolbar_segmented, SegmentOption};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, theme, Palette};
 
 use super::actions;

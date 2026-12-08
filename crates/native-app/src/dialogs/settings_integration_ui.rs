@@ -1,8 +1,9 @@
 //! Shared pieces of the Integrations tab's dialogs (`DialogHeader`,
 //! `DialogFooter`, `FieldGroup` fields, config reads).
 
-use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, App, FontWeight, SharedString};
 use vrcx_0_native_kit::forms::{field_description, label};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use crate::backend::Backend;

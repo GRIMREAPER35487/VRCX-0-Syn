@@ -15,7 +15,7 @@ mod media;
 mod model;
 mod service;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::{json, Value};
 use vrcx_0_application::social::{
@@ -29,6 +29,7 @@ use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{page_back_button, page_title, page_toolbar};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::parts;

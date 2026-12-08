@@ -12,8 +12,7 @@
 use std::collections::HashMap;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription,
-    Window,
+    canvas, div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -26,6 +25,7 @@ use vrcx_0_native_kit::page::{
     toolbar_refresh_button, toolbar_search_state, toolbar_segmented, toolbar_status, SegmentOption,
     ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::activity_tab::select_control;
@@ -617,7 +617,7 @@ fn grid(id: &'static str, items: Vec<AnyElement>, window: &mut Window, cx: &mut 
     let columns = auto_fill_columns(*width.read(cx), 176., 4.);
     let measure = canvas(
         move |bounds, _, cx| {
-            let w = f32::from(bounds.size.width);
+            let w = css(bounds.size.width);
             if (w - *width.read(cx)).abs() > 0.5 {
                 width.update(cx, |v, cx| {
                     *v = w;

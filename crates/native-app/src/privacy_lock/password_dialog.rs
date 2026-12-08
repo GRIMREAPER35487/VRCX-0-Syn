@@ -2,7 +2,7 @@
 //! from the settings and, with `engage_after_setup`, from the side panel's
 //! lock action).
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Window};
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Tabs};
 use vrcx_0_native_kit::extras::{focus_otp, InputOtp, OtpPattern, OtpState};
@@ -10,6 +10,7 @@ use vrcx_0_native_kit::forms::{field_description, field_error, label};
 use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::input::{secret_input_state, TextInput};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::actions::{failed_text, message_text, run, Call, Outcome};

@@ -17,7 +17,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::InputState;
@@ -40,6 +40,7 @@ use vrcx_0_native_kit::page::{
     toolbar_actions, toolbar_filter_menu, toolbar_refresh_button, toolbar_search_state,
     toolbar_status, toolbar_views, ToolbarFilterChips, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::virtual_list::{row_content, ColumnHeader, VirtualList, VirtualListState};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;

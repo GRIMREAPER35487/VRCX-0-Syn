@@ -2,10 +2,11 @@
 //! is empty and who has not dismissed it (`onboarding_welcome_seen`), with
 //! shortcuts to the VRCX and game log imports in the settings.
 
-use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, WeakEntity};
+use gpui::{div, prelude::*, AnyElement, App, FontWeight, WeakEntity};
 use vrcx_0_contracts::feed::FeedLatestQueryInput;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::FeedPage;

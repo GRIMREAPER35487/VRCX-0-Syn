@@ -21,7 +21,7 @@ mod table;
 mod ui;
 mod workspace;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Subscription, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Subscription, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -30,6 +30,7 @@ use vrcx_0_native_kit::page::{
     empty_state, loading_state, page_back_button, page_body, page_scaffold, page_title,
     page_toolbar, page_toolbar_row,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use self::fetch::{fetch_overview, fetch_profile, OverviewGroup};

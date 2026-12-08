@@ -7,11 +7,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, AnyView, App, Entity, FontWeight, SharedString, Window};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::feed_widget::FeedWidget;

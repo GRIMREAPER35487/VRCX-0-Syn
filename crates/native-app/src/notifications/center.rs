@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle,
+    anchored, deferred, div, point, prelude::*, AnyElement, App, Context, Entity, FocusHandle,
     FontWeight, Global, KeyDownEvent, MouseButton, SharedString, Subscription, Task, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -33,6 +33,7 @@ use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::{
     hint_tooltip, Align, DropdownMenu, HoverCard, MenuItem, Side, Tooltip,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, theme};
 

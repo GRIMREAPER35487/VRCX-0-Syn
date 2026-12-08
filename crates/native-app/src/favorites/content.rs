@@ -4,9 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    canvas, div, list, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Window,
-};
+use gpui::{canvas, div, list, prelude::*, AnyElement, Context, FontWeight, SharedString, Window};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{skeleton, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -15,6 +13,7 @@ use vrcx_0_native_kit::overlay::{
     popover_header, Align, DropdownMenu, MenuEntry, MenuItem, Popover,
 };
 use vrcx_0_native_kit::page::empty_state;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::sortable::{SortableArea, SortableItem};
 use vrcx_0_native_kit::theme::{text, theme};
@@ -215,7 +214,7 @@ impl FavoritesPage {
             let page = cx.weak_entity();
             canvas(
                 move |bounds, _, cx| {
-                    let width = f32::from(bounds.size.width);
+                    let width = css(bounds.size.width);
                     let _ = page.update(cx, |page, cx| {
                         if (page.content_width - width).abs() > 0.5 {
                             page.content_width = width;

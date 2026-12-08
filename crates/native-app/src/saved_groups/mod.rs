@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, KeyDownEvent,
+    canvas, div, prelude::*, AnyElement, App, Context, Entity, FontWeight, KeyDownEvent,
     SharedString, Subscription, WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -35,6 +35,7 @@ use vrcx_0_native_kit::page::{
     toolbar_refresh_button, toolbar_search_state, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::{ResizablePanelGroup, ResizableState, ToastKind};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, radius_sm, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
@@ -1030,7 +1031,7 @@ impl SavedGroupsPage {
         let page: WeakEntity<Self> = cx.weak_entity();
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
+                let width = css(bounds.size.width);
                 let _ = page.update(cx, |page, cx| {
                     if (page.content_width - width).abs() > 0.5 {
                         page.content_width = width;

@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
     Window,
 };
 use gpui_component::input::TextareaState;
@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, progress, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{text_area, textarea_state};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::rows::extract_ban_user_ids;

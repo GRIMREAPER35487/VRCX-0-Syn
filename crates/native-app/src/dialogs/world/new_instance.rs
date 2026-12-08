@@ -11,8 +11,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyWindowHandle, App, Context, Entity, FontWeight,
-    IntoElement, RenderOnce, SharedString, Size, Subscription, Window,
+    div, prelude::*, AnyElement, AnyWindowHandle, App, Context, Entity, FontWeight, IntoElement,
+    RenderOnce, SharedString, Size, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use serde_json::Value;
@@ -27,6 +27,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{input_state, text_area, text_input, textarea_state};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem, Select};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::instance_model::{
@@ -1832,8 +1833,9 @@ impl Render for NewInstanceDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
         let p = theme(cx).palette().clone();
-        let vw = f32::from(window.viewport_size().width);
-        let dialog = dialog_width(window.viewport_size());
+        let viewport = css_size(window.viewport_size());
+        let vw = f32::from(viewport.width);
+        let dialog = dialog_width(viewport);
         // The padding and border of the dialog surface.
         let inner = dialog - 34.;
         let wide = vw >= 640.;

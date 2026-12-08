@@ -3,9 +3,7 @@
 //! to the user), reached from the Info tab's Last activity. The rows draw
 //! with its own cell renderers (the feed page's cells are private) (`FeedTypeIndicator`, `FeedDetailCell`).
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, ElementId, Entity, SharedString, Window};
 use vrcx_0_contracts::feed::{FeedLatestQueryInput, FeedRowOutput};
 use vrcx_0_native_kit::components::{alert, spinner_sized, AlertVariant};
 use vrcx_0_native_kit::dates::{format_compact_date_time, format_date_filter, DateFilter};
@@ -13,6 +11,7 @@ use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{page_back_button, toolbar_actions, toolbar_icon_button};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use super::parts::call;

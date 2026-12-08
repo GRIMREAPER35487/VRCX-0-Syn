@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ScrollHandle, Subscription,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, ScrollHandle, Subscription,
     Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -22,6 +22,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::options::share_options;
@@ -542,7 +543,7 @@ impl TargetsDialog {
                             )
                     }));
                 // `max-h-[50vh]`.
-                let max = f32::from(window.viewport_size().height) * 0.5;
+                let max = css(window.viewport_size().height) * 0.5;
                 scroll_area(
                     "screenshot-share-history",
                     &self.history_scroll,

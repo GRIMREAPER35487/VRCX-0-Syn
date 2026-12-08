@@ -1,7 +1,7 @@
 //! `TimeRulesTab.tsx`: the schedule rules (list and editor), and the parts
 //! of the editor both rule tabs share.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Switch, ToggleGroup, ToggleGroupVariant};
 use vrcx_0_native_kit::date_time_input::DateTimeInput;
@@ -9,6 +9,7 @@ use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::Empty;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{self, Rule, I18N_ROOT, PRIORITY_OPTIONS};
@@ -29,7 +30,7 @@ impl PresenceDialog {
     ) -> AnyElement {
         let this = cx.entity();
         let tr = Self::tr(cx);
-        let list_height = f32::from(window.viewport_size().height) * 0.88 - 240.;
+        let list_height = css(window.viewport_size().height) * 0.88 - 240.;
         let items: Vec<AnyElement> = self
             .rules
             .iter()

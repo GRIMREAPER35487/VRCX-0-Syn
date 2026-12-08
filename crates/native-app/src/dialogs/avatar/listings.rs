@@ -3,12 +3,13 @@
 
 use std::collections::HashSet;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight};
+use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::entity_dialog::EntityInfoBlock;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::{s, AvatarDialog};

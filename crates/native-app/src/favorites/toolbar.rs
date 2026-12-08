@@ -2,7 +2,7 @@
 //! button, refresh, the view options and the import, export and share
 //! menu.
 
-use gpui::{div, prelude::*, px, AnyElement, Context};
+use gpui::{div, prelude::*, AnyElement, Context};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{DropdownMenu, MenuEntry, MenuItem, Select};
@@ -10,6 +10,7 @@ use vrcx_0_native_kit::page::{
     page_toolbar, page_toolbar_row, search_scope_trigger, toolbar_actions, toolbar_overflow_menu,
     toolbar_refresh_button, toolbar_view_menu, toolbar_views, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::density::Density;

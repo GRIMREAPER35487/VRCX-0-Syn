@@ -6,12 +6,13 @@
 //! The registry and the backups change only through the buttons the user
 //! presses.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, PathPromptOptions, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, PathPromptOptions, Window};
 use vrcx_0_native_kit::components::{Button, ButtonVariant, SelectTrigger, Switch};
 use vrcx_0_native_kit::dates::{format_date_filter, DateFilter};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::Select;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
@@ -607,7 +608,7 @@ impl Render for RegistryDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
-        let inner = (width_3xl(window.viewport_size()) - 32.).max(0.);
+        let inner = (width_3xl(css_size(window.viewport_size())) - 32.).max(0.);
 
         // The two switches in a bordered group (`gap-3 rounded-md border p-3`).
         let switches = div()

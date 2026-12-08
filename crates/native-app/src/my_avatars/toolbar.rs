@@ -1,7 +1,7 @@
 //! `MyAvatarsToolbar.tsx` with the filter popover and the grid settings
 //! (`MyAvatarsViewParts.tsx`).
 
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context, FontWeight, SharedString};
 use vrcx_0_host_desktop::host_capabilities::{is_host_capability_available, HostCapability};
 use vrcx_0_native_kit::components::{
     Button, ButtonSize, ButtonVariant, ToggleGroup, ToggleGroupVariant,
@@ -13,6 +13,7 @@ use vrcx_0_native_kit::page::{
     page_toolbar, page_toolbar_row, toolbar_actions, toolbar_menu_trigger, toolbar_refresh_button,
     toolbar_segmented, toolbar_status, toolbar_views, FilterTrigger, SegmentOption, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{

@@ -7,9 +7,7 @@
 
 use std::time::Duration;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, ElementId, FontWeight, Hsla, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, ElementId, FontWeight, Hsla, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_core::entity_profile::replace_bio_symbols;
 use vrcx_0_native_kit::components::{icon, spinner};
@@ -17,6 +15,7 @@ use vrcx_0_native_kit::dates::DatePrefs;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{Align, HoverCard, Side};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text_features, theme};
 
 use super::format::{

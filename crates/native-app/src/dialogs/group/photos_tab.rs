@@ -4,7 +4,7 @@
 //! image, behind [`super::gallery_editor`]).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, ObjectFit, SharedString, Window,
+    div, prelude::*, AnyElement, Context, Entity, FontWeight, ObjectFit, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_application::social::VrchatGroupGalleryInput;
@@ -16,6 +16,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::AnimatedImage;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, loading_state};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::gallery_editor::{self, Target};
@@ -282,7 +283,7 @@ pub(super) fn photos_tab(
             .iter()
             .filter(|r| r.gallery_id == *gallery_id)
             .collect();
-        let width = f32::from(window.viewport_size().width);
+        let width = css(window.viewport_size().width);
         let columns = if width >= 1024. {
             3
         } else if width >= 640. {
@@ -293,7 +294,7 @@ pub(super) fn photos_tab(
         let grid: AnyElement = if rows.is_empty() {
             empty(cx)
         } else {
-            let max_height = f32::from(window.viewport_size().height) * 0.6;
+            let max_height = css(window.viewport_size().height) * 0.6;
             div()
                 .id("group-photos-grid")
                 .grid()

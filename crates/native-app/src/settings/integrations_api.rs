@@ -4,7 +4,7 @@
 //! `integration_api()`; this view holds the last status it returned.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
     Window,
 };
 use gpui_component::input::InputState;
@@ -13,6 +13,7 @@ use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::forms::NumberField;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::fields::{self, card, Row};

@@ -7,13 +7,14 @@
 //! [`AvatarProviderModel`] is the shared state: the Integrations tab's
 //! "Remote database" card and this dialog both read and write it.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, Subscription, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::host;

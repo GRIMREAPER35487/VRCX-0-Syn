@@ -7,12 +7,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Entity, FontWeight, SharedString, Window,
+    div, prelude::*, AnyElement, App, ClickEvent, Entity, FontWeight, SharedString, Window,
 };
 use vrcx_0_native_kit::components::{icon, skeleton, title_tip};
 use vrcx_0_native_kit::dates::{format_date_filter, DateFilter};
 use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{DensityConfig, WorldGroup, WorldInstance};

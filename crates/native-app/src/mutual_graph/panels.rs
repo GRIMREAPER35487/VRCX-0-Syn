@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, SharedString, Window};
 use vrcx_0_native_kit::components::{
     icon, separator, spinner_sized, Button, ButtonSize, ButtonVariant,
 };
@@ -19,6 +19,7 @@ use vrcx_0_native_kit::input::{addon_icon, TextInput};
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::Tooltip;
 use vrcx_0_native_kit::page::{empty_state, loading_state};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use super::community::GraphTheme;

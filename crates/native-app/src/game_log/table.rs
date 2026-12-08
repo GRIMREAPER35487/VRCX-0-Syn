@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ElementId, Entity, FontWeight, Hsla, SharedString,
+    div, prelude::*, AnyElement, App, ElementId, Entity, FontWeight, Hsla, SharedString,
     WeakEntity, Window,
 };
 use vrcx_0_contracts::game_log_query::GameLogRowOutput;
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, But
 use vrcx_0_native_kit::data_table::{log_filter_menu_items, Column};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Side, Tooltip};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::rows::{self, is_detailless, kind_of};

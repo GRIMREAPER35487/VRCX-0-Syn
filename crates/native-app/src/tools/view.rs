@@ -3,7 +3,7 @@
 //! card per category with its tool rows.
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString,
+    canvas, div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString,
     WeakEntity, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::dates::{format_date_time, DateOptions, FormatStyle};
 use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tipped};
 use vrcx_0_native_kit::page::{page_scaffold, page_toolbar, page_toolbar_row, ToolbarSearch};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::sortable::{
     Draggable, Droppable, SortableArea, SortableItem, SortableState,
@@ -607,8 +608,7 @@ fn section(
         let id = id.to_string();
         canvas(
             move |bounds, _, _| {
-                tops.borrow_mut()
-                    .insert(id.clone(), f32::from(bounds.origin.y));
+                tops.borrow_mut().insert(id.clone(), css(bounds.origin.y));
             },
             |_, _, _, _| {},
         )
@@ -670,8 +670,8 @@ impl ToolsPage {
     /// `useActiveScrollSection`'s `activeId`.
     fn active_section(&mut self, ids: &[String]) -> Option<String> {
         let first = ids.first()?;
-        let top = -f32::from(self.scroll.offset().y);
-        let max = f32::from(self.scroll.max_offset().y).max(0.);
+        let top = -css(self.scroll.offset().y);
+        let max = css(self.scroll.max_offset().y).max(0.);
         if let Some((id, target)) = self.pinned_section.clone() {
             if ids.contains(&id) && (top - target).abs() <= 1. {
                 return Some(id);
@@ -681,7 +681,7 @@ impl ToolsPage {
         if top >= max - 1. {
             return ids.last().cloned();
         }
-        let viewport = f32::from(self.scroll.bounds().origin.y);
+        let viewport = css(self.scroll.bounds().origin.y);
         let tops = self.section_tops.borrow();
         let mut current = first;
         for id in ids {
@@ -824,7 +824,7 @@ impl ToolsPage {
         let page = ctx.page.clone();
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
+                let width = css(bounds.size.width);
                 let _ = page.update(cx, |page, cx| {
                     if (page.zone_width - width).abs() > 0.5 {
                         page.zone_width = width;
@@ -854,7 +854,7 @@ impl ToolsPage {
             .child(measure)
             .child(content)
             .when(ctx.editing, |d| {
-                d.child(dashed_border(2., outline, f32::from(radius_lg()) + 1., 1.))
+                d.child(dashed_border(2., outline, css(radius_lg()) + 1., 1.))
             });
         let zone = Droppable::new(&state, QUICK_ACCESS_DROP_ID, zone).disabled(!ctx.editing);
 

@@ -12,7 +12,7 @@ use std::future::Future;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
     Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -30,6 +30,7 @@ use vrcx_0_native_kit::input::{secret_input_state, SecretInput, TextInput};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::host;

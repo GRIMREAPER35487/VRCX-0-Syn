@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString,
+    div, prelude::*, AnyElement, Context, Entity, FontWeight, ScrollHandle, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -35,6 +35,7 @@ use vrcx_0_native_kit::page::{
     toolbar_search_state, toolbar_tabs, toolbar_views, SegmentOption, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::tile::TileShell;
@@ -805,8 +806,8 @@ impl BrowseHistoryPage {
     fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let bounds = self.scroll.bounds();
-        let (width, viewport) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-        let scroll_top = -f32::from(self.scroll.offset().y);
+        let (width, viewport) = (css(bounds.size.width), css(bounds.size.height));
+        let scroll_top = -css(self.scroll.offset().y);
 
         // `columnCount`: from the width less the scrollbar's gutter.
         let safe = (width - 8.).max(0.);

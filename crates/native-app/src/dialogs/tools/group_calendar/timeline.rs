@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
 use gpui::{
-    canvas, div, point, prelude::*, px, AnyElement, App, Context, DispatchPhase, ElementId, Entity,
+    canvas, div, point, prelude::*, AnyElement, App, Context, DispatchPhase, ElementId, Entity,
     FontWeight, Hsla, ScrollEvent, SharedString, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -22,6 +22,7 @@ use vrcx_0_native_kit::dates::{format_pattern, parse_local_day_key};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, HoverCard, Side, Tooltip};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
@@ -219,13 +220,13 @@ impl GroupCalendarDialog {
             return;
         }
         let handle = self.timeline_scroll.clone();
-        let viewport_w = f32::from(handle.bounds().size.width);
+        let viewport_w = css(handle.bounds().size.width);
         let view_w = (viewport_w - LABEL_W).max(0.);
         let offset = handle.offset();
         let old_track = track_width(self.timeline_zoom, viewport_w);
         let new_track = track_width(next, viewport_w);
         let scroll = zoom_scroll(
-            -f32::from(offset.x),
+            -css(offset.x),
             anchor.unwrap_or(view_w / 2.),
             old_track,
             new_track,
@@ -255,8 +256,8 @@ fn wheel_zoom_overlay(this: Entity<GroupCalendarDialog>) -> impl IntoElement {
                         return;
                     }
                     // The browser's `deltaY`: a notch down is +100.
-                    let dy = -f32::from(ev.delta.pixel_delta(px(100. / 3.)).y);
-                    let pointer = f32::from(ev.position.x - bounds.origin.x) - LABEL_W;
+                    let dy = -css(ev.delta.pixel_delta(px(100. / 3.)).y);
+                    let pointer = css(ev.position.x - bounds.origin.x) - LABEL_W;
                     cx.stop_propagation();
                     this.update(cx, |d, cx| {
                         if let Some(next) = wheel_zoom(d.timeline_zoom, dy) {
@@ -290,7 +291,7 @@ pub(super) fn timeline(
     let now = now_ms();
     let is_today = (start..end).contains(&now);
     let handle = d.timeline_scroll.clone();
-    let viewport_w = f32::from(handle.bounds().size.width);
+    let viewport_w = css(handle.bounds().size.width);
     let zoom = d.timeline_zoom;
     let width = track_width(zoom, viewport_w);
     let hour_w = width / 24.;
@@ -647,16 +648,16 @@ pub(super) fn timeline(
                     .thumb_active(thumb)
             }),
     );
-    let height = f32::from(window.viewport_size().height) * 0.55;
+    let height = css(window.viewport_size().height) * 0.55;
     let body_h = height.max(NAV_H + HEADER_H) - NAV_H - 2.;
 
     // The off-screen chips (`GanttOffscreenChips`): a row whose bars all lie
     // outside the view gets a chip on that edge that scrolls them back.
     let view_w = (viewport_w - LABEL_W).max(0.);
-    let view_start = -f32::from(offset.x);
+    let view_start = -css(offset.x);
     let mut chips: Vec<Chip> = Vec::new();
     if viewport_w > 0. {
-        let mut y = HEADER_H + f32::from(offset.y);
+        let mut y = HEADER_H + css(offset.y);
         for row in &rows {
             let top = y + row.height / 2.;
             y += row.height;

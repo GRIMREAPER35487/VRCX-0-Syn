@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, list, prelude::*, px, AnyElement, Context,
+    canvas, div, linear_color_stop, linear_gradient, list, prelude::*, AnyElement, Context,
     FontWeight, ListOffset, ListState, SharedString, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -16,6 +16,7 @@ use vrcx_0_native_kit::components::{icon, spinner, Checkbox};
 use vrcx_0_native_kit::dates::format_screenshot_date_time;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::tile::TileShell;
@@ -279,7 +280,7 @@ impl ScreenshotMetadataPage {
         .then(|| {
             let offset = state.logical_scroll_top();
             rows.get(offset.item_ix)
-                .map(|row| row.top + f32::from(offset.offset_in_item))
+                .map(|row| row.top + css(offset.offset_in_item))
         })
         .flatten();
         if let Some(top) = scrolled {
@@ -340,14 +341,14 @@ impl ScreenshotMetadataPage {
 
         let measure = canvas(
             move |bounds, _, cx| {
-                let w = f32::from(bounds.size.width);
+                let w = css(bounds.size.width);
                 if (w - *width.read(cx)).abs() > 0.5 {
                     width.update(cx, |v, cx| {
                         *v = w;
                         cx.notify();
                     });
                 }
-                let h = f32::from(bounds.size.height);
+                let h = css(bounds.size.height);
                 if (h - *height.read(cx)).abs() > 0.5 {
                     height.update(cx, |v, cx| {
                         *v = h;
@@ -369,7 +370,7 @@ impl ScreenshotMetadataPage {
                     let offset = state.logical_scroll_top();
                     scrub_rows
                         .get(offset.item_ix)
-                        .map(|row| row.top + f32::from(offset.offset_in_item))
+                        .map(|row| row.top + css(offset.offset_in_item))
                         .unwrap_or(0.)
                 };
                 let (list, rows) = (state.clone(), scrub_rows.clone());
@@ -396,7 +397,7 @@ impl ScreenshotMetadataPage {
                 let offset = state.logical_scroll_top();
                 scrub_rows
                     .get(offset.item_ix)
-                    .map(|row| row.top + f32::from(offset.offset_in_item))
+                    .map(|row| row.top + css(offset.offset_in_item))
             })
             .flatten()
             .filter(|top| *top > 0.)

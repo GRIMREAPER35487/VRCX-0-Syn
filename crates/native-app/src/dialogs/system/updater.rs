@@ -4,9 +4,10 @@
 //! check, download progress and install of the full variant need an update
 //! loop this build does not have.
 
-use gpui::{div, prelude::*, px, App, FontWeight, Window};
+use gpui::{div, prelude::*, App, FontWeight, Window};
 use vrcx_0_native_kit::components::{Badge, BadgeVariant};
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use crate::dialogs::host;

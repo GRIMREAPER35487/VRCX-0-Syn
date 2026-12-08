@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ScrollHandle, SharedString,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, ScrollHandle, SharedString,
     Subscription, Window,
 };
 use vrcx_0_core::screenshots::{
@@ -18,6 +18,7 @@ use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::messages::build_messages;

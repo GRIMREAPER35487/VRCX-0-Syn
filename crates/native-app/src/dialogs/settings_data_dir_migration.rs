@@ -7,13 +7,14 @@
 
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, progress, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::extras::MONO;
 use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::host;

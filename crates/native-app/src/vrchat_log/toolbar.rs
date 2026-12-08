@@ -2,7 +2,7 @@
 //! the search with its case and regex toggles, the level chips and the
 //! category filter) and `ToolPageHeader`.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, Hsla, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Hsla, SharedString};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{MenuItem, Select, Tooltip};
@@ -10,6 +10,7 @@ use vrcx_0_native_kit::page::{
     page_back_button, page_header, page_title, page_toolbar, page_toolbar_row, toolbar_actions,
     toolbar_filter_menu, toolbar_refresh_button, toolbar_views, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use super::helpers::{category_options, file_label, level_colors, LOG_LEVELS};

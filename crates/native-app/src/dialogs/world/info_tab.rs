@@ -1,7 +1,7 @@
 //! `WorldInfoSections`: Personal (memo, visits), Stats, Release,
 //! Technical and Tags.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{
     avatar_group_count, icon, AvatarGroup, AvatarSize, Badge, BadgeVariant,
@@ -15,6 +15,7 @@ use vrcx_0_native_kit::entity_dialog::{
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use super::header::{favorite_rate_text, platform_name, visible_tags};

@@ -1,12 +1,13 @@
 //! The friend list's cells (`FriendListColumns.tsx`).
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, Hsla, SharedString};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, Hsla, SharedString};
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::dates::{time_to_text, DateFilter, TimeUnitLabels};
 use vrcx_0_native_kit::entity_dialog::{favicon_url, monochrome_favicon};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::colour::name_colour;

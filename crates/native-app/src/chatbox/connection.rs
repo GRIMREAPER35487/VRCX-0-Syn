@@ -1,12 +1,13 @@
 //! `ChatboxConnectionMenu`: the OSC address and port in a popover from the
 //! page header. Each is saved when its field loses focus (or on Enter).
 
-use gpui::{div, prelude::*, px, Context, Subscription, Window};
+use gpui::{div, prelude::*, Context, Subscription, Window};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::overlay::{Align, Popover, Tipped};
 use vrcx_0_native_kit::page::on_search_commit;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::ui::Synced;

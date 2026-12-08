@@ -16,7 +16,7 @@ mod parse;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
     Window,
 };
 use gpui_component::input::{InputEvent, TextareaState};
@@ -37,6 +37,7 @@ use vrcx_0_native_kit::page::{
     page_scaffold, page_title, page_toolbar, page_toolbar_row,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use self::parse::{

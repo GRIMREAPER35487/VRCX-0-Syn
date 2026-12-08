@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, Context, Entity, FontWeight, SharedString,
+    div, prelude::*, relative, AnyElement, App, Context, Entity, FontWeight, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
@@ -26,6 +26,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::super::host;
@@ -859,7 +860,7 @@ impl Render for NoteExportDialog {
         let viewport = window.viewport_size();
         // The rows' area takes what the header, notice and buttons leave of
         // `max-h-[85vh]`.
-        let list_height = (f32::from(viewport.height) * 0.85 - 330.).max(160.);
+        let list_height = (css(viewport.height) * 0.85 - 330.).max(160.);
 
         let rows: Vec<Row> = self.rows.clone();
         let body: AnyElement = if rows.is_empty() {

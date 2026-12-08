@@ -4,11 +4,12 @@
 //! invite from, then invite the user. Nothing is sent until Invite is
 //! pressed.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
 use vrcx_0_application::social::{UserGroupsOverviewInput, VrchatGroupUserInput};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::{Combobox, ComboboxState, ToastKind};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::parts::{call, footer, header, response_failure};

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -18,6 +18,7 @@ use vrcx_0_native_kit::components::{tab_stop_with, Ring};
 use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, RemoteImage};
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuEntry, MenuItem, Tooltip};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::sidebar_list::{
     sidebar_message, sidebar_skeleton, sidebar_spacer, SidebarList, SkeletonShape,
 };

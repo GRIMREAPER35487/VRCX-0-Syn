@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, EntityId, FocusHandle, FontWeight,
-    Global, SharedString, Subscription, WeakEntity, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, EntityId, FocusHandle, FontWeight, Global,
+    SharedString, Subscription, WeakEntity, Window,
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
@@ -42,6 +42,7 @@ use vrcx_0_native_kit::page::{
     SegmentOption, ToolbarFilterChips, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use self::rows::{

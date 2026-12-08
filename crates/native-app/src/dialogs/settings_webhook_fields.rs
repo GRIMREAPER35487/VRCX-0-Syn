@@ -2,13 +2,14 @@
 //! payload's field checkboxes (stored as the `webhookFields` JSON array),
 //! the two payload examples and the delivery notes.
 
-use gpui::{div, prelude::*, px, App, Context, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, SharedString, Window};
 use serde_json::json;
 use vrcx_0_application_activity::notification::{default_webhook_fields, parse_webhook_fields};
 use vrcx_0_native_kit::code::CodeBlock;
 use vrcx_0_native_kit::components::Checkbox;
 use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::host;

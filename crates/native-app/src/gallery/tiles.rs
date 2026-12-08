@@ -13,13 +13,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, img, list, prelude::*, px, AnyElement, App, ElementId, FontWeight, ImageSource,
+    canvas, div, img, list, prelude::*, AnyElement, App, ElementId, FontWeight, ImageSource,
     ListAlignment, ListOffset, ListState, ObjectFit, SharedString, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::images::{image_state_hinted, ImageState};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::tile::{tile_lock_overlay, TileShell};
@@ -129,7 +130,7 @@ impl TileGrid {
         let measured = self.width.clone();
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
+                let width = css(bounds.size.width);
                 if (measured.get() - width).abs() > 0.5 {
                     measured.set(width);
                     cx.notify(view);

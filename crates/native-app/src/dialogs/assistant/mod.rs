@@ -28,8 +28,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, list, prelude::*, px, AnyElement, App, Context, Entity, FollowMode, FontWeight,
-    KeyDownEvent, ListAlignment, ListState, SharedString, Subscription, Window,
+    div, list, prelude::*, AnyElement, App, Context, Entity, FollowMode, FontWeight, KeyDownEvent,
+    ListAlignment, ListState, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -41,6 +41,7 @@ use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::{ResizablePanelGroup, ResizableState, ToastKind, ToastOptions};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 

@@ -5,12 +5,13 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, Hsla, Rgba, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, FontWeight, Hsla, Rgba, SharedString, Window};
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::data_table::TableDensity;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, HoverCard, MenuEntry, MenuItem, Side};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{

@@ -4,12 +4,13 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, SharedString, WeakEntity};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, WeakEntity};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, skeleton, Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuEntry, MenuItem};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 use vrcx_0_native_kit::tile::TileShell;
 

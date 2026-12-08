@@ -6,13 +6,12 @@
 //! are consumed by the desktop runtime from the config rows; the native app
 //! itself only reads none of them.
 
-use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, Entity, PathPromptOptions, Window,
-};
+use gpui::{div, prelude::*, AnyElement, AnyView, App, Context, Entity, PathPromptOptions, Window};
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 
 use super::fields::{self, card, switch_row, switch_row_with, tab_page, Row};
 use super::state::{default_int, Prefs};

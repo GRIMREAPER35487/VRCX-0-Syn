@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FocusHandle, FontWeight, ScrollHandle,
+    div, prelude::*, AnyElement, Context, Entity, FocusHandle, FontWeight, ScrollHandle,
     SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -43,6 +43,7 @@ use vrcx_0_native_kit::page::{
     toolbar_filter_menu, toolbar_icon_button, toolbar_search_state, toolbar_tabs, toolbar_views,
     SegmentOption, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, theme};
 
@@ -928,8 +929,8 @@ impl NotificationsPage {
 
         // The scroll position: scrolled away holds new rows back, near the
         // end asks for more.
-        let offset = -f32::from(self.scroll.offset().y);
-        let max = f32::from(self.scroll.max_offset().y);
+        let offset = -css(self.scroll.offset().y);
+        let max = css(self.scroll.max_offset().y);
         let scrolled_away = offset > 8.;
         if scrolled_away != self.scrolled_away {
             self.scrolled_away = scrolled_away;

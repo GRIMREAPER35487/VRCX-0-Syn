@@ -11,8 +11,7 @@
 //! offers other known users) and shows no avatars.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, Entity, SharedString, Subscription,
-    Window,
+    div, prelude::*, AnyElement, AnyView, App, Context, Entity, SharedString, Subscription, Window,
 };
 use gpui_component::input::InputState;
 use serde_json::Value;
@@ -22,6 +21,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::fields::{self, card, switch_row, tab_page, Row};

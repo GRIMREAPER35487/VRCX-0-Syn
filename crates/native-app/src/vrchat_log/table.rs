@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use gpui::HighlightStyle;
 use gpui::{
-    div, list, prelude::*, px, AnyElement, App, ElementId, FontWeight, Hsla, ListState,
-    SharedString, StyledText, WeakEntity, Window,
+    div, list, prelude::*, AnyElement, App, ElementId, FontWeight, Hsla, ListState, SharedString,
+    StyledText, WeakEntity, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_host_desktop::vrchat_log::VrchatLogEntryOutput;
@@ -16,6 +16,7 @@ use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuEntry, MenuItem, Tooltip};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme, Palette};
 

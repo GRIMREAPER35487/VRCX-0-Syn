@@ -45,9 +45,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Mutex;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window};
 use serde_json::{json, Value};
 use vrcx_0_contracts::feed::WorldFriendVisitsOutput;
 use vrcx_0_contracts::game_log::GameLogPreviousInstanceWorldOutput;
@@ -57,6 +55,7 @@ use vrcx_0_native_kit::entity_dialog::{
     EntityDialogTwoColumnLayout, EntityRawJson,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 use vrcx_0_runtime_host_desktop::local_data::WorldGetInput;
 

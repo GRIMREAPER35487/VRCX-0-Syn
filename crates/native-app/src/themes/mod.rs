@@ -30,7 +30,7 @@ mod view;
 pub use apply::{background_layer, main_content_background_layer};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FocusHandle, Subscription, Window,
+    div, prelude::*, AnyElement, Context, Entity, FocusHandle, Subscription, Window,
     WindowAppearance,
 };
 use gpui_component::input::{InputState, TextareaState};
@@ -46,6 +46,7 @@ use vrcx_0_native_kit::page::{
     on_search_commit, page_body, page_header, page_scaffold, page_title, toolbar_search_state,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{set_mode, Mode};
 
 use self::logic::{

@@ -7,9 +7,10 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use gpui::{div, prelude::*, px, App, Context, ElementId, Entity, Stateful, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, ElementId, Entity, Stateful, Subscription, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use super::community::{assign, Assignment, GraphTheme};

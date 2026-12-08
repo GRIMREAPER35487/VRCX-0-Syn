@@ -28,6 +28,7 @@ use vrcx_0_host_desktop::host_capabilities::{current_host_capabilities, Capabili
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::page::toolbar_search_state;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sortable::{DragEnd, SortableState, Strategy};
 
 use self::defs::{Action, AppApi, Capabilities, Capability, CapabilityState};
@@ -408,13 +409,13 @@ impl ToolsPage {
         let Some(top) = self.section_tops.borrow().get(id).copied() else {
             return;
         };
-        let viewport = f32::from(self.scroll.bounds().origin.y);
-        let current = -f32::from(self.scroll.offset().y);
-        let max = f32::from(self.scroll.max_offset().y).max(0.);
+        let viewport = css(self.scroll.bounds().origin.y);
+        let current = -css(self.scroll.offset().y);
+        let max = css(self.scroll.max_offset().y).max(0.);
         let target = (top - viewport + current - view::SECTION_SCROLL_OFFSET).clamp(0., max);
         self.pinned_section = Some((id.to_string(), target));
         let x = self.scroll.offset().x;
-        self.scroll.set_offset(gpui::point(x, gpui::px(-target)));
+        self.scroll.set_offset(gpui::point(x, px(-target)));
         cx.notify();
     }
 }

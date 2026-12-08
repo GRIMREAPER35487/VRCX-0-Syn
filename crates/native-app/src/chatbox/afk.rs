@@ -4,11 +4,12 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, Context, Entity, Subscription, Window};
+use gpui::{div, prelude::*, Context, Entity, Subscription, Window};
 use vrcx_0_native_kit::components::Switch;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::page::on_search_commit;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::ui::{limit_input, settings_card, SettingsCardSpec, Synced};

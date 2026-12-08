@@ -3,7 +3,7 @@
 //! one. The group event and post editors share it.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, ObjectFit, ScrollHandle,
+    div, prelude::*, AnyElement, App, Context, ElementId, Entity, ObjectFit, ScrollHandle,
     SharedString, Window,
 };
 use gpui_component::input::InputState;
@@ -15,6 +15,7 @@ use vrcx_0_native_kit::forms::{field, label};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::AnimatedImage;
 use vrcx_0_native_kit::input::{input_state, TextInput};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
@@ -284,7 +285,7 @@ impl Render for GalleryField {
         } else {
             // `grid max-h-56 grid-cols-4 gap-2 overflow-auto rounded-md border
             // p-2 sm:grid-cols-6`.
-            let columns = if f32::from(window.viewport_size().width) >= 640. {
+            let columns = if css(window.viewport_size().width) >= 640. {
                 6
             } else {
                 4

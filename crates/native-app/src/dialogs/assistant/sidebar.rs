@@ -1,15 +1,14 @@
 //! `SessionSidebar.tsx`: the new chat button and the sessions by day, each
 //! row with a hover menu (pin, rename, delete) and an inline title editor.
 
-use gpui::{
-    div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, Context, FontWeight, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::logic::{group_sessions, today_start_ms};

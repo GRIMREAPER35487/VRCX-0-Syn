@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    anchored, canvas, deferred, div, prelude::*, px, AnyElement, App, ElementId, Entity,
-    KeyDownEvent, SharedString,
+    anchored, canvas, deferred, div, prelude::*, AnyElement, App, ElementId, Entity, KeyDownEvent,
+    SharedString,
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
@@ -20,6 +20,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::ring_shadow_md;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::profile::{info_hint, toggle_button};
@@ -461,12 +462,9 @@ pub(super) fn render(
     let width = switch.width.clone();
     let measure = {
         let width = width.clone();
-        canvas(
-            move |b, _, _| width.set(f32::from(b.size.width)),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full()
+        canvas(move |b, _, _| width.set(css(b.size.width)), |_, _, _, _| {})
+            .absolute()
+            .size_full()
     };
     let press_dialog = dialog.clone();
     let combo_trigger = div()

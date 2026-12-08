@@ -46,9 +46,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Mutex;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window};
 use serde_json::Value;
 use vrcx_0_application::social::VrchatGroupProfileInput;
 use vrcx_0_contracts::game_log::GameLogPreviousInstanceGroupOutput;
@@ -58,6 +56,7 @@ use vrcx_0_native_kit::entity_dialog::{
     EntityDialogTwoColumnLayout, EntityRawJson,
 };
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use crate::entity::hover_card::AppSession;

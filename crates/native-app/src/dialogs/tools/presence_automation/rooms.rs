@@ -1,7 +1,7 @@
 //! `ContextRulesTab.tsx` and `FriendMultiSelect.tsx`: the instance rules
 //! (list and editor).
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonVariant};
 use vrcx_0_native_kit::forms::label;
@@ -9,6 +9,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::{Align, Popover};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::model::{self, Choice, Rule, CONTEXT_PRESETS, I18N_ROOT};
@@ -33,7 +34,7 @@ impl PresenceDialog {
             self.ensure_joined_groups(cx);
         }
         let this = cx.entity();
-        let list_height = f32::from(window.viewport_size().height) * 0.88 - 240.;
+        let list_height = css(window.viewport_size().height) * 0.88 - 240.;
         let items: Vec<AnyElement> = {
             let tr = Self::tr(cx);
             self.rules

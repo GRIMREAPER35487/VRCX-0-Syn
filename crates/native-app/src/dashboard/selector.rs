@@ -4,10 +4,11 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Switch};
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::model::{

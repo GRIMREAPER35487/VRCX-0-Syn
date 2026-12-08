@@ -2,7 +2,7 @@
 //! `LoginServerStatusAlert`, `LoginAccountExplainer`, `LoginPageFooter`).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Window, WindowControlArea,
+    div, prelude::*, AnyElement, Context, FontWeight, SharedString, Window, WindowControlArea,
 };
 use vrcx_0_native_kit::components::{
     alert, avatar_fallback, icon, spinner_sized, AlertVariant, AvatarSize, Button, ButtonSize,
@@ -14,7 +14,8 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::panels::Toasts;
-use vrcx_0_native_kit::theme::{radius_xl, text, text_features, theme, Palette, FONT};
+use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::theme::{radius_xl, text, theme, Palette};
 
 use super::qr::icon_alert;
 use super::{auto_login, legacy, Account, Busy, LoginPage};
@@ -924,8 +925,7 @@ impl Render for LoginPage {
             .size_full()
             .flex()
             .flex_col()
-            .font_family(FONT)
-            .font_features(text_features(&[]))
+            .font(vrcx_0_native_kit::theme::app_font(cx))
             .bg(p.get("vrcx-0-app-surface"))
             .text_color(p.get("foreground"))
             .child(self.caption(window, &p))

@@ -5,14 +5,13 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::overlay::{hint_tooltip, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::page::on_search_commit;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::sortable::{
     DragHandle, SortableArea, SortableItem, SortableState, Strategy,
 };

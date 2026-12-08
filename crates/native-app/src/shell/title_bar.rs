@@ -653,7 +653,7 @@ impl Shell {
         let actions = ready.then(|| {
             let control = p.get("vrcx-0-toolbar-control-surface");
             let control_hover = p.get("vrcx-0-toolbar-control-hover-surface");
-            let vw = f32::from(window.viewport_size().width);
+            let vw = vrcx_0_native_kit::scale::css(window.viewport_size().width);
             let open_search = self.quick_search_navigate(cx);
             let quick_search = div()
                 .id("quick-search")

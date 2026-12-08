@@ -3,13 +3,14 @@
 //! share (`ActivityViewOption`, `ActivityRankRow`, the faces and thumbs).
 
 use gpui::{
-    div, hsla, prelude::*, px, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla,
-    SharedString, Window,
+    div, hsla, prelude::*, AnyElement, App, ClickEvent, ElementId, FontWeight, Hsla, SharedString,
+    Window,
 };
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::components::{ToggleGroup, ToggleGroupVariant};
 use vrcx_0_native_kit::extras::{Toggle, ToggleSize};
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 /// The `--act-*` colours of `.activity-skin` (light and dark).

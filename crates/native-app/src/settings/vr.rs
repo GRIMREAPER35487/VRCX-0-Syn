@@ -10,12 +10,12 @@
 //! of its own (the overlay runtime reads the config rows).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, Entity, SharedString, Subscription,
-    Window,
+    div, prelude::*, AnyElement, AnyView, App, Context, Entity, SharedString, Subscription, Window,
 };
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::forms::{NumberField, Slider};
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::fields::{

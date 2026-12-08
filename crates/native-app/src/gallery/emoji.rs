@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use std::time::Instant;
 
 use gpui::{
-    div, img, prelude::*, px, relative, AnyElement, App, Context, Entity, ImageSource, ObjectFit,
+    div, img, prelude::*, relative, AnyElement, App, Context, Entity, ImageSource, ObjectFit,
     SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -25,6 +25,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::{image_state_hinted, ImageState};
 use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::overlay::Select;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 /// `emojiAnimationStyleNames`.

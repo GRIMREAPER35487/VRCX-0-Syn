@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions, Pixels,
-    Size, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions, Pixels, Size,
+    Window,
 };
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::{json, Map, Value};
@@ -24,6 +24,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{input_state, text_area, TextInput};
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::text;
 
 use super::{actions, response_json, WorldDialog};
@@ -682,8 +683,9 @@ impl DetailsDialog {
 
 impl Render for DetailsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let wide = f32::from(window.viewport_size().width) >= 640.;
-        let column = ((width_xl(window.viewport_size()) - 32. - 16.) / 2.).max(120.);
+        let viewport = css_size(window.viewport_size());
+        let wide = f32::from(viewport.width) >= 640.;
+        let column = ((width_xl(viewport) - 32. - 16.) / 2.).max(120.);
         let saving = self.saving;
         let number = |id: &'static str, state: &Entity<InputState>| {
             NumberField::new(id, state)
@@ -904,7 +906,7 @@ impl Render for TagsDialog {
         let saving = self.saving;
         let selected = self.selected(cx);
         // `grid grid-cols-2 gap-2`.
-        let half = ((width_md(window.viewport_size()) - 32. - 8.) / 2.).max(80.);
+        let half = ((width_md(css_size(window.viewport_size())) - 32. - 8.) / 2.).max(80.);
 
         // A checkbox beside its label (`Field orientation="horizontal"`).
         let check = |id: String,

@@ -7,7 +7,7 @@
 //! unequipping send only on a tile click, and an equip shows at once and is
 //! undone if it fails (the optimistic appearance override).
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
 use serde_json::{json, Value};
 use vrcx_0_application::media::InventoryItemsCollectInput;
 use vrcx_0_application::remote::ProfileDecorationEquipSlot;
@@ -15,6 +15,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, loading_state};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::tile::{SelectableTile, TilePreview};
 
 use super::super::parts;
@@ -270,7 +271,7 @@ pub(super) fn slot_picker(
     let has_equipped = items.iter().any(is_equipped_decoration);
     let icon_frame = slot == 0;
     let nameplate = slot == 2;
-    let wide = f32::from(window.viewport_size().width) >= 640.;
+    let wide = css(window.viewport_size().width) >= 640.;
     // `grid-cols-1 sm:grid-cols-2` for nameplates, `grid-cols-3
     // sm:grid-cols-4` otherwise.
     let columns = match (nameplate, wide) {

@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString,
+    div, prelude::*, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::InputState;
@@ -20,6 +20,7 @@ use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind};
 use vrcx_0_native_kit::page::{toolbar_segmented, SegmentOption};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 

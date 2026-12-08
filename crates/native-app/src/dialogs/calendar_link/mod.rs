@@ -10,9 +10,7 @@ pub mod marker;
 
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_core::entity_profile::replace_bio_symbols;
 use vrcx_0_native_kit::components::{spinner, Button, ButtonVariant};
@@ -20,6 +18,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use self::format::{event_id, format_event_range, linkable_calendar_events, s};
@@ -313,7 +312,7 @@ impl Render for CalendarLinkDialog {
                 .position(|id| *id == self.selected)
                 .unwrap_or(ids.len());
             // `w-full` of the dialog's body.
-            let width = dialog_width(window.viewport_size()) - 32.;
+            let width = dialog_width(css_size(window.viewport_size())) - 32.;
             div()
                 .w_full()
                 .child(

@@ -7,13 +7,14 @@
 //! completion and cancellation toasts are the session's.
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, AnyWindowHandle, App, Context, Entity, Subscription,
+    div, prelude::*, relative, AnyElement, AnyWindowHandle, App, Context, Entity, Subscription,
     Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use crate::dialogs::host;

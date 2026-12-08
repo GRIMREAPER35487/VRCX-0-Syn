@@ -20,7 +20,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, SharedString,
+    canvas, div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, SharedString,
     Subscription, WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -39,6 +39,7 @@ use vrcx_0_native_kit::page::{
     SegmentOption,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::theme;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
@@ -746,7 +747,7 @@ impl SearchPage {
         let width = if self.content_width > 0. {
             self.content_width
         } else {
-            (f32::from(window.viewport_size().width) - 320.).max(min)
+            (css(window.viewport_size().width) - 320.).max(min)
         };
         let min = min.min(width);
         let cols = (((width + gap) / (min + gap)).floor() as usize).max(1);
@@ -1263,7 +1264,7 @@ impl SearchPage {
         let page: WeakEntity<Self> = cx.weak_entity();
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
+                let width = css(bounds.size.width);
                 let _ = page.update(cx, |page, cx| {
                     if (page.content_width - width).abs() > 0.5 {
                         page.content_width = width;
@@ -1335,7 +1336,7 @@ impl SearchPage {
             let width = if self.content_width > 0. {
                 self.content_width
             } else {
-                (f32::from(window.viewport_size().width) - 320.).max(220.)
+                (css(window.viewport_size().width) - 320.).max(220.)
             };
             let hero_card = cards::hero(
                 "search-hot-hero",

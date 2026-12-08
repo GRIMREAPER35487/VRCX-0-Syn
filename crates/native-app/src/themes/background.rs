@@ -2,7 +2,7 @@
 //! background image mode, its source, the current image and the dimming.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, FontWeight, PathPromptOptions, SharedString, Window,
+    div, prelude::*, AnyElement, Context, FontWeight, PathPromptOptions, SharedString, Window,
 };
 use vrcx_0_application::profile::{
     BackgroundImageConfigureInput, BackgroundImageCustomSourceKind, BackgroundImageMode,
@@ -20,6 +20,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::{addon_text, TextInput};
 use vrcx_0_native_kit::overlay::{Select, Tipped, Tooltip};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::logic::{

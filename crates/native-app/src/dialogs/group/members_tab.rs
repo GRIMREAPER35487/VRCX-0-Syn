@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, SharedString,
+    canvas, div, prelude::*, AnyElement, App, Context, ElementId, Entity, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::InputEvent;
@@ -29,6 +29,7 @@ use vrcx_0_native_kit::page::{
     toolbar_overflow_menu, toolbar_refresh_button, toolbar_search_state, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, theme, Palette};
 
 use super::{response_json, GroupDialog};
@@ -674,7 +675,7 @@ fn grid(id: ElementId, items: Vec<AnyElement>, window: &mut Window, cx: &mut App
     let columns = auto_fill_columns(*width.read(cx), 176., 4.);
     let measure = canvas(
         move |bounds, _, cx| {
-            let w = f32::from(bounds.size.width);
+            let w = css(bounds.size.width);
             if (w - *width.read(cx)).abs() > 0.5 {
                 width.update(cx, |v, cx| {
                     *v = w;

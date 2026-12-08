@@ -4,9 +4,7 @@
 //! Nothing is saved until Save is clicked, and only the fields that
 //! changed are sent (`saveAvatar`).
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, SharedString, Size, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Pixels, SharedString, Size, Window};
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeSet, HashMap};
@@ -16,6 +14,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, text_area, TextInput};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css_size, px};
 
 use super::Saved;
 use crate::dialogs::host;
@@ -504,8 +503,9 @@ fn footer_bar(dialog: &Entity<DetailsDialog>, cx: &App) -> AnyElement {
 impl Render for DetailsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
-        let two_columns = f32::from(window.viewport_size().width) >= 640.;
-        let column = ((width(window.viewport_size()) - 32. - 16.) / 2.).max(120.);
+        let viewport = css_size(window.viewport_size());
+        let two_columns = f32::from(viewport.width) >= 640.;
+        let column = ((width(viewport) - 32. - 16.) / 2.).max(120.);
         let disabled = self.controls_disabled();
         let names = self.style_names();
         let none: SharedString = t("dialog.avatar.label.none", cx);

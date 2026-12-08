@@ -4,12 +4,13 @@
 //! here it is laid out with the same grid, bar width and palette.
 
 use super::text_xs;
-use gpui::{div, prelude::*, px, relative, rgb, AnyElement, App, Hsla, SharedString};
+use gpui::{div, prelude::*, relative, rgb, AnyElement, App, Hsla, SharedString};
 use vrcx_0_contracts::AvatarWearSegment;
 use vrcx_0_native_kit::dates::format_clock;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::{tooltip_text, Tooltip};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::details::{open_wear_avatar, wear_avatar_image};

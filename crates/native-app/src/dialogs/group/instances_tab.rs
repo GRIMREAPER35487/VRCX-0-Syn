@@ -7,7 +7,7 @@
 //! their clicks.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, Entity, FontWeight, SharedString, Window,
+    div, prelude::*, AnyElement, App, ClickEvent, Entity, FontWeight, SharedString, Window,
 };
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, title_tip};
@@ -19,6 +19,7 @@ use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{
     at_least, toolbar_actions, toolbar_refresh_button, toolbar_status, toolbar_toggle, SM,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::instances::{

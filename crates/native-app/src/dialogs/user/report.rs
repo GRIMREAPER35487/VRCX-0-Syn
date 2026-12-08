@@ -3,7 +3,7 @@
 //! report the user. Nothing is sent until the destructive Report button
 //! is pressed.
 
-use gpui::{div, prelude::*, px, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, Entity, SharedString, Window};
 use gpui_component::input::TextareaState;
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
@@ -12,6 +12,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{text_area, textarea_state};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::parts::{call, footer, header, response_ok};

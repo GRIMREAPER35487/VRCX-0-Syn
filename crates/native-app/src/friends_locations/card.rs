@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, SharedString,
+    div, prelude::*, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, SharedString,
     Window,
 };
 use vrcx_0_native_kit::components::{
@@ -17,6 +17,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{
     Align, ContextMenu, DropdownMenu, MenuEntry, MenuItem, Side, Tipped,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::derive::Texts;

@@ -6,13 +6,14 @@
 use std::sync::Arc;
 
 use gpui::{
-    prelude::*, px, AnyElement, Context, ElementId, Entity, SharedString, Subscription, Window,
+    prelude::*, AnyElement, Context, ElementId, Entity, SharedString, Subscription, Window,
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::Tabs;
 use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use super::worlds_tab::{

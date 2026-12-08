@@ -2,13 +2,14 @@
 //! with its hover card, the rank, the status, the flags, the platform, the
 //! languages, the bio links, the note and the group roles.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, Hsla, SharedString};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, Hsla, SharedString};
 use vrcx_0_native_kit::components::{icon, spinner_sized};
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::entity_dialog::{favicon_url, monochrome_favicon};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Side};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::colour::name_colour;

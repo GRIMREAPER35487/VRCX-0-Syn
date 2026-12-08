@@ -8,9 +8,7 @@
 
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, ObjectFit, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, ObjectFit, SharedString, Window};
 use serde_json::{json, Value};
 use vrcx_0_application::media::InventoryItemsCollectInput;
 use vrcx_0_application::remote::{MediaFileListParams, MediaFileTag};
@@ -24,6 +22,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::AnimatedImage;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use vrcx_0_native_kit::tile::{tile_check, TileShell};
 
@@ -861,7 +860,7 @@ impl Render for BoopDialog {
                 false,
             ),
         };
-        let dialog_width = DIALOG_WIDTH.min(f32::from(viewport.width) - 32.).max(0.);
+        let dialog_width = DIALOG_WIDTH.min(css(viewport.width) - 32.).max(0.);
         // Content: the dialog's padding, then the grid's border and `p-2`.
         let inner = (dialog_width - 32. - 2. - 16.).max(TILE_MIN);
         let cols = (((inner + GAP) / (TILE_MIN + GAP)).floor() as u16).max(1);

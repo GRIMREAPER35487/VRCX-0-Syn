@@ -5,7 +5,7 @@
 //! (`DeviceLoginQrCode`, 184px) with the URL kept as a clickable fallback.
 //! The forms only send what the user types when they press their button.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, SharedString};
 use vrcx_0_native_kit::components::{
     alert, icon, spinner_sized, AlertVariant, Button, ButtonVariant, Checkbox, Switch, Tabs,
 };
@@ -15,6 +15,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{SecretInput, TextInput};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::qr::{encode, qr_view};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::model::{DeviceLogin, Session};

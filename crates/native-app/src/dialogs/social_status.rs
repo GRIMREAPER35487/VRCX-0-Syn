@@ -9,7 +9,7 @@
 //! self header shares: one `appVrchatCurrentUserUpdate` call.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Task, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -20,6 +20,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tipped};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_xl, text, theme, Palette};
 
 use crate::entity::actions::toast;

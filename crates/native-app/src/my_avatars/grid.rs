@@ -4,13 +4,14 @@
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, prelude::*, px, relative, AnyElement, App,
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, relative, AnyElement, App,
     Context, FontWeight, Window,
 };
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{Align, ContextMenu, DropdownMenu, HoverCard, Side};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 
@@ -253,7 +254,7 @@ impl MyAvatarsPage {
         let page = cx.weak_entity();
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
+                let width = css(bounds.size.width);
                 let _ = page.update(cx, |page, cx| {
                     if (page.grid_width - width).abs() > 0.5 {
                         page.grid_width = width;

@@ -7,9 +7,9 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui::{
-    px, quad, size, Background, BorderStyle, Bounds, Corners, Edges, PathBuilder, Pixels, Point,
-    Window,
+    quad, size, Background, BorderStyle, Bounds, Corners, Edges, PathBuilder, Pixels, Point, Window,
 };
+use vrcx_0_native_kit::scale::{css, px};
 
 use super::community::{fade, hsla, mix, Assignment, GraphTheme, Rgba};
 use super::label_placement::LabelSide;
@@ -457,8 +457,8 @@ pub fn paint_stage(
         return;
     }
     let (w, h) = (
-        f64::from(f32::from(bounds.size.width)),
-        f64::from(f32::from(bounds.size.height)),
+        f64::from(css(bounds.size.width)),
+        f64::from(css(bounds.size.height)),
     );
     let projection = frame.camera.projection(scene.bounds, w, h);
     let screen: Vec<(f64, f64)> = scene

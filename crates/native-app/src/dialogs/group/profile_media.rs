@@ -6,9 +6,7 @@
 //!
 //! Nothing is sent until a tile is clicked.
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, ObjectFit, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, ObjectFit, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_application::remote::{MediaFileListParams, MediaFileTag};
 use vrcx_0_native_kit::components::icon;
@@ -20,6 +18,7 @@ use vrcx_0_native_kit::page::{
     empty_state, loading_state, page_back_button, page_title, page_toolbar, page_toolbar_row,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 use vrcx_0_native_kit::tile::{tile_check, TileShell};
 
@@ -336,7 +335,7 @@ pub(super) fn media_panel(
     let Some(state) = d.media.as_ref() else {
         return div().into_any_element();
     };
-    let wide = f32::from(window.viewport_size().width) >= 640.;
+    let wide = css(window.viewport_size().width) >= 640.;
     let endpoint = d.session.read(cx).endpoint.to_string();
     let busy = d.busy();
     let disabled = busy || !state.mutating.is_empty();

@@ -20,8 +20,7 @@ use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription,
-    Window,
+    canvas, div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_application::social::VrchatGroupUserGroupsInput;
@@ -38,6 +37,7 @@ use vrcx_0_native_kit::page::{
     toolbar_status, toolbar_views, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sortable::{SortableArea, SortableState, Strategy};
 use vrcx_0_native_kit::theme::{text, theme};
 
@@ -700,7 +700,7 @@ impl MyGroupsPage {
         let page = cx.weak_entity();
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
+                let width = css(bounds.size.width);
                 let _ = page.update(cx, |page, cx| {
                     if (page.content_width - width).abs() > 0.5 {
                         page.content_width = width;

@@ -2,12 +2,13 @@
 //! description and facts, with enabling it and a link to its repository.
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, Context, Entity, FontWeight, WeakEntity, Window,
+    div, prelude::*, relative, AnyElement, App, Context, Entity, FontWeight, WeakEntity, Window,
 };
 use vrcx_0_native_kit::components::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::page::{at_least, MD};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::community::{actions_menu, author_link};

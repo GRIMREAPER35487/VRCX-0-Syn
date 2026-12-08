@@ -1,12 +1,13 @@
 //! `ScreenshotSearchResultsView` and `ScreenshotMetadataResultsTable`: the
 //! search results as a grid of thumbnails or as a sortable list.
 
-use gpui::{div, list, prelude::*, px, AnyElement, App, Context, FontWeight, SharedString, Window};
+use gpui::{div, list, prelude::*, AnyElement, App, Context, FontWeight, SharedString, Window};
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::Tooltip;
 use vrcx_0_native_kit::page::empty_state;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::grid::{scrolling_list, GridKind};

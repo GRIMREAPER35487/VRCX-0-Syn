@@ -5,9 +5,10 @@
 
 use std::rc::Rc;
 
-use gpui::{canvas, div, prelude::*, px, relative, AnyElement, App, Entity, SharedString, Window};
+use gpui::{canvas, div, prelude::*, relative, AnyElement, App, Entity, SharedString, Window};
 use vrcx_0_contracts::activity_page::{ActivityPageSeries, ActivitySeriesPoint};
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::{css, px};
 
 use super::style::Act;
 
@@ -98,7 +99,7 @@ pub(super) fn series_chart(
 
     let measure = canvas(
         move |bounds, _, cx| {
-            let w = f32::from(bounds.size.width);
+            let w = css(bounds.size.width);
             if (w - *width.read(cx)).abs() > 0.5 {
                 width.update(cx, |v, cx| {
                     *v = w;

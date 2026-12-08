@@ -3,13 +3,14 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, Window};
+use gpui::{div, prelude::*, App, Context, Entity, Window};
 use vrcx_0_contracts::vrchat_requests::InviteMessageType;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Tabs};
 use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::list::{InviteList, ListProps};
@@ -28,7 +29,7 @@ fn width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
 /// The room the list gets in a `max-h-[85vh]` dialog: the viewport's 85%
 /// less the header, tabs and padding.
 pub(super) fn list_max_height(window: &Window, extra: f32) -> f32 {
-    (f32::from(window.viewport_size().height) * 0.85 - extra).max(120.)
+    (css(window.viewport_size().height) * 0.85 - extra).max(120.)
 }
 
 /// `RefreshButton`: `absolute top-2 right-10`, beside the close button.

@@ -4,7 +4,7 @@
 //! selection bar.
 
 use gpui::{
-    canvas, div, list, prelude::*, px, AnyElement, Context, FontWeight, ListOffset, ScrollHandle,
+    canvas, div, list, prelude::*, AnyElement, Context, FontWeight, ListOffset, ScrollHandle,
     SharedString, Window,
 };
 use vrcx_0_core::screenshots::ScreenshotFacet;
@@ -17,6 +17,7 @@ use vrcx_0_native_kit::page::{
     empty_state, loading_state, toolbar_actions, toolbar_icon_button, toolbar_view_menu,
 };
 use vrcx_0_native_kit::panels::ResizablePanelGroup;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
@@ -927,7 +928,7 @@ impl ScreenshotMetadataPage {
         .size_full();
         let measure = canvas(
             move |bounds, _, cx| {
-                let w = f32::from(bounds.size.width);
+                let w = css(bounds.size.width);
                 if (w - *width.read(cx)).abs() > 0.5 {
                     width.update(cx, |v, cx| {
                         *v = w;

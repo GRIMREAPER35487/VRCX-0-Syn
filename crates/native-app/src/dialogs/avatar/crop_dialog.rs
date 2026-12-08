@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, prelude::*, px, AnyElement, App, AppContext, Bounds, Context, Entity,
+    canvas, div, img, prelude::*, AnyElement, App, AppContext, Bounds, Context, Entity,
     FocusHandle, FontWeight, Image, ImageFormat, ImageSource, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, ScrollEvent, SharedString,
     Size as GpuiSize, Subscription, Window,
@@ -25,6 +25,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, css_size, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_xl, text, theme};
 
 use super::crop_image::{self, Bitmap, Placement};
@@ -518,8 +519,8 @@ impl CropDialog {
     fn local(&self, position: gpui::Point<Pixels>) -> Point {
         let origin = self.bounds.get().origin;
         Point {
-            x: f64::from(f32::from(position.x - origin.x)),
-            y: f64::from(f32::from(position.y - origin.y)),
+            x: f64::from(css(position.x - origin.x)),
+            y: f64::from(css(position.y - origin.y)),
         }
     }
 
@@ -675,7 +676,7 @@ impl CropDialog {
             return;
         }
         let delta = event.delta.pixel_delta(px(20.));
-        let up = f64::from(f32::from(delta.y));
+        let up = f64::from(css(delta.y));
         let limits = self.limits();
         let zoom = (limits.zoom + up / 200.).clamp(limits.min_zoom, limits.max_zoom);
         if (zoom - limits.zoom).abs() < f64::EPSILON {
@@ -819,7 +820,9 @@ impl CropDialog {
         let Some(preview) = self.preview.clone() else {
             return;
         };
-        let scale = f64::from(window.scale_factor()).clamp(1., 2.);
+        let scale = (f64::from(window.scale_factor())
+            * f64::from(vrcx_0_native_kit::scale::zoom()))
+        .clamp(1., 2.);
         let (w, h) = (
             (self.stage.width * scale).round() as u32,
             (self.stage.height * scale).round() as u32,
@@ -908,7 +911,7 @@ fn footer_bar(dialog: &Entity<CropDialog>, cx: &App) -> AnyElement {
 impl Render for CropDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
-        let viewport = window.viewport_size();
+        let viewport = css_size(window.viewport_size());
         // The dialog's width less its padding, and the wrapper's border and
         // `p-2`.
         let stage_width = (width(viewport) - 32. - 2. - 16.).max(100.);

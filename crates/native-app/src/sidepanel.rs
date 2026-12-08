@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, relative, Animation, AnimationExt, AnyElement, App, ClickEvent, Context,
+    div, prelude::*, relative, Animation, AnimationExt, AnyElement, App, ClickEvent, Context,
     ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -19,6 +19,7 @@ use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Align, ContextMenu, Popover, Select, Side, Tipped, Tooltip};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sidebar_list::{
     instance_header, sidebar_message, sidebar_section, sidebar_skeleton, sidebar_spacer,
     SidebarList, SkeletonShape,
@@ -1246,7 +1247,7 @@ fn settings_content(
         selected,
         favorites_loaded,
     } = view;
-    let max_h = (f32::from(window.viewport_size().height) - 96.).max(160.);
+    let max_h = (css(window.viewport_size().height) - 96.).max(160.);
 
     let auto_hide = auto_hide_row(&p, cx);
     let bool_row = |id: &'static str, label: &str, key: &'static str, value: bool, invert: bool| {

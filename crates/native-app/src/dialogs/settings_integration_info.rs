@@ -1,10 +1,11 @@
 //! `IntegrationApiInformationTypesDialog` (`IntegrationApiSettingsGroup.tsx`):
 //! what the Integration API shares. The room information is always on.
 
-use gpui::{div, prelude::*, px, App, Context, Entity, FontWeight, Window};
+use gpui::{div, prelude::*, App, Context, Entity, FontWeight, Window};
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant, Checkbox};
 use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::host;

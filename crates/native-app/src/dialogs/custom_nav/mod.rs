@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, Animation, AnimationExt, AnyElement, App, Context, Entity, FontWeight,
+    div, prelude::*, Animation, AnimationExt, AnyElement, App, Context, Entity, FontWeight,
     SharedString, Window,
 };
 use serde_json::Value;
@@ -23,6 +23,7 @@ use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{Align, Popover, Tipped};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sortable::{
     DragHandle, Droppable, SortableArea, SortableItem, SortableState, Strategy,
 };
@@ -993,7 +994,7 @@ impl Render for CustomNavDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         // `max-h-[85vh]` less the header and footer.
-        let max_h = (f32::from(window.viewport_size().height) * 0.85 - 190.).max(160.);
+        let max_h = (css(window.viewport_size().height) * 0.85 - 190.).max(160.);
         let ids: Vec<SharedString> = layout::build_visible_nodes(&self.layout)
             .into_iter()
             .map(|node| node.sortable_id.into())

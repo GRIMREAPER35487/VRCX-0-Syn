@@ -5,13 +5,14 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, Hsla, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, Hsla, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::Tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 type ToggleFn = Rc<dyn Fn(&mut Window, &mut App)>;

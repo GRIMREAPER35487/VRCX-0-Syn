@@ -11,10 +11,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, px, AnyElement, AnyView, App, BoxShadow,
-    FocusHandle, Global, KeyDownEvent, MouseButton, Pixels, Size, WeakFocusHandle, Window,
+    anchored, deferred, div, point, prelude::*, AnyElement, AnyView, App, BoxShadow, FocusHandle,
+    Global, KeyDownEvent, MouseButton, Pixels, Size, WeakFocusHandle, Window,
 };
 use vrcx_0_native_kit::components::icon;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, theme};
 
 /// The window's title bar, which the backdrop leaves uncovered.
@@ -247,7 +248,9 @@ pub fn host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     if layers.is_empty() {
         return None;
     }
-    let viewport = window.viewport_size();
+    // Width and height functions work in CSS pixels (page zoom).
+    let screen = window.viewport_size();
+    let viewport = vrcx_0_native_kit::scale::css_size(screen);
     let mut children = Vec::with_capacity(layers.len());
     for layer in layers {
         let footer = layer.footer.map(|build| build(window, cx));
@@ -287,8 +290,8 @@ pub fn host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                                 close_top(window, cx);
                             }
                         })
-                        .w(viewport.width)
-                        .h(viewport.height)
+                        .w(screen.width)
+                        .h(screen.height)
                         .flex()
                         .items_center()
                         .justify_center()

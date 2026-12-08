@@ -3,7 +3,7 @@
 //! `AvatarDialogHeaderBadges`, the platform ratings, the description and
 //! the id and URL facts).
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, Hsla, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, Hsla, SharedString, Window};
 use vrcx_0_native_kit::components::{
     icon, separator, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
 };
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::entity_dialog::{
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::{actions, available_platforms, owner_edit, platform_rows, s, strings, AvatarDialog};

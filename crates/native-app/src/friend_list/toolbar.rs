@@ -1,7 +1,7 @@
 //! `FriendListToolbar` and its `FriendListFilterDropdown` /
 //! `FriendListSearchScopeDropdown` (`FriendListViewParts.tsx`).
 
-use gpui::{div, prelude::*, px, AnyElement, Context};
+use gpui::{div, prelude::*, AnyElement, Context};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::data_table::table_column_visibility_menu;
 use vrcx_0_native_kit::i18n::{t, t_count, t_with};
@@ -10,6 +10,7 @@ use vrcx_0_native_kit::page::{
     page_toolbar, page_toolbar_row, search_scope_trigger, toolbar_actions, toolbar_filter_menu,
     toolbar_overflow_menu, toolbar_status, toolbar_views, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::text;
 
 use super::state::SEARCH_FILTERS;

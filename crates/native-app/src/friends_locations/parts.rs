@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, SharedString,
+    div, prelude::*, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, SharedString,
     Window,
 };
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
@@ -12,6 +12,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::empty_state;
 use vrcx_0_native_kit::panels::count_badge;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::derive::{HeaderInfo, HEADER_HEIGHT};

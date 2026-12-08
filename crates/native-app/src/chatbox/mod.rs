@@ -32,7 +32,7 @@ mod ui;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, Context, Entity, Subscription, WeakEntity, Window,
+    div, prelude::*, relative, AnyElement, Context, Entity, Subscription, WeakEntity, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{
@@ -46,6 +46,7 @@ use vrcx_0_native_kit::page::{
     page_toolbar_row,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 
 use self::afk::AfkCard;
 use self::composer::Composer;

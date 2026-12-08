@@ -5,10 +5,11 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, Window};
+use gpui::{div, prelude::*, App, Context, Entity, Window};
 use vrcx_0_native_kit::components::{spinner, Button};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::qr::{encode, qr_view, QrCode};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::{PrivacyLockDeviceStart, PrivacyLockOutcome};
 

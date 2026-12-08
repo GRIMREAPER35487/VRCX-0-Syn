@@ -2,7 +2,7 @@
 //! colour, added by name and saved to the local database.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, Size, Subscription, WeakEntity,
+    div, prelude::*, AnyElement, App, Context, Entity, Pixels, Size, Subscription, WeakEntity,
     Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -10,6 +10,7 @@ use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{

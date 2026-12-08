@@ -3,7 +3,7 @@
 //! chips, the text, the date range) with the result controls.
 
 use crate::dialogs::assistant::{Draft, DraftTopic, MentionTarget};
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, Window};
 use serde_json::Value;
 use vrcx_0_core::screenshots::ScreenshotPeopleMatch;
 use vrcx_0_native_kit::chips_combobox::{ChipItem, ChipsCombobox, ChipsComboboxState, QueryReason};
@@ -17,6 +17,7 @@ use vrcx_0_native_kit::page::{
     page_back_button, page_header, page_title, page_toolbar, page_toolbar_row, toolbar_actions,
     toolbar_segmented, toolbar_status, toolbar_views, SegmentOption,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::{ScreenshotMetadataPage, SearchLayout};

@@ -28,8 +28,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ElementId, Entity, InteractiveElement, SharedString,
-    Window,
+    div, prelude::*, AnyElement, App, ElementId, Entity, InteractiveElement, SharedString, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{
@@ -40,6 +39,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::manifest;

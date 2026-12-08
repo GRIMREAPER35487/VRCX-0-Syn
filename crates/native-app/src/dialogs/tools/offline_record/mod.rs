@@ -19,15 +19,14 @@ mod wizard;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use gpui::{
-    div, prelude::*, px, App, Context, Entity, FontWeight, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, App, Context, Entity, FontWeight, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::{current_locale, t, t_count};
 use vrcx_0_native_kit::input::{input_state, secret_input_state};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::super::host;

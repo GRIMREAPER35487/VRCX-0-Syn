@@ -4,13 +4,14 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, Context, Entity, Focusable as _, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Entity, Focusable as _, Subscription, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::text_area;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::messages::InviteMessages;

@@ -21,7 +21,7 @@ mod style;
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Local, NaiveDateTime, TimeZone, Weekday};
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FocusHandle, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, FocusHandle, SharedString, Window};
 use vrcx_0_contracts::activity_page::{ActivityCompanionOrder, ActivityPageView};
 use vrcx_0_contracts::AvatarUsageRow;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
@@ -34,6 +34,7 @@ use vrcx_0_native_kit::page::{
     toolbar_actions, toolbar_icon_button, toolbar_refresh_button, toolbar_segmented, toolbar_tabs,
     toolbar_views, SegmentOption,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use self::journey::JourneyState;

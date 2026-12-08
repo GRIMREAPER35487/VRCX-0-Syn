@@ -10,8 +10,8 @@
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions,
-    SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
@@ -30,6 +30,7 @@ use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::layout::{user_facing_error, Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::super::host;
@@ -1313,7 +1314,7 @@ impl Render for AppLauncherDialog {
         let viewport = window.viewport_size();
         // `max-h-[85vh]` less the header, the dialog padding and the
         // switch row.
-        let height = (f32::from(viewport.height) * 0.85 - 120.).max(240.);
+        let height = (css(viewport.height) * 0.85 - 120.).max(240.);
         let (enable, add) = (cx.entity(), cx.entity());
         let toolbar = div()
             .flex()

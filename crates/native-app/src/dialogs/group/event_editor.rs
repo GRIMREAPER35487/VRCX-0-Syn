@@ -5,7 +5,7 @@
 //! inputs are [`DateTimeInput`]s: a field in `YYYY-MM-DDTHH:MM` (local
 //! time) with a calendar and time picker.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::Value;
 use vrcx_0_contracts::vrchat_requests::GroupCalendarEventAccessType;
@@ -21,6 +21,7 @@ use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::event_form::*;
@@ -792,7 +793,7 @@ impl Render for EventEditor {
             )
         });
 
-        let max_h = (f32::from(window.viewport_size().height) - 220.).max(200.);
+        let max_h = (css(window.viewport_size().height) - 220.).max(200.);
         div()
             .flex()
             .flex_col()

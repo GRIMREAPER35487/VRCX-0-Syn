@@ -5,13 +5,14 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, FontWeight, SharedString, WeakEntity};
+use gpui::{div, prelude::*, FontWeight, SharedString, WeakEntity};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::data_table::Column;
 use vrcx_0_native_kit::dates::DateFilter;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::Tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::perms::Tab;

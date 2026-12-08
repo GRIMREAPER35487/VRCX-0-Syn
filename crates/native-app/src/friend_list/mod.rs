@@ -22,8 +22,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString, Subscription,
-    Window,
+    div, prelude::*, AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
@@ -33,6 +32,7 @@ use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{loading_state, page_body, page_scaffold, toolbar_search_state};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use self::rows::{FriendRow, Sources};

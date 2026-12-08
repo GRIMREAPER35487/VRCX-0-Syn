@@ -2,13 +2,14 @@
 //! update notice), the VRChat login, the records and, from `webhook.rs`,
 //! the webhook.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, SharedString};
 use vrcx_0_native_kit::components::{separator, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
     format_data_size, format_date_time, time_to_text, DateOptions, FormatStyle, TimeUnitLabels,
 };
 use vrcx_0_native_kit::extras::MONO;
 use vrcx_0_native_kit::i18n::{current_locale, t, t_count, t_with};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{HealthLevel, RecorderUpdate, Status};

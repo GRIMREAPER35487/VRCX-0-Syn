@@ -4,7 +4,7 @@
 //! filtered) and an info tooltip.
 
 use gpui::{
-    anchored, deferred, div, prelude::*, px, AnyElement, App, ElementId, Entity, MouseButton,
+    anchored, deferred, div, prelude::*, AnyElement, App, ElementId, Entity, MouseButton,
     SharedString, Window,
 };
 use gpui_component::input::InputState;
@@ -13,6 +13,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::overlay::Tooltip;
 use vrcx_0_native_kit::panels::Collapsible;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::model::parse_launch_profile;

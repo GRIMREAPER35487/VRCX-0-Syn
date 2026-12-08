@@ -9,9 +9,10 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Window};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 const DIALOG_ID: &str = "side-panel-group-order";

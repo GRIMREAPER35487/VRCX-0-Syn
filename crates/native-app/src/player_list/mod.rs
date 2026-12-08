@@ -19,7 +19,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FocusHandle, SharedString, Subscription,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, SharedString, Subscription,
     Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -43,6 +43,7 @@ use vrcx_0_native_kit::page::{
     ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use self::header::{instance_capacity, world_header, HeaderInput};

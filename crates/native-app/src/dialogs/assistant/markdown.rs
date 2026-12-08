@@ -7,9 +7,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, App, ClipboardItem, ElementId, SharedString};
+use gpui::{div, prelude::*, App, ClipboardItem, ElementId, SharedString};
 use gpui_component::text::TextView;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::mentions::{link_entities, parse_entity_href};

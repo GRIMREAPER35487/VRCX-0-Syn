@@ -9,8 +9,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight,
-    SharedString, Subscription, Window,
+    canvas, div, prelude::*, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
@@ -25,6 +25,7 @@ use vrcx_0_native_kit::page::{
     toolbar_actions, toolbar_icon_button, toolbar_refresh_button, toolbar_search_state,
     toolbar_status, toolbar_views, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::{s, UserDialog};
@@ -247,7 +248,7 @@ pub(super) fn auto_grid(
     let columns = auto_fill_columns(*width.read(cx), min, gap);
     let measure = canvas(
         move |bounds, _, cx| {
-            let w = f32::from(bounds.size.width);
+            let w = css(bounds.size.width);
             if (w - *width.read(cx)).abs() > 0.5 {
                 width.update(cx, |v, cx| {
                     *v = w;

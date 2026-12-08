@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Hsla, MouseButton,
-    SharedString, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Hsla, MouseButton, SharedString,
+    Window,
 };
 use serde_json::{json, Value};
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
@@ -24,6 +24,7 @@ use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Select};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::UserDialog;

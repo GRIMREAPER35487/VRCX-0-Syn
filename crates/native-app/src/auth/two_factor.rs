@@ -2,7 +2,7 @@
 //! code (`totp`), a recovery code (`otp`) or the code VRChat emailed
 //! (`emailOtp`), asked with the kit's OTP input (`ModalHost`'s `otpDialog`).
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, Window};
 use vrcx_0_application::auth::{
     LoginSessionCancelInput, LoginSessionRespondInput, TwoFactorMethod,
 };
@@ -10,6 +10,7 @@ use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::extras::{focus_otp, InputOtp, OtpPattern, OtpState};
 use vrcx_0_native_kit::forms::field_error;
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::{Busy, LoginPage};

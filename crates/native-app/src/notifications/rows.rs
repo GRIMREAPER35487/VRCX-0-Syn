@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_contracts::vrchat_requests::InviteMessageType;
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
@@ -16,6 +16,7 @@ use vrcx_0_native_kit::dates::{
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, DropdownMenu, MenuItem};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::actions::{self, Page};

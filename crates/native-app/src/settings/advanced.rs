@@ -13,7 +13,7 @@
 //! legacy VRCX import only start from their buttons, behind the TSX confirms.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, Entity, FontWeight, PathPromptOptions,
+    div, prelude::*, AnyElement, AnyView, App, Context, Entity, FontWeight, PathPromptOptions,
     SharedString, Window,
 };
 use serde_json::Value;
@@ -23,6 +23,7 @@ use vrcx_0_native_kit::extras::MONO;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::advanced_ops as ops;

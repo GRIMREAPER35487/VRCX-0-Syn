@@ -8,7 +8,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::{json, Value};
 use vrcx_0_application::social::{
@@ -22,6 +22,7 @@ use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
@@ -487,7 +488,7 @@ impl Render for RolesDialog {
         let form_read_only = editability.read_only || saving;
         let can_save = !form_read_only && !self.name.read(cx).value().trim().is_empty();
         let tr = |key: &str, cx: &App| t(&format!("{I18N}.{key}"), cx);
-        let height = (f32::from(window.viewport_size().height) * 0.8).min(768.) - 80.;
+        let height = (css(window.viewport_size().height) * 0.8).min(768.) - 80.;
 
         // The list.
         let section = |title: SharedString, rows: &[&Value], id: &'static str, cx: &App| {

@@ -13,7 +13,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, Global, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Global, Window};
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::{json, Value};
 use vrcx_0_application::social::{
@@ -26,6 +26,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput};
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 

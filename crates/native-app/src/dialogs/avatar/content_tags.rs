@@ -6,9 +6,7 @@
 
 use std::collections::HashSet;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Pixels, Size, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Pixels, Size, Window};
 use gpui_component::input::TextareaState;
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVariant, Checkbox};
@@ -17,6 +15,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::text_area;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::Saved;
@@ -447,7 +446,7 @@ impl Render for ContentTagsDialog {
         let selected_tags = self.selected_tags(cx);
 
         // The built-in tags: two columns from `sm`.
-        let wide = f32::from(window.viewport_size().width) >= 640.;
+        let wide = css(window.viewport_size().width) >= 640.;
         let boxes: Vec<AnyElement> = OPTIONS
             .iter()
             .map(|(value, key)| {

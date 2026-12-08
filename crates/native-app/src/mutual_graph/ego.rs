@@ -11,14 +11,14 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Bounds, Context, Entity, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription,
-    Window,
+    canvas, div, prelude::*, AnyElement, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription, Window,
 };
 use vrcx_0_native_kit::components::{spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::forms::Slider;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{Align, Popover};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::theme;
 
 use super::community::{assign_communities_with, hsla, Assignment, GraphTheme};
@@ -451,17 +451,14 @@ impl EgoGraph {
 
     fn stage_size(&self) -> (f64, f64) {
         let b = self.stage_bounds.get();
-        (
-            f64::from(f32::from(b.size.width)),
-            f64::from(f32::from(b.size.height)),
-        )
+        (f64::from(css(b.size.width)), f64::from(css(b.size.height)))
     }
 
     fn stage_point(&self, position: gpui::Point<Pixels>) -> (f64, f64) {
         let b = self.stage_bounds.get();
         (
-            f64::from(f32::from(position.x - b.origin.x)),
-            f64::from(f32::from(position.y - b.origin.y)),
+            f64::from(css(position.x - b.origin.x)),
+            f64::from(css(position.y - b.origin.y)),
         )
     }
 
@@ -562,7 +559,7 @@ impl EgoGraph {
         let Some(scene) = &self.scene else {
             return;
         };
-        let dy = f64::from(f32::from(e.delta.pixel_delta(px(20.)).y));
+        let dy = f64::from(css(e.delta.pixel_delta(px(20.)).y));
         if dy == 0. {
             return;
         }

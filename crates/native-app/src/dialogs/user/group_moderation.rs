@@ -4,15 +4,14 @@
 
 use std::time::Duration;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, RemoteImage};
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::panels::{Combobox, ComboboxState, ToastKind};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::parts::call;

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
     Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -20,6 +20,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
 use vrcx_0_native_kit::page::{empty_state, loading_state, ToolbarSearch};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::fetch::{fetch_log_types, fetch_logs, LogFilters};

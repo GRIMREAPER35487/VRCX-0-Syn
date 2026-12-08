@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, KeyDownEvent, ScrollHandle,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, KeyDownEvent, ScrollHandle,
     SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -23,6 +23,7 @@ use vrcx_0_native_kit::components::{icon, spinner_sized};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::{input_state, TextInput};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_sm, text, theme};
 
 use crate::entity::actions::{self, WorldTarget};
@@ -730,7 +731,7 @@ impl gpui::Render for QuickSearch {
             self.scroll_to_selected = false;
             self.scroll.scroll_to_item(selected_child);
         }
-        let viewport_h = f32::from(window.viewport_size().height);
+        let viewport_h = css(window.viewport_size().height);
         let body = if empty {
             let loading = self.searching_remote;
             (!loading).then(|| {

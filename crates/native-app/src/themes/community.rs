@@ -2,7 +2,7 @@
 //! the current theme bar, the catalog grid and its cards.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, FontWeight, SharedString, WeakEntity, Window,
+    div, prelude::*, AnyElement, App, Context, FontWeight, SharedString, WeakEntity, Window,
 };
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -10,6 +10,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tipped};
 use vrcx_0_native_kit::page::{toolbar_icon_button, toolbar_tabs, SegmentOption, ToolbarSearch};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::detail::{self, ThemeDetail};

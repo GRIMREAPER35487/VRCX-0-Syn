@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
@@ -15,6 +15,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{empty_state, loading_state};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::{b, response_json, s, strings, GroupDialog};
@@ -231,7 +232,7 @@ pub(super) fn store_tab(
         }
         Status::Ready => {
             // `grid-cols-1 sm:grid-cols-2`.
-            let columns = if f32::from(window.viewport_size().width) >= 640. {
+            let columns = if css(window.viewport_size().width) >= 640. {
                 2
             } else {
                 1

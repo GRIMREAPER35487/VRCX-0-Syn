@@ -7,8 +7,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    canvas, div, prelude::*, px, relative, AnyElement, App, Context, Entity, FontWeight,
-    SharedString, Window,
+    canvas, div, prelude::*, relative, AnyElement, App, Context, Entity, FontWeight, SharedString,
+    Window,
 };
 use vrcx_0_contracts::activity_page::{
     ActivityCompanionOrder, ActivityPageCompanionRow, ActivityPageView, ActivitySeriesBucket,
@@ -22,6 +22,7 @@ use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, HoverCard, Side};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::chart::{series_chart, FormatDate, SelectPoint};
@@ -55,7 +56,7 @@ pub(super) fn measured(id: &'static str, window: &mut Window, cx: &mut App) -> (
     let value = *width.read(cx);
     let probe = canvas(
         move |bounds, _, cx| {
-            let w = f32::from(bounds.size.width);
+            let w = css(bounds.size.width);
             if (w - *width.read(cx)).abs() > 0.5 {
                 width.update(cx, |v, cx| {
                     *v = w;
@@ -165,7 +166,7 @@ impl ActivityPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let viewport = f32::from(window.viewport_size().width);
+        let viewport = css(window.viewport_size().width);
         let count = if viewport >= 1600. {
             3
         } else if viewport >= 1280. {
@@ -656,7 +657,7 @@ impl ActivityPage {
         let p = theme(cx).palette().clone();
         let (foreground, muted) = (p.get("foreground"), p.get("muted-foreground"));
         let (width, probe) = measured("act-worlds-width", window, cx);
-        let viewport = f32::from(window.viewport_size().width);
+        let viewport = css(window.viewport_size().width);
 
         let open_world = |id: String, name: String| {
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -938,7 +939,7 @@ impl ActivityPage {
         let order = self.order;
         let pending = people.order != order;
         let hours_unit = t("view.activity.unit.hours", cx).to_string();
-        let wide = f32::from(window.viewport_size().width) >= 640.;
+        let wide = css(window.viewport_size().width) >= 640.;
         let value_of = |row: &ActivityPageCompanionRow| {
             if order == ActivityCompanionOrder::Days {
                 row.co_days

@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
     format_date_filter, local_day_key, DateFilter, DatePrefs, DateValue,
@@ -12,6 +12,7 @@ use vrcx_0_native_kit::dates::{
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, Tipped};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::Config;

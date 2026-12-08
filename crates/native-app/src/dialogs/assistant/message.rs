@@ -5,14 +5,15 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, FontWeight, HighlightStyle, InteractiveText,
-    SharedString, StyledText, WeakEntity, Window,
+    div, prelude::*, AnyElement, App, FontWeight, HighlightStyle, InteractiveText, SharedString,
+    StyledText, WeakEntity, Window,
 };
 use vrcx_0_native_kit::chat::{message, Bubble, BubbleVariant};
 use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{format_pattern, local, parse_date};
 use vrcx_0_native_kit::i18n::{current_locale, t, t_count, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_xl, text, theme};
 
 use super::charts::assistant_charts;

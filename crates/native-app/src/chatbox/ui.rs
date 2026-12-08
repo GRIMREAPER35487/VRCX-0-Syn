@@ -5,12 +5,13 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Div, Entity, Focusable, FontWeight,
-    SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, Focusable, FontWeight, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState, Textarea, TextareaState};
 use vrcx_0_native_kit::components::{icon, Ring};
 use vrcx_0_native_kit::input::{input_state, TEXT_ENTRY_CONTEXT};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_xl, text, theme};
 
 use super::model::char_count;

@@ -4,7 +4,7 @@
 //! the expanded comparison under a row.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Entity, FontWeight, HighlightStyle, Hsla, SharedString,
+    div, prelude::*, AnyElement, App, Entity, FontWeight, HighlightStyle, Hsla, SharedString,
     StrikethroughStyle, StyledText, Window,
 };
 use vrcx_0_contracts::feed::FeedRowOutput;
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuEntry, MenuItem, Side, Tooltip};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme, Palette};
 
 use super::avatar_author::{self, avatar_info};

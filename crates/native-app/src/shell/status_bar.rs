@@ -342,6 +342,34 @@ impl Shell {
     /// The `zoom-in` (Mod+= / Mod++), `zoom-out` (Mod+-) and `zoom-reset`
     /// (Mod+0) shortcuts, and Escape on the open zoom popover. True when
     /// the key was taken.
+    /// `useAppZoomShortcuts`' wheel listener: primary modifier + wheel
+    /// steps the zoom once the gesture passes the threshold. Returns whether
+    /// the event was taken (the TS `preventDefault`s it).
+    pub(super) fn wheel_zoom(&mut self, ev: &gpui::ScrollEvent, cx: &mut Context<Self>) -> bool {
+        // `hasPrimaryModifier`: Cmd on macOS, Ctrl elsewhere.
+        let primary = if cfg!(target_os = "macos") {
+            ev.modifiers.platform
+        } else {
+            ev.modifiers.control
+        };
+        if !primary || !self.session.read(cx).pref_bool("ctrlWheelZoom", false) {
+            return false;
+        }
+        // `wheelDeltaPixels`: lines are 40px, pixel deltas are CSS pixels.
+        // GPUI's delta is positive scrolling up, the DOM's `deltaY` down.
+        let delta = -match ev.delta {
+            gpui::ScrollDelta::Lines(lines) => lines.y * 40.,
+            gpui::ScrollDelta::Pixels(pixels) => vrcx_0_native_kit::scale::css(pixels.y),
+        };
+        let now_ms = self.wheel_clock.elapsed().as_millis() as u64;
+        if let Some(step) = self.wheel_zoom.feed(delta, now_ms) {
+            let level = normalize_zoom(&self.session.read(cx).zoom_level);
+            let zoom = set_zoom(&self.session, level + step, cx);
+            self.show_zoom_toast(zoom, cx);
+        }
+        true
+    }
+
     pub(super) fn zoom_key(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) -> bool {
         let m = &keystroke.modifiers;
         if keystroke.key == "escape" && self.zoom_open {
@@ -557,13 +585,8 @@ fn format_zoom(zoom: i64) -> SharedString {
     format!("{zoom}%").into()
 }
 
-/// `setZoomLevelPreference`: stores `VRCX_ZoomLevel` as a string. Returns
-/// the level set.
-///
-/// The WebView applies it with `webview.setZoom`; GPUI has no equivalent
-/// (its scale factor is the display's, and the kit sizes everything in px,
-/// so `rem_size` would not scale it), so the level is stored and shown but
-/// the UI is not scaled yet.
+/// `setZoomLevelPreference`: stores `VRCX_ZoomLevel` as a string and
+/// applies it (`platform::zoom::apply_level`). Returns the level set.
 fn set_zoom(session: &Entity<Session>, level: i64, cx: &mut App) -> i64 {
     let level = level.clamp(MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL);
     session.update(cx, |s, cx| {
@@ -573,6 +596,7 @@ fn set_zoom(session: &Entity<Session>, level: i64, cx: &mut App) -> i64 {
         }
         s.set_config(vec![(ZOOM_KEY, level.to_string())], cx);
     });
+    crate::platform::zoom::apply_level(&level.to_string(), cx);
     level
 }
 

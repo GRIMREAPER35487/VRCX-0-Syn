@@ -12,9 +12,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::components::{
     icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Checkbox, Switch,
@@ -24,6 +22,7 @@ use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{
     Align, DropdownMenu, MenuEntry, MenuItem, Popover, Tipped, Tooltip,
 };
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sortable::{
     array_move, Axis, DragHandle, SortableArea, SortableItem, SortableState, Strategy,
 };
@@ -176,7 +175,7 @@ impl Render for TabsDialog {
         let this = cx.entity();
         let muted = p.get("muted-foreground");
         let last = self.draft.len().saturating_sub(1);
-        let max_h = (f32::from(window.viewport_size().height) * 0.85 - 190.).max(160.);
+        let max_h = (css(window.viewport_size().height) * 0.85 - 190.).max(160.);
         let ids: Vec<SharedString> = self.draft.iter().map(|i| i.id.clone().into()).collect();
         let draft = self.draft.clone();
 

@@ -1,8 +1,9 @@
 //! `ChatboxPreviewCard`: what the chatbox shows in game right now, its
 //! character and line count, the page and the countdown to the next one.
 
-use gpui::{div, prelude::*, px, rgb, AnyElement, App};
+use gpui::{div, prelude::*, rgb, AnyElement, App};
 use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::model::{char_count, Status};

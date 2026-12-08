@@ -6,7 +6,7 @@
 //! (`appVrchatGroupUpdate`), as in the web.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Pixels, SharedString, Size,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Pixels, SharedString, Size,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
@@ -19,6 +19,7 @@ use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, text_area, TextInput};
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::{css, css_size, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::{actions, strings, GroupDialog};
@@ -426,9 +427,9 @@ impl Render for ProfileDialog {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let saving = self.saving;
-        let dialog_width = width(window.viewport_size());
+        let dialog_width = width(css_size(window.viewport_size()));
         let inner = dialog_width - 32.;
-        let wide = f32::from(window.viewport_size().width) >= 640.;
+        let wide = css(window.viewport_size().width) >= 640.;
         let name_ok = name_valid(self.name.read(cx).value().as_ref());
         let code_ok = short_code_valid(&self.short_code_value(cx));
 

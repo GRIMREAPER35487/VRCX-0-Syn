@@ -9,10 +9,11 @@ use std::rc::Rc;
 
 use chrono::TimeZone;
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Bounds, CursorStyle, DispatchPhase, ElementId,
+    canvas, div, prelude::*, AnyElement, App, Bounds, CursorStyle, DispatchPhase, ElementId,
     Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Window,
 };
 use vrcx_0_native_kit::dates::{format_screenshot_month, parse_date, DatePrefs};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::values::{GridRow, GridRowKind};

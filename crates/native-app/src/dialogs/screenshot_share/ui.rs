@@ -5,11 +5,12 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, ElementId, FontWeight, Pixels, ScrollHandle,
-    SharedString, Size, Window,
+    div, prelude::*, AnyElement, App, ElementId, FontWeight, Pixels, ScrollHandle, SharedString,
+    Size, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::Checkbox;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
@@ -25,7 +26,7 @@ pub fn width_5xl(viewport: Size<Pixels>) -> f32 {
 
 /// A dialog's content width: its width less the 1rem padding each side.
 pub fn content_width(window: &Window, max: f32) -> f32 {
-    max.min(f32::from(window.viewport_size().width) - 32.) - 32.
+    max.min(css(window.viewport_size().width) - 32.) - 32.
 }
 
 /// `DialogTitle`: `text-base leading-none font-medium`.

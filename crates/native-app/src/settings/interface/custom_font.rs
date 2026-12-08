@@ -11,9 +11,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
 use vrcx_0_native_kit::components::{alert, AlertVariant, Button, ButtonVariant, Tabs};
@@ -22,6 +20,7 @@ use vrcx_0_native_kit::forms::{field_description, label};
 use vrcx_0_native_kit::i18n::{current_locale, t};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::panels::{Combobox, ComboboxState, ToastKind};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::{compose_custom_font, dialog_footer, dialog_header, is_valid_font_list, FONT_DIALOG};

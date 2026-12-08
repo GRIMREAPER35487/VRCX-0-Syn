@@ -7,8 +7,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, FontWeight, Hsla, ScrollHandle, SharedString,
-    Window,
+    div, prelude::*, AnyElement, App, Context, FontWeight, Hsla, ScrollHandle, SharedString, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_contracts::activity_page::ActivityJourneyDaysInput;
@@ -26,6 +25,7 @@ use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, HoverCard, Side};
 use vrcx_0_native_kit::page::empty_state;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
@@ -427,8 +427,8 @@ impl ActivityPage {
             return;
         }
         let handle = &self.journey.scroll;
-        let max = f32::from(handle.max_offset().y);
-        let top = -f32::from(handle.offset().y);
+        let max = css(handle.max_offset().y);
+        let top = -css(handle.offset().y);
         if max - top < LOAD_MARGIN {
             self.load_more(cx);
         }

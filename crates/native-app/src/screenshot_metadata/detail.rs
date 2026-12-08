@@ -3,7 +3,7 @@
 //! stage with its previous and next buttons, the filmstrip and the details.
 
 use gpui::{
-    div, point, prelude::*, px, AnyElement, Context, FontWeight, ScrollHandle, SharedString, Window,
+    div, point, prelude::*, AnyElement, Context, FontWeight, ScrollHandle, SharedString, Window,
 };
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::format_screenshot_date_time;
@@ -12,6 +12,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem, Tooltip};
 use vrcx_0_native_kit::page::{empty_state, toolbar_icon_button};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 

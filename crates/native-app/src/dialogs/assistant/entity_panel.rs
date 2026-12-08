@@ -1,10 +1,11 @@
 //! `EntityPanel.tsx`: the people and worlds the answers surfaced, as cards
 //! (a user opens through its list row and hover card, a world as a button).
 
-use gpui::{div, prelude::*, px, AnyElement, Context, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, Context, SharedString, Window};
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::ScrollArea;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::AssistantDialog;

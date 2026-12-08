@@ -2,10 +2,11 @@
 //! (`UserProfileMediaPicker`, `GradientColorField`): a captioned swatch
 //! picker (the kit `ColorPicker`) and a hex field; either sets the colour.
 
-use gpui::{div, prelude::*, px, App, Entity, FontWeight, SharedString};
+use gpui::{div, prelude::*, App, Entity, FontWeight, SharedString};
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::color_picker::ColorPicker;
 use vrcx_0_native_kit::input::TextInput;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::normalize_color;

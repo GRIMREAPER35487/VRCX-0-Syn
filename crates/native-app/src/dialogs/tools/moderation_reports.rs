@@ -2,9 +2,7 @@
 //! the user submitted to VRChat (`appVrchatToolsModerationReportsGet`),
 //! open or closed, filtered by content type, paged with "load more".
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_contracts::vrchat_requests::ModerationReportType;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Tabs};
@@ -15,6 +13,7 @@ use vrcx_0_native_kit::layout::{user_facing_error, EmptyVariant};
 use vrcx_0_native_kit::overlay::{Select, Tooltip};
 use vrcx_0_native_kit::page::{empty_state, loading_state};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, text_features, theme};
 
 use crate::entity::actions::{self, toast, AvatarTarget, WorldTarget};

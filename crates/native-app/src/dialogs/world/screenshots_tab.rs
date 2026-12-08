@@ -9,7 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, Context, Entity,
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, AnyElement, Context, Entity,
     FontWeight, Window,
 };
 use vrcx_0_core::screenshots::ScreenshotLibraryImage;
@@ -20,6 +20,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::page::{toolbar_refresh_button, toolbar_status};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 
@@ -340,7 +341,7 @@ fn grid(d: &WorldDialog, window: &mut Window, cx: &mut Context<WorldDialog>) -> 
         .min_h_0();
     let measure = canvas(
         move |bounds, _, cx| {
-            let w = f32::from(bounds.size.width);
+            let w = css(bounds.size.width);
             if (w - *width.read(cx)).abs() > 0.5 {
                 width.update(cx, |v, cx| {
                     *v = w;

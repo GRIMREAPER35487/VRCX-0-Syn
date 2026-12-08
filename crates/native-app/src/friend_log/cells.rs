@@ -6,12 +6,12 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Entity, FontWeight, Hsla, SharedString, WeakEntity,
-    Window,
+    div, prelude::*, AnyElement, App, Entity, FontWeight, Hsla, SharedString, WeakEntity, Window,
 };
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::logic::{FriendLogRow, FRIEND_LOG_TYPES};

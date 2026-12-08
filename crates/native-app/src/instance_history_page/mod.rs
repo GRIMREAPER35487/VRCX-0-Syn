@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, Context, Entity, ListState, SharedString,
+    div, prelude::*, relative, AnyElement, App, Context, Entity, ListState, SharedString,
     Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -35,6 +35,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{page_body, page_scaffold};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use self::data::{
@@ -1187,7 +1188,7 @@ impl Render for InstanceHistoryPage {
                 self.blank_panel.clone().expect("blank panel")
             }
         };
-        let room = (f32::from(window.viewport_size().height) - 160.).max(240.);
+        let room = (css(window.viewport_size().height) - 160.).max(240.);
         panel.update(cx, |p, _| p.set_max_height(room));
 
         let border = theme(cx).palette().get("border");

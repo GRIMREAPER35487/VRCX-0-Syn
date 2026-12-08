@@ -5,8 +5,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, App, SharedString};
+use gpui::{div, prelude::*, App, SharedString};
 use serde_json::Value;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 

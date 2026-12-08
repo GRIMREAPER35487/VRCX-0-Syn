@@ -7,9 +7,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use chrono::TimeZone;
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_contracts::game_log_query::{
     GameLogPlayerDetailOutput, GameLogQuery, GameLogQueryOutput,
@@ -27,6 +25,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, HoverCard, Tooltip};
 use vrcx_0_native_kit::page::{page_back_button, toolbar_segmented, SegmentOption};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, text_features, theme};
 
 use super::rows::{
@@ -925,7 +924,7 @@ impl Render for DetailsPanel {
                 };
                 let rows =
                     timeline_rows(&chart_rows(&self.details, &people), self.row.visit_window());
-                let max = (f32::from(window.viewport_size().height) * 0.52).min(room);
+                let max = (css(window.viewport_size().height) * 0.52).min(room);
                 super::chart::timeline(&rows, &self.segments, max, cx)
             }
         };

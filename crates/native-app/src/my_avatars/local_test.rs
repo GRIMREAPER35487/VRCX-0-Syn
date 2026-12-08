@@ -1,9 +1,7 @@
 //! `LocalTestAvatarsDialog.tsx`: the local test avatars (`.vrca` files
 //! VRChat keeps on disk), searchable and deletable.
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_host_desktop::local_test_avatars::{self, LocalTestAvatarOutput};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
@@ -14,6 +12,7 @@ use vrcx_0_native_kit::layout::{user_facing_error, Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::loading_state;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use crate::dialogs::host;

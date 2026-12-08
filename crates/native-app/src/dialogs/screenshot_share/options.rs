@@ -3,12 +3,13 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, App, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, FontWeight, SharedString, Window};
 use vrcx_0_core::screenshots::{ScreenshotShareCompression, ScreenshotShareFields};
 use vrcx_0_native_kit::components::Switch;
 use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::Select;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::ui::check_row;

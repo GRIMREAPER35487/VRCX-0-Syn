@@ -1,9 +1,10 @@
 //! `InviteRulesTab.tsx`: the invite request auto-reply settings.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Window};
 use vrcx_0_native_kit::components::{icon, Switch};
 use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{self, I18N_ROOT, STATUS_OPTIONS};

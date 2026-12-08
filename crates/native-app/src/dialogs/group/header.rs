@@ -3,7 +3,7 @@
 //! and the actions menu, the verified and join state badges, the metrics and
 //! the `EntityFactList`).
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_contracts::vrchat_requests::GroupMemberVisibility;
 use vrcx_0_native_kit::components::{
@@ -17,6 +17,7 @@ use vrcx_0_native_kit::extras::MONO;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuEntry, MenuItem};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::{actions, num, s, strings, value_label, GroupDialog, View};

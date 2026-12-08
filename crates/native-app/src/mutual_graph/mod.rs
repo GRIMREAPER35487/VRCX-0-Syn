@@ -35,7 +35,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, prelude::*, px, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
+    canvas, div, prelude::*, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -43,6 +43,7 @@ use serde_json::Value;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::theme;
 
 use self::community::{assign, hsla, GraphTheme};
@@ -77,23 +78,21 @@ fn measure_label(text: &str, window: &Window) -> f64 {
     }
     let run = gpui::TextRun {
         len: text.len(),
-        font: gpui::font(vrcx_0_native_kit::theme::FONT),
+        font: vrcx_0_native_kit::theme::current_font(),
         color: gpui::black(),
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    f64::from(f32::from(
-        window
-            .text_system()
-            .shape_line(
-                SharedString::from(text.to_string()),
-                px(view::LABEL_FONT),
-                &[run],
-                None,
-            )
-            .width,
-    ))
+    f64::from(css(window
+        .text_system()
+        .shape_line(
+            SharedString::from(text.to_string()),
+            px(view::LABEL_FONT),
+            &[run],
+            None,
+        )
+        .width))
 }
 
 /// `MutualFriendsSnapshotStatus`.
@@ -931,18 +930,15 @@ impl MutualGraphPage {
 
     fn stage_size(&self) -> (f64, f64) {
         let b = self.stage_bounds.get();
-        (
-            f64::from(f32::from(b.size.width)),
-            f64::from(f32::from(b.size.height)),
-        )
+        (f64::from(css(b.size.width)), f64::from(css(b.size.height)))
     }
 
     /// A window position relative to the stage.
     fn stage_point(&self, position: gpui::Point<Pixels>) -> (f64, f64) {
         let b = self.stage_bounds.get();
         (
-            f64::from(f32::from(position.x - b.origin.x)),
-            f64::from(f32::from(position.y - b.origin.y)),
+            f64::from(css(position.x - b.origin.x)),
+            f64::from(css(position.y - b.origin.y)),
         )
     }
 
@@ -1044,7 +1040,7 @@ impl MutualGraphPage {
         let Some(scene) = &self.scene else {
             return;
         };
-        let dy = f64::from(f32::from(e.delta.pixel_delta(px(20.)).y));
+        let dy = f64::from(css(e.delta.pixel_delta(px(20.)).y));
         if dy == 0. {
             return;
         }

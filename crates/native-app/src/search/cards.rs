@@ -4,14 +4,15 @@
 //! the floating pagination (`components/search/SearchPagination.tsx`).
 
 use gpui::{
-    black, div, linear_color_stop, linear_gradient, prelude::*, px, AnyElement, App, FontWeight,
-    Hsla, SharedString, Window,
+    black, div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App, FontWeight, Hsla,
+    SharedString, Window,
 };
 use vrcx_0_native_kit::components::{icon, kbd, Button, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Select, Tooltip};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, radius_sm, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 

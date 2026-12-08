@@ -4,12 +4,13 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, App, ElementId, Entity, SharedString, Subscription, Task, Window};
+use gpui::{div, prelude::*, App, ElementId, Entity, SharedString, Subscription, Task, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{quiet_text_area, quiet_textarea_state};
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme;
 
 use super::actions::toast;

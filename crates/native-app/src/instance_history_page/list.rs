@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{div, list, prelude::*, px, AnyElement, App, Entity, FontWeight, SharedString, Window};
+use gpui::{div, list, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
@@ -16,6 +16,7 @@ use vrcx_0_native_kit::dates::{
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 

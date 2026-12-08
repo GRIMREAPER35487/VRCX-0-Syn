@@ -2,13 +2,14 @@
 //! the optional YouTube API key. A non-empty key is checked against a known
 //! video before it is stored as `youtubeAPIKey`.
 
-use gpui::{div, prelude::*, px, App, Context, Entity, Subscription, Window};
+use gpui::{div, prelude::*, App, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{secret_input_state, SecretInput};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 
 use super::host;
 use super::settings_integration_ui::{field, footer, header, read_config, width_lg};

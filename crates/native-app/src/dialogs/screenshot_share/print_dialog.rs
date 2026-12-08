@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, ObjectFit, ScrollHandle,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, ObjectFit, ScrollHandle,
     SharedString, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -19,6 +19,7 @@ use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::page::{at_least, MD};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::caption::{PrintContent, PrintOptions, PrintPeople, PrintStyle};
@@ -486,7 +487,7 @@ impl Render for PrintDialog {
         let current = self.current(cx);
         let names = self.names();
         let wide = at_least(MD, window);
-        let dialog_width = width_5xl(window.viewport_size());
+        let dialog_width = width_5xl(css_size(window.viewport_size()));
         let content_width = dialog_width - 32.;
         let preview_width = if wide {
             content_width - SIDE_WIDTH - SIDE_GAP

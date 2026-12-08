@@ -8,8 +8,8 @@
 //! out.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -20,6 +20,7 @@ use vrcx_0_native_kit::overlay::{
     Align, ContextMenu, DropdownMenu, MenuEntry, MenuItem, SubMenu, Tipped, Tooltip,
 };
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use crate::dialogs::social_status::{self, load_presets, save_user, Preset, STATUS_OPTIONS};

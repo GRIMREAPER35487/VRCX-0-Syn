@@ -3,12 +3,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, SharedString};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::data_table::{Column, DataTable};
 use vrcx_0_native_kit::dates::{time_to_text, DateFilter, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme, Palette};
 
 use super::model::{compare_by, performance_label, performance_rating, tags_text, Avatar};

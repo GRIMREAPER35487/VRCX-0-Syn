@@ -15,7 +15,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, list, prelude::*, px, AnyElement, App, Entity, FontWeight, ListAlignment, ListOffset,
+    div, list, prelude::*, AnyElement, App, Entity, FontWeight, ListAlignment, ListOffset,
     ListState, SharedString, WeakEntity, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -29,6 +29,7 @@ use vrcx_0_native_kit::dates::{
 use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{Align, ContextMenu, HoverCard, MenuItem, Side, Tooltip};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, text_features, theme, Palette};
 
@@ -234,7 +235,7 @@ impl SessionList {
     }
 
     pub fn scroll_top(&self) -> f32 {
-        -f32::from(self.list.scroll_px_offset_for_scrollbar().y)
+        -css(self.list.scroll_px_offset_for_scrollbar().y)
     }
 
     pub fn scroll_to_start(&self) {
@@ -335,7 +336,7 @@ pub fn sessions_view(args: ViewArgs, window: &mut Window, cx: &mut App) -> AnyEl
     if has_more && !loading_more {
         let bounds = state.list.viewport_bounds();
         let near_end = bounds.size.height > px(0.)
-            && f32::from(state.list.max_offset_for_scrollbar().y) - state.scroll_top() <= 240.;
+            && css(state.list.max_offset_for_scrollbar().y) - state.scroll_top() <= 240.;
         if near_end && state.requested_at.get() != Some(count) {
             state.requested_at.set(Some(count));
             let page = ctx.page.clone();

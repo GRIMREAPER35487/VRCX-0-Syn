@@ -12,8 +12,7 @@
 //! (or the connect dialog) needs it, as the desktop app does at launch.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, Entity, Subscription, WeakEntity,
-    Window,
+    div, prelude::*, AnyElement, AnyView, App, Context, Entity, Subscription, WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_assistant::{AssistantRuntimeSelection, LlmEndpointDto, PlaybookMode};
@@ -23,6 +22,7 @@ use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::panels::{Combobox, ComboboxState};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::fields::{self, card, select_row, switch_row_with, tab_page, Row};

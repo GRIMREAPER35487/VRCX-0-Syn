@@ -2,7 +2,7 @@
 //! forms (account password or QR) and the background mode / logout buttons.
 
 use gpui::{
-    div, point, prelude::*, px, AnyElement, App, BoxShadow, Context, Entity, FontWeight, Window,
+    div, point, prelude::*, AnyElement, App, BoxShadow, Context, Entity, FontWeight, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -13,6 +13,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::{secret_input_state, TextInput};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::actions::{failed_text, failure_text, run, Call, Outcome};
@@ -497,7 +498,7 @@ impl Render for LockScreen {
                     .rounded(32.)
                     .fallback(fallback),
             );
-        let width = (f32::from(window.viewport_size().width) - 48.).clamp(0., PANEL_WIDTH);
+        let width = (css(window.viewport_size().width) - 48.).clamp(0., PANEL_WIDTH);
         let form = match &self.recover {
             Some(recover) => self.recover_panel(recover, cx),
             None => self.unlock_form(cx),

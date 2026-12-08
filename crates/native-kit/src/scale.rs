@@ -63,6 +63,12 @@ pub fn css_px(value: Pixels) -> Pixels {
     gpui::px(css(value))
 }
 
+/// A measured size (the viewport, bounds) back in CSS pixels.
+#[inline]
+pub fn css_size(value: gpui::Size<Pixels>) -> gpui::Size<Pixels> {
+    gpui::size(css_px(value.width), css_px(value.height))
+}
+
 /// A measured `f32` of device-independent pixels back in CSS pixels.
 #[inline]
 pub fn css_f32(value: f32) -> f32 {

@@ -5,13 +5,14 @@
 //! (five switches saved with `appVrchatCurrentUserUpdate`
 //! `{ contentFilters }`, optimistic with a revert on failure).
 
-use gpui::{div, prelude::*, px, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, App, Context, Entity, SharedString, Window};
 use serde_json::{json, Value};
 use vrcx_0_application::social::VrchatCurrentUserUpdateInput;
 use vrcx_0_native_kit::code::CodeBlock;
 use vrcx_0_native_kit::components::{spinner, Button, ButtonSize, ButtonVariant, Switch, Tabs};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::{Collapsible, ToastKind};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::parts;

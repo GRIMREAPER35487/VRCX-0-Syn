@@ -4,12 +4,13 @@
 
 use std::collections::HashSet;
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry, MenuItem};
 use vrcx_0_native_kit::page::{toolbar_filter_menu, toolbar_refresh_button, toolbar_toggle};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::{actions, num, s, strings, WorldDialog};

@@ -5,13 +5,14 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, point, prelude::*, px, AnyElement, App, BoxShadow, Context, FontWeight, Hsla,
-    SharedString, Window,
+    div, point, prelude::*, AnyElement, App, BoxShadow, Context, FontWeight, Hsla, SharedString,
+    Window,
 };
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Tooltip};
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::model::{
@@ -721,7 +722,7 @@ impl DashboardPage {
             canvas = canvas.child(row).child(self.add_row_control(index + 1, cx));
         }
         let aside = self.settings_aside(cx);
-        let wide = f32::from(window.viewport_size().width) >= WIDE;
+        let wide = css(window.viewport_size().width) >= WIDE;
         if wide {
             div()
                 .flex()

@@ -9,7 +9,7 @@ mod title_bar;
 use std::collections::HashMap;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Hsla, SharedString, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Hsla, SharedString, Window,
     WindowControlArea,
 };
 use vrcx_0_native_kit::components::icon;
@@ -17,6 +17,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{
     menubar, DropdownMenu, MenuItem as Item, MenubarTrigger, Side, Tooltip,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::sidebar::{
     sidebar_folder, sidebar_menu_sub, Sidebar, SidebarMenuButton, SidebarMenuSubButton,
 };
@@ -38,12 +39,38 @@ const LINK_GITHUB: &str = "https://github.com/Map1en/VRCX-0";
 const LINK_ISSUES: &str = "https://github.com/Map1en/VRCX-0/issues";
 const LINK_DISCORD: &str = "https://discord.gg/fehKP3SVPN";
 
+/// `zoomPreferenceService` and `applyAppFontPreferences`, from the root
+/// view's render (login page and shell alike). Both are cached, so they only
+/// act when a preference changed.
+pub(crate) fn apply_display_prefs(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+    let s = session.read(cx);
+    let zoom = s.zoom_level.clone();
+    let family = s.pref_str("appFontFamily").to_string();
+    let custom = s.pref_str("customFontFamily").to_string();
+    let pack = s.pref_str("appCjkFontPack").to_string();
+    crate::platform::zoom::apply_level(&zoom, cx);
+    let locale = vrcx_0_native_kit::i18n::current_locale(cx);
+    vrcx_0_native_kit::fonts::apply(
+        &vrcx_0_native_kit::fonts::FontPrefs {
+            family: &family,
+            custom_family: &custom,
+            cjk_pack: &pack,
+            locale,
+        },
+        cx,
+    );
+    crate::platform::zoom::sync_window(window);
+}
+
 pub struct Shell {
     session: Entity<Session>,
     /// The routed page (`useLocation().pathname` as a nav key).
     route: SharedString,
     /// The route last drawn in sidebar window mode.
     sidebar_last_route: SharedString,
+    /// `useAppZoomShortcuts`' ctrl+wheel gesture.
+    wheel_zoom: crate::platform::zoom::WheelZoom,
+    wheel_clock: std::time::Instant,
     /// `useNavigationCacheStore().folders`: folders opened or closed by hand.
     folders: HashMap<String, bool>,
     main: AnyElementFactory,
@@ -176,6 +203,8 @@ impl Shell {
             route_open_requested: false,
             route: "feed".into(),
             sidebar_last_route: SharedString::default(),
+            wheel_zoom: Default::default(),
+            wheel_clock: std::time::Instant::now(),
             folders: HashMap::new(),
             main,
             side,
@@ -646,8 +675,11 @@ impl Render for Shell {
             .when(self.resizing, |el| {
                 el.cursor_col_resize()
                     .on_mouse_move(move |ev: &gpui::MouseMoveEvent, window, cx| {
-                        let right = f32::from(window.viewport_size().width) - GUTTER;
-                        let width = right - f32::from(ev.position.x) - SIDE_PANEL_RESIZER / 2.;
+                        let right =
+                            vrcx_0_native_kit::scale::css(window.viewport_size().width) - GUTTER;
+                        let width = right
+                            - vrcx_0_native_kit::scale::css(ev.position.x)
+                            - SIDE_PANEL_RESIZER / 2.;
                         let _ = drag.update(cx, |shell, cx| shell.set_side_width(width, false, cx));
                     })
                     .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| {
@@ -662,7 +694,7 @@ impl Render for Shell {
             .when(self.nav_resizing, |el| {
                 el.cursor_col_resize()
                     .on_mouse_move(move |ev: &gpui::MouseMoveEvent, _, cx| {
-                        let width = f32::from(ev.position.x);
+                        let width = vrcx_0_native_kit::scale::css(ev.position.x);
                         let _ =
                             nav_drag.update(cx, |shell, cx| shell.set_nav_width(width, false, cx));
                     })
@@ -713,8 +745,30 @@ impl Render for Shell {
             .relative()
             .flex()
             .flex_col()
-            .font_family(vrcx_0_native_kit::theme::FONT)
-            .font_features(vrcx_0_native_kit::theme::text_features(&[]))
+            .font(vrcx_0_native_kit::theme::app_font(cx))
+            // Ctrl+wheel zoom, ahead of every scroll container.
+            .child({
+                let shell = cx.entity().downgrade();
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |_, _, window, _| {
+                        let shell = shell.clone();
+                        window.on_mouse_event(move |ev: &gpui::ScrollEvent, phase, _, cx| {
+                            if phase != gpui::DispatchPhase::Capture {
+                                return;
+                            }
+                            let taken = shell
+                                .update(cx, |shell, cx| shell.wheel_zoom(ev, cx))
+                                .unwrap_or(false);
+                            if taken {
+                                cx.stop_propagation();
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .size_0()
+            })
             .bg(p.get("vrcx-0-app-surface"))
             .text_color(p.get("foreground"))
             .children(crate::themes::background_layer(window, cx))

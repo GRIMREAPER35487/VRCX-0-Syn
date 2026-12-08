@@ -9,7 +9,7 @@
 mod model;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyWindowHandle, App, Context, Entity, FontWeight,
+    div, prelude::*, AnyElement, AnyWindowHandle, App, Context, Entity, FontWeight,
     PathPromptOptions, SharedString, Window,
 };
 use gpui_component::input::InputState;
@@ -21,6 +21,7 @@ use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Select};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use self::model::{
@@ -791,8 +792,9 @@ impl Render for ConfigDialog {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         // `sm:grid-cols-2` / `sm:grid-cols-3` inside the dialog's padding.
-        let inner = (width_3xl(window.viewport_size()) - 32.).max(0.);
-        let wide = f32::from(window.viewport_size().width) >= 640.;
+        let viewport = css_size(window.viewport_size());
+        let inner = (width_3xl(viewport) - 32.).max(0.);
+        let wide = f32::from(viewport.width) >= 640.;
         let (half, third) = if wide {
             ((inner - 16.) / 2., (inner - 32.) / 3.)
         } else {

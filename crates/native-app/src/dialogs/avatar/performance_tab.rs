@@ -3,13 +3,14 @@
 //! analysis read behind it (`loadFileAnalysisForUnityPackages`).
 
 use gpui::{
-    div, prelude::*, px, relative, AnyElement, App, Context, Entity, Hsla, SharedString, Window,
+    div, prelude::*, relative, AnyElement, App, Context, Entity, Hsla, SharedString, Window,
 };
 use serde_json::{Map, Value};
 use vrcx_0_native_kit::components::{spinner, Button, ButtonSize, ButtonVariant, Tabs};
 use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::{current_locale, t};
 use vrcx_0_native_kit::overlay::Tooltip;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::theme;
 
 use super::header::{rank_color, rank_label};
@@ -324,11 +325,11 @@ fn stat_grid(facts: Vec<Fact>, two_columns: bool, cx: &App) -> AnyElement {
 
 /// Is the content wide enough for two columns (`@2xl/performance`)?
 fn two_columns(window: &Window) -> bool {
-    let viewport = window.viewport_size();
+    let viewport = css_size(window.viewport_size());
     let dialog = super::dialog_width(viewport);
     // Beside the rail (20rem and the gap) when the layout is wide; the
     // dialog's padding and the tab panel's inset either way.
-    let content = if viewport.width >= px(880.) {
+    let content = if f32::from(viewport.width) >= 880. {
         dialog - 336. - 56.
     } else {
         dialog - 56.

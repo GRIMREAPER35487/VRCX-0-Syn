@@ -3,14 +3,13 @@
 
 use std::time::Duration;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput, GameLogRowOutput};
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::{user_facing_error, ScrollArea};
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry, MenuItem};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{filter_active, next_filter_config, Config};

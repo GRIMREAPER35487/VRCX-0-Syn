@@ -21,7 +21,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyWindowHandle, Context, Entity, ExternalPaths, FocusHandle,
+    div, prelude::*, AnyElement, AnyWindowHandle, Context, Entity, ExternalPaths, FocusHandle,
     FontWeight, KeyDownEvent, Subscription, Window,
 };
 use serde_json::Value;
@@ -35,6 +35,7 @@ use vrcx_0_native_kit::page::{
     page_back_button, page_body, page_header, page_scaffold, page_title, page_toolbar,
     page_toolbar_row, toolbar_menu_trigger, toolbar_refresh_button,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use self::model::{scope_key, Category, TabDef, UploadTarget};

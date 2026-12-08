@@ -85,7 +85,7 @@ mod vr;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, AnyView, App, Context, ElementId, Entity, FontWeight, Render,
+    div, prelude::*, AnyElement, AnyView, App, Context, ElementId, Entity, FontWeight, Render,
     SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -95,6 +95,7 @@ use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::page::{
     page_description, page_header, page_scaffold, page_title, toolbar_search_state, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use crate::session::Session;

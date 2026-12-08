@@ -1,11 +1,12 @@
 //! `SetupWizard.tsx`: the four setup steps (backup, address, password and
 //! the VRChat login).
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, FontWeight};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::forms::{field_description, label};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{SecretInput, TextInput};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::SETUP_STEPS;

@@ -18,8 +18,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, FocusHandle, FontWeight, ListOffset,
-    ListState, Pixels, Subscription, Window,
+    div, prelude::*, AnyElement, Context, Entity, FocusHandle, FontWeight, ListOffset, ListState,
+    Pixels, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_host_desktop::host_capabilities::current_host_capabilities;
@@ -33,6 +33,7 @@ use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{empty_state, page_body, page_scaffold, toolbar_search_state};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use self::helpers::{

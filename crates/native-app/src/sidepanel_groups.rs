@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
     Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -19,6 +19,7 @@ use vrcx_0_native_kit::components::{icon, tab_stop_with, Ring};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind};
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuEntry, MenuItem};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::sidebar_list::{
     sidebar_collection_row, sidebar_message, sidebar_section_label, sidebar_skeleton,
     sidebar_spacer, SidebarList, SkeletonShape,

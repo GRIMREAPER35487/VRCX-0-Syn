@@ -1,12 +1,13 @@
 //! `MyGroupCard`, `MyGroupMembershipCard`, `MyGroupsSelectionBar` and the
 //! grids and sections of `MyGroupsPage.tsx`.
 
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, WeakEntity};
+use gpui::{div, prelude::*, AnyElement, Context, FontWeight, SharedString, WeakEntity};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tooltip};
 use vrcx_0_native_kit::panels::CollapsibleSection;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::sortable::SortableItem;
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 use vrcx_0_native_kit::tile::TileShell;

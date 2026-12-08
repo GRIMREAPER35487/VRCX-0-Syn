@@ -18,8 +18,8 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions,
-    SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
@@ -31,6 +31,7 @@ use vrcx_0_native_kit::forms::{field_description, label, NumberField};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::super::host;

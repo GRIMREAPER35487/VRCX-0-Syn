@@ -9,13 +9,14 @@
 
 use std::time::Duration;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, Context, FontWeight, SharedString, Window};
 use vrcx_0_application::auth::{
     LoginFailureKind, LoginSessionRespondInput, LoginSessionStartInput, TwoFactorMethod,
 };
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::qr::{encode, qr_view, QrCode};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme, Palette};
 
 use super::view::panel;

@@ -1,12 +1,11 @@
 //! `ScreenshotShareMenu.tsx` and `ScreenshotPrintButton.tsx`: the
 //! toolbar's Send to Discord split button and the Add frame button.
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, ElementId, Entity, Subscription, Window};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tipped};
+use vrcx_0_native_kit::scale::px;
 
 use super::state::{self, ShareStore};
 use super::{open_print, open_share_dialog, open_targets, quick_send};

@@ -14,8 +14,8 @@ use std::rc::Rc;
 
 use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
 use gpui::{
-    div, point, prelude::*, px, AnyElement, App, BoxShadow, Context, Entity, FontWeight,
-    ScrollHandle, SharedString, Subscription, Window,
+    div, point, prelude::*, AnyElement, App, BoxShadow, Context, Entity, FontWeight, ScrollHandle,
+    SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
@@ -34,6 +34,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::{input_state, text_input};
 use vrcx_0_native_kit::layout::{user_facing_error, Empty, ScrollArea};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, text_features, theme, Palette};
 
 use self::discover::Discover;
@@ -404,7 +405,7 @@ fn empty_events(title: impl Into<SharedString>) -> AnyElement {
 
 /// A `ScrollArea` of `fraction` of the viewport's height.
 fn scroll_area(id: &'static str, fraction: f32, window: &Window) -> ScrollArea {
-    ScrollArea::new(id).h(px(f32::from(window.viewport_size().height) * fraction))
+    ScrollArea::new(id).h(px(css(window.viewport_size().height) * fraction))
 }
 
 /// `Field orientation="horizontal"`: a switch and its label.
@@ -687,7 +688,7 @@ impl GroupCalendarDialog {
             )
             .child(scroll_area("group-calendar-day", 0.48, window).child(list));
         let grid = self.month_grid(this, &events_by_date, window, cx);
-        let wide = window.viewport_size().width >= px(1024.);
+        let wide = css(window.viewport_size().width) >= 1024.;
         div()
             .flex()
             .when(!wide, |el| el.flex_col())
@@ -707,7 +708,7 @@ impl GroupCalendarDialog {
         cx: &App,
     ) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let wide = window.viewport_size().width >= px(640.);
+        let wide = css(window.viewport_size().width) >= 640.;
         let (cell, gap, pad, day_pad) = if wide {
             (48., 4., 12., 8.)
         } else {
@@ -791,7 +792,7 @@ impl GroupCalendarDialog {
         let endpoint = self.session.read(cx).endpoint.clone();
         let groups = events_by_group(&self.events, &self.group_names, &self.query);
         let now = now_ms();
-        let columns = if window.viewport_size().width >= px(768.) {
+        let columns = if css(window.viewport_size().width) >= 768. {
             2
         } else {
             1

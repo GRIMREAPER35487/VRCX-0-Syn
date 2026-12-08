@@ -15,12 +15,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, px, relative, Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App,
+    div, prelude::*, relative, Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App,
     Context, Entity, FontWeight, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_runtime_host_desktop::{
     DatabaseUpgradeLifecycle, LegacyMigrationLifecycle, LegacyMigrationRequestMode,

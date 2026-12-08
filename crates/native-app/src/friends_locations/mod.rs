@@ -25,7 +25,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    canvas, div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription,
+    canvas, div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription,
     WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
@@ -38,6 +38,7 @@ use vrcx_0_native_kit::page::{
     toolbar_search_state, toolbar_segmented, toolbar_tabs, toolbar_view_menu, toolbar_views,
     SegmentOption, ToolbarSearch,
 };
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sidebar_list::SidebarList;
 use vrcx_0_native_kit::virtual_list::VirtualListState;
 
@@ -774,7 +775,7 @@ impl Render for FriendsLocationsPage {
         // The list's width sets the columns.
         let measure = canvas(
             move |bounds, _, cx| {
-                let width = f32::from(bounds.size.width);
+                let width = css(bounds.size.width);
                 let _ = page.update(cx, |page, cx| {
                     if (page.width - width).abs() > 0.5 {
                         page.width = width;

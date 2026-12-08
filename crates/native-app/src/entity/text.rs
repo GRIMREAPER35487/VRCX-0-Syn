@@ -4,14 +4,13 @@
 
 use std::collections::HashMap;
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, SharedString, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, ElementId, Entity, SharedString, Window};
 use vrcx_0_application::discovery::{TranslationDispatch, TranslationTranslateInput};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{format_date_filter, DateFilter, DatePrefs, DateValue};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{Side, Tooltip};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use crate::session::Session;

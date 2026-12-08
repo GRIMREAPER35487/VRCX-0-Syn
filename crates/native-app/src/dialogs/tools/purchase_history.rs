@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, Hsla, SharedString, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Hsla, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{
@@ -18,6 +18,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Select};
 use vrcx_0_native_kit::page::{empty_state, loading_state};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, text_features, theme};
 
 use crate::dialogs::world::store_tab::format_credits;

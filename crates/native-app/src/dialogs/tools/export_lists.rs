@@ -8,8 +8,8 @@
 //! dialogs (`note_export`, `profile_backup`, `offline_record`).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, Focusable as _, FontWeight,
-    SharedString, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, Focusable as _, FontWeight, SharedString,
+    Window,
 };
 use gpui_component::input::{Textarea, TextareaState};
 use serde_json::{json, Value};
@@ -21,6 +21,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TEXT_ENTRY_CONTEXT;
 use vrcx_0_native_kit::page::{toolbar_segmented, SegmentOption};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::super::host;

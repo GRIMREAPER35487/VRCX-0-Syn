@@ -4,7 +4,7 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, Window};
 use serde_json::Value;
 use vrcx_0_contracts::vrchat_requests::{
     CalendarDiscoverParams, CalendarDiscoverScope, CalendarDiscoverSort,
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::page::{at_least, MD};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 
 use super::event_row::{event_row, OnOpen, RowProps, Variant};
 use super::model::{event_group_id, event_id, is_followed_by_user, now_ms, s};

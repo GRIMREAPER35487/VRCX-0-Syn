@@ -7,10 +7,11 @@
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, px, relative, AnyElement, App, Hsla, MouseButton, SharedString};
+use gpui::{div, prelude::*, relative, AnyElement, App, Hsla, MouseButton, SharedString};
 use vrcx_0_native_kit::dates::{format_clock, DatePrefs};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{tooltip_text, Tooltip};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::data::{day_bounds, ChartRow, DAY_MS, HOUR_MS, MINUTE_MS};

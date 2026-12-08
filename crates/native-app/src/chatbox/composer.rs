@@ -4,8 +4,7 @@
 //! the typing indicator (`appChatboxTypingSet`) and the Up / Down history.
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Entity, KeyDownEvent, SharedString, Subscription,
-    Window,
+    div, prelude::*, AnyElement, Context, Entity, KeyDownEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Switch};
@@ -13,6 +12,7 @@ use vrcx_0_native_kit::i18n::{t, t_with, LOCALES};
 use vrcx_0_native_kit::input::text_area;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Popover, Select, Tipped};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::model::{char_count, PauseReason, SendOutcome};

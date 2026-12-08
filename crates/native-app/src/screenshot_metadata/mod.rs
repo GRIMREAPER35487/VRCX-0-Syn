@@ -26,7 +26,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable,
+    div, prelude::*, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable,
     FontWeight, KeyDownEvent, ListState, SharedString, Subscription, Task, Window,
 };
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
@@ -40,6 +40,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, page_scaffold};
 use vrcx_0_native_kit::panels::{ResizableState, ToastKind};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
@@ -810,7 +811,7 @@ impl Render for ScreenshotMetadataPage {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .gap(gpui::px(8.))
+                    .gap(px(8.))
                     .child(body),
             )
             .child(overlay)

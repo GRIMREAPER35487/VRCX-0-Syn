@@ -6,9 +6,7 @@
 //! The files load when the tab opens. Nothing is sent until a tile is
 //! clicked or Apply Color is pressed.
 
-use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::InputState;
 use serde_json::Value;
 use vrcx_0_application::remote::{MediaFileListParams, MediaFileTag};
@@ -18,6 +16,7 @@ use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::loading_state;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 use vrcx_0_native_kit::tile::{SelectableTile, TilePreview};
 
@@ -206,7 +205,7 @@ impl Render for MediaPicker {
         let pending = !self.pending.is_empty();
         let locked = |file: &Value| !vrc_plus && !usable_without_vrc_plus(self.field, file);
         let has_locked = self.files.iter().any(locked);
-        let wide = f32::from(window.viewport_size().width) >= 640.;
+        let wide = css(window.viewport_size().width) >= 640.;
         let columns = match (banner, wide) {
             (true, false) => 2,
             (true, true) => 3,

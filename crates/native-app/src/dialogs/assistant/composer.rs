@@ -4,8 +4,8 @@
 //! (opened upwards, like the dropdowns with `side="top"`).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, Context, Focusable as _, FontWeight, KeyDownEvent,
-    MouseButton, SharedString, Window,
+    div, prelude::*, AnyElement, Context, Focusable as _, FontWeight, KeyDownEvent, MouseButton,
+    SharedString, Window,
 };
 use gpui_component::input::Textarea;
 use vrcx_0_assistant::PlaybookMode;
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{text_input, TEXT_ENTRY_CONTEXT};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::hint_tooltip;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_xl, text, theme, Palette};
 
 use super::logic::{model_reasoning, show_reasoning_effort, valid_reasoning_efforts};

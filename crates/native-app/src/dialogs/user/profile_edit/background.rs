@@ -3,13 +3,14 @@
 //! tiles; a click sends the background through `Decorations::update_background`.
 
 use gpui::{
-    div, linear_gradient, prelude::*, px, AnyElement, App, Context, Entity, SharedString,
-    Subscription, Window,
+    div, linear_gradient, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription,
+    Window,
 };
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::input_state;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 use vrcx_0_native_kit::tile::{SelectableTile, TilePreview};
 
@@ -92,7 +93,7 @@ impl Render for BackgroundPicker {
         let (current_top, current_bottom) = gradient_colors(&profile);
         let pending = self.decorations.read(cx).pending.clone();
         let busy = !pending.is_empty();
-        let wide = f32::from(window.viewport_size().width) >= 640.;
+        let wide = css(window.viewport_size().width) >= 640.;
         let columns = if wide { 3 } else { 2 };
         let aspect = 16. / 9.;
 

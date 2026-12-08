@@ -6,7 +6,7 @@
 //! `translationAPIModel`, `translationAPIPrompt`,
 //! `translationAPIReasoningEffort`) and the secret `translationAPIKey`.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Context, Entity, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
@@ -14,6 +14,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{secret_input_state, text_area, SecretInput};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::host;

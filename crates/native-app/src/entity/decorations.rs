@@ -11,12 +11,13 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, px, relative, App, ElementId, Entity,
-    Hsla, ObjectFit, SharedString, Window,
+    div, linear_color_stop, linear_gradient, prelude::*, relative, App, ElementId, Entity, Hsla,
+    ObjectFit, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_contracts::vrchat_requests::ProfileDecorationEquipSlot;
 use vrcx_0_native_kit::images::AnimatedImage;
+use vrcx_0_native_kit::scale::px;
 
 use super::user::{hex, image_url};
 use crate::session::Session;

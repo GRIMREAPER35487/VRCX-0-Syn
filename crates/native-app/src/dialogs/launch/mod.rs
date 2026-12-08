@@ -19,8 +19,7 @@ mod model;
 mod profile;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString,
-    Window,
+    div, prelude::*, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString, Window,
 };
 use gpui_component::input::InputState;
 use serde_json::Value;
@@ -28,6 +27,7 @@ use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, But
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuEntry, MenuItem, Tooltip};
 use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use self::avatar_switch::{AvatarSwitch, CurrentAvatar};
@@ -972,7 +972,7 @@ impl Render for LaunchDialog {
             avatar_switch::render(&this, &self.avatars, s, &avatar_value, !busy.is_empty(), cx)
         });
         // `sm:max-w-md` less the dialog's padding, the row's and the hint.
-        let field_width = dialog_width(window.viewport_size()) - 32. - 30.;
+        let field_width = dialog_width(css_size(window.viewport_size())) - 32. - 30.;
         let profile_row = profile::render(&this, &self.profile, !busy.is_empty(), field_width, cx);
 
         div()

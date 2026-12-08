@@ -52,10 +52,9 @@ mod themes;
 mod tools;
 mod vrchat_log;
 
-use gpui::{
-    point, prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
-};
+use gpui::{point, prelude::*, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 use gpui_component::Root;
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::{Assets, Mode};
 
 use crate::backend::Backend;

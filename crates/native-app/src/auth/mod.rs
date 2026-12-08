@@ -347,7 +347,8 @@ impl AuthGate {
 }
 
 impl Render for AuthGate {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::shell::apply_display_prefs(&self.session, window, cx);
         let ready = self.session.read(cx).ready();
         if self.on_login != Some(!ready) {
             self.on_login = Some(!ready);
