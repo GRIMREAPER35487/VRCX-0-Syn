@@ -121,10 +121,14 @@ impl AdvancedTab {
             deep_link_repairing: false,
             selecting: false,
         };
+        // The loaders read the tab, which can't happen while it is still
+        // being built, so they run right after.
         let this = cx.entity();
-        Self::refresh_data_dir(&this, |_, _| {}, cx);
-        Self::load_retention(&this, cx);
-        Self::load_deep_link(&this, cx);
+        cx.defer(move |cx| {
+            Self::refresh_data_dir(&this, |_, _| {}, cx);
+            Self::load_retention(&this, cx);
+            Self::load_deep_link(&this, cx);
+        });
         tab
     }
 
