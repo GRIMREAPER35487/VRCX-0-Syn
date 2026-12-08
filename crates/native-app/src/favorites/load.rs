@@ -134,6 +134,13 @@ impl FavoritesPage {
                 .filter(Value::is_object);
             let _ = this.update(cx, |page, cx| match snapshot {
                 Some(snapshot) => page.apply_remote(&snapshot, cx),
+                // Signed in but the baseline is not loaded yet: stay
+                // loading; `favorites_revision` reloads the page when it
+                // arrives.
+                None if page.session.read(cx).favorites_revision == 0 => {
+                    page.status = LoadStatus::Running;
+                    cx.notify();
+                }
                 None => {
                     page.status = LoadStatus::Error(
                         t(

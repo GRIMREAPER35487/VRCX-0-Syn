@@ -592,6 +592,11 @@ impl Session {
             .pointer("/favoritesBaseline/snapshot")
             .filter(|v| v.is_object())
         {
+            // A new baseline (not every phase event repeats a changed one):
+            // the favorites pages reload from it.
+            if self.phase_snapshot.pointer("/favoritesBaseline/snapshot") != Some(snapshot) {
+                self.favorites_revision += 1;
+            }
             self.apply_favorites_snapshot(snapshot);
         }
         if let Some(endpoint) = payload.get("endpoint").and_then(Value::as_str) {
