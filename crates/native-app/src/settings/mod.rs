@@ -65,9 +65,11 @@
 #![allow(dead_code)]
 
 mod advanced;
+pub mod advanced_ops;
 mod ai;
 pub mod fields;
 mod integrations;
+mod integrations_api;
 mod interface;
 pub mod manifest;
 mod manifest_data;

@@ -21,6 +21,8 @@ serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time"] }
 tracing = { workspace = true }
 vrcx-0-application = { path = "../application" }
+vrcx-0-assistant = { path = "../assistant" }
+vrcx-0-mcp = { path = "../mcp" }
 vrcx-0-application-activity = { path = "../application-activity" }
 vrcx-0-application-core = { path = "../application-core" }
 vrcx-0-contracts = { path = "../contracts" }

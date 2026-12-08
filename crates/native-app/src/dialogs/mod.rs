@@ -11,8 +11,18 @@ mod instance_history;
 /// `pub` for the shell: the title bar and Ctrl+K / Ctrl+D open it.
 pub mod quick_search;
 pub mod settings_activity_filters;
+pub mod settings_avatar_provider;
+pub mod settings_data_dir_migration;
+pub mod settings_gamelog_import;
+pub mod settings_integration_info;
+pub mod settings_integration_ui;
+pub mod settings_llm_endpoints;
+pub mod settings_mcp_connect;
 pub mod settings_proxy;
+pub mod settings_purge;
+pub mod settings_translation_api;
 pub mod settings_webhook_fields;
+pub mod settings_youtube_api;
 pub mod side_panel_group_order;
 pub mod side_panel_tabs;
 /// `pub` for the side panel's self header, which opens it and shares `save_user`.
