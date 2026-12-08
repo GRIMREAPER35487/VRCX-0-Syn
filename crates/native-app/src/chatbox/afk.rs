@@ -34,13 +34,10 @@ impl AfkCard {
     ) -> Self {
         let placeholder = t("view.tools.chatbox.afk.text_placeholder", cx);
         let text = Synced::new(&placeholder, "", window, cx);
-        let max = page
-            .read_with(cx, |page, _| {
-                page.meta().map(|m| m.limits.max_afk_text_chars)
-            })
-            .ok()
-            .flatten()
-            .unwrap_or(64) as usize;
+        // The card is built inside `ChatboxPage::new`, so the page can't be
+        // read yet (and its meta isn't loaded then anyway): the default
+        // `maxAfkTextChars`.
+        let max = 64;
         let subs = vec![
             limit_input(&text.input, max, window, cx),
             // `onBlur`: the trimmed text is saved when it differs.
