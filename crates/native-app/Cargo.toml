@@ -31,6 +31,7 @@ vrcx-0-host-desktop = { path = "../host-desktop" }
 vrcx-0-native-kit = { path = "../native-kit" }
 vrcx-0-platform = { path = "../platform" }
 vrcx-0-runtime-host-desktop = { path = "../runtime-host-desktop" }
+unicode-normalization = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }

@@ -12017,6 +12017,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "unicode-normalization",
  "vrcx-0-application",
  "vrcx-0-application-activity",
  "vrcx-0-application-core",

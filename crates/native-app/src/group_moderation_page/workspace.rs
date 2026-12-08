@@ -1,0 +1,992 @@
+//! `GroupModerationWorkspace.tsx` with `useGroupModerationTabData`,
+//! `useGroupMembersPagination`, `useGroupModerationActionController` and
+//! `GroupModerationTabPanel.tsx`: the tabs of one group's moderation.
+
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{div, prelude::*, px, AnyElement, Context, Entity, Subscription, Window};
+use gpui_component::input::{InputEvent, InputState};
+use serde_json::Value;
+use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
+use vrcx_0_native_kit::data_table::{DataTable, DataTableState};
+use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::input::input_state;
+use vrcx_0_native_kit::layout::{user_facing_error, Empty, EmptyVariant};
+use vrcx_0_native_kit::overlay::{MenuEntry, MenuItem, Select};
+use vrcx_0_native_kit::page::{
+    empty_state, loading_state, toolbar_tabs, SegmentOption, ToolbarSearch,
+};
+use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::theme::{text, text_features, theme};
+
+use super::ban_import;
+use super::bulk::Bulk;
+use super::fetch::{fetch_all, fetch_member_page, run_action, PAGE_SIZE};
+use super::files::save_json;
+use super::logs::LogsPanel;
+use super::perms::{has_group_permission, resolve_active_tab, role_names, tabs_for, Tab, TabInfo};
+use super::rows::{row_label, row_search_text, row_user_id, Action};
+use super::table::{columns, Shared};
+use super::ui::disabled_wrap;
+use crate::entity::actions::toast;
+use crate::entity::modal::{confirm, Confirm};
+use crate::session::Session;
+
+const MEMBER_SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
+/// `useGroupMembersPagination`: a search shorter than this loads nothing.
+const MIN_SEARCH_LENGTH: usize = 3;
+
+/// `RemoteTabStatus`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Status {
+    #[default]
+    Idle,
+    Running,
+    Ready,
+    Error,
+}
+
+/// The rows of a tab and how they loaded.
+#[derive(Default)]
+pub struct Rows {
+    pub rows: Vec<Value>,
+    pub status: Status,
+    pub error: String,
+    pub request: u64,
+}
+
+/// The paged members (`useGroupMemberPages`).
+#[derive(Default)]
+pub struct Members {
+    pub rows: Rows,
+    pub offset: usize,
+    pub has_more: bool,
+    pub loading_more: bool,
+}
+
+pub struct Workspace {
+    pub(super) session: Entity<Session>,
+    pub(super) group: Value,
+    pub(super) group_id: String,
+    pub(super) endpoint: String,
+    pub(super) tabs: Vec<TabInfo>,
+    pub(super) active: Option<Tab>,
+    pub(super) shared: Rc<RefCell<Shared>>,
+    pub(super) members: Members,
+    pub(super) tab_rows: HashMap<Tab, Rows>,
+    tables: HashMap<Tab, Entity<DataTableState<Value>>>,
+    member_input: Entity<InputState>,
+    member_query: String,
+    member_sort_desc: bool,
+    member_role: String,
+    debounce: u64,
+    searches: HashMap<Tab, Entity<InputState>>,
+    queries: HashMap<Tab, String>,
+    pub(super) bulk: Bulk,
+    logs: Entity<LogsPanel>,
+    _subs: Vec<Subscription>,
+}
+
+/// The tabs with a selection column.
+fn selectable(tab: Tab) -> bool {
+    matches!(tab, Tab::Members | Tab::Bans)
+}
+
+impl Workspace {
+    pub fn new(
+        session: Entity<Session>,
+        group: Value,
+        endpoint: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let group_id = group
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let tabs = tabs_for(Some(&group));
+        let active = resolve_active_tab(Tab::Members, &tabs);
+        let shared = Rc::new(RefCell::new(Shared {
+            group: group.clone(),
+            ..Default::default()
+        }));
+        let ws = cx.weak_entity();
+        let mut tables = HashMap::new();
+        for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
+            let cols = columns(tab, selectable(tab), tab != Tab::Members, &ws, &shared, cx);
+            tables.insert(tab, cx.new(|_| DataTableState::new(cols, Vec::new())));
+        }
+        let mut subs: Vec<Subscription> = Vec::new();
+        let member_input = input_state(&Self::search_placeholder(Tab::Members, cx), "", window, cx);
+        subs.push(cx.subscribe_in(
+            &member_input,
+            window,
+            |w, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let value = input.read(cx).value().to_string();
+                    w.on_member_input(value, cx);
+                }
+            },
+        ));
+        let mut searches = HashMap::new();
+        for tab in [Tab::Bans, Tab::Invites, Tab::Requests, Tab::Blocked] {
+            let state = input_state(&Self::search_placeholder(tab, cx), "", window, cx);
+            subs.push(cx.subscribe_in(
+                &state,
+                window,
+                move |w, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let value = input.read(cx).value().to_string();
+                        if w.queries.get(&tab).map(String::as_str) != Some(value.as_str()) {
+                            w.queries.insert(tab, value);
+                            w.sync_table(tab, cx);
+                            cx.notify();
+                        }
+                    }
+                },
+            ));
+            searches.insert(tab, state);
+        }
+        subs.push(cx.observe(&session, |w, _, cx| w.update_batch_progress(cx)));
+        let group_name = group
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let logs =
+            cx.new(|cx| LogsPanel::new(session.clone(), group_id.clone(), group_name, window, cx));
+        let bulk = Bulk::new(window, cx);
+        let mut workspace = Self {
+            session,
+            group,
+            group_id,
+            endpoint,
+            tabs,
+            active,
+            shared,
+            members: Members::default(),
+            tab_rows: HashMap::new(),
+            tables,
+            member_input,
+            member_query: String::new(),
+            member_sort_desc: true,
+            member_role: String::new(),
+            debounce: 0,
+            searches,
+            queries: HashMap::new(),
+            bulk,
+            logs,
+            _subs: subs,
+        };
+        workspace.load_active(cx);
+        workspace
+    }
+
+    /// `dialog.group.dynamic.search_value` with the tab's label.
+    fn search_placeholder(tab: Tab, cx: &gpui::App) -> String {
+        t_with(
+            "dialog.group.dynamic.search_value",
+            &[("value", t(tab.label_key(), cx).to_lowercase())],
+            cx,
+        )
+        .to_string()
+    }
+
+    fn can_view_logs(&self) -> bool {
+        self.tabs.iter().any(|t| t.tab == Tab::Logs && !t.disabled)
+    }
+
+    // ------------------------------------------------------------ Loading
+
+    /// The effects keyed by the active tab and the reload token.
+    pub(super) fn load_active(&mut self, cx: &mut Context<Self>) {
+        let logs_active = self.active == Some(Tab::Logs);
+        self.logs
+            .update(cx, |logs, cx| logs.set_active(logs_active, cx));
+        match self.active {
+            Some(Tab::Members) => self.load_members_first(cx),
+            Some(Tab::Logs) | None => {}
+            Some(tab) => self.load_tab(tab, cx),
+        }
+        cx.notify();
+    }
+
+    /// `reload`: refetches the active tab.
+    pub(super) fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.active == Some(Tab::Logs) {
+            self.logs.update(cx, |logs, cx| logs.reload(cx));
+        }
+        self.load_active(cx);
+    }
+
+    fn load_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let state = self.tab_rows.entry(tab).or_default();
+        state.request += 1;
+        let request = state.request;
+        state.status = Status::Running;
+        state.error.clear();
+        let group_id = self.group_id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move { fetch_all(h, tab, group_id).await })
+                .await
+                .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
+            let _ = this.update(cx, |w, cx| {
+                let state = w.tab_rows.entry(tab).or_default();
+                if state.request != request {
+                    return;
+                }
+                match result {
+                    Ok(rows) => {
+                        state.rows = rows;
+                        state.status = Status::Ready;
+                    }
+                    Err(message) => {
+                        state.error = if message.is_empty() {
+                            "Failed to load moderation data.".to_string()
+                        } else {
+                            message
+                        };
+                        state.status = Status::Error;
+                    }
+                }
+                w.sync_table(tab, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn member_search(&self) -> String {
+        self.member_query.trim().to_string()
+    }
+
+    /// `loadFirstPage` (and `reset` for the searches that load nothing).
+    fn load_members_first(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.members.rows.request += 1;
+        let request = self.members.rows.request;
+        self.members.loading_more = false;
+        self.members.rows.error.clear();
+        let query = self.member_search();
+        if !query.is_empty() && query.chars().count() < MIN_SEARCH_LENGTH {
+            self.members.rows.rows.clear();
+            self.members.rows.status = Status::Ready;
+            self.members.has_more = false;
+            self.members.offset = 0;
+            self.sync_table(Tab::Members, cx);
+            return;
+        }
+        self.members.rows.status = Status::Running;
+        let (group_id, desc, role) = (
+            self.group_id.clone(),
+            self.member_sort_desc,
+            self.member_role.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move {
+                    fetch_member_page(h, group_id, query, desc, role, 0).await
+                })
+                .await
+                .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
+            let _ = this.update(cx, |w, cx| {
+                if w.members.rows.request != request {
+                    return;
+                }
+                match result {
+                    Ok(page) => {
+                        w.members.offset = page.len();
+                        w.members.has_more = page.len() >= PAGE_SIZE;
+                        w.members.rows.rows = page;
+                        w.members.rows.status = Status::Ready;
+                    }
+                    Err(message) => {
+                        w.members.rows.rows.clear();
+                        w.members.has_more = false;
+                        let fallback = t("dialog.group.members.failed_to_load", cx);
+                        w.members.rows.error = user_facing_error(&message, &fallback);
+                        w.members.rows.status = Status::Error;
+                    }
+                }
+                w.sync_table(Tab::Members, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        self.sync_table(Tab::Members, cx);
+    }
+
+    /// `loadMore`.
+    fn load_more_members(&mut self, cx: &mut Context<Self>) {
+        if self.members.loading_more
+            || !self.members.has_more
+            || self.members.rows.status != Status::Ready
+        {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let request = self.members.rows.request;
+        let offset = self.members.offset;
+        self.members.loading_more = true;
+        self.members.rows.error.clear();
+        let query = self.member_search();
+        let (group_id, desc, role) = (
+            self.group_id.clone(),
+            self.member_sort_desc,
+            self.member_role.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move {
+                    fetch_member_page(h, group_id, query, desc, role, offset).await
+                })
+                .await
+                .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
+            let _ = this.update(cx, |w, cx| {
+                if w.members.rows.request != request {
+                    return;
+                }
+                w.members.loading_more = false;
+                match result {
+                    Ok(page) => {
+                        w.members.offset = offset + page.len();
+                        w.members.has_more = page.len() >= PAGE_SIZE;
+                        // `appendUniqueMemberRows`.
+                        let mut seen: HashSet<String> =
+                            w.members.rows.rows.iter().map(member_key).collect();
+                        for row in page {
+                            let key = member_key(&row);
+                            if key.is_empty() || seen.insert(key) {
+                                w.members.rows.rows.push(row);
+                            }
+                        }
+                    }
+                    Err(message) => {
+                        let fallback = t("dialog.group.members.failed_to_load", cx);
+                        w.members.rows.error = user_facing_error(&message, &fallback);
+                    }
+                }
+                w.sync_table(Tab::Members, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The members search field: debounced 300ms.
+    fn on_member_input(&mut self, value: String, cx: &mut Context<Self>) {
+        self.debounce += 1;
+        let seq = self.debounce;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MEMBER_SEARCH_DEBOUNCE).await;
+            let _ = this.update(cx, |w, cx| {
+                if w.debounce != seq || w.member_query == value {
+                    return;
+                }
+                w.member_query = value;
+                if w.active == Some(Tab::Members) {
+                    w.load_members_first(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // -------------------------------------------------------------- Tables
+
+    /// The rows the tab's table shows.
+    fn tab_rows_filtered(&self, tab: Tab) -> Vec<Value> {
+        if tab == Tab::Members {
+            return self.members.rows.rows.clone();
+        }
+        let rows = self
+            .tab_rows
+            .get(&tab)
+            .map(|r| r.rows.as_slice())
+            .unwrap_or_default();
+        let query = self
+            .queries
+            .get(&tab)
+            .map(|q| q.trim().to_lowercase())
+            .unwrap_or_default();
+        rows.iter()
+            .filter(|row| query.is_empty() || row_search_text(row, &self.group).contains(&query))
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn sync_table(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        let Some(table) = self.tables.get(&tab).cloned() else {
+            return;
+        };
+        let rows = self.tab_rows_filtered(tab);
+        table.update(cx, |table, _| table.set_rows(rows));
+    }
+
+    /// The rows of the active tab (`rows`).
+    pub(super) fn current_rows(&self) -> &[Value] {
+        match self.active {
+            Some(Tab::Members) => &self.members.rows.rows,
+            Some(tab) => self
+                .tab_rows
+                .get(&tab)
+                .map(|r| r.rows.as_slice())
+                .unwrap_or_default(),
+            None => &[],
+        }
+    }
+
+    // ----------------------------------------------------------- Selection
+
+    pub(super) fn toggle_row(
+        &mut self,
+        tab: Tab,
+        user_id: &str,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if user_id.is_empty() {
+            return;
+        }
+        {
+            let mut shared = self.shared.borrow_mut();
+            let set = shared.selected.entry(tab).or_default();
+            if checked {
+                set.insert(user_id.to_string());
+            } else {
+                set.remove(user_id);
+            }
+        }
+        cx.notify();
+    }
+
+    fn visible_user_ids(&self, tab: Tab) -> Vec<String> {
+        self.tab_rows_filtered(tab)
+            .iter()
+            .map(row_user_id)
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    fn toggle_all_visible(&mut self, tab: Tab, checked: bool, cx: &mut Context<Self>) {
+        let ids = self.visible_user_ids(tab);
+        {
+            let mut shared = self.shared.borrow_mut();
+            let set = shared.selected.entry(tab).or_default();
+            for id in ids {
+                if checked {
+                    set.insert(id);
+                } else {
+                    set.remove(&id);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn all_visible_selected(&self, tab: Tab) -> bool {
+        let ids = self.visible_user_ids(tab);
+        !ids.is_empty()
+            && ids
+                .iter()
+                .all(|id| self.shared.borrow().is_selected(tab, id))
+    }
+
+    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.active {
+            self.shared
+                .borrow_mut()
+                .selected
+                .insert(tab, HashSet::new());
+        }
+        cx.notify();
+    }
+
+    /// `selectedRows`.
+    pub(super) fn selected_rows(&self) -> Vec<Value> {
+        let Some(tab) = self.active else {
+            return Vec::new();
+        };
+        self.current_rows()
+            .iter()
+            .filter(|row| self.shared.borrow().is_selected(tab, &row_user_id(row)))
+            .cloned()
+            .collect()
+    }
+
+    // ------------------------------------------------------------- Actions
+
+    /// `runAction`: confirm, call, drop the row, toast.
+    pub(super) fn run_action(
+        &mut self,
+        tab: Tab,
+        action: Action,
+        row: Value,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let user_id = row_user_id(&row);
+        if user_id.is_empty() || !self.shared.borrow().action_key.is_empty() {
+            return;
+        }
+        let label = t(action.label_key, cx).to_string();
+        let options = Confirm {
+            title: t_with(
+                "dialog.group.dynamic.value_group_user",
+                &[("value", label.clone())],
+                cx,
+            )
+            .to_string(),
+            description: row_label(&row),
+            confirm_text: label.clone(),
+            cancel_text: t("common.actions.cancel", cx).to_string(),
+            destructive: action.destructive,
+        };
+        let page = cx.weak_entity();
+        confirm(
+            options,
+            move |ok, _, cx| {
+                if ok {
+                    let _ = page.update(cx, |w, cx| {
+                        w.perform_action(tab, action, user_id, label, cx)
+                    });
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn perform_action(
+        &mut self,
+        tab: Tab,
+        action: Action,
+        user_id: String,
+        label: String,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.shared.borrow_mut().action_key =
+            format!("{}:{}:{user_id}", tab.value(), action.key.value());
+        let group_id = self.group_id.clone();
+        let (key, uid) = (action.key, user_id.clone());
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move { run_action(h, key, group_id, uid).await })
+                .await
+                .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
+            let _ = this.update(cx, |w, cx| {
+                w.shared.borrow_mut().action_key.clear();
+                match result {
+                    Ok(()) => {
+                        w.remove_row(tab, &user_id, cx);
+                        toast(
+                            ToastKind::Success,
+                            t_with(
+                                "dialog.group.dynamic.value_completed",
+                                &[("value", label)],
+                                cx,
+                            ),
+                            cx,
+                        );
+                    }
+                    Err(message) => {
+                        let title = if message.is_empty() {
+                            t_with("dialog.group.toast.value_failed", &[("value", label)], cx)
+                                .to_string()
+                        } else {
+                            message
+                        };
+                        toast(ToastKind::Error, title, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `removeRow` of the members pages and of the tab data.
+    fn remove_row(&mut self, tab: Tab, user_id: &str, cx: &mut Context<Self>) {
+        if tab == Tab::Members {
+            let before = self.members.rows.rows.len();
+            self.members.rows.rows.retain(|r| row_user_id(r) != user_id);
+            let removed = before - self.members.rows.rows.len();
+            self.members.offset = self.members.offset.saturating_sub(removed);
+        } else {
+            let state = self.tab_rows.entry(tab).or_default();
+            state.rows.retain(|r| row_user_id(r) != user_id);
+            state.status = Status::Ready;
+            state.error.clear();
+        }
+        self.sync_table(tab, cx);
+    }
+
+    /// `showUserHistory`: the logs tab filtered to the user.
+    fn show_user_history(&mut self, user: (String, String), cx: &mut Context<Self>) {
+        self.logs
+            .update(cx, |logs, cx| logs.set_target(Some(user), cx));
+        self.set_tab(Tab::Logs, cx);
+    }
+
+    fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        let Some(resolved) = resolve_active_tab(tab, &self.tabs) else {
+            return;
+        };
+        self.active = Some(resolved);
+        self.bulk.reset();
+        self.load_active(cx);
+    }
+
+    // ------------------------------------------------------------- Drawing
+
+    fn toolbar(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
+        let muted = theme(cx).palette().get("muted-foreground");
+        let page = cx.weak_entity();
+        let loading = if tab == Tab::Members {
+            self.members.rows.status == Status::Running
+        } else {
+            self.tab_rows
+                .get(&tab)
+                .is_some_and(|r| r.status == Status::Running)
+        };
+        let rows = self.current_rows().to_vec();
+        let (reload_page, import_page) = (page.clone(), page);
+        let file = format!("{}_{}.json", self.group_id, tab.value());
+        let has_rows = !rows.is_empty();
+        let count: String = if tab == Tab::Members {
+            self.members.rows.rows.len().to_string()
+        } else {
+            format!("{}/{}", self.tab_rows_filtered(tab).len(), rows.len())
+        };
+
+        let mut left = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .child(
+                Button::new("gm-refresh", t("common.actions.refresh", cx))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .icon("refresh-cw")
+                    .disabled(loading)
+                    .on_click(move |_, _, cx| {
+                        let _ = reload_page.update(cx, |w, cx| w.reload(cx));
+                    }),
+            )
+            .child(
+                Button::new("gm-json", "JSON")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .icon("download")
+                    .disabled(!has_rows)
+                    .on_click(move |_, _, cx| {
+                        save_json(file.clone(), Value::Array(rows.clone()), cx);
+                    }),
+            );
+        if tab == Tab::Bans && has_group_permission(&self.group, "group-bans-manage") {
+            let session = self.session.clone();
+            let group_id = self.group_id.clone();
+            left = left.child(
+                Button::new(
+                    "gm-import-bans",
+                    t("dialog.group_member_moderation.import_bans", cx),
+                )
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .icon("upload")
+                .on_click(move |_, window, cx| {
+                    let page = import_page.clone();
+                    ban_import::open(
+                        &session,
+                        &group_id,
+                        move |cx| {
+                            let _ = page.update(cx, |w, cx| w.reload(cx));
+                        },
+                        window,
+                        cx,
+                    );
+                }),
+            );
+        }
+        left = left.child(
+            div()
+                .text_size(px(text::SM))
+                .text_color(muted)
+                .font_features(text_features(&["tnum"]))
+                .child(count),
+        );
+        if selectable(tab) {
+            let page = cx.weak_entity();
+            let all = self.all_visible_selected(tab);
+            left = left.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(text::SM))
+                    .child(
+                        Checkbox::new("gm-select-all", all)
+                            .disabled(self.visible_user_ids(tab).is_empty())
+                            .on_change(move |checked, _, cx| {
+                                let _ =
+                                    page.update(cx, |w, cx| w.toggle_all_visible(tab, checked, cx));
+                            }),
+                    )
+                    .child(t("dialog.group_member_moderation.select_all", cx)),
+            );
+        }
+
+        let mut right = div().flex().flex_wrap().items_center().gap(px(8.));
+        if tab == Tab::Members {
+            let server_query_active = !self.member_search().is_empty();
+            let (sort_page, role_page) = (cx.weak_entity(), cx.weak_entity());
+            let sort = Select::new(
+                "gm-member-sort",
+                [
+                    t("dialog.group.members.sorting.joined_at_desc", cx),
+                    t("dialog.group.members.sorting.joined_at_asc", cx),
+                ],
+                if self.member_sort_desc { 0 } else { 1 },
+                176.,
+            )
+            .small()
+            .on_change(move |index, _, cx| {
+                let _ = sort_page.update(cx, |w, cx| {
+                    w.member_sort_desc = index == 0;
+                    w.load_members_first(cx);
+                    cx.notify();
+                });
+            });
+            right = right
+                .child(ToolbarSearch::new("gm-member-search", &self.member_input))
+                .child(disabled_wrap(sort, server_query_active));
+            let roles = role_names(&self.group);
+            if !roles.is_empty() {
+                let mut ids = vec![String::new()];
+                let mut labels = vec![t("dialog.group.label.all_roles", cx)];
+                for (id, name) in roles {
+                    ids.push(id);
+                    labels.push(name.into());
+                }
+                let selected = ids.iter().position(|i| *i == self.member_role).unwrap_or(0);
+                let select = Select::new("gm-member-role", labels, selected, 160.)
+                    .small()
+                    .on_change(move |index, _, cx| {
+                        let id = ids.get(index).cloned().unwrap_or_default();
+                        let _ = role_page.update(cx, |w, cx| {
+                            w.member_role = id;
+                            w.load_members_first(cx);
+                            cx.notify();
+                        });
+                    });
+                right = right.child(disabled_wrap(select, server_query_active));
+            }
+        } else if let Some(search) = self.searches.get(&tab) {
+            right = right.child(ToolbarSearch::new(
+                format!("gm-tab-search-{}", tab.value()),
+                search,
+            ));
+        }
+        div()
+            .flex()
+            .flex_none()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(left)
+            .child(right)
+            .into_any_element()
+    }
+
+    fn table(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
+        let Some(state) = self.tables.get(&tab) else {
+            return div().into_any_element();
+        };
+        let empty = if tab == Tab::Members {
+            if self.member_search().is_empty() {
+                t("dialog.group.empty.no_rows", cx)
+            } else {
+                t("common.no_matching_records", cx)
+            }
+        } else if self.queries.get(&tab).is_some_and(|q| !q.trim().is_empty())
+            && !self.current_rows().is_empty()
+        {
+            t("common.no_matching_records", cx)
+        } else {
+            t("dialog.group.empty.no_rows", cx)
+        };
+        let shared = self.shared.clone();
+        let mut table = DataTable::new(format!("gm-table-{}", tab.value()), state)
+            .empty_text(empty)
+            .selected(move |row| shared.borrow().is_selected(tab, &row_user_id(row)));
+        if tab == Tab::Members {
+            table = table.unpaginated().virtualized();
+        } else {
+            table = table.page_sizes([10, 25, 50, 100]);
+        }
+        if self.can_view_logs() {
+            let page = cx.weak_entity();
+            table = table.row_menu(move |row, cx| {
+                let id = row_user_id(row);
+                if id.is_empty() {
+                    return Vec::<MenuEntry>::new();
+                }
+                let (page, name) = (page.clone(), row_label(row));
+                vec![
+                    MenuItem::new(t("dialog.group_member_moderation.group_history", cx))
+                        .icon("history")
+                        .on_select(move |_, cx| {
+                            let user = (id.clone(), name.clone());
+                            let _ = page.update(cx, |w, cx| w.show_user_history(user, cx));
+                        })
+                        .into(),
+                ]
+            });
+        }
+        table.size_full().into_any_element()
+    }
+
+    fn panel(&self, tab: Tab, cx: &mut Context<Self>) -> AnyElement {
+        let (status, error) = if tab == Tab::Members {
+            (self.members.rows.status, self.members.rows.error.clone())
+        } else {
+            self.tab_rows
+                .get(&tab)
+                .map(|r| (r.status, r.error.clone()))
+                .unwrap_or((Status::Idle, String::new()))
+        };
+        let label = t(tab.label_key(), cx).to_lowercase();
+        let title = t_with("dialog.group.dynamic.no_value", &[("value", label)], cx);
+        let body: AnyElement = if status == Status::Running {
+            loading_state(
+                "gm-loading",
+                t("common.loading", cx),
+                EmptyVariant::Panel,
+                cx,
+            )
+            .into_any_element()
+        } else if !error.is_empty() {
+            empty_state(title, Some(&error), EmptyVariant::Panel, cx).into_any_element()
+        } else {
+            self.table(tab, cx)
+        };
+        let show_footer = status != Status::Running && error.is_empty() && tab == Tab::Members;
+        let page = cx.weak_entity();
+        let footer = show_footer.then(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .text_size(px(text::SM))
+                        .text_color(theme(cx).palette().get("muted-foreground"))
+                        .font_features(text_features(&["tnum"]))
+                        .child(t_with(
+                            "dialog.group_member_moderation.loaded_count",
+                            &[("count", self.members.rows.rows.len().to_string())],
+                            cx,
+                        )),
+                )
+                .child(
+                    Button::new("gm-load-more", t("common.load_more", cx))
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .loading(self.members.loading_more)
+                        .disabled(!self.members.has_more)
+                        .on_click(move |_, _, cx| {
+                            let _ = page.update(cx, |w, cx| w.load_more_members(cx));
+                        }),
+                )
+        });
+        let toolbar = self.toolbar(tab, cx);
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .gap(px(12.))
+            .pt(px(16.))
+            .child(toolbar)
+            .child(div().flex_1().min_h_0().child(body))
+            .children(footer)
+            .into_any_element()
+    }
+}
+
+/// `groupMemberRowKey`.
+fn member_key(row: &Value) -> String {
+    row.get("userId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            row.get("user")
+                .and_then(|u| u.get("id"))
+                .and_then(Value::as_str)
+        })
+        .or_else(|| row.get("id").and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_string()
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let Some(active) = self.active else {
+            return Empty::new(t("dialog.group_member_moderation.no_permission", cx))
+                .variant(EmptyVariant::Panel)
+                .into_any_element();
+        };
+        let options: Vec<SegmentOption> = self
+            .tabs
+            .iter()
+            .map(|info| SegmentOption::new(t(info.tab.label_key(), cx)).dimmed(info.disabled))
+            .collect();
+        let selected = self.tabs.iter().position(|i| i.tab == active).unwrap_or(0);
+        let page = cx.weak_entity();
+        let tabs = toolbar_tabs("gm-tabs", &options, selected, move |index, _, cx| {
+            let _ = page.update(cx, |w, cx| {
+                if let Some(info) = w.tabs.get(index).copied() {
+                    if !info.disabled {
+                        w.set_tab(info.tab, cx);
+                    }
+                }
+            });
+        });
+        let bulk = self.bulk_panel(active, window, cx);
+        let content: AnyElement = if active == Tab::Logs {
+            self.logs.clone().into_any_element()
+        } else {
+            self.panel(active, cx)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(div().flex().flex_none().child(tabs))
+            .children(bulk)
+            .child(content)
+            .into_any_element()
+    }
+}

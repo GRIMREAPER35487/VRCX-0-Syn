@@ -1,0 +1,428 @@
+//! The avatar actions (`useMyAvatarsActions.ts`): wear, tags, release
+//! status, impostor and the shared `applyAvatarUpdate`.
+
+use serde_json::{json, Value};
+use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::panels::ToastKind;
+
+use gpui::{App, Context, Window};
+
+use super::model::{tag_patch_entries, Action, Avatar, Tag};
+use super::{current_avatar_id, tags_dialog, Host, MyAvatarsPage};
+use crate::entity::actions::toast;
+use crate::entity::modal::{confirm, Confirm};
+
+/// `selectCurrentAvatar`: the VRChat call, which must answer with the
+/// current user.
+async fn select_call(h: Host, avatar_id: String) -> Result<bool, String> {
+    let outcome = h
+        .avatars()
+        .select(avatar_id)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !outcome.applied {
+        return Ok(false);
+    }
+    let user: Value = serde_json::from_str(&outcome.response.data).unwrap_or(Value::Null);
+    let id = user.get("id").and_then(Value::as_str).unwrap_or_default();
+    if id.is_empty() {
+        return Err("VRChat avatar selection returned an invalid current user.".into());
+    }
+    Ok(true)
+}
+
+/// `myAvatarRepository.saveAvatar`: the avatar after the change.
+async fn save_call(h: Host, avatar_id: String, params: Value) -> Result<Value, String> {
+    let params = serde_json::from_value(params).map_err(|e| e.to_string())?;
+    let response = h
+        .avatars()
+        .save(avatar_id, params)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null))
+}
+
+/// An error's text, or the fallback when it has none.
+fn error_text(error: &str, fallback: &str, cx: &App) -> String {
+    if error.trim().is_empty() {
+        t(fallback, cx).to_string()
+    } else {
+        error.to_string()
+    }
+}
+
+impl MyAvatarsPage {
+    /// `handleAvatarAction`.
+    pub(super) fn handle_action(
+        &mut self,
+        action: Action,
+        avatar: Avatar,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            Action::Details => super::parts::open_details(&avatar, window, cx),
+            Action::Wear => self.wear(avatar, cx),
+            Action::ManageTags => tags_dialog::open(cx.weak_entity(), &avatar, window, cx),
+            Action::MakePrivate | Action::MakePublic => {
+                self.toggle_release_status(avatar, window, cx)
+            }
+            Action::CreateImpostor => self.create_impostor(avatar, window, cx),
+            // Edit details, content tags and the image upload are the
+            // avatar dialog's editors, which the native app does not have
+            // yet.
+            // Disabled in the menu (see `parts.rs`).
+            Action::EditDetails | Action::ChangeContentTags | Action::ChangeImage => {}
+        }
+    }
+
+    fn set_updating(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.busy.borrow_mut().updating = id.to_string();
+        cx.notify();
+    }
+
+    fn clear_updating(&mut self, id: &str, cx: &mut Context<Self>) {
+        {
+            let mut busy = self.busy.borrow_mut();
+            if busy.updating == id {
+                busy.updating.clear();
+            }
+        }
+        cx.notify();
+    }
+
+    /// `applyAvatarUpdate`: the saved record over the row, keeping the
+    /// local tags and time spent.
+    pub(super) fn apply_avatar_update(&mut self, next: &Value, cx: &mut Context<Self>) {
+        let id = next
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or_default();
+        if id.is_empty() {
+            return;
+        }
+        let mut changed = false;
+        for entry in &mut self.avatars {
+            if entry.id == id {
+                if let Some(merged) = entry.merged(next) {
+                    *entry = merged;
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.sync_table(cx);
+        }
+    }
+
+    /// `wearAvatar`.
+    fn wear(&mut self, avatar: Avatar, cx: &mut Context<Self>) {
+        let id = avatar.id.trim().to_string();
+        let Some(target) = self.auth_target(cx) else {
+            return;
+        };
+        if id.is_empty() || id == current_avatar_id(&self.session, cx) {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.set_updating(&id, cx);
+        let call_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move { select_call(h, call_id).await })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()));
+            let _ = this.update(cx, |page, cx| {
+                page.clear_updating(&id, cx);
+                if page.auth_target(cx).as_ref() != Some(&target) {
+                    return;
+                }
+                match result {
+                    Ok(true) => {
+                        page.detail.clear();
+                        let text = t("view.my_avatars.success.avatar_selected", cx);
+                        toast(ToastKind::Success, text, cx);
+                    }
+                    Ok(false) => {}
+                    Err(e) => {
+                        let message =
+                            error_text(&e, "view.my_avatars.toast.failed_to_select_avatar", cx);
+                        page.detail = message.clone();
+                        toast(ToastKind::Error, message, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `saveAvatarPatch`.
+    fn save_patch(
+        &mut self,
+        avatar: &Avatar,
+        params: Value,
+        success_key: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let id = avatar.id.trim().to_string();
+        let Some(target) = self.auth_target(cx) else {
+            return;
+        };
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        if id.is_empty() {
+            return;
+        }
+        self.set_updating(&id, cx);
+        let call_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move { save_call(h, call_id, params).await })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()));
+            let _ = this.update(cx, |page, cx| {
+                page.clear_updating(&id, cx);
+                if page.auth_target(cx).as_ref() != Some(&target) {
+                    return;
+                }
+                match result {
+                    Ok(saved) => {
+                        page.apply_avatar_update(&saved, cx);
+                        let message = t(success_key, cx).to_string();
+                        page.detail = message.clone();
+                        toast(ToastKind::Success, message, cx);
+                    }
+                    Err(e) => {
+                        let message =
+                            error_text(&e, "view.my_avatars.toast.failed_to_update_avatar", cx);
+                        page.detail = message.clone();
+                        toast(ToastKind::Error, message, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `toggleAvatarReleaseStatus`.
+    fn toggle_release_status(
+        &mut self,
+        avatar: Avatar,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let make_public = !avatar.is_public();
+        let options = Confirm {
+            title: t(
+                if make_public {
+                    "view.my_avatars.modal.make_avatar_public"
+                } else {
+                    "view.my_avatars.modal.make_avatar_private"
+                },
+                cx,
+            )
+            .to_string(),
+            description: avatar.label().to_string(),
+            confirm_text: t(
+                if make_public {
+                    "view.my_avatars.label.make_public"
+                } else {
+                    "view.my_avatars.label.make_private"
+                },
+                cx,
+            )
+            .to_string(),
+            cancel_text: t("common.actions.cancel", cx).to_string(),
+            destructive: false,
+        };
+        let page = cx.weak_entity();
+        confirm(
+            options,
+            move |ok, _, cx| {
+                if !ok {
+                    return;
+                }
+                let _ = page.update(cx, |p, cx| {
+                    p.save_patch(
+                        &avatar,
+                        json!({
+                            "id": avatar.id,
+                            "releaseStatus": if make_public { "public" } else { "private" },
+                        }),
+                        if make_public {
+                            "view.my_avatars.label.avatar_made_public"
+                        } else {
+                            "view.my_avatars.label.avatar_made_private"
+                        },
+                        cx,
+                    )
+                });
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// `createAvatarImpostor`.
+    fn create_impostor(&mut self, avatar: Avatar, window: &mut Window, cx: &mut Context<Self>) {
+        let id = avatar.id.trim().to_string();
+        if id.is_empty() || self.auth_target(cx).is_none() {
+            return;
+        }
+        let options = Confirm {
+            title: t("view.my_avatars.modal.create_impostor", cx).to_string(),
+            description: avatar.label().to_string(),
+            confirm_text: t("view.my_avatars.modal.create", cx).to_string(),
+            cancel_text: t("common.actions.cancel", cx).to_string(),
+            destructive: false,
+        };
+        let page = cx.weak_entity();
+        confirm(
+            options,
+            move |ok, _, cx| {
+                if ok {
+                    let _ = page.update(cx, |p, cx| p.run_create_impostor(id, cx));
+                }
+            },
+            window,
+            cx,
+        );
+    }
+
+    fn run_create_impostor(&mut self, id: String, cx: &mut Context<Self>) {
+        let Some(target) = self.auth_target(cx) else {
+            return;
+        };
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.set_updating(&id, cx);
+        let call_id = id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move {
+                    h.avatars()
+                        .create_impostor(call_id)
+                        .await
+                        .map(|_| ())
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()));
+            let _ = this.update(cx, |page, cx| {
+                page.clear_updating(&id, cx);
+                if page.auth_target(cx).as_ref() != Some(&target) {
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        let message =
+                            t("view.my_avatars.label.impostor_queued_for_creation", cx).to_string();
+                        page.detail = message.clone();
+                        toast(ToastKind::Success, message, cx);
+                    }
+                    Err(e) => {
+                        let message =
+                            error_text(&e, "view.my_avatars.toast.failed_to_create_impostor", cx);
+                        page.detail = message.clone();
+                        toast(ToastKind::Error, message, cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `handleSaveAvatarTags`: the local tags go to the database; the row
+    /// takes the normalised tags and the dialog closes.
+    pub(super) fn save_tags(
+        &mut self,
+        avatar_id: String,
+        tags: Vec<Tag>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let (previous, name) = self
+            .avatars
+            .iter()
+            .find(|a| a.id == avatar_id)
+            .map(|a| (a.tags.clone(), a.name.clone()))
+            .unwrap_or_default();
+        let previous = tag_patch_entries(&previous);
+        let next = tag_patch_entries(&tags);
+        let entries = |tags: &[Tag]| -> Vec<Value> {
+            tags.iter()
+                .map(|t| json!({ "tag": t.tag, "color": t.color }))
+                .collect()
+        };
+        let input = json!({
+            "previousEntries": entries(&previous),
+            "nextEntries": entries(&next),
+        });
+        self.busy.borrow_mut().saving_tags = avatar_id.clone();
+        cx.notify();
+        let call_id = avatar_id.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend
+                .call(move |h| {
+                    let input = serde_json::from_value(input).map_err(|e| e.to_string())?;
+                    h.local_data()
+                        .avatar_tags_patch(call_id, input)
+                        .map_err(|e| e.to_string())
+                })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()));
+            let _ = this.update_in(cx, |page, window, cx| {
+                {
+                    let mut busy = page.busy.borrow_mut();
+                    if busy.saving_tags == avatar_id {
+                        busy.saving_tags.clear();
+                    }
+                }
+                match result {
+                    Ok(()) => {
+                        for entry in &mut page.avatars {
+                            if entry.id == avatar_id {
+                                entry.tags = next.clone();
+                            }
+                        }
+                        page.sync_table(cx);
+                        page.detail = t_with(
+                            "view.my_avatars.dynamic.updated_local_tags_for_value",
+                            &[(
+                                "value",
+                                if name.is_empty() {
+                                    avatar_id.clone()
+                                } else {
+                                    name.clone()
+                                },
+                            )],
+                            cx,
+                        )
+                        .to_string();
+                        tags_dialog::close(window, cx);
+                    }
+                    Err(e) => {
+                        page.detail = error_text(
+                            &e,
+                            "view.my_avatars.toast.failed_to_update_avatar_tags",
+                            cx,
+                        );
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}

@@ -72,6 +72,8 @@ pub struct Session {
     pub endpoint: String,
     /// Bumped on every roster change (row caches key on it).
     pub roster_revision: u64,
+    /// Bumped on each `favoritesChanged` event (favorites pages reload).
+    pub favorites_revision: u64,
     /// `gameLog.currentLocation`: the instance the game is in.
     pub current_location: String,
     /// `groupInstances.instances.length` (the Groups tab count).
@@ -866,7 +868,19 @@ impl Session {
             | "notificationDoNotDisturbState"
             | "gameIsolationState"
             | "chatboxConfig"
-            | "chatboxState" => self.set_ancillary(name, payload),
+            | "chatboxState"
+            // Progress the pages poll (friend list, mutual graph, my groups,
+            // group moderation) and the favorites change signal.
+            | "mutualGraphFetchStatus"
+            | "friendProfileLoadStatus"
+            | "groupMembershipBatchProgress"
+            | "groupModerationBatchProgress"
+            | "favoritesChanged" => {
+                if name == "favoritesChanged" {
+                    self.favorites_revision += 1;
+                }
+                self.set_ancillary(name, payload)
+            }
             "vrcStatus" => self.apply_vrc_status(payload),
             "updateIsGameRunning" => self.apply_game(payload),
             "realtimeInstanceQueueProjection" => self.apply_instance_queue(payload),

@@ -9,6 +9,7 @@ mod auth;
 mod backend;
 mod browse_history;
 mod chatbox;
+mod confusables;
 mod dashboard;
 mod dialogs;
 mod entity;
