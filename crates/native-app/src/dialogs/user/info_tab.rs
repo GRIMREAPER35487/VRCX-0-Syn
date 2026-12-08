@@ -361,6 +361,7 @@ fn presence_section(d: &UserDialog, this: &Entity<UserDialog>, cx: &mut App) -> 
                             placeholder.into_any_element()
                         } else {
                             RemoteImage::new(thumb)
+                                .size_hint(96.)
                                 .fallback(
                                     icon("image", 24., p.get("muted-foreground")).opacity(0.5),
                                 )
@@ -616,7 +617,7 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
                         .flex_none()
                         .rounded(radius_md())
                         .overflow_hidden()
-                        .child(RemoteImage::new(thumb).rounded(6.)),
+                        .child(RemoteImage::new(thumb).size_hint(40.).rounded(6.)),
                 )
             })
             .child(
@@ -712,7 +713,12 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
                         .flex_none()
                         .rounded(radius_md())
                         .overflow_hidden()
-                        .child(RemoteImage::new(icon_url).fallback(fallback).rounded(6.))
+                        .child(
+                            RemoteImage::new(icon_url)
+                                .size_hint(40.)
+                                .fallback(fallback)
+                                .rounded(6.),
+                        )
                         .into_any_element()
                 })
                 .child(

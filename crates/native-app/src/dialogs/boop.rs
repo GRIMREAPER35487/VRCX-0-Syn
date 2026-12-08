@@ -683,6 +683,7 @@ fn tile(tile: Tile, disabled: bool, size: f32, cx: &App) -> AnyElement {
             .into_any_element(),
         Some(url) => {
             AnimatedImage::new(SharedString::from(format!("{}-img", tile.id)), url.clone())
+                .size_hint(size)
                 .fit(ObjectFit::Contain)
                 .into_any_element()
         }

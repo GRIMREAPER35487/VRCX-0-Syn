@@ -430,7 +430,7 @@ impl DetailsPanel {
                 .border_1()
                 .border_color(p.get("border"))
                 .bg(p.get("muted"))
-                .child(RemoteImage::new(url).rounded(8.))
+                .child(RemoteImage::new(url).size_hint(128.).rounded(8.))
         });
         div()
             .flex()
@@ -535,7 +535,12 @@ pub fn wear_avatar_image(segment: &AvatarWearSegment, size: f32, cx: &App) -> gp
         .rounded_full()
         .overflow_hidden()
         .bg(p.get("muted"))
-        .child(RemoteImage::new(url).rounded(size / 2.).fallback(fallback))
+        .child(
+            RemoteImage::new(url)
+                .size_hint(size)
+                .rounded(size / 2.)
+                .fallback(fallback),
+        )
 }
 
 /// `InstanceAvatarWearSummary`: up to three worn avatars, then `+N` with

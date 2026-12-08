@@ -159,7 +159,7 @@ pub(super) fn info_tab(
                     .overflow_hidden()
                     .bg(p.get("muted"))
                     .child(
-                        RemoteImage::new(url).rounded(12.).fallback(
+                        RemoteImage::new(url).size_hint(24.).rounded(12.).fallback(
                             div()
                                 .size_full()
                                 .flex()

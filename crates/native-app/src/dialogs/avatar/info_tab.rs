@@ -378,7 +378,7 @@ pub(super) fn gallery_tab(
                             }
                         })
                         .child(
-                            RemoteImage::new(url).fallback(
+                            RemoteImage::new(url).size_hint(296.).fallback(
                                 div()
                                     .size_full()
                                     .flex()

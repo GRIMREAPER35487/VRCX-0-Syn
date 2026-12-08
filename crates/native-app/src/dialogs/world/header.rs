@@ -707,7 +707,10 @@ pub(super) fn header(
             .child(if image.is_empty() {
                 icon("globe", 40., muted).into_any_element()
             } else {
-                RemoteImage::new(image).rounded(8.).into_any_element()
+                RemoteImage::new(image)
+                    .size_hint(296.)
+                    .rounded(8.)
+                    .into_any_element()
             })
     };
 

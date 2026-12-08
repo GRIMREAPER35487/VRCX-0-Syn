@@ -270,7 +270,11 @@ impl LoginPage {
                         .inset_0()
                         .rounded_full()
                         .bg(p.get("muted"))
-                        .child(RemoteImage::new(account.icon_url.clone()).rounded(20.)),
+                        .child(
+                            RemoteImage::new(account.icon_url.clone())
+                                .size_hint(40.)
+                                .rounded(20.),
+                        ),
                 )
             });
         let login = account.clone();

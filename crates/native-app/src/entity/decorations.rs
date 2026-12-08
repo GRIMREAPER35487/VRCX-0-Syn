@@ -222,13 +222,20 @@ fn decoration_image(
     } else {
         image_url(&item.static_url, resolution, "")
     };
+    // `resolution` is the device-pixel width the web requests (about 2x
+    // the drawn size): decode every frame no larger.
+    let hint = resolution as f32 / 2.;
     let animated = &item.animated_url;
     let show_animation = opacity.is_some() && !animated.is_empty() && animated != raw;
     Some(
         div()
             .relative()
             .size_full()
-            .child(AnimatedImage::new((id.clone(), "still"), still).fit(object_fit(cover)))
+            .child(
+                AnimatedImage::new((id.clone(), "still"), still)
+                    .size_hint(hint)
+                    .fit(object_fit(cover)),
+            )
             .when(show_animation, |el| {
                 el.child(
                     div()
@@ -240,6 +247,7 @@ fn decoration_image(
                                 (id, "animation"),
                                 SharedString::from(animated.clone()),
                             )
+                            .size_hint(hint)
                             .fit(object_fit(cover)),
                         ),
                 )

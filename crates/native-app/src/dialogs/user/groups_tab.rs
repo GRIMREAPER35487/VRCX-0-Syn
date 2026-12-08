@@ -578,6 +578,7 @@ fn group_card(
         .bg(p.get("muted"))
         .child(
             RemoteImage::new(image)
+                .size_hint(36.)
                 .fallback(icon("users-round", 16., muted))
                 .rounded(6.),
         );

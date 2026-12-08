@@ -847,7 +847,7 @@ impl WorldRooms {
             .overflow_hidden()
             .rounded(px(4.))
             .bg(p.get("muted"))
-            .child(RemoteImage::new(url).rounded(4.))
+            .child(RemoteImage::new(url).size_hint(size).rounded(4.))
             .into_any_element()
     }
 }
@@ -1073,7 +1073,11 @@ fn room_friends(
             .border_2()
             .border_color(p.get("background"))
             .bg(p.get("muted"))
-            .child(RemoteImage::new(image_url(&f.icon_url, 64, &s.endpoint)).rounded(8.))
+            .child(
+                RemoteImage::new(image_url(&f.icon_url, 64, &s.endpoint))
+                    .size_hint(16.)
+                    .rounded(8.),
+            )
     });
     let more = friends.len().saturating_sub(3);
     let trigger = div()

@@ -1764,7 +1764,11 @@ fn friend_avatar(session: &Entity<Session>, id: &str, name: &str, cx: &mut App) 
             if url.is_empty() {
                 el.child(initial)
             } else {
-                el.child(RemoteImage::new(SharedString::from(url)).rounded(12.))
+                el.child(
+                    RemoteImage::new(SharedString::from(url))
+                        .size_hint(24.)
+                        .rounded(12.),
+                )
             }
         })
         .into_any_element()

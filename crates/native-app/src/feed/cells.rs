@@ -724,7 +724,11 @@ fn location_column(
         .bg(p.get("muted"))
         .overflow_hidden()
         .when_some(thumb, |el, url| {
-            el.child(RemoteImage::new(SharedString::from(url)).rounded(8.))
+            el.child(
+                RemoteImage::new(SharedString::from(url))
+                    .size_hint(224.)
+                    .rounded(8.),
+            )
         });
     let body = div()
         .flex()
@@ -811,7 +815,11 @@ fn avatar_column(
                 .on_click(move |_, window, cx| {
                     actions::image_preview((full.clone(), title.clone()), window, cx)
                 })
-                .child(RemoteImage::new(SharedString::from(thumb)).rounded(8.)),
+                .child(
+                    RemoteImage::new(SharedString::from(thumb))
+                        .size_hint(160.)
+                        .rounded(8.),
+                ),
         )
         .child(avatar_line(
             line_id, session, &line_url, name, tags, owner, user, true, cx,

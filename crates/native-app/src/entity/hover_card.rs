@@ -910,6 +910,7 @@ fn card_content(
                     .bg(p.get("muted"))
                     .child(
                         RemoteImage::new(avatar_url)
+                            .size_hint(40.)
                             .rounded(20.)
                             .fallback(icon("user", 20., muted)),
                     ),
@@ -1255,7 +1256,11 @@ fn card_content(
                     )
                 })
             })
-            .child(RemoteImage::new(thumb).fallback(icon("image", 28., muted).opacity(0.5)))
+            .child(
+                RemoteImage::new(thumb)
+                    .size_hint(200.)
+                    .fallback(icon("image", 28., muted).opacity(0.5)),
+            )
     });
     div()
         .relative()
@@ -1335,6 +1340,7 @@ fn mutuals_section(
                     .border_color(p.get("popover"))
                     .child(
                         RemoteImage::new(SharedString::from(image_url(url, 64, endpoint)))
+                            .size_hint(20.)
                             .rounded(10.)
                             .fallback(icon("user", 12., muted)),
                     )

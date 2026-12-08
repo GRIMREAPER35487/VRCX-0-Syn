@@ -1368,7 +1368,11 @@ fn avatar_button(
             if url.is_empty() {
                 el.child(initial)
             } else {
-                el.child(RemoteImage::new(SharedString::from(url)).rounded(size / 2.))
+                el.child(
+                    RemoteImage::new(SharedString::from(url))
+                        .size_hint(size)
+                        .rounded(size / 2.),
+                )
             }
         })
         .into_any_element()

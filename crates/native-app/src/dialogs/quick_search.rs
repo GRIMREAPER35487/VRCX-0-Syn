@@ -742,6 +742,7 @@ impl QuickSearch {
                         .when(!friend, |el| el.rounded(radius_sm()))
                         .child(
                             RemoteImage::new(entry.image_url.clone())
+                                .size_hint(24.)
                                 .rounded(if friend { 12. } else { 4. })
                                 .fallback(row_icon(fallback, 16., p)),
                         )

@@ -6,8 +6,13 @@
 //!   app's [`ImageFetch`] (the backend's VRChat image fetcher, with its
 //!   cookies, user agent and proxy), backed by a disk cache when
 //!   [`RemoteImages::with_disk_cache`] names a folder.
-//! - Decoded images stay in memory up to a limit; the least recently drawn
-//!   are dropped (and freed on the GPU) past it.
+//! - Each image is decoded only as large as it is drawn: callers give a
+//!   size hint ([`RemoteImage::size_hint`]), rounded up to a step
+//!   ([`decode_step`]), and the decode shrinks to it (animation frames
+//!   too). The cache key is the source plus that step.
+//! - Decoded images stay in memory up to a byte budget; the least recently
+//!   drawn are dropped (and freed on the GPU) past it, never one drawn in
+//!   the last [`RECENT`].
 //! - [`RemoteImage`] draws one, fading in over 200ms the first time it
 //!   arrives (`FadeInImage`); [`EntityAvatar`] is the app's `EntityAvatar`.
 
@@ -41,10 +46,28 @@ pub trait ImageFetch: Send + Sync {
 
 /// Images kept decoded in memory by default.
 pub const MEMORY_LIMIT: usize = 400;
+/// Decoded bytes kept in memory by default.
+pub const MEMORY_BUDGET: usize = 160 * 1024 * 1024;
+/// Images drawn this recently are never evicted (they are on screen).
+pub const RECENT: Duration = Duration::from_secs(2);
+/// Decode sizes, in device pixels: a hint rounds up to the next one.
+const STEPS: [u32; 7] = [32, 64, 128, 256, 512, 1024, 2048];
+/// The longest side any still image keeps, hinted or not.
+const MAX_SIDE: u32 = 2048;
+/// An animation larger than this once shrunk keeps only its first frame.
+const ANIMATION_BUDGET: usize = 32 * 1024 * 1024;
 /// Files kept in the disk cache; the oldest go past it.
 pub const DISK_LIMIT: usize = 2000;
 /// `transition-opacity duration-200 ease-out`.
 const FADE: Duration = Duration::from_millis(200);
+
+/// A source at one decode step (`0`: unhinted, full size up to
+/// [`MAX_SIDE`]).
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Key {
+    source: SharedString,
+    step: u32,
+}
 
 enum Entry {
     Loading,
@@ -54,6 +77,8 @@ enum Entry {
         /// hand the first time it was drawn (no fade, like a cached `<img>`).
         arrived: Option<Instant>,
         last_used: u64,
+        drawn_at: Instant,
+        bytes: usize,
     },
     Failed,
 }
@@ -62,9 +87,10 @@ pub struct RemoteImages {
     fetch: Option<Arc<dyn ImageFetch>>,
     disk: Option<Arc<PathBuf>>,
     limit: usize,
-    entries: HashMap<SharedString, Entry>,
+    budget: usize,
+    entries: HashMap<Key, Entry>,
     /// White copies of loaded images, for [`RemoteImage::silhouette`].
-    silhouettes: HashMap<SharedString, Arc<RenderImage>>,
+    silhouettes: HashMap<Key, Arc<RenderImage>>,
     clock: u64,
 }
 
@@ -76,6 +102,7 @@ impl Default for RemoteImages {
             fetch: None,
             disk: None,
             limit: MEMORY_LIMIT,
+            budget: MEMORY_BUDGET,
             entries: HashMap::new(),
             silhouettes: HashMap::new(),
             clock: 0,
@@ -103,6 +130,12 @@ impl RemoteImages {
         self
     }
 
+    /// Decoded bytes kept before the least recently drawn are dropped.
+    pub fn with_memory_budget(mut self, bytes: usize) -> Self {
+        self.budget = bytes;
+        self
+    }
+
     /// Installs the store as the global the image elements use.
     pub fn install(self, cx: &mut App) {
         cx.set_global(self);
@@ -118,6 +151,32 @@ impl RemoteImages {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Decoded bytes in memory now.
+    pub fn bytes(&self) -> usize {
+        self.entries
+            .values()
+            .map(|e| match e {
+                Entry::Ready { bytes, .. } => *bytes,
+                _ => 0,
+            })
+            .sum()
+    }
+}
+
+/// The decode step for a hint of `logical` pixels at `scale`: the first
+/// [`STEPS`] entry at least that many device pixels; `0` (unhinted) past
+/// the last.
+pub fn decode_step(logical: f32, scale: f32) -> u32 {
+    let device = (logical * scale.max(1.)).ceil().max(1.) as u32;
+    STEPS.into_iter().find(|s| *s >= device).unwrap_or(0)
+}
+
+fn key_for(source: &SharedString, hint: Option<f32>, window: &Window) -> Key {
+    Key {
+        source: source.clone(),
+        step: hint.map_or(0, |h| decode_step(h, window.scale_factor())),
     }
 }
 
@@ -137,17 +196,33 @@ pub enum ImageState {
 }
 
 /// The state of `source`, starting its load the first time it is asked for.
+/// Decoded at full size (up to [`MAX_SIDE`]); prefer [`image_state_hinted`].
 pub fn image_state(source: &SharedString, window: &mut Window, cx: &mut App) -> ImageState {
+    image_state_hinted(source, None, window, cx)
+}
+
+/// [`image_state`] decoded for drawing at most `hint` logical pixels on its
+/// shorter side.
+pub fn image_state_hinted(
+    source: &SharedString,
+    hint: Option<f32>,
+    window: &mut Window,
+    cx: &mut App,
+) -> ImageState {
+    let key = key_for(source, hint, window);
     let images = store(cx);
     images.clock += 1;
     let now = images.clock;
-    match images.entries.get_mut(source) {
+    match images.entries.get_mut(&key) {
         Some(Entry::Ready {
             image,
             arrived,
             last_used,
+            drawn_at,
+            ..
         }) => {
             *last_used = now;
+            *drawn_at = Instant::now();
             let opacity = match arrived {
                 Some(at) => {
                     let t = (at.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.);
@@ -166,14 +241,16 @@ pub fn image_state(source: &SharedString, window: &mut Window, cx: &mut App) -> 
         Some(Entry::Loading) => ImageState::Loading,
         Some(Entry::Failed) => ImageState::Failed,
         None => {
-            images.entries.insert(source.clone(), Entry::Loading);
-            start_load(source.clone(), cx);
+            images.entries.insert(key.clone(), Entry::Loading);
+            start_load(key, cx);
             ImageState::Loading
         }
     }
 }
 
-fn start_load(source: SharedString, cx: &mut App) {
+fn start_load(key: Key, cx: &mut App) {
+    let source = key.source.clone();
+    let step = key.step;
     let images = cx.global::<RemoteImages>();
     let remote = source.starts_with("http://") || source.starts_with("https://");
     let fetch = images.fetch.clone();
@@ -206,7 +283,7 @@ fn start_load(source: SharedString, cx: &mut App) {
             } else {
                 read_local(&source)?
             };
-            decode(&bytes)
+            decode_sized(&bytes, step)
         }
     });
     cx.spawn(async move |cx| {
@@ -216,13 +293,15 @@ fn start_load(source: SharedString, cx: &mut App) {
             images.clock += 1;
             let entry = match result {
                 Ok(image) => Entry::Ready {
+                    bytes: image_bytes(&image),
                     image: Arc::new(image),
                     arrived: Some(Instant::now()),
                     last_used: images.clock,
+                    drawn_at: Instant::now(),
                 },
                 Err(_) => Entry::Failed,
             };
-            images.entries.insert(source, entry);
+            images.entries.insert(key, entry);
             evict(cx);
             cx.refresh_windows();
         })
@@ -230,31 +309,55 @@ fn start_load(source: SharedString, cx: &mut App) {
     .detach();
 }
 
-/// Drops the least recently drawn images past the memory limit.
+/// Decoded size of every frame (BGRA, 4 bytes a pixel).
+fn image_bytes(image: &RenderImage) -> usize {
+    (0..image.frame_count())
+        .map(|i| {
+            let size = image.size(i);
+            size.width.0 as usize * size.height.0 as usize * 4
+        })
+        .sum()
+}
+
+/// Drops the least recently drawn images past the count limit or the byte
+/// budget, sparing any drawn in the last [`RECENT`] (on screen now).
 fn evict(cx: &mut App) {
     let images = cx.global_mut::<RemoteImages>();
-    let ready: Vec<(u64, SharedString)> = images
+    let mut ready: Vec<(u64, Key, usize, Instant)> = images
         .entries
         .iter()
         .filter_map(|(key, entry)| match entry {
-            Entry::Ready { last_used, .. } => Some((*last_used, key.clone())),
+            Entry::Ready {
+                last_used,
+                bytes,
+                drawn_at,
+                ..
+            } => Some((*last_used, key.clone(), *bytes, *drawn_at)),
             _ => None,
         })
         .collect();
-    if ready.len() <= images.limit {
+    let mut count = ready.len();
+    let mut total: usize = ready.iter().map(|r| r.2).sum();
+    if count <= images.limit && total <= images.budget {
         return;
     }
-    let mut ready = ready;
-    ready.sort();
-    let excess = ready.len() - images.limit;
-    let mut dropped = Vec::with_capacity(excess);
-    for (_, key) in ready.into_iter().take(excess) {
+    ready.sort_by_key(|r| r.0);
+    let mut dropped = Vec::new();
+    for (_, key, bytes, drawn_at) in ready {
+        if count <= images.limit && total <= images.budget {
+            break;
+        }
+        if drawn_at.elapsed() < RECENT {
+            continue;
+        }
         if let Some(Entry::Ready { image, .. }) = images.entries.remove(&key) {
             dropped.push(image);
         }
         if let Some(white) = images.silhouettes.remove(&key) {
             dropped.push(white);
         }
+        count -= 1;
+        total -= bytes;
     }
     for image in dropped {
         cx.drop_image(image, None);
@@ -307,7 +410,7 @@ fn read_local(source: &str) -> Result<Vec<u8>, String> {
 
 /// Every frame of an animated GIF, WebP or APNG, as GPUI's BGRA frames
 /// with their delays; `None` for a still image or another format.
-fn decode_animation(bytes: &[u8]) -> Option<RenderImage> {
+fn decode_animation(bytes: &[u8], step: u32) -> Option<RenderImage> {
     use image::codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder};
     use image::AnimationDecoder;
     let cursor = || std::io::Cursor::new(bytes);
@@ -341,26 +444,72 @@ fn decode_animation(bytes: &[u8]) -> Option<RenderImage> {
         .map(|frame| {
             let delay = frame.delay();
             let (left, top) = (frame.left(), frame.top());
-            let mut buffer = frame.into_buffer();
+            let buffer = frame.into_buffer();
+            let (w, h) = buffer.dimensions();
+            let factor = shrink_factor(w, h, step);
+            let mut buffer = shrink(buffer, factor);
             for pixel in buffer.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
-            Frame::from_parts(buffer, left, top, delay)
+            let scale = |v: u32| (v as f32 * factor) as u32;
+            Frame::from_parts(buffer, scale(left), scale(top), delay)
         })
         .collect();
-    Some(RenderImage::new(frames))
+    let image = RenderImage::new(frames);
+    if image_bytes(&image) > ANIMATION_BUDGET {
+        // Too big to keep playing: the first frame alone.
+        let first = image.as_bytes(0)?.to_vec();
+        let size = image.size(0);
+        let buffer = image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, first)?;
+        return Some(RenderImage::new(SmallVec::<[Frame; 1]>::from_elem(
+            Frame::new(buffer),
+            1,
+        )));
+    }
+    Some(image)
 }
 
-/// Decodes to GPUI's BGRA frames: every frame of an animation (drawn
-/// playing by an `img` with an id, see [`AnimatedImage`]), else one.
+/// How much to scale a `w`x`h` image for `step` (`<= 1`): its shorter side
+/// down to the step (cover-fit stays sharp), its longer side within
+/// [`MAX_SIDE`].
+fn shrink_factor(w: u32, h: u32, step: u32) -> f32 {
+    let (short, long) = (w.min(h).max(1) as f32, w.max(h).max(1) as f32);
+    let mut factor = (MAX_SIDE as f32 / long).min(1.);
+    if step > 0 {
+        factor = factor.min(step as f32 / short);
+    }
+    factor
+}
+
+fn shrink(buffer: image::RgbaImage, factor: f32) -> image::RgbaImage {
+    if factor >= 1. {
+        return buffer;
+    }
+    let (w, h) = buffer.dimensions();
+    let nw = ((w as f32 * factor).round() as u32).max(1);
+    let nh = ((h as f32 * factor).round() as u32).max(1);
+    image::imageops::resize(&buffer, nw, nh, image::imageops::FilterType::Triangle)
+}
+
+/// Decodes to GPUI's BGRA frames at full size (up to [`MAX_SIDE`]).
+#[cfg(test)]
 fn decode(bytes: &[u8]) -> Result<RenderImage, String> {
-    if let Some(animation) = decode_animation(bytes) {
+    decode_sized(bytes, 0)
+}
+
+/// Decodes to GPUI's BGRA frames, shrunk for `step` (see
+/// [`shrink_factor`]): every frame of an animation (drawn playing by an
+/// `img` with an id, see [`AnimatedImage`]), else one.
+fn decode_sized(bytes: &[u8], step: u32) -> Result<RenderImage, String> {
+    if let Some(animation) = decode_animation(bytes, step) {
         return Ok(animation);
     }
     let reader = ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?;
-    let mut rgba = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    let rgba = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut rgba = shrink(rgba, shrink_factor(w, h, step));
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
@@ -388,19 +537,15 @@ fn whiten(image: &RenderImage) -> Option<RenderImage> {
 }
 
 /// The white copy of `source`'s loaded `image`, made once.
-fn silhouette_of(
-    source: &SharedString,
-    image: &Arc<RenderImage>,
-    cx: &mut App,
-) -> Arc<RenderImage> {
+fn silhouette_of(key: &Key, image: &Arc<RenderImage>, cx: &mut App) -> Arc<RenderImage> {
     let images = store(cx);
-    if let Some(white) = images.silhouettes.get(source) {
+    if let Some(white) = images.silhouettes.get(key) {
         return white.clone();
     }
     match whiten(image) {
         Some(white) => {
             let white = Arc::new(white);
-            images.silhouettes.insert(source.clone(), white.clone());
+            images.silhouettes.insert(key.clone(), white.clone());
             white
         }
         None => image.clone(),
@@ -417,6 +562,7 @@ pub struct RemoteImage {
     fallback: Option<AnyElement>,
     radius: f32,
     silhouette: bool,
+    hint: Option<f32>,
 }
 
 impl RemoteImage {
@@ -426,7 +572,15 @@ impl RemoteImage {
             fallback: None,
             radius: 0.,
             silhouette: false,
+            hint: None,
         }
+    }
+
+    /// The most logical pixels it is drawn at (its box's larger side):
+    /// decoded no larger than that needs. Unhinted, full size.
+    pub fn size_hint(mut self, logical: f32) -> Self {
+        self.hint = Some(logical);
+        self
     }
 
     /// Drawn as a white silhouette (`brightness-0 invert`): monochrome
@@ -455,9 +609,9 @@ impl RenderOnce for RemoteImage {
         if self.source.is_empty() {
             return fallback();
         }
-        match image_state(&self.source, window, cx) {
+        match image_state_hinted(&self.source, self.hint, window, cx) {
             ImageState::Ready(image, opacity) => img(ImageSource::Render(if self.silhouette {
-                silhouette_of(&self.source, &image, cx)
+                silhouette_of(&key_for(&self.source, self.hint, window), &image, cx)
             } else {
                 image
             }))
@@ -481,6 +635,7 @@ pub struct AnimatedImage {
     id: gpui::ElementId,
     source: SharedString,
     fit: ObjectFit,
+    hint: Option<f32>,
 }
 
 impl AnimatedImage {
@@ -489,10 +644,16 @@ impl AnimatedImage {
             id: id.into(),
             source: source.into(),
             fit: ObjectFit::Cover,
+            hint: None,
         }
     }
     pub fn fit(mut self, fit: ObjectFit) -> Self {
         self.fit = fit;
+        self
+    }
+    /// See [`RemoteImage::size_hint`]; shrinks every frame.
+    pub fn size_hint(mut self, logical: f32) -> Self {
+        self.hint = Some(logical);
         self
     }
 }
@@ -502,7 +663,7 @@ impl RenderOnce for AnimatedImage {
         if self.source.is_empty() {
             return div().into_any_element();
         }
-        match image_state(&self.source, window, cx) {
+        match image_state_hinted(&self.source, self.hint, window, cx) {
             ImageState::Ready(image, opacity) => img(ImageSource::Render(image))
                 .id(self.id)
                 .size_full()
@@ -516,7 +677,17 @@ impl RenderOnce for AnimatedImage {
 
 /// Any decoded image as a GPUI source, for `img()` with other fits.
 pub fn loaded(source: &SharedString, window: &mut Window, cx: &mut App) -> Option<ImageSource> {
-    match image_state(source, window, cx) {
+    loaded_hinted(source, None, window, cx)
+}
+
+/// [`loaded`] with a size hint (see [`RemoteImage::size_hint`]).
+pub fn loaded_hinted(
+    source: &SharedString,
+    hint: Option<f32>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<ImageSource> {
+    match image_state_hinted(source, hint, window, cx) {
         ImageState::Ready(image, _) => Some(ImageSource::Render(image)),
         _ => None,
     }
@@ -601,6 +772,7 @@ impl RenderOnce for EntityAvatar {
             .bg(p.get("muted"))
             .child(
                 RemoteImage::new(self.url)
+                    .size_hint(w)
                     .fallback(fallback)
                     .rounded(radius),
             )
@@ -618,7 +790,7 @@ impl RenderOnce for EntityAvatar {
 /// Sources that failed, to retry them (e.g. after signing in).
 pub fn retry_failed(cx: &mut App) {
     let images = store(cx);
-    let failed: HashSet<SharedString> = images
+    let failed: HashSet<Key> = images
         .entries
         .iter()
         .filter(|(_, e)| matches!(e, Entry::Failed))
@@ -630,16 +802,24 @@ pub fn retry_failed(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// The memory image for `source` without starting a load.
+/// Whether `source` is in memory at any size, without starting a load.
 pub fn is_loaded(source: &str, cx: &App) -> bool {
-    cx.try_global::<RemoteImages>()
-        .is_some_and(|images| matches!(images.entries.get(source), Some(Entry::Ready { .. })))
+    cx.try_global::<RemoteImages>().is_some_and(|images| {
+        images
+            .entries
+            .iter()
+            .any(|(k, e)| k.source == source && matches!(e, Entry::Ready { .. }))
+    })
 }
 
-/// Whether `source` failed to load, without starting a load.
+/// Whether `source` failed to load at any size, without starting a load.
 pub fn is_failed(source: &str, cx: &App) -> bool {
-    cx.try_global::<RemoteImages>()
-        .is_some_and(|images| matches!(images.entries.get(source), Some(Entry::Failed)))
+    cx.try_global::<RemoteImages>().is_some_and(|images| {
+        images
+            .entries
+            .iter()
+            .any(|(k, e)| k.source == source && matches!(e, Entry::Failed))
+    })
 }
 
 #[cfg(test)]
@@ -665,6 +845,22 @@ mod tests {
         );
         assert_eq!(read_local(&url).unwrap(), PNG_1X1);
         assert!(decode(b"<html>error</html>").is_err());
+    }
+
+    #[test]
+    fn steps_round_up_and_shrink_keeps_cover_side() {
+        assert_eq!(decode_step(40., 1.), 64);
+        assert_eq!(decode_step(40., 1.5), 64);
+        assert_eq!(decode_step(96., 2.), 256);
+        assert_eq!(decode_step(5000., 1.), 0);
+        // Shorter side down to the step.
+        assert_eq!(shrink_factor(1024, 512, 128), 0.25);
+        // Never enlarged.
+        assert_eq!(shrink_factor(100, 100, 256), 1.);
+        // Unhinted: only the longest-side cap.
+        assert_eq!(shrink_factor(4096, 1024, 0), 0.5);
+        let big = image::RgbaImage::from_pixel(400, 200, image::Rgba([1, 2, 3, 255]));
+        assert_eq!(shrink(big, 0.5).dimensions(), (200, 100));
     }
 
     #[test]

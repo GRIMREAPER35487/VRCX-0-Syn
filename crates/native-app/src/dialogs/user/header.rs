@@ -610,7 +610,7 @@ fn media_badges(d: &UserDialog, cx: &App) -> Option<AnyElement> {
                         .on_click(move |_, window, cx| {
                             image_preview((url.clone(), label.clone()), window, cx)
                         })
-                        .child(RemoteImage::new(image).rounded(6.)),
+                        .child(RemoteImage::new(image).size_hint(32.).rounded(6.)),
                     name,
                 )
                 .into_any_element(),
@@ -731,9 +731,12 @@ fn media(d: &UserDialog, window: &mut Window, cx: &mut App) -> AnyElement {
             })
         })
         .when(banner_color.is_none() && !shown.is_empty(), |el| {
-            let fallback = RemoteImage::new(banner_fallback.clone()).rounded(8.);
+            let fallback = RemoteImage::new(banner_fallback.clone())
+                .size_hint(320.)
+                .rounded(8.);
             el.child(
                 RemoteImage::new(shown.clone())
+                    .size_hint(320.)
                     .fallback(fallback)
                     .rounded(8.),
             )
@@ -774,7 +777,7 @@ fn media(d: &UserDialog, window: &mut Window, cx: &mut App) -> AnyElement {
                     .on_click(move |_, window, cx| {
                         image_preview((url.clone(), title.clone()), window, cx)
                     })
-                    .child(RemoteImage::new(icon_url).rounded(32.)),
+                    .child(RemoteImage::new(icon_url).size_hint(64.).rounded(32.)),
             )
             .children(frame)
             .into_any_element()

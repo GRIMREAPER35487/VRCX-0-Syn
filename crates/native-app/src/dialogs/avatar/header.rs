@@ -213,6 +213,7 @@ fn media(d: &AvatarDialog, cx: &App) -> AnyElement {
                 .into_any_element()
         } else {
             RemoteImage::new(shown)
+                .size_hint(296.)
                 .fallback(
                     div()
                         .size_full()

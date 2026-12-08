@@ -255,6 +255,7 @@ impl RenderOnce for UserStatusAvatar {
                     .bg(p.get("muted"))
                     .child(
                         RemoteImage::new(self.url)
+                            .size_hint(size)
                             .rounded(size / 2.)
                             .fallback(icon("user", 16., muted)),
                     ),
