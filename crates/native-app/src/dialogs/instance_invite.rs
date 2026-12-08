@@ -2,6 +2,7 @@
 //! to invite to a location.
 //!
 //! Stub: being ported.
+#![allow(dead_code)]
 
 use gpui::{App, Entity, Window};
 
