@@ -165,6 +165,7 @@ pub(super) fn refresh(this: &Entity<AvatarDialog>, cx: &mut App) {
                 Ok(avatar) => {
                     d.apply_update(avatar);
                     d.gallery = GalleryLoad::Idle;
+                    d.load_analysis(cx);
                     let text = t("dialog.avatar.success.avatar_refreshed", cx);
                     toast(ToastKind::Success, text, cx);
                 }

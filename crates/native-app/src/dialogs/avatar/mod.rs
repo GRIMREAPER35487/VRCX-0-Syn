@@ -4,14 +4,19 @@
 //! and Gallery tabs ([`info_tab`]). The outward actions behind the header's
 //! menu live in [`actions`].
 //!
+//! The Performance tab ([`performance_tab`], its logic in
+//! [`performance_data`]) reads VRChat's file analysis per platform.
+//!
 //! Not ported: the owner editors (`AvatarOwnerEditDialogs`: details,
 //! content tags, image upload and crop), gallery upload, reorder and
-//! delete, the Performance tab (needs file analysis), the avatar cache
-//! actions, store listings and the favourite menu.
+//! delete, the avatar cache actions, store listings and the favourite
+//! menu.
 
 mod actions;
 mod header;
 mod info_tab;
+mod performance_data;
+mod performance_tab;
 
 use gpui::{
     div, prelude::*, px, AnyElement, App, Context, Entity, Pixels, SharedString, Size,
@@ -110,6 +115,8 @@ pub struct AvatarDialog {
     /// The gallery's full-size image URLs and the one shown.
     pub(super) gallery_images: Vec<String>,
     pub(super) gallery_index: usize,
+    /// `fileAnalysis` and `fileAnalysisStatus`.
+    analysis: performance_tab::Analysis,
     generation: u64,
     /// `FavoriteActionMenu`.
     pub(super) favorite: Entity<crate::entity::favorite_menu::FavoriteMenu>,
@@ -180,9 +187,12 @@ pub(super) fn available_platforms(avatar: Option<&Value>) -> (bool, bool, bool) 
     (pc, quest, ios)
 }
 
-/// `getPlatformInfo` without a file analysis: the platforms the avatar has
-/// a package or a rating for.
-pub(super) fn platform_rows(avatar: Option<&Value>) -> Vec<PlatformRow> {
+/// `getPlatformInfo`: the platforms the avatar has a package, a rating or a
+/// file analysis for.
+pub(super) fn platform_rows(
+    avatar: Option<&Value>,
+    analysis: &serde_json::Map<String, Value>,
+) -> Vec<PlatformRow> {
     const PLATFORMS: [(&str, &str, &str); 3] = [
         ("pc", "PC", "standalonewindows"),
         ("android", "Android", "android"),
@@ -204,7 +214,11 @@ pub(super) fn platform_rows(avatar: Option<&Value>) -> Vec<PlatformRow> {
                 }
                 current = Some(package);
             }
-            let mut rating = normalize_rating(current.and_then(|c| c.get("performanceRating")));
+            let analysed = analysis.get(platform);
+            let mut rating = normalize_rating(analysed.and_then(|a| a.get("performanceRating")));
+            if rating.is_empty() {
+                rating = normalize_rating(current.and_then(|c| c.get("performanceRating")));
+            }
             if rating.is_empty() {
                 rating = normalize_rating(
                     avatar
@@ -212,7 +226,11 @@ pub(super) fn platform_rows(avatar: Option<&Value>) -> Vec<PlatformRow> {
                         .and_then(|p| p.get(platform)),
                 );
             }
-            (current.is_some() || !rating.is_empty()).then_some(PlatformRow { key, name, rating })
+            (current.is_some() || !rating.is_empty() || analysed.is_some()).then_some(PlatformRow {
+                key,
+                name,
+                rating,
+            })
         })
         .collect()
 }
@@ -237,6 +255,7 @@ impl AvatarDialog {
             gallery: GalleryLoad::Idle,
             gallery_images: Vec::new(),
             gallery_index: 0,
+            analysis: performance_tab::Analysis::default(),
             generation: 0,
             favorite: actions::new_favorite_menu(cx),
             _session: sub,
@@ -368,6 +387,7 @@ impl AvatarDialog {
                         actions::sync_favorite_menu(&menu, &d.avatar_id, d.avatar.as_ref(), cx);
                         d.load = Load::Ready;
                         d.detail.clear();
+                        d.load_analysis(cx);
                     }
                     Err(e) => d.fail(e),
                 }
@@ -462,11 +482,13 @@ impl AvatarDialog {
 
     /// `AvatarDialogTabbedView`'s tabs: value, label key.
     fn tabs(&self) -> Vec<(&'static str, &'static str)> {
-        vec![
-            ("info", "dialog.avatar.info.header"),
-            ("gallery", "dialog.avatar.info.gallery"),
-            ("json", "dialog.avatar.json.header"),
-        ]
+        let mut tabs = vec![("info", "dialog.avatar.info.header")];
+        if self.show_performance_tab() {
+            tabs.push(("performance", "dialog.avatar.performance.header"));
+        }
+        tabs.push(("gallery", "dialog.avatar.info.gallery"));
+        tabs.push(("json", "dialog.avatar.json.header"));
+        tabs
     }
 
     /// `avatarJsonView`: the API's fields over `createDefaultAvatarRef`'s.
@@ -520,12 +542,15 @@ impl AvatarDialog {
     fn tab_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
         match self.tab.as_ref() {
+            "performance" if self.show_performance_tab() => {
+                performance_tab::performance_tab(self, &this, window, cx)
+            }
             "gallery" => info_tab::gallery_tab(self, &this, cx),
             "json" => entity_dialog_tab_content("avatar-dialog-json")
-                .child(EntityRawJson::new(
-                    "avatar-dialog-raw-json",
-                    self.json_view(),
-                ))
+                .child(
+                    EntityRawJson::new("avatar-dialog-raw-json", self.json_view())
+                        .file_analysis(Some(Value::Object(self.analysis.records.clone()))),
+                )
                 .into_any_element(),
             _ => info_tab::info_tab(self, &this, window, cx),
         }

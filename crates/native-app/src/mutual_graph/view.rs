@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use super::community::{fade, hsla, mix, Assignment, GraphTheme, Rgba};
+use super::label_placement::LabelSide;
 use super::layout::{node_sizes, separate_communities, MIN_NODE_SIZE};
 use super::model::{is_unavailable, Graph, LayoutSettings};
 
@@ -19,6 +20,9 @@ use super::model::{is_unavailable, Graph, LayoutSettings};
 pub const LABEL_THRESHOLD: f64 = 10.;
 /// `LABEL_GRID_CELL_SIZE`.
 pub const LABEL_CELL: f64 = 140.;
+/// `LABEL_DENSITY`: labels per grid cell at the fitted zoom, scaled by the
+/// zoom squared as sigma's label grid does.
+pub const LABEL_DENSITY: f64 = 0.7;
 /// `LABEL_FONT_SIZE` and `LABEL_MARGIN`.
 pub const LABEL_FONT: f32 = 14.;
 pub const LABEL_MARGIN: f64 = 5.;
@@ -28,7 +32,7 @@ const SELECTED_SIZE_SCALE: f64 = 0.35;
 const HOVER_SIZE_SCALE: f64 = 0.55;
 const NODE_DIM_STRENGTH: f32 = 0.9;
 const EDGE_DIM_STRENGTH: f32 = 0.85;
-const INTRA_EDGE_SIZE: f32 = 0.5;
+const INTRA_EDGE_SIZE: f32 = 0.4;
 const CROSS_EDGE_SIZE: f32 = 0.75;
 const INTRA_EDGE_MUTE_STRENGTH: f32 = 0.82;
 /// `HOVER_ENTER_DURATION`, `HOVER_LEAVE_DURATION`, `SELECTION_DURATION` (ms).
@@ -37,8 +41,9 @@ pub const HOVER_LEAVE_MS: f32 = 110.;
 pub const SELECTION_MS: f32 = 180.;
 /// The ring colour of a node (`NODE_RING_COLOR`).
 const RING: Rgba = [242., 242., 242., 1.];
-/// The room left around the graph when it is fitted to the stage.
-const FIT_PADDING: f64 = 40.;
+/// The room left around the graph when it is fitted to the stage (sigma's
+/// default `stagePadding`).
+const FIT_PADDING: f64 = 30.;
 const ZOOM_MIN: f64 = 0.05;
 const ZOOM_MAX: f64 = 60.;
 
@@ -563,8 +568,8 @@ pub fn paint_stage(
 
 // ------------------------------------------------------------------- Labels
 
-/// A label to draw: node, its text and the stage position of the node and
-/// its radius.
+/// A label to draw: node, its text, the stage position of the node, its
+/// radius and the side the label sits on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LabelSpec {
     pub node: usize,
@@ -572,11 +577,19 @@ pub struct LabelSpec {
     pub y: f64,
     pub radius: f64,
     pub text: String,
+    pub side: LabelSide,
 }
 
-/// The labels of a frame: lit nodes always; the others when drawn at least
-/// `LABEL_THRESHOLD` big, one per grid cell, biggest first
-/// (`labelRenderedSizeThreshold`, `labelGridCellSize`).
+/// The labels of a frame (`labelRenderedSizeThreshold`, `labelGridCellSize`,
+/// `labelDensity`): the hovered node, the selected one and the lit
+/// neighbours of a dimmed hover are always labelled. The others compete in
+/// a grid of 140 px cells laid over the fitted graph (so they do not move
+/// when the camera does), the biggest first, `ceil(0.7 * zoom^2)` per cell,
+/// and are labelled when drawn at least `LABEL_THRESHOLD` big. A dimmed
+/// node that is not lit has no text but still takes its slot.
+///
+/// With `sides` (`avoidLabelCollisions`) the grid is not used: a node is
+/// labelled when it has a side, at that side.
 pub fn choose_labels(
     scene: &Scene,
     frame: &Frame,
@@ -584,42 +597,55 @@ pub fn choose_labels(
     looks: &dyn Fn(usize) -> NodeLook,
     lit_neighbors: &[bool],
     text_of: &dyn Fn(usize) -> String,
+    sides: Option<&HashMap<usize, LabelSide>>,
 ) -> Vec<LabelSpec> {
     let mut out: Vec<LabelSpec> = Vec::new();
-    let mut taken: HashMap<(i64, i64), ()> = HashMap::new();
+    let fitted =
+        Camera::fitted(scene.bounds).projection(scene.bounds, projection.width, projection.height);
+    let per_cell = (LABEL_DENSITY * frame.camera.zoom * frame.camera.zoom)
+        .ceil()
+        .max(1.) as usize;
+    let mut taken: HashMap<(i64, i64), usize> = HashMap::new();
+    let radii: Vec<NodeLook> = (0..scene.graph.nodes.len()).map(looks).collect();
     let mut order: Vec<usize> = (0..scene.graph.nodes.len()).collect();
     order.sort_by(|a, b| {
-        scene.sizes[*b]
-            .partial_cmp(&scene.sizes[*a])
+        radii[*b]
+            .radius
+            .partial_cmp(&radii[*a].radius)
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     let dimmed = frame.dim > 0.5;
     for i in order {
-        let (x, y) = projection.project(scene.positions[i]);
-        let look = looks(i);
+        let look = &radii[i];
         let r = look.radius;
-        if x + r < 0. || y + r < 0. || x - r > projection.width || y - r > projection.height {
-            continue;
-        }
         let is_hovered = frame.hovered == Some(i);
         let is_selected = frame.selected == Some(i);
         let is_neighbor = lit_neighbors.get(i).copied().unwrap_or(false);
         let forced = is_hovered || is_selected || (is_neighbor && dimmed);
-        if !forced {
-            if dimmed && !look.lit {
-                continue;
-            }
-            if r < LABEL_THRESHOLD {
-                continue;
-            }
+        let has_text = !(dimmed && !look.lit);
+        let in_grid = sides.is_none() && {
+            let (fx, fy) = fitted.project(scene.positions[i]);
             let cell = (
-                (x / LABEL_CELL).floor() as i64,
-                (y / LABEL_CELL).floor() as i64,
+                (fx / LABEL_CELL).floor() as i64,
+                (fy / LABEL_CELL).floor() as i64,
             );
-            if taken.contains_key(&cell) {
-                continue;
+            let count = taken.entry(cell).or_insert(0);
+            let free = *count < per_cell;
+            if free {
+                *count += 1;
             }
-            taken.insert(cell, ());
+            free
+        };
+        let resting = match sides {
+            Some(sides) => sides.contains_key(&i),
+            None => in_grid && r >= LABEL_THRESHOLD,
+        };
+        if !(forced || (resting && has_text)) {
+            continue;
+        }
+        let (x, y) = projection.project(scene.positions[i]);
+        if x + r < 0. || y + r < 0. || x - r > projection.width || y - r > projection.height {
+            continue;
         }
         out.push(LabelSpec {
             node: i,
@@ -627,6 +653,9 @@ pub fn choose_labels(
             y,
             radius: r,
             text: text_of(i),
+            side: sides
+                .and_then(|sides| sides.get(&i).copied())
+                .unwrap_or(LabelSide::Right),
         });
     }
     out
@@ -802,7 +831,15 @@ mod tests {
         let projection = frame.camera.projection(s.bounds, 800., 600.);
         let lit = vec![false; 3];
         let looks = |i: usize| node_look(&s, &frame, &theme, &lit, i, false);
-        let labels = choose_labels(&s, &frame, &projection, &looks, &lit, &|i| format!("n{i}"));
+        let labels = choose_labels(
+            &s,
+            &frame,
+            &projection,
+            &looks,
+            &lit,
+            &|i| format!("n{i}"),
+            None,
+        );
         let nodes: Vec<usize> = labels.iter().map(|l| l.node).collect();
         // Node 2 is too small; node 0 and 1 sit in different cells.
         assert!(nodes.contains(&0) && !nodes.contains(&2));
@@ -812,9 +849,15 @@ mod tests {
             ..frame
         };
         let looks = |i: usize| node_look(&s, &selected, &theme, &lit, i, false);
-        let labels = choose_labels(&s, &selected, &projection, &looks, &lit, &|i| {
-            format!("n{i}")
-        });
+        let labels = choose_labels(
+            &s,
+            &selected,
+            &projection,
+            &looks,
+            &lit,
+            &|i| format!("n{i}"),
+            None,
+        );
         assert!(labels.iter().any(|l| l.node == 2));
     }
 

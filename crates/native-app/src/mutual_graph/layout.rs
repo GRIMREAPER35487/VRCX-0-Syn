@@ -1,6 +1,6 @@
 //! The graph layout (`graphLayoutWorker.ts`, `mutualFriendsSigmaGraph.ts`):
 //! ForceAtlas2 (strong gravity, Barnes-Hut above a few hundred nodes, graphology's
-//! speed adaptation), then noverlap, then the community separation push
+//! per-node convergence), then noverlap, then the community separation push
 //! that is applied to the stored base positions.
 
 use std::collections::HashMap;
@@ -286,8 +286,12 @@ impl QuadTree {
     }
 }
 
-/// graphology's `forceAtlas2.assign` with `strongGravityMode`,
-/// `slowDown: 2` and the Barnes-Hut approximation for larger graphs.
+/// graphology-layout-forceatlas2 0.10's `assign` with `strongGravityMode`,
+/// `slowDown: 2` and no size adjustment: node mass is `degree + 1`, the
+/// repulsion is `scaling * m1 * m2 / d^2`, strong gravity pulls with
+/// `mass * gravity` (`scaling * mass * (gravity / scaling)`), links pull
+/// with a unit force, and every node keeps its own convergence factor that
+/// scales its speed. Barnes-Hut stands in above [`DIRECT_LIMIT`] nodes.
 pub fn force_atlas2(
     positions: &mut [(f64, f64)],
     links: &[(usize, usize)],
@@ -300,17 +304,16 @@ pub fn force_atlas2(
         return;
     }
     let slow_down = 2.;
-    let jitter_tolerance = 1.;
     let mut degree = vec![0usize; n];
     for (s, t) in links {
         degree[*s] += 1;
         degree[*t] += 1;
     }
     let mass: Vec<f64> = degree.iter().map(|d| *d as f64 + 1.).collect();
-    let mut old_force = vec![(0f64, 0f64); n];
-    let mut speed_efficiency = 1.;
+    let mut delta = vec![(0f64, 0f64); n];
+    let mut convergence = vec![1f64; n];
     for _ in 0..iterations {
-        let mut force = vec![(0f64, 0f64); n];
+        let old = std::mem::replace(&mut delta, vec![(0f64, 0f64); n]);
         // Repulsion.
         if n <= DIRECT_LIMIT {
             for i in 0..n {
@@ -320,10 +323,10 @@ pub fn force_atlas2(
                     let d2 = dx * dx + dy * dy;
                     if d2 > 0. {
                         let factor = scaling_ratio * mass[i] * mass[j] / d2;
-                        force[i].0 += dx * factor;
-                        force[i].1 += dy * factor;
-                        force[j].0 -= dx * factor;
-                        force[j].1 -= dy * factor;
+                        delta[i].0 += dx * factor;
+                        delta[i].1 += dy * factor;
+                        delta[j].0 -= dx * factor;
+                        delta[j].1 -= dy * factor;
                     }
                 }
             }
@@ -332,76 +335,56 @@ pub fn force_atlas2(
             for i in 0..n {
                 let (fx, fy) =
                     tree.repulsion(i, positions[i].0, positions[i].1, mass[i], scaling_ratio);
-                force[i].0 += fx;
-                force[i].1 += fy;
+                delta[i].0 += fx;
+                delta[i].1 += fy;
             }
         }
         // Strong gravity.
+        let g = if scaling_ratio > 0. {
+            gravity / scaling_ratio
+        } else {
+            0.
+        };
         for i in 0..n {
-            let factor = scaling_ratio * mass[i] * gravity;
-            force[i].0 -= positions[i].0 * factor;
-            force[i].1 -= positions[i].1 * factor;
+            let (x, y) = positions[i];
+            if x * x + y * y > 0. {
+                let factor = scaling_ratio * mass[i] * g;
+                delta[i].0 -= x * factor;
+                delta[i].1 -= y * factor;
+            }
         }
         // Attraction along links.
         for (s, t) in links {
             let dx = positions[*s].0 - positions[*t].0;
             let dy = positions[*s].1 - positions[*t].1;
-            force[*s].0 -= dx;
-            force[*s].1 -= dy;
-            force[*t].0 += dx;
-            force[*t].1 += dy;
+            delta[*s].0 -= dx;
+            delta[*s].1 -= dy;
+            delta[*t].0 += dx;
+            delta[*t].1 += dy;
         }
-        // Speed adaptation.
-        let mut total_swinging = 0.;
-        let mut total_traction = 0.;
+        // Move, each node at its own speed.
         for i in 0..n {
-            let (fx, fy) = force[i];
-            let (ox, oy) = old_force[i];
-            total_swinging += mass[i] * ((ox - fx).powi(2) + (oy - fy).powi(2)).sqrt();
-            total_traction += mass[i] * ((ox + fx).powi(2) + (oy + fy).powi(2)).sqrt() / 2.;
+            let (dx, dy) = delta[i];
+            let (ox, oy) = old[i];
+            let swinging = mass[i] * ((ox - dx).powi(2) + (oy - dy).powi(2)).sqrt();
+            let traction = ((ox + dx).powi(2) + (oy + dy).powi(2)).sqrt() / 2.;
+            let damp = 1. + swinging.sqrt();
+            let node_speed = convergence[i] * (1. + traction).ln() / damp;
+            convergence[i] = (node_speed * (dx * dx + dy * dy) / damp).sqrt().min(1.);
+            positions[i].0 += dx * (node_speed / slow_down);
+            positions[i].1 += dy * (node_speed / slow_down);
         }
-        let optimal_tolerance = 0.05 * (n as f64).sqrt();
-        let min_jitter = optimal_tolerance.sqrt();
-        let mut jitter = jitter_tolerance
-            * min_jitter.max(10f64.min(optimal_tolerance * total_traction / (n as f64).powi(2)));
-        let min_efficiency = 0.05;
-        if total_traction > 0. && total_swinging / total_traction > 2. {
-            if speed_efficiency > min_efficiency {
-                speed_efficiency *= 0.5;
-            }
-            jitter = jitter.max(jitter_tolerance);
-        }
-        let target_efficiency = if total_swinging > 0. {
-            jitter * total_traction / total_swinging
-        } else {
-            f64::INFINITY
-        };
-        if total_swinging > jitter * total_traction {
-            if speed_efficiency > min_efficiency {
-                speed_efficiency *= 0.7;
-            }
-        } else if speed_efficiency < 1000. {
-            speed_efficiency *= 1.3;
-        }
-        let max_rise = 0.5;
-        speed_efficiency += (target_efficiency - speed_efficiency).min(max_rise * speed_efficiency);
-        // Move.
-        for i in 0..n {
-            let (fx, fy) = force[i];
-            let (ox, oy) = old_force[i];
-            let swinging = mass[i] * ((ox - fx).powi(2) + (oy - fy).powi(2)).sqrt();
-            let factor = speed_efficiency / (1. + (speed_efficiency * swinging).sqrt());
-            positions[i].0 += fx * factor / slow_down;
-            positions[i].1 += fy * factor / slow_down;
-        }
-        old_force = force;
     }
 }
 
 // -------------------------------------------------------------------- Noverlap
 
-/// graphology's noverlap: nodes closer than their sizes (times `ratio`, plus
-/// `margin`) are pushed apart until none overlap or `max_iterations` pass.
+/// graphology-layout-noverlap 0.4's iteration (`speed` 3): two nodes closer
+/// than `size_a * ratio + margin + size_b * ratio + margin` collide, and the
+/// later of the pair is pushed away from the earlier by `1 + size_earlier`
+/// along their line (a random nudge when they coincide). Every node then
+/// moves by its pushes times `0.1 * speed`, until nothing collides or
+/// `max_iterations` pass.
 pub fn noverlap(
     positions: &mut [(f64, f64)],
     sizes: &[f64],
@@ -409,23 +392,35 @@ pub fn noverlap(
     ratio: f64,
     margin: f64,
 ) {
+    const SPEED: f64 = 3.;
     let n = positions.len();
     if n < 2 {
         return;
     }
     let max_size = sizes.iter().cloned().fold(0., f64::max);
-    let cell = ((max_size * ratio + margin) * 2.).max(1.);
-    let speed = 3.;
-    let expansion = 1.1;
+    let cell = ((max_size * ratio + margin) * 2.).max(1e-6);
+    let mut jitter = Rng(0x9E37_79B9_7F4A_7C15);
     for _ in 0..max_iterations {
+        let (mut x_min, mut x_max, mut y_min, mut y_max) = (
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        );
         let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
         for (i, (x, y)) in positions.iter().enumerate() {
+            let reach = sizes[i] * ratio + margin;
+            x_min = x_min.min(x - reach);
+            x_max = x_max.max(x + reach);
+            y_min = y_min.min(y - reach);
+            y_max = y_max.max(y + reach);
             grid.entry(((x / cell).floor() as i64, (y / cell).floor() as i64))
                 .or_default()
                 .push(i);
         }
+        let (width, height) = (x_max - x_min, y_max - y_min);
         let mut shift = vec![(0f64, 0f64); n];
-        let mut any = false;
+        let mut converged = true;
         for i in 0..n {
             let (x, y) = positions[i];
             let (gx, gy) = ((x / cell).floor() as i64, (y / cell).floor() as i64);
@@ -440,34 +435,29 @@ pub fn noverlap(
                         }
                         let dx = positions[j].0 - x;
                         let dy = positions[j].1 - y;
-                        let reach = (sizes[i] + sizes[j]) * ratio + margin;
-                        let d2 = dx * dx + dy * dy;
-                        if d2 >= reach * reach {
+                        let dist = (dx * dx + dy * dy).sqrt();
+                        if dist >= (sizes[i] + sizes[j]) * ratio + 2. * margin {
                             continue;
                         }
-                        any = true;
-                        let d = d2.sqrt();
-                        let (ux, uy) = if d > 1e-9 {
-                            (dx / d, dy / d)
+                        converged = false;
+                        if dist > 0. {
+                            shift[j].0 += dx / dist * (1. + sizes[i]);
+                            shift[j].1 += dy / dist * (1. + sizes[i]);
                         } else {
-                            // Coincident: separate along a fixed axis.
-                            (1., 0.)
-                        };
-                        let push = (reach - d) / 2. * expansion * speed / 3.;
-                        shift[i].0 -= ux * push;
-                        shift[i].1 -= uy * push;
-                        shift[j].0 += ux * push;
-                        shift[j].1 += uy * push;
+                            // On the exact same spot: a small random nudge.
+                            shift[j].0 += width * 0.01 * (0.5 - jitter.next());
+                            shift[j].1 += height * 0.01 * (0.5 - jitter.next());
+                        }
                     }
                 }
             }
         }
-        if !any {
+        if converged {
             break;
         }
         for i in 0..n {
-            positions[i].0 += shift[i].0;
-            positions[i].1 += shift[i].1;
+            positions[i].0 += shift[i].0 * 0.1 * SPEED;
+            positions[i].1 += shift[i].1 * 0.1 * SPEED;
         }
     }
 }
@@ -614,6 +604,32 @@ mod tests {
     }
 
     #[test]
+    fn strong_gravity_keeps_unlinked_nodes_near_the_cluster() {
+        // Two cliques and eight nodes with no links at all, at the default
+        // spacing and iterations: nobody ends up far from the middle.
+        let mut links: Vec<(usize, usize)> = Vec::new();
+        for base in [0, 10] {
+            for i in 0..10 {
+                for j in (i + 1)..10 {
+                    links.push((base + i, base + j));
+                }
+            }
+        }
+        let mut r = request(28, links);
+        r.iterations = 800.;
+        r.sizes = (0..28).map(|i| if i < 20 { 12. } else { 4. }).collect();
+        let positions = run_layout(&r);
+        let n = positions.len() as f64;
+        let cx = positions.iter().map(|p| p.0).sum::<f64>() / n;
+        let cy = positions.iter().map(|p| p.1).sum::<f64>() / n;
+        let mut distances: Vec<f64> = positions.iter().map(|p| dist(*p, (cx, cy))).collect();
+        distances.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let median = distances[distances.len() / 2];
+        let farthest = *distances.last().unwrap();
+        assert!(farthest < median * 3., "{farthest} vs median {median}");
+    }
+
+    #[test]
     fn tiny_graphs_use_the_fallback() {
         assert!(run_layout(&request(0, vec![])).is_empty());
         let one = run_layout(&request(1, vec![]));
@@ -624,8 +640,8 @@ mod tests {
     fn noverlap_separates_coincident_nodes() {
         let mut p = vec![(0., 0.), (0., 0.), (1., 0.)];
         noverlap(&mut p, &[5., 5., 5.], 300, 1., 1.);
-        assert!(dist(p[0], p[1]) >= 10.9);
-        assert!(dist(p[1], p[2]) >= 10.9);
+        assert!(dist(p[0], p[1]) >= 11.9);
+        assert!(dist(p[1], p[2]) >= 11.9);
     }
 
     #[test]

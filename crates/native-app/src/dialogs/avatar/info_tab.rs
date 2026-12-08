@@ -212,7 +212,7 @@ pub(super) fn info_tab(
     ));
 
     // Performance: the ratings.
-    let rows = platform_rows(avatar);
+    let rows = platform_rows(avatar, &d.analysis.records);
     if !rows.is_empty() {
         let (dark, muted) = (theme(cx).is_dark(), p.get("muted-foreground"));
         let mut grid = EntityInfoGrid::new("avatar-dialog-performance");
@@ -228,13 +228,31 @@ pub(super) fn info_tab(
             } else {
                 rank_label(&row.rating, cx).into()
             };
-            grid = grid.block(
-                EntityInfoBlock::new(
-                    SharedString::from(format!("avatar-dialog-perf-{}", row.key)),
-                    t(label, cx),
-                )
-                .value_element(div().text_color(color).child(value)),
-            );
+            let size = super::performance_data::PLATFORMS
+                .iter()
+                .find(|platform| platform.key() == row.key)
+                .map(|platform| {
+                    s(d.analysis.records.get(platform.analysis_key()), "_fileSize").to_string()
+                })
+                .unwrap_or_default();
+            let mut block = EntityInfoBlock::new(
+                SharedString::from(format!("avatar-dialog-perf-{}", row.key)),
+                t(label, cx),
+            )
+            .value_element(div().text_color(color).child(value));
+            if !size.is_empty() {
+                block = block.hint(size);
+            }
+            if d.show_performance_tab() {
+                let this = this.clone();
+                block = block.on_click(move |_, cx| {
+                    this.update(cx, |d, cx| {
+                        d.tab = "performance".into();
+                        cx.notify();
+                    })
+                });
+            }
+            grid = grid.block(block);
         }
         sections = sections.child(entity_info_section(
             t("dialog.avatar.info.sections.performance", cx),

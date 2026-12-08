@@ -597,7 +597,7 @@ fn badges(d: &AvatarDialog, cx: &App) -> Option<AnyElement> {
 
 /// The PC, Android and iOS ratings.
 fn rail_platforms(d: &AvatarDialog, cx: &App) -> Option<AnyElement> {
-    let rows = platform_rows(d.avatar.as_ref());
+    let rows = platform_rows(d.avatar.as_ref(), &d.analysis.records);
     if rows.is_empty() {
         return None;
     }

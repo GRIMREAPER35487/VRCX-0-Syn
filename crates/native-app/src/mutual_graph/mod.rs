@@ -12,15 +12,19 @@
 //!
 //! Parts: [`model`] (snapshot, graph, filters, settings), [`community`]
 //! (palette and Louvain), [`layout`] (ForceAtlas2, noverlap, community
-//! separation), [`view`] (scene, camera, hit test, paint), [`fetch`] (the
+//! separation), [`label_placement`] (label sides without overlaps),
+//! [`strangers`] (circles of non-friends), [`view`] (scene, camera, hit
+//! test, paint), [`fetch`] (the
 //! backend calls and the fetch status) and [`panels`] (HUD, legend, node
 //! card, settings sheet, stage overlays).
 
 mod community;
 mod fetch;
+mod label_placement;
 mod layout;
 mod model;
 mod panels;
+mod strangers;
 mod view;
 
 use std::cell::Cell;
@@ -39,8 +43,9 @@ use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::theme::theme;
 
-use self::community::{assign, GraphTheme};
+use self::community::{assign, hsla, GraphTheme};
 use self::fetch::{FetchStatus, Outcome, Progress};
+use self::label_placement::{place_node_labels, LabelPlacementNode, LabelSide, Viewport};
 use self::layout::{fallback_layout, node_sizes, run_layout, LayoutRequest, MIN_NODE_SIZE};
 use self::model::{
     apply_view_filters, build_base_graph, build_exclude_picker_options, clamp_number,
@@ -56,6 +61,38 @@ use crate::entity::modal::{confirm, Confirm};
 use crate::entity::user::image_url;
 use crate::roster::locale_compare;
 use crate::session::Session;
+
+/// `avoidLabelCollisions`: off on the page (`useMutualFriendsPageState` does
+/// not pass it; only the user dialog's graph does), so the labels follow
+/// sigma's grid and sit on the right of their node. On, they are placed on
+/// a free side by [`label_placement`].
+const AVOID_LABEL_COLLISIONS: bool = false;
+
+/// The width of a label's text at the label size.
+fn measure_label(text: &str, window: &Window) -> f64 {
+    if text.is_empty() {
+        return 0.;
+    }
+    let run = gpui::TextRun {
+        len: text.len(),
+        font: gpui::font(vrcx_0_native_kit::theme::FONT),
+        color: gpui::black(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f64::from(f32::from(
+        window
+            .text_system()
+            .shape_line(
+                SharedString::from(text.to_string()),
+                px(view::LABEL_FONT),
+                &[run],
+                None,
+            )
+            .width,
+    ))
+}
 
 /// `MutualFriendsSnapshotStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1117,6 +1154,7 @@ impl MutualGraphPage {
         }
         if w > 0. && h > 0. {
             stage = self.overlays(
+                window,
                 stage,
                 &scene,
                 &frame,
@@ -1170,6 +1208,7 @@ impl MutualGraphPage {
     #[allow(clippy::too_many_arguments)]
     fn overlays(
         &self,
+        window: &mut Window,
         mut stage: gpui::Stateful<gpui::Div>,
         scene: &Rc<Scene>,
         frame: &Frame,
@@ -1197,6 +1236,9 @@ impl MutualGraphPage {
                     .size(px((r * 2.) as f32))
                     .rounded_full()
                     .overflow_hidden()
+                    // `drawMutualFriendNodeImage` fills the circle with the
+                    // background before the picture.
+                    .bg(hsla(graph_theme.background))
                     .opacity(frame.dim)
                     .child(
                         vrcx_0_native_kit::images::RemoteImage::new(SharedString::from(
@@ -1208,18 +1250,76 @@ impl MutualGraphPage {
             );
         }
         // Labels.
-        let labels = choose_labels(scene, frame, projection, &looks, lit, &|i| {
-            model::truncate_label(&scene.graph.nodes[i].label, 20)
+        let text_of = |i: usize| model::truncate_label(&scene.graph.nodes[i].label, 20);
+        let sides = AVOID_LABEL_COLLISIONS.then(|| {
+            // `layoutLabels`: every node competes, busiest first.
+            let widths: Vec<f64> = (0..scene.graph.nodes.len())
+                .map(|i| measure_label(&text_of(i), window))
+                .collect();
+            let nodes: Vec<LabelPlacementNode> = (0..scene.graph.nodes.len())
+                .map(|i| {
+                    let (x, y) = projection.project(scene.positions[i]);
+                    LabelPlacementNode {
+                        id: i,
+                        x,
+                        y,
+                        radius: scene.sizes[i],
+                        label_width: widths[i],
+                        priority: f64::from(scene.graph.nodes[i].degree),
+                    }
+                })
+                .collect();
+            place_node_labels(
+                &nodes,
+                &Viewport {
+                    width: projection.width,
+                    height: projection.height,
+                    label_height: f64::from(view::LABEL_FONT),
+                    margin: view::LABEL_MARGIN,
+                    gap: 2.,
+                },
+            )
+            .into_iter()
+            .map(|(id, (side, _))| (id, side))
+            .collect::<HashMap<usize, LabelSide>>()
         });
+        let labels = choose_labels(
+            scene,
+            frame,
+            projection,
+            &looks,
+            lit,
+            &text_of,
+            sides.as_ref(),
+        );
         let colour = view::label_color(graph_theme, 1.);
+        let line_height = f64::from(view::LABEL_FONT) * 1.3;
         for label in labels {
+            let width = if label.side == LabelSide::Right {
+                0.
+            } else {
+                measure_label(&label.text, window)
+            };
+            let offset = label.radius + view::LABEL_MARGIN;
+            let (left, centre_y) = match label.side {
+                LabelSide::Right => (label.x + offset, label.y),
+                LabelSide::Left => (label.x - offset - width, label.y),
+                LabelSide::Below => (
+                    label.x - width / 2.,
+                    label.y + offset + f64::from(view::LABEL_FONT) / 2.,
+                ),
+                LabelSide::Above => (
+                    label.x - width / 2.,
+                    label.y - offset - f64::from(view::LABEL_FONT) / 2.,
+                ),
+            };
             stage = stage.child(
                 div()
                     .absolute()
-                    .left(px((label.x + label.radius + view::LABEL_MARGIN) as f32))
-                    .top(px((label.y - f64::from(view::LABEL_FONT) * 0.65) as f32))
+                    .left(px(left as f32))
+                    .top(px((centre_y - line_height / 2.) as f32))
                     .text_size(px(view::LABEL_FONT))
-                    .line_height(px(view::LABEL_FONT * 1.3))
+                    .line_height(px(line_height as f32))
                     .text_color(colour)
                     .whitespace_nowrap()
                     .child(label.text),
@@ -1236,7 +1336,9 @@ impl MutualGraphPage {
         stage
     }
 
-    /// `drawMutualFriendHoverCard`.
+    /// `drawMutualFriendHoverCard`: the full name over a connections line and
+    /// the last-fetched (or unavailable) line, to the right of the node and
+    /// centred on it.
     fn hover_card(
         &self,
         scene: &Scene,
@@ -1246,8 +1348,13 @@ impl MutualGraphPage {
         radius: f64,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        const PADDING_X: f32 = 10.;
+        const PADDING_Y: f32 = 8.;
+        const LINE_GAP: f32 = 3.;
         let node = &scene.graph.nodes[i];
         let p = theme(cx).palette().clone();
+        let font = view::LABEL_FONT;
+        let small = (font - 2.).max(9.);
         let mut lines: Vec<String> = vec![format!(
             "{} {}",
             node.mutual_count,
@@ -1267,15 +1374,18 @@ impl MutualGraphPage {
                 )
             ));
         }
+        let count = lines.len() as f32;
+        let height = PADDING_Y * 2. + font + LINE_GAP + count * small + (count - 1.) * LINE_GAP;
         let mut card = div()
             .absolute()
             .left(px((x + radius + 6.) as f32))
-            .top(px((y - 22.) as f32))
+            .top(px((y - f64::from(height) / 2.) as f32))
+            .h(px(height))
             .flex()
             .flex_col()
-            .gap(px(3.))
-            .px(px(10.))
-            .py(px(8.))
+            .gap(px(LINE_GAP))
+            .px(px(PADDING_X))
+            .py(px(PADDING_Y))
             .rounded(px(8.))
             .border_1()
             .border_color(p.get("border"))
@@ -1285,16 +1395,18 @@ impl MutualGraphPage {
             .whitespace_nowrap()
             .child(
                 div()
-                    .text_size(px(view::LABEL_FONT))
-                    .line_height(px(view::LABEL_FONT + 2.))
+                    .h(px(font))
+                    .text_size(px(font))
+                    .line_height(px(font))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(node.label.clone()),
             );
         for line in lines {
             card = card.child(
                 div()
-                    .text_size(px(12.))
-                    .line_height(px(14.))
+                    .h(px(small))
+                    .text_size(px(small))
+                    .line_height(px(small))
                     .text_color(p.get("muted-foreground"))
                     .child(line),
             );
