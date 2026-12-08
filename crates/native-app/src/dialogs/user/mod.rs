@@ -851,13 +851,17 @@ impl UserDialog {
             return label.into_any_element();
         };
         let muted = theme(cx).palette().get("muted-foreground");
+        // `items-baseline`: GPUI doesn't align text baselines across line
+        // boxes, so centre the two and drop the 11px count by the
+        // baseline difference to the label (about 1px).
         div()
             .flex()
-            .items_baseline()
+            .items_center()
             .gap(px(6.))
             .child(label)
             .child(
                 div()
+                    .mt(px(1.))
                     .text_size(px(11.))
                     .line_height(px(11.))
                     .font_weight(gpui::FontWeight::MEDIUM)
