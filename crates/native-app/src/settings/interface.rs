@@ -23,7 +23,7 @@ use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::forms::{field_description, field_error, label, NumberField};
-use vrcx_0_native_kit::i18n::{set_locale, t, t_with, Translations};
+use vrcx_0_native_kit::i18n::{set_locale, t, t_with};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
@@ -450,7 +450,7 @@ impl InterfaceTab {
     fn appearance_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = &self.prefs;
         let session = self.env.session.clone();
-        let locale = cx.global::<Translations>().locale();
+        let locale = vrcx_0_native_kit::i18n::current_locale(cx);
         let language = select_row(
             p,
             "interface.appearance.language",
@@ -588,7 +588,7 @@ impl InterfaceTab {
         let family = p.string("appFontFamily", cx);
         let pack = p.string("appCjkFontPack", cx);
         let custom_active = family == "custom";
-        let show_pack = CJK_LOCALES.contains(&cx.global::<Translations>().locale());
+        let show_pack = CJK_LOCALES.contains(&vrcx_0_native_kit::i18n::current_locale(cx));
 
         let font_label = |value: &str, cx: &App| -> SharedString {
             match value {

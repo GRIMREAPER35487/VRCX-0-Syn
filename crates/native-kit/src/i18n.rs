@@ -258,6 +258,11 @@ fn translations(cx: &App) -> &Translations {
     cx.global::<Translations>()
 }
 
+/// The active locale code (`en` until `set_locale` runs).
+pub fn current_locale(cx: &App) -> &'static str {
+    translations(cx).locale()
+}
+
 /// `t(key)`.
 pub fn t(key: &str, cx: &App) -> SharedString {
     translations(cx).text(key, None, &[]).into()
