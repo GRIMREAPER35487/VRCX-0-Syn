@@ -44,8 +44,11 @@ pub fn run_child(options: Options) -> i32 {
                 fixture::seed(&mut session, fixture_dir.as_deref(), cx);
                 session
             });
+            // Off screen, never focused, no taskbar button: the harness runs
+            // while the PC is in use. It draws its own scene; nothing reads
+            // the screen.
             let bounds = Bounds {
-                origin: point(gpui::px(100.), gpui::px(60.)),
+                origin: point(gpui::px(-20000.), gpui::px(-20000.)),
                 size: size(gpui::px(1550.), gpui::px(910.)),
             };
             let window = cx
@@ -57,6 +60,13 @@ pub fn run_child(options: Options) -> i32 {
                             appears_transparent: true,
                             ..Default::default()
                         }),
+                        focus: false,
+                        show: true,
+                        kind: gpui::WindowKind::PopUp,
+                        is_movable: false,
+                        // Draw at full rate while unfocused, so a case's
+                        // frame is current when it is captured.
+                        inactive_frame_interval: None,
                         ..Default::default()
                     },
                     |window, cx| crate::app_window::build(&session, window, cx),
@@ -112,6 +122,9 @@ async fn drive(
     cx: &mut AsyncApp,
 ) {
     cx.background_executor().timer(STARTUP).await;
+    // The lock host exists after the first frame; the fixture has no
+    // backend to report its state.
+    cx.update(|cx| crate::privacy_lock::harness_unlock(fixture::USER_ID, cx));
     for (index, case) in cases {
         let name = case.name();
         if let Ok(mut current) = CURRENT.lock() {
@@ -216,6 +229,7 @@ fn reset(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         s.zoom_level = String::new();
         cx.notify();
     });
+    crate::privacy_lock::harness_unlock(fixture::USER_ID, cx);
     crate::entity::actions::navigate("feed".to_string(), window, cx);
     window.refresh();
 }

@@ -53,4 +53,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 # `vrcx-0-native --harness <out-dir>`: opens every route, settings tab and
 # dialog on a fixture session (no backend, no network), records panics and
 # saves a screenshot per case. See src/harness/mod.rs.
-harness = ["gpui/test-support"]
+harness = ["gpui/test-support", "gpui_platform/test-support"]

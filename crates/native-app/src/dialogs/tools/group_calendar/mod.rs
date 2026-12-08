@@ -41,8 +41,8 @@ use self::discover::Discover;
 use self::event_row::{event_row, OnOpen, RowProps, Variant};
 use self::model::{
     build_events_by_date, build_followed_count_by_date, date_key, date_key_to_local_date,
-    event_group_id, event_id, events_by_group, format_calendar_request_date, month_date_from_key,
-    now_ms, s, today_key, update_set_value,
+    event_group_id, event_id, events_by_group, format_calendar_request_date, local_midnight_ms,
+    month_date_from_key, now_ms, s, today_key, update_set_value,
 };
 use crate::entity::actions::{self, toast};
 use crate::entity::text::date_prefs;
@@ -536,7 +536,7 @@ impl GroupCalendarDialog {
         let month = self.visible_month;
         let (prev_this, next_this, today_this) = (this.clone(), this.clone(), this.clone());
         let label = format_date_time(
-            date_key(month).as_str(),
+            local_midnight_ms(month),
             &DateOptions::new()
                 .year(Numeric::Numeric)
                 .month(MonthStyle::Long),
@@ -612,7 +612,7 @@ impl GroupCalendarDialog {
             .unwrap_or_default();
         let now = now_ms();
         let heading = format_date_time(
-            self.selected.as_str(),
+            local_midnight_ms(date_key_to_local_date(&self.selected)),
             &DateOptions::new()
                 .month(MonthStyle::Long)
                 .day(Numeric::Numeric)

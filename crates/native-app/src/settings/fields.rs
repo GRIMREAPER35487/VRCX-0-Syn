@@ -38,7 +38,7 @@ use vrcx_0_native_kit::forms::{field_description, label, NumberField};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
-use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::manifest;
@@ -48,6 +48,9 @@ use super::state::{self, Prefs};
 pub type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
 /// A callback that takes the new bool value.
 pub type BoolCallback = Rc<dyn Fn(bool, &mut Window, &mut App)>;
+
+/// Tailwind's `lg` breakpoint, in CSS px.
+const LG: f32 = 1024.;
 
 /// `lg:grid-cols-[minmax(0,1fr)_240px]`: the control column.
 const CONTROL_WIDTH: f32 = 240.;
@@ -125,8 +128,11 @@ impl Row {
 }
 
 impl RenderOnce for Row {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette().clone();
+        // `lg:`: below 1024 CSS px the control stacks under the text,
+        // start-aligned (`justify-self-start`).
+        let wide = css(window.viewport_size().width) >= LG;
         let entry = self.setting_id.and_then(manifest::entry);
         let pref_key = entry.and_then(|e| e.pref_key);
         let modified = pref_key.is_some_and(|k| self.prefs.is_modified(k, cx));
@@ -158,6 +164,7 @@ impl RenderOnce for Row {
             .flex_col()
             .flex_1()
             .min_w_0()
+            .when(!wide, |c| c.w_full())
             .gap(px(4.))
             .child(title)
             .children(self.description.map(|d| field_description(d, cx)))
@@ -198,9 +205,10 @@ impl RenderOnce for Row {
             .flex()
             .flex_none()
             .items_center()
-            .justify_end()
+            .when(wide, |d| d.justify_end())
             .gap(px(8.))
             .w(px(self.control_width))
+            .max_w_full()
             .when(disabled, |d| d.opacity(0.5))
             .children(reset)
             .children(self.control)
@@ -214,8 +222,8 @@ impl RenderOnce for Row {
             ))
             .relative()
             .flex()
-            .flex_row()
-            .items_center()
+            .when(wide, |r| r.flex_row().items_center())
+            .when(!wide, |r| r.flex_col().items_start())
             .gap(px(12.))
             .w_full()
             .py(px(12.))

@@ -88,6 +88,17 @@ pub fn month_date_from_key(key: &str) -> NaiveDate {
     date.with_day(1).unwrap_or(date)
 }
 
+/// The day's local midnight in milliseconds: the `Date` the web app
+/// formats (`dateKeyToLocalDate`), not the UTC midnight a bare key parses as.
+pub fn local_midnight_ms(date: NaiveDate) -> f64 {
+    use chrono::TimeZone;
+    let midnight = date.and_hms_opt(0, 0, 0).unwrap_or_default();
+    Local.from_local_datetime(&midnight).earliest().map_or_else(
+        || midnight.and_utc().timestamp_millis(),
+        |d| d.timestamp_millis(),
+    ) as f64
+}
+
 /// A day as its `yyyy-MM-dd` key.
 pub fn date_key(date: NaiveDate) -> String {
     date.format(DATE_KEY_FORMAT).to_string()
@@ -816,5 +827,18 @@ mod tests {
         assert_eq!(movies.len(), 2);
         assert_eq!(events_by_group(&events, &names, "zed").len(), 1);
         assert!(events_by_group(&events, &names, "nothing").is_empty());
+    }
+
+    #[test]
+    fn local_midnight_stays_on_its_day_in_the_system_zone() {
+        for key in ["2026-12-01", "2026-03-29", "2026-10-25", "2027-01-01"] {
+            let date = date_key_to_local_date(key);
+            let ms = local_midnight_ms(date) as i64;
+            let back = chrono::DateTime::from_timestamp_millis(ms)
+                .expect("valid")
+                .with_timezone(&Local)
+                .date_naive();
+            assert_eq!(back, date, "{key}");
+        }
     }
 }

@@ -67,6 +67,13 @@ fn main() {
     if let Some(code) = harness::main_if_requested() {
         std::process::exit(code);
     }
+    // A build without the harness must never start the real app (and the
+    // user's profile) when asked for a harness run.
+    #[cfg(not(feature = "harness"))]
+    if std::env::args().any(|arg| arg == "--harness") {
+        eprintln!("--harness needs a build with `--features harness`");
+        std::process::exit(2);
+    }
     // The launch arguments (`--autostart`, `vrcx-0://` links) and the single
     // instance: a second launch hands its arguments to the running copy.
     platform::launch::set(platform::launch::LaunchArgs::from_env());

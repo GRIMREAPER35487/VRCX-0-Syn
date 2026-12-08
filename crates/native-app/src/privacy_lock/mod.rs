@@ -245,6 +245,27 @@ impl Render for PrivacyLockHost {
     }
 }
 
+/// The harness's backend-free session: `user_id`'s lock state is unlocked
+/// with no password (what the runtime reports for an account without a
+/// privacy lock), so the overlay does not wait for a snapshot.
+#[cfg(feature = "harness")]
+pub fn harness_unlock(user_id: &str, cx: &mut App) {
+    let Some(host) = cx.try_global::<HostGlobal>().map(|g| g.0.clone()) else {
+        return;
+    };
+    host.update(cx, |host, cx| {
+        if host.state.user_id != user_id {
+            host.state = LockState {
+                revision: host.state.revision + 1,
+                user_id: user_id.to_string(),
+                locked: false,
+                has_password: false,
+            };
+            cx.notify();
+        }
+    });
+}
+
 /// The lock overlay (`PrivacyLockOverlay`), drawn over the shell while the
 /// app is locked; `None` before there is a session to follow. Call it every
 /// frame, after the page and before `dialogs::host::host`.
