@@ -11,9 +11,9 @@
 //! the TSX's commands do, and only when their buttons are pressed.
 //!
 //! Consumers: the notification dispatcher, TTS, webhook sinks and the
-//! desktop widget read these from the same config rows. Native-side, the
-//! shell does not yet read `notificationLayout`, the icon/taskbar/friend-log
-//! dots or `busyStatusDoNotDisturb` (persisted for them).
+//! desktop widget read these from the same config rows; the runtime host's
+//! notification policy reads `busyStatusDoNotDisturb`, and the nav and
+//! notification tracker read `notificationLayout` and the dot settings.
 
 use std::time::Duration;
 

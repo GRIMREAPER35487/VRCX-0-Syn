@@ -57,12 +57,8 @@
 //! - Dialogs open through `crate::dialogs::host::open` (see `interface.rs`'s
 //!   table-limits dialog).
 //!
-//! `interface.rs` is the reference tab. A tab not yet ported shows
+//! `interface.rs` is the reference tab. An unknown tab id shows
 //! [`placeholder_view`].
-
-// The kit below is shared API for the tab ports: not every item has a caller
-// until its tab lands.
-#![allow(dead_code)]
 
 mod advanced;
 pub mod advanced_ops;
@@ -116,7 +112,7 @@ impl TabEnv {
     }
 }
 
-/// The body of a tab that is not ported yet.
+/// The body shown for an unknown tab id (every manifest tab has a view).
 struct Placeholder {
     tab: &'static str,
 }

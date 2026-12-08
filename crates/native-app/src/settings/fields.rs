@@ -34,9 +34,8 @@ use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{
     icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, ToggleGroup,
 };
-use vrcx_0_native_kit::forms::{field_description, label, NumberField, Slider};
+use vrcx_0_native_kit::forms::{field_description, label, NumberField};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::scale::px;
@@ -409,54 +408,6 @@ pub fn number_row(
     )
 }
 
-/// A text row over a field state ([`text_state`]).
-pub fn text_row(
-    prefs: &Prefs,
-    setting_id: Option<&'static str>,
-    label: impl Into<SharedString>,
-    state: &Entity<InputState>,
-) -> Row {
-    Row::new(prefs, setting_id, label).control(TextInput::new(state).width(CONTROL_WIDTH))
-}
-
-/// A slider row (`Slider`): shows the value beside it.
-pub fn slider_row(
-    prefs: &Prefs,
-    setting_id: &'static str,
-    label: impl Into<SharedString>,
-    value: f32,
-    (min, max): (f32, f32),
-    on_change: impl Fn(f32, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Row {
-    let muted = theme(cx).palette().get("muted-foreground");
-    Row::new(prefs, Some(setting_id), label).control(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(12.))
-            .w_full()
-            .child(
-                div().flex_1().child(
-                    Slider::new(control_id(setting_id), vec![value])
-                        .range(min, max)
-                        .on_change(move |values, window, cx| {
-                            if let Some(v) = values.first() {
-                                on_change(*v, window, cx);
-                            }
-                        }),
-                ),
-            )
-            .child(
-                div()
-                    .w(px(36.))
-                    .text_size(px(text::SM))
-                    .text_color(muted)
-                    .child(format!("{}", value.round() as i64)),
-            ),
-    )
-}
-
 /// A row whose control is one outline `sm` button (`Configure`, `Open`...).
 pub fn button_row(
     prefs: &Prefs,
@@ -549,13 +500,6 @@ pub fn section_heading(
 /// A plain muted paragraph (`text-muted-foreground text-sm`) for a card body.
 pub fn description(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     field_description(text, cx).into_any_element()
-}
-
-/// The restart badge (`Badge variant="outline"`), for custom rows.
-pub fn restart_badge(cx: &App) -> AnyElement {
-    Badge::new(t("view.settings.field.restart_required", cx))
-        .variant(BadgeVariant::Outline)
-        .into_any_element()
 }
 
 /// `SettingsCard`: a collapsible section. `card_id` is the manifest card id

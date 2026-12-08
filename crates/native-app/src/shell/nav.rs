@@ -682,8 +682,7 @@ impl Shell {
         self.select_entry(&format!("dashboard-{id}"), cx);
     }
 
-    /// `editDashboard`: opens the dashboard's page (there is no editing
-    /// state yet; the page is not ported).
+    /// `editDashboard`: opens the dashboard's page in edit mode.
     fn edit_dashboard(&mut self, key: &str, cx: &mut Context<Self>) {
         if let Some(id) = dashboard_id(key) {
             crate::dashboard::request_edit(id, cx);

@@ -17,8 +17,8 @@
 //! [`current_avatar`]; the credits, friend status, tab counts and
 //! friendship history are [`supplemental`].
 //!
-//! Not ported: the instance-history page's user scope (`instance_history_tab` is its own list), and
-//! `recordRecentAction`.
+//! The instance history tab is [`instance_history_tab`]; recent actions
+//! (`recordRecentAction`) are `crate::entity::recent_action`.
 //!
 //! It opens on the app's dialog stack ([`super::host`]), under the app's
 //! alert dialogs and over the page.
