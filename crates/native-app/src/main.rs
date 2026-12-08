@@ -6,13 +6,19 @@
 
 mod auth;
 mod backend;
+mod browse_history;
 mod dialogs;
 mod entity;
 mod feed;
+mod game_log;
+mod instance_history_page;
+mod moderation;
 mod names;
 mod nav;
 mod notifications;
+mod player_list;
 mod roster;
+mod search;
 mod session;
 mod settings;
 mod shell;
@@ -75,10 +81,29 @@ fn main() {
                     });
                     let settings =
                         cx.new(|cx| settings::SettingsPage::new(session.clone(), window, cx));
+                    let game_log =
+                        cx.new(|cx| game_log::GameLogPage::new(session.clone(), window, cx));
+                    let player_list =
+                        cx.new(|cx| player_list::PlayerListPage::new(session.clone(), window, cx));
+                    let instance_history_page = cx.new(|cx| {
+                        instance_history_page::InstanceHistoryPage::new(session.clone(), window, cx)
+                    });
+                    let browse_history = cx.new(|cx| {
+                        browse_history::BrowseHistoryPage::new(session.clone(), window, cx)
+                    });
+                    let moderation =
+                        cx.new(|cx| moderation::ModerationPage::new(session.clone(), window, cx));
+                    let search = cx.new(|cx| search::SearchPage::new(session.clone(), window, cx));
                     let main: shell::AnyElementFactory =
                         Box::new(move |route, _, _| match route.as_ref() {
                             "feed" => feed.clone().into_any_element(),
                             "settings" => settings.clone().into_any_element(),
+                            "game-log" => game_log.clone().into_any_element(),
+                            "player-list" => player_list.clone().into_any_element(),
+                            "instance-history" => instance_history_page.clone().into_any_element(),
+                            "browse-history" => browse_history.clone().into_any_element(),
+                            "moderation" => moderation.clone().into_any_element(),
+                            "search" => search.clone().into_any_element(),
                             "notification" => notifications.clone().into_any_element(),
                             _ => gpui::div()
                                 .p(px(24.))

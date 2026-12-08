@@ -16,8 +16,14 @@
 //! seeded group (`seedData`).
 
 mod actions;
+mod events_tab;
 mod header;
+mod history_tab;
 mod info_tab;
+mod members_tab;
+mod photos_tab;
+mod posts_tab;
+mod store_tab;
 
 use std::collections::HashSet;
 use std::future::Future;
@@ -274,6 +280,19 @@ pub struct GroupDialog {
     pub(super) saved_busy: bool,
     /// `ExpandableText`'s expanded sections.
     pub(super) expanded: HashSet<&'static str>,
+    // Each tab's state; its port fills the struct in its own file.
+    #[allow(dead_code)]
+    members: members_tab::MembersState,
+    #[allow(dead_code)]
+    posts: posts_tab::PostsState,
+    #[allow(dead_code)]
+    events: events_tab::EventsState,
+    #[allow(dead_code)]
+    photos: photos_tab::PhotosState,
+    #[allow(dead_code)]
+    history: history_tab::HistoryState,
+    #[allow(dead_code)]
+    store: store_tab::StoreState,
     _session: Subscription,
 }
 
@@ -307,6 +326,12 @@ impl GroupDialog {
             saved: Vec::new(),
             saved_busy: false,
             expanded: HashSet::new(),
+            members: Default::default(),
+            posts: Default::default(),
+            events: Default::default(),
+            photos: Default::default(),
+            history: Default::default(),
+            store: Default::default(),
             _session: sub,
         };
         this.load_all(cx);
@@ -555,6 +580,12 @@ impl GroupDialog {
         let this = cx.entity();
         match self.tab.as_str() {
             "overview" => info_tab::info_tab(self, &this, window, cx),
+            "members" => members_tab::members_tab(self, &this, window, cx),
+            "posts" => posts_tab::posts_tab(self, &this, window, cx),
+            "events" => events_tab::events_tab(self, &this, window, cx),
+            "photos" => photos_tab::photos_tab(self, &this, window, cx),
+            "instance-history" => history_tab::history_tab(self, &this, window, cx),
+            "store" => store_tab::store_tab(self, &this, window, cx),
             "json" => entity_dialog_tab_content("group-dialog-json")
                 .child(EntityRawJson::new(
                     "group-dialog-raw-json",
