@@ -75,6 +75,9 @@ pub struct Shell {
     marking_all: bool,
     /// `windowAlwaysOnTop`.
     always_on_top: bool,
+    /// A tool entry picked while the window was out of reach
+    /// (`select_entry`): opened on the next render.
+    pending_tool: Option<String>,
 }
 
 /// Builds the routed page / side panel each frame.
@@ -137,6 +140,7 @@ impl Shell {
             can_mark_all: false,
             marking_all: false,
             always_on_top: false,
+            pending_tool: None,
             route: "feed".into(),
             folders: HashMap::new(),
             main,
@@ -221,6 +225,12 @@ impl Render for Shell {
             };
             (s.nav_collapsed, s.right_sidebar_open, width)
         };
+        if let Some(key) = self.pending_tool.take() {
+            let session = self.session.clone();
+            window.defer(cx, move |window, cx| {
+                crate::dialogs::tools::open_tool(&session, &key, window, cx)
+            });
+        }
         let resizing = self.resizing;
         let shell_for_resize = cx.entity().downgrade();
         let main = (self.main)(&self.route, window, cx);
@@ -440,6 +450,7 @@ impl Render for Shell {
                     .children(nav_resizer),
             )
             .child(self.status_bar(cx))
+            .children(crate::privacy_lock::overlay(&self.session, window, cx))
             .children(crate::dialogs::host::host(window, cx))
             .children(crate::entity::modal::modal_host(window, cx))
             .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))

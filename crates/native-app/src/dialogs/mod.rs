@@ -4,12 +4,14 @@
 //! Every dialog opens on the shared stack in [`host`], which the shell
 //! draws under the app's confirms and prompts (`entity::modal`).
 
+pub mod assistant;
 mod avatar;
 mod boop;
 mod group;
 /// `pub` for the shell: it renders [`host::host`] once per frame.
 pub mod host;
 pub(crate) mod instance_history;
+pub mod invite_messages;
 /// `pub` for the shell: the title bar and Ctrl+K / Ctrl+D open it.
 pub mod quick_search;
 pub mod settings_activity_filters;
@@ -29,6 +31,7 @@ pub mod side_panel_group_order;
 pub mod side_panel_tabs;
 /// `pub` for the side panel's self header, which opens it and shares `save_user`.
 pub mod social_status;
+pub mod tools;
 mod user;
 mod world;
 

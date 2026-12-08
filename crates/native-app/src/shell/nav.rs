@@ -494,10 +494,12 @@ impl Shell {
     }
 
     /// `handleSelectEntry`: a tool entry triggers its tool, others change
-    /// the route. Of the tools only the routed pages exist natively; the
-    /// dialog, folder and settings tools have no native action yet.
+    /// the route. A tool that is not a routed page opens its dialog or runs
+    /// its action on the next render (`dialogs::tools::open_tool`).
     pub(super) fn select_entry(&mut self, key: &str, cx: &mut Context<Self>) {
         if is_tool_key(key) && !ROUTE_TOOLS.contains(&key) {
+            self.pending_tool = Some(key.to_string());
+            cx.notify();
             return;
         }
         self.route = key.to_string().into();

@@ -729,12 +729,20 @@ impl Shell {
                 .px(px(4.))
                 .child(quick_search)
                 .when(notification_center, |el| el.child(bell))
-                .child(title_icon(
-                    "t-assistant",
-                    "sparkles",
-                    t("assistant.title", cx),
-                    &p,
-                ))
+                .child({
+                    let session = self.session.clone();
+                    div()
+                        .id("t-assistant-wrap")
+                        .on_click(move |_, window, cx| {
+                            crate::dialogs::assistant::open(&session, window, cx)
+                        })
+                        .child(title_icon(
+                            "t-assistant",
+                            "sparkles",
+                            t("assistant.title", cx),
+                            &p,
+                        ))
+                })
                 .child(theme_toggle)
                 .children(pin)
                 .child(title_icon(
