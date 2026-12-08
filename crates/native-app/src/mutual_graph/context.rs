@@ -36,6 +36,32 @@ pub fn set_room_scan_running(running: bool) {
     ROOM_SCAN_RUNNING.store(running, Ordering::Relaxed);
 }
 
+/// `sessionStartedRunIds` of `mutualGraphFetchService`: runs this session
+/// started.
+static SESSION_STARTED_RUNS: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+
+/// `startMutualGraphFetch`'s `sessionStartedRunIds.add(runId)` (a zero run id
+/// is not recorded).
+pub fn record_fetch_started(run_id: u64) {
+    if run_id == 0 {
+        return;
+    }
+    let mut runs = SESSION_STARTED_RUNS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !runs.contains(&run_id) {
+        runs.push(run_id);
+    }
+}
+
+/// `wasMutualGraphFetchStartedInThisSession`.
+pub fn was_fetch_started_in_this_session(run_id: u64) -> bool {
+    SESSION_STARTED_RUNS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(&run_id)
+}
+
 /// `buildMutualFriendsCoverage`'s date parser.
 fn parse_time_ms(value: &str) -> Option<f64> {
     vrcx_0_native_kit::dates::parse_date(value).map(|ts| ts.as_millisecond() as f64)
@@ -372,6 +398,16 @@ mod tests {
         assert!(coverage_needs_build(10, 4));
         assert!(!coverage_needs_build(10, 5));
         assert!(coverage_needs_build(1, 0));
+    }
+
+    #[test]
+    fn started_runs_are_remembered() {
+        assert!(!was_fetch_started_in_this_session(9_001));
+        record_fetch_started(9_001);
+        record_fetch_started(9_001);
+        record_fetch_started(0);
+        assert!(was_fetch_started_in_this_session(9_001));
+        assert!(!was_fetch_started_in_this_session(0));
     }
 
     #[test]

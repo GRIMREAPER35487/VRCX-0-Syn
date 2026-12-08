@@ -19,8 +19,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, AnyElement, App, Context, Entity, FocusHandle,
-    FontWeight, Global, KeyDownEvent, MouseButton, SharedString, Subscription, Task, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Global, SharedString,
+    Subscription, Task, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
@@ -31,8 +31,9 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::{
-    hint_tooltip, Align, DropdownMenu, HoverCard, MenuItem, Side, Tooltip,
+    hint_tooltip, Align, DialogHandle, DropdownMenu, HoverCard, MenuItem, Side, Tooltip,
 };
+use vrcx_0_native_kit::panels::Sheet;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{text, theme};
@@ -47,10 +48,6 @@ use crate::entity::location::Location;
 use crate::entity::text::date_prefs;
 use crate::session::{MarkAllRowState, Session};
 
-/// The title bar the overlay leaves uncovered.
-const TITLE_BAR: f32 = 32.;
-/// `sm:p-4` of the inset viewport.
-const INSET: f32 = 16.;
 /// `sm:max-w-[40rem]`.
 const MAX_WIDTH: f32 = 640.;
 
@@ -59,6 +56,10 @@ const MAX_WIDTH: f32 = 640.;
 struct CenterGlobal {
     session: Entity<Session>,
     open: bool,
+    /// The sheet's open state while `open`: Escape, the backdrop and the
+    /// header's close button close it, and the next frame mirrors that into
+    /// `open`.
+    handle: Option<DialogHandle>,
     /// Opened since the last frame: the drawer refreshes.
     refresh: bool,
     drawer: Option<Entity<Drawer>>,
@@ -73,6 +74,7 @@ pub fn install(session: &Entity<Session>, cx: &mut App) {
     cx.set_global(CenterGlobal {
         session: session.clone(),
         open: false,
+        handle: None,
         refresh: false,
         drawer: None,
     });
@@ -95,6 +97,7 @@ pub fn set_open(open: bool, cx: &mut App) {
         }
         let g = cx.global_mut::<CenterGlobal>();
         g.open = open;
+        g.handle = open.then(|| DialogHandle::new(true));
         g.refresh = open;
         cx.refresh_windows();
     }
@@ -113,6 +116,14 @@ pub fn drawer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     }
     let session = g.session.clone();
     let existing = g.drawer.clone();
+    let handle = g.handle.clone().filter(DialogHandle::is_open);
+    let Some(handle) = handle else {
+        // Closed by Escape, the backdrop or the close button.
+        let g = cx.global_mut::<CenterGlobal>();
+        g.open = false;
+        g.handle = None;
+        return None;
+    };
     let drawer = match existing {
         Some(drawer) => drawer,
         None => {
@@ -125,6 +136,7 @@ pub fn drawer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             drawer
         }
     };
+    drawer.update(cx, |d, _| d.handle = handle);
     if std::mem::take(&mut cx.global_mut::<CenterGlobal>().refresh) {
         drawer.update(cx, |d, cx| d.refresh(cx));
     }
@@ -135,8 +147,7 @@ pub fn drawer(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 
 struct Drawer {
     page: Entity<NotificationsPage>,
-    focus: FocusHandle,
-    focus_pending: bool,
+    handle: DialogHandle,
     /// A queue-ready countdown is on screen: redraw every second.
     ticking: bool,
     last_tick: Instant,
@@ -162,8 +173,7 @@ impl Drawer {
         });
         Self {
             page,
-            focus: cx.focus_handle(),
-            focus_pending: true,
+            handle: DialogHandle::new(true),
             ticking: false,
             last_tick: Instant::now(),
             _tick: tick,
@@ -173,83 +183,24 @@ impl Drawer {
 
     /// Opened again: `refreshVrcNotificationsForCurrentUser`.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.focus_pending = true;
         self.page.update(cx, |page, cx| page.refresh(cx));
     }
 }
 
 impl gpui::Render for Drawer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        if std::mem::take(&mut self.focus_pending) {
-            self.focus.focus(window, cx);
-        }
         let page = self.page.clone();
-        let (panel, ticking) = page.update(cx, |page, pcx| page.render_drawer(window, pcx));
+        let (header, list, ticking) = page.update(cx, |page, pcx| page.render_drawer(window, pcx));
         self.ticking = ticking;
 
-        let p = theme(cx).palette().clone();
-        // The kit sheet's geometry: `max-w-[640px]`, and `variant="inset"`
-        // only from `sm` (640px) up.
-        let css_width = vrcx_0_native_kit::scale::css(viewport.width);
-        let width = (css_width - 48.).min(MAX_WIDTH);
-        let inset = css_width >= 640.;
-        let backdrop = div()
-            .id("notification-center-backdrop")
-            .occlude()
-            .absolute()
-            .top(px(TITLE_BAR))
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .bg(gpui::black().opacity(0.32))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| set_open(false, cx));
-        let popup = div()
-            .id("notification-center-popup")
-            .occlude()
-            .absolute()
-            .map(|el| {
-                if inset {
-                    el.top(px(TITLE_BAR + INSET))
-                        .right(px(INSET))
-                        .bottom(px(INSET))
-                        .rounded(px(18.))
-                        .border_1()
-                } else {
-                    el.top(px(TITLE_BAR)).right_0().bottom_0().border_l_1()
-                }
-            })
-            .w(px(width.max(0.)))
-            .flex()
-            .flex_col()
-            .overflow_hidden()
-            .border_color(p.get("border"))
-            .bg(p.get("popover"))
-            .text_color(p.get("popover-foreground"))
-            .text_size(px(text::BASE))
-            .line_height(px(text::BASE_LINE))
-            .shadow_lg()
-            .child(panel);
-
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("notification-center")
-                    .track_focus(&self.focus)
-                    .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
-                        if ev.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                            set_open(false, cx);
-                        }
-                    }))
-                    .relative()
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .child(backdrop)
-                    .child(popup),
-            ),
-        )
-        .with_priority(1)
+        // `SheetContent variant="inset" showCloseButton={false}
+        // sm:max-w-[40rem] p-0 gap-0` holding the `SheetHeader` and the list.
+        Sheet::new(&self.handle, t("side_panel.notification_center.title", cx))
+            .inset()
+            .no_close_button()
+            .max_width(MAX_WIDTH)
+            .header(header)
+            .content(div().flex().flex_col().flex_1().min_h(px(0.)).child(list))
     }
 }
 
@@ -1747,10 +1698,14 @@ impl NotificationsPage {
             .into_any_element()
     }
 
-    /// The drawer's contents (`SheetContent`): the header and the list.
-    /// Returns whether a queue-ready countdown is showing, which needs a
+    /// The drawer's contents (`SheetContent`): the header, the list and
+    /// whether a queue-ready countdown is showing, which needs a
     /// redraw every second.
-    fn render_drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, bool) {
+    fn render_drawer(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, AnyElement, bool) {
         self.last_render = Instant::now();
         self.sync_revision(cx);
         self.missing.borrow_mut().clear();
@@ -1769,14 +1724,6 @@ impl NotificationsPage {
             self.fetch_profiles(missing, cx);
         }
         self.fetch_media(cx);
-        let panel = div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_h(px(0.))
-            .child(header)
-            .child(list)
-            .into_any_element();
-        (panel, ticking)
+        (header, list, ticking)
     }
 }

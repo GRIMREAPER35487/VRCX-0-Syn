@@ -163,6 +163,18 @@ pub fn close(id: &'static str, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// Closes every app dialog, busy or not (the harness, between cases).
+#[cfg(feature = "harness")]
+pub fn close_all(window: &mut Window, cx: &mut App) {
+    while let Some(id) = cx
+        .try_global::<AppDialogs>()
+        .and_then(|d| d.stack.last())
+        .map(|e| e.id)
+    {
+        close(id, window, cx);
+    }
+}
+
 /// Closes the top dialog (Escape), unless it is busy.
 pub fn close_top(window: &mut Window, cx: &mut App) {
     if let Some(id) = cx

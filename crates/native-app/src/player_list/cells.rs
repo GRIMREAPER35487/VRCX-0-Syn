@@ -278,6 +278,16 @@ pub fn flags(row: &Row, cx: &App) -> AnyElement {
             None,
         ));
     }
+    if row.is_master {
+        out.push(flag(
+            id("master"),
+            "crown",
+            t("view.player_list.label.instance_master", cx),
+            amber,
+            false,
+            None,
+        ));
+    }
     if row.is_moderator {
         out.push(flag(
             id("moderator"),

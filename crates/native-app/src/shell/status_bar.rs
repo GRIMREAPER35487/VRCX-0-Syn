@@ -2506,10 +2506,24 @@ fn normalize_utc_hour(value: f64) -> i32 {
 }
 
 /// `parseClockOffset`: a saved entry is `{ offset }`, `{ timezone }`, a
-/// number, an hour string or `UTC+h[:mm]`. A zone name (an old IANA entry)
-/// needs the time zone database the web app gets from `Intl`, so it reads
-/// as UTC.
+/// number, an hour string, `UTC+h[:mm]` or a zone name (an old IANA entry),
+/// which resolves to its current offset.
 fn parse_clock_offset(entry: &Value) -> i32 {
+    parse_clock_offset_at(entry, jiff::Timestamp::now())
+}
+
+/// The `Intl` `longOffset` branch: the zone's offset at `now` in hours (with
+/// minutes as a fraction, then normalized), 0 for an unknown zone.
+fn zone_offset_hours(name: &str, now: jiff::Timestamp) -> i32 {
+    let Ok(zone) = jiff::tz::TimeZone::get(name) else {
+        return 0;
+    };
+    let seconds = zone.to_offset(now).seconds();
+    normalize_utc_hour(f64::from(seconds) / 3600.)
+}
+
+/// `parseClockOffset` at a given instant.
+fn parse_clock_offset_at(entry: &Value, now: jiff::Timestamp) -> i32 {
     let value = match entry {
         Value::Object(map) => map.get("offset").or_else(|| map.get("timezone")),
         other => Some(other),
@@ -2523,12 +2537,12 @@ fn parse_clock_offset(entry: &Value) -> i32 {
             }
             let upper = text.to_ascii_uppercase();
             let Some(rest) = upper.strip_prefix("UTC") else {
-                return 0;
+                return zone_offset_hours(text, now);
             };
             let (sign, rest) = match rest.chars().next() {
                 Some('+') => (1., &rest[1..]),
                 Some('-') => (-1., &rest[1..]),
-                _ => return 0,
+                _ => return zone_offset_hours(text, now),
             };
             let mut parts = rest.splitn(2, ':');
             let hours = parts.next().and_then(|h| h.parse::<u32>().ok());
@@ -2537,7 +2551,7 @@ fn parse_clock_offset(entry: &Value) -> i32 {
                 (Some(h), Some(m)) if rest.len() <= 5 => {
                     normalize_utc_hour(sign * (f64::from(h) + f64::from(m) / 60.))
                 }
-                _ => 0,
+                _ => zone_offset_hours(text, now),
             }
         }
         _ => 0,
@@ -2842,7 +2856,7 @@ fn mutual_graph_visible(status: &str, owner: &str, current_user: &str) -> bool {
 static MUTUAL_RUN_TOASTS: Mutex<(u64, u64)> = Mutex::new((0, 0));
 
 /// `MutualGraphRunToasts`' effect: the toast a run's status earns, once per
-/// run and only for a run seen running.
+/// run and only for a run seen running or started in this session.
 fn mutual_run_toast(
     seen: &mut (u64, u64),
     run_id: u64,
@@ -2856,7 +2870,10 @@ fn mutual_run_toast(
         seen.0 = run_id;
         return None;
     }
-    if seen.0 != run_id || seen.1 == run_id {
+    if (seen.0 != run_id
+        && !crate::mutual_graph::context::was_fetch_started_in_this_session(run_id))
+        || seen.1 == run_id
+    {
         return None;
     }
     let (kind, key) = match status {
@@ -3473,8 +3490,35 @@ mod segment_tests {
         assert_eq!(parse_clock_offset(&json!("+3")), 3);
         assert_eq!(parse_clock_offset(&json!(99)), 14);
         assert_eq!(parse_clock_offset(&json!(-40)), -12);
-        assert_eq!(parse_clock_offset(&json!("Asia/Tokyo")), 0);
+        assert_eq!(parse_clock_offset(&json!("Asia/Tokyo")), 9);
+        assert_eq!(parse_clock_offset(&json!("Not/AZone")), 0);
         assert_eq!(parse_clock_offset(&json!(null)), 0);
+    }
+
+    #[test]
+    fn zone_names_resolve_to_their_current_offset() {
+        let winter: jiff::Timestamp = "2024-01-15T12:00:00Z".parse().unwrap();
+        let summer: jiff::Timestamp = "2024-07-15T12:00:00Z".parse().unwrap();
+        let new_york = json!({"timezone": "America/New_York"});
+        // DST aware.
+        assert_eq!(parse_clock_offset_at(&new_york, winter), -5);
+        assert_eq!(parse_clock_offset_at(&new_york, summer), -4);
+        assert_eq!(parse_clock_offset_at(&json!("Europe/London"), winter), 0);
+        assert_eq!(parse_clock_offset_at(&json!("Europe/London"), summer), 1);
+        // GMT+5:30 rounds half up, like Math.round.
+        assert_eq!(parse_clock_offset_at(&json!("Asia/Kolkata"), winter), 6);
+        // GMT-3:30 is -3.5, which Math.round takes to -3.
+        assert_eq!(
+            parse_clock_offset_at(&json!("America/St_Johns"), winter),
+            -3
+        );
+        // Past the clamp.
+        assert_eq!(
+            parse_clock_offset_at(&json!("Pacific/Kiritimati"), winter),
+            14
+        );
+        assert_eq!(parse_clock_offset_at(&json!("Etc/UTC"), winter), 0);
+        assert_eq!(parse_clock_offset_at(&json!("UTC+abc"), winter), 0);
     }
 
     #[test]

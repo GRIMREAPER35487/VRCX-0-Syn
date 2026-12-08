@@ -165,6 +165,7 @@ pub async fn start_fetch(
         .await
         .ok_or_else(|| "runtime stopped".to_string())?
         .and_then(|v| FetchStatus::from_value(&v).ok_or_else(|| "bad status".to_string()))
+        .inspect(|status| super::context::record_fetch_started(status.run_id))
 }
 
 /// `appMutualGraphFetchCancel`.

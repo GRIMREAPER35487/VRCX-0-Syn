@@ -17,6 +17,8 @@ mod rows;
 mod tracker;
 mod translation;
 
+#[cfg(feature = "harness")]
+pub use center::set_open;
 pub use center::{drawer, install, toggle};
 
 use std::cell::RefCell;

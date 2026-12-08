@@ -1035,17 +1035,7 @@ impl ActivityPage {
             .photos
             .get(&view.key)
             .filter(|photos| photos.total > 0)
-            .map(|photos| {
-                self.photo_strip(
-                    &view.key,
-                    &visit.world_name,
-                    photos,
-                    limits,
-                    &style,
-                    act,
-                    cx,
-                )
-            });
+            .map(|photos| self.photo_strip(&view.key, photos, limits, &style, act, cx));
         let mut strip_below = None;
         let mut strip_beside = None;
         if let Some(strip) = strip {
@@ -1214,7 +1204,6 @@ impl ActivityPage {
     fn photo_strip(
         &self,
         visit_key: &str,
-        world_name: &str,
         photos: &ScreenshotWindowImages,
         limits: DensityLimits,
         style: &DensityStyle,
@@ -1228,8 +1217,12 @@ impl ActivityPage {
         let height = style.photo * 9. / 16.;
         let mut row = div().flex().flex_wrap().min_w_0().gap(px(6.));
         for image in shown {
-            let path = image.path.clone();
-            let title = world_name.to_string();
+            let content = crate::dialogs::image_viewer::Content {
+                url: image.path.clone(),
+                source_path: image.path.clone(),
+                file_name: image.file_name.clone(),
+                ..Default::default()
+            };
             let failed = icon("image", 16., muted);
             let body: AnyElement = match self.journey.thumbs.get(&image.path) {
                 Some(Thumb::Ready(url)) => RemoteImage::new(url.clone())
@@ -1261,7 +1254,7 @@ impl ActivityPage {
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.9))
                     .on_click(move |_, window, cx| {
-                        actions::image_preview((path.clone(), title.clone()), window, cx)
+                        crate::dialogs::image_viewer::open_with(content.clone(), None, window, cx);
                     })
                     .child(body),
             );

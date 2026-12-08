@@ -413,6 +413,9 @@ impl FriendListPage {
             let _ = this.update(cx, |page, cx| {
                 match result {
                     Ok(status) => {
+                        if let Some(id) = status.get("runId").and_then(|v| v.as_u64()) {
+                            crate::mutual_graph::context::record_fetch_started(id);
+                        }
                         page.mutual_local = Some(status);
                         toast(
                             ToastKind::Info,

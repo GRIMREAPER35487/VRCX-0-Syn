@@ -87,6 +87,8 @@ impl LogsPanel {
         let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
         let columns = Self::columns(&session, cx);
         let table = cx.new(|_| DataTableState::new(columns, Vec::new()));
+        let page_size = super::table::start_page_size(&session, cx);
+        table.update(cx, |t, _| t.set_page_size(page_size));
         let store = {
             let state = table.read(cx);
             TableStore::new("group-moderation:logs", &state.column_ids()[..], state)
@@ -680,7 +682,7 @@ impl LogsPanel {
             ..Default::default()
         };
         DataTable::new("gm-logs-table", &self.table)
-            .page_sizes([10, 25, 50, 100])
+            .page_sizes(super::table::page_sizes(&self.session, cx))
             .empty_text(t("dialog.group.empty.no_rows", cx))
             .row_menu(move |row, cx| {
                 let user_id = log_target_user_id(row);

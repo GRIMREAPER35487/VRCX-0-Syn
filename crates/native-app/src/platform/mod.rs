@@ -10,7 +10,28 @@
 //! ([`request_focus`], [`request_tray_notify`], [`request_tray_refresh`])
 //! post a [`PlatformEvent`] from any thread.
 
+pub mod app_update;
 pub mod autostart;
+
+/// The app version: `src-tauri/tauri.conf.json`'s `version`, which
+/// `scripts/prepare-release-version.ts` sets for every release (the native
+/// crate's own `CARGO_PKG_VERSION` is not the app's).
+pub fn app_version() -> &'static str {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| {
+        serde_json::from_str::<serde_json::Value>(include_str!(
+            "../../../../src-tauri/tauri.conf.json"
+        ))
+        .ok()
+        .and_then(|conf| conf.get("version")?.as_str().map(str::to_string))
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+    })
+}
+
+/// Whether the native build checks for and installs updates. Off until the
+/// release installers ship the native app: the release manifests point at the
+/// WebView build's installer, which must not replace a native install.
+pub const NATIVE_UPDATES_SHIPPED: bool = false;
 pub mod background_tasks;
 pub mod deep_link;
 pub mod desktop_notifier;
@@ -22,6 +43,7 @@ pub mod taskbar;
 pub mod tray;
 pub mod tray_shortcut;
 pub mod tray_shortcut_dialog;
+pub mod updater;
 pub mod window_control;
 // Kept ready for when the kit sizes in `rems` (see the module docs).
 #[allow(dead_code)]

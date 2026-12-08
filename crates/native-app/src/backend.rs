@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::mpsc;
 use vrcx_0_application_core::{
-    NoopUpdaterPort, RuntimeEventSink, RuntimeTask, RuntimeTaskExecutor, RuntimeTaskHandle,
+    RuntimeEventSink, RuntimeTask, RuntimeTaskExecutor, RuntimeTaskHandle,
     RuntimeVrchatAuthFailurePayload, TaskJoinFuture, TokioTaskHandle,
 };
 use vrcx_0_platform::app_paths::resolve_app_data_dir;
@@ -48,16 +48,25 @@ impl Backend {
         let _guard = handle.enter();
         let app_data_dir = resolve_app_data_dir().map_err(|e| format!("data directory: {e}"))?;
         let image_cache_dir = app_data_dir.current_dir.join("native-image-cache");
+        let updater_port = Arc::new(crate::platform::updater::NativeUpdaterPort::new(
+            &app_data_dir.current_dir.join("native-cache"),
+            crate::platform::app_version(),
+        ));
         let executor = Arc::new(HandleExecutor(handle.clone()));
         let host = DesktopRuntimeHostState::new(DesktopRuntimeHostOptions {
             realtime_origin: "http://tauri.localhost".into(),
             launched_from_autostart: crate::platform::launch::launched_from_autostart(),
             app_data_dir,
-            app_version: env!("CARGO_PKG_VERSION").into(),
-            app_update_build_label: String::new(),
-            app_update_build_badge: String::new(),
-            app_update_check_disabled: true,
-            updater_port: Arc::new(NoopUpdaterPort),
+            app_version: crate::platform::app_version().into(),
+            // `app_update_build_label` / `_badge` / `_check_disabled` of
+            // src-tauri's setup, with the native gate on top.
+            app_update_build_label: crate::platform::app_update::build_label(),
+            app_update_build_badge: option_env!("VRCX_0_BUILD_BADGE")
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+            app_update_check_disabled: crate::platform::app_update::update_check_disabled(),
+            updater_port: updater_port.clone(),
             database_maintenance_cache_dir: None,
             task_executor: executor,
         })
@@ -73,9 +82,22 @@ impl Backend {
         host.start_data_services();
         host.start_game_services();
         host.start_desktop_services();
+        let host = Arc::new(host);
+        // The installer exits the process: stop the runtime first, as
+        // `Backend::shutdown` does on a normal quit.
+        let (hook_host, hook_runtime) = (host.clone(), handle.clone());
+        updater_port.set_before_exit(move || {
+            let _guard = hook_runtime.enter();
+            hook_host.stop_for_application_exit("application-exit", || {
+                hook_runtime.block_on(async {
+                    hook_host.shutdown_telemetry_flush().await;
+                    hook_host.leave_feed_logger().await;
+                });
+            });
+        });
         Ok((
             Self {
-                host: Arc::new(host),
+                host,
                 runtime: handle,
                 image_cache_dir,
             },

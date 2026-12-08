@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, FontWeight, SharedString, WeakEntity};
+use gpui::{div, prelude::*, App, Entity, FontWeight, SharedString, WeakEntity};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::data_table::Column;
@@ -24,6 +24,47 @@ use super::ui::status_badge;
 use super::workspace::Workspace;
 use crate::entity::actions;
 use crate::entity::text::TimestampText;
+use crate::session::Session;
+
+/// `GROUP_MODERATION_DEFAULT_PAGE_SIZE`.
+const DEFAULT_PAGE_SIZE: usize = 25;
+/// `GROUP_MODERATION_DEFAULT_PAGE_SIZES`.
+const DEFAULT_PAGE_SIZES: [usize; 4] = [10, 25, 50, 100];
+
+/// `useGroupModerationTable`'s `pageSizes`: the positive numbers of the
+/// `tablePageSizes` preference, else the defaults.
+pub fn page_sizes(session: &Entity<Session>, cx: &App) -> Vec<usize> {
+    let options: Vec<usize> = session
+        .read(cx)
+        .preferences
+        .get("tablePageSizes")
+        .and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_f64)
+                .filter(|n| n.is_finite() && *n > 0.)
+                .map(|n| n as usize)
+                .collect()
+        })
+        .unwrap_or_default();
+    if options.is_empty() {
+        DEFAULT_PAGE_SIZES.to_vec()
+    } else {
+        options
+    }
+}
+
+/// The starting page size: the `tablePageSize` preference when positive,
+/// else 25.
+pub fn start_page_size(session: &Entity<Session>, cx: &App) -> usize {
+    session
+        .read(cx)
+        .preferences
+        .get("tablePageSize")
+        .and_then(Value::as_f64)
+        .filter(|n| *n > 0.)
+        .map_or(DEFAULT_PAGE_SIZE, |n| n as usize)
+}
 
 /// What the cells read while they are drawn.
 #[derive(Default)]

@@ -68,8 +68,12 @@ fn meets(requirement: Option<Requirement>) -> bool {
         // The native runtime always ingests the game log.
         Some(Requirement::GameLogIngest) => true,
         // The native app has no updater: it is an update-check-disabled build.
-        Some(Requirement::UpdateCheckDisabledBuild) => true,
-        Some(Requirement::UpdateCheckEnabledBuild) => false,
+        Some(Requirement::UpdateCheckDisabledBuild) => {
+            crate::platform::app_update::update_check_disabled()
+        }
+        Some(Requirement::UpdateCheckEnabledBuild) => {
+            !crate::platform::app_update::update_check_disabled()
+        }
         None => true,
     }
 }

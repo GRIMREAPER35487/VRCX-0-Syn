@@ -397,6 +397,10 @@ pub struct Sheet {
     title: SharedString,
     description: Option<SharedString>,
     body: Option<AnyElement>,
+    /// Replaces the default title/description `SheetHeader`.
+    header: Option<AnyElement>,
+    /// Laid straight into the popup (`p-0`, no `SheetPanel`).
+    content: Option<AnyElement>,
     footer: Vec<AnyElement>,
     side: SheetSide,
     close_button: bool,
@@ -411,6 +415,8 @@ impl Sheet {
             title: title.into(),
             description: None,
             body: None,
+            header: None,
+            content: None,
             footer: Vec::new(),
             side: SheetSide::Right,
             close_button: true,
@@ -425,6 +431,19 @@ impl Sheet {
     /// The scrolling panel (`SheetPanel`).
     pub fn body(mut self, body: impl IntoElement) -> Self {
         self.body = Some(body.into_any_element());
+        self
+    }
+    /// A custom `SheetHeader` in place of the title and description (its own
+    /// padding and borders; the title passed to `new` is then unused).
+    pub fn header(mut self, header: impl IntoElement) -> Self {
+        self.header = Some(header.into_any_element());
+        self
+    }
+    /// `SheetContent className="p-0"` with children placed directly in the
+    /// popup: no `SheetPanel` padding or scroll, the popup clips its content
+    /// to its rounded corners.
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
         self
     }
     /// Footer buttons, in reading order (they sit on the right).
@@ -477,26 +496,31 @@ impl RenderOnce for Sheet {
         // `variant="inset"` applies from `sm` up (`sm:p-4`, `sm:rounded-2xl`).
         let inset = self.inset && css_width >= 640.;
         let has_body = self.body.is_some();
-        let header = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .p(px(24.))
-            .when(has_body, |el| el.pb(px(12.)))
-            .child(
-                div()
-                    .text_size(px(20.))
-                    .line_height(px(20.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.title),
-            )
-            .when_some(self.description, |el, text| {
-                el.child(
-                    text_sm(div())
-                        .text_color(p.get("muted-foreground"))
-                        .child(text),
+        let clip = self.content.is_some();
+        let header = match self.header {
+            Some(custom) => custom,
+            None => div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .p(px(24.))
+                .when(has_body, |el| el.pb(px(12.)))
+                .child(
+                    div()
+                        .text_size(px(20.))
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(self.title),
                 )
-            });
+                .when_some(self.description, |el, text| {
+                    el.child(
+                        text_sm(div())
+                            .text_color(p.get("muted-foreground"))
+                            .child(text),
+                    )
+                })
+                .into_any_element(),
+        };
         let body = self.body.map(|body| {
             div()
                 .id("sheet-panel")
@@ -570,6 +594,7 @@ impl RenderOnce for Sheet {
             .w(px(width))
             .flex()
             .flex_col()
+            .when(clip, |el| el.overflow_hidden())
             .bg(p.get("popover"))
             .text_color(p.get("popover-foreground"))
             .text_size(px(text::BASE))
@@ -578,6 +603,7 @@ impl RenderOnce for Sheet {
             .shadow(shadow_lg_5(dark))
             .child(header)
             .children(body)
+            .children(self.content)
             .children(footer)
             .children(close);
 

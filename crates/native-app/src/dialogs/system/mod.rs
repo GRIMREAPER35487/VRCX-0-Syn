@@ -20,7 +20,7 @@
 
 mod about;
 mod changelog;
-mod changelog_model;
+pub(crate) mod changelog_model;
 mod data_dir_cleanup;
 pub mod database_upgrade;
 mod open_source;
@@ -96,9 +96,8 @@ pub fn report_sqlite_error(message: &str, cx: &mut App) -> bool {
 /// update), `DataDirCleanupHost` (the folder change result and the cleanup
 /// offer), `ProfileRestoreResultHost` (the result of the last profile
 /// restore), the startup registry backup maintenance
-/// (`runStartupMaintenance`) and `UpdateAvailableToastHost`, which has
-/// nothing to show in this build (its updates are disabled, so
-/// `shouldShowUpdateUi` is never true).
+/// (`runStartupMaintenance`). `UpdateAvailableToastHost` is
+/// `platform::app_update::sync_toast`, driven by the update events.
 ///
 /// Nothing here changes data until the user answers a prompt; the registry
 /// maintenance may write a registry backup file, as the web's does.
@@ -130,7 +129,7 @@ pub fn open_about(session: &Entity<Session>, window: &mut Window, cx: &mut App) 
     about::open(session, window, cx);
 }
 
-/// `UpdaterDialog` (the update-check-disabled build's variant).
+/// `UpdaterDialog`.
 pub fn open_updater(window: &mut Window, cx: &mut App) {
     updater::open(window, cx);
 }

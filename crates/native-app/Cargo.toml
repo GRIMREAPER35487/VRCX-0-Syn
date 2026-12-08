@@ -27,6 +27,11 @@ vrcx-0-mcp = { path = "../mcp" }
 vrcx-0-application-activity = { path = "../application-activity" }
 vrcx-0-application-core = { path = "../application-core" }
 vrcx-0-application-game = { path = "../application-game" }
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
+minisign-verify = "0.3"
+reqwest = { workspace = true, features = ["socks"] }
+semver = { workspace = true }
+url = { version = "2", features = ["serde"] }
 vrcx-0-contracts = { path = "../contracts" }
 vrcx-0-core = { path = "../core" }
 vrcx-0-host-desktop = { path = "../host-desktop" }
@@ -42,4 +47,10 @@ image = { workspace = true }
 raw-window-handle = "0.6"
 tauri-winrt-notification = "0.8.1"
 tray-icon = { version = "0.27", default-features = false }
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
+
+[features]
+# `vrcx-0-native --harness <out-dir>`: opens every route, settings tab and
+# dialog on a fixture session (no backend, no network), records panics and
+# saves a screenshot per case. See src/harness/mod.rs.
+harness = ["gpui/test-support"]

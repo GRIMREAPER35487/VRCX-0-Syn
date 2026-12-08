@@ -124,6 +124,8 @@ impl Workspace {
         for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
             let cols = columns(tab, selectable(tab), tab != Tab::Members, &ws, &shared, cx);
             let table = cx.new(|_| DataTableState::new(cols, Vec::new()));
+            let page_size = super::table::start_page_size(&session, cx);
+            table.update(cx, |t, _| t.set_page_size(page_size));
             let state = table.read(cx);
             stores.insert(
                 tab,
@@ -898,7 +900,7 @@ impl Workspace {
         if tab == Tab::Members {
             table = table.unpaginated().virtualized();
         } else {
-            table = table.page_sizes([10, 25, 50, 100]);
+            table = table.page_sizes(super::table::page_sizes(&self.session, cx));
         }
         if self.can_view_logs() {
             let page = cx.weak_entity();

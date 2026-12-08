@@ -1,11 +1,12 @@
 //! `AppTitleBar`: the title bar over the shell.
 
 use crate::entity::modal::{confirm, Confirm};
-use gpui::{Hsla, MouseButton};
+use gpui::{Animation, AnimationExt, Hsla, MouseButton};
 use serde_json::{json, Value};
 use vrcx_0_application::social::plan_mark_all_seen;
 use vrcx_0_contracts::notifications::NotificationListQueryInput;
 use vrcx_0_native_kit::components::{kbd, Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::dates::{format_date_filter, DateFilter, DatePrefs};
 use vrcx_0_native_kit::i18n::t_with;
 use vrcx_0_native_kit::overlay::{Align, ContextMenu, HoverCard};
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
@@ -277,6 +278,225 @@ const TICK: std::time::Duration = std::time::Duration::from_millis(500);
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
 /// The safety-net re-read.
 const FALLBACK: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `DOWNLOAD_PILL_COLLAPSED_WIDTH_PX` / `DOWNLOAD_PILL_EXPANDED_WIDTH_PX`.
+const DOWNLOAD_PILL_COLLAPSED_WIDTH: f32 = 60.;
+const DOWNLOAD_PILL_EXPANDED_WIDTH: f32 = 140.;
+
+/// `formatUpdateReleaseDate`: the date, `-` when unset and the text itself
+/// when it is not a date.
+fn format_update_release_date(value: &str, prefs: &DatePrefs) -> String {
+    if value.is_empty() {
+        return "-".into();
+    }
+    match format_date_filter(value, DateFilter::Date, prefs).as_str() {
+        "-" => value.to_string(),
+        formatted => formatted.to_string(),
+    }
+}
+
+/// `formatUpdateDownloadSize`: whole megabytes.
+fn format_update_download_size(downloaded_bytes: u64) -> String {
+    if downloaded_bytes == 0 {
+        return "0 MB".into();
+    }
+    format!("{} MB", (downloaded_bytes as f64 / (1024. * 1024.)).round())
+}
+
+/// `TitleBarUpdateButton`: the update button in its hover card, a pill with
+/// the download size and progress while the update downloads.
+fn update_button(
+    state: &crate::platform::app_update::State,
+    prefs: DatePrefs,
+    p: &Palette,
+    cx: &App,
+) -> AnyElement {
+    use crate::platform::app_update::Phase;
+
+    let release = state.latest_release.clone();
+    let matching = state.has_matching_download();
+    let downloaded = state.phase == Phase::Downloaded && matching;
+    let downloading = state.phase == Phase::Downloading && matching;
+    let percent = state.download_progress.min(100);
+    let (bg, fg, hover) = if downloaded {
+        (
+            p.get("primary"),
+            p.get("primary-foreground"),
+            p.get("primary/80"),
+        )
+    } else {
+        (
+            p.get("secondary"),
+            p.get("secondary-foreground"),
+            p.get("secondary-hover"),
+        )
+    };
+    let label = t("nav_menu.update", cx);
+    let muted = p.get("muted-foreground");
+    let button = div()
+        .id(if downloading {
+            "t-update-pill"
+        } else {
+            "t-update"
+        })
+        .flex()
+        .flex_none()
+        .h(px(24.))
+        .overflow_hidden()
+        .rounded(radius_md())
+        .bg(bg)
+        .text_color(fg)
+        .hover(move |s| s.bg(hover))
+        .cursor_pointer()
+        .text_size(px(text::XS))
+        .font_weight(FontWeight::MEDIUM)
+        .on_click(move |_, window, cx| {
+            // `autoDownloadState === 'downloading'` opens the dialog;
+            // otherwise install (or open the release page).
+            if crate::platform::app_update::state(cx).phase == Phase::Downloading {
+                crate::dialogs::system::open_updater(window, cx);
+            } else {
+                crate::platform::app_update::open_or_install_latest(cx);
+            }
+        });
+    let button = if downloading {
+        button
+            .flex_col()
+            .items_stretch()
+            .justify_center()
+            .gap(px(2.))
+            .px(px(8.))
+            .py(px(2.))
+            .child(
+                div()
+                    .flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.))
+                    .text_size(px(8.))
+                    .line_height(px(8.))
+                    .whitespace_nowrap()
+                    .child(div().font_weight(FontWeight::MEDIUM).child(label))
+                    .child(
+                        div()
+                            .text_color(muted)
+                            .child(format_update_download_size(state.downloaded_bytes)),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .h(px(2.))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(p.alpha("muted", 70.))
+                    .child(
+                        div()
+                            .h_full()
+                            .rounded_full()
+                            .w(gpui::relative(percent as f32 / 100.))
+                            .bg(p.get("primary")),
+                    ),
+            )
+            // `transition-[width] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]`:
+            // the pill grows from 60px to 140px.
+            .with_animation(
+                "t-update-pill-grow",
+                Animation::new(std::time::Duration::from_millis(300)),
+                |el, delta| {
+                    let eased = 1. - (1. - delta).powi(5);
+                    el.w(px(DOWNLOAD_PILL_COLLAPSED_WIDTH
+                        + (DOWNLOAD_PILL_EXPANDED_WIDTH
+                            - DOWNLOAD_PILL_COLLAPSED_WIDTH)
+                            * eased))
+                },
+            )
+            .into_any_element()
+    } else {
+        button
+            .items_center()
+            .gap(px(6.))
+            .px(px(8.))
+            .child(label)
+            .into_any_element()
+    };
+
+    let title = release
+        .as_ref()
+        .map(|r| r.title.clone())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| t("dialog.system.label.vrcx_0_update", cx).to_string());
+    let rows: Vec<(SharedString, String)> = vec![
+        (
+            t("message.vrcx_updater.current_version", cx),
+            release
+                .as_ref()
+                .map(|r| r.current_version.clone())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "-".into()),
+        ),
+        (
+            t("message.vrcx_updater.latest_version", cx),
+            release
+                .as_ref()
+                .map(|r| r.latest_version.clone())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| "-".into()),
+        ),
+        (
+            t("message.vrcx_updater.released", cx),
+            format_update_release_date(
+                release.as_ref().map_or("", |r| r.published_at.as_str()),
+                &prefs,
+            ),
+        ),
+    ];
+    let progress_row = downloading.then(|| (t("nav_menu.update", cx), format!("{percent}%")));
+    // `delay={150} closeDelay={80}`, `side="bottom" align="end" w-80 p-3`.
+    HoverCard::new("t-update-card", button)
+        .side(Side::Bottom)
+        .align(Align::End)
+        .width(320.)
+        .padding(12.)
+        .delays(
+            std::time::Duration::from_millis(150),
+            std::time::Duration::from_millis(80),
+        )
+        .content(move |_, cx| {
+            let p = theme(cx).palette().clone();
+            let (muted, on) = (p.get("muted-foreground"), p.get("foreground"));
+            let row = |key: SharedString, value: String| {
+                div()
+                    .flex()
+                    .gap(px(12.))
+                    .child(div().flex_none().text_color(muted).child(key))
+                    .child(div().min_w_0().truncate().text_color(on).child(value))
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .text_size(px(text::SM))
+                        .line_height(px(text::SM_LINE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title.clone()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .text_size(px(text::XS))
+                        .line_height(px(text::XS_LINE))
+                        .children(rows.iter().cloned().map(|(k, v)| row(k, v)))
+                        .children(progress_row.clone().map(|(k, v)| row(k, v))),
+                )
+        })
+        .into_any_element()
+}
 
 /// The title bar's `KeyboardShortcut` keys (`SHORTCUT_KBD_CLASS`): `h-3.5
 /// min-w-3.5 rounded-[3px] px-1 text-[9px] bg-background/45`.
@@ -1010,6 +1230,18 @@ impl Shell {
                         &p,
                     ))
             };
+            // `showUpdateUi`: first in the actions, in the sidebar window too.
+            let update = {
+                let state = crate::platform::app_update::state(cx);
+                state.should_show_update_ui().then(|| {
+                    update_button(
+                        &state,
+                        crate::entity::text::date_prefs(self.session.read(cx)),
+                        &p,
+                        cx,
+                    )
+                })
+            };
             let toggle = entity.clone();
             if sidebar {
                 return div()
@@ -1019,6 +1251,7 @@ impl Shell {
                     .items_center()
                     .gap(px(4.))
                     .px(px(4.))
+                    .children(update)
                     .child(search_icon)
                     .child(bell)
                     .children(theme_toggle)
@@ -1033,6 +1266,7 @@ impl Shell {
                 .items_center()
                 .gap(px(4.))
                 .px(px(4.))
+                .children(update)
                 .child(quick_search)
                 .when(notification_center, |el| el.child(bell))
                 .child(assistant)

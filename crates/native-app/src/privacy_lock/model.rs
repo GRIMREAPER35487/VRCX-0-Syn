@@ -24,7 +24,7 @@ impl Phase {
 }
 
 /// `resolvePrivacyLockPhase`: no signed-in user is inactive; a snapshot of
-/// another user (not yet followed to this one) is pending; else the lock.
+/// another user (the session has not caught up to this one) is pending; else the lock.
 pub(crate) fn resolve_phase(current_user_id: &str, snapshot_user_id: &str, locked: bool) -> Phase {
     if current_user_id.is_empty() {
         Phase::Inactive

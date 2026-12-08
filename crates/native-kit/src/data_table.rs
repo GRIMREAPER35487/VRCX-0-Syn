@@ -1983,7 +1983,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 div().into_any_element(),
             )
         } else if self.virtualized {
-            // Rows not yet drawn count as 40px, so the bar spans the whole
+            // Undrawn rows count as 40px, so the bar spans the whole
             // list; given again after each layout at a new width.
             let width = list_state.viewport_bounds().size.width;
             let hinted = &entity.read(cx).hinted_width;

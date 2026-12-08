@@ -986,6 +986,7 @@ impl Session {
                         s.apply_game(game);
                     }
                     s.ancillary = ancillary;
+                    crate::platform::app_update::hydrate(&s.ancillary, cx);
                     cx.notify();
                 });
             }
@@ -1449,6 +1450,10 @@ impl Session {
                 let ok = session.update(cx, |s, cx| {
                     s.apply(&name, &payload);
                     match name.as_str() {
+                        "appUpdateStatus" | "appUpdateDownloadProgress" | "appUpdateInstalled" => {
+                            let session = cx.entity();
+                            crate::platform::app_update::on_event(&name, &payload, &session, cx);
+                        }
                         "authSessionExpired" => s.apply_auth_expired(&payload, cx),
                         "gameClientEvent" => {
                             game_client_toast(&payload, cx);
@@ -1540,6 +1545,13 @@ impl Session {
             self.ancillary = Value::Object(Default::default());
         }
         self.ancillary[key] = value.clone();
+    }
+
+    /// Applies one runtime event as if the backend sent it (the harness's
+    /// fixture replay).
+    #[cfg(feature = "harness")]
+    pub(crate) fn apply_event(&mut self, name: &str, payload: &Value) {
+        self.apply(name, payload);
     }
 
     fn apply(&mut self, name: &str, payload: &Value) {

@@ -759,3 +759,4 @@ message.image.preview_title  # NA: screen-reader DialogTitle / img alt only (Ful
 appRestartApplication  # PORTED: cx.restart() (relaunches after this process exits, like Tauri's restart, so the profile lock is free)
 app_menu.messages.restart_failed  # NA: cx.restart() has no failure result to surface (GPUI logs a missing PowerShell)
 component.app_status_bar.toast.failed_to_copy_media_link  # NA: native clipboard write is infallible (shell/status_bar.rs now playing copy)
+appAppUpdateDownloadStatusGet  # NA: getDownloadStatus has no TS caller; the snapshot arrives via hydrate (app_update::hydrate reads ancillary.appUpdateDownloadStatus)

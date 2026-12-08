@@ -654,6 +654,7 @@ impl PlayerListPage {
                             user_id: p.user_id,
                             display_name: p.display_name,
                             joined_at_ms: p.joined_at_ms as f64,
+                            is_master: false,
                             is_moderator: false,
                         })
                         .collect();
