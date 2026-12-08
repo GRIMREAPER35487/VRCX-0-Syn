@@ -303,7 +303,7 @@ impl UserDialog {
         cx.spawn(async move |this, cx| {
             let result = bk
                 .call_async(move |h| async move {
-                    h.get_user_via_cache(id, force, true, Some(is_friend))
+                    h.get_user_via_cache(id, force || is_me, true, Some(is_friend))
                         .await
                         .map_err(|e| e.to_string())
                         .and_then(|r| {
@@ -329,10 +329,17 @@ impl UserDialog {
                                 }
                             }
                         }
+                        // A cached record can be a trimmed user without the
+                        // profile fields (no `bio` key); fetch it fresh once.
+                        let trimmed = profile.get("bio").is_none();
                         d.profile = Some(profile);
                         d.load = Load::Ready;
                         d.detail.clear();
                         d.load_stats(cx);
+                        if trimmed && !force && !is_me {
+                            d.load(true, cx);
+                            return;
+                        }
                     }
                     Ok(_) => {
                         d.load = Load::Error;

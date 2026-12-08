@@ -8,7 +8,7 @@ use vrcx_0_native_kit::dates::{
     format_date_time, time_to_text, DateOptions, FormatStyle, TimeUnitLabels,
 };
 use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
-use vrcx_0_native_kit::i18n::{t, t_count};
+use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, theme};
@@ -727,12 +727,9 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
                                     .text_size(px(12.))
                                     .text_color(p.get("content-tertiary"))
                                     .child(icon("users", 12., p.get("content-tertiary")))
-                                    .child(t_count(
-                                        "dialog.group.info.members_count",
-                                        members,
-                                        &[("count", members.to_string())],
-                                        cx,
-                                    )),
+                                    // `GroupMemberCount`: just the number
+                                    // (the label is only aria text).
+                                    .child(members.to_string()),
                             )
                         }),
                 )
