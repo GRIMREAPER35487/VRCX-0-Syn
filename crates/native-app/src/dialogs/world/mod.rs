@@ -11,17 +11,25 @@
 //! The Visit history ([`visit_history_tab`], reduced), Screenshots
 //! ([`screenshots_tab`]) and Store ([`store_tab`]) tabs are ported.
 //!
+//! The new instance form (`WorldNewInstanceDialog`, [`new_instance`]) and
+//! its pure logic ([`instance_model`]) are ported with the create flow, the
+//! legacy tab's actions and the invite dialog.
+//!
 //! Not ported: the owner edit dialogs (`WorldOwnerEditDialogs`: details,
-//! tags, allowed domains), the image upload (`useWorldImageUpload`), the new
-//! instance form (`WorldNewInstanceDialog`), the favourites menu
-//! (`FavoriteActionMenu`), the sidebar pin button and the file analysis
-//! sizes.
+//! tags, allowed domains), the image upload (`useWorldImageUpload`), the file
+//! analysis sizes, and the launch dialog host (`LaunchDialogHost`): the
+//! created instance's launch step calls the `launch_dialog` hook, which does
+//! nothing until that host registers it.
 
 mod actions;
+mod current_instance;
 mod header;
 mod info_tab;
+mod instance_model;
 mod instances_tab;
+mod new_instance;
 mod screenshots_tab;
+mod sidebar_pin;
 pub(crate) mod store_tab;
 mod visit_history_tab;
 
@@ -253,10 +261,20 @@ pub struct WorldDialog {
     pub(super) details: HashMap<String, Value>,
     requested: HashSet<String>,
     pub(super) filter: Filter,
+    /// `WorldSidebarPinButton`: whether the world is pinned, once read.
+    pub(super) pinned: Option<bool>,
+    /// `useWorldDialogCurrentInstance`'s player list.
+    live: Option<current_instance::Live>,
+    live_loading: bool,
     screens: screenshots_tab::State,
     store: store_tab::State,
     /// `initialAction`, until the world is known.
     initial: Option<bool>,
+    /// `initialNewInstanceDefaults`.
+    initial_seed: Option<instance_model::Seed>,
+    /// The `initialAction` once the world is known, until `render` opens
+    /// the form.
+    pending_new_instance: Option<(bool, Option<instance_model::Seed>)>,
     /// `FavoriteActionMenu`.
     pub(super) favorite: Entity<crate::entity::favorite_menu::FavoriteMenu>,
     _session: Subscription,
@@ -269,7 +287,10 @@ impl WorldDialog {
         session: Entity<Session>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.observe(&session, |_, _, cx| cx.notify());
+        let sub = cx.observe(&session, |d, _, cx| {
+            d.refresh_live(cx);
+            cx.notify();
+        });
         let profile_id = target_id
             .split(':')
             .next()
@@ -306,13 +327,27 @@ impl WorldDialog {
             details: HashMap::new(),
             requested: HashSet::new(),
             filter: Filter::default(),
+            pinned: None,
+            live: None,
+            live_loading: false,
             screens: Default::default(),
             store: Default::default(),
             initial: target.new_instance,
+            initial_seed: target.defaults.map(
+                |(group_id, group_access_type, group_name, region)| instance_model::Seed {
+                    access_type: String::new(),
+                    region,
+                    group_id,
+                    group_name,
+                    group_access_type,
+                },
+            ),
+            pending_new_instance: None,
             favorite: actions::new_favorite_menu(cx),
             _session: sub,
         };
         this.load_all(cx);
+        this.refresh_live(cx);
         this
     }
 
@@ -376,6 +411,7 @@ impl WorldDialog {
     /// The first load: `useWorldDialogData`.
     fn load_all(&mut self, cx: &mut Context<Self>) {
         self.load_world(false, cx);
+        sidebar_pin::load(self, cx);
         let id = self.profile_id.clone();
         self.run(
             cx,
@@ -536,10 +572,10 @@ impl WorldDialog {
                 );
             }
         }
+        // `initialAction`: opened by `render`, which has the window.
         if let Some(self_invite) = self.initial.take() {
-            let _ = self_invite;
-            let this = cx.entity();
-            cx.defer(move |cx| actions::not_ported(&this, "New instance", cx));
+            self.pending_new_instance = Some((self_invite, self.initial_seed.take()));
+            cx.notify();
         }
     }
 
@@ -737,6 +773,12 @@ impl WorldDialog {
 
 impl Render for WorldDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some((follow_up, seed)) = self.pending_new_instance.take() {
+            let this = cx.entity();
+            cx.defer_in(window, move |_, window, cx| {
+                actions::new_instance(&this, follow_up, seed, window, cx)
+            });
+        }
         self.body(window, cx)
     }
 }

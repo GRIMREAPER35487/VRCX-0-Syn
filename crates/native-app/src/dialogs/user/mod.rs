@@ -5,16 +5,32 @@
 //! [`info_tab`]). The outward actions behind the header's menu live in
 //! [`actions`].
 //!
+//! Ported beyond the header and Info tab: the Feed tab ([`feed_tab`]), the
+//! group invite dialog ([`group_invite`]), group quick moderation
+//! ([`group_moderation`]), report user ([`report`]), the self preference
+//! toggles, edit social status and the fallback avatar entry.
+//!
+//! Not ported: the Avatars tab, the own-profile editor (details, media,
+//! decorations, background), the VRChat account dialog, badge visibility
+//! toggles, "Show avatar author", "Show previous instances" (needs a user
+//! instance-history dialog), invite messages (the dialog is a stub), and the
+//! Info tab's instance and purchase history.
+//!
 //! It opens on the app's dialog stack ([`super::host`]), under the app's
 //! alert dialogs and over the page.
 
 mod actions;
 mod activity_tab;
 mod favorite_worlds_tab;
+mod feed_tab;
+mod group_invite;
+mod group_moderation;
 mod groups_tab;
 mod header;
 mod info_tab;
 mod mutual_tab;
+mod parts;
+mod report;
 mod worlds_tab;
 
 use gpui::{
@@ -130,6 +146,8 @@ pub struct UserDialog {
     /// `FavoriteActionSub`'s menu.
     pub(super) favorite: Entity<crate::entity::favorite_menu::FavoriteMenu>,
     generation: u64,
+    /// Bumped each time the Feed tab opens, so it reloads (`active`).
+    feed_epoch: u32,
     /// The Activity and Mutual friends tab views, kept while the dialog is open.
     pub(super) tab_views: activity_tab::TabViews,
     _session: Subscription,
@@ -223,6 +241,7 @@ impl UserDialog {
             appearance: None,
             favorite: actions::new_favorite_menu(cx),
             generation: 0,
+            feed_epoch: 0,
             tab_views: Default::default(),
             _session: sub,
         };
@@ -646,6 +665,13 @@ impl UserDialog {
         }
     }
 
+    /// `onOpenFeed`: the Feed tab.
+    pub(super) fn open_feed(&mut self, cx: &mut Context<Self>) {
+        self.feed_epoch += 1;
+        self.tab = "feed".into();
+        cx.notify();
+    }
+
     /// `refreshLocationPanel`.
     pub(super) fn refresh_location(&mut self, cx: &mut Context<Self>) {
         let key = std::mem::take(&mut self.location_key);
@@ -685,6 +711,7 @@ impl UserDialog {
             "groups" => groups_tab::groups_tab(self, window, cx),
             "activity" => activity_tab::activity_tab(self, cx),
             "mutual" => mutual_tab::mutual_tab(self, window, cx),
+            "feed" => feed_tab::feed_tab(self, &this, window, cx),
             "json" => entity_dialog_tab_content("user-dialog-json")
                 .child(EntityRawJson::new(
                     "user-dialog-raw-json",

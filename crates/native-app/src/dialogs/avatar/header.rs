@@ -16,7 +16,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry};
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
-use super::{actions, available_platforms, platform_rows, s, strings, AvatarDialog};
+use super::{actions, available_platforms, owner_edit, platform_rows, s, strings, AvatarDialog};
 use crate::entity::actions::{image_preview, open_user};
 use crate::entity::user::image_url;
 
@@ -278,24 +278,33 @@ fn action_menu(d: &AvatarDialog, this: &Entity<AvatarDialog>, cx: &App) -> AnyEl
     }
     if manage {
         entries.push(MenuEntry::Separator);
-        entries.push(
-            item(t("dialog.avatar.actions.edit_details", cx), "pencil")
-                .disabled(status != "idle")
-                .on_select(|_, cx| actions::not_ported("Avatar details editor", cx))
-                .into(),
-        );
-        entries.push(
-            item(t("dialog.avatar.actions.change_image", cx), "image")
-                .disabled(status == "image-upload")
-                .on_select(|_, cx| actions::not_ported("Avatar image upload", cx))
-                .into(),
-        );
-        entries.push(
-            item(t("dialog.avatar.actions.change_content_tags", cx), "pencil")
-                .disabled(status == "tags")
-                .on_select(|_, cx| actions::not_ported("Content tags editor", cx))
-                .into(),
-        );
+        {
+            let this = this.clone();
+            entries.push(
+                item(t("dialog.avatar.actions.edit_details", cx), "pencil")
+                    .disabled(status != "idle")
+                    .on_select(move |window, cx| owner_edit::edit_details(&this, window, cx))
+                    .into(),
+            );
+        }
+        {
+            let this = this.clone();
+            entries.push(
+                item(t("dialog.avatar.actions.change_image", cx), "image")
+                    .disabled(status == "image-upload")
+                    .on_select(move |window, cx| owner_edit::change_image(&this, window, cx))
+                    .into(),
+            );
+        }
+        {
+            let this = this.clone();
+            entries.push(
+                item(t("dialog.avatar.actions.change_content_tags", cx), "pencil")
+                    .disabled(status == "tags")
+                    .on_select(move |window, cx| owner_edit::change_content_tags(&this, window, cx))
+                    .into(),
+            );
+        }
         let this = this.clone();
         entries.push(
             item(

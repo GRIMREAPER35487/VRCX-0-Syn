@@ -8,8 +8,8 @@
 //! `vrchatToolsRepository.getGroupCalendar` / `getFollowingGroupCalendars` /
 //! `followGroupEvent` (`loadGroupEvents`, `loadFollowingGroupEvents`,
 //! `toggleGroupEventFollow` in `GroupDialogTabbedView.tsx`). The event
-//! editor (`GroupEventEditorDialog`) is not ported: create, edit and delete
-//! show a toast.
+//! editor (`GroupEventEditorDialog`) is [`super::event_editor`]: Create, Edit
+//! and Delete open it or its confirm.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -180,7 +180,7 @@ fn normalize_event(
 impl GroupDialog {
     /// `loadGroupEvents`: `getGroupCalendar`, then `normalizeGroupEvent` for
     /// each row.
-    fn load_events(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_events(&mut self, cx: &mut Context<Self>) {
         self.events.status = Status::Running;
         self.events.error.clear();
         self.events.request += 1;
@@ -224,7 +224,7 @@ impl GroupDialog {
 
     /// `loadFollowingGroupEvents`: `getFollowingGroupCalendars({ n: 100,
     /// offset: 0 })`; a failure changes nothing.
-    fn load_following_events(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn load_following_events(&mut self, cx: &mut Context<Self>) {
         self.events.following_request += 1;
         let request = self.events.following_request;
         self.run(
@@ -713,7 +713,10 @@ pub(super) fn events_tab(
             false,
             false,
             false,
-            |_, _, cx| toast(ToastKind::Info, "Event editor: not ported yet", cx),
+            {
+                let group = this.clone();
+                move |_, window, cx| super::event_editor::open_create(&group, window, cx)
+            },
         ));
     }
     actions = actions.child(toolbar_refresh_button(
@@ -857,7 +860,7 @@ fn events_section(
         .enumerate()
         .map(|(index, events)| {
             let key = format!("{section}:{}:{index}", event_id(&events[0]));
-            event_row(d, this, key, events, can_manage, now, cx)
+            event_row(d, this, key, events, can_manage, false, now, cx)
         })
         .collect();
     div()
@@ -884,13 +887,17 @@ fn events_section(
         .into_any_element()
 }
 
-/// `GroupEventRow` (`variant="series"`, `surface="card"`).
+/// `GroupEventRow` (`variant="series"`, `surface="card"`; with `plain` the
+/// Overview summary's `surface="plain"` row, whose click opens the Events
+/// tab).
+#[allow(clippy::too_many_arguments)]
 fn event_row(
     d: &GroupDialog,
     this: &Entity<GroupDialog>,
     key: String,
     events: &[Value],
     can_manage: bool,
+    plain: bool,
     now: i64,
     cx: &mut App,
 ) -> AnyElement {
@@ -1148,6 +1155,8 @@ fn event_row(
         let link_event = event.clone();
         let (open_this, open_event) = (this.clone(), event.clone());
         let (save_this, save_event) = (this.clone(), event.clone());
+        let (edit_this, edit_event) = (this.clone(), event.clone());
+        let (delete_this, delete_event) = (this.clone(), event.clone());
         let mut menu = DropdownMenu::new(
             SharedString::from(format!("group-dialog-event-menu-{key}")),
             more,
@@ -1200,16 +1209,23 @@ fn event_row(
                 .entry(
                     MenuItem::new(t("dialog.group_event_edit.edit_header", cx))
                         .icon("pencil")
-                        .on_select(|_, cx| {
-                            toast(ToastKind::Info, "Event editor: not ported yet", cx)
+                        .on_select(move |window, cx| {
+                            super::event_editor::open_edit(&edit_this, &edit_event, window, cx)
                         }),
                 )
                 .entry(
                     MenuItem::new(t("common.actions.delete", cx))
                         .icon("trash-2")
                         .destructive()
-                        .on_select(|_, cx| {
-                            toast(ToastKind::Info, "Event deletion: not ported yet", cx)
+                        .on_select(move |window, cx| {
+                            super::event_editor::delete_event(
+                                &delete_this,
+                                event_id(&delete_event),
+                                s(Some(&delete_event), "title").to_string(),
+                                None,
+                                window,
+                                cx,
+                            )
                         }),
                 );
         }
@@ -1241,11 +1257,18 @@ fn event_row(
         .min_w_0()
         .gap(px(8.))
         .rounded(radius_lg())
-        .border_1()
-        .border_color(p.get("border"))
-        .bg(p.get("object-surface"))
+        .when(!plain, |el| {
+            el.border_1()
+                .border_color(p.get("border"))
+                .bg(p.get("object-surface"))
+        })
         .p(px(8.))
         .hover(|s| s.bg(p.get("object-surface-hover")))
+        .when(plain, |el| {
+            let open = this.clone();
+            el.cursor_pointer()
+                .on_click(move |_, _, cx| open.update(cx, |d, cx| d.set_tab("events", cx)))
+        })
         .child(summary)
         .children(chips)
         .child(buttons);
@@ -1496,6 +1519,90 @@ fn save_calendar_file(file_name: String, content: String, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// `GroupEventSummary`'s data: whether the Overview shows the recent events
+/// section (events, an error or a running load), after starting the load
+/// (`loadEventsForTarget`) the first time.
+pub(super) fn start_summary(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) -> bool {
+    if d.events.status == Status::Idle {
+        d.load_events(cx);
+        d.load_following_events(cx);
+    }
+    !d.events.rows.is_empty() || !d.events.error.is_empty() || d.events.status == Status::Running
+}
+
+/// `GroupEventSummary`: the first three of the upcoming then past events as
+/// plain rows, or its loading, error and empty notes.
+pub(super) fn events_summary(
+    d: &GroupDialog,
+    this: &Entity<GroupDialog>,
+    cx: &mut App,
+) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let note = |content: AnyElement| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.))
+            .p(px(12.))
+            .rounded(radius_md())
+            .border_1()
+            .border_dashed()
+            .border_color(p.get("border"))
+            .text_size(px(14.))
+            .text_color(p.get("muted-foreground"))
+            .child(content)
+            .into_any_element()
+    };
+    let now = now_ms();
+    let (upcoming, past) = split_events(&d.events.rows, now);
+    let rows: Vec<Value> = upcoming.into_iter().chain(past).take(3).collect();
+    if rows.is_empty() {
+        if d.events.status == Status::Running {
+            return note(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(spinner_sized(
+                        "group-dialog-events-summary-loading",
+                        16.,
+                        p.get("foreground"),
+                    ))
+                    .child(t("dialog.group.loading.loading", cx))
+                    .into_any_element(),
+            );
+        }
+        if !d.events.error.is_empty() {
+            return note(d.events.error.clone().into_any_element());
+        }
+        return note(t("dialog.group.overview.no_recent_events", cx).into_any_element());
+    }
+    let cards: Vec<AnyElement> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, event)| {
+            let key = format!("summary:{}:{index}", event_id(event));
+            event_row(
+                d,
+                this,
+                key,
+                std::slice::from_ref(event),
+                false,
+                true,
+                now,
+                cx,
+            )
+        })
+        .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .mx(px(-8.))
+        .children(cards)
+        .into_any_element()
 }
 
 #[cfg(test)]

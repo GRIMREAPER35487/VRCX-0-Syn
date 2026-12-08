@@ -6,7 +6,7 @@
 //! `UserDialogHeaderFacts`).
 
 use gpui::{div, prelude::*, px, AnyElement, App, Entity, FontWeight, Hsla, SharedString, Window};
-use serde_json::Value;
+use serde_json::{json, Value};
 use vrcx_0_core::trust::compute_trust_level;
 use vrcx_0_native_kit::components::{
     icon, separator, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
@@ -847,9 +847,20 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
         );
     }
     if !fallback_avatar.is_empty() {
+        let fallback_id = fallback_avatar.clone();
         entries.push(
             item(t("dialog.user.actions.show_fallback_avatar", cx), "user")
-                .on_select(|_, cx| actions::not_ported("Avatar dialog", cx))
+                .on_select(move |window, cx| {
+                    crate::entity::actions::open_avatar(
+                        crate::entity::actions::AvatarTarget {
+                            avatar_id: fallback_id.clone(),
+                            title: "Fallback Avatar".into(),
+                            seed: None,
+                        },
+                        window,
+                        cx,
+                    )
+                })
                 .into(),
         );
     }
@@ -868,7 +879,7 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
         entries.push(
             item(t("dialog.user.action.edit_social_status", cx), "pencil")
                 .disabled(disabled)
-                .on_select(|_, cx| actions::not_ported("Social status", cx))
+                .on_select(super::super::social_status::open)
                 .into(),
         );
         entries.push(
@@ -981,10 +992,10 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
                 [
                     item(t("dialog.user.actions.invite_to_group", cx), "users-round")
                         .disabled(disabled)
-                        .on_select(|_, cx| actions::not_ported("Invite to group", cx)),
+                        .on_select(on(actions::group_invite)),
                     item(t("dialog.user.actions.group_moderation", cx), "settings")
                         .disabled(disabled)
-                        .on_select(|_, cx| actions::not_ported("Group moderation", cx)),
+                        .on_select(on(actions::group_moderation)),
                 ],
             )
             .icon("users-round")
@@ -1113,7 +1124,7 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
             item(t("dialog.user.actions.report_user", cx), "flag")
                 .destructive()
                 .disabled(disabled)
-                .on_select(|_, cx| actions::not_ported("Report user", cx))
+                .on_select(on(actions::report_user))
                 .into(),
         );
     }
@@ -1263,16 +1274,72 @@ fn title_row(
         .into_any_element()
 }
 
-/// `HeaderPreferenceRow` without its toggle.
-fn preference_row(label: SharedString, checked: bool, cx: &App) -> EntityFactRow {
-    EntityFactRow::new(label).value(t(
+/// `HeaderPreferenceRow`: the value is a ghost button when it toggles.
+fn preference_row(
+    id: &'static str,
+    label: SharedString,
+    checked: bool,
+    disabled: bool,
+    on_toggle: impl Fn(&mut App) + 'static,
+    cx: &App,
+) -> EntityFactRow {
+    let p = theme(cx).palette().clone();
+    let value = t(
         if checked {
             "dialog.user.info.avatar_cloning_allow"
         } else {
             "dialog.user.info.avatar_cloning_deny"
         },
         cx,
-    ))
+    );
+    EntityFactRow::new(label).child(
+        div()
+            .id(id)
+            .min_w_0()
+            .px(px(4.))
+            .text_xs()
+            .text_color(p.get("muted-foreground"))
+            .truncate()
+            .when(disabled, |el| el.opacity(0.5))
+            .when(!disabled, |el| {
+                el.cursor_pointer()
+                    .hover(|s| s.text_color(p.get("foreground")))
+                    .on_click(move |_, _, cx| on_toggle(cx))
+            })
+            .child(value),
+    )
+}
+
+/// `profile.isBoopingEnabled !== false`.
+fn booping_on(profile: Option<&Value>) -> bool {
+    profile
+        .and_then(|p| p.get("isBoopingEnabled"))
+        .and_then(Value::as_bool)
+        != Some(false)
+}
+
+/// One self preference row; the click saves `patch` (`saveCurrentUserPatch`).
+#[allow(clippy::too_many_arguments)]
+fn self_toggle(
+    d: &UserDialog,
+    this: &Entity<UserDialog>,
+    id: &'static str,
+    label_key: &'static str,
+    checked: bool,
+    patch: Value,
+    success_key: &'static str,
+    error_key: &'static str,
+    cx: &App,
+) -> EntityFactRow {
+    let this = this.clone();
+    preference_row(
+        id,
+        t(label_key, cx),
+        checked,
+        d.busy(),
+        move |cx| actions::save_self_setting(&this, patch.clone(), success_key, error_key, cx),
+        cx,
+    )
 }
 
 /// `UserDialogHeaderFacts`.
@@ -1289,27 +1356,48 @@ fn facts(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElement {
         .pt(px(12.));
     if d.is_current_user(cx) {
         list = list
-            .child(preference_row(
-                t("dialog.user.info.avatar_cloning", cx),
+            .child(self_toggle(
+                d,
+                this,
+                "user-dialog-pref-avatar-cloning",
+                "dialog.user.info.avatar_cloning",
                 b(profile, "allowAvatarCopying"),
+                json!({ "allowAvatarCopying": !b(profile, "allowAvatarCopying") }),
+                "dialog.user.success.avatar_cloning_setting_updated",
+                "dialog.user.toast.failed_to_update_avatar_cloning_setting",
                 cx,
             ))
-            .child(preference_row(
-                t("dialog.user.info.booping", cx),
-                profile
-                    .and_then(|p| p.get("isBoopingEnabled"))
-                    .and_then(Value::as_bool)
-                    != Some(false),
+            .child(self_toggle(
+                d,
+                this,
+                "user-dialog-pref-booping",
+                "dialog.user.info.booping",
+                booping_on(profile),
+                json!({ "isBoopingEnabled": !booping_on(profile) }),
+                "dialog.user.success.booping_setting_updated",
+                "dialog.user.toast.failed_to_update_booping_setting",
                 cx,
             ))
-            .child(preference_row(
-                t("dialog.user.info.show_mutual_friends", cx),
+            .child(self_toggle(
+                d,
+                this,
+                "user-dialog-pref-shared-connections",
+                "dialog.user.info.show_mutual_friends",
                 !b(profile, "hasSharedConnectionsOptOut"),
+                json!({ "hasSharedConnectionsOptOut": !b(profile, "hasSharedConnectionsOptOut") }),
+                "dialog.user.success.shared_connections_setting_updated",
+                "dialog.user.toast.failed_to_update_shared_connections_setting",
                 cx,
             ))
-            .child(preference_row(
-                t("dialog.user.info.show_discord_connections", cx),
+            .child(self_toggle(
+                d,
+                this,
+                "user-dialog-pref-discord-connections",
+                "dialog.user.info.show_discord_connections",
                 !b(profile, "hasDiscordFriendsOptOut"),
+                json!({ "hasDiscordFriendsOptOut": !b(profile, "hasDiscordFriendsOptOut") }),
+                "dialog.user.success.discord_connections_setting_updated",
+                "dialog.user.toast.failed_to_update_discord_connections_setting",
                 cx,
             ));
     }
@@ -1594,7 +1682,7 @@ pub(super) fn header(
                 .child(div().min_w_0().child(status))
                 .when(me, |el| {
                     el.cursor_pointer()
-                        .on_click(|_, _, cx| actions::not_ported("Social status", cx))
+                        .on_click(|_, window, cx| super::super::social_status::open(window, cx))
                 }),
         );
     }

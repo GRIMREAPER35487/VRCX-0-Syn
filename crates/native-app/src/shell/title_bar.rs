@@ -228,6 +228,12 @@ fn notification_counts(h: &DesktopRuntimeHostState, owner: String) -> Option<(us
 
 /// `NOTIFICATION_LIST_LOAD_LIMIT`.
 const NOTIFICATION_LIST_LOAD_LIMIT: i64 = 500;
+/// How often the session's notification revision is looked at (no I/O).
+const TICK: std::time::Duration = std::time::Duration::from_millis(500);
+/// The wait between a projection and the re-read (the write lands first).
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
+/// The safety-net re-read.
+const FALLBACK: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// The title bar's `KeyboardShortcut` keys (`SHORTCUT_KBD_CLASS`): `h-3.5
 /// min-w-3.5 rounded-[3px] px-1 text-[9px] bg-background/45`.
@@ -295,20 +301,41 @@ impl Shell {
         })
     }
 
-    /// Reads the unseen count every few seconds while signed in (the WebView
-    /// keeps `vrcNotificationStore` live from realtime events; the native app
-    /// has no such store yet).
+    /// Keeps the bell's unseen count live. The WebView's
+    /// `vrcNotificationStore` follows `realtimeNotificationProjection`; here
+    /// the count is re-read from the database when the session's
+    /// `notifications_revision` moves (after [`SETTLE`], so the runtime's
+    /// write has landed), and every [`FALLBACK`] as a safety net.
     pub(super) fn spawn_notification_poll(cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            let job = this.update(cx, |shell, cx| {
-                let s = shell.session.read(cx);
-                (s.ready() && !shell.marking_all)
-                    .then(|| s.backend.clone().map(|b| (b, s.user_id.to_string())))
-                    .flatten()
-            });
-            match job {
-                Err(_) => break,
-                Ok(Some((backend, owner))) => {
+        cx.spawn(async move |this, cx| {
+            let mut seen_revision = u64::MAX;
+            let mut last_read = std::time::Instant::now() - FALLBACK;
+            loop {
+                let state = this.update(cx, |shell, cx| {
+                    let s = shell.session.read(cx);
+                    (s.ready() && !shell.marking_all).then_some(s.notifications_revision)
+                });
+                let Ok(state) = state else { break };
+                let due = state.is_some_and(|rev| rev != seen_revision)
+                    || last_read.elapsed() >= FALLBACK;
+                if let (true, Some(rev)) = (due, state) {
+                    if rev != seen_revision && seen_revision != u64::MAX {
+                        cx.background_executor().timer(SETTLE).await;
+                    }
+                    let job = this.update(cx, |shell, cx| {
+                        let s = shell.session.read(cx);
+                        s.backend.clone().map(|b| (b, s.user_id.to_string()))
+                    });
+                    let (backend, owner) = match job {
+                        Err(_) => break,
+                        Ok(None) => {
+                            cx.background_executor().timer(TICK).await;
+                            continue;
+                        }
+                        Ok(Some(found)) => found,
+                    };
+                    seen_revision = rev;
+                    last_read = std::time::Instant::now();
                     let counts = backend.call(move |h| notification_counts(h, owner)).await;
                     if let Some(Some((unseen, can_mark_all))) = counts {
                         let alive = this.update(cx, |shell, cx| {
@@ -317,17 +344,24 @@ impl Shell {
                                 shell.can_mark_all = can_mark_all;
                                 cx.notify();
                             }
+                            // `clearNotificationMenuIfNoUnseen`.
+                            shell.session.update(cx, |s, cx| {
+                                if std::mem::take(&mut s.notification_menu_clear)
+                                    && unseen == 0
+                                    && s.notified_menus.iter().any(|k| k == "notification")
+                                {
+                                    s.notified_menus.retain(|k| k != "notification");
+                                    cx.notify();
+                                }
+                            });
                         });
                         if alive.is_err() {
                             break;
                         }
                     }
                 }
-                Ok(None) => {}
+                cx.background_executor().timer(TICK).await;
             }
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(4))
-                .await;
         })
         .detach();
     }

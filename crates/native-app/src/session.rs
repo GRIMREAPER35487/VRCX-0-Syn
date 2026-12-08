@@ -9,6 +9,7 @@ use vrcx_0_application::auth::AutoLoginStartInput;
 use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput};
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::theme::{set_mode, Mode};
 
 use crate::backend::{Backend, Event};
@@ -104,6 +105,22 @@ pub struct Session {
     join_history_user: String,
     /// What the status bar's connection and game segments read.
     pub status: StatusState,
+    /// Bumped on `realtimeNotificationProjection`, a notification
+    /// `realtimeEntryCorrection` and `realtimeProjectionSync`: the title
+    /// bell and the Notifications page re-read their rows.
+    pub notifications_revision: u64,
+    /// A projection asked for `clearNotificationMenuIfNoUnseen`; the title
+    /// bell takes it once it has counted the unseen rows.
+    pub notification_menu_clear: bool,
+    /// Bumped on each `favoriteImportStatus` / `groupBanImportStatus` event
+    /// (the latest payload is in `ancillary` under the event name).
+    pub favorite_import_revision: u64,
+    pub group_ban_import_revision: u64,
+    /// `handleAuthSessionExpired`'s pending run: the user and the `auth`
+    /// startup text to restore on `unchanged`.
+    expiry: Option<(String, SharedString)>,
+    /// The sign-in failure the login page shows (`failed`).
+    pub auth_failure: SharedString,
 }
 
 /// `runtimeStore`'s `transport`, `vrcStatus`, `gameState` and
@@ -179,6 +196,50 @@ pub fn instance_location_key(location: &str) -> Option<String> {
 }
 
 /// `epochMs`: a number, or a date string, as ms; 0 when neither.
+/// `handleGameClientEvent`: a `notification` becomes a toast (title, message
+/// as the description). The other kinds have no native surface.
+fn game_client_toast(payload: &Value, cx: &mut App) {
+    if payload.get("kind").and_then(Value::as_str) != Some("notification") {
+        return;
+    }
+    let Some(note) = payload.get("payload") else {
+        return;
+    };
+    let text = |k: &str| note.get(k).and_then(Value::as_str).unwrap_or_default();
+    let (kind, title, message) = (toast_kind(text("level")), text("title"), text("message"));
+    if let Some(toaster) = cx
+        .try_global::<crate::entity::actions::EntityActions>()
+        .and_then(|a| a.toaster.clone())
+    {
+        toaster.update(cx, |toaster, cx| {
+            toaster.add(
+                kind,
+                title.to_string(),
+                Some(message).filter(|m| !m.is_empty()),
+                cx,
+            );
+        });
+    }
+}
+
+/// `toast.add({ type: level })`.
+fn toast_kind(level: &str) -> ToastKind {
+    match level {
+        "success" => ToastKind::Success,
+        "error" => ToastKind::Error,
+        "warning" => ToastKind::Warning,
+        "info" => ToastKind::Info,
+        _ => ToastKind::Plain,
+    }
+}
+
+/// `notifyNotificationMenu`: a v2 notification that is not explicitly
+/// unseen leaves the menu alone.
+fn notification_notifies_menu(notification: &Value) -> bool {
+    let v2 = notification.get("version").and_then(Value::as_i64) == Some(2);
+    !v2 || notification.get("seen").and_then(Value::as_bool) == Some(false)
+}
+
 fn epoch_ms(value: &Value) -> f64 {
     let ms = match value {
         Value::Number(n) => n.as_f64().unwrap_or(0.),
@@ -620,6 +681,121 @@ impl Session {
         }
     }
 
+    /// `handleRealtimeNotificationProjection`: the rows themselves are read
+    /// from the database by the bell and the page (bumping the revision);
+    /// the menu dot is the store's `notifyNotificationMenu`.
+    fn apply_notification_projection(&mut self, payload: &Value) {
+        self.notifications_revision += 1;
+        let list = |k: &str| payload.get(k).and_then(Value::as_array);
+        for upsert in list("upserts").into_iter().flatten() {
+            let notify = upsert
+                .get("notifyMenu")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if notify
+                && upsert
+                    .get("notification")
+                    .is_some_and(notification_notifies_menu)
+                && !self.notified_menus.iter().any(|k| k == "notification")
+            {
+                self.notified_menus.push("notification".into());
+            }
+        }
+        if payload
+            .get("clearMenuIfNoUnseen")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            self.notification_menu_clear = true;
+        }
+    }
+
+    /// `handleAuthSessionExpired`. `started` announces it (toast and the
+    /// `auth` startup text); `ended` and `failed` sign the session out so the
+    /// gate shows the login page; `unchanged` restores the text.
+    fn apply_auth_expired(&mut self, payload: &Value, cx: &mut Context<Self>) {
+        let user = payload
+            .get("userId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        match payload.get("status").and_then(Value::as_str) {
+            Some("started") => {
+                let title = t("message.auth.session_expired", cx);
+                let key = if payload
+                    .get("requiresLogin")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+                {
+                    "message.auth.session_requires_login"
+                } else {
+                    "message.auth.session_restore_available"
+                };
+                let description = t(key, cx);
+                self.expiry = Some((user, std::mem::replace(&mut self.auth, title.clone())));
+                if let Some(toaster) = cx
+                    .try_global::<crate::entity::actions::EntityActions>()
+                    .and_then(|a| a.toaster.clone())
+                {
+                    toaster.update(cx, |toaster, cx| {
+                        toaster.add(ToastKind::Warning, title, Some(&description), cx);
+                    });
+                }
+            }
+            Some(status @ ("unchanged" | "failed" | "ended")) => {
+                let Some((pending_user, previous)) = self.expiry.take() else {
+                    return;
+                };
+                if pending_user != user {
+                    self.expiry = Some((pending_user, previous));
+                    return;
+                }
+                match status {
+                    "unchanged" => self.auth = previous,
+                    "failed" => {
+                        self.sign_out();
+                        let message = payload
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        self.auth = message.to_string().into();
+                        self.auth_failure = self.auth.clone();
+                    }
+                    _ => {
+                        self.sign_out();
+                        // `applySavedAuthSnapshot`: the startup text is the
+                        // snapshot's `autoLoginReason`.
+                        self.auth = payload
+                            .pointer("/snapshot/autoLoginReason")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                            .into();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `resetCurrentUserRuntimeAuth` + `setSignedOutSessionState`: nothing
+    /// of the signed-in user stays (the gate shows the login page).
+    fn sign_out(&mut self) {
+        self.user_id = SharedString::default();
+        self.phase = SharedString::default();
+        self.friend_count = 0;
+        self.phase_snapshot = Value::Null;
+        self.current_user = Value::Null;
+        self.ws_connected = false;
+        self.auto_login = false;
+        self.roster = Roster::default();
+        self.roster_revision += 1;
+        self.group_instances.clear();
+        self.group_instance_count = 0;
+        self.notified_menus.clear();
+        self.notifications_revision += 1;
+    }
+
     /// `realtimeCurrentUserProjection`: merges the patch into the user.
     fn apply_current_user_patch(&mut self, patch: &Value) {
         let (Some(user), Some(patch)) = (self.current_user.as_object_mut(), patch.as_object())
@@ -785,6 +961,11 @@ impl Session {
             while let Some((name, payload)) = events.recv().await {
                 let ok = session.update(cx, |s, cx| {
                     s.apply(&name, &payload);
+                    match name.as_str() {
+                        "authSessionExpired" => s.apply_auth_expired(&payload, cx),
+                        "gameClientEvent" => game_client_toast(&payload, cx),
+                        _ => {}
+                    }
                     s.load_join_history(cx);
                     cx.notify();
                 });
@@ -880,12 +1061,25 @@ impl Session {
             | "friendProfileLoadStatus"
             | "groupMembershipBatchProgress"
             | "groupModerationBatchProgress"
+            | "favoriteImportStatus"
+            | "groupBanImportStatus"
             | "favoritesChanged" => {
-                if name == "favoritesChanged" {
-                    self.favorites_revision += 1;
+                match name {
+                    "favoritesChanged" => self.favorites_revision += 1,
+                    "favoriteImportStatus" => self.favorite_import_revision += 1,
+                    "groupBanImportStatus" => self.group_ban_import_revision += 1,
+                    _ => {}
                 }
                 self.set_ancillary(name, payload)
             }
+            "realtimeNotificationProjection" => self.apply_notification_projection(payload),
+            "realtimeEntryCorrection" => {
+                if payload.get("stream").and_then(Value::as_str) == Some("notification") {
+                    self.notifications_revision += 1;
+                }
+            }
+            // The snapshot carries the notification state too.
+            "realtimeProjectionSync" => self.notifications_revision += 1,
             "vrcStatus" => self.apply_vrc_status(payload),
             "updateIsGameRunning" => self.apply_game(payload),
             "realtimeInstanceQueueProjection" => self.apply_instance_queue(payload),
@@ -988,5 +1182,84 @@ impl Session {
             },
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn notification_projection_bumps_and_marks_the_menu() {
+        let mut s = Session::default();
+        s.apply(
+            "realtimeNotificationProjection",
+            &json!({
+                "upserts": [
+                    { "notifyMenu": true, "notification": { "version": 2, "seen": true } },
+                    { "notifyMenu": true, "notification": { "version": 1 } }
+                ],
+                "clearMenuIfNoUnseen": true
+            }),
+        );
+        assert_eq!(s.notifications_revision, 1);
+        assert_eq!(s.notified_menus, vec!["notification".to_string()]);
+        assert!(s.notification_menu_clear);
+    }
+
+    #[test]
+    fn seen_v2_and_silent_upserts_leave_the_menu() {
+        let mut s = Session::default();
+        s.apply(
+            "realtimeNotificationProjection",
+            &json!({ "upserts": [
+                { "notifyMenu": true, "notification": { "version": 2, "seen": true } },
+                { "notifyMenu": false, "notification": { "version": 1 } }
+            ] }),
+        );
+        assert!(s.notified_menus.is_empty());
+        assert_eq!(s.notifications_revision, 1);
+    }
+
+    #[test]
+    fn only_notification_corrections_count() {
+        let mut s = Session::default();
+        s.apply("realtimeEntryCorrection", &json!({ "stream": "feed" }));
+        assert_eq!(s.notifications_revision, 0);
+        s.apply(
+            "realtimeEntryCorrection",
+            &json!({ "stream": "notification" }),
+        );
+        assert_eq!(s.notifications_revision, 1);
+    }
+
+    #[test]
+    fn import_status_events_store_the_payload() {
+        let mut s = Session::default();
+        s.apply("favoriteImportStatus", &json!({ "runId": "a" }));
+        s.apply("groupBanImportStatus", &json!({ "runId": "b" }));
+        assert_eq!(s.favorite_import_revision, 1);
+        assert_eq!(s.group_ban_import_revision, 1);
+        assert_eq!(s.ancillary["groupBanImportStatus"]["runId"], "b");
+    }
+
+    #[test]
+    fn toast_levels_map_to_kinds() {
+        assert!(matches!(toast_kind("warning"), ToastKind::Warning));
+        assert!(matches!(toast_kind("error"), ToastKind::Error));
+        assert!(matches!(toast_kind("other"), ToastKind::Plain));
+    }
+
+    #[test]
+    fn signing_out_clears_the_user() {
+        let mut s = Session {
+            user_id: "usr_1".into(),
+            ..Session::default()
+        };
+        s.notified_menus.push("notification".into());
+        s.sign_out();
+        assert!(!s.ready());
+        assert!(s.notified_menus.is_empty());
     }
 }

@@ -58,7 +58,7 @@ impl Row {
     }
 }
 
-fn same_instance(a: &str, b: &str) -> bool {
+pub(super) fn same_instance(a: &str, b: &str) -> bool {
     if a.is_empty() || b.is_empty() {
         return false;
     }
@@ -235,6 +235,46 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
                     push(tile.clone(), &mut tiles);
                 }
             }
+            // `snapshotPlayers`: the game's own player list for the live
+            // instance, less the friends who are offline or elsewhere.
+            let live = d
+                .live
+                .as_ref()
+                .filter(|l| same_instance(&l.location, &location));
+            for (user_id, name) in live.iter().flat_map(|l| l.players.iter()) {
+                // `resolveObservedPlayerUserId`: a friend by name when the
+                // log has no id.
+                let friend = session.roster.friends.get(user_id).or_else(|| {
+                    (user_id.is_empty() && !name.is_empty())
+                        .then(|| {
+                            session
+                                .roster
+                                .friends
+                                .values()
+                                .find(|f| f.display_name == *name)
+                        })
+                        .flatten()
+                });
+                let id = friend
+                    .map(|f| f.id.clone())
+                    .unwrap_or_else(|| user_id.clone());
+                if let Some(f) = friend {
+                    if matches!(f.presence.kind, Kind::Offline | Kind::PendingOffline) {
+                        continue;
+                    }
+                }
+                push(
+                    Tile {
+                        icon: friend.map(|f| f.icon_url.clone()).unwrap_or_default(),
+                        friend: friend.is_some() || id == me,
+                        name: friend
+                            .map(|f| f.display_name.clone())
+                            .unwrap_or_else(|| name.clone()),
+                        id,
+                    },
+                    &mut tiles,
+                );
+            }
             let friends = tiles
                 .iter()
                 .filter(|t| session.roster.friends.contains_key(&t.id))
@@ -255,6 +295,7 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
                         .and_then(Value::as_array)
                         .map(|a| a.len() as f64)
                 })
+                .or(live.and_then(|l| l.player_count))
                 .or((count > 0.).then_some(count))
                 .or((!tiles.is_empty()).then_some(tiles.len() as f64));
             let capacity = known(&["capacity"])
@@ -820,7 +861,8 @@ pub(super) fn instances_tab(
         .when(has_menu, |el| {
             el.child(toolbar_filter_menu("world-dialog-filter", active, cx).entries(menu_entries))
         })
-        .child(refresh);
+        .child(refresh)
+        .child(super::sidebar_pin::button(d, this, cx));
 
     let is_instance_location = d.target.contains(':');
     let body = if !visible.is_empty() {

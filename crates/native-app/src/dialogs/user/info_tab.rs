@@ -837,7 +837,7 @@ fn friended_at(d: &UserDialog) -> String {
 }
 
 /// `UserDialogActivitySummaryPanel`.
-fn activity_panel(d: &UserDialog, cx: &App) -> AnyElement {
+fn activity_panel(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElement {
     let profile = d.profile.as_ref();
     let me = d.is_current_user(cx);
     let num = |k: &str| {
@@ -866,9 +866,14 @@ fn activity_panel(d: &UserDialog, cx: &App) -> AnyElement {
         ));
     }
     if last_activity != DASH {
-        // `onOpenFeed` for friends: the Feed tab is not ported.
+        // `onOpenFeed` for friends: the Feed tab (`setTab('feed')`).
         let open_feed: OnClick = d.is_friend(cx).then(|| {
-            Box::new(|_: &mut Window, cx: &mut App| actions::not_ported("Feed tab", cx)) as _
+            let this = this.clone();
+            Box::new(move |_: &mut Window, cx: &mut App| {
+                this.update(cx, |d, cx| {
+                    d.open_feed(cx);
+                })
+            }) as _
         });
         stats.push(info_stat(
             "user-dialog-last-activity",
@@ -969,7 +974,7 @@ pub(super) fn info_tab(
     left.extend(presence_section(d, this, cx));
     left.extend(notes_panel(d, this, cx));
     left.extend(bio_panel(d, window, cx));
-    let right = vec![profile_links_panel(d, cx), activity_panel(d, cx)];
+    let right = vec![profile_links_panel(d, cx), activity_panel(d, this, cx)];
     let column = |children: Vec<AnyElement>| {
         div()
             .flex()

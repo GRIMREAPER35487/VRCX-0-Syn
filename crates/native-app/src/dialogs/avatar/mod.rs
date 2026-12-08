@@ -7,14 +7,26 @@
 //! The Performance tab ([`performance_tab`], its logic in
 //! [`performance_data`]) reads VRChat's file analysis per platform.
 //!
-//! Not ported: the owner editors (`AvatarOwnerEditDialogs`: details,
-//! content tags, image upload and crop), gallery upload, reorder and
-//! delete, the avatar cache actions, store listings and the favourite
-//! menu.
+//! The owner editors (`AvatarOwnerEditDialogs`) are [`details`] (edit
+//! details), [`content_tags`] and [`image_upload`] (change image, with its
+//! [`crop_dialog`]); My Avatars opens them through the `open_*` /
+//! `change_image` functions below. The gallery's upload, reorder and
+//! delete are in [`gallery`].
+//!
+//! Not ported: the avatar cache actions, store listings and the favourite
+//! menu's extras.
 
 mod actions;
+mod content_tags;
+mod crop_dialog;
+mod crop_image;
+mod crop_math;
+mod details;
+mod gallery;
 mod header;
+mod image_upload;
 mod info_tab;
+mod owner_edit;
 mod performance_data;
 mod performance_tab;
 
@@ -34,6 +46,46 @@ use vrcx_0_native_kit::theme::theme;
 use crate::entity::actions::AvatarTarget;
 use crate::entity::hover_card::AppSession;
 use crate::session::Session;
+
+/// What an editor calls with the avatar VRChat saved (`onSavedCurrentAvatar`).
+pub(crate) type Saved = std::rc::Rc<dyn Fn(Value, &mut App)>;
+
+/// `AvatarDetailsDialog` for `avatar` (My Avatars' edit details).
+pub(crate) fn open_details(avatar: Value, on_saved: Saved, window: &mut Window, cx: &mut App) {
+    details::open(avatar, on_saved, window, cx);
+}
+
+/// `AvatarContentTagsDialog` for `avatar` (My Avatars' content tags).
+pub(crate) fn open_content_tags(avatar: Value, on_saved: Saved, window: &mut Window, cx: &mut App) {
+    content_tags::open(avatar, on_saved, window, cx);
+}
+
+/// My Avatars' change image: the file picker, the crop dialog and the
+/// upload. `on_start` and `on_finish` bracket the upload (the page's
+/// `uploadingImageAvatarId`); `on_saved` gets the avatar VRChat answered
+/// with.
+pub(crate) fn change_image(
+    avatar: Value,
+    on_start: std::rc::Rc<dyn Fn(&mut App)>,
+    on_finish: std::rc::Rc<dyn Fn(&mut App)>,
+    on_saved: Saved,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    image_upload::begin(
+        image_upload::ImageChange {
+            avatar,
+            crop_title: t("view.my_avatars.action.change_avatar_image", cx),
+            keys: image_upload::MY_AVATARS_KEYS,
+            on_start,
+            on_finish,
+            on_saved,
+            on_detail: std::rc::Rc::new(|_, _| {}),
+        },
+        window,
+        cx,
+    );
+}
 
 /// The avatar dialog's id on the dialog stack. A newer `openAvatarDialog`
 /// replaces the open one (the web keeps a breadcrumb trail).
@@ -64,17 +116,38 @@ pub fn open(target: AvatarTarget, window: &mut Window, cx: &mut App) {
         return;
     };
     let target = AvatarTarget {
-        avatar_id,
+        avatar_id: avatar_id.clone(),
         ..target
     };
     let view = cx.new(|cx| AvatarDialog::new(target, session, cx));
-    super::host::open(
-        DIALOG_ID,
-        view,
-        super::host::DialogSpec::panel(dialog_width, dialog_height),
-        window,
-        cx,
-    );
+    let id = avatar_id.clone();
+    let mut spec = super::host::DialogSpec::panel(dialog_width, dialog_height);
+    spec.on_close = Some(Box::new(move |_, cx| {
+        // A replaced dialog's close must not clear the newer one's id.
+        if cx.try_global::<ActiveAvatar>().is_some_and(|a| a.0 == id) {
+            cx.set_global(ActiveAvatar(String::new()));
+        }
+    }));
+    super::host::open(DIALOG_ID, view, spec, window, cx);
+    cx.set_global(ActiveAvatar(avatar_id));
+}
+
+/// The id of the avatar the open avatar dialog shows.
+struct ActiveAvatar(String);
+
+impl gpui::Global for ActiveAvatar {}
+
+/// `closeActiveAvatarDialog`: closes the avatar dialog when it shows
+/// `avatar_id`.
+pub(crate) fn close_active(avatar_id: &str, window: &mut Window, cx: &mut App) {
+    let avatar_id = avatar_id.trim();
+    if !avatar_id.is_empty()
+        && cx
+            .try_global::<ActiveAvatar>()
+            .is_some_and(|a| a.0 == avatar_id)
+    {
+        super::host::close(DIALOG_ID, window, cx);
+    }
 }
 
 // ------------------------------------------------------------ State
@@ -114,6 +187,8 @@ pub struct AvatarDialog {
     pub(super) gallery: GalleryLoad,
     /// The gallery's full-size image URLs and the one shown.
     pub(super) gallery_images: Vec<String>,
+    /// `galleryRows`: every file, with or without an image to show.
+    pub(super) gallery_rows: Vec<serde_json::Value>,
     pub(super) gallery_index: usize,
     /// `fileAnalysis` and `fileAnalysisStatus`.
     analysis: performance_tab::Analysis,
@@ -254,6 +329,7 @@ impl AvatarDialog {
             action_status: "idle".into(),
             gallery: GalleryLoad::Idle,
             gallery_images: Vec::new(),
+            gallery_rows: Vec::new(),
             gallery_index: 0,
             analysis: performance_tab::Analysis::default(),
             generation: 0,
@@ -453,24 +529,19 @@ impl AvatarDialog {
             let rows = backend
                 .call_async(move |h| async move {
                     let response = h.vrchat_remote().avatar_gallery(id).await.ok()?;
-                    serde_json::from_str::<Value>(&response.data).ok()
+                    gallery::parse_rows(&response.data)
                 })
                 .await
                 .flatten();
             let _ = this.update(cx, |d, cx| {
-                match rows.as_ref().and_then(Value::as_array) {
+                match rows {
                     Some(rows) => {
-                        d.gallery_images = rows
-                            .iter()
-                            .map(gallery_url)
-                            .filter(|u| !u.is_empty())
-                            .map(|u| crate::entity::user::image_url(&u, 1024, &endpoint))
-                            .collect();
                         d.gallery_index = 0;
-                        d.gallery = GalleryLoad::Ready;
+                        gallery::apply_rows(d, rows, &endpoint);
                     }
                     None => {
                         d.gallery_images.clear();
+                        d.gallery_rows.clear();
                         d.gallery = GalleryLoad::Error;
                     }
                 }

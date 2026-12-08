@@ -1,9 +1,11 @@
 //! The Overview tab (`GroupDialogTabPanels`' `overview` panel): the banner,
-//! the description, the announcement, the rules and the basics
+//! the description, the open instances button, the announcement, the rules,
+//! the recent events and the basics
 //! (`GroupOverviewSection`, `ExpandableText`, `GroupAnnouncementPanel`).
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Div, ElementId, Entity, FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, App, Context, Div, ElementId, Entity, FontWeight,
+    SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
@@ -11,7 +13,7 @@ use vrcx_0_native_kit::dates::{format_date_filter_or_fallback, DateFilter};
 use vrcx_0_native_kit::entity_dialog::{
     entity_dialog_tab_content, EntityInfoBlock, EntityInfoGrid,
 };
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
@@ -440,11 +442,13 @@ fn announcement_section(
 
 /// The Overview tab.
 pub(super) fn info_tab(
-    d: &GroupDialog,
+    d: &mut GroupDialog,
     this: &Entity<GroupDialog>,
     window: &mut Window,
-    cx: &mut App,
+    cx: &mut Context<GroupDialog>,
 ) -> AnyElement {
+    let show_events = super::events_tab::start_summary(d, cx);
+    let d = &*d;
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
     let group = d.group.as_ref();
@@ -510,6 +514,44 @@ pub(super) fn info_tab(
         ));
     }
 
+    // The open instances button (`activeInstances`).
+    let instance_count = d.active_instance_count(cx);
+    if instance_count > 0 {
+        let open = this.clone();
+        let online = p.get("status-online");
+        panel = panel.child(
+            div()
+                .id("group-dialog-open-instances")
+                .flex()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .px(px(12.))
+                .py(px(10.))
+                .rounded(radius_md())
+                .border_1()
+                .border_color(p.get("border"))
+                .bg(p.alpha("card", 40.))
+                .cursor_pointer()
+                .hover(|s| s.bg(p.get("accent")))
+                .on_click(move |_, _, cx| open.update(cx, |d, cx| d.set_tab("instances", cx)))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(14.))
+                        .child(div().size(px(8.)).rounded_full().bg(online))
+                        .child(t_with(
+                            "dialog.group.overview.open_instances",
+                            &[("count", instance_count.to_string())],
+                            cx,
+                        )),
+                )
+                .child(icon("chevron-right", 16., muted).opacity(0.6)),
+        );
+    }
+
     // `announcement`: the group's posts' first, else its own.
     let announcement = group
         .and_then(|g| g.get("posts"))
@@ -540,6 +582,27 @@ pub(super) fn info_tab(
             3,
             14.,
             window,
+            cx,
+        ));
+    }
+
+    // The recent events (`GroupEventSummary`).
+    if show_events {
+        let open = this.clone();
+        let action = Button::new(
+            "group-dialog-open-events",
+            t("dialog.group.overview.open_events", cx),
+        )
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Xs)
+        .text_color(muted)
+        .icon_end("chevron-right")
+        .on_click(move |_, _, cx| open.update(cx, |d, cx| d.set_tab("events", cx)))
+        .into_any_element();
+        panel = panel.child(section(
+            t("dialog.group.overview.recent_events", cx),
+            Some(action),
+            super::events_tab::events_summary(d, this, cx),
             cx,
         ));
     }

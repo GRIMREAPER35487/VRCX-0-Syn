@@ -5,10 +5,13 @@ use serde_json::{json, Value};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 
+use std::rc::Rc;
+
 use gpui::{App, Context, Window};
 
 use super::model::{tag_patch_entries, Action, Avatar, Tag};
 use super::{current_avatar_id, tags_dialog, Host, MyAvatarsPage};
+use crate::dialogs::avatar::{self as avatar_dialog, Saved};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 
@@ -42,6 +45,12 @@ async fn save_call(h: Host, avatar_id: String, params: Value) -> Result<Value, S
     Ok(serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null))
 }
 
+/// The editors My Avatars opens in the avatar dialog's place.
+enum Editor {
+    Details,
+    ContentTags,
+}
+
 /// An error's text, or the fallback when it has none.
 fn error_text(error: &str, fallback: &str, cx: &App) -> String {
     if error.trim().is_empty() {
@@ -68,12 +77,106 @@ impl MyAvatarsPage {
                 self.toggle_release_status(avatar, window, cx)
             }
             Action::CreateImpostor => self.create_impostor(avatar, window, cx),
-            // Edit details, content tags and the image upload are the
-            // avatar dialog's editors, which the native app does not have
-            // yet.
-            // Disabled in the menu (see `parts.rs`).
-            Action::EditDetails | Action::ChangeContentTags | Action::ChangeImage => {}
+            Action::EditDetails => self.open_editor(avatar, Editor::Details, window, cx),
+            Action::ChangeContentTags => self.open_editor(avatar, Editor::ContentTags, window, cx),
+            Action::ChangeImage => self.begin_image_upload(avatar, window, cx),
         }
+    }
+
+    /// `applyAvatarUpdate` and `setDetail` for an editor's saved avatar, as
+    /// the avatar editors call it.
+    fn editor_saved(&self, detail_key: Option<&'static str>, cx: &Context<Self>) -> Saved {
+        let page = cx.weak_entity();
+        Rc::new(move |avatar: Value, cx: &mut App| {
+            let _ = page.update(cx, |p, cx| {
+                p.apply_avatar_update(&avatar, cx);
+                if let Some(key) = detail_key {
+                    p.detail = t(key, cx).to_string();
+                }
+                cx.notify();
+            });
+        })
+    }
+
+    /// `openAvatarEditDetails` and `openAvatarContentTags`: the avatar's
+    /// own dialog closes first.
+    fn open_editor(
+        &mut self,
+        avatar: Avatar,
+        editor: Editor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if avatar.id.is_empty() {
+            return;
+        }
+        avatar_dialog::close_active(&avatar.id, window, cx);
+        match editor {
+            Editor::Details => {
+                let saved =
+                    self.editor_saved(Some("dialog.avatar.success.avatar_details_updated"), cx);
+                avatar_dialog::open_details(avatar.raw.clone(), saved, window, cx);
+            }
+            Editor::ContentTags => {
+                let saved = self.editor_saved(
+                    Some("dialog.avatar.success.avatar_content_tags_updated"),
+                    cx,
+                );
+                avatar_dialog::open_content_tags(avatar.raw.clone(), saved, window, cx);
+            }
+        }
+    }
+
+    /// `beginAvatarImageUpload`, then `confirmAvatarImageUpload`: the file
+    /// picker, the crop dialog and the upload.
+    fn begin_image_upload(&mut self, avatar: Avatar, window: &mut Window, cx: &mut Context<Self>) {
+        let id = avatar.id.trim().to_string();
+        let Some(target) = self.auth_target(cx) else {
+            return;
+        };
+        if id.is_empty() {
+            return;
+        }
+        avatar_dialog::close_active(&id, window, cx);
+        let page = cx.weak_entity();
+        let set_uploading = |page: gpui::WeakEntity<Self>, id: Option<String>| {
+            Rc::new(move |cx: &mut App| {
+                let id = id.clone();
+                let _ = page.update(cx, |p, cx| {
+                    let mut busy = p.busy.borrow_mut();
+                    match &id {
+                        Some(id) => busy.uploading = id.clone(),
+                        None => busy.uploading.clear(),
+                    }
+                    drop(busy);
+                    cx.notify();
+                });
+            }) as Rc<dyn Fn(&mut App)>
+        };
+        // The avatar the upload answers with only counts for the session
+        // that started it (`isRuntimeAuthTarget`).
+        let saved: Saved = {
+            let page = page.clone();
+            Rc::new(move |avatar: Value, cx: &mut App| {
+                let _ = page.update(cx, |p, cx| {
+                    if p.auth_target(cx).as_ref() == Some(&target) {
+                        p.apply_avatar_update(&avatar, cx);
+                    }
+                });
+            })
+        };
+        let mut raw = avatar.raw.clone();
+        if let Some(map) = raw.as_object_mut() {
+            map.entry("id").or_insert(Value::String(id.clone()));
+        }
+        avatar_dialog::change_image(
+            raw,
+            set_uploading(page.clone(), Some(id.clone())),
+            set_uploading(page, None),
+            saved,
+            window,
+            cx,
+        );
     }
 
     fn set_updating(&mut self, id: &str, cx: &mut Context<Self>) {

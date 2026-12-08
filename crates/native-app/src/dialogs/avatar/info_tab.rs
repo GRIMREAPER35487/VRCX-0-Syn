@@ -12,10 +12,11 @@ use vrcx_0_native_kit::entity_dialog::{
 };
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::header::rank_label;
-use super::{actions, platform_rows, s, strings, AvatarDialog, GalleryLoad};
+use super::{actions, gallery, platform_rows, s, strings, AvatarDialog, GalleryLoad};
 use crate::entity::actions::{image_preview, open_user};
 use crate::entity::memo::{entity_memo_textarea, SaveMemo};
 use crate::entity::text::date_prefs;
@@ -316,8 +317,8 @@ pub(super) fn info_tab(
         .into_any_element()
 }
 
-/// `AvatarDialogGalleryTab`, read only: the image, the paging and the
-/// count. Uploading, reordering and deleting are not ported.
+/// `AvatarDialogGalleryTab`: the image, the paging and the count, and for
+/// the avatar's owner the upload button and the move and delete controls.
 pub(super) fn gallery_tab(
     d: &AvatarDialog,
     this: &Entity<AvatarDialog>,
@@ -326,6 +327,9 @@ pub(super) fn gallery_tab(
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
     let count = d.gallery_images.len();
+    let manage = d.can_manage(cx);
+    let edit_disabled = d.busy();
+    let loading = matches!(d.gallery, GalleryLoad::Idle | GalleryLoad::Running);
     let body: AnyElement = match d.gallery {
         GalleryLoad::Idle | GalleryLoad::Running => div()
             .flex()
@@ -334,6 +338,7 @@ pub(super) fn gallery_tab(
             .justify_center()
             .rounded(radius_md())
             .border_1()
+            .border_dashed()
             .border_color(p.get("border"))
             .child(spinner("avatar-dialog-gallery-loading", cx))
             .into_any_element(),
@@ -341,6 +346,7 @@ pub(super) fn gallery_tab(
             .p(px(16.))
             .rounded(radius_md())
             .border_1()
+            .border_dashed()
             .border_color(p.get("border"))
             .text_size(px(13.))
             .text_color(muted)
@@ -374,38 +380,83 @@ pub(super) fn gallery_tab(
                         })
                     })
             };
+            let image = div()
+                .id("avatar-dialog-gallery-image")
+                .h(px(208.))
+                .w_full()
+                .rounded(radius_md())
+                .border_1()
+                .border_color(p.get("border"))
+                .overflow_hidden()
+                .bg(p.alpha("muted", 20.))
+                .cursor_pointer()
+                .on_click({
+                    let url = url.clone();
+                    move |_, window, cx| image_preview((url.clone(), title.clone()), window, cx)
+                })
+                .child(
+                    RemoteImage::new(url).size_hint(296.).fallback(
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon("image", 32., muted)),
+                    ),
+                );
+            // `canManageAvatar`'s controls over the image's corner.
+            let controls = manage.then(|| {
+                let (earlier, later, delete) = (this.clone(), this.clone(), this.clone());
+                div()
+                    .absolute()
+                    .top(px(8.))
+                    .right(px(8.))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .rounded(radius_md())
+                    .border_1()
+                    .border_color(p.get("border"))
+                    .bg(p.alpha("background", 85.))
+                    .p(px(4.))
+                    .child(
+                        Button::new(
+                            "avatar-dialog-gallery-earlier",
+                            t("dialog.avatar.info.gallery_move_earlier", cx),
+                        )
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(edit_disabled || index == 0)
+                        .on_click(move |_, _, cx| gallery::move_image(&earlier, -1, cx)),
+                    )
+                    .child(
+                        Button::new(
+                            "avatar-dialog-gallery-later",
+                            t("dialog.avatar.info.gallery_move_later", cx),
+                        )
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Ghost)
+                        .disabled(edit_disabled || index + 1 >= count)
+                        .on_click(move |_, _, cx| gallery::move_image(&later, 1, cx)),
+                    )
+                    .child(hint_tooltip(
+                        "avatar-dialog-gallery-delete-tip",
+                        Button::new("avatar-dialog-gallery-delete", "")
+                            .size(ButtonSize::IconXs)
+                            .variant(ButtonVariant::Ghost)
+                            .icon("trash-2")
+                            .disabled(edit_disabled)
+                            .on_click(move |_, window, cx| {
+                                gallery::delete_image(&delete, window, cx)
+                            }),
+                        t("dialog.avatar.info.gallery_delete_image", cx),
+                    ))
+            });
             div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(
-                    div()
-                        .id("avatar-dialog-gallery-image")
-                        .h(px(208.))
-                        .w_full()
-                        .rounded(radius_md())
-                        .border_1()
-                        .border_color(p.get("border"))
-                        .overflow_hidden()
-                        .bg(p.alpha("muted", 20.))
-                        .cursor_pointer()
-                        .on_click({
-                            let url = url.clone();
-                            move |_, window, cx| {
-                                image_preview((url.clone(), title.clone()), window, cx)
-                            }
-                        })
-                        .child(
-                            RemoteImage::new(url).size_hint(296.).fallback(
-                                div()
-                                    .size_full()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon("image", 32., muted)),
-                            ),
-                        ),
-                )
+                .child(div().relative().child(image).children(controls))
                 .child(
                     div()
                         .flex()
@@ -429,10 +480,31 @@ pub(super) fn gallery_tab(
                 .into_any_element()
         }
     };
+    let upload = manage.then(|| {
+        let this = this.clone();
+        Button::new(
+            "avatar-dialog-gallery-upload",
+            t("dialog.screenshot_metadata.upload", cx),
+        )
+        .size(ButtonSize::Sm)
+        .variant(ButtonVariant::Outline)
+        .icon("upload")
+        .disabled(d.action_status == "gallery-upload" || loading)
+        .on_click(move |_, window, cx| gallery::upload(&this, window, cx))
+    });
     let grid = EntityInfoGrid::new("avatar-dialog-gallery-grid").block(
         EntityInfoBlock::new("avatar-dialog-gallery", t("dialog.avatar.info.gallery", cx))
             .full()
-            .child(div().mt(px(8.)).w_full().child(body)),
+            .child(
+                div()
+                    .mt(px(8.))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .children(upload)
+                    .child(body),
+            ),
     );
     entity_dialog_tab_content("avatar-dialog-gallery")
         .child(grid)

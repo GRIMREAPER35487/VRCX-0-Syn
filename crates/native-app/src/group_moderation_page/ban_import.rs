@@ -1,13 +1,16 @@
 //! `GroupModerationBanImportDialog.tsx`: pastes user ids, starts the ban
 //! import and follows its status until it finishes or is cancelled.
 //!
-//! The status is polled from the runtime (`groupBanImportStatus`); the web
-//! subscribes to its events.
+//! The status follows the runtime's `groupBanImportStatus` events (the
+//! session keeps the latest and bumps `group_ban_import_revision`); it is
+//! also read when a run starts and again every [`FALLBACK`] in case an event
+//! was missed.
 
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Window,
+    div, prelude::*, px, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    Window,
 };
 use gpui_component::input::TextareaState;
 use serde_json::{json, Value};
@@ -21,7 +24,8 @@ use crate::dialogs::host;
 use crate::session::Session;
 
 const DIALOG: &str = "group-moderation-ban-import";
-const POLL: Duration = Duration::from_millis(400);
+/// How long a run may be silent before its status is read again.
+const FALLBACK: Duration = Duration::from_secs(5);
 
 /// `isGroupBanImportActive`.
 fn is_active(status: &Value) -> bool {
@@ -42,6 +46,9 @@ struct BanImportDialog {
     errors: String,
     result: String,
     on_imported: std::rc::Rc<dyn Fn(&mut App)>,
+    /// The session's `group_ban_import_revision` last handled.
+    seen_revision: u64,
+    _sub: Option<Subscription>,
 }
 
 /// Opens the dialog for `group_id`; `on_imported` runs after a run that
@@ -58,7 +65,7 @@ pub fn open(
         window,
         cx,
     );
-    let dialog = cx.new(|_| BanImportDialog {
+    let dialog = cx.new(|cx| BanImportDialog {
         session: session.clone(),
         group_id: group_id.to_string(),
         input,
@@ -69,6 +76,8 @@ pub fn open(
         errors: String::new(),
         result: String::new(),
         on_imported: std::rc::Rc::new(on_imported),
+        seen_revision: session.read(cx).group_ban_import_revision,
+        _sub: Some(cx.observe(session, |d: &mut BanImportDialog, _, cx| d.on_event(cx))),
     });
     // A run that is already going for this group is followed.
     dialog.update(cx, |d, cx| d.hydrate(cx));
@@ -114,6 +123,24 @@ impl BanImportDialog {
             });
         })
         .detach();
+    }
+
+    /// `handleGroupBanImportStatusEvent`: the latest event's status.
+    fn on_event(&mut self, cx: &mut Context<Self>) {
+        let (revision, payload) = {
+            let s = self.session.read(cx);
+            (
+                s.group_ban_import_revision,
+                s.ancillary.get("groupBanImportStatus").cloned(),
+            )
+        };
+        if revision == self.seen_revision {
+            return;
+        }
+        self.seen_revision = revision;
+        if let (true, Some(status)) = (self.importing, payload) {
+            self.apply_status(&status, cx);
+        }
     }
 
     /// `applyStatus`.
@@ -177,13 +204,13 @@ impl BanImportDialog {
         cx.notify();
     }
 
-    /// Follows the run's status until it is no longer active.
+    /// Reads the run's status now and again while it stays silent, until it
+    /// is no longer active (events normally deliver it in between).
     fn poll(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
         cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(POLL).await;
             let status = backend
                 .call(|h| Self::status_value(&h.group_ban_import_status()))
                 .await;
@@ -201,6 +228,7 @@ impl BanImportDialog {
             if !keep_going {
                 break;
             }
+            cx.background_executor().timer(FALLBACK).await;
         })
         .detach();
     }

@@ -331,6 +331,12 @@ fn action_menu(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
         let this = this.clone();
         move |window: &mut Window, cx: &mut App| f(&this, window, cx)
     };
+    let new_instance = |follow_up: bool| {
+        let this = this.clone();
+        move |window: &mut Window, cx: &mut App| {
+            actions::new_instance(&this, follow_up, None, window, cx)
+        }
+    };
     let not_ported = |name: &'static str| {
         let this = this.clone();
         move |_: &mut Window, cx: &mut App| actions::not_ported(&this, name, cx)
@@ -347,7 +353,7 @@ fn action_menu(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
     entries.push(
         item(t("dialog.world.actions.new_instance", cx), "flag")
             .disabled(is("new-instance"))
-            .on_select(not_ported("New instance"))
+            .on_select(new_instance(false))
             .into(),
     );
     entries.push(
@@ -363,7 +369,7 @@ fn action_menu(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
             "message-square",
         )
         .disabled(is("new-instance"))
-        .on_select(not_ported("New instance"))
+        .on_select(new_instance(true))
         .into(),
     );
     entries.push(
@@ -540,7 +546,7 @@ fn actions_row(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
         .icon("flag")
         .size(ButtonSize::Lg)
         .disabled(d.action_status == "new-instance")
-        .on_click(move |_, _, cx| actions::not_ported(&this, "New instance", cx))
+        .on_click(move |_, window, cx| actions::new_instance(&this, false, None, window, cx))
     };
     // `FavoriteActionMenu`.
     let favorite = d.favorite.clone();

@@ -264,14 +264,14 @@ fn action_menu(
         if v.can_manage_posts {
             entries.push(
                 item(t("dialog.group.actions.create_post", cx), "ticket")
-                    .on_select(not_ported("Create post"))
+                    .on_select(on_w(super::post_editor::open_create))
                     .into(),
             );
         }
         if v.can_manage_calendar {
             entries.push(
                 item(t("dialog.group.actions.create_event", cx), "calendar-plus")
-                    .on_select(not_ported("Create event"))
+                    .on_select(on_w(super::event_editor::open_create))
                     .into(),
             );
         }
@@ -287,7 +287,7 @@ fn action_menu(
                 ),
                 "key-round",
             )
-            .on_select(not_ported("Roles"))
+            .on_select(on_w(super::roles_dialog::open))
             .into(),
         );
         if v.can_moderate {

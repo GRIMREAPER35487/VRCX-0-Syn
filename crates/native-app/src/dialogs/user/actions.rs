@@ -879,3 +879,64 @@ pub(super) fn favorite_entry(menu: &Entity<FavoriteMenu>, cx: &App) -> Option<Me
 pub(super) fn not_ported(name: &str, cx: &mut App) {
     toast(ToastKind::Info, format!("{name}: not ported yet"), cx);
 }
+
+/// `targetLabel`: the display name, else the id.
+fn target_label(d: &UserDialog) -> String {
+    label(d)
+}
+
+/// `onInviteToGroup`: opens the group invite dialog; nothing is sent until
+/// its Invite button.
+pub(super) fn group_invite(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
+    let d = this.read(cx);
+    let (id, name) = (d.user_id.clone(), target_label(d));
+    super::group_invite::open(id, name, window, cx);
+}
+
+/// `openGroupModerationForUser`: another user, nothing running.
+pub(super) fn group_moderation(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
+    let d = this.read(cx);
+    if d.user_id.is_empty() || d.is_current_user(cx) || d.busy() {
+        return;
+    }
+    let endpoint = d.session.read(cx).endpoint.clone();
+    let icon = s(d.profile.as_ref(), "iconUrl");
+    let image = if icon.is_empty() {
+        String::new()
+    } else {
+        crate::entity::user::image_url(icon, 512, &endpoint)
+    };
+    let (id, name) = (d.user_id.clone(), target_label(d));
+    super::group_moderation::open(id, name, image, window, cx);
+}
+
+/// `onReportUser`: opens the report dialog; nothing is sent until Report.
+pub(super) fn report_user(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
+    let d = this.read(cx);
+    let (id, name) = (d.user_id.clone(), target_label(d));
+    super::report::open(id, name, window, cx);
+}
+
+/// `toggleSelfAvatarCopying` / `toggleSelfBooping` /
+/// `toggleSelfSharedConnections` / `toggleSelfDiscordConnections`:
+/// `saveCurrentUserPatch` behind the "self-profile" action status. The
+/// header only calls this from the toggle's click.
+pub(super) fn save_self_setting(
+    this: &Entity<UserDialog>,
+    patch: Value,
+    success_key: &'static str,
+    error_key: &'static str,
+    cx: &mut App,
+) {
+    if !begin(this, "self-profile", cx) {
+        return;
+    }
+    let session = this.read(cx).session.clone();
+    let task = super::super::social_status::save_user(&session, patch, success_key, error_key, cx);
+    let weak = this.downgrade();
+    cx.spawn(async move |cx| {
+        let _ = task.await;
+        let _ = weak.update(cx, finish);
+    })
+    .detach();
+}

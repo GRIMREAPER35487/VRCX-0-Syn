@@ -8,23 +8,32 @@
 //! It opens on the app's dialog stack ([`super::host`]), under the app's
 //! alert dialogs and over the page.
 //!
-//! Tabs: Events, Posts, Members, Photos, Instance History and Store each
-//! live in their own `*_tab.rs`.
+//! Tabs: Instances, Events, Posts, Members, Photos, Instance History and
+//! Store each live in their own `*_tab.rs`. The editors the header and tabs
+//! open are [`event_editor`] (over [`event_form`]), [`post_editor`] and
+//! [`roles_dialog`] (over [`role_rules`]); the two editors share
+//! [`gallery_field`].
 //!
-//! Not ported: the Instances tab (active group instances), the Overview's
-//! recent events section, the profile and
-//! media editors (`GroupProfileEditDialog`, `ProfileMediaPanel`), the post
-//! and event editors, the roles dialog, the moderation page link and the
-//! seeded group (`seedData`).
+//! Not ported: the profile and media editors (`GroupProfileEditDialog`,
+//! `ProfileMediaPanel`), the moderation page link (dialogs have no route
+//! hook) and the seeded group (`seedData`).
 
 mod actions;
+mod event_editor;
+mod event_form;
 mod events_tab;
+mod gallery_field;
 mod header;
 mod history_tab;
 mod info_tab;
+mod instances;
+mod instances_tab;
 mod members_tab;
 mod photos_tab;
+mod post_editor;
 mod posts_tab;
+mod role_rules;
+mod roles_dialog;
 mod store_tab;
 
 use std::collections::HashSet;
@@ -288,6 +297,7 @@ pub struct GroupDialog {
     photos: photos_tab::PhotosState,
     history: history_tab::HistoryState,
     store: store_tab::StoreState,
+    instances: instances_tab::InstancesState,
     _session: Subscription,
 }
 
@@ -327,6 +337,7 @@ impl GroupDialog {
             photos: Default::default(),
             history: Default::default(),
             store: Default::default(),
+            instances: Default::default(),
             _session: sub,
         };
         this.load_all(cx);
@@ -541,7 +552,7 @@ impl GroupDialog {
     }
 
     pub(super) fn set_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
-        let tab = if self.tabs().iter().any(|(v, _)| *v == tab) {
+        let tab = if self.tabs(cx).iter().any(|(v, _)| *v == tab) {
             tab.to_string()
         } else {
             "overview".to_string()
@@ -555,15 +566,18 @@ impl GroupDialog {
 
     /// `getGroupDialogTabs`: value, label key (the Instances tab needs the
     /// active group instances, which this dialog does not load).
-    fn tabs(&self) -> Vec<(&'static str, &'static str)> {
-        let mut tabs = vec![
-            ("overview", "dialog.group.overview.header"),
+    fn tabs(&self, cx: &App) -> Vec<(&'static str, &'static str)> {
+        let mut tabs = vec![("overview", "dialog.group.overview.header")];
+        if self.active_instance_count(cx) > 0 {
+            tabs.push(("instances", "dialog.group.info.instances"));
+        }
+        tabs.extend([
             ("events", "dialog.group.events.header"),
             ("posts", "dialog.group.posts.header"),
             ("members", "dialog.group.members.header"),
             ("photos", "dialog.group.gallery.header"),
             ("instance-history", "dialog.previous_instances.header"),
-        ];
+        ]);
         if !s(self.group.as_ref(), "storeId").is_empty() {
             tabs.push(("store", "economy.store_header"));
         }
@@ -575,6 +589,7 @@ impl GroupDialog {
         let this = cx.entity();
         match self.tab.as_str() {
             "overview" => info_tab::info_tab(self, &this, window, cx),
+            "instances" => instances_tab::instances_tab(self, &this, window, cx),
             "members" => members_tab::members_tab(self, &this, window, cx),
             "posts" => posts_tab::posts_tab(self, &this, window, cx),
             "events" => events_tab::events_tab(self, &this, window, cx),
@@ -663,6 +678,9 @@ impl GroupDialog {
                 .into_any_element();
         }
         let this = cx.entity();
+        if self.tab == "instances" && self.active_instance_count(cx) == 0 {
+            self.tab = "overview".into();
+        }
         let rail = header::header(self, &this, window, cx);
         let mut tabs = EntityDialogTabs::new("group-dialog-tabs", self.tab.clone()).on_change({
             let this = this.clone();
@@ -670,7 +688,7 @@ impl GroupDialog {
                 this.update(cx, |d, cx| d.set_tab(value.as_ref(), cx));
             }
         });
-        for (value, key) in self.tabs() {
+        for (value, key) in self.tabs(cx) {
             tabs = tabs.tab(value, t(key, cx));
         }
         let panel = self.tab_panel(window, cx);

@@ -56,7 +56,7 @@ fn error_text(error: &str, fallback: &str, cx: &App) -> String {
 }
 
 /// Sets `actionStatus` when idle; false when something is running.
-fn begin(this: &Entity<WorldDialog>, status: &str, cx: &mut App) -> bool {
+pub(super) fn begin(this: &Entity<WorldDialog>, status: &str, cx: &mut App) -> bool {
     this.update(cx, |d, cx| {
         if d.busy() {
             return false;
@@ -65,6 +65,22 @@ fn begin(this: &Entity<WorldDialog>, status: &str, cx: &mut App) -> bool {
         cx.notify();
         true
     })
+}
+
+/// `setActionStatus('idle')` from outside the dialog's own closures.
+pub(super) fn end(this: &Entity<WorldDialog>, cx: &mut App) {
+    this.update(cx, finish);
+}
+
+/// The "New instance" items: `openNewInstanceDialog(followUp, seed)`.
+pub(super) fn new_instance(
+    this: &Entity<WorldDialog>,
+    follow_up: bool,
+    seed: Option<super::instance_model::Seed>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    super::new_instance::begin(this, follow_up, seed, window, cx);
 }
 
 fn finish(d: &mut WorldDialog, cx: &mut Context<WorldDialog>) {

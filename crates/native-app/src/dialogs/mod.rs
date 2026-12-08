@@ -5,7 +5,7 @@
 //! draws under the app's confirms and prompts (`entity::modal`).
 
 pub mod assistant;
-mod avatar;
+pub(crate) mod avatar;
 mod boop;
 mod group;
 /// `pub` for the shell: it renders [`host::host`] once per frame.

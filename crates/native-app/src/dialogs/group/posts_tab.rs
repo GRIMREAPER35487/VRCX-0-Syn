@@ -2,8 +2,8 @@
 //! `ToolbarSearch`) and `RowList` of `PostCard`s with their day dividers
 //! (`GroupRowList.tsx`: `PostList`, `PostCard`, `PostBody`,
 //! `GroupPostUserButton`), over `groupProfileRepository.getAllGroupPosts`
-//! and `filterGroupPosts`. The post editor (`GroupPostEditorDialog`) is not
-//! ported: the edit and delete buttons show a toast.
+//! and `filterGroupPosts`. The post editor (`GroupPostEditorDialog`) is
+//! [`super::post_editor`]: the edit and delete buttons open it or its confirm.
 
 use std::collections::{HashMap, HashSet};
 
@@ -27,11 +27,10 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{toolbar_search_state, toolbar_status, ToolbarSearch};
-use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text_features, theme};
 
 use super::{response_json, s, strings, GroupDialog};
-use crate::entity::actions::{image_preview, open_user, toast};
+use crate::entity::actions::{image_preview, open_user};
 use crate::entity::text::{date_prefs, translatable_text, Density};
 use crate::entity::user::image_url;
 
@@ -69,6 +68,15 @@ pub(super) struct PostsState {
 impl GroupDialog {
     /// `loadTab('posts')`: `getAllGroupPosts` (`collectPages` of
     /// `getGroupPosts`, rows under `posts`).
+    pub(super) fn reload_posts(&mut self, cx: &mut Context<Self>) {
+        self.load_posts(cx);
+    }
+
+    /// `setRemoteData` after a delete: drops the post's row.
+    pub(super) fn posts_remove(&mut self, post_id: &str) {
+        self.posts.rows.retain(|row| s(Some(row), "id") != post_id);
+    }
+
     fn load_posts(&mut self, cx: &mut Context<Self>) {
         self.posts.status = Status::Running;
         self.posts.generation += 1;
@@ -551,7 +559,12 @@ fn post_card(
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::IconSm)
                     .icon("pencil")
-                    .on_click(|_, _, cx| toast(ToastKind::Info, "Post editor: not ported yet", cx)),
+                    .on_click({
+                        let (group, post) = (this.clone(), post.clone());
+                        move |_, window, cx| {
+                            super::post_editor::open_edit(&group, &post, window, cx)
+                        }
+                    }),
                 edit_label,
             ))
             .child(hint_tooltip(
@@ -561,8 +574,11 @@ fn post_card(
                     .size(ButtonSize::IconSm)
                     .icon("trash-2")
                     .text_color(p.get("destructive"))
-                    .on_click(|_, _, cx| {
-                        toast(ToastKind::Info, "Post deletion: not ported yet", cx)
+                    .on_click({
+                        let (group, post) = (this.clone(), post.clone());
+                        move |_, window, cx| {
+                            super::post_editor::delete_post(&group, &post, window, cx)
+                        }
                     }),
                 delete_label,
             ))

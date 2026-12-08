@@ -436,8 +436,7 @@ pub fn action_entries(
                 t("dialog.avatar.actions.edit_details", cx),
                 "pencil",
                 Action::EditDetails,
-                // The avatar editors are not ported yet: shown, disabled.
-                true,
+                false,
             )
             .into(),
         );
@@ -446,8 +445,7 @@ pub fn action_entries(
                 t("dialog.avatar.actions.change_content_tags", cx),
                 "shield-check",
                 Action::ChangeContentTags,
-                // The avatar editors are not ported yet: shown, disabled.
-                true,
+                false,
             )
             .into(),
         );
@@ -456,8 +454,7 @@ pub fn action_entries(
                 t("dialog.avatar.actions.change_image", cx),
                 "image",
                 Action::ChangeImage,
-                // The avatar editors are not ported yet: shown, disabled.
-                true,
+                false,
             )
             .into(),
         );

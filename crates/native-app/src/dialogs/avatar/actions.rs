@@ -16,11 +16,12 @@ use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::modal::{confirm, Confirm};
 
-type Host = Arc<DesktopRuntimeHostState>;
-type Done<T> = Box<dyn FnOnce(Result<T, String>, &mut AvatarDialog, &mut Context<AvatarDialog>)>;
+pub(super) type Host = Arc<DesktopRuntimeHostState>;
+pub(super) type Done<T> =
+    Box<dyn FnOnce(Result<T, String>, &mut AvatarDialog, &mut Context<AvatarDialog>)>;
 
 /// Sets `actionStatus` when idle; false when something is running.
-fn begin(this: &Entity<AvatarDialog>, status: &str, cx: &mut App) -> bool {
+pub(super) fn begin(this: &Entity<AvatarDialog>, status: &str, cx: &mut App) -> bool {
     this.update(cx, |d, cx| {
         if d.busy() {
             return false;
@@ -31,13 +32,13 @@ fn begin(this: &Entity<AvatarDialog>, status: &str, cx: &mut App) -> bool {
     })
 }
 
-fn finish(d: &mut AvatarDialog, cx: &mut Context<AvatarDialog>) {
+pub(super) fn finish(d: &mut AvatarDialog, cx: &mut Context<AvatarDialog>) {
     d.action_status = "idle".into();
     cx.notify();
 }
 
 /// Runs `f` on the backend, then `done` on the dialog (if still open).
-fn run<T, F, Fut>(this: &Entity<AvatarDialog>, f: F, done: Done<T>, cx: &mut App)
+pub(super) fn run<T, F, Fut>(this: &Entity<AvatarDialog>, f: F, done: Done<T>, cx: &mut App)
 where
     T: Send + 'static,
     F: FnOnce(Host) -> Fut + Send + 'static,
@@ -59,7 +60,7 @@ where
 }
 
 /// The error's text, or the translated `fallback` when it is empty.
-fn error_text(error: &str, fallback: &str, cx: &App) -> String {
+pub(super) fn error_text(error: &str, fallback: &str, cx: &App) -> String {
     if error.trim().is_empty() {
         t(fallback, cx).to_string()
     } else {
@@ -68,7 +69,7 @@ fn error_text(error: &str, fallback: &str, cx: &App) -> String {
 }
 
 /// `avatar.name || avatar.id`.
-fn label(d: &AvatarDialog) -> String {
+pub(super) fn label(d: &AvatarDialog) -> String {
     let name = s(d.avatar.as_ref(), "name");
     if name.is_empty() {
         d.avatar_id.clone()
@@ -137,11 +138,6 @@ pub(super) fn sync_favorite_menu(
     cx: &mut App,
 ) {
     FavoriteMenu::set_target(menu, id, avatar.cloned(), cx);
-}
-
-/// The hooks the dialog cannot reach yet (other dialogs).
-pub(super) fn not_ported(name: &str, cx: &mut App) {
-    toast(ToastKind::Info, format!("{name}: not ported yet"), cx);
 }
 
 /// `refreshAvatarProfile`: a forced read.

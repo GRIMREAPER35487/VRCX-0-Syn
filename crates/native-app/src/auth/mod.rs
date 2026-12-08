@@ -103,6 +103,11 @@ impl LoginPage {
                 this.accounts_loaded = false;
             }
             this.was_ready = ready;
+            // `authSessionExpired` `failed`: the startup task's error text.
+            let failure = session.update(cx, |s, _| std::mem::take(&mut s.auth_failure));
+            if !failure.is_empty() {
+                this.failure = Some(failure);
+            }
             this.load_accounts(cx);
             cx.notify();
         })];

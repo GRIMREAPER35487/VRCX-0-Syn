@@ -4,8 +4,10 @@
 //!
 //! The web keeps its state in `favoriteImportStore` and drives the backend
 //! from `favoriteImportService`; both live here. The service's status
-//! events are read by polling the runtime's import status while a run is
-//! active (every [`POLL`]). Nothing runs by itself: processing and
+//! comes from the runtime's `favoriteImportStatus` events (the session
+//! keeps the latest and bumps `favorite_import_revision`); the status is
+//! also read once when a run starts and again every [`FALLBACK`] in case an
+//! event was missed. Nothing runs by itself: processing and
 //! importing start only from the page's buttons. Pure parts (the id
 //! patterns, the row texts, the group choices) are in [`parse`].
 
@@ -45,8 +47,8 @@ use crate::entity::actions::{self, AvatarTarget, EntityActions, WorldTarget};
 use crate::entity::user::image_url;
 use crate::session::Session;
 
-/// How often a running import's status is read.
-const POLL: Duration = Duration::from_millis(250);
+/// How long a watched run may be silent before its status is read again.
+const FALLBACK: Duration = Duration::from_secs(5);
 /// The row height of the table (a 40px picture and `py-2`).
 const ROW_HEIGHT: f32 = 56.;
 /// `lg`: the width from which the page lays out in a row.
@@ -64,6 +66,14 @@ struct Row {
 enum Location {
     Remote,
     Local,
+}
+
+/// A run being followed (`FavoriteImportWatcher`).
+struct Watch {
+    run_id: String,
+    session_id: u64,
+    /// `appliedItems`.
+    applied: usize,
 }
 
 /// One item of a run's status.
@@ -88,6 +98,50 @@ struct StatusView {
     succeeded: u32,
     items: Vec<Item>,
     last_error: Option<String>,
+}
+
+impl StatusView {
+    /// The `favoriteImportStatus` event payload (camelCase JSON of
+    /// `FavoriteImportStatus`).
+    fn from_json(value: &Value) -> Option<Self> {
+        let text = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let num = |k: &str| {
+            value
+                .get(k)
+                .and_then(Value::as_u64)
+                .map_or(0, |n| n.min(u64::from(u32::MAX)) as u32)
+        };
+        let status = value.get("status").and_then(Value::as_str)?;
+        Some(Self {
+            run_id: text(value, "runId"),
+            kind: Kind::parse(&text(value, "kind")),
+            active: matches!(status, "running" | "cancelling"),
+            is_import: value.get("operation").and_then(Value::as_str) == Some("import"),
+            failed_run: status == "error",
+            total: num("total"),
+            processed: num("processed"),
+            succeeded: num("succeeded"),
+            items: value
+                .get("items")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|item| Item {
+                            id: text(item, "id"),
+                            ok: item.get("state").and_then(Value::as_str) == Some("succeeded"),
+                            message: text(item, "message"),
+                            entity: item.get("entity").filter(|e| !e.is_null()).cloned(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            last_error: value
+                .get("lastError")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        })
+    }
 }
 
 impl From<FavoriteImportStatus> for StatusView {
@@ -184,6 +238,10 @@ pub struct FavoriteImportPage {
     /// `sessionId`: bumped when the kind changes or the work is cancelled;
     /// results of an older one are dropped.
     session_id: u64,
+    /// The run being followed.
+    watch: Option<Watch>,
+    /// The session's `favorite_import_revision` last handled.
+    seen_import_revision: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -203,6 +261,7 @@ impl FavoriteImportPage {
                 }
             }),
         ];
+        let seen_import_revision = session.read(cx).favorite_import_revision;
         Self {
             session,
             input,
@@ -224,6 +283,8 @@ impl FavoriteImportPage {
             groups_ready: false,
             groups_request: 0,
             session_id: 0,
+            watch: None,
+            seen_import_revision,
             _subs: subs,
         }
     }
@@ -273,6 +334,7 @@ impl FavoriteImportPage {
     }
 
     fn on_session(&mut self, cx: &mut Context<Self>) {
+        self.on_import_event(cx);
         if self.kind_valid
             && self.opened_for.is_some()
             && !self.groups_ready
@@ -352,7 +414,7 @@ impl FavoriteImportPage {
     }
 
     /// The runtime's reply to `Kind`'s run: progress, items and the end.
-    /// Returns whether to keep polling.
+    /// Returns whether to keep following the run.
     fn on_status(
         &mut self,
         status: &StatusView,
@@ -491,34 +553,92 @@ impl FavoriteImportPage {
         .detach();
     }
 
-    /// Reads the run's status until it ends or the work is cancelled.
+    /// Follows a run (`favoriteImportWatcher`): its status is read once now,
+    /// then arrives as `favoriteImportStatus` events ([`Self::on_import_event`]).
+    /// A run that stays silent for [`FALLBACK`] is read again.
     fn watch(&mut self, run_id: String, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             self.loading = false;
             return;
         };
         let session_id = self.session_id;
-        cx.spawn(async move |this, cx| {
-            let mut applied = 0usize;
-            loop {
-                let status = backend
-                    .call(|h| StatusView::from(h.favorite_import_status()))
-                    .await;
-                let Some(status) = status else {
-                    break;
-                };
-                let keep = this
-                    .update(cx, |page, cx| {
-                        page.on_status(&status, &run_id, session_id, &mut applied, cx)
-                    })
-                    .unwrap_or(false);
-                if !keep {
-                    break;
-                }
-                cx.background_executor().timer(POLL).await;
+        self.loading = true;
+        self.watch = Some(Watch {
+            run_id: run_id.clone(),
+            session_id,
+            applied: 0,
+        });
+        self.seen_import_revision = self.session.read(cx).favorite_import_revision;
+        cx.spawn(async move |this, cx| loop {
+            let status = backend
+                .call(|h| StatusView::from(h.favorite_import_status()))
+                .await;
+            let Some(status) = status else {
+                break;
+            };
+            let keep = this
+                .update(cx, |page, cx| {
+                    page.apply_watched(&run_id, session_id, status, cx)
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
             }
+            cx.background_executor().timer(FALLBACK).await;
         })
         .detach();
+    }
+
+    /// Applies a status to the run being followed; returns whether it still is.
+    fn apply_watched(
+        &mut self,
+        run_id: &str,
+        session_id: u64,
+        status: StatusView,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(mut watch) = self
+            .watch
+            .take()
+            .filter(|w| w.run_id == run_id && w.session_id == session_id)
+        else {
+            return false;
+        };
+        let keep = self.on_status(&status, run_id, session_id, &mut watch.applied, cx);
+        if keep {
+            self.watch = Some(watch);
+        }
+        keep
+    }
+
+    /// `handleFavoriteImportStatusEvent`: the latest event's status.
+    fn on_import_event(&mut self, cx: &mut Context<Self>) {
+        let (revision, payload) = {
+            let s = self.session.read(cx);
+            (
+                s.favorite_import_revision,
+                s.ancillary.get("favoriteImportStatus").cloned(),
+            )
+        };
+        if revision == self.seen_import_revision {
+            return;
+        }
+        self.seen_import_revision = revision;
+        let Some(run) = self
+            .watch
+            .as_ref()
+            .map(|w| (w.run_id.clone(), w.session_id))
+        else {
+            return;
+        };
+        // An event of another run changes nothing.
+        if let Some(status) = payload
+            .as_ref()
+            .and_then(StatusView::from_json)
+            .filter(|s| s.run_id == run.0)
+        {
+            self.apply_watched(&run.0, run.1, status, cx);
+        }
     }
 
     /// `runFavoriteImport`: start the run and watch it. Failing to start
@@ -1222,6 +1342,36 @@ mod tests {
         assert!(view.active);
         assert_eq!(view.kind, Some(Kind::World));
         assert!(!view.is_import);
+    }
+
+    #[test]
+    fn status_views_read_the_event_payload() {
+        let view = StatusView::from_json(&json!({
+            "runId": "r1",
+            "status": "running",
+            "operation": "import",
+            "kind": "avatar",
+            "total": 3,
+            "processed": 1,
+            "succeeded": 1,
+            "items": [
+                { "id": "avtr_1", "state": "succeeded", "message": "", "entity": { "name": "A" } },
+                { "id": "avtr_2", "state": "failed", "message": "no", "entity": null }
+            ],
+            "lastError": null
+        }))
+        .unwrap();
+        assert!(view.active && view.is_import && !view.failed_run);
+        assert_eq!(view.kind, Some(Kind::Avatar));
+        assert_eq!((view.total, view.processed, view.succeeded), (3, 1, 1));
+        assert!(view.items[0].ok && view.items[0].entity.is_some());
+        assert!(!view.items[1].ok && view.items[1].entity.is_none());
+        let failed =
+            StatusView::from_json(&json!({ "runId": "r", "status": "error", "lastError": "x" }))
+                .unwrap();
+        assert!(!failed.active && failed.failed_run);
+        assert_eq!(failed.last_error.as_deref(), Some("x"));
+        assert!(StatusView::from_json(&json!({})).is_none());
     }
 
     #[test]

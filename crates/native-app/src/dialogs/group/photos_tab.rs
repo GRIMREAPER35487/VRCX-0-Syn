@@ -146,7 +146,7 @@ fn first_text<'a>(values: impl IntoIterator<Item = &'a str>) -> &'a str {
 }
 
 /// `getGroupRowRawImage`.
-fn raw_image(row: &Value) -> String {
+pub(super) fn raw_image(row: &Value) -> String {
     let latest = row
         .get("versions")
         .and_then(Value::as_array)

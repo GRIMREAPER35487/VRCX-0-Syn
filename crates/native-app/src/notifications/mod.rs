@@ -50,9 +50,13 @@ const NOTIFICATION_OLDER_PAGE_SIZE: i64 = 100;
 const RENDER_STEP: usize = 50;
 /// `NOTIFICATION_SHOW_MORE_THRESHOLD_PX`.
 const SHOW_MORE_THRESHOLD: f32 = 600.;
-/// How often the list re-reads the local rows while the page is open (the
-/// WebView's store follows realtime events instead).
-const POLL: Duration = Duration::from_secs(4);
+/// Safety-net re-read while the page is open. The rows normally follow
+/// `realtimeNotificationProjection` (the session's `notifications_revision`,
+/// like the WebView's store).
+const POLL: Duration = Duration::from_secs(30);
+/// The wait between a projection and the re-read (the runtime's write
+/// lands first).
+const SETTLE: Duration = Duration::from_millis(400);
 
 const TYPES_KEY: &str = "VRCX_notificationTableFilters";
 const QUICK_KEY: &str = "VRCX_notificationQuickFilter";
@@ -124,6 +128,8 @@ pub struct NotificationsPage {
     requested: HashSet<String>,
     missing: RefCell<Vec<String>>,
     last_render: Instant,
+    /// The session's `notifications_revision` the rows were last read for.
+    seen_revision: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -139,6 +145,7 @@ impl NotificationsPage {
                 }
             }),
         ];
+        let seen_revision = session.read(cx).notifications_revision;
         let mut page = Self {
             session,
             focus: cx.focus_handle(),
@@ -172,6 +179,7 @@ impl NotificationsPage {
             requested: HashSet::new(),
             missing: RefCell::default(),
             last_render: Instant::now() - Duration::from_secs(3600),
+            seen_revision,
             _subs: subs,
         };
         page.on_session(cx);
@@ -197,7 +205,35 @@ impl NotificationsPage {
             self.older_cursor = None;
             self.expanded.clear();
             self.load_rows(true, true, cx);
+            return;
         }
+        self.sync_revision(cx);
+    }
+
+    /// A notification projection arrived: re-read the rows (once settled)
+    /// when the page is on screen. A page that is not drawn catches up on
+    /// its next render; a busy one on the render after its load.
+    fn sync_revision(&mut self, cx: &mut Context<Self>) {
+        let revision = self.session.read(cx).notifications_revision;
+        if revision == self.seen_revision
+            || self.loaded_for.is_none()
+            || self.last_render.elapsed() >= POLL
+            || self.load == Load::Running
+            || self.loading_older
+            || self.marking_all
+        {
+            return;
+        }
+        self.seen_revision = revision;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SETTLE).await;
+            let _ = this.update(cx, |page, cx| {
+                if page.load != Load::Running && !page.loading_older && !page.marking_all {
+                    page.load_rows(false, false, cx);
+                }
+            });
+        })
+        .detach();
     }
 
     /// `useNotificationFilters`: `VRCX_notificationTableFilters` and
@@ -1013,6 +1049,7 @@ impl NotificationsPage {
 impl gpui::Render for NotificationsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
+        self.sync_revision(cx);
         self.missing.borrow_mut().clear();
         let shown = self.derive();
         let toolbar = self.toolbar(&shown, cx);
