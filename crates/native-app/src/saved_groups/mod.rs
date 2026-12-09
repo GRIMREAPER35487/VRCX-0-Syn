@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     canvas, div, prelude::*, AnyElement, App, Context, Entity, FontWeight, KeyDownEvent,
@@ -559,7 +560,7 @@ impl SavedGroupsPage {
     }
 
     /// `GroupRailSection` for the local collections.
-    fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let header = div()
@@ -662,7 +663,7 @@ impl SavedGroupsPage {
         div()
             .id("saved-groups-rail")
             .size_full()
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .p(px(8.))
             .child(
                 div()
@@ -996,7 +997,7 @@ impl SavedGroupsPage {
         rows.into_any_element()
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let header = div()
             .flex()
@@ -1058,7 +1059,7 @@ impl SavedGroupsPage {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .p(px(4.))
                     .child(
                         div()
@@ -1073,7 +1074,7 @@ impl SavedGroupsPage {
 }
 
 impl Render for SavedGroupsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A group dialog changed the collections while this page was away.
         let revision = REVISION.load(Ordering::Acquire);
         if revision != self.seen_revision {
@@ -1081,8 +1082,8 @@ impl Render for SavedGroupsPage {
             self.load(cx);
         }
         let toolbar = self.toolbar(cx);
-        let rail = self.rail(cx);
-        let content = self.content(cx);
+        let rail = self.rail(window, cx);
+        let content = self.content(window, cx);
         page_scaffold(false).pb_0().child(toolbar).child(
             page_body().gap(px(0.)).child(
                 div().flex().flex_1().min_h_0().min_w_0().child(

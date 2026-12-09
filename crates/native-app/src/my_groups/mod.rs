@@ -18,6 +18,7 @@ mod rows;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     canvas, div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
@@ -614,7 +615,7 @@ impl MyGroupsPage {
 
     /// The scrolling content: the sorted grid in edit mode, else the
     /// pending, own, joined and blocked sections.
-    fn content(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let visible = self.visible_groups();
         let pending = self.membership.lists.pending();
         let blocked = self.membership.lists.blocked.clone();
@@ -711,13 +712,13 @@ impl MyGroupsPage {
             .flex_1()
             .min_h_0()
             .min_w_0()
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .p(px(2.))
             .child(div().relative().w_full().child(measure).child(body))
             .into_any_element()
     }
 
-    fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let has_pending = !self.membership.lists.pending().is_empty()
             || !self.membership.lists.blocked.is_empty();
         let has_groups = !self.visible_groups().is_empty();
@@ -749,7 +750,7 @@ impl MyGroupsPage {
             .into_any_element();
         }
         if has_groups || (!self.edit_mode && has_pending) {
-            return self.content(cx);
+            return self.content(window, cx);
         }
         let description = if self.query.is_empty() {
             t("view.my_groups.empty_description", cx)
@@ -765,7 +766,7 @@ impl MyGroupsPage {
 }
 
 impl Render for MyGroupsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A group dialog changed the memberships while this page was away.
         let revision = REVISION.load(Ordering::Acquire);
         if revision != self.seen_revision {
@@ -774,7 +775,7 @@ impl Render for MyGroupsPage {
             self.load_membership(cx);
         }
         let toolbar = self.toolbar(cx);
-        let body = self.body(cx);
+        let body = self.body(window, cx);
         let bar =
             (self.edit_mode && !self.visible_groups().is_empty()).then(|| self.selection_bar(cx));
         page_scaffold(false)

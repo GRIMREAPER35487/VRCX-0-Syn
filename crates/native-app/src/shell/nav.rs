@@ -592,7 +592,7 @@ impl Shell {
     /// positions, then Settings and the collapse toggle.
     pub(super) fn collapsed_hints(
         &self,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let s = self.session.read(cx);

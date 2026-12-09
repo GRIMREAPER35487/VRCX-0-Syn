@@ -811,7 +811,7 @@ impl Render for HistoryTab {
                 None => self.list(cx),
             },
         };
-        entity_dialog_tab_content("user-dialog-instance-history")
+        entity_dialog_tab_content("user-dialog-instance-history", window, cx)
             .flex()
             .flex_col()
             .min_h_0()

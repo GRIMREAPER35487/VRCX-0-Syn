@@ -35,7 +35,7 @@ pub(super) fn history_tab(
             view
         }
     };
-    entity_dialog_tab_content("group-dialog-instance-history")
+    entity_dialog_tab_content("group-dialog-instance-history", window, cx)
         .child(div().w_full().child(view))
         .into_any_element()
 }

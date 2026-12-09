@@ -6,6 +6,7 @@
 //! Not drawn: backdrop blur (`backdrop-blur-*`) and the open/close
 //! animations.
 
+use crate::smooth_scroll::SmoothScroll;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -1922,7 +1923,9 @@ impl RenderOnce for DropdownMenu {
                     window,
                     cx,
                 )
-                .when_some(max_height, |el, h| el.max_h(px(h)).overflow_y_scroll())
+                .when_some(max_height, |el, h| {
+                    el.max_h(px(h)).smooth_scroll_y(window, cx)
+                })
             })
     }
 }

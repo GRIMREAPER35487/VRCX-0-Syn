@@ -3,6 +3,7 @@
 //! (`AppNavMenuEntryItems.tsx`) and footer (`AppNavMenuSections.tsx`).
 //! Gallery: `--page sidebar`, the web's `?page=sidebar`.
 
+use crate::smooth_scroll::SmoothScroll;
 use std::rc::Rc;
 
 use crate::scale::px;
@@ -431,7 +432,7 @@ impl Sidebar {
 }
 
 impl RenderOnce for Sidebar {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette();
         let width = if self.collapsed {
             SIDEBAR_WIDTH_ICON
@@ -461,7 +462,7 @@ impl RenderOnce for Sidebar {
                     .min_h_0()
                     .pt(px(8.))
                     .when(self.collapsed, |el| el.overflow_hidden())
-                    .when(!self.collapsed, |el| el.overflow_y_scroll())
+                    .when(!self.collapsed, |el| el.smooth_scroll_y(window, cx))
                     .child(div().p(px(8.)).child(sidebar_menu(self.content))),
             )
             .child(

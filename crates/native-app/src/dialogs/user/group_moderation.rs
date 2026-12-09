@@ -3,6 +3,7 @@
 //! them from. A kick or ban only runs after its inline Confirm.
 
 use std::time::Duration;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::{json, Value};
@@ -514,7 +515,7 @@ fn inline_confirm(
 }
 
 impl GroupModerationDialog {
-    fn kick_list(&self, this: &Entity<Self>, cx: &App) -> AnyElement {
+    fn kick_list(&self, this: &Entity<Self>, window: &mut Window, cx: &mut App) -> AnyElement {
         let p = theme(cx).palette().clone();
         let retry = {
             let this = this.clone();
@@ -610,7 +611,7 @@ impl GroupModerationDialog {
                 div()
                     .id("user-group-kick-list")
                     .max_h(px(132.))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .p(px(4.))
                     .children(rows)
                     .into_any_element()
@@ -738,7 +739,7 @@ impl GroupModerationDialog {
 }
 
 impl Render for GroupModerationDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let label = if self.target_label.is_empty() {
@@ -825,7 +826,7 @@ impl Render for GroupModerationDialog {
                 )),
                 cx,
             ))
-            .child(self.kick_list(&this, cx));
+            .child(self.kick_list(&this, window, cx));
         div().flex().flex_col().child(header).child(
             div()
                 .flex()

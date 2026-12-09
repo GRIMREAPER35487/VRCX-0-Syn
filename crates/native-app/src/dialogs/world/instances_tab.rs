@@ -769,7 +769,7 @@ fn instance_row(
 pub(super) fn instances_tab(
     d: &WorldDialog,
     this: &Entity<WorldDialog>,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
@@ -1041,9 +1041,13 @@ pub(super) fn instances_tab(
         div().into_any_element()
     };
     let _: HashSet<String> = HashSet::new();
-    vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content("world-dialog-instances")
-        .gap(px(12.))
-        .child(toolbar)
-        .child(body)
-        .into_any_element()
+    vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content(
+        "world-dialog-instances",
+        window,
+        cx,
+    )
+    .gap(px(12.))
+    .child(toolbar)
+    .child(body)
+    .into_any_element()
 }

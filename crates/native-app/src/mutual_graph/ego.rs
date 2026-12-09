@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     canvas, div, prelude::*, AnyElement, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
@@ -134,7 +134,6 @@ pub struct EgoGraph {
     before_navigate: crate::entity::location::WindowAction,
     layout: LayoutSettings,
     drafts: HashMap<LayoutKey, f64>,
-    slider_generation: HashMap<LayoutKey, u64>,
     slider_epoch: u32,
     config_loaded: bool,
     graph: Graph,
@@ -176,7 +175,6 @@ impl EgoGraph {
             before_navigate,
             layout: LAYOUT_DEFAULTS,
             drafts: HashMap::new(),
-            slider_generation: HashMap::new(),
             slider_epoch: 0,
             config_loaded: false,
             graph: Graph::default(),
@@ -386,34 +384,15 @@ impl EgoGraph {
 
     // ----------------------------------------------------------- Settings
 
-    /// A slider moved: shown at once, committed a moment after it stops
-    /// (`CommitSlider`).
+    /// `CommitSlider`'s `onValueChange`: the draft is shown.
     fn slider_changed(&mut self, key: LayoutKey, value: f64, cx: &mut Context<Self>) {
         self.drafts.insert(key, value);
-        let generation = {
-            let g = self.slider_generation.entry(key).or_insert(0);
-            *g += 1;
-            *g
-        };
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(350))
-                .await;
-            let _ = this.update(cx, |graph, cx| {
-                if graph.slider_generation.get(&key) == Some(&generation) {
-                    graph.commit_slider(key, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     /// `setLayoutSetting`.
-    fn commit_slider(&mut self, key: LayoutKey, cx: &mut Context<Self>) {
-        let Some(value) = self.drafts.remove(&key) else {
-            return;
-        };
+    fn commit_slider(&mut self, key: LayoutKey, value: f64, cx: &mut Context<Self>) {
+        self.drafts.remove(&key);
         self.layout.set(key, value);
         self.persist(&[key], cx);
         match key {
@@ -929,14 +908,20 @@ impl EgoGraph {
                                             vec![(value * scale) as f32],
                                         )
                                         .range((min * scale) as f32, (max * scale) as f32)
-                                        .on_change(
+                                        .on_change({
+                                            let on_change = on_change.clone();
                                             move |values: &[f32], _, cx| {
-                                                let raw = f64::from(
-                                                    values.first().copied().unwrap_or(0.),
-                                                ) / scale;
-                                                let snapped = (raw / step).round() * step;
+                                                let snapped = snap(values, scale, step);
                                                 on_change.update(cx, |graph, cx| {
                                                     graph.slider_changed(key, snapped, cx)
+                                                });
+                                            }
+                                        })
+                                        .on_commit(
+                                            move |values: &[f32], _, cx| {
+                                                let snapped = snap(values, scale, step);
+                                                on_change.update(cx, |graph, cx| {
+                                                    graph.commit_slider(key, snapped, cx)
                                                 });
                                             },
                                         ),
@@ -1105,6 +1090,12 @@ impl Render for EgoGraph {
                     }),
             )
     }
+}
+
+/// A slider's first value, unscaled and snapped to `step`.
+fn snap(values: &[f32], scale: f64, step: f64) -> f64 {
+    let raw = f64::from(values.first().copied().unwrap_or(0.)) / scale;
+    (raw / step).round() * step
 }
 
 #[cfg(test)]

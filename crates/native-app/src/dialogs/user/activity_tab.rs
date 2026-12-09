@@ -58,7 +58,11 @@ pub struct TabViews {
 }
 
 /// The tab's panel (`EntityDialogTabContent`).
-pub(super) fn activity_tab(d: &mut UserDialog, cx: &mut Context<UserDialog>) -> AnyElement {
+pub(super) fn activity_tab(
+    d: &mut UserDialog,
+    window: &mut Window,
+    cx: &mut Context<UserDialog>,
+) -> AnyElement {
     let view = match d.tab_views.activity.clone() {
         Some(view) => view,
         None => {
@@ -68,7 +72,7 @@ pub(super) fn activity_tab(d: &mut UserDialog, cx: &mut Context<UserDialog>) -> 
             view
         }
     };
-    vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content("user-dialog-activity")
+    vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content("user-dialog-activity", window, cx)
         .child(view)
         .into_any_element()
 }

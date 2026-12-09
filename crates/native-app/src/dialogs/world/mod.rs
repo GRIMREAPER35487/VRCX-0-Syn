@@ -748,7 +748,7 @@ impl WorldDialog {
         match self.tab.as_str() {
             "instances" => instances_tab::instances_tab(self, &this, window, cx),
             "info" => info_tab::info_tab(self, &this, window, cx),
-            "json" => entity_dialog_tab_content("world-dialog-json")
+            "json" => entity_dialog_tab_content("world-dialog-json", window, cx)
                 .child(
                     EntityRawJson::new("world-dialog-raw-json", self.json_view())
                         .file_analysis(Some(Value::Object(self.analysis.clone()))),

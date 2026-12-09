@@ -333,7 +333,7 @@ pub(super) fn posts_tab(
         Status::Ready => post_list(d, this, &filtered, window, cx),
     };
 
-    entity_dialog_tab_content("group-dialog-posts")
+    entity_dialog_tab_content("group-dialog-posts", window, cx)
         .flex()
         .flex_col()
         .gap(px(8.))

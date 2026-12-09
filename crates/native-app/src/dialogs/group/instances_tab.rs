@@ -671,7 +671,7 @@ pub(super) fn instances_tab(
             .children(children)
             .into_any_element()
     };
-    entity_dialog_tab_content("group-dialog-instances")
+    entity_dialog_tab_content("group-dialog-instances", window, cx)
         .flex()
         .flex_col()
         .min_w_0()

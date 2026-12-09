@@ -2047,7 +2047,7 @@ impl Gallery {
                     ).icon("shield"))
                     .entry(entity_action_item("Delete").icon("trash-2").destructive());
                 let body = if tab == "json" {
-                    entity_dialog_tab_content("json").child(EntityRawJson::new(
+                    entity_dialog_tab_content("json", window, cx).child(EntityRawJson::new(
                         "raw",
                         serde_json::json!({
                             "displayName": "Ayla",
@@ -2063,7 +2063,7 @@ impl Gallery {
                         }),
                     ))
                 } else {
-                    entity_dialog_tab_content("info").child(
+                    entity_dialog_tab_content("info", window, cx).child(
                         entity_info_sections()
                             .child(entity_info_section(
                                 "Profile",

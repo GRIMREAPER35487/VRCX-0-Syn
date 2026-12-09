@@ -15,8 +15,6 @@
 //! notification policy reads `busyStatusDoNotDisturb`, and the nav and
 //! notification tracker read `notificationLayout` and the dot settings.
 
-use std::time::Duration;
-
 use gpui::{
     div, prelude::*, AnyElement, AnyView, App, Context, Entity, SharedString, Subscription, Window,
 };
@@ -46,8 +44,6 @@ pub fn view(env: &TabEnv, window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 const P: &str = "view.settings.notifications.notifications.";
-/// Debounce for the sliders (the TSX commits on release).
-const SLIDER_COMMIT: Duration = Duration::from_millis(300);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Knob {
@@ -65,7 +61,6 @@ struct NotificationsTab {
     webhook_url: Entity<InputState>,
     widget_draft: Option<f32>,
     volume_draft: Option<f32>,
-    commit_generation: u64,
     delivery: Option<Value>,
     delivery_loading: bool,
     _subscriptions: Vec<Subscription>,
@@ -137,7 +132,6 @@ impl NotificationsTab {
             webhook_url,
             widget_draft: None,
             volume_draft: None,
-            commit_generation: 0,
             delivery: None,
             delivery_loading: true,
             _subscriptions: subscriptions,
@@ -200,33 +194,28 @@ impl NotificationsTab {
         .detach();
     }
 
+    /// `onValueChange`: the slider shows the draft.
     fn knob_changed(&mut self, knob: Knob, value: f32, cx: &mut Context<Self>) {
         let value = value.round().clamp(0., 100.);
         match knob {
             Knob::WidgetOpacity => self.widget_draft = Some(value),
             Knob::TtsVolume => self.volume_draft = Some(value),
         }
-        self.commit_generation += 1;
-        let generation = self.commit_generation;
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(SLIDER_COMMIT).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.commit_generation == generation {
-                    this.commit_knobs(cx);
-                }
-            });
-        })
-        .detach();
     }
 
-    /// `setIntConfigPreference` with min 0, max 100.
-    fn commit_knobs(&mut self, cx: &mut Context<Self>) {
-        if let Some(v) = self.widget_draft.take() {
-            self.prefs.set_int("desktopWidgetOpacity", v as i64, cx);
-        }
-        if let Some(v) = self.volume_draft.take() {
-            self.prefs.set_int("notificationTtsVolume", v as i64, cx);
+    /// `onValueCommitted`: `setIntConfigPreference` with min 0, max 100.
+    fn knob_committed(&mut self, knob: Knob, value: f32, cx: &mut Context<Self>) {
+        let value = value.round().clamp(0., 100.) as i64;
+        match knob {
+            Knob::WidgetOpacity => {
+                self.widget_draft = None;
+                self.prefs.set_int("desktopWidgetOpacity", value, cx);
+            }
+            Knob::TtsVolume => {
+                self.volume_draft = None;
+                self.prefs.set_int("notificationTtsVolume", value, cx);
+            }
         }
         cx.notify();
     }
@@ -373,11 +362,19 @@ impl NotificationsTab {
                         div().flex_1().child(
                             Slider::new(setting_id, vec![value])
                                 .range(0., 100.)
-                                .on_change(move |values, _, cx| {
-                                    if let Some(v) = values.first() {
-                                        let v = *v;
+                                .on_change({
+                                    let this = this.clone();
+                                    move |values, _, cx| {
+                                        if let Some(v) = values.first().copied() {
+                                            let _ = this
+                                                .update(cx, |t, cx| t.knob_changed(knob, v, cx));
+                                        }
+                                    }
+                                })
+                                .on_commit(move |values, _, cx| {
+                                    if let Some(v) = values.first().copied() {
                                         let _ =
-                                            this.update(cx, |t, cx| t.knob_changed(knob, v, cx));
+                                            this.update(cx, |t, cx| t.knob_committed(knob, v, cx));
                                     }
                                 }),
                         ),

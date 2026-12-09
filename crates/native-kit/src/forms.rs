@@ -383,6 +383,7 @@ pub struct Slider {
     max: f32,
     disabled: bool,
     on_change: Option<SliderChange>,
+    on_commit: Option<SliderChange>,
 }
 
 impl Slider {
@@ -394,6 +395,7 @@ impl Slider {
             max: 100.,
             disabled: false,
             on_change: None,
+            on_commit: None,
         }
     }
     pub fn range(mut self, min: f32, max: f32) -> Self {
@@ -407,6 +409,12 @@ impl Slider {
     }
     pub fn on_change(mut self, f: impl Fn(&[f32], &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
+        self
+    }
+    /// `onValueCommitted`: the pointer let go of a thumb (after a drag or a
+    /// track click), or a key moved one.
+    pub fn on_commit(mut self, f: impl Fn(&[f32], &mut Window, &mut App) + 'static) -> Self {
+        self.on_commit = Some(Rc::new(f));
         self
     }
 }
@@ -563,6 +571,7 @@ impl RenderOnce for Slider {
                 });
                 let key_state = state.clone();
                 let on_change = self.on_change.clone();
+                let on_commit = self.on_commit.clone();
                 thumb = tab_stop(
                     thumb,
                     &key,
@@ -582,6 +591,10 @@ impl RenderOnce for Slider {
                         _ => return,
                     };
                     set_value(&key_state, index, next, (min, max), &on_change, window, cx);
+                    if let Some(f) = &on_commit {
+                        let values = key_state.read(cx).values.clone();
+                        f(&values, window, cx);
+                    }
                     cx.stop_propagation();
                 });
             }
@@ -596,6 +609,7 @@ impl RenderOnce for Slider {
         // element's edges.
         let paint_state = state.clone();
         let on_change = self.on_change.clone();
+        let on_commit = self.on_commit.clone();
         let canvas_bounds = bounds.clone();
         root = root.child(
             canvas(
@@ -612,10 +626,17 @@ impl RenderOnce for Slider {
                         set_value(&move_state, index, v, (min, max), &move_change, window, cx);
                     });
                     let up_state = paint_state.clone();
+                    let up_commit = on_commit.clone();
                     window.on_mouse_event(move |_: &MouseUpEvent, _, window, cx| {
                         if up_state.read(cx).dragging.is_some() {
-                            up_state.update(cx, |s, _| s.dragging = None);
+                            let values = up_state.update(cx, |s, _| {
+                                s.dragging = None;
+                                s.values.clone()
+                            });
                             window.refresh();
+                            if let Some(f) = &up_commit {
+                                f(&values, window, cx);
+                            }
                         }
                     });
                 },

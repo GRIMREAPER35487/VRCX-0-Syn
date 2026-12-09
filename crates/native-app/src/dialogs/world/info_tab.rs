@@ -531,7 +531,7 @@ pub(super) fn info_tab(
             cx,
         ));
     }
-    entity_dialog_tab_content("world-dialog-info")
+    entity_dialog_tab_content("world-dialog-info", window, cx)
         .child(sections)
         .into_any_element()
 }

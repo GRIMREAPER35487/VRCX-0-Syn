@@ -32,7 +32,7 @@ mod view;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use gpui::{
     canvas, div, prelude::*, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
@@ -145,7 +145,6 @@ pub struct MutualGraphPage {
     filters: ViewFilters,
     cross_only: bool,
     drafts: HashMap<Slot, f64>,
-    slider_generation: HashMap<Slot, u64>,
     slider_epoch: u32,
     // Derived.
     labels: HashMap<String, String>,
@@ -224,7 +223,6 @@ impl MutualGraphPage {
             filters: ViewFilters::default(),
             cross_only: false,
             drafts: HashMap::new(),
-            slider_generation: HashMap::new(),
             slider_epoch: 0,
             labels: HashMap::new(),
             roster_revision: u64::MAX,
@@ -603,32 +601,15 @@ impl MutualGraphPage {
         self.session.update(cx, |s, cx| s.set_config(entries, cx));
     }
 
-    /// A slider moved: shown at once, committed a moment after it stops.
+    /// `CommitSlider`'s `onValueChange`: the draft is shown.
     fn slider_changed(&mut self, slot: Slot, value: f64, cx: &mut Context<Self>) {
         self.drafts.insert(slot, value);
-        let generation = {
-            let g = self.slider_generation.entry(slot).or_insert(0);
-            *g += 1;
-            *g
-        };
         cx.notify();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(350))
-                .await;
-            let _ = this.update(cx, |page, cx| {
-                if page.slider_generation.get(&slot) == Some(&generation) {
-                    page.commit_slider(slot, cx);
-                }
-            });
-        })
-        .detach();
     }
 
-    fn commit_slider(&mut self, slot: Slot, cx: &mut Context<Self>) {
-        let Some(value) = self.drafts.remove(&slot) else {
-            return;
-        };
+    /// `onValueCommitted`: the value is applied.
+    fn commit_slider(&mut self, slot: Slot, value: f64, cx: &mut Context<Self>) {
+        self.drafts.remove(&slot);
         match slot {
             Slot::Layout(key) => self.set_layout_setting(key, value, cx),
             Slot::MinDegree => self.set_min_degree(value, cx),

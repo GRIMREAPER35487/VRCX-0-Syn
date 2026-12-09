@@ -494,7 +494,7 @@ pub(super) fn info_tab(
             )
     };
 
-    let mut panel = entity_dialog_tab_content("group-dialog-overview")
+    let mut panel = entity_dialog_tab_content("group-dialog-overview", window, cx)
         .flex()
         .flex_col()
         .gap(px(16.))

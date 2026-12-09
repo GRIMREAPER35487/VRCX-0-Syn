@@ -1,7 +1,7 @@
 //! `FavoritesGroupRail`: the VRChat, local and (for avatars) history groups
 //! with their menus, the sortable local list and the new-group field.
 
-use gpui::{div, prelude::*, AnyElement, Context, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context, FontWeight, SharedString, Window};
 use vrcx_0_native_kit::components::{icon, skeleton, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
@@ -9,6 +9,7 @@ use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem, SubMenu};
 use vrcx_0_native_kit::panels::count_badge;
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::sortable::{SortableArea, SortableItem};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
@@ -23,7 +24,7 @@ const VISIBILITY: [(&str, &str, &str); 3] = [
 
 impl FavoritesPage {
     /// `FavoritesGroupRailPanel`.
-    pub(crate) fn rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn rail(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let config = super::data::page_config(self.kind, &|key| t(key, cx).to_string());
         let remote_loading = self.status == LoadStatus::Running;
         let mut rail = div()
@@ -34,7 +35,7 @@ impl FavoritesPage {
             .min_h_0()
             .gap(px(12.))
             .p(px(8.))
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .child(self.rail_section(
                 Source::Remote,
                 config.remote_section_title,

@@ -357,7 +357,7 @@ pub(super) fn info_tab(
             cx,
         ));
     }
-    entity_dialog_tab_content("avatar-dialog-info")
+    entity_dialog_tab_content("avatar-dialog-info", window, cx)
         .child(sections)
         .into_any_element()
 }
@@ -367,6 +367,7 @@ pub(super) fn info_tab(
 pub(super) fn gallery_tab(
     d: &AvatarDialog,
     this: &Entity<AvatarDialog>,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
@@ -551,7 +552,7 @@ pub(super) fn gallery_tab(
                     .child(body),
             ),
     );
-    entity_dialog_tab_content("avatar-dialog-gallery")
+    entity_dialog_tab_content("avatar-dialog-gallery", window, cx)
         .child(grid)
         .into_any_element()
 }

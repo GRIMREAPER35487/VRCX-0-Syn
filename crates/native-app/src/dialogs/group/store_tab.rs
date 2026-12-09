@@ -262,7 +262,7 @@ pub(super) fn store_tab(
                 .into_any_element()
         }
     };
-    entity_dialog_tab_content("group-dialog-store")
+    entity_dialog_tab_content("group-dialog-store", window, cx)
         .child(
             div()
                 .flex()

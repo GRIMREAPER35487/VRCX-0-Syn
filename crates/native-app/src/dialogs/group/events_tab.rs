@@ -821,7 +821,7 @@ pub(super) fn events_tab(
         );
     }
 
-    entity_dialog_tab_content("group-dialog-events")
+    entity_dialog_tab_content("group-dialog-events", window, cx)
         .flex()
         .flex_col()
         .gap(px(12.))

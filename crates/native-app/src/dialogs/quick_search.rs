@@ -9,6 +9,7 @@
 
 use std::rc::Rc;
 use std::time::Duration;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FontWeight, KeyDownEvent, ScrollHandle,
@@ -748,11 +749,10 @@ impl gpui::Render for QuickSearch {
             Some(
                 div()
                     .id("quick-search-list")
-                    .track_scroll(&self.scroll)
                     .flex()
                     .flex_col()
                     .p(px(4.))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y_with(&self.scroll, window, cx)
                     // `max-h-[min(400px,50vh)]`, none on the overview.
                     .when(!overview, |el| el.max_h(px(400f32.min(viewport_h * 0.5))))
                     .children(list)

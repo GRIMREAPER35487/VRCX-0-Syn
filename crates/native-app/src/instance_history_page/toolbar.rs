@@ -270,7 +270,7 @@ impl InstanceHistoryPage {
         )
         .align(Align::Start)
         .width(384.)
-        .content(move |close, _, cx| {
+        .content(move |close, window, cx| {
             let p = theme(cx).palette().clone();
             let muted = p.get("muted-foreground");
             let body: AnyElement = if options.is_empty() {
@@ -286,78 +286,97 @@ impl InstanceHistoryPage {
                 let hover = p.get("state-hover-surface");
                 let selected_bg = p.get("muted");
                 let (border, fg, muted) = (p.get("border"), p.get("foreground"), muted);
-                gpui::uniform_list("ih-target-list", options.len(), move |range, _, _| {
-                    range
-                        .map(|i| {
-                            let option = rows[i].clone();
-                            let (this, close) = (this.clone(), close.clone());
-                            let value = option.value.clone();
-                            let is_selected = option.value == selected;
-                            let initial: String = option
-                                .label
-                                .chars()
-                                .next()
-                                .map(|c| c.to_uppercase().collect())
-                                .unwrap_or_default();
-                            div()
-                                .id(("ih-target-row", i))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .h(px(36.))
-                                .px(px(8.))
-                                .mx(px(4.))
-                                .rounded(radius_md())
-                                .cursor_pointer()
-                                .text_size(px(text::SM))
-                                .when(is_selected, |el| el.bg(selected_bg))
-                                .hover(move |s| s.bg(hover))
-                                .on_click(move |_, window, cx| {
-                                    this.update(cx, |s, cx| s.apply_target(&value, cx));
-                                    close(window, cx);
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_none()
-                                        .items_center()
-                                        .justify_center()
-                                        .size(px(24.))
-                                        .rounded_full()
-                                        .overflow_hidden()
-                                        .border_1()
-                                        .border_color(border)
-                                        .text_size(px(10.))
-                                        .text_color(muted)
-                                        .map(|el| {
-                                            if option.icon_url.is_empty() {
-                                                el.child(initial)
-                                            } else {
-                                                el.child(
-                                                    RemoteImage::new(SharedString::from(
-                                                        option.icon_url.clone(),
-                                                    ))
-                                                    .size_hint(24.)
-                                                    .rounded(12.),
-                                                )
-                                            }
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .child(option.label.clone()),
-                                )
-                                .when(is_selected, |el| {
-                                    el.child(vrcx_0_native_kit::components::icon("check", 16., fg))
-                                })
-                        })
-                        .collect::<Vec<_>>()
-                })
-                .h_full()
-                .into_any_element()
+                let scroll = vrcx_0_native_kit::smooth_scroll::uniform_handle(
+                    "ih-target-scroll",
+                    window,
+                    cx,
+                );
+                let list =
+                    gpui::uniform_list("ih-target-list", options.len(), move |range, _, _| {
+                        range
+                            .map(|i| {
+                                let option = rows[i].clone();
+                                let (this, close) = (this.clone(), close.clone());
+                                let value = option.value.clone();
+                                let is_selected = option.value == selected;
+                                let initial: String = option
+                                    .label
+                                    .chars()
+                                    .next()
+                                    .map(|c| c.to_uppercase().collect())
+                                    .unwrap_or_default();
+                                div()
+                                    .id(("ih-target-row", i))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .h(px(36.))
+                                    .px(px(8.))
+                                    .mx(px(4.))
+                                    .rounded(radius_md())
+                                    .cursor_pointer()
+                                    .text_size(px(text::SM))
+                                    .when(is_selected, |el| el.bg(selected_bg))
+                                    .hover(move |s| s.bg(hover))
+                                    .on_click(move |_, window, cx| {
+                                        this.update(cx, |s, cx| s.apply_target(&value, cx));
+                                        close(window, cx);
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_none()
+                                            .items_center()
+                                            .justify_center()
+                                            .size(px(24.))
+                                            .rounded_full()
+                                            .overflow_hidden()
+                                            .border_1()
+                                            .border_color(border)
+                                            .text_size(px(10.))
+                                            .text_color(muted)
+                                            .map(|el| {
+                                                if option.icon_url.is_empty() {
+                                                    el.child(initial)
+                                                } else {
+                                                    el.child(
+                                                        RemoteImage::new(SharedString::from(
+                                                            option.icon_url.clone(),
+                                                        ))
+                                                        .size_hint(24.)
+                                                        .rounded(12.),
+                                                    )
+                                                }
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(option.label.clone()),
+                                    )
+                                    .when(is_selected, |el| {
+                                        el.child(vrcx_0_native_kit::components::icon(
+                                            "check", 16., fg,
+                                        ))
+                                    })
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .track_scroll(&scroll)
+                    .size_full();
+                div()
+                    .relative()
+                    .size_full()
+                    .child(list)
+                    .child(vrcx_0_native_kit::smooth_scroll::smooth_wheel(
+                        "ih-target-smooth",
+                        vrcx_0_native_kit::smooth_scroll::ScrollTarget::uniform(&scroll),
+                        window,
+                        cx,
+                    ))
+                    .into_any_element()
             };
             div()
                 .flex()

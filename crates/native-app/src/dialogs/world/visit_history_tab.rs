@@ -23,7 +23,7 @@ pub(super) fn visit_history_tab(
             view
         }
     };
-    entity_dialog_tab_content("world-dialog-visit-history")
+    entity_dialog_tab_content("world-dialog-visit-history", window, cx)
         .child(div().w_full().child(view))
         .into_any_element()
 }

@@ -183,7 +183,7 @@ impl LocalTestDialog {
 }
 
 impl Render for LocalTestDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let head = header(
             t("view.my_avatars.label.local_test_avatars", cx),
@@ -223,6 +223,12 @@ impl Render for LocalTestDialog {
                     .icon("search-x")
                     .into_any_element()
                 } else {
+                    let (smooth_scroll, smooth_glide) =
+                        vrcx_0_native_kit::smooth_scroll::smooth_parts(
+                            "local-test-list",
+                            window,
+                            cx,
+                        );
                     let items = shown.iter().enumerate().map(|(i, avatar)| {
                         let size = format_bytes(avatar.size as f64);
                         let modified = avatar.modified_at.clone().filter(|m| !m.is_empty());
@@ -290,6 +296,8 @@ impl Render for LocalTestDialog {
                         .gap(px(4.))
                         .max_h(px(420.))
                         .overflow_y_scroll()
+                        .track_scroll(&smooth_scroll)
+                        .child(smooth_glide)
                         .children(items)
                         .into_any_element()
                 };

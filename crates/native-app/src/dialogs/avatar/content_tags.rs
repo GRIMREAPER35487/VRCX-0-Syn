@@ -5,6 +5,7 @@
 //! Nothing is saved until Save is clicked.
 
 use std::collections::HashSet;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Pixels, Size, Window};
 use gpui_component::input::TextareaState;
@@ -535,7 +536,7 @@ impl Render for ContentTagsDialog {
             .items_start()
             .max_h(px(288.))
             .min_h(px(64.))
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .p(px(4.))
             .children(rows);
 

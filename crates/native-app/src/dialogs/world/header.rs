@@ -15,6 +15,7 @@ use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry};
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::{actions, group_digits, num, owner_edit, s, strings, WorldDialog};
@@ -1026,7 +1027,7 @@ pub(super) fn header(
                         div()
                             .id("world-dialog-description")
                             .max_h(px(112.))
-                            .overflow_y_scroll()
+                            .smooth_scroll_y(window, cx)
                             .text_size(px(14.))
                             .text_color(muted)
                             .child(parts.text),

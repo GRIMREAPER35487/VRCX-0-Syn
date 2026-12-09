@@ -7,6 +7,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
@@ -726,13 +727,15 @@ impl Render for RolesDialog {
                     .id("group-roles-list")
                     .flex_1()
                     .min_h(px(0.))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .child(list_body),
             );
 
         // The editor.
         let description_area = text_area(&self.description, window, cx);
         let editor: Option<AnyElement> = (creating || selected_role.is_some()).then(|| {
+            let (smooth_scroll, smooth_glide) =
+                vrcx_0_native_kit::smooth_scroll::smooth_parts("group-roles-list", window, cx);
             let counted = |name: SharedString, count: String| {
                 div()
                     .flex()
@@ -927,6 +930,8 @@ impl Render for RolesDialog {
                         .flex_1()
                         .min_h(px(0.))
                         .overflow_y_scroll()
+                        .track_scroll(&smooth_scroll)
+                        .child(smooth_glide)
                         .gap(px(16.))
                         .px(px(4.))
                         .pb(px(12.))

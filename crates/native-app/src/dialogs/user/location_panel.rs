@@ -6,6 +6,7 @@
 //! instance, by name, with how long each has been there.
 
 use std::collections::HashMap;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, SharedString, Window};
 use serde_json::Value;
@@ -336,7 +337,7 @@ pub(super) fn users_list(
             .mx(px(-8.))
             .min_h(px(40.))
             .max_h(px(240.))
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .rounded(radius_md())
             .child(grid)
             .into_any_element(),

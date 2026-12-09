@@ -11,6 +11,7 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use gpui_component::input::InputState;
@@ -230,14 +231,14 @@ impl Render for TabsDialog {
                             .width(220.)
                             .align(Align::Start)
                             .flush()
-                            .content(move |close, _, cx| {
+                            .content(move |close, window, cx| {
                                 let p = theme(cx).palette().clone();
                                 div()
                                     .id("tab-icon-options")
                                     .flex()
                                     .flex_col()
                                     .max_h(px(280.))
-                                    .overflow_y_scroll()
+                                    .smooth_scroll_y(window, cx)
                                     .p(px(4.))
                                     .children(NAV_ICON_OPTIONS.iter().map(|(key, name)| {
                                         let (pick, pick_id, close) =
@@ -459,7 +460,7 @@ impl Render for TabsDialog {
                                     cx.notify();
                                 });
                             });
-                        let list = open.then(|| self.source_list(&id, sources, &this, cx));
+                        let list = open.then(|| self.source_list(&id, sources, &this, window, cx));
                         Some(
                             div()
                                 .border_t_1()
@@ -538,7 +539,7 @@ impl Render for TabsDialog {
                     .flex_col()
                     .gap(px(12.))
                     .max_h(px(max_h))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .py(px(8.))
                     .child(
                         div()
@@ -578,7 +579,8 @@ impl TabsDialog {
         id: &str,
         selected: &[String],
         this: &Entity<Self>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut App,
     ) -> AnyElement {
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
@@ -592,6 +594,8 @@ impl TabsDialog {
                 .child(t("side_panel.settings.custom_tabs.no_favorite_groups", cx))
                 .into_any_element();
         }
+        let (smooth_scroll, smooth_glide) =
+            vrcx_0_native_kit::smooth_scroll::smooth_parts("sources-list", window, cx);
         let section = |title_key: &str, local: bool| -> Option<AnyElement> {
             let groups: Vec<&Group> = self
                 .groups
@@ -674,6 +678,8 @@ impl TabsDialog {
             .mt(px(4.))
             .max_h(px(208.))
             .overflow_y_scroll()
+            .track_scroll(&smooth_scroll)
+            .child(smooth_glide)
             .rounded(radius_md())
             .bg(p.alpha("muted", 30.))
             .p(px(4.))

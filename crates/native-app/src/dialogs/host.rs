@@ -9,6 +9,7 @@
 //! The shell renders [`host`] once per frame, before `modal_host`.
 
 use std::rc::Rc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     anchored, deferred, div, point, prelude::*, AnyElement, AnyView, App, BoxShadow, FocusHandle,
@@ -275,6 +276,7 @@ pub fn host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             layer.close_button,
             footer,
             viewport,
+            window,
             cx,
         );
         let id = layer.id;
@@ -332,7 +334,8 @@ fn surface(
     close_button: bool,
     footer: Option<AnyElement>,
     viewport: Size<Pixels>,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let t = theme(cx);
     let p = t.palette().clone();
@@ -370,12 +373,13 @@ fn surface(
                 p.get("muted")
             };
             let body = div()
-                .id("app-dialog-body")
+                // Per layer: stacked dialogs keep their own scroll.
+                .id(gpui::ElementId::Name(format!("{id}-body").into()))
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .child(view);
             base.max_h(px(max_h))
                 .when_some(height, |el, h| el.h(px(h)))

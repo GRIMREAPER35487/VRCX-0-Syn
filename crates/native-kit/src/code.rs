@@ -4,6 +4,7 @@
 //! the app shows outside the assistant: JSON, bash and TOML.
 //! Gallery: `--page code`, the web's `?page=code`.
 
+use crate::smooth_scroll::SmoothScroll;
 use std::time::Duration;
 
 use crate::scale::px;
@@ -402,7 +403,9 @@ impl RenderOnce for CodeBlock {
             .line_height(px(LINE))
             .text_color(Token::Plain.color(dark))
             .when(!wrap, |el| el.overflow_x_scroll())
-            .when_some(self.max_height, |el, h| el.max_h(px(h)).overflow_y_scroll())
+            .when_some(self.max_height, |el, h| {
+                el.max_h(px(h)).smooth_scroll_y(window, cx)
+            })
             .children(rows);
 
         text_xs(div())

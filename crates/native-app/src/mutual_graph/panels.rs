@@ -6,6 +6,7 @@
 //! (`MutualFriendsStageOverlay`).
 
 use std::collections::HashSet;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, SharedString, Window};
 use vrcx_0_native_kit::components::{
@@ -295,9 +296,10 @@ impl MutualGraphPage {
                 Slider::new(id, vec![(value * scale) as f32])
                     .range((min * scale) as f32, (max * scale) as f32)
                     .on_change(cx.listener(move |this, values: &[f32], _, cx| {
-                        let raw = f64::from(values.first().copied().unwrap_or(0.)) / scale;
-                        let snapped = (raw / step).round() * step;
-                        this.slider_changed(slot, snapped, cx);
+                        this.slider_changed(slot, snap(values, scale, step), cx);
+                    }))
+                    .on_commit(cx.listener(move |this, values: &[f32], _, cx| {
+                        this.commit_slider(slot, snap(values, scale, step), cx);
                     })),
             );
         if let Some(help) = help.filter(|h| !h.is_empty()) {
@@ -1004,7 +1006,7 @@ impl MutualGraphPage {
             .gap(px(4.))
             .max_h(px(96.))
             .id("mf-exclude-chips")
-            .overflow_y_scroll();
+            .smooth_scroll_y(window, cx);
         for (i, id) in self.excluded.iter().enumerate() {
             let label = options
                 .iter()
@@ -1045,7 +1047,7 @@ impl MutualGraphPage {
         let mut list = div()
             .id("mf-exclude-list")
             .h(px(256.))
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .rounded(px(6.))
             .border_1()
             .border_color(p.get("border"))
@@ -1128,7 +1130,7 @@ impl MutualGraphPage {
             .id("mf-settings-body")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .child(
                 div()
                     .flex()
@@ -1269,4 +1271,10 @@ impl MutualGraphPage {
 /// An ISO timestamp in ms since the epoch (`Date.parse`).
 fn parse_time_ms(value: &str) -> Option<f64> {
     vrcx_0_native_kit::dates::parse_date(value).map(|ts| ts.as_millisecond() as f64)
+}
+
+/// A slider's first value, unscaled and snapped to `step`.
+fn snap(values: &[f32], scale: f64, step: f64) -> f64 {
+    let raw = f64::from(values.first().copied().unwrap_or(0.)) / scale;
+    (raw / step).round() * step
 }

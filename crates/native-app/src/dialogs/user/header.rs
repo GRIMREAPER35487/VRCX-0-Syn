@@ -23,6 +23,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, HoverCard, MenuEntry, MenuItem};
 use vrcx_0_native_kit::page::{toolbar_segmented, SegmentOption};
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, theme, Palette};
 
 use super::actions;
@@ -493,7 +494,7 @@ fn previous_names_badge(names: Vec<(String, String)>, cx: &App) -> Option<AnyEle
     let card = HoverCard::new("user-dialog-previous-names-card", trigger)
         .width(288.)
         .padding(0.)
-        .content(move |_, cx| {
+        .content(move |window, cx| {
             let p = theme(cx).palette().clone();
             let rows = names.iter().enumerate().map(|(i, (name, at))| {
                 let copy = name.clone();
@@ -558,7 +559,7 @@ fn previous_names_badge(names: Vec<(String, String)>, cx: &App) -> Option<AnyEle
                         .flex()
                         .flex_col()
                         .max_h(px(256.))
-                        .overflow_y_scroll()
+                        .smooth_scroll_y(window, cx)
                         .p(px(4.))
                         .children(rows),
                 )
@@ -1878,7 +1879,7 @@ pub(super) fn header(
                 .items_start()
                 .gap(px(8.))
                 .max_h(px(96.))
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .text_color(muted)
                 .child(row_icon("pencil", muted).mt(px(2.)))
                 .child(div().min_w_0().child(status))

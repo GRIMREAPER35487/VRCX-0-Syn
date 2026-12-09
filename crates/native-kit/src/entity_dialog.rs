@@ -7,6 +7,7 @@
 //! `EntityMemoTextarea` saves through the app and reports failures as a
 //! toast, so it lives with the app's entity pieces, not here.
 
+use crate::smooth_scroll::SmoothScroll;
 use std::rc::Rc;
 
 use crate::scale::px;
@@ -88,7 +89,7 @@ impl EntityDialogTwoColumnLayout {
 }
 
 impl RenderOnce for EntityDialogTwoColumnLayout {
-    fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let viewport = window.viewport_size();
         let wide = viewport.width >= px(880.);
         let rail = div()
@@ -96,7 +97,7 @@ impl RenderOnce for EntityDialogTwoColumnLayout {
             .min_h_0()
             .min_w_0()
             .p(px(1.))
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .child(self.rail);
         let content = div()
             .flex()
@@ -371,12 +372,16 @@ impl RenderOnce for EntityDialogTabs {
 
 /// `EntityDialogTabContent`: the active tab's panel, `flex-1 overflow-auto
 /// px-1 pt-4 pb-1`.
-pub fn entity_dialog_tab_content(id: impl Into<ElementId>) -> Stateful<Div> {
+pub fn entity_dialog_tab_content(
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
+        .smooth_scroll_y(window, cx)
         .px(px(4.))
         .pt(px(16.))
         .pb(px(4.))
@@ -641,6 +646,8 @@ impl EntityRawJson {
 
 impl RenderOnce for EntityRawJson {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (tree_scroll, tree_glide) =
+            crate::smooth_scroll::smooth_parts((self.id.clone(), "tree-scroll"), window, cx);
         let p = theme(cx).palette().clone();
         let fields = format_json_vars(&self.value);
         let mut copy_text = pretty_fields(&fields);
@@ -675,6 +682,8 @@ impl RenderOnce for EntityRawJson {
                     .id((self.id.clone(), "tree"))
                     .max_h(max_h)
                     .overflow_scroll()
+                    .track_scroll(&tree_scroll)
+                    .child(tree_glide)
                     .rounded(radius_md())
                     .border_1()
                     .border_color(p.get("border"))

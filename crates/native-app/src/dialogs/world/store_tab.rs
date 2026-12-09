@@ -451,7 +451,7 @@ pub(super) fn store_tab(
                 .into_any_element()
         }
     };
-    entity_dialog_tab_content("world-dialog-store")
+    entity_dialog_tab_content("world-dialog-store", window, cx)
         .child(
             div()
                 .flex()

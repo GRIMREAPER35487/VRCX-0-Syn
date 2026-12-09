@@ -14,6 +14,7 @@ use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::bulk::{share_world_ids, ShareWorldIds, SHARE_WORLD_CAP};
@@ -211,7 +212,7 @@ impl ExportDialog {
 }
 
 impl Render for ExportDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let this = cx.weak_entity();
         let Some(page) = self.page.upgrade() else {
@@ -328,7 +329,7 @@ impl Render for ExportDialog {
         let preview = div()
             .id("favorites-export-preview")
             .h(px(320.))
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .rounded(radius_md())
             .border_1()
             .border_color(p.get("input"))

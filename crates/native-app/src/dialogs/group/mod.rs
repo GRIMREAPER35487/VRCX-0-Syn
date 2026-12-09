@@ -643,7 +643,7 @@ impl GroupDialog {
             "photos" => photos_tab::photos_tab(self, &this, window, cx),
             "instance-history" => history_tab::history_tab(self, &this, window, cx),
             "store" => store_tab::store_tab(self, &this, window, cx),
-            "json" => entity_dialog_tab_content("group-dialog-json")
+            "json" => entity_dialog_tab_content("group-dialog-json", window, cx)
                 .child(EntityRawJson::new(
                     "group-dialog-raw-json",
                     self.group.clone().unwrap_or(Value::Null),

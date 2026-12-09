@@ -3,6 +3,7 @@
 //! download and the CSV export.
 
 use std::rc::Rc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
@@ -762,7 +763,7 @@ impl ExportDialog {
 }
 
 impl Render for ExportDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let content = self.content();
         let mut columns = div().flex().flex_col().gap(px(8.));
@@ -825,7 +826,7 @@ impl Render for ExportDialog {
                 div()
                     .id("gm-export-preview")
                     .h(px(240.))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .rounded(px(8.))
                     .border_1()
                     .border_color(p.get("border"))

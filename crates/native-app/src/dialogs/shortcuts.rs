@@ -12,6 +12,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{ring_shadow_md, DialogHandle};
 use vrcx_0_native_kit::panels::Sheet;
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 /// `SHORTCUT_DIGIT_RANGE_KEY`.
@@ -261,7 +262,11 @@ pub struct HintItem {
 
 /// `ShortcutHintPanel`: a floating `w-64` panel of the groups, a border
 /// between them. `None` when every group is empty.
-pub fn hint_panel(groups: Vec<Vec<HintItem>>, window: &Window, cx: &App) -> Option<AnyElement> {
+pub fn hint_panel(
+    groups: Vec<Vec<HintItem>>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let groups: Vec<Vec<HintItem>> = groups.into_iter().filter(|g| !g.is_empty()).collect();
     if groups.is_empty() {
         return None;
@@ -273,7 +278,7 @@ pub fn hint_panel(groups: Vec<Vec<HintItem>>, window: &Window, cx: &App) -> Opti
             .id("shortcut-hint-panel")
             .w(px(256.))
             .max_h(px(max_h))
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .p(px(6.))
             .rounded(radius_lg())
             .bg(p.alpha("popover", 95.))

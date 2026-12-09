@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::time::Duration;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use chrono::TimeZone;
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
@@ -576,7 +577,7 @@ fn avatar_summary(segments: &[AvatarWearSegment], cx: &App) -> Option<AnyElement
                 .delays(Duration::from_millis(250), Duration::from_millis(120))
                 .width(288.)
                 .padding(6.)
-                .content(move |_, cx| wear_segment_list(&list_label, &list, cx)),
+                .content(move |window, cx| wear_segment_list(&list_label, &list, window, cx)),
         );
     }
     Some(
@@ -593,7 +594,12 @@ fn avatar_summary(segments: &[AvatarWearSegment], cx: &App) -> Option<AnyElement
 }
 
 /// `WearSegmentList` under its label.
-fn wear_segment_list(label: &SharedString, segments: &[AvatarWearSegment], cx: &App) -> AnyElement {
+fn wear_segment_list(
+    label: &SharedString,
+    segments: &[AvatarWearSegment],
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let p = theme(cx).palette().clone();
     let prefs = cx
         .try_global::<crate::entity::AppSession>()
@@ -615,7 +621,7 @@ fn wear_segment_list(label: &SharedString, segments: &[AvatarWearSegment], cx: &
             div()
                 .id("ih-wear-list")
                 .max_h(px(288.))
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .py(px(4.))
                 .children(segments.iter().enumerate().map(|(i, segment)| {
                     let open = segment.clone();

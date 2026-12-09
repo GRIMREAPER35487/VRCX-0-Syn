@@ -15,6 +15,7 @@ use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::panels::Toasts;
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme, Palette};
 
 use super::qr::icon_alert;
@@ -533,7 +534,12 @@ impl LoginPage {
     }
 
     /// `SavedAccountsCard`.
-    fn saved_accounts_card(&self, busy: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn saved_accounts_card(
+        &self,
+        busy: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let p = theme(cx).palette().clone();
         let with_password: Vec<usize> = (0..self.accounts.len())
             .filter(|&i| self.accounts[i].has_login_credentials)
@@ -548,7 +554,7 @@ impl LoginPage {
             .flex_col()
             .gap(px(8.))
             .max_h(px(380.))
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .p(px(4.));
         if mixed {
             list = list.child(self.group_label(
@@ -909,7 +915,7 @@ impl Render for LoginPage {
         } else if qr_shown {
             self.qr_card(cx)
         } else if self.has_saved_accounts() && !self.manual {
-            self.saved_accounts_card(busy, cx)
+            self.saved_accounts_card(busy, window, cx)
         } else {
             self.form_card(busy, cx)
         };
@@ -941,7 +947,7 @@ impl Render for LoginPage {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .items_center()
                     .py(px(24.))
                     .child(

@@ -219,7 +219,7 @@ impl MyAvatarsPage {
         )
         .align(Align::Start)
         .width(320.)
-        .content(move |_, _, cx| {
+        .content(move |_, window, cx| {
             let p = theme(cx).palette().clone();
             let heading = |label: SharedString| {
                 div()
@@ -272,6 +272,11 @@ impl MyAvatarsPage {
                     })
                     .into_any_element()
             };
+            let (tags_scroll, tags_glide) = vrcx_0_native_kit::smooth_scroll::smooth_parts(
+                "my-avatars-filter-tags",
+                window,
+                cx,
+            );
             let tags = (!all_tags.is_empty()).then(|| {
                 let chips = all_tags.iter().enumerate().map(|(i, tag)| {
                     let selected = selected_tags.contains(tag);
@@ -313,6 +318,8 @@ impl MyAvatarsPage {
                     .gap(px(4.))
                     .max_h(px(160.))
                     .overflow_y_scroll()
+                    .track_scroll(&tags_scroll)
+                    .child(tags_glide)
                     .children(chips)
                     .into_any_element();
                 group(list, heading_text[2].clone())

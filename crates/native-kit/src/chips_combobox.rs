@@ -387,6 +387,10 @@ impl RenderOnce for ChipsCombobox {
             }
             None => Vec::new(),
         };
+        let (chips_scroll, chips_glide) =
+            crate::smooth_scroll::smooth_parts((self.id.clone(), "chips-scroll"), window, cx);
+        let (list_scroll, list_glide) =
+            crate::smooth_scroll::smooth_parts((self.id.clone(), "list-scroll"), window, cx);
         let s = self.state.read(cx);
         let input = s.input.clone();
         let focus = input.read(cx).focus_handle(cx);
@@ -491,7 +495,10 @@ impl RenderOnce for ChipsCombobox {
             }))
             .py(px(3.))
             .when_some(self.max_chips_height, |el, h| {
-                el.max_h(px(h)).overflow_y_scroll()
+                el.max_h(px(h))
+                    .overflow_y_scroll()
+                    .track_scroll(&chips_scroll)
+                    .child(chips_glide)
             })
             .children(
                 self.leading
@@ -639,6 +646,8 @@ impl RenderOnce for ChipsCombobox {
                 .w_full()
                 .max_h(px(max_h))
                 .overflow_y_scroll()
+                .track_scroll(&list_scroll)
+                .child(list_glide)
                 .p(px(if empty.is_some() { 0. } else { 4. }))
                 .children(rows)
                 .children(empty);

@@ -577,7 +577,7 @@ impl Render for AvatarsTab {
                 cx,
             )
         };
-        entity_dialog_tab_content("user-dialog-avatars")
+        entity_dialog_tab_content("user-dialog-avatars", window, cx)
             .flex()
             .flex_col()
             .gap(px(8.))

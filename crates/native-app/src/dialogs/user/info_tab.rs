@@ -16,6 +16,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Popover};
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, theme};
 use vrcx_0_native_kit::timeline::{Timeline, TimelineGeometry};
 
@@ -340,7 +341,7 @@ fn relationship_stat(d: &UserDialog, cx: &App) -> Option<AnyElement> {
         .align(Align::End)
         .width(256.)
         .flush()
-        .content(move |_, _, _| {
+        .content(move |_, window, cx| {
             let muted = p.get("muted-foreground");
             let mut timeline = Timeline::new(0).geometry(TimelineGeometry {
                 indent: 20.,
@@ -390,7 +391,7 @@ fn relationship_stat(d: &UserDialog, cx: &App) -> Option<AnyElement> {
                     div()
                         .id("user-dialog-relationship-scroll")
                         .max_h(px(288.))
-                        .overflow_y_scroll()
+                        .smooth_scroll_y(window, cx)
                         .child(timeline),
                 )
         })
@@ -400,12 +401,18 @@ fn relationship_stat(d: &UserDialog, cx: &App) -> Option<AnyElement> {
 
 /// `AdaptiveTextBlock` / `TextScroll`: pre-wrapped muted text, scrolling
 /// past `max_h`.
-fn text_block(id: &'static str, text: String, max_h: f32, cx: &App) -> AnyElement {
+fn text_block(
+    id: &'static str,
+    text: String,
+    max_h: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let p = theme(cx).palette().clone();
     div()
         .id(id)
         .max_h(px(max_h))
-        .overflow_y_scroll()
+        .smooth_scroll_y(window, cx)
         .text_size(px(13.))
         .line_height(px(18.))
         .text_color(p.get("muted-foreground"))
@@ -643,7 +650,12 @@ fn presence_section(
 }
 
 /// `UserDialogNotesPanel`.
-fn notes_panel(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> Option<AnyElement> {
+fn notes_panel(
+    d: &UserDialog,
+    this: &Entity<UserDialog>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let p = theme(cx).palette().clone();
     let session = d.session.read(cx);
     let note = s(d.profile.as_ref(), "note").to_string();
@@ -663,21 +675,24 @@ fn notes_panel(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> Option<An
         },
         cx,
     );
-    let sub_label = |key: &str| {
+    let tertiary = p.get("content-tertiary");
+    let sub_label = |text: SharedString| {
         div()
             .mb(px(4.))
             .truncate()
             .text_size(px(13.))
-            .text_color(p.get("content-tertiary"))
-            .child(t(key, cx))
+            .text_color(tertiary)
+            .child(text)
     };
     let mut body = div().flex().flex_col().min_w_0().gap(px(12.));
     if show_note {
         body = body.child(
             div()
                 .min_w_0()
-                .when(both, |el| el.child(sub_label("dialog.user.info.note")))
-                .child(text_block("user-dialog-note", note, 160., cx)),
+                .when(both, |el| {
+                    el.child(sub_label(t("dialog.user.info.note", cx)))
+                })
+                .child(text_block("user-dialog-note", note, 160., window, cx)),
         );
     }
     if both {
@@ -687,8 +702,16 @@ fn notes_panel(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> Option<An
         body = body.child(
             div()
                 .min_w_0()
-                .when(both, |el| el.child(sub_label("dialog.user.info.memo")))
-                .child(text_block("user-dialog-memo", d.memo.clone(), 160., cx)),
+                .when(both, |el| {
+                    el.child(sub_label(t("dialog.user.info.memo", cx)))
+                })
+                .child(text_block(
+                    "user-dialog-memo",
+                    d.memo.clone(),
+                    160.,
+                    window,
+                    cx,
+                )),
         );
     }
     let this = this.clone();
@@ -755,7 +778,7 @@ fn bio_panel(d: &UserDialog, window: &mut Window, cx: &mut App) -> Option<AnyEle
     children.push(
         div()
             .min_w_0()
-            .child(text_block("user-dialog-bio", parts.text, 208., cx))
+            .child(text_block("user-dialog-bio", parts.text, 208., window, cx))
             .children(parts.error)
             .into_any_element(),
     );
@@ -1245,7 +1268,7 @@ pub(super) fn info_tab(
     let wide = css(window.viewport_size().width) >= 1280.;
     let mut left: Vec<AnyElement> = Vec::new();
     left.extend(presence_section(d, this, window, cx));
-    left.extend(notes_panel(d, this, cx));
+    left.extend(notes_panel(d, this, window, cx));
     left.extend(bio_panel(d, window, cx));
     let right = vec![profile_links_panel(d, cx), activity_panel(d, this, cx)];
     let column = |children: Vec<AnyElement>| {
@@ -1272,7 +1295,7 @@ pub(super) fn info_tab(
             .child(column(left))
             .child(column(right))
     };
-    entity_dialog_tab_content("user-dialog-info")
+    entity_dialog_tab_content("user-dialog-info", window, cx)
         .pt(px(12.))
         .child(grid)
         .into_any_element()

@@ -651,8 +651,8 @@ impl AvatarDialog {
             "performance" if self.show_performance_tab() => {
                 performance_tab::performance_tab(self, &this, window, cx)
             }
-            "gallery" => info_tab::gallery_tab(self, &this, cx),
-            "json" => entity_dialog_tab_content("avatar-dialog-json")
+            "gallery" => info_tab::gallery_tab(self, &this, window, cx),
+            "json" => entity_dialog_tab_content("avatar-dialog-json", window, cx)
                 .child(
                     EntityRawJson::new("avatar-dialog-raw-json", self.json_view())
                         .file_analysis(Some(Value::Object(self.analysis.records.clone()))),

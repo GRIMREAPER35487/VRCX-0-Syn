@@ -19,6 +19,7 @@ use vrcx_0_native_kit::page::{
 };
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 use vrcx_0_native_kit::tile::{tile_check, TileShell};
 
@@ -440,7 +441,7 @@ pub(super) fn media_panel(
                 .id("group-media-scroll")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .pr(px(4.))
                 .child(div().flex().flex_col().gap(px(12.)).children(cards)),
         )

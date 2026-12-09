@@ -7,6 +7,7 @@
 //! dialog, so the app's confirms draw above it.
 
 use std::rc::Rc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, ObjectFit, SharedString, Window};
 use serde_json::{json, Value};
@@ -944,7 +945,7 @@ impl Render for BoopDialog {
             .id(("boop-grid", selected))
             .min_h_0()
             .max_h(viewport.height * 0.48)
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .rounded(radius_xl())
             .border_1()
             .border_color(p.get("border"))

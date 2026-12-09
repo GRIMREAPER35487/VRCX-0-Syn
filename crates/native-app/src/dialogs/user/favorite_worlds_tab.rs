@@ -343,7 +343,7 @@ impl Render for FavoriteWorldsTab {
             )
         };
         let _ = theme(cx);
-        entity_dialog_tab_content("user-dialog-favorite-worlds")
+        entity_dialog_tab_content("user-dialog-favorite-worlds", window, cx)
             .flex()
             .flex_col()
             .gap(px(8.))

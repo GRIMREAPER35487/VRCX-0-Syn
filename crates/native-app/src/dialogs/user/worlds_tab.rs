@@ -678,7 +678,7 @@ impl Render for WorldsTab {
             window,
             cx,
         );
-        entity_dialog_tab_content("user-dialog-worlds")
+        entity_dialog_tab_content("user-dialog-worlds", window, cx)
             .flex()
             .flex_col()
             .gap(px(8.))

@@ -16,6 +16,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::gallery_field::GalleryField;
@@ -402,7 +403,7 @@ impl Render for PostEditor {
                     .flex_wrap()
                     .gap(px(8.))
                     .max_h(px(192.))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .p(px(8.))
                     .rounded(radius_md())
                     .border_1()
@@ -475,7 +476,7 @@ impl Render for PostEditor {
                     .flex_col()
                     .gap(px(16.))
                     .max_h(px(max_h))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .px(px(4.))
                     .pb(px(12.))
                     .child(

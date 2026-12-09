@@ -1221,7 +1221,7 @@ pub(super) fn members_tab(
         Some(sections.into_any_element())
     };
 
-    entity_dialog_tab_content("group-dialog-members")
+    entity_dialog_tab_content("group-dialog-members", window, cx)
         .child(
             div()
                 .flex()

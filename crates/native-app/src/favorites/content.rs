@@ -3,6 +3,7 @@
 //! grid and the selection bar.
 
 use std::rc::Rc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{canvas, div, list, prelude::*, AnyElement, Context, FontWeight, SharedString, Window};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -244,7 +245,7 @@ impl FavoritesPage {
         } else if self.content.is_empty() {
             self.empty_content(cx)
         } else if self.order_editing() {
-            self.order_grid(&config, col_w, card_h, cx)
+            self.order_grid(&config, col_w, card_h, window, cx)
         } else {
             self.virtual_grid(&config, cols, col_w, card_h, window, cx)
         };
@@ -419,6 +420,7 @@ impl FavoritesPage {
         config: &Config,
         col_w: f32,
         card_h: f32,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let gap = config.grid_gap();
@@ -446,7 +448,7 @@ impl FavoritesPage {
         div()
             .id("favorites-order-grid")
             .size_full()
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .child(area)
             .into_any_element()
     }

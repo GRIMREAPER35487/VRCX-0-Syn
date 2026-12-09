@@ -474,11 +474,11 @@ fn platform_section(
 pub(super) fn performance_tab(
     d: &AvatarDialog,
     this: &Entity<AvatarDialog>,
-    window: &Window,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
-    let content = entity_dialog_tab_content("avatar-dialog-performance");
+    let content = entity_dialog_tab_content("avatar-dialog-performance", window, cx);
     if d.analysis.status == AnalysisLoad::Running {
         return content
             .child(

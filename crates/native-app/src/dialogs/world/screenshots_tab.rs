@@ -300,6 +300,8 @@ fn grid(d: &WorldDialog, window: &mut Window, cx: &mut Context<WorldDialog>) -> 
     let rows = d.screens.items.len().div_ceil(columns as usize);
     let cell = ((measured - GRID_INSET - GRID_GAP * (columns as f32 - 1.)) / columns as f32)
         .max(CARD_MIN_WIDTH);
+    let scroll =
+        vrcx_0_native_kit::smooth_scroll::uniform_handle("world-screenshots-scroll", window, cx);
     let list =
         gpui::uniform_list(
             "world-screenshots-rows",
@@ -337,6 +339,7 @@ fn grid(d: &WorldDialog, window: &mut Window, cx: &mut Context<WorldDialog>) -> 
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(&scroll)
         .flex_1()
         .min_h_0();
     let measure = canvas(
@@ -362,6 +365,12 @@ fn grid(d: &WorldDialog, window: &mut Window, cx: &mut Context<WorldDialog>) -> 
         .p(px(4.))
         .child(measure)
         .child(list)
+        .child(vrcx_0_native_kit::smooth_scroll::smooth_wheel(
+            "world-screenshots-smooth",
+            vrcx_0_native_kit::smooth_scroll::ScrollTarget::uniform(&scroll),
+            window,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -445,7 +454,7 @@ pub(super) fn screenshots_tab(
     } else {
         empty_card(false, "", cx)
     };
-    entity_dialog_tab_content("world-dialog-screenshots")
+    entity_dialog_tab_content("world-dialog-screenshots", window, cx)
         .flex()
         .flex_col()
         .gap(px(12.))

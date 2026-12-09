@@ -18,6 +18,7 @@ pub(crate) mod requests;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     canvas, div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, SharedString,
@@ -1231,7 +1232,7 @@ impl SearchPage {
                 }
             }
         };
-        let scroll = self.scroller("search-results", body, pager.is_some(), cx);
+        let scroll = self.scroller("search-results", body, pager.is_some(), window, cx);
         let bar = pager.map(|pager| {
             cards::pagination(
                 &pager,
@@ -1259,6 +1260,7 @@ impl SearchPage {
         id: &'static str,
         body: AnyElement,
         paged: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let page: WeakEntity<Self> = cx.weak_entity();
@@ -1280,7 +1282,7 @@ impl SearchPage {
             .id(id)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .smooth_scroll_y(window, cx)
             .p(px(4.))
             .when(paged, |el| el.pb(px(56.)))
             .child(div().relative().w_full().child(measure).child(body))
@@ -1395,7 +1397,7 @@ impl SearchPage {
                 .variant(EmptyVariant::Panel)
                 .into_any_element()
         };
-        let scroll = self.scroller("search-hot", body, false, cx);
+        let scroll = self.scroller("search-hot", body, false, window, cx);
         div()
             .flex()
             .flex_col()

@@ -13,6 +13,7 @@ pub mod layout;
 
 use std::collections::HashMap;
 use std::rc::Rc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     div, prelude::*, Animation, AnimationExt, AnyElement, App, Context, Entity, FontWeight,
@@ -551,7 +552,8 @@ fn column(
     count: usize,
     max_h: f32,
     body: impl IntoElement,
-    cx: &App,
+    window: &mut Window,
+    cx: &mut App,
 ) -> gpui::Div {
     let muted = theme(cx).palette().get("muted-foreground");
     div()
@@ -585,7 +587,7 @@ fn column(
                 .id(id)
                 .min_h(px(0.))
                 .max_h(px(max_h))
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .pr(px(4.))
                 .child(body),
         )
@@ -745,7 +747,7 @@ impl CustomNavDialog {
             .width(256.)
             .align(Align::End)
             .flush()
-            .content(move |close, _, cx| {
+            .content(move |close, window, cx| {
                 let p = theme(cx).palette().clone();
                 div()
                     .id("cn-add-list")
@@ -753,7 +755,7 @@ impl CustomNavDialog {
                     .flex_col()
                     .gap(px(4.))
                     .max_h(px(288.))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .p(px(4.))
                     .children(candidates.into_iter().map(|(key, label, glyph)| {
                         let (this, folder, close, pick) =
@@ -1044,6 +1046,7 @@ impl Render for CustomNavDialog {
                 .flex_col()
                 .gap(px(4.))
                 .children(rows),
+            window,
             cx,
         );
         let hidden = column(
@@ -1052,6 +1055,7 @@ impl Render for CustomNavDialog {
             hidden_count,
             max_h,
             hidden,
+            window,
             cx,
         );
         div()

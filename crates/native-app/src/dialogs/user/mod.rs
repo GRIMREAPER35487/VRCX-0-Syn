@@ -880,12 +880,12 @@ impl UserDialog {
             "worlds" => worlds_tab::worlds_tab(self, window, cx),
             "favorite-worlds" => favorite_worlds_tab::favorite_worlds_tab(self, window, cx),
             "groups" => groups_tab::groups_tab(self, window, cx),
-            "activity" => activity_tab::activity_tab(self, cx),
+            "activity" => activity_tab::activity_tab(self, window, cx),
             "mutual" => mutual_tab::mutual_tab(self, window, cx),
             "feed" => feed_tab::feed_tab(self, &this, window, cx),
             "avatars" => avatars_tab::avatars_tab(self, window, cx),
             "instance-history" => instance_history_tab::history_tab(self, &this, window, cx),
-            "json" => entity_dialog_tab_content("user-dialog-json")
+            "json" => entity_dialog_tab_content("user-dialog-json", window, cx)
                 .child(EntityRawJson::new(
                     "user-dialog-raw-json",
                     self.profile.clone().unwrap_or(Value::Null),

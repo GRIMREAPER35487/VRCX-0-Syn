@@ -982,7 +982,7 @@ impl Render for GroupsTab {
             entity_blank(None, cx).into_any_element()
         };
 
-        entity_dialog_tab_content("user-dialog-groups")
+        entity_dialog_tab_content("user-dialog-groups", window, cx)
             .max_h(px(800.))
             .flex()
             .flex_col()

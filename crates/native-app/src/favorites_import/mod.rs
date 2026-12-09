@@ -14,6 +14,7 @@
 mod parse;
 
 use std::time::Duration;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
@@ -982,7 +983,7 @@ impl FavoriteImportPage {
                             .id("favorite-import-errors")
                             .flex_1()
                             .min_h_0()
-                            .overflow_y_scroll()
+                            .smooth_scroll_y(window, cx)
                             .rounded(radius_md())
                             .border_1()
                             .border_color(p.get("border"))
@@ -1005,7 +1006,7 @@ impl FavoriteImportPage {
     }
 
     /// The table of rows: `DataTableHeaderRow` and the rows.
-    fn table(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn table(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let header = div()
@@ -1050,7 +1051,12 @@ impl FavoriteImportPage {
                 ))
                 .into_any_element()
         } else {
-            gpui::uniform_list(
+            let scroll = vrcx_0_native_kit::smooth_scroll::uniform_handle(
+                "favorite-import-scroll",
+                window,
+                cx,
+            );
+            let list = gpui::uniform_list(
                 "favorite-import-rows",
                 self.rows.len(),
                 cx.processor(|page, range: std::ops::Range<usize>, _, cx| {
@@ -1060,9 +1066,20 @@ impl FavoriteImportPage {
                         .collect::<Vec<_>>()
                 }),
             )
-            .flex_1()
-            .min_h_0()
-            .into_any_element()
+            .track_scroll(&scroll)
+            .size_full();
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .child(vrcx_0_native_kit::smooth_scroll::smooth_wheel(
+                    "favorite-import-smooth",
+                    vrcx_0_native_kit::smooth_scroll::ScrollTarget::uniform(&scroll),
+                    window,
+                    cx,
+                ))
+                .into_any_element()
         };
         div()
             .flex()
@@ -1316,7 +1333,7 @@ impl Render for FavoriteImportPage {
         let wide = at_least(LG, window);
         let toolbar = self.toolbar(cx);
         let input_column = self.input_column(wide, window, cx);
-        let table = self.table(cx);
+        let table = self.table(window, cx);
         let footer = self.footer(window, cx);
         page_scaffold(false)
             .child(toolbar)

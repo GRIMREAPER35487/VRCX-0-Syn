@@ -17,6 +17,7 @@ use vrcx_0_native_kit::images::AnimatedImage;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, loading_state};
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::gallery_editor::{self, Target};
@@ -301,7 +302,7 @@ pub(super) fn photos_tab(
                 .grid_cols(columns)
                 .gap(px(16.))
                 .max_h(px(max_height))
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .p(px(4.))
                 .pt(px(8.))
                 .children(rows.iter().enumerate().map(|(index, photo)| {
@@ -422,7 +423,7 @@ pub(super) fn photos_tab(
             .child(grid)
             .into_any_element()
     };
-    entity_dialog_tab_content("group-dialog-photos")
+    entity_dialog_tab_content("group-dialog-photos", window, cx)
         .child(content)
         .into_any_element()
 }

@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, FontWeight, Hsla, ScrollHandle, SharedString, Window,
@@ -1423,7 +1424,7 @@ fn other_people(visit_key: &str, people: &[Person], act: &Act, cx: &App) -> AnyE
     .delays(Duration::from_millis(250), Duration::from_millis(120))
     .width(256.)
     .padding(6.)
-    .content(move |_, cx| {
+    .content(move |window, cx| {
         let p = theme(cx).palette().clone();
         let (foreground, muted) = (p.get("foreground"), p.get("muted-foreground"));
         let mut list = div()
@@ -1431,7 +1432,7 @@ fn other_people(visit_key: &str, people: &[Person], act: &Act, cx: &App) -> AnyE
             .flex()
             .flex_col()
             .max_h(px(288.))
-            .overflow_y_scroll();
+            .smooth_scroll_y(window, cx);
         for (index, (user_id, name, shared)) in rows.iter().enumerate() {
             let enabled = !user_id.is_empty();
             let (open_id, open_name) = (user_id.clone(), name.clone());

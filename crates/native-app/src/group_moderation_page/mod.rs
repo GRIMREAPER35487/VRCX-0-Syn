@@ -31,6 +31,7 @@ use vrcx_0_native_kit::page::{
     page_toolbar, page_toolbar_row,
 };
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use self::fetch::{fetch_overview, fetch_profile, OverviewGroup};
@@ -233,7 +234,7 @@ impl GroupModerationPage {
             })
     }
 
-    fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn rail(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let mut rail = div()
@@ -305,7 +306,7 @@ impl GroupModerationPage {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .gap(px(4.))
                     .p(px(6.));
                 for group in &self.groups {
@@ -533,7 +534,7 @@ impl Render for GroupModerationPage {
                 .child(back)
                 .child(page_title(t("view.tools.group.moderation", cx), cx)),
         );
-        let rail = self.rail(cx);
+        let rail = self.rail(window, cx);
         let main = self.main(window, cx);
         page_scaffold(true)
             .child(header)

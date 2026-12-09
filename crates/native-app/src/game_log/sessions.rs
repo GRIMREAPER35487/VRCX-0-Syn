@@ -13,6 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::Duration;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     div, list, prelude::*, AnyElement, App, Entity, FontWeight, ListAlignment, ListOffset,
@@ -898,7 +899,7 @@ fn facepile(id: &str, friends: &[SessionFriend], ctx: &Ctx, cx: &mut App) -> Any
         .delays(Duration::from_millis(250), Duration::from_millis(120))
         .width(256.)
         .padding(6.)
-        .content(move |_, cx| friend_list(&title, &list, &list_ctx, cx))
+        .content(move |window, cx| friend_list(&title, &list, &list_ctx, window, cx))
     });
     div()
         .flex()
@@ -910,7 +911,13 @@ fn facepile(id: &str, friends: &[SessionFriend], ctx: &Ctx, cx: &mut App) -> Any
 }
 
 /// `SessionFriendList`: every friend of the session, avatar and name.
-fn friend_list(title: &str, friends: &[SessionFriend], ctx: &Ctx, cx: &mut App) -> AnyElement {
+fn friend_list(
+    title: &str,
+    friends: &[SessionFriend],
+    ctx: &Ctx,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
     let p = theme(cx).palette().clone();
     div()
         .flex()
@@ -931,7 +938,7 @@ fn friend_list(title: &str, friends: &[SessionFriend], ctx: &Ctx, cx: &mut App) 
                 .flex()
                 .flex_col()
                 .max_h(px(288.))
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .py(px(4.))
                 .children(friends.iter().map(|friend| {
                     let name = if friend.display_name.is_empty() {

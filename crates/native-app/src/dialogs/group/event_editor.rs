@@ -22,6 +22,7 @@ use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::event_form::*;
@@ -713,6 +714,8 @@ impl Render for EventEditor {
             .child(ChipsCombobox::new("group-event-languages", &self.languages));
 
         type Toggle = Box<dyn Fn(bool, &mut GroupEventForm)>;
+        let (smooth_scroll, smooth_glide) =
+            vrcx_0_native_kit::smooth_scroll::smooth_parts("group-event-roles", window, cx);
         let check = |id: String, checked: bool, name: SharedString, on: Toggle| {
             let this = this.clone();
             field_row()
@@ -750,6 +753,8 @@ impl Render for EventEditor {
                         .gap(px(8.))
                         .max_h(px(192.))
                         .overflow_y_scroll()
+                        .track_scroll(&smooth_scroll)
+                        .child(smooth_glide)
                         .p(px(8.))
                         .rounded(radius_md())
                         .border_1()
@@ -830,7 +835,7 @@ impl Render for EventEditor {
                     .flex_col()
                     .gap(px(16.))
                     .max_h(px(max_h))
-                    .overflow_y_scroll()
+                    .smooth_scroll_y(window, cx)
                     .px(px(4.))
                     .pb(px(12.))
                     .child(title_field)

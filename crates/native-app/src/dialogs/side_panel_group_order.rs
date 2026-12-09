@@ -48,10 +48,12 @@ impl GroupOrderDialog {
 }
 
 impl Render for GroupOrderDialog {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let last = self.draft.len().saturating_sub(1);
+        let (smooth_scroll, smooth_glide) =
+            vrcx_0_native_kit::smooth_scroll::smooth_parts("side-panel-group-order", window, cx);
         let rows = self.draft.iter().enumerate().map(|(index, (key, label))| {
             let (up, down) = (this.clone(), this.clone());
             let name = vec![("item", label.clone())];
@@ -110,6 +112,8 @@ impl Render for GroupOrderDialog {
                     .gap(px(4.))
                     .max_h(px(320.))
                     .overflow_y_scroll()
+                    .track_scroll(&smooth_scroll)
+                    .child(smooth_glide)
                     .py(px(8.))
                     .children(rows),
             )

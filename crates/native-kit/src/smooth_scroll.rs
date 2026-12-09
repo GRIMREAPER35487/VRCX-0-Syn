@@ -11,9 +11,11 @@
 use std::time::Instant;
 
 use crate::scale::px;
+use std::sync::Arc;
+
 use gpui::{
-    canvas, div, point, prelude::*, App, DispatchPhase, ElementId, Global, HitboxBehavior,
-    HitboxId, ListState, ScrollEvent, ScrollHandle, Window,
+    canvas, div, point, prelude::*, App, DispatchPhase, Div, Element, ElementId, Global,
+    HitboxBehavior, HitboxId, ListState, ScrollEvent, ScrollHandle, Stateful, Window,
 };
 
 /// What a [`smooth_wheel`] overlay scrolls.
@@ -24,6 +26,11 @@ pub enum ScrollTarget {
 }
 
 impl ScrollTarget {
+    /// A `uniform_list`'s scroll.
+    pub fn uniform(handle: &gpui::UniformListScrollHandle) -> Self {
+        Self::Handle(handle.0.borrow().base_handle.clone())
+    }
+
     /// How far down the content is scrolled.
     fn top(&self) -> f32 {
         match self {
@@ -92,99 +99,317 @@ pub fn smooth_wheel(
     cx: &mut App,
 ) -> impl IntoElement {
     let glide = window.use_keyed_state(id.into(), cx, |_, _| Glide::default());
-    let paint_target = target.clone();
     div().absolute().inset_0().child(
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-            move |bounds, hitbox, window, cx| {
-                // Advance the glide one frame.
-                let state = glide.read(cx);
-                if let Some(goal) = state.target {
-                    let now = Instant::now();
-                    let dt = state
-                        .last
-                        .map(|t| now.duration_since(t).as_secs_f32() * 1000.)
-                        .unwrap_or(16.);
-                    let next = step(paint_target.top(), goal, dt);
-                    glide.update(cx, |g, _| {
-                        g.last = Some(now);
-                        if next.is_none() {
-                            g.target = None;
-                        }
-                    });
-                    match next {
-                        Some(top) => {
-                            paint_target.set(top);
-                            window.request_animation_frame();
-                        }
-                        None => paint_target.set(goal),
-                    }
-                }
-
-                let area = f32::from(bounds.size.width) * f32::from(bounds.size.height);
-                let id = hitbox.id;
-                window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
-                    if ev.delta.precise() || ev.modifiers.shift || cx.reduce_motion() {
-                        // Touchpads (and reduced motion) scroll directly; stop
-                        // any glide so the two don't fight.
-                        if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
-                            glide.update(cx, |g, _| g.target = None);
-                        }
-                        return;
-                    }
-                    let dy = ev.delta.pixel_delta(px(LINE)).y;
-                    if f32::from(dy) == 0. || !hitbox.should_handle_scroll(window) {
-                        return;
-                    }
-                    let dy = -f32::from(dy);
-                    let from = glide.read(cx).target.unwrap_or_else(|| target.top());
-                    let max = target.max();
-                    let room = if dy > 0. {
-                        from < max - 0.5
-                    } else {
-                        from > 0.5
-                    };
-                    match phase {
-                        DispatchPhase::Capture => {
-                            if !room {
-                                return;
-                            }
-                            let claim = cx.default_global::<WheelClaim>();
-                            let live = claim.0.filter(|(_, _, at)| at.elapsed().as_millis() < 50);
-                            if live.is_none_or(|(_, a, _)| area < a) {
-                                claim.0 = Some((id, area, Instant::now()));
-                            }
-                        }
-                        DispatchPhase::Bubble => {
-                            let mine = cx
-                                .try_global::<WheelClaim>()
-                                .and_then(|c| c.0)
-                                .is_some_and(|(owner, _, _)| owner == id);
-                            if !mine {
-                                return;
-                            }
-                            cx.set_global(WheelClaim(None));
-                            let goal = (from + dy).clamp(0., max);
-                            glide.update(cx, |g, _| {
-                                if g.target.is_none() {
-                                    g.last = Some(Instant::now());
-                                }
-                                g.target = Some(goal);
-                            });
-                            cx.stop_propagation();
-                            window.refresh();
-                        }
-                    }
-                });
-            },
+            move |_, hitbox, window, cx| listen(glide, target, hitbox, window, cx),
         )
         .size_full(),
     )
 }
 
+/// Eased wheel scrolling from inside a vertical scroll container tracked by
+/// `handle`: a zero-size child. A container paints its children after its
+/// own scroll listener, so this one runs first and takes the notch; no
+/// wrapper or sibling overlay is needed, and the container keeps its sizing.
+pub fn smooth_child(
+    id: impl Into<ElementId>,
+    handle: ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let glide = window.use_keyed_state(id.into(), cx, |_, _| Glide::default());
+    let target = ScrollTarget::Handle(handle.clone());
+    canvas(
+        // The container's viewport, set before its children prepaint.
+        move |_, window, _| window.insert_hitbox(handle.bounds(), HitboxBehavior::Normal),
+        move |_, hitbox, window, cx| listen(glide, target, hitbox, window, cx),
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_0()
+}
+
+/// A keyed scroll handle and its [`smooth_child`], for a container built
+/// where `window` and `cx` can't be reached (a closure, a live borrow):
+/// `.overflow_y_scroll().track_scroll(&handle).child(glide)`.
+pub fn smooth_parts(
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> (ScrollHandle, impl IntoElement) {
+    let id = Arc::new(id.into());
+    let handle = window
+        .use_keyed_state(
+            ElementId::NamedChild(id.clone(), "smooth-handle".into()),
+            cx,
+            |_, _| ScrollHandle::new(),
+        )
+        .read(cx)
+        .clone();
+    let glide = smooth_child(
+        ElementId::NamedChild(id, "smooth-glide".into()),
+        handle.clone(),
+        window,
+        cx,
+    );
+    (handle, glide)
+}
+
+/// A `uniform_list` scroll handle kept under `id`, for a list given a
+/// [`smooth_wheel`] overlay ([`ScrollTarget::uniform`]).
+pub fn uniform_handle(
+    id: impl Into<ElementId>,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::UniformListScrollHandle {
+    window
+        .use_keyed_state(id, cx, |_, _| gpui::UniformListScrollHandle::new())
+        .read(cx)
+        .clone()
+}
+
+/// `overflow_y_scroll` with eased wheel scrolling ([`smooth_child`]).
+pub trait SmoothScroll: Sized {
+    /// Scrolls vertically, tracked by a handle kept under the element's id.
+    fn smooth_scroll_y(self, window: &mut Window, cx: &mut App) -> Self;
+    /// Scrolls vertically, tracked by `handle`.
+    fn smooth_scroll_y_with(self, handle: &ScrollHandle, window: &mut Window, cx: &mut App)
+        -> Self;
+}
+
+impl SmoothScroll for Stateful<Div> {
+    fn smooth_scroll_y(self, window: &mut Window, cx: &mut App) -> Self {
+        let id = Element::id(&self).unwrap_or_else(|| "smooth-scroll".into());
+        let handle = window
+            .use_keyed_state(
+                ElementId::NamedChild(Arc::new(id), "smooth-handle".into()),
+                cx,
+                |_, _| ScrollHandle::new(),
+            )
+            .read(cx)
+            .clone();
+        self.smooth_scroll_y_with(&handle, window, cx)
+    }
+
+    fn smooth_scroll_y_with(
+        self,
+        handle: &ScrollHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
+        let id = Element::id(&self).unwrap_or_else(|| "smooth-scroll".into());
+        let child = smooth_child(
+            ElementId::NamedChild(Arc::new(id), "smooth-glide".into()),
+            handle.clone(),
+            window,
+            cx,
+        );
+        self.overflow_y_scroll().track_scroll(handle).child(child)
+    }
+}
+
+/// Advances `target`'s glide a frame and listens for wheel notches over
+/// `hitbox`. Called while painting.
+fn listen(
+    glide: gpui::Entity<Glide>,
+    target: ScrollTarget,
+    hitbox: gpui::Hitbox,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    // Advance the glide one frame.
+    let state = glide.read(cx);
+    if let Some(goal) = state.target {
+        let now = Instant::now();
+        let dt = state
+            .last
+            .map(|t| now.duration_since(t).as_secs_f32() * 1000.)
+            .unwrap_or(16.);
+        let next = step(target.top(), goal, dt);
+        glide.update(cx, |g, _| {
+            g.last = Some(now);
+            if next.is_none() {
+                g.target = None;
+            }
+        });
+        match next {
+            Some(top) => {
+                target.set(top);
+                window.request_animation_frame();
+            }
+            None => target.set(goal),
+        }
+    }
+
+    let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
+    let area = f32::from(bounds.size.width) * f32::from(bounds.size.height);
+    let id = hitbox.id;
+    window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
+        if ev.delta.precise() || ev.modifiers.shift || cx.reduce_motion() {
+            // Touchpads (and reduced motion) scroll directly; stop
+            // any glide so the two don't fight.
+            if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                glide.update(cx, |g, _| g.target = None);
+            }
+            return;
+        }
+        let dy = ev.delta.pixel_delta(px(LINE)).y;
+        if f32::from(dy) == 0. || !hitbox.should_handle_scroll(window) {
+            return;
+        }
+        let dy = -f32::from(dy);
+        let from = glide.read(cx).target.unwrap_or_else(|| target.top());
+        let max = target.max();
+        let room = if dy > 0. {
+            from < max - 0.5
+        } else {
+            from > 0.5
+        };
+        match phase {
+            DispatchPhase::Capture => {
+                if !room {
+                    return;
+                }
+                let claim = cx.default_global::<WheelClaim>();
+                let live = claim.0.filter(|(_, _, at)| at.elapsed().as_millis() < 50);
+                if live.is_none_or(|(_, a, _)| area < a) {
+                    claim.0 = Some((id, area, Instant::now()));
+                }
+            }
+            DispatchPhase::Bubble => {
+                let mine = cx
+                    .try_global::<WheelClaim>()
+                    .and_then(|c| c.0)
+                    .is_some_and(|(owner, _, _)| owner == id);
+                if !mine {
+                    return;
+                }
+                cx.set_global(WheelClaim(None));
+                let goal = (from + dy).clamp(0., max);
+                glide.update(cx, |g, _| {
+                    if g.target.is_none() {
+                        g.last = Some(Instant::now());
+                    }
+                    g.target = Some(goal);
+                });
+                cx.stop_propagation();
+                window.refresh();
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{Modifiers, ScrollDelta, TestAppContext, TouchPhase, VisualTestContext};
+
+    /// A 200px scroller over 2000px of content, optionally inside a 400px
+    /// one that can also scroll.
+    struct Probe {
+        inner: ScrollHandle,
+        outer: Option<ScrollHandle>,
+    }
+
+    impl Render for Probe {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let inner = div()
+                .id("inner")
+                .h(gpui::px(200.))
+                .w(gpui::px(200.))
+                .smooth_scroll_y_with(&self.inner, window, cx)
+                .child(div().h(gpui::px(2000.)).w_full());
+            match &self.outer {
+                None => div().size_full().child(inner),
+                Some(outer) => div().size_full().child(
+                    div()
+                        .id("outer")
+                        .h(gpui::px(400.))
+                        .w(gpui::px(400.))
+                        .smooth_scroll_y_with(outer, window, cx)
+                        .child(inner)
+                        .child(div().h(gpui::px(2000.)).w_full()),
+                ),
+            }
+        }
+    }
+
+    fn frame(cx: &mut VisualTestContext) {
+        std::thread::sleep(std::time::Duration::from_millis(16));
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    fn notch(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+        cx.simulate_mouse_move(at, None, Modifiers::default());
+        cx.simulate_event(ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Lines(point(0., -1.)),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            ..Default::default()
+        });
+    }
+
+    fn top(h: &ScrollHandle) -> f32 {
+        -f32::from(h.offset().y)
+    }
+
+    #[gpui::test]
+    fn a_wheel_notch_glides_instead_of_jumping(cx: &mut TestAppContext) {
+        let inner = ScrollHandle::new();
+        let handle = inner.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Probe {
+            inner: handle,
+            outer: None,
+        });
+        frame(cx);
+        notch(cx, point(gpui::px(50.), gpui::px(50.)));
+        frame(cx);
+        let first = top(&inner);
+        assert!(
+            first > 0. && first < LINE - 0.5,
+            "first frame moved {first}"
+        );
+        for _ in 0..40 {
+            frame(cx);
+        }
+        assert!(
+            (top(&inner) - LINE).abs() < 0.01,
+            "settled at {}",
+            top(&inner)
+        );
+    }
+
+    #[gpui::test]
+    fn the_inner_scroller_takes_the_notch(cx: &mut TestAppContext) {
+        let (inner, outer) = (ScrollHandle::new(), ScrollHandle::new());
+        let (i, o) = (inner.clone(), outer.clone());
+        let (_, cx) = cx.add_window_view(move |_, _| Probe {
+            inner: i,
+            outer: Some(o),
+        });
+        frame(cx);
+        notch(cx, point(gpui::px(50.), gpui::px(50.)));
+        for _ in 0..40 {
+            frame(cx);
+        }
+        assert!(
+            (top(&inner) - LINE).abs() < 0.01,
+            "inner at {}",
+            top(&inner)
+        );
+        assert_eq!(top(&outer), 0.);
+    }
 
     #[test]
     fn glides_toward_the_target_and_stops() {

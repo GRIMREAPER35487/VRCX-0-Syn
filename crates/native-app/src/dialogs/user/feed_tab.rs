@@ -12,6 +12,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{page_back_button, toolbar_actions, toolbar_icon_button};
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use super::parts::call;
@@ -116,7 +117,7 @@ impl FeedTab {
 }
 
 impl Render for FeedTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // `mergeFeedRowsWithLiveEntries`: new rows land in the database
         // first, so a newer feed revision reloads the list.
         let revision = self.session.read(cx).feed_revision;
@@ -286,7 +287,7 @@ impl Render for FeedTab {
                             .max_h(px(528.))
                             .min_h_0()
                             .flex_1()
-                            .overflow_y_scroll()
+                            .smooth_scroll_y(window, cx)
                             .rounded(radius_md())
                             .border_1()
                             .border_color(p.get("border"))
@@ -307,7 +308,7 @@ impl Render for FeedTab {
                     .into_any_element()
             }
         };
-        entity_dialog_tab_content("user-dialog-feed")
+        entity_dialog_tab_content("user-dialog-feed", window, cx)
             .flex()
             .flex_col()
             .min_h_0()

@@ -84,7 +84,7 @@ pub(super) fn mutual_tab(
         }
     };
     // A column, so the graph view can fill the tab (`flex min-h-0 flex-col`).
-    entity_dialog_tab_content("user-dialog-mutual")
+    entity_dialog_tab_content("user-dialog-mutual", window, cx)
         .flex()
         .flex_col()
         .child(view)

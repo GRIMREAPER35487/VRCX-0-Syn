@@ -498,7 +498,7 @@ impl Render for FavoritesPage {
             self.open_export(window, cx);
         }
         let toolbar = self.toolbar(cx);
-        let rail = self.rail(cx);
+        let rail = self.rail(window, cx);
         let content = self.content(window, cx);
         page_scaffold(false)
             .pb_0()

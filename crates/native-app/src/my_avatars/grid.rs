@@ -250,7 +250,7 @@ pub(super) const MENU_WIDTH: f32 = 208.;
 
 impl MyAvatarsPage {
     /// `MyAvatarsGridView`.
-    pub(super) fn grid_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn grid_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
         let measure = canvas(
             move |bounds, _, cx| {
@@ -340,6 +340,12 @@ impl MyAvatarsPage {
             .pr(px(8.))
             .child(measure)
             .child(list)
+            .child(vrcx_0_native_kit::smooth_scroll::smooth_wheel(
+                "my-avatars-grid-smooth",
+                vrcx_0_native_kit::smooth_scroll::ScrollTarget::uniform(&self.grid_scroll),
+                window,
+                cx,
+            ))
             .into_any_element()
     }
 }

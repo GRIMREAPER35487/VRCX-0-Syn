@@ -4,6 +4,7 @@
 //!
 //! Not drawn: backdrop blur.
 
+use crate::smooth_scroll::SmoothScroll;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -525,7 +526,7 @@ impl RenderOnce for Sheet {
             div()
                 .id("sheet-panel")
                 .min_h(px(0.))
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .px(px(24.))
                 .pt(px(4.))
                 .pb(px(24.))
@@ -2308,7 +2309,7 @@ impl Styled for Command {
 }
 
 impl RenderOnce for Command {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let state = self.state.read(cx);
         let rows = state.rows();
@@ -2404,7 +2405,7 @@ impl RenderOnce for Command {
                 .flex()
                 .flex_col()
                 .max_h(px(288.))
-                .overflow_y_scroll()
+                .smooth_scroll_y(window, cx)
                 .children(list)
                 .into_any_element()
         };
@@ -2591,10 +2592,12 @@ impl Combobox {
 }
 
 impl RenderOnce for Combobox {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = theme(cx);
         let p = t.palette().clone();
         let dp = t.dark_palette().clone();
+        let (list_scroll, list_glide) =
+            crate::smooth_scroll::smooth_parts((self.id.clone(), "list-scroll"), window, cx);
         let s = self.state.read(cx);
         let (open, input) = (s.open, s.input.clone());
         let toggle = self.state.clone();
@@ -2713,6 +2716,8 @@ impl RenderOnce for Combobox {
                             .flex_col()
                             .max_h(px(252.))
                             .overflow_y_scroll()
+                            .track_scroll(&list_scroll)
+                            .child(list_glide)
                             .p(px(if empty.is_some() { 0. } else { 4. }))
                             .rounded(radius_lg())
                             .bg(dp.get("popover"))

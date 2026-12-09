@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
     div, prelude::*, relative, Animation, AnimationExt, AnyElement, App, ClickEvent, Context,
@@ -1236,6 +1237,8 @@ fn settings_content(
     let max_h = (css(window.viewport_size().height) - 96.).max(160.);
 
     let auto_hide = auto_hide_row(&p, cx);
+    let (smooth_scroll, smooth_glide) =
+        vrcx_0_native_kit::smooth_scroll::smooth_parts("side-panel-settings-body", window, cx);
     let bool_row = |id: &'static str, label: &str, key: &'static str, value: bool, invert: bool| {
         let panel = panel.clone();
         setting_row(
@@ -1268,6 +1271,8 @@ fn settings_content(
         .gap(px(10.))
         .max_h(px(max_h))
         .overflow_y_scroll()
+        .track_scroll(&smooth_scroll)
+        .child(smooth_glide)
         .child(div().flex().flex_col().child(refresh))
         .child(settings_separator(&p))
         .child(settings_heading(
@@ -1460,7 +1465,7 @@ fn settings_content(
                         div()
                             .id("side-fav-list")
                             .max_h(px(240.))
-                            .overflow_y_scroll()
+                            .smooth_scroll_y(window, cx)
                             .p(px(4.))
                             .child(list),
                     ),

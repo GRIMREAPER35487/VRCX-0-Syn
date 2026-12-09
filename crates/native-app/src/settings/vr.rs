@@ -160,6 +160,8 @@ struct VrTab {
     /// `useVrOverlayTestStore`.
     test_mode: bool,
     test_pending: bool,
+    /// An opacity slider's value while it is dragged (`draft…Opacity`).
+    opacity_drafts: std::collections::HashMap<&'static str, i64>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -198,6 +200,7 @@ impl VrTab {
             hmd_timeout,
             test_mode: false,
             test_pending: false,
+            opacity_drafts: Default::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -276,11 +279,21 @@ impl VrTab {
         label: SharedString,
         key: &'static str,
         fallback: i64,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> Row {
         let muted = theme(cx).palette().get("muted-foreground");
-        let value = self.prefs.int(key, cx).clamp(0, 100);
+        let saved = self.prefs.int(key, cx).clamp(0, 100);
+        let value = self.opacity_drafts.get(key).copied().unwrap_or(saved);
         let write = self.prefs.clone();
+        // `roundedBoundedNumber`.
+        let bounded = move |v: f32| {
+            if v.is_finite() {
+                (v.round() as i64).clamp(0, 100)
+            } else {
+                fallback
+            }
+        };
+        let (draft_this, commit_this) = (cx.weak_entity(), cx.weak_entity());
         Row::new(&self.prefs, Some(setting_id), label)
             .on_reset(reset_to(&self.prefs, key))
             .control(
@@ -298,14 +311,20 @@ impl VrTab {
                             )
                             .range(0., 100.)
                             .on_change(move |values, _, cx| {
-                                if let Some(v) = values.first() {
-                                    // `roundedBoundedNumber`.
-                                    let v = if v.is_finite() {
-                                        (v.round() as i64).clamp(0, 100)
-                                    } else {
-                                        fallback
-                                    };
-                                    write.set_int(key, v, cx);
+                                if let Some(v) = values.first().copied() {
+                                    let _ = draft_this.update(cx, |tab, cx| {
+                                        tab.opacity_drafts.insert(key, bounded(v));
+                                        cx.notify();
+                                    });
+                                }
+                            })
+                            .on_commit(move |values, _, cx| {
+                                if let Some(v) = values.first().copied() {
+                                    let _ = commit_this.update(cx, |tab, cx| {
+                                        tab.opacity_drafts.remove(key);
+                                        cx.notify();
+                                    });
+                                    write.set_int(key, bounded(v), cx);
                                 }
                             }),
                         ),
