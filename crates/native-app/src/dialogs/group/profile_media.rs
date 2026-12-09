@@ -25,6 +25,7 @@ use vrcx_0_native_kit::tile::{tile_check, TileShell};
 
 use super::{actions, profile_edit, response_json, s, GroupDialog};
 use crate::entity::actions::toast;
+use crate::entity::json::first_text;
 use crate::entity::user::image_url;
 
 /// `GROUP_PROFILE_MEDIA_SECTIONS`: the profile field, the file tag, the
@@ -98,20 +99,8 @@ fn is_blob_name(name: &str) -> bool {
 /// `getUsefulDisplayName`: the file's own name unless it only repeats the
 /// id or is a `file_..._blob` upload name.
 pub(super) fn useful_display_name(file: &Value) -> String {
-    let text = |key: &str| {
-        file.get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
-    let id = text("id");
-    let display = text("displayName");
-    let visible = if display.is_empty() {
-        text("name")
-    } else {
-        display
-    };
+    let id = s(Some(file), "id");
+    let visible = first_text([s(Some(file), "displayName"), s(Some(file), "name")]);
     if visible.is_empty() || visible == id || is_blob_name(&visible) {
         String::new()
     } else {

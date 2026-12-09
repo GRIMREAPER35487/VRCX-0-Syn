@@ -17,6 +17,7 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::{b, group_digits, num, response_json, s, strings, WorldDialog};
+use crate::entity::json::first_text;
 use crate::entity::user::image_url;
 
 /// `LoadState['status']`, with `Idle` before the first request.
@@ -66,12 +67,7 @@ impl WorldDialog {
                     .await
                     .map_err(|e| e.to_string())?;
                 let json = response_json(&response, "VRChat economy request failed")?;
-                Ok::<Vec<Value>, String>(
-                    json.get("listings")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().filter(|v| v.is_object()).cloned().collect())
-                        .unwrap_or_default(),
-                )
+                Ok::<Vec<Value>, String>(objects(json.get("listings")))
             },
             move |d, result, cx| {
                 if d.store.generation != generation {
@@ -119,10 +115,7 @@ impl WorldDialog {
                         .await
                         .ok()?;
                     let json = response_json(&response, "").ok()?;
-                    let rows: Vec<Value> = json
-                        .as_array()
-                        .map(|a| a.iter().filter(|v| v.is_object()).cloned().collect())
-                        .unwrap_or_default();
+                    let rows = objects(Some(&json));
                     let count = rows.len() as i32;
                     purchases.extend(rows);
                     if count < PURCHASE_PAGE_SIZE {
@@ -166,6 +159,14 @@ impl WorldDialog {
             },
         );
     }
+}
+
+/// The object entries of a JSON array; empty for anything else.
+fn objects(array: Option<&Value>) -> Vec<Value> {
+    array
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter(|v| v.is_object()).cloned().collect())
+        .unwrap_or_default()
 }
 
 /// `formatCredits`.
@@ -250,15 +251,11 @@ pub(crate) fn listing_card(
     let muted = p.get("muted-foreground");
     let (price, plus) = listing_price(listing, cx);
     let image = economy_image_url(listing, endpoint);
-    let name = [
+    let name = first_text([
         s(Some(listing), "displayName"),
         s(Some(listing), "listingId"),
         s(Some(listing), "id"),
-    ]
-    .into_iter()
-    .find(|v| !v.is_empty())
-    .unwrap_or("")
-    .to_string();
+    ]);
     let description = s(Some(listing), "description").to_string();
     let xs = |el: gpui::Div| el.text_size(px(text::XS)).line_height(px(text::XS_LINE));
     let media = div()
@@ -431,16 +428,10 @@ pub(super) fn store_tab(
                 .grid_cols(columns)
                 .gap(px(8.))
                 .children(d.store.listings.iter().map(|listing| {
-                    let listing_id = {
-                        let id = s(Some(listing), "listingId");
-                        if id.is_empty() {
-                            s(Some(listing), "id")
-                        } else {
-                            id
-                        }
-                    };
+                    let listing_id =
+                        first_text([s(Some(listing), "listingId"), s(Some(listing), "id")]);
                     let owned = (!listing_id.is_empty()
-                        && d.store.owned_listings.contains(listing_id))
+                        && d.store.owned_listings.contains(&listing_id))
                         || strings(Some(listing), "productIds")
                             .iter()
                             .any(|id| d.store.owned_products.contains(id));

@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight};
+use gpui::{div, prelude::*, App, Context, FontWeight};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::entity_dialog::EntityInfoBlock;
@@ -218,7 +218,7 @@ pub(super) fn listings_block(
                                 .line_clamp(2)
                                 .text_size(px(12.))
                                 .text_color(muted)
-                                .child(description.clone()),
+                                .child(description),
                         )
                     }),
             )
@@ -240,7 +240,7 @@ pub(super) fn listings_block(
                             div()
                                 .text_size(px(12.))
                                 .text_color(p.get("content-tertiary"))
-                                .child(plus.clone()),
+                                .child(plus),
                         )
                     })
                     .when(owned, |el| {
@@ -263,11 +263,7 @@ pub(super) fn listings_block(
             )
             .into_any_element()
     });
-    let mut body = div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .children(rows.collect::<Vec<AnyElement>>());
+    let mut body = div().flex().flex_col().gap(px(8.)).children(rows);
     if !avatar_url.is_empty() {
         let url = avatar_url.to_string();
         body = body.child(

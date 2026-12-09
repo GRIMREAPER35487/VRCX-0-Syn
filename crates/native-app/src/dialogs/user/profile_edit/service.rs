@@ -13,7 +13,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 
 use super::super::parts;
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::json::response_json;
 use crate::session::Session;
 
@@ -189,12 +189,7 @@ pub(super) fn update_profile(
                     toast(ToastKind::Success, t(success_key, cx), cx);
                 }
                 Err(message) => {
-                    let title = if message.trim().is_empty() {
-                        t(fail_key, cx)
-                    } else {
-                        message.into()
-                    };
-                    toast(ToastKind::Error, title, cx);
+                    toast(ToastKind::Error, error_text(&message, fail_key, cx), cx);
                 }
             }
             done(ok, cx);

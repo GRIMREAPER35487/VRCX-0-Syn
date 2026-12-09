@@ -49,6 +49,15 @@ fn normalize_providers(values: &[String]) -> Vec<String> {
     providers
 }
 
+/// The selected provider while it is still listed, else the first one.
+fn selected_or_first(providers: &[String], selected: String) -> String {
+    if providers.contains(&selected) {
+        selected
+    } else {
+        providers.first().cloned().unwrap_or_default()
+    }
+}
+
 /// `AvatarSearchProviderConfig`.
 pub struct AvatarProviderModel {
     session: Entity<Session>,
@@ -111,11 +120,7 @@ impl AvatarProviderModel {
                         );
                     });
                 }
-                model.selected = if providers.contains(&selected) {
-                    selected
-                } else {
-                    providers.first().cloned().unwrap_or_default()
-                };
+                model.selected = selected_or_first(&providers, selected);
                 model.enabled = enabled && !providers.is_empty();
                 model.providers = providers;
                 cx.notify();
@@ -143,11 +148,7 @@ impl AvatarProviderModel {
                 "VRCX_avatarRemoteDatabaseProviderList contains a non-HTTP(S) endpoint.".into(),
             );
         }
-        let selected = if providers.contains(&self.selected) {
-            self.selected.clone()
-        } else {
-            providers.first().cloned().unwrap_or_default()
-        };
+        let selected = selected_or_first(&providers, self.selected.clone());
         let enabled = enabled && !providers.is_empty();
         self.session.update(cx, |s, cx| {
             s.set_config(

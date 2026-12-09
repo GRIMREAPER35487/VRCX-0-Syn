@@ -14,6 +14,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::host;
 use super::settings_activity_filters::write_raw;
+use super::settings_integration_ui::header;
 use crate::settings::state::Prefs;
 
 const DIALOG: &str = "settings-webhook-fields";
@@ -120,6 +121,13 @@ impl WebhookFieldsDialog {
     }
 }
 
+fn medium_title(title: SharedString) -> gpui::Div {
+    div()
+        .text_size(px(text::SM))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .child(title)
+}
+
 fn bullets(keys: &[&str], cx: &App) -> gpui::Div {
     let muted = theme(cx).palette().get("muted-foreground");
     div()
@@ -184,12 +192,7 @@ impl Render for WebhookFieldsDialog {
                 .flex_1()
                 .min_w_0()
                 .gap(px(8.))
-                .child(
-                    div()
-                        .text_size(px(text::SM))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child(title),
-                )
+                .child(medium_title(title))
                 .child(CodeBlock::new(id, code, "json").small().max_height(320.))
         };
 
@@ -197,22 +200,11 @@ impl Render for WebhookFieldsDialog {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(text::BASE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(t(&format!("{PREFIX}examples_title"), cx)),
-                    )
-                    .child(field_description(
-                        t(&format!("{PREFIX}examples_description"), cx),
-                        cx,
-                    )),
-            )
+            .child(header(
+                t(&format!("{PREFIX}examples_title"), cx),
+                t(&format!("{PREFIX}examples_description"), cx),
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -222,12 +214,7 @@ impl Render for WebhookFieldsDialog {
                     .rounded(radius_md())
                     .border_1()
                     .border_color(p.get("border"))
-                    .child(
-                        div()
-                            .text_size(px(text::SM))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(t(&format!("{PREFIX}fields"), cx)),
-                    )
+                    .child(medium_title(t(&format!("{PREFIX}fields"), cx)))
                     .child(field_description(
                         t(&format!("{PREFIX}fields_dialog_note"), cx),
                         cx,
@@ -257,12 +244,7 @@ impl Render for WebhookFieldsDialog {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(text::SM))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(t(&format!("{PREFIX}fields_title"), cx)),
-                    )
+                    .child(medium_title(t(&format!("{PREFIX}fields_title"), cx)))
                     .child(bullets(&NOTE_KEYS, cx)),
             )
             .child(
@@ -270,12 +252,10 @@ impl Render for WebhookFieldsDialog {
                     .flex()
                     .flex_col()
                     .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(text::SM))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(t(&format!("{PREFIX}delivery_contract_title"), cx)),
-                    )
+                    .child(medium_title(t(
+                        &format!("{PREFIX}delivery_contract_title"),
+                        cx,
+                    )))
                     .child(bullets(&CONTRACT_KEYS, cx)),
             )
     }

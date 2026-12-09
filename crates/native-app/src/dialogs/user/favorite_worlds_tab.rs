@@ -331,7 +331,7 @@ impl Render for FavoriteWorldsTab {
                 cx,
             )
         } else {
-            let list = if searching { &filtered } else { &rows.to_vec() };
+            let list: &[Value] = if searching { &filtered } else { rows };
             world_list(
                 "user-favorite-worlds-list",
                 list,

@@ -107,6 +107,12 @@ fn hand_over(cx: &mut App, f: impl FnOnce(&mut Handoff)) {
     cx.set_global(handoff);
 }
 
+/// Hands over the saved accounts of `snapshot`.
+fn hand_over_accounts(snapshot: &SavedAuthSnapshot, cx: &mut App) {
+    let accounts = calls::accounts_of(snapshot);
+    hand_over(cx, |h| h.accounts = Some(accounts));
+}
+
 /// Whether the page has anything to take.
 pub(super) fn handoff_pending(cx: &App) -> bool {
     cx.try_global::<Handoff>()
@@ -114,11 +120,7 @@ pub(super) fn handoff_pending(cx: &App) -> bool {
 }
 
 pub(super) fn take_handoff(cx: &mut App) -> Handoff {
-    if cx.has_global::<Handoff>() {
-        std::mem::take(cx.global_mut::<Handoff>())
-    } else {
-        Handoff::default()
-    }
+    std::mem::take(cx.default_global::<Handoff>())
 }
 
 // ---------------------------------------------------------------- Toasts
@@ -329,8 +331,7 @@ fn finish<E: Display>(
             format!("Login failed: {text}").into()
         }
         Some(Ok(AutoLoginOutcome::Terminal(AutoLoginTerminalOutcome::Throttled { snapshot }))) => {
-            let accounts = calls::accounts_of(&snapshot);
-            hand_over(cx, |h| h.accounts = Some(accounts));
+            hand_over_accounts(&snapshot, cx);
             // The window flash and the system notification of
             // `frontend-auto-login-throttled` have no native counterpart yet.
             let message = t("message.auth.auto_login_failed", cx);
@@ -359,8 +360,7 @@ fn finish<E: Display>(
         Some(Ok(AutoLoginOutcome::Session(state))) => match state {
             LoginSessionState::Authenticated { snapshot, .. } => {
                 if let Some(snapshot) = snapshot {
-                    let accounts = calls::accounts_of(&snapshot);
-                    hand_over(cx, |h| h.accounts = Some(accounts));
+                    hand_over_accounts(&snapshot, cx);
                 }
                 close_failure_toasts(cx);
                 let message = t("message.auth.auto_login_success", cx);
@@ -398,8 +398,7 @@ fn finish<E: Display>(
                 snapshot,
             } => {
                 if let Some(snapshot) = snapshot {
-                    let accounts = calls::accounts_of(&snapshot);
-                    hand_over(cx, |h| h.accounts = Some(accounts));
+                    hand_over_accounts(&snapshot, cx);
                 }
                 report_failure(&reason, kind, cx);
                 reason.into()

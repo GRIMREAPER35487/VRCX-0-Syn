@@ -3,7 +3,7 @@
 //! restart. Stored in the backend storage as `VRCX_ProxyEnabled` and
 //! `VRCX_ProxyServer` (see `settings/system_storage.rs`).
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Window};
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Switch};
 use vrcx_0_native_kit::forms::{field_description, label};
@@ -11,9 +11,9 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::host;
+use super::settings_integration_ui::{footer as footer_band, header, width_lg};
 use crate::entity::actions::toast;
 use crate::session::Session;
 use crate::settings::state::mark_restart_pending;
@@ -28,10 +28,6 @@ struct ProxyDialog {
     busy: bool,
     /// The title a failed save without a message falls back to.
     failure_key: &'static str,
-}
-
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
 }
 
 /// Opens the dialog (`setSystemHostOpen('proxySettingsOpen', true)`).
@@ -71,7 +67,7 @@ pub fn open_with(
     host::open(
         DIALOG,
         dialog,
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| footer(&footer_dialog, cx)),
+        host::DialogSpec::popover(width_lg).footer(move |_, cx| footer(&footer_dialog, cx)),
         window,
         cx,
     );
@@ -197,46 +193,33 @@ fn test(dialog: &Entity<ProxyDialog>, cx: &mut App) {
 }
 
 fn footer(dialog: &Entity<ProxyDialog>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let busy = dialog.read(cx).busy;
     let (a, b, c) = (dialog.clone(), dialog.clone(), dialog.clone());
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
-        .child(
+    footer_band(
+        vec![
             Button::new("proxy-test", t("prompt.proxy_settings.test", cx))
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
                 .icon("flask-conical")
                 .disabled(busy)
-                .on_click(move |_, _, cx| test(&a, cx)),
-        )
-        .child(
+                .on_click(move |_, _, cx| test(&a, cx))
+                .into_any_element(),
             Button::new("proxy-save", t("common.actions.save", cx))
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
                 .icon("save")
                 .disabled(busy)
-                .on_click(move |_, window, cx| save(&b, false, window, cx)),
-        )
-        .child(
+                .on_click(move |_, window, cx| save(&b, false, window, cx))
+                .into_any_element(),
             Button::new("proxy-save-restart", t("prompt.proxy_settings.restart", cx))
                 .size(ButtonSize::Sm)
                 .icon("rotate-cw")
                 .disabled(busy)
-                .on_click(move |_, window, cx| save(&c, true, window, cx)),
-        )
-        .into_any_element()
+                .on_click(move |_, window, cx| save(&c, true, window, cx))
+                .into_any_element(),
+        ],
+        cx,
+    )
 }
 
 impl Render for ProxyDialog {
@@ -246,22 +229,11 @@ impl Render for ProxyDialog {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(text::BASE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t("prompt.proxy_settings.header", cx)),
-                    )
-                    .child(field_description(
-                        t("prompt.proxy_settings.description", cx),
-                        cx,
-                    )),
-            )
+            .child(header(
+                t("prompt.proxy_settings.header", cx),
+                t("prompt.proxy_settings.description", cx),
+                cx,
+            ))
             .child(
                 div()
                     .flex()

@@ -157,11 +157,11 @@ impl MyGroupsPage {
         if self.batch.busy || targets.is_empty() {
             return;
         }
-        let (owner, endpoint) = {
+        let (owner, endpoint, backend) = {
             let s = self.session.read(cx);
-            (s.user_id.to_string(), s.endpoint.clone())
+            (s.user_id.to_string(), s.endpoint.clone(), s.backend.clone())
         };
-        let Some(backend) = self.session.read(cx).backend.clone() else {
+        let Some(backend) = backend else {
             return;
         };
         // The batch belongs to the account the page shows.

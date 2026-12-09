@@ -46,22 +46,26 @@ pub struct FontPrefs<'a> {
 
 /// `normalizeAppFontFamily`.
 pub fn normalize_family(value: &str) -> &'static str {
-    let value = value.trim().to_lowercase();
-    FONT_KEYS
-        .iter()
-        .copied()
-        .find(|key| *key == value)
-        .unwrap_or(DEFAULT_FONT_KEY)
+    normalize_key(value, &FONT_KEYS, DEFAULT_FONT_KEY)
 }
 
 /// `normalizeAppCjkFontPack`.
 pub fn normalize_cjk_pack(value: &str) -> &'static str {
+    normalize_key(value, &CJK_PACKS, DEFAULT_CJK_PACK)
+}
+
+/// The key of `keys` equal to `value` (trimmed, case-insensitive), else
+/// `default`.
+fn normalize_key(value: &str, keys: &[&'static str], default: &'static str) -> &'static str {
     let value = value.trim().to_lowercase();
-    CJK_PACKS
-        .iter()
+    keys.iter()
         .copied()
         .find(|key| *key == value)
-        .unwrap_or(DEFAULT_CJK_PACK)
+        .unwrap_or(default)
+}
+
+fn owned(names: &[&str]) -> Vec<String> {
+    names.iter().map(|s| s.to_string()).collect()
 }
 
 /// `supportsConfigurableCjkFontPack`.
@@ -120,11 +124,8 @@ fn cjk_names(pack: &str, locale: &str) -> Vec<String> {
     }
     let locale = crate::i18n::normalize_locale(locale);
     match normalize_cjk_pack(pack) {
-        "noto" => noto_names(locale).iter().map(|s| s.to_string()).collect(),
-        "puhuiti" => ["PHT Sans SC", "PHT Sans TC", "PHT Sans JP", "PHT Sans KR"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect(),
+        "noto" => owned(noto_names(locale)),
+        "puhuiti" => owned(&["PHT Sans SC", "PHT Sans TC", "PHT Sans JP", "PHT Sans KR"]),
         // `system`: the platform's CJK UI fonts, no web font.
         _ => noto_names(locale)
             .iter()
@@ -202,14 +203,11 @@ pub fn css_stack(prefs: &FontPrefs) -> Vec<String> {
         if !custom.is_empty() {
             return custom;
         }
-        let mut stack: Vec<String> = western_names(DEFAULT_FONT_KEY)
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
+        let mut stack = owned(western_names(DEFAULT_FONT_KEY));
         stack.push("system-ui".into());
         return stack;
     }
-    let mut stack: Vec<String> = western_names(key).iter().map(|s| s.to_string()).collect();
+    let mut stack = owned(western_names(key));
     stack.extend(cjk_names(prefs.cjk_pack, prefs.locale));
     stack.push("system-ui".into());
     stack

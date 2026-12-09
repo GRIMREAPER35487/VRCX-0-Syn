@@ -20,9 +20,12 @@ use crate::entity::modal::{confirm, Confirm};
 /// ordered by `order`.
 pub(super) fn parse_rows(data: &str) -> Option<Vec<Value>> {
     let json: Value = serde_json::from_str(data).ok()?;
-    let rows = match &json {
-        Value::Array(rows) => rows.clone(),
-        Value::Object(map) => map.get("files").and_then(Value::as_array).cloned()?,
+    let rows = match json {
+        Value::Array(rows) => rows,
+        Value::Object(mut map) => match map.remove("files")? {
+            Value::Array(rows) => rows,
+            _ => return None,
+        },
         _ => return None,
     };
     let mut rows: Vec<Value> = rows.into_iter().filter(Value::is_object).collect();

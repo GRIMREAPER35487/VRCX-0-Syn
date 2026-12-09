@@ -4,34 +4,31 @@
 //! the user's own avatar of that id, then to the name stored in the image's
 //! file metadata) and merged into the profile (`mergeCurrentAvatarProfile`).
 
-use std::sync::Arc;
-
 use serde_json::{json, Map, Value};
-use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
+use super::parts::Host;
 use super::s;
-
-type Host = Arc<DesktopRuntimeHostState>;
 
 fn text(v: Option<&Value>, k: &str) -> String {
     s(v, k).to_string()
 }
 
-fn has_value(v: Option<&Value>, k: &str) -> bool {
-    match v.and_then(|v| v.get(k)) {
+/// `hasRefreshValue`.
+fn present(value: Option<&Value>) -> bool {
+    match value {
         None | Some(Value::Null) => false,
         Some(Value::String(s)) => !s.is_empty(),
         Some(_) => true,
     }
 }
 
+fn has_value(v: Option<&Value>, k: &str) -> bool {
+    present(v.and_then(|v| v.get(k)))
+}
+
 /// `hasRefreshValue` on a record's field.
 fn map_has(map: &Map<String, Value>, key: &str) -> bool {
-    match map.get(key) {
-        None | Some(Value::Null) => false,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
+    present(map.get(key))
 }
 
 /// `isUnknownAvatarName`.

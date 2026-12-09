@@ -100,8 +100,7 @@ pub fn remend(block: &str) -> String {
     let mut in_fence = false;
     let mut in_code = false;
     for line in text.split('\n') {
-        let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
+        if is_fence_line(line) {
             in_fence = !in_fence;
             continue;
         }
@@ -153,6 +152,12 @@ pub fn remend(block: &str) -> String {
     text
 }
 
+/// A line that opens or closes a ``` or ~~~ fence.
+fn is_fence_line(line: &str) -> bool {
+    let t = line.trim_start();
+    t.starts_with("```") || t.starts_with("~~~")
+}
+
 /// The byte index of a `[` with no `]` after it (outside code).
 fn last_unclosed_bracket(text: &str) -> Option<usize> {
     let open = text.rfind('[')?;
@@ -185,8 +190,7 @@ pub fn strip_images(markdown: &str) -> String {
         if index > 0 {
             out.push('\n');
         }
-        let t = line.trim_start();
-        if t.starts_with("```") || t.starts_with("~~~") {
+        if is_fence_line(line) {
             fence = !fence;
             out.push_str(line);
             continue;

@@ -16,11 +16,12 @@ use super::{friends_text, FriendListPage};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 
-/// The error text of a failed call, or `fallback` when it has none.
-fn error_or(message: Option<String>, fallback: String) -> String {
-    match message {
-        Some(m) if !m.trim().is_empty() => m,
-        _ => fallback,
+/// The error text of a failed call, or `fallback` when it is blank.
+fn error_or(message: String, fallback: String) -> String {
+    if message.trim().is_empty() {
+        fallback
+    } else {
+        message
     }
 }
 
@@ -131,7 +132,7 @@ impl FriendListPage {
                                 cx,
                             )
                             .to_string();
-                            toast(ToastKind::Error, error_or(Some(message), fallback), cx);
+                            toast(ToastKind::Error, error_or(message, fallback), cx);
                         }
                     }
                 }
@@ -269,7 +270,7 @@ impl FriendListPage {
                                 count,
                                 cx,
                             );
-                            toast(ToastKind::Error, error_or(Some(message), fallback), cx);
+                            toast(ToastKind::Error, error_or(message, fallback), cx);
                         }
                     }
                 }
@@ -318,7 +319,7 @@ impl FriendListPage {
                 cx,
             )
             .to_string();
-            toast(ToastKind::Error, error_or(Some(item.message), fallback), cx);
+            toast(ToastKind::Error, error_or(item.message, fallback), cx);
         }
         if !removed.is_empty() {
             {
@@ -427,7 +428,7 @@ impl FriendListPage {
                         let fallback =
                             t("view.charts.toast.failed_to_fetch_mutual_friends_graph", cx)
                                 .to_string();
-                        toast(ToastKind::Error, error_or(Some(message), fallback), cx);
+                        toast(ToastKind::Error, error_or(message, fallback), cx);
                     }
                 }
                 cx.notify();

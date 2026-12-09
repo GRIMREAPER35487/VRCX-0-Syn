@@ -20,10 +20,7 @@ impl Editor {
 
     /// `isDirty`.
     pub fn is_dirty(&self, dashboard: Option<&Dashboard>) -> bool {
-        match dashboard {
-            None => false,
-            Some(d) => self.edit_name != d.name || self.edit_rows != d.rows,
-        }
+        dashboard.is_some_and(|d| self.edit_name != d.name || self.edit_rows != d.rows)
     }
 
     /// `handleAddRow`: a row of `panel_count` empty panels at `insert_index`
@@ -52,8 +49,8 @@ impl Editor {
         };
         row.panels.truncate(2);
         // `panels[panelIndex] = nextPanel` grows the list with holes.
-        while row.panels.len() <= panel {
-            row.panels.push(None);
+        if row.panels.len() <= panel {
+            row.panels.resize(panel + 1, None);
         }
         row.panels[panel] = next;
     }

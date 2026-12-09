@@ -118,9 +118,7 @@ pub(crate) fn failure_text(outcome: &Outcome, cx: &gpui::App) -> String {
     match outcome {
         Outcome::Done(_) => String::new(),
         Outcome::Rejected(outcome) => message_text(outcome, cx),
-        Outcome::Failed(error) => {
-            vrcx_0_native_kit::layout::user_facing_error(error, &t("privacy_lock.error.failed", cx))
-        }
+        Outcome::Failed(error) => failed_text(error, cx),
     }
 }
 

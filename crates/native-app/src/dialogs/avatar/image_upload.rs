@@ -20,6 +20,7 @@ use super::crop_dialog::{self, CropRequest, Done};
 use super::crop_image::base64;
 use crate::entity::actions::toast;
 use crate::entity::hover_card::AppSession;
+use crate::entity::json::{first_text, s};
 
 /// `MAX_IMAGE_UPLOAD_BYTES`.
 pub const MAX_IMAGE_UPLOAD_BYTES: u64 = 20_000_000;
@@ -103,19 +104,10 @@ pub struct ImageChange {
     pub on_detail: Callback<String>,
 }
 
-fn text(avatar: &Value, key: &str) -> String {
-    avatar
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string()
-}
-
 /// `beginAvatarImageUpload` and `onFileChangeAvatarImage`: the file
 /// picker, then the crop dialog.
 pub fn begin(change: ImageChange, window: &mut Window, cx: &mut App) {
-    if text(&change.avatar, "id").is_empty() {
+    if s(Some(&change.avatar), "id").is_empty() {
         return;
     }
     let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -195,23 +187,10 @@ fn open_crop(change: Rc<ImageChange>, bytes: Vec<u8>, window: &mut Window, cx: &
 /// `confirmAvatarImageUpload`: the cropped image shrunk to VRChat's limits
 /// and uploaded, then `done` closes the crop dialog.
 fn upload(change: Rc<ImageChange>, bytes: Vec<u8>, done: Done, cx: &mut App) {
-    let avatar_id = text(&change.avatar, "id");
-    let name = {
-        let name = text(&change.avatar, "name");
-        if name.is_empty() {
-            avatar_id.clone()
-        } else {
-            name
-        }
-    };
-    let image_url = {
-        let url = text(&change.avatar, "imageUrl");
-        if url.is_empty() {
-            text(&change.avatar, "thumbnailImageUrl")
-        } else {
-            url
-        }
-    };
+    let avatar = Some(&change.avatar);
+    let avatar_id = s(avatar, "id").to_string();
+    let name = first_text([s(avatar, "name"), avatar_id.as_str()]);
+    let image_url = first_text([s(avatar, "imageUrl"), s(avatar, "thumbnailImageUrl")]);
     let backend = cx
         .try_global::<AppSession>()
         .and_then(|s| s.0.read(cx).backend.clone());

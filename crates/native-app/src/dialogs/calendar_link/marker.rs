@@ -21,6 +21,7 @@ use vrcx_0_native_kit::theme::{text_features, theme};
 use super::format::{
     event_id, event_status, format_event_range, humanize, s, time_ms, EventStatus,
 };
+use crate::entity::json::first_text;
 use crate::entity::text::date_prefs;
 use crate::entity::user::image_url;
 use crate::entity::AppSession;
@@ -253,29 +254,22 @@ fn card(event: &Value, group_name: &str, following: bool, cx: &mut App) -> AnyEl
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
     let askme = p.get("status-askme");
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = vrcx_0_native_kit::dates::now_ms();
     let endpoint = cx
         .try_global::<AppSession>()
         .map(|session| session.0.read(cx).endpoint.clone())
         .unwrap_or_default();
     let prefs = prefs(cx);
-    let raw_banner = [
+    let raw_banner = first_text([
         s(Some(event), "imageUrl"),
         s(Some(event), "thumbnailImageUrl"),
-    ]
-    .into_iter()
-    .find(|v| !v.is_empty())
-    .unwrap_or("");
-    let banner = image_url(raw_banner, 512, &endpoint);
-    let title = {
-        let title = s(Some(event), "title").trim();
-        if title.is_empty() {
-            t("dialog.group_calendar.event_card.untitled_event", cx).to_string()
-        } else {
-            title.to_string()
-        }
+    ]);
+    let banner = image_url(&raw_banner, 512, &endpoint);
+    let title = match s(Some(event), "title") {
+        "" => t("dialog.group_calendar.event_card.untitled_event", cx).to_string(),
+        title => title.to_string(),
     };
-    let description = s(Some(event), "description").trim().to_string();
+    let description = s(Some(event), "description").to_string();
     let access = match s(Some(event), "accessType") {
         "public" => t("group_event_hover_card.access.public", cx).to_string(),
         "group" => t("group_event_hover_card.access.group", cx).to_string(),
@@ -360,7 +354,7 @@ fn card(event: &Value, group_name: &str, following: bool, cx: &mut App) -> AnyEl
                         .gap_y(px(4.))
                         .text_size(px(12.))
                         .text_color(muted)
-                        .when(!meta.is_empty(), |el| el.child(meta.clone()))
+                        .when(!meta.is_empty(), |el| el.child(meta))
                         .child(
                             div()
                                 .flex()
@@ -394,7 +388,7 @@ fn card(event: &Value, group_name: &str, following: bool, cx: &mut App) -> AnyEl
                             .text_size(px(12.))
                             .line_height(px(12. * 1.625))
                             .text_color(muted)
-                            .child(description.clone()),
+                            .child(description),
                     )
                 }),
         )

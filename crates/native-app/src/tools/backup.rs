@@ -53,6 +53,14 @@ pub fn set_auto_backup(
     .detach();
 }
 
+/// Toasts `offline_record.action_failed`.
+fn action_failed(cx: &mut AsyncApp) {
+    cx.update(|cx| {
+        let title = t("offline_record.action_failed", cx).to_string();
+        toast(ToastKind::Error, title, cx);
+    });
+}
+
 /// `confirmDisablingBackupWithRecorder`.
 async fn confirm_disabling(
     backend: &Backend,
@@ -80,8 +88,7 @@ async fn disable_with_recorder(
     let address = match settings {
         Some(Ok(address)) => address,
         _ => {
-            let title = cx.update(|cx| t("offline_record.action_failed", cx).to_string());
-            cx.update(|cx| toast(ToastKind::Error, title, cx));
+            action_failed(cx);
             return false;
         }
     };
@@ -140,8 +147,7 @@ async fn sync_then_remove(
         .await
         .unwrap_or(false);
     if !cleared {
-        let title = cx.update(|cx| t("offline_record.action_failed", cx).to_string());
-        cx.update(|cx| toast(ToastKind::Error, title, cx));
+        action_failed(cx);
         return false;
     }
     true

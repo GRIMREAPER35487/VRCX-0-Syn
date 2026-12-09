@@ -82,11 +82,7 @@ pub(super) fn series_chart(
     let plot_width = (measured - GRID_LEFT - GRID_RIGHT).max(0.);
     let plot_height = CHART_HEIGHT - GRID_TOP - GRID_BOTTOM;
     let count = series.points.len();
-    let slot_width = if count > 0 {
-        plot_width / count as f32
-    } else {
-        0.
-    };
+    let slot_width = plot_width / count as f32;
     let step = if slot_width > 0. {
         (LABEL_WIDTH / slot_width).ceil().max(1.) as usize
     } else {

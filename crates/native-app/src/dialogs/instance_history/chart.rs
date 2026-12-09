@@ -6,7 +6,7 @@
 use super::text_xs;
 use gpui::{div, prelude::*, relative, rgb, AnyElement, App, Hsla, SharedString};
 use vrcx_0_contracts::AvatarWearSegment;
-use vrcx_0_native_kit::dates::format_clock;
+use vrcx_0_native_kit::dates::{format_clock, DatePrefs};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::{tooltip_text, Tooltip};
@@ -227,6 +227,7 @@ pub fn timeline(
             layout.end_ms,
             top,
             label_color,
+            &prefs,
             cx,
         )
     });
@@ -281,12 +282,9 @@ fn avatar_lane_row(
     end: f64,
     top: f32,
     label_color: Hsla,
+    prefs: &DatePrefs,
     cx: &App,
 ) -> AnyElement {
-    let prefs = cx
-        .try_global::<AppSession>()
-        .map(|s| date_prefs(s.0.read(cx)))
-        .unwrap_or_default();
     let background = theme(cx).palette().get("background");
     let lane = avatar_lane(segments, start, end);
     let last = lane.len().saturating_sub(1);

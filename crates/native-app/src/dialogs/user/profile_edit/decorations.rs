@@ -21,7 +21,7 @@ use vrcx_0_native_kit::tile::{SelectableTile, TilePreview};
 use super::super::parts;
 use super::model::{apply_decoration_override, SLOTS};
 use super::service::{self, Update};
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::json::response_json;
 use crate::inventory::model::{
     is_equipped_decoration, resolve_decoration_mutation, resolve_decoration_preview_url,
@@ -118,11 +118,7 @@ impl Decorations {
                         d.ready = true;
                     }
                     Err(message) => {
-                        let title: SharedString = if message.trim().is_empty() {
-                            t("dialog.inventory.failed_to_load", cx)
-                        } else {
-                            message.into()
-                        };
+                        let title = error_text(&message, "dialog.inventory.failed_to_load", cx);
                         toast(ToastKind::Error, title, cx);
                     }
                 }
@@ -209,11 +205,11 @@ impl Decorations {
                     }
                     Err(message) => {
                         d.overrides[slot] = previous;
-                        let title: SharedString = if message.trim().is_empty() {
-                            t("dialog.inventory.failed_to_update_profile_decoration", cx)
-                        } else {
-                            message.into()
-                        };
+                        let title = error_text(
+                            &message,
+                            "dialog.inventory.failed_to_update_profile_decoration",
+                            cx,
+                        );
                         toast(ToastKind::Error, title, cx);
                     }
                 }

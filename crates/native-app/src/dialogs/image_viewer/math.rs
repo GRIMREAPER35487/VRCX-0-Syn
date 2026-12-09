@@ -88,26 +88,26 @@ pub fn actual_size_scale(natural: (f32, f32), laid_out: (f32, f32)) -> f32 {
     }
 }
 
+/// The scale factor fitting `natural` inside `max`, or `None` when either is
+/// empty.
+fn fit_factor(natural: (f32, f32), max: (f32, f32)) -> Option<f32> {
+    let (nw, nh) = natural;
+    (nw > 0. && nh > 0. && max.0 > 0. && max.1 > 0.).then(|| (max.0 / nw).min(max.1 / nh))
+}
+
 /// The size an image of `natural` pixels takes in a `max` box
 /// (`max-h-full max-w-full object-contain`): it never grows.
 pub fn contain_size(natural: (f32, f32), max: (f32, f32)) -> (f32, f32) {
-    let (nw, nh) = natural;
-    if nw <= 0. || nh <= 0. || max.0 <= 0. || max.1 <= 0. {
-        return (0., 0.);
-    }
-    let factor = (max.0 / nw).min(max.1 / nh).min(1.);
-    (nw * factor, nh * factor)
+    fit_factor(natural, max).map_or((0., 0.), |f| {
+        let factor = f.min(1.);
+        (natural.0 * factor, natural.1 * factor)
+    })
 }
 
 /// `object-contain` in a `size-full` box (the interim placeholder): the
 /// largest size of `natural`'s aspect inside `max`, growing if needed.
 pub fn contain_fit(natural: (f32, f32), max: (f32, f32)) -> (f32, f32) {
-    let (nw, nh) = natural;
-    if nw <= 0. || nh <= 0. || max.0 <= 0. || max.1 <= 0. {
-        return (0., 0.);
-    }
-    let factor = (max.0 / nw).min(max.1 / nh);
-    (nw * factor, nh * factor)
+    fit_factor(natural, max).map_or((0., 0.), |f| (natural.0 * f, natural.1 * f))
 }
 
 /// `toFullSizeImageUrl`: a VRChat `/image/file_x/N/size` URL as its

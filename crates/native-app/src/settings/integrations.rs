@@ -55,7 +55,7 @@ impl IntegrationsTab {
             window,
             cx,
         );
-        let subscriptions = vec![fields::on_commit(
+        let mut subscriptions = vec![fields::on_commit(
             &listening_text,
             window,
             cx,
@@ -63,7 +63,6 @@ impl IntegrationsTab {
         )];
         let session = env.session.clone();
         let avatar = cx.new(|cx| AvatarProviderModel::new(session, cx));
-        let mut subscriptions = subscriptions;
         subscriptions.push(cx.observe(&avatar, |_, _, cx| cx.notify()));
         let api = integrations_api::new(&env, window, cx);
         Self {

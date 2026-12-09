@@ -113,21 +113,17 @@ pub fn show(message: &str, category: Option<Category>, window: &mut Window, cx: 
     if !claim(category, chrono::Utc::now().timestamp_millis()) {
         return false;
     }
-    let close = t("common.actions.close", cx).to_string();
+    // `alert` has one button; `confirm` the default pair.
+    let button = if category.is_confirm() {
+        String::new()
+    } else {
+        t("common.actions.close", cx).to_string()
+    };
     let options = Confirm {
         title: t(category.title_key(), cx).to_string(),
         description: t(category.description_key(), cx).to_string(),
-        // `alert` has one button; `confirm` the default pair.
-        confirm_text: if category.is_confirm() {
-            String::new()
-        } else {
-            close.clone()
-        },
-        cancel_text: if category.is_confirm() {
-            String::new()
-        } else {
-            close
-        },
+        confirm_text: button.clone(),
+        cancel_text: button,
         destructive: false,
     };
     confirm(options, |_, _, _| {}, window, cx);

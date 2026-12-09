@@ -60,15 +60,10 @@ impl Render for ShareMenu {
             self.requested = true;
             super::service::ensure_targets(&self.session, cx, |_| {});
         }
-        let (targets, sending) = {
+        let (targets, quick, sending) = {
             let store = self.store.read(cx);
-            (store.targets.clone(), store.sending)
+            (store.targets.clone(), store.quick_targets(), store.sending)
         };
-        let quick: Vec<_> = targets
-            .iter()
-            .filter(|target| target.quick && !target.invalid)
-            .cloned()
-            .collect();
         let off = self.disabled || sending;
         let id = self.id.clone();
 

@@ -138,6 +138,7 @@ pub fn status(row: &FriendRow, cx: &App) -> AnyElement {
         .presence
         .as_ref()
         .and_then(|presence| status_dot(presence, &row.status, p));
+    let label = super::rows::status_label(row);
     div()
         .flex()
         .min_w_0()
@@ -146,13 +147,13 @@ pub fn status(row: &FriendRow, cx: &App) -> AnyElement {
         .when_some(dot, |el, dot| {
             el.child(user_status_dot(dot, 10., DotVariant::Inline, p))
         })
-        .when(!super::rows::status_label(row).is_empty(), |el| {
+        .when(!label.is_empty(), |el| {
             el.child(
                 div()
                     .min_w_0()
                     .truncate()
                     .text_size(px(text::SM))
-                    .child(super::rows::status_label(row)),
+                    .child(label),
             )
         })
         .into_any_element()

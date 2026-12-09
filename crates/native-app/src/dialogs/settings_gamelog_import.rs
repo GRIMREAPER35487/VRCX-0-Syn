@@ -4,7 +4,7 @@
 //! `appGameLogImport` and its per-file results. Only the Import button runs
 //! the import.
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::extras::MONO;
@@ -13,9 +13,10 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{text, theme};
 
 use super::host;
+use super::settings_integration_ui::{footer as footer_band, header, width_lg};
 use crate::entity::actions::toast;
 use crate::session::Session;
 use crate::settings::advanced_ops;
@@ -44,6 +45,14 @@ impl ImportFile {
             inserted: value.get("insertedCount")?.as_u64()?,
         })
     }
+
+    /// The files of a `GameLogImportFile[]` value; unparseable entries drop.
+    fn parse_list(value: &Value) -> Vec<Self> {
+        value
+            .as_array()
+            .map(|list| list.iter().filter_map(Self::parse).collect())
+            .unwrap_or_default()
+    }
 }
 
 /// `statusKeys` (and `skippedStatusKeys` once results are shown).
@@ -68,17 +77,10 @@ struct ImportDialog {
     results: Option<Vec<ImportFile>>,
 }
 
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
-}
-
 /// Opens the dialog for the inspected `files` (`GameLogImportFile[]`, as
 /// `game_log_inspect` returns them).
 pub fn open(session: &Entity<Session>, files: &Value, window: &mut Window, cx: &mut App) {
-    let files: Vec<ImportFile> = files
-        .as_array()
-        .map(|list| list.iter().filter_map(ImportFile::parse).collect())
-        .unwrap_or_default();
+    let files = ImportFile::parse_list(files);
     if files.is_empty() {
         return;
     }
@@ -94,7 +96,7 @@ pub fn open(session: &Entity<Session>, files: &Value, window: &mut Window, cx: &
     host::open(
         DIALOG,
         dialog,
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| footer(&footer_dialog, cx)),
+        host::DialogSpec::popover(width_lg).footer(move |_, cx| footer(&footer_dialog, cx)),
         window,
         cx,
     );
@@ -161,12 +163,7 @@ fn run_import(dialog: &Entity<ImportDialog>, cx: &mut App) {
             dialog.update(cx, |d, cx| {
                 d.running = false;
                 if let Ok(files) = &result {
-                    d.results = Some(
-                        files
-                            .as_array()
-                            .map(|list| list.iter().filter_map(ImportFile::parse).collect())
-                            .unwrap_or_default(),
-                    );
+                    d.results = Some(ImportFile::parse_list(files));
                 }
                 cx.notify();
             });
@@ -183,43 +180,33 @@ fn run_import(dialog: &Entity<ImportDialog>, cx: &mut App) {
 }
 
 fn footer(dialog: &Entity<ImportDialog>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let d = dialog.read(cx);
     let (running, done, importable) = (d.running, d.results.is_some(), d.importable());
     let import = dialog.clone();
-    let bar = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl());
     if done {
-        return bar
-            .child(
+        return footer_band(
+            vec![
                 Button::new("gamelog-import-done", t(&format!("{PREFIX}.done"), cx))
-                    .on_click(|_, window, cx| host::close(DIALOG, window, cx)),
-            )
-            .into_any_element();
+                    .on_click(|_, window, cx| host::close(DIALOG, window, cx))
+                    .into_any_element(),
+            ],
+            cx,
+        );
     }
-    bar.child(
-        Button::new("gamelog-import-cancel", t("confirm.cancel_button", cx))
-            .variant(ButtonVariant::Outline)
-            .disabled(running)
-            .on_click(|_, window, cx| host::close(DIALOG, window, cx)),
+    footer_band(
+        vec![
+            Button::new("gamelog-import-cancel", t("confirm.cancel_button", cx))
+                .variant(ButtonVariant::Outline)
+                .disabled(running)
+                .on_click(|_, window, cx| host::close(DIALOG, window, cx))
+                .into_any_element(),
+            Button::new("gamelog-import-run", t(&format!("{PREFIX}.import"), cx))
+                .disabled(running || !importable)
+                .on_click(move |_, _, cx| run_import(&import, cx))
+                .into_any_element(),
+        ],
+        cx,
     )
-    .child(
-        Button::new("gamelog-import-run", t(&format!("{PREFIX}.import"), cx))
-            .disabled(running || !importable)
-            .on_click(move |_, _, cx| run_import(&import, cx)),
-    )
-    .into_any_element()
 }
 
 /// `ConsentField`: a warning over a checkbox with its label.
@@ -300,22 +287,11 @@ impl Render for ImportDialog {
 
         let this = cx.entity();
         let mut body = div().flex().flex_col().gap(px(16.));
-        body = body.child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(text::BASE))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(t(&format!("{PREFIX}.dialog_title"), cx)),
-                )
-                .child(field_description(
-                    t(&format!("{PREFIX}.integrity_notice"), cx),
-                    cx,
-                )),
-        );
+        body = body.child(header(
+            t(&format!("{PREFIX}.dialog_title"), cx),
+            t(&format!("{PREFIX}.integrity_notice"), cx),
+            cx,
+        ));
         if !results {
             let running = self.running;
             body = body.child(
@@ -366,7 +342,6 @@ impl Render for ImportDialog {
             ));
         }
         if !results && self.has_status("accountMismatch") {
-            let this = this;
             body = body.child(consent_field(
                 "game-log-import-confirm-mismatch",
                 t(&format!("{PREFIX}.mismatch_warning"), cx),

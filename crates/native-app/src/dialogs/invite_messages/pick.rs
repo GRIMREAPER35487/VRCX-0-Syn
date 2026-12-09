@@ -81,14 +81,13 @@ impl PickDialog {
     }
 
     /// `handleImageChange`.
-    fn attach_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn attach_image(&mut self, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
             prompt: None,
         });
-        let _ = window;
         cx.spawn(async move |this, cx| {
             let path: PathBuf = match receiver.await {
                 Ok(Ok(Some(paths))) => match paths.into_iter().next() {
@@ -269,8 +268,8 @@ fn footer_bar(dialog: &Entity<PickDialog>, cx: &App) -> gpui::AnyElement {
             .size(ButtonSize::Sm)
             .icon("image")
             .disabled(sending)
-            .on_click(move |_, window, cx| {
-                owner.update(cx, |this, cx| this.attach_image(window, cx));
+            .on_click(move |_, _, cx| {
+                owner.update(cx, |this, cx| this.attach_image(cx));
             })
             .into_any_element()
         } else {

@@ -88,15 +88,7 @@ impl Backend {
         // The installer exits the process: stop the runtime first, as
         // `Backend::shutdown` does on a normal quit.
         let (hook_host, hook_runtime) = (host.clone(), handle.clone());
-        updater_port.set_before_exit(move || {
-            let _guard = hook_runtime.enter();
-            hook_host.stop_for_application_exit("application-exit", || {
-                hook_runtime.block_on(async {
-                    hook_host.shutdown_telemetry_flush().await;
-                    hook_host.leave_feed_logger().await;
-                });
-            });
-        });
+        updater_port.set_before_exit(move || stop_for_exit(&hook_host, &hook_runtime));
         Ok((
             Self {
                 host,
@@ -112,15 +104,7 @@ impl Backend {
     /// telemetry and leaving the feed logger. Blocks until done.
     pub fn shutdown(&self) {
         let (host, runtime) = (self.host.clone(), self.runtime.clone());
-        let worker = std::thread::spawn(move || {
-            let _guard = runtime.enter();
-            host.stop_for_application_exit("application-exit", || {
-                runtime.block_on(async {
-                    host.shutdown_telemetry_flush().await;
-                    host.leave_feed_logger().await;
-                });
-            });
-        });
+        let worker = std::thread::spawn(move || stop_for_exit(&host, &runtime));
         let _ = worker.join();
     }
 
@@ -160,6 +144,17 @@ impl Backend {
         let task = self.runtime.spawn(async move { f(host).await });
         async move { task.await.ok() }
     }
+}
+
+/// Stops the runtime after flushing telemetry and leaving the feed logger.
+fn stop_for_exit(host: &DesktopRuntimeHostState, runtime: &tokio::runtime::Handle) {
+    let _guard = runtime.enter();
+    host.stop_for_application_exit("application-exit", || {
+        runtime.block_on(async {
+            host.shutdown_telemetry_flush().await;
+            host.leave_feed_logger().await;
+        });
+    });
 }
 
 /// `http(s)` images for the kit's `RemoteImages`, through the backend's

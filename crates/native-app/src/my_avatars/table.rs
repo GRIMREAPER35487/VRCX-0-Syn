@@ -24,6 +24,16 @@ use crate::session::Session;
 /// `DATA_TABLE_EMPTY_VALUE`.
 const EMPTY: &str = "-";
 
+/// A right-aligned numeric cell.
+fn end_aligned(value: String) -> AnyElement {
+    div()
+        .flex()
+        .justify_end()
+        .w_full()
+        .child(value)
+        .into_any_element()
+}
+
 fn sortable(column: Column<Avatar>, id: &'static str) -> Column<Avatar> {
     column.compare(move |a, b| compare_by(id, a, b))
 }
@@ -137,12 +147,7 @@ pub(super) fn columns(
                 } else {
                     EMPTY.to_string()
                 };
-                div()
-                    .flex()
-                    .justify_end()
-                    .w_full()
-                    .child(value)
-                    .into_any_element()
+                end_aligned(value)
             }),
             "timeSpent",
         ),
@@ -160,12 +165,7 @@ pub(super) fn columns(
                     .version
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| EMPTY.to_string());
-                div()
-                    .flex()
-                    .justify_end()
-                    .w_full()
-                    .child(value)
-                    .into_any_element()
+                end_aligned(value)
             }),
             "version",
         ),

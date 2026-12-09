@@ -154,12 +154,10 @@ impl Render for ThemeDetail {
             cx,
         ));
 
-        let primary: Option<AnyElement> = if entry.active && entry.latest_version.is_none() {
-            Some(
-                Badge::new(t("view.community_themes.status.active", cx))
-                    .variant(BadgeVariant::Secondary)
-                    .into_any_element(),
-            )
+        let primary: AnyElement = if entry.active && entry.latest_version.is_none() {
+            Badge::new(t("view.community_themes.status.active", cx))
+                .variant(BadgeVariant::Secondary)
+                .into_any_element()
         } else {
             let (label, icon) = if entry.latest_version.is_some() {
                 ("view.community_themes.action.update", "download")
@@ -169,17 +167,15 @@ impl Render for ThemeDetail {
                 ("view.community_themes.action.install", "download")
             };
             let (page, entry) = (weak.clone(), entry.clone());
-            Some(
-                Button::new("theme-detail-primary", t(label, cx))
-                    .size(ButtonSize::Sm)
-                    .icon(icon)
-                    .disabled(loading)
-                    .on_click(move |_, window, cx| {
-                        let entry = entry.clone();
-                        let _ = page.update(cx, |p, cx| p.run_primary_action(&entry, window, cx));
-                    })
-                    .into_any_element(),
-            )
+            Button::new("theme-detail-primary", t(label, cx))
+                .size(ButtonSize::Sm)
+                .icon(icon)
+                .disabled(loading)
+                .on_click(move |_, window, cx| {
+                    let entry = entry.clone();
+                    let _ = page.update(cx, |p, cx| p.run_primary_action(&entry, window, cx));
+                })
+                .into_any_element()
         };
         let github = entry.manifest.is_some().then(|| {
             let url = theme_repository_page_url(&entry.id);
@@ -223,7 +219,7 @@ impl Render for ThemeDetail {
                     .items_center()
                     .gap(px(8.))
                     .mt_auto()
-                    .children(primary)
+                    .child(primary)
                     .children(github)
                     .child(div().ml_auto().children(actions_menu(
                         "theme-detail-menu".into(),

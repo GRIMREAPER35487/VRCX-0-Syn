@@ -325,7 +325,7 @@ async fn first_group(
                 .user_groups(vrcx_0_application::social::VrchatGroupUserGroupsInput { user_id })
                 .await
                 .ok()?;
-            crate::my_groups::response_json(&response, "").ok()
+            crate::entity::json::response_json(&response, "").ok()
         })
         .await
         .flatten()?;

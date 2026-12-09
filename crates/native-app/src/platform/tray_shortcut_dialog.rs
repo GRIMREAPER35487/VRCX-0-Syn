@@ -71,7 +71,6 @@ pub fn open(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let handle = window.window_handle();
     let recorder = cx.new(|_| Recorder {
         session: session.clone(),
         binding: initial.clone(),
@@ -102,27 +101,27 @@ pub fn open(
     if let Some(binding) = initial {
         check(&recorder, binding, cx);
     }
-    poll(&recorder, handle, cx);
+    poll(&recorder, cx);
 }
 
 /// The effect's `trayShortcutRecorded` subscription and the focus / blur
 /// listeners.
-fn poll(recorder: &Entity<Recorder>, _handle: gpui::AnyWindowHandle, cx: &mut App) {
+fn poll(recorder: &Entity<Recorder>, cx: &mut App) {
     let recorder = recorder.clone();
     cx.spawn(async move |cx| loop {
         cx.background_executor().timer(POLL).await;
         let alive = cx.update(|cx| {
-            if !recorder.read(cx).open {
+            let (open, pending, ready, failed) = {
+                let r = recorder.read(cx);
+                (r.open, r.pending, r.ready, r.failed)
+            };
+            if !open {
                 return false;
             }
-            if recorder.read(cx).pending {
+            if pending {
                 return true;
             }
             let focused = window_control::is_focused();
-            let (ready, failed) = {
-                let r = recorder.read(cx);
-                (r.ready, r.failed)
-            };
             if focused && !ready && !failed {
                 // `resumeRecording`.
                 let active = tray_shortcut::set_recording(true);

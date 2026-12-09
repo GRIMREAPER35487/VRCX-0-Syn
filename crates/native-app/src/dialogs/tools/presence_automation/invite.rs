@@ -5,7 +5,7 @@ use vrcx_0_native_kit::components::{icon, Switch};
 use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::model::{self, I18N_ROOT, STATUS_OPTIONS};
 use super::widgets::{card, choice_select, field_block, hint};
@@ -190,7 +190,7 @@ impl PresenceDialog {
             .flex()
             .items_start()
             .gap(px(10.))
-            .rounded(vrcx_0_native_kit::theme::radius_lg())
+            .rounded(radius_lg())
             .border_1()
             .border_color(p.get("border"))
             .px(px(12.))

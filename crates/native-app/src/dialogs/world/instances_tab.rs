@@ -147,7 +147,13 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
     let mut locations = listed(d);
     // Friends in instances of this world that the world does not list.
     let mut friend_at: Vec<(String, Tile)> = Vec::new();
-    for friend in session.roster.friends.values() {
+    // Insertion order (`Object.keys(friendsById)`), not the map's.
+    let roster = &session.roster;
+    for friend in roster
+        .order()
+        .iter()
+        .filter_map(|id| roster.friends.get(id))
+    {
         if matches!(friend.presence.kind, Kind::Offline | Kind::PendingOffline) {
             continue;
         }

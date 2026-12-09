@@ -145,11 +145,17 @@ fn delete_all_metadata(env: &TabEnv, window: &mut Window, cx: &mut App) {
     );
 }
 
+/// `prefs.userGeneratedContentPath`, `None` when unset.
+fn ugc_path_override(prefs: &Prefs, cx: &App) -> Option<String> {
+    let path = prefs.string("userGeneratedContentPath", cx);
+    (!path.is_empty()).then_some(path)
+}
+
 /// `openUGCPhotosFolder(prefs.userGeneratedContentPath)`.
 fn open_ugc_folder(prefs: &Prefs, cx: &mut App) {
-    let path = prefs.string("userGeneratedContentPath", cx);
-    let path = (!path.is_empty()).then_some(path);
-    if let Err(error) = vrcx_0_host_desktop::shell_actions::open_ugc_photos_folder(path) {
+    if let Err(error) =
+        vrcx_0_host_desktop::shell_actions::open_ugc_photos_folder(ugc_path_override(prefs, cx))
+    {
         toast(ToastKind::Error, error.to_string(), cx);
     }
 }
@@ -201,10 +207,9 @@ fn set_crop_prints(env: &TabEnv, enabled: bool, window: &mut Window, cx: &mut Ap
             if !ok {
                 return;
             }
-            let path = env.prefs.string("userGeneratedContentPath", cx);
-            let folder = vrcx_0_host_desktop::vrchat_paths::ugc_photo_location(
-                (!path.is_empty()).then_some(path),
-            );
+            let folder = vrcx_0_host_desktop::vrchat_paths::ugc_photo_location(ugc_path_override(
+                &env.prefs, cx,
+            ));
             run_backend(
                 &env,
                 move |host| {

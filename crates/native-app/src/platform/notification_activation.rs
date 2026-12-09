@@ -75,10 +75,7 @@ impl Pending {
     }
 
     pub fn has_ready(&self) -> bool {
-        self.state
-            .lock()
-            .map(|state| state.ready.is_some())
-            .unwrap_or(false)
+        self.state.lock().is_ok_and(|state| state.ready.is_some())
     }
 
     /// `take_for_owner`: the ready target when it was for `owner`; it is

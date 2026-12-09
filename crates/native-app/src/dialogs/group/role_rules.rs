@@ -87,9 +87,9 @@ pub fn sort_group_roles(roles: &[Value]) -> Vec<Value> {
 
 /// `isOwnerRole`.
 pub fn is_owner_role(role: &Value) -> bool {
-    string_list(role.get("permissions"))
-        .iter()
-        .any(|p| p == "*")
+    role.get("permissions")
+        .and_then(Value::as_array)
+        .is_some_and(|rows| rows.iter().any(|p| p.as_str() == Some("*")))
 }
 
 /// `isDefaultRole`.

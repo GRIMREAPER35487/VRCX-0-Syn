@@ -6,16 +6,16 @@
 use std::time::Duration;
 
 use chrono::{SecondsFormat, Utc};
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Window};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::forms::{field_description, label};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::host;
+use super::settings_integration_ui::{footer as footer_band, header};
 use crate::entity::actions::toast;
 use crate::session::Session;
 use crate::settings::advanced_ops;
@@ -134,29 +134,15 @@ fn purge(dialog: &Entity<PurgeDialog>, window: &mut Window, cx: &mut App) {
 }
 
 fn footer(dialog: &Entity<PurgeDialog>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let busy = dialog.read(cx).in_progress;
     let confirm = dialog.clone();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
-        .child(
+    footer_band(
+        vec![
             Button::new("purge-cancel", t("confirm.cancel_button", cx))
                 .variant(ButtonVariant::Outline)
                 .disabled(busy)
-                .on_click(|_, window, cx| host::close(DIALOG, window, cx)),
-        )
-        .child(
+                .on_click(|_, window, cx| host::close(DIALOG, window, cx))
+                .into_any_element(),
             Button::new(
                 "purge-confirm",
                 t(&format!("{PREFIX}.purge_confirm_button"), cx),
@@ -165,9 +151,11 @@ fn footer(dialog: &Entity<PurgeDialog>, cx: &App) -> AnyElement {
             .size(ButtonSize::Default)
             .icon("trash-2")
             .disabled(busy)
-            .on_click(move |_, window, cx| purge(&confirm, window, cx)),
-        )
-        .into_any_element()
+            .on_click(move |_, window, cx| purge(&confirm, window, cx))
+            .into_any_element(),
+        ],
+        cx,
+    )
 }
 
 impl Render for PurgeDialog {
@@ -184,22 +172,11 @@ impl Render for PurgeDialog {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(text::BASE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t(&format!("{PREFIX}.purge_confirm_title"), cx)),
-                    )
-                    .child(field_description(
-                        t(&format!("{PREFIX}.purge_confirm_alert"), cx),
-                        cx,
-                    )),
-            )
+            .child(header(
+                t(&format!("{PREFIX}.purge_confirm_title"), cx),
+                t(&format!("{PREFIX}.purge_confirm_alert"), cx),
+                cx,
+            ))
             .child(
                 div()
                     .flex()

@@ -261,7 +261,7 @@ fn schedule(session: &Entity<Session>, id: &str, patch: Map<String, Value>, cx: 
             let Some((patch, _)) = cx.default_global::<Pending>().0.remove(&owner) else {
                 return;
             };
-            let now = chrono::Utc::now().timestamp_millis();
+            let now = vrcx_0_native_kit::dates::now_ms();
             backend.fire(move |h| {
                 let existing = h.storage_get(&key);
                 h.storage_set(key.clone(), merge(existing.as_deref(), patch, now));

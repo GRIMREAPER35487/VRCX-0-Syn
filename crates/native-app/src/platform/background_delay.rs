@@ -65,11 +65,8 @@ pub fn resolve_delay_minutes(enabled: bool, raw: Option<&str>) -> Option<u64> {
 /// `delay_minutes_setting`.
 fn delay_minutes_setting(h: &DesktopRuntimeHostState) -> Option<u64> {
     let enabled = h.config_bool("backgroundModeDelayEnabled", false);
-    if !enabled {
-        return None;
-    }
-    let raw = h.config_string("backgroundModeDelayMinutes", "60");
-    resolve_delay_minutes(true, Some(&raw))
+    let raw = enabled.then(|| h.config_string("backgroundModeDelayMinutes", "60"));
+    resolve_delay_minutes(enabled, raw.as_deref())
 }
 
 /// `background_delay_ready`: the window is hidden and the backend is running

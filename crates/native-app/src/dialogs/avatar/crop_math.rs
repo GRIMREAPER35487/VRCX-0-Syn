@@ -99,20 +99,11 @@ pub fn resize_crop_size(
     if bounds.width <= 0. || bounds.height <= 0. || aspect <= 0. {
         return start;
     }
-    match axis {
-        Axis::Horizontal => clamp_crop_width(
-            start.width + outward_delta * 2.,
-            bounds,
-            aspect,
-            min_short_edge,
-        ),
-        Axis::Vertical => clamp_crop_width(
-            (start.height + outward_delta * 2.) * aspect,
-            bounds,
-            aspect,
-            min_short_edge,
-        ),
-    }
+    let width = match axis {
+        Axis::Horizontal => start.width + outward_delta * 2.,
+        Axis::Vertical => (start.height + outward_delta * 2.) * aspect,
+    };
+    clamp_crop_width(width, bounds, aspect, min_short_edge)
 }
 
 /// `resizeCropSizeFromCorner`: a corner dragged along the crop diagonal.

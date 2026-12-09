@@ -157,7 +157,7 @@ pub fn activity_chart(spec: ChartSpec, cx: &mut App) -> AnyElement {
                 .bottom_0()
                 .left(relative(fraction))
                 .w(px(1.))
-                .bg(p.get("border"))
+                .bg(border)
                 .opacity(0.6)
                 .into_any_element(),
         );

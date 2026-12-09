@@ -36,8 +36,7 @@ impl CountUp {
         reduce_motion: bool,
         window: &mut Window,
     ) -> f64 {
-        let factor = 10f64.powi(decimals);
-        let rounded = (target * factor).round() / factor;
+        let rounded = value_at(target, 1., decimals);
         if reduce_motion || target <= 0. {
             self.target = Some(target);
             self.started = None;

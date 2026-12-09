@@ -113,6 +113,16 @@ impl Shared {
     }
 }
 
+/// The roles of a row, else its note.
+fn detail_text(row: &Value, group: &Value) -> String {
+    let roles = row_roles(row, group);
+    if roles.is_empty() {
+        row_note(row)
+    } else {
+        roles
+    }
+}
+
 /// The columns of `tab`'s table (`select` for the selectable tabs; sorting
 /// only where the rows are all loaded).
 pub fn columns(
@@ -196,21 +206,14 @@ pub fn columns(
         let group_text = shared.clone();
         columns.push(
             Column::new("detail", detail_label, 280., move |r: &Value| {
-                let g = &group_text.borrow().group;
-                let roles = row_roles(r, g);
-                SharedString::from(if roles.is_empty() { row_note(r) } else { roles })
+                SharedString::from(detail_text(r, &group_text.borrow().group))
             })
             .min(140.)
             .stretch()
             .unsortable()
             .always_shown()
             .cell(move |row, _, _, cx| {
-                let roles = row_roles(row, &group.borrow().group);
-                let detail = if roles.is_empty() {
-                    row_note(row)
-                } else {
-                    roles
-                };
+                let detail = detail_text(row, &group.borrow().group);
                 let muted = theme(cx).palette().get("muted-foreground");
                 if detail.is_empty() {
                     return div()

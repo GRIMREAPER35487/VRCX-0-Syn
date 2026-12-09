@@ -20,6 +20,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::{b, response_json, s, strings, GroupDialog};
 use crate::dialogs::world::store_tab::listing_card;
+use crate::entity::json::first_text;
 
 /// `LoadState['status']`, with `Idle` before the first request.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -47,6 +48,14 @@ pub(super) struct StoreState {
 const PURCHASE_PAGE_SIZE: i32 = 50;
 const MAX_PAGES: i32 = 40;
 
+/// The object items of an array value.
+fn object_rows(value: Option<&Value>) -> Vec<Value> {
+    value
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter(|v| v.is_object()).cloned().collect())
+        .unwrap_or_default()
+}
+
 impl GroupDialog {
     /// `vrchatEconomyRepository.getStoreListings({ storeId })`, then
     /// `useOwnedEconomyItems`.
@@ -68,12 +77,7 @@ impl GroupDialog {
                     .await
                     .map_err(|e| e.to_string())?;
                 let json = response_json(&response, "VRChat economy request failed")?;
-                Ok::<Vec<Value>, String>(
-                    json.get("listings")
-                        .and_then(Value::as_array)
-                        .map(|a| a.iter().filter(|v| v.is_object()).cloned().collect())
-                        .unwrap_or_default(),
-                )
+                Ok::<Vec<Value>, String>(object_rows(json.get("listings")))
             },
             move |d, result, cx| {
                 if d.store.generation != generation {
@@ -121,10 +125,7 @@ impl GroupDialog {
                         .await
                         .ok()?;
                     let json = response_json(&response, "").ok()?;
-                    let rows: Vec<Value> = json
-                        .as_array()
-                        .map(|a| a.iter().filter(|v| v.is_object()).cloned().collect())
-                        .unwrap_or_default();
+                    let rows = object_rows(Some(&json));
                     let count = rows.len() as i32;
                     purchases.extend(rows);
                     if count < PURCHASE_PAGE_SIZE {
@@ -242,16 +243,10 @@ pub(super) fn store_tab(
                 .grid_cols(columns)
                 .gap(px(8.))
                 .children(d.store.listings.iter().map(|listing| {
-                    let listing_id = {
-                        let id = s(Some(listing), "listingId");
-                        if id.is_empty() {
-                            s(Some(listing), "id")
-                        } else {
-                            id
-                        }
-                    };
+                    let listing_id =
+                        first_text([s(Some(listing), "listingId"), s(Some(listing), "id")]);
                     let owned = (!listing_id.is_empty()
-                        && d.store.owned_listings.contains(listing_id))
+                        && d.store.owned_listings.contains(&listing_id))
                         || strings(Some(listing), "productIds")
                             .iter()
                             .any(|id| d.store.owned_products.contains(id));

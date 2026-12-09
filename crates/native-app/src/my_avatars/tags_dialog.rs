@@ -91,8 +91,7 @@ impl TagsDialog {
     fn saving(&self, cx: &App) -> bool {
         self.page
             .upgrade()
-            .map(|p| !p.read(cx).busy.borrow().saving_tags.is_empty())
-            .unwrap_or(false)
+            .is_some_and(|p| !p.read(cx).busy.borrow().saving_tags.is_empty())
     }
 
     /// `addTag`.

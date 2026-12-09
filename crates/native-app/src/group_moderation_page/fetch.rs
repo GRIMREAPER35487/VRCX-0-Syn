@@ -12,7 +12,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::perms::Tab;
 use super::rows::ActionKey;
-use crate::my_groups::response_json;
+use crate::entity::json::{response_json, s, strings};
 
 pub type Host = Arc<DesktopRuntimeHostState>;
 
@@ -85,16 +85,7 @@ pub async fn fetch_overview(
                     name: text(g, "name"),
                     icon_url: text(g, "iconUrl"),
                     member_count: g.get("memberCount").and_then(Value::as_i64),
-                    permissions: g
-                        .get("permissions")
-                        .and_then(Value::as_array)
-                        .map(|p| {
-                            p.iter()
-                                .filter_map(Value::as_str)
-                                .map(str::to_string)
-                                .collect()
-                        })
-                        .unwrap_or_default(),
+                    permissions: strings(Some(g), "permissions"),
                 })
                 .collect()
         })
@@ -239,13 +230,8 @@ pub async fn fetch_logs(
         let response = h.groups().logs(input).await.map_err(err)?;
         let json = response_json(&response, FAILED)?;
         for row in rows_of(&json, "results") {
-            let id = row
-                .get("id")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .unwrap_or_default()
-                .to_string();
-            if !id.is_empty() && !seen.insert(id) {
+            let id = s(Some(&row), "id");
+            if !id.is_empty() && !seen.insert(id.to_string()) {
                 continue;
             }
             rows.push(row);

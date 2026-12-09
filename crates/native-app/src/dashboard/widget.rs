@@ -36,13 +36,9 @@ pub fn translator(cx: &App) -> impl Fn(&str, &[(&str, String)]) -> String + '_ {
     }
 }
 
-fn present(value: &str) -> bool {
-    !value.is_empty()
-}
-
 /// `formatWidgetDate`.
 pub fn format_date(value: &str, prefs: &DatePrefs) -> String {
-    if !present(value) {
+    if value.is_empty() {
         return "--".into();
     }
     format_date_filter(DateValue::Text(value), DateFilter::Date, prefs)

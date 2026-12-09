@@ -170,9 +170,7 @@ impl Synced {
     pub fn sync(&mut self, value: &str, window: &mut Window, cx: &mut App) {
         if self.source != value {
             self.source = value.to_string();
-            let value = value.to_string();
-            self.input
-                .update(cx, |input, cx| input.set_value(value, window, cx));
+            self.set(value, window, cx);
         }
     }
 

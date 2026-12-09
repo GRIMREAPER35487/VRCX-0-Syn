@@ -95,7 +95,7 @@ pub fn year_labels(marks: &[Mark], max_scroll: f32) -> Vec<(String, f32)> {
     for mark in marks {
         let ratio = clamp_ratio(mark.top / max_scroll);
         let previous = labels.last();
-        if previous.map(|(year, _)| year != &mark.year).unwrap_or(true)
+        if previous.is_none_or(|(year, _)| year != &mark.year)
             && previous.is_none_or(|(_, at)| ratio - at >= YEAR_LABEL_MIN_GAP)
         {
             labels.push((mark.year.clone(), ratio));

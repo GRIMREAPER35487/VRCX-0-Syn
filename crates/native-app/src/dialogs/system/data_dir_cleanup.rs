@@ -66,13 +66,17 @@ fn warning_key(warning: &str) -> String {
     format!("data_dir_migration.warning.{warning}")
 }
 
+/// Shows `options` on the app's toaster, if there is one.
+fn show_toast(options: ToastOptions, cx: &mut App) {
+    if let Some(toaster) = toaster(cx) {
+        toaster.update(cx, |toaster, cx| toaster.show(options, cx));
+    }
+}
+
 /// The toast for the result of the last folder change, if any
 /// (`takeDataDirMigrationResult`).
 fn show_result(result: &Value, cx: &mut App) {
     let Some(status) = result.get("status").and_then(Value::as_str) else {
-        return;
-    };
-    let Some(toaster) = toaster(cx) else {
         return;
     };
     let options = match status {
@@ -107,9 +111,7 @@ fn show_result(result: &Value, cx: &mut App) {
         }
         _ => return,
     };
-    toaster.update(cx, |toaster, cx| {
-        toaster.show(options, cx);
-    });
+    show_toast(options, cx);
 }
 
 /// `confirmAndCleanup`: the confirm, then the delete and its toast.
@@ -177,16 +179,12 @@ fn confirm_and_cleanup(
                         } else {
                             t_with("data_dir_migration.cleanup.freed", &[("size", freed)], cx)
                         };
-                        if let Some(toaster) = toaster(cx) {
-                            let options = ToastOptions::new(
-                                ToastKind::Success,
-                                t("data_dir_migration.cleanup.completed", cx),
-                            )
-                            .description(description);
-                            toaster.update(cx, |toaster, cx| {
-                                toaster.show(options, cx);
-                            });
-                        }
+                        let options = ToastOptions::new(
+                            ToastKind::Success,
+                            t("data_dir_migration.cleanup.completed", cx),
+                        )
+                        .description(description);
+                        show_toast(options, cx);
                     }
                     Err(message) => toast(ToastKind::Error, message, cx),
                 });
@@ -200,9 +198,6 @@ fn confirm_and_cleanup(
 
 /// The ready toast: "Clean up old data (size)", until dismissed.
 fn show_cleanup_offer(session: &Entity<Session>, pending: Pending, cx: &mut App) {
-    let Some(toaster) = toaster(cx) else {
-        return;
-    };
     let options = ToastOptions::new(
         ToastKind::Success,
         t("data_dir_migration.cleanup.ready_title", cx),
@@ -227,9 +222,7 @@ fn show_cleanup_offer(session: &Entity<Session>, pending: Pending, cx: &mut App)
         },
     )
     .close_button();
-    toaster.update(cx, |toaster, cx| {
-        toaster.show(options, cx);
-    });
+    show_toast(options, cx);
 }
 
 /// `DataDirCleanupHost`'s `checkStartupResult`, once after the runtime

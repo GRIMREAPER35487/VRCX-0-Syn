@@ -99,12 +99,8 @@ impl Render for BackgroundPicker {
 
         let draft_top = field_color(&self.top, cx);
         let draft_bottom = field_color(&self.bottom, cx);
-        let (preview_top, preview_bottom) = (
-            draft_top.clone().unwrap_or_else(|| current_top.clone()),
-            draft_bottom
-                .clone()
-                .unwrap_or_else(|| current_bottom.clone()),
-        );
+        let top_hsla = hex(draft_top.as_deref().unwrap_or(&current_top));
+        let bottom_hsla = hex(draft_bottom.as_deref().unwrap_or(&current_bottom));
 
         let mut tiles: Vec<AnyElement> = Vec::new();
 
@@ -137,8 +133,6 @@ impl Render for BackgroundPicker {
         );
 
         let gradient_target = this.clone();
-        let top_hsla = hex(&preview_top);
-        let bottom_hsla = hex(&preview_bottom);
         tiles.push(
             SelectableTile::new(
                 "profile-background-gradient",
@@ -214,7 +208,7 @@ impl Render for BackgroundPicker {
 
         let editor = self.show_editor.then(|| {
             let apply_target = self.decorations.clone();
-            let colors = draft_top.clone().zip(draft_bottom.clone());
+            let colors = draft_top.zip(draft_bottom);
             let unchanged = colors
                 .as_ref()
                 .is_some_and(|(a, b)| *a == current_top && *b == current_bottom)

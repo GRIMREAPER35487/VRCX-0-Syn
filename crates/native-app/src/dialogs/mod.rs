@@ -51,7 +51,6 @@ use crate::entity::actions::EntityActions;
 /// and one assignment here, such as
 /// `actions.open_user = Some(Rc::new(user::open));`.
 pub fn register(actions: &mut EntityActions) {
-    let _ = actions;
     actions.boop = Some(std::rc::Rc::new(boop::open));
     actions.previous_instances = Some(std::rc::Rc::new(instance_history::open));
     actions.open_user = Some(std::rc::Rc::new(user::open));

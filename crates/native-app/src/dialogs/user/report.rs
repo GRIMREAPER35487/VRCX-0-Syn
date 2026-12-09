@@ -16,7 +16,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::parts::{call, footer, header, response_ok};
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::AppSession;
 use crate::session::Session;
 
@@ -78,7 +78,7 @@ pub(super) fn user_report_categories(config: &Value) -> Vec<ReportCategory> {
     let obj = |v: Option<&Value>| {
         v.filter(|v| v.is_object())
             .cloned()
-            .unwrap_or(empty.clone())
+            .unwrap_or_else(|| empty.clone())
     };
     let report_options = obj(config.get("reportOptions"));
     let user_options = obj(report_options.get("user"));
@@ -210,11 +210,7 @@ impl ReportDialog {
                         super::super::host::close(DIALOG_ID, window, cx);
                     }
                     Err(e) => {
-                        let text: SharedString = if e.trim().is_empty() {
-                            t("dialog.user.toast.failed_to_report_user", cx)
-                        } else {
-                            e.into()
-                        };
+                        let text = error_text(&e, "dialog.user.toast.failed_to_report_user", cx);
                         toast(ToastKind::Error, text, cx);
                     }
                 }

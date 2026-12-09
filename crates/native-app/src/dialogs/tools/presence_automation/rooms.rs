@@ -4,7 +4,7 @@
 use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonVariant};
-use vrcx_0_native_kit::forms::label;
+use vrcx_0_native_kit::forms::{label, NumberField};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
@@ -23,6 +23,15 @@ use super::{rule_id, shared, PresenceDialog};
 const FALLBACK_KEY: &str = "view.tools.social_automation.room_rule_default";
 /// `FriendMultiSelectList`'s `limit`.
 const FRIEND_LIMIT: usize = 100;
+
+/// `rule` with `key` set to a string array.
+fn with_string_list(mut rule: Rule, key: &'static str, list: Vec<String>) -> Rule {
+    rule.insert(
+        key.into(),
+        Value::Array(list.into_iter().map(Value::from).collect()),
+    );
+    rule
+}
 
 impl PresenceDialog {
     /// `PresenceRoomRulesDialog`'s body: `ContextRulesTab`.
@@ -251,26 +260,20 @@ impl PresenceDialog {
             "friendCountAtLeast" => {
                 when = when.child(field_block(
                     t(&format!("{I18N_ROOT}.minimum_friends"), cx),
-                    vrcx_0_native_kit::forms::NumberField::new(
-                        "presence-friend-count",
-                        &self.friend_count,
-                    )
-                    .min(1.)
-                    .width(160.)
-                    .disabled(disabled),
+                    NumberField::new("presence-friend-count", &self.friend_count)
+                        .min(1.)
+                        .width(160.)
+                        .disabled(disabled),
                     cx,
                 ));
             }
             "playerCountAtLeast" => {
                 when = when.child(field_block(
                     t(&format!("{I18N_ROOT}.minimum_players"), cx),
-                    vrcx_0_native_kit::forms::NumberField::new(
-                        "presence-player-count",
-                        &self.player_count,
-                    )
-                    .min(1.)
-                    .width(160.)
-                    .disabled(disabled),
+                    NumberField::new("presence-player-count", &self.player_count)
+                        .min(1.)
+                        .width(160.)
+                        .disabled(disabled),
                     cx,
                 ));
             }
@@ -316,16 +319,7 @@ impl PresenceDialog {
     /// An `onChange` that stores a string list in the selected rule.
     fn string_list_changed(&self, this: &Entity<Self>, key: &'static str) -> Changed<Vec<String>> {
         Self::changed(this, move |d, next: Vec<String>, _, cx| {
-            d.update_selected(
-                |mut r| {
-                    r.insert(
-                        key.into(),
-                        Value::Array(next.into_iter().map(Value::from).collect()),
-                    );
-                    r
-                },
-                cx,
-            )
+            d.update_selected(|r| with_string_list(r, key, next), cx)
         })
     }
 
@@ -415,17 +409,7 @@ impl PresenceDialog {
                                             model::update_array_value(&chosen, &id, !checked);
                                         this.update(cx, |d, cx| {
                                             d.update_selected(
-                                                |mut r| {
-                                                    r.insert(
-                                                        "specificFriendIds".into(),
-                                                        Value::Array(
-                                                            next.into_iter()
-                                                                .map(Value::from)
-                                                                .collect(),
-                                                        ),
-                                                    );
-                                                    r
-                                                },
+                                                |r| with_string_list(r, "specificFriendIds", next),
                                                 cx,
                                             )
                                         });

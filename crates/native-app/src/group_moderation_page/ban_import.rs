@@ -163,8 +163,7 @@ impl BanImportDialog {
         let items = status
             .get("items")
             .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
+            .map_or(&[][..], Vec::as_slice);
         for item in items.iter().skip(self.applied_items) {
             if item.get("state").and_then(Value::as_str) == Some("failed") {
                 self.errors.push_str(&format!(

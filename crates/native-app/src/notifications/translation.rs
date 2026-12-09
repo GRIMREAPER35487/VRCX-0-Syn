@@ -77,8 +77,8 @@ impl Part {
     }
 
     fn visible(&self) -> String {
-        match (self.is_translated(), self.entry()) {
-            (true, Some(entry)) => entry.text,
+        match self.entry() {
+            Some(entry) if self.showing => entry.text,
             _ => self.source.clone(),
         }
     }

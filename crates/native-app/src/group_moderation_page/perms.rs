@@ -4,6 +4,8 @@
 
 use serde_json::Value;
 
+use crate::entity::json::s;
+
 /// `GroupModerationTabValue`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Tab {
@@ -132,19 +134,12 @@ pub fn role_names(group: &Value) -> Vec<(String, String)> {
         .into_iter()
         .flatten()
     {
-        let Some(id) = role
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
+        let id = s(Some(role), "id");
+        if id.is_empty() {
             continue;
-        };
-        let name = role
-            .get("name")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
+        }
+        let name = Some(s(Some(role), "name"))
+            .filter(|name| !name.is_empty())
             .unwrap_or("Role")
             .to_string();
         match out.iter_mut().find(|(existing, _)| existing == id) {

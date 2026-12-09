@@ -218,11 +218,6 @@ impl GalleryPage {
         cx.notify();
     }
 
-    /// `refreshAll` of the header.
-    fn refresh_everything(&mut self, cx: &mut Context<Self>) {
-        self.refresh_all(cx);
-    }
-
     /// `GalleryGridDensityMenu`.
     fn density_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
@@ -298,7 +293,7 @@ impl GalleryPage {
             self.loading.iter().any(|l| *l),
             self.target.is_none(),
             move |_, cx| {
-                let _ = page.update(cx, |page, cx| page.refresh_everything(cx));
+                let _ = page.update(cx, |page, cx| page.refresh_all(cx));
             },
             cx,
         );

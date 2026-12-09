@@ -149,13 +149,7 @@ fn load_older_row(props: &TableProps, cx: &App) -> AnyElement {
 }
 
 /// One log row.
-fn log_row(
-    props: &TableProps,
-    entry: &VrchatLogEntryOutput,
-    window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
-    let _ = window;
+fn log_row(props: &TableProps, entry: &VrchatLogEntryOutput, cx: &mut App) -> AnyElement {
     let theme_ref = theme(cx);
     let dark = theme_ref.is_dark();
     let p = theme_ref.palette().clone();
@@ -289,11 +283,8 @@ fn log_row(
         .text_size(px(13.))
         .line_height(px(20.))
         .cursor_default()
-        .on_click({
-            let page = page;
-            move |_, _, cx| {
-                let _ = page.update(cx, |p, cx| p.toggle_selected(line, cx));
-            }
+        .on_click(move |_, _, cx| {
+            let _ = page.update(cx, |p, cx| p.toggle_selected(line, cx));
         })
         .when(selected, |el| {
             el.child(
@@ -397,23 +388,20 @@ pub fn render(props: TableProps, window: &mut Window, cx: &mut App) -> AnyElemen
     let p = theme(cx).palette().clone();
     let props = Rc::new(props);
     let state = props.list.clone();
-    let offset = usize::from(props.can_load_older);
-    let count = props.entries.len() + offset;
 
     let rows = {
         let props = props;
-        list(state.clone(), move |ix, window, cx| {
+        list(state.clone(), move |ix, _window, cx| {
             if props.can_load_older && ix == 0 {
                 return load_older_row(&props, cx);
             }
             match props.entries.get(ix - usize::from(props.can_load_older)) {
-                Some(entry) => log_row(&props, entry, window, cx),
+                Some(entry) => log_row(&props, entry, cx),
                 None => div().into_any_element(),
             }
         })
         .size_full()
     };
-    let _ = count;
 
     let smooth = smooth_wheel(
         "vrchat-log-smooth",

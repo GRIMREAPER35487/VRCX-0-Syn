@@ -17,6 +17,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use super::model::{build_launch_arguments, AVATAR_SWITCH_TIMEOUT_MS};
 use crate::backend::Backend;
 use crate::entity::actions::{launch_location, toast};
+use crate::entity::json;
 use crate::entity::modal::{confirm, Confirm};
 use crate::roster::Place;
 use crate::session::Session;
@@ -51,11 +52,7 @@ async fn select_avatar(backend: &Backend, avatar_id: String) -> Result<(), Strin
             }
             let user: serde_json::Value =
                 serde_json::from_str(&outcome.response.data).unwrap_or(serde_json::Value::Null);
-            let has_id = user
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| !id.trim().is_empty());
-            if has_id {
+            if !json::s(Some(&user), "id").is_empty() {
                 Ok(())
             } else {
                 Err("VRChat avatar selection returned an invalid current user.".to_string())
@@ -94,6 +91,14 @@ pub(super) async fn switch_avatar(
     }
 }
 
+/// The join's short name: the given one, else the location's own.
+fn join_token(parsed_short_name: String, short_name: &str) -> String {
+    match short_name.trim() {
+        "" => parsed_short_name,
+        given => given.to_string(),
+    }
+}
+
 /// `runJoinAction` (`appVrchatInstanceJoin`).
 async fn join(
     backend: &Backend,
@@ -125,11 +130,7 @@ pub(super) async fn attach_running(
     cx: &mut AsyncApp,
 ) -> Result<(), String> {
     let parsed = Place::parse(location);
-    let token = if short_name.trim().is_empty() {
-        parsed.short_name
-    } else {
-        short_name.trim().to_string()
-    };
+    let token = join_token(parsed.short_name, short_name);
     match join(
         backend,
         launch_location(location),
@@ -167,11 +168,7 @@ pub(super) async fn self_invite(
     if parsed.world_id.is_empty() || parsed.instance_id.is_empty() {
         return Err("Cannot self invite: location is not a concrete instance.".into());
     }
-    let token = if short_name.trim().is_empty() {
-        parsed.short_name
-    } else {
-        short_name.trim().to_string()
-    };
+    let token = join_token(parsed.short_name, short_name);
     match join(
         backend,
         launch_location(location),

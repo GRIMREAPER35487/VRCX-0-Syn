@@ -158,17 +158,15 @@ impl VrchatLogPage {
         let mut menu =
             toolbar_filter_menu("vrchat-log-categories", self.selected_categories.len(), cx)
                 .width(288.);
-        {
-            let page = page.clone();
-            menu = menu.entry(
-                MenuItem::new(t("view.tools.vrchat_log.clear_categories", cx))
-                    .disabled(self.selected_categories.is_empty())
-                    .keep_open()
-                    .on_select(move |_, cx| {
-                        let _ = page.update(cx, |p, cx| p.clear_categories(cx));
-                    }),
-            );
-        }
+        let clear_page = page.clone();
+        menu = menu.entry(
+            MenuItem::new(t("view.tools.vrchat_log.clear_categories", cx))
+                .disabled(self.selected_categories.is_empty())
+                .keep_open()
+                .on_select(move |_, cx| {
+                    let _ = clear_page.update(cx, |p, cx| p.clear_categories(cx));
+                }),
+        );
         let options = category_options(&self.known_categories, &self.selected_categories);
         if !options.is_empty() {
             menu = menu.separator();
@@ -276,22 +274,19 @@ impl VrchatLogPage {
             cx,
             VrchatLogPage::toggle_regex,
         );
-        let search = {
-            let page = page;
-            ToolbarSearch::new("vrchat-log-search", &self.search)
-                .width(SEARCH_WIDTH)
-                .on_clear(move |_, cx| {
-                    let _ = page.update(cx, |p, cx| p.search_changed(String::new(), cx));
-                })
-                .trailing(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(case)
-                        .child(regex),
-                )
-        };
+        let search = ToolbarSearch::new("vrchat-log-search", &self.search)
+            .width(SEARCH_WIDTH)
+            .on_clear(move |_, cx| {
+                let _ = page.update(cx, |p, cx| p.search_changed(String::new(), cx));
+            })
+            .trailing(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(case)
+                    .child(regex),
+            );
         let second = page_toolbar_row().child(search).child(
             toolbar_actions()
                 .child(self.level_chips(cx))

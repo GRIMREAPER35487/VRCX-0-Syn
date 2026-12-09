@@ -214,6 +214,15 @@ fn finish_prompt(host: &Entity<Modals>, ok: bool, window: &mut Window, cx: &mut 
     }
 }
 
+/// A caller's button text, or the dialog's default translation.
+fn button_text(custom: &str, key: &str, cx: &App) -> SharedString {
+    if custom.is_empty() {
+        t(key, cx)
+    } else {
+        custom.to_string().into()
+    }
+}
+
 /// `ModalHost`: the open alert and prompt dialogs.
 pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let host = cx.try_global::<ModalHost>()?.0.clone();
@@ -254,16 +263,8 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     if let Some(r) = &m.confirm {
         let o = &r.options;
         let (cancel_host, ok_host, alt_host) = (host.clone(), host.clone(), host.clone());
-        let cancel: SharedString = if o.cancel_text.is_empty() {
-            t("dialog.alertdialog.cancel", cx)
-        } else {
-            o.cancel_text.clone().into()
-        };
-        let ok: SharedString = if o.confirm_text.is_empty() {
-            t("dialog.alertdialog.confirm", cx)
-        } else {
-            o.confirm_text.clone().into()
-        };
+        let cancel = button_text(&o.cancel_text, "dialog.alertdialog.cancel", cx);
+        let ok = button_text(&o.confirm_text, "dialog.alertdialog.confirm", cx);
         let alternative = r.alternative.clone().map(|text| {
             Button::new("modal-confirm-alternative", text)
                 .variant(ButtonVariant::Outline)
@@ -301,16 +302,8 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     if let Some(r) = &m.prompt {
         let o = &r.options;
         let (cancel_host, ok_host) = (host.clone(), host.clone());
-        let cancel: SharedString = if o.cancel_text.is_empty() {
-            t("dialog.alertdialog.cancel", cx)
-        } else {
-            o.cancel_text.clone().into()
-        };
-        let ok: SharedString = if o.confirm_text.is_empty() {
-            t("dialog.alertdialog.confirm", cx)
-        } else {
-            o.confirm_text.clone().into()
-        };
+        let cancel = button_text(&o.cancel_text, "dialog.alertdialog.cancel", cx);
+        let ok = button_text(&o.confirm_text, "dialog.alertdialog.confirm", cx);
         let mut dialog = Dialog::new(&r.handle, o.title.clone()).description(o.description.clone());
         // `disabled={!promptValueIsValid}`: a required prompt cannot be
         // confirmed blank (the TS shows no message for it).

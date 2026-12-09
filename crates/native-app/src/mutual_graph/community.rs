@@ -138,7 +138,7 @@ impl GraphTheme {
 
     /// `communityColor`.
     pub fn community_color(&self, index: i64, named: bool) -> Rgba {
-        if !named || self.palette.is_empty() || index < 0 {
+        if !named || index < 0 {
             return self.neutral;
         }
         self.palette

@@ -99,10 +99,7 @@ fn response_json(status: i32, data: &str, fallback: &str) -> Result<Value, Strin
                 .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
         })
         .filter(|m| !m.trim().is_empty());
-    Err(match message {
-        Some(message) => message,
-        None => format!("{fallback} ({status})"),
-    })
+    Err(message.unwrap_or_else(|| format!("{fallback} ({status})")))
 }
 
 /// `vrchatAuthRepository.getOnlineVisits`: the online user count.

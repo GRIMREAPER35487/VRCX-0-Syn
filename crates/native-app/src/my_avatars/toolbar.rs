@@ -108,18 +108,15 @@ impl MyAvatarsPage {
                 .on_click(move |_, window, cx| local_test::open(&session, window, cx))
             });
 
-        let refresh = {
-            let page = page;
-            toolbar_refresh_button(
-                "my-avatars-refresh",
-                self.load == Load::Running,
-                self.auth_target(cx).is_none(),
-                move |_, cx| {
-                    let _ = page.update(cx, |p, cx| p.refresh(cx));
-                },
-                cx,
-            )
-        };
+        let refresh = toolbar_refresh_button(
+            "my-avatars-refresh",
+            self.load == Load::Running,
+            self.auth_target(cx).is_none(),
+            move |_, cx| {
+                let _ = page.update(cx, |p, cx| p.refresh(cx));
+            },
+            cx,
+        );
         let view_menu: Option<AnyElement> = match self.view_mode {
             ViewMode::Grid => Some(self.grid_settings(cx)),
             ViewMode::Table => table_column_visibility_menu("my-avatars-columns", &self.table, cx)
@@ -243,8 +240,7 @@ impl MyAvatarsPage {
                     .separators()
                     .selected(Some(release.index()))
                     .on_select(move |i, _, cx| {
-                        if let Some(next) = ReleaseFilter::ALL.get(i) {
-                            let next = *next;
+                        if let Some(&next) = ReleaseFilter::ALL.get(i) {
                             let _ = page.update(cx, |p, cx| {
                                 p.release = next;
                                 p.sync_table(cx);
@@ -261,8 +257,7 @@ impl MyAvatarsPage {
                     .separators()
                     .selected(Some(platform.index()))
                     .on_select(move |i, _, cx| {
-                        if let Some(next) = PlatformFilter::ALL.get(i) {
-                            let next = *next;
+                        if let Some(&next) = PlatformFilter::ALL.get(i) {
                             let _ = page.update(cx, |p, cx| {
                                 p.platform = next;
                                 p.sync_table(cx);
@@ -380,8 +375,7 @@ impl MyAvatarsPage {
                         .separators()
                         .selected(Some(density.index()))
                         .on_select(move |i, _, cx| {
-                            if let Some(next) = Density::ALL.get(i) {
-                                let next = *next;
+                            if let Some(&next) = Density::ALL.get(i) {
                                 let _ = page.update(cx, |p, cx| p.set_density(next, cx));
                             }
                         }),

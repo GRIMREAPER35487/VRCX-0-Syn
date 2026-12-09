@@ -261,7 +261,7 @@ impl Render for ShareDialog {
                     if let Some(next) = valid.get(index) {
                         let next = next.clone();
                         this.update(cx, |d, cx| {
-                            d.target_id = Some(next.id.clone());
+                            d.target_id = Some(next.id);
                             d.fields = Some(next.fields);
                             cx.notify();
                         });
@@ -328,21 +328,18 @@ impl Render for ShareDialog {
                 ))
         });
 
-        let remember = {
-            let this = this;
-            check_row(
-                "screenshot-share-remember",
-                self.remember,
-                false,
-                t("view.tools.screenshot_share.dialog.remember", cx),
-                Rc::new(move |value, _, cx| {
-                    this.update(cx, |d, cx| {
-                        d.remember = value;
-                        cx.notify();
-                    })
-                }),
-            )
-        };
+        let remember = check_row(
+            "screenshot-share-remember",
+            self.remember,
+            false,
+            t("view.tools.screenshot_share.dialog.remember", cx),
+            Rc::new(move |value, _, cx| {
+                this.update(cx, |d, cx| {
+                    d.remember = value;
+                    cx.notify();
+                })
+            }),
+        );
 
         div()
             .flex()

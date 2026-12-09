@@ -85,13 +85,14 @@ pub fn encode_mentions(text: &str, mentions: &HashMap<String, MentionTarget>) ->
 /// The earliest `](vrcx-0://user|world/open?id=` in `text`: where it starts
 /// and its length, and the kind.
 fn find_marker(text: &str) -> Option<(usize, usize, &'static str)> {
-    let user = text.find("](vrcx-0://user/open?id=");
-    let world = text.find("](vrcx-0://world/open?id=");
+    const USER: &str = "](vrcx-0://user/open?id=";
+    const WORLD: &str = "](vrcx-0://world/open?id=";
+    let user = text.find(USER).map(|at| (at, USER.len(), "user"));
+    let world = text.find(WORLD).map(|at| (at, WORLD.len(), "world"));
     match (user, world) {
-        (Some(u), Some(w)) if w < u => Some((w, "](vrcx-0://world/open?id=".len(), "world")),
-        (Some(u), _) => Some((u, "](vrcx-0://user/open?id=".len(), "user")),
-        (None, Some(w)) => Some((w, "](vrcx-0://world/open?id=".len(), "world")),
-        (None, None) => None,
+        (Some(u), Some(w)) if w.0 < u.0 => Some(w),
+        (Some(u), _) => Some(u),
+        (None, world) => world,
     }
 }
 

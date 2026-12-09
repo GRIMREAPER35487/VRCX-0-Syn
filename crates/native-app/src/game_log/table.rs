@@ -34,8 +34,6 @@ pub fn columns(
 ) -> Vec<Column<GameLogRowOutput>> {
     let user_session = session.clone();
     let detail_session = session.clone();
-    let action_session = session.clone();
-    let _ = action_session;
     vec![
         Column::new("spacer", "", 20., |_: &GameLogRowOutput| {
             SharedString::default()
@@ -205,7 +203,7 @@ fn user_cell(row: &GameLogRowOutput, session: &Entity<Session>, cx: &App) -> Any
     let s = session.read(cx);
     let is_friend = !user_id.is_empty() && s.roster.friends.contains_key(&user_id);
     let is_favorite = !user_id.is_empty() && s.roster.favorites.contains(&user_id);
-    let can_open = !name.is_empty() && (!user_id.is_empty() || !name.is_empty());
+    let can_open = !name.is_empty();
     let p = theme(cx).palette().clone();
     let link = div()
         .id(SharedString::from(format!(
@@ -247,7 +245,6 @@ fn icon_button(
     label: SharedString,
     color: Option<Hsla>,
     on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
 ) -> AnyElement {
     let id = id.into();
     let mut button = Button::new(id.clone(), "")
@@ -259,7 +256,6 @@ fn icon_button(
     if let Some(color) = color {
         button = button.text_color(color);
     }
-    let _ = cx;
     hint_tooltip((id, "tip"), button, label).into_any_element()
 }
 
@@ -288,7 +284,6 @@ fn detail_cell(row: &GameLogRowOutput, session: &Entity<Session>, cx: &App) -> A
             .into_any_element();
         }
         let commands = table_commands(session, cx);
-        let filter = rows::filter_target(row, String::new());
         let extra = log_filter_menu_items(
             &vrcx_0_native_kit::data_table::LogFilterTarget {
                 world_id: rows::world_id(row),
@@ -298,7 +293,6 @@ fn detail_cell(row: &GameLogRowOutput, session: &Entity<Session>, cx: &App) -> A
             &commands,
             cx,
         );
-        let _ = filter;
         return div()
             .min_w(px(0.))
             .text_size(px(text::SM))
@@ -343,7 +337,6 @@ fn detail_cell(row: &GameLogRowOutput, session: &Entity<Session>, cx: &App) -> A
                 cx.stop_propagation();
                 cx.open_url(&url)
             },
-            cx,
         ));
     }
     if !copy.is_empty() {
@@ -358,7 +351,6 @@ fn detail_cell(row: &GameLogRowOutput, session: &Entity<Session>, cx: &App) -> A
                 let message = t("view.game_log.success.copied_game_log_detail", cx);
                 actions::copy_text(&text_to_copy, message, cx)
             },
-            cx,
         ));
     }
     Tooltip::new(
@@ -425,7 +417,6 @@ fn action_cell(
                     let row = row.clone();
                     let _ = page.update(cx, |p, cx| p.delete_row(row, skip, window, cx));
                 },
-                cx,
             ));
         }
     }
@@ -445,7 +436,6 @@ fn action_cell(
             move |_, window, cx| {
                 actions::previous_instances((target.clone(), name.clone(), false), window, cx)
             },
-            cx,
         ));
     }
     line.into_any_element()

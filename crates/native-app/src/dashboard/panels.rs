@@ -149,13 +149,15 @@ impl Panels {
                 .into_any_element()
         };
 
+        let unsupported = |key: &str, cx: &App| {
+            placeholder(format!("{} {key}", t("view.dashboard.error.unsupported_panel", cx)).into())
+        };
+
         let Some(key) = props.panel_key.clone() else {
             return placeholder(t("view.dashboard.label.panel_not_configured", cx));
         };
         let Some(def) = props.definition else {
-            return placeholder(
-                format!("{} {key}", t("view.dashboard.error.unsupported_panel", cx)).into(),
-            );
+            return unsupported(&key, cx);
         };
 
         let embeddable = def.category == Category::Page && can_embed_page(&key);
@@ -176,28 +178,22 @@ impl Panels {
                     }
                     None => {
                         self.slots.remove(slot);
-                        return placeholder(
-                            format!("{} {key}", t("view.dashboard.error.unsupported_panel", cx))
-                                .into(),
-                        );
+                        return unsupported(&key, cx);
                     }
                 }
             }
             let live = &self.slots[slot].live;
             let content: AnyElement = match live {
                 Live::Feed(widget) => {
-                    let config = props.config.clone();
-                    widget.update(cx, |w, cx| w.set_config(&config, updater, cx));
+                    widget.update(cx, |w, cx| w.set_config(&props.config, updater, cx));
                     widget.clone().into_any_element()
                 }
                 Live::GameLog(widget) => {
-                    let config = props.config.clone();
-                    widget.update(cx, |w, cx| w.set_config(&config, updater, cx));
+                    widget.update(cx, |w, cx| w.set_config(&props.config, updater, cx));
                     widget.clone().into_any_element()
                 }
                 Live::Instance(widget) => {
-                    let config = props.config.clone();
-                    widget.update(cx, |w, cx| w.set_config(&config, updater, cx));
+                    widget.update(cx, |w, cx| w.set_config(&props.config, updater, cx));
                     widget.clone().into_any_element()
                 }
                 // `DashboardEmbeddedPagePanel`: `h-full min-h-0 overflow-auto`.

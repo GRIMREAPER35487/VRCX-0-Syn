@@ -146,16 +146,10 @@ pub fn apply_resolution(config: &mut VrchatConfig, key_prefix: &str, value: Opti
         let number = part.map(js_number).unwrap_or(f64::NAN);
         if number.is_nan() || number == 0. {
             Value::String(String::new())
+        } else if number.fract() == 0. {
+            Value::Number(Number::from(number as i64))
         } else {
-            Number::from_f64(number)
-                .map(|n| {
-                    if number.fract() == 0. {
-                        Value::Number(Number::from(number as i64))
-                    } else {
-                        Value::Number(n)
-                    }
-                })
-                .unwrap_or_else(|| Value::String(String::new()))
+            Number::from_f64(number).map_or_else(|| Value::String(String::new()), Value::Number)
         }
     };
     let width = size(parts.next());

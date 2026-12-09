@@ -113,26 +113,25 @@ impl Stage {
                     return true;
                 }
             }
-            None => {
-                if self.pointer_over {
-                    self.pointer_over = false;
-                    self.hover.run(0., HOVER_LEAVE_MS, Instant::now());
-                    return true;
-                }
-            }
+            None => return self.end_hover(),
         }
         false
+    }
+
+    /// The pointer is off every node; true when the hover was on.
+    fn end_hover(&mut self) -> bool {
+        if !self.pointer_over {
+            return false;
+        }
+        self.pointer_over = false;
+        self.hover.run(0., HOVER_LEAVE_MS, Instant::now());
+        true
     }
 
     /// The pointer left the stage; true to repaint.
     pub fn pointer_left(&mut self) -> bool {
         self.drag = None;
-        if self.pointer_over {
-            self.pointer_over = false;
-            self.hover.run(0., HOVER_LEAVE_MS, Instant::now());
-            return true;
-        }
-        false
+        self.end_hover()
     }
 
     /// Zooms around the pointer; true to repaint.

@@ -11,7 +11,7 @@ use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use gpui::{div, prelude::*, AnyElement, App, Context, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::icon;
-use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
+use vrcx_0_native_kit::dates::{now_ms, time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::scale::px;
@@ -231,11 +231,7 @@ fn duration(
         .filter(|since| *since > 0.);
     match since {
         Some(since) => {
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_millis() as f64)
-                .unwrap_or(since);
-            let elapsed = (now - since).max(0.);
+            let elapsed = (now_ms() as f64 - since).max(0.);
             let sub_minute = elapsed < 60_000.;
             let step = if sub_minute { 30_000. } else { 60_000. };
             div()

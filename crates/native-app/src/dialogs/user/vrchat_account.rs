@@ -16,7 +16,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::parts;
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::AppSession;
 use crate::session::Session;
 
@@ -89,11 +89,11 @@ impl VrchatAccountDialog {
             let _ = this.update(cx, |d, cx| {
                 d.standing = match result {
                     Ok(json) => Standing::Loaded(json),
-                    Err(error) => Standing::Error(if error.trim().is_empty() {
-                        t("dialog.user.account_standing.load_failed", cx).to_string()
-                    } else {
-                        error
-                    }),
+                    Err(error) => Standing::Error(error_text(
+                        &error,
+                        "dialog.user.account_standing.load_failed",
+                        cx,
+                    )),
                 };
                 cx.notify();
             });
@@ -146,13 +146,13 @@ impl VrchatAccountDialog {
                     d.pending = false;
                     match result {
                         Ok(profile) => {
-                            let saved = match profile.get("contentFilters") {
-                                Some(v) if v.is_array() => known_filters(Some(v)),
-                                _ => next,
-                            };
-                            d.local_filters = Some(saved);
-                            if let Some(v) = profile.get("contentFilters").filter(|v| v.is_array())
-                            {
+                            let server_filters =
+                                profile.get("contentFilters").filter(|v| v.is_array());
+                            d.local_filters = Some(match server_filters {
+                                Some(v) => known_filters(Some(v)),
+                                None => next,
+                            });
+                            if let Some(v) = server_filters {
                                 let v = v.clone();
                                 d.session.update(cx, |s, cx| {
                                     if let Some(user) = s.current_user.as_object_mut() {
@@ -164,14 +164,11 @@ impl VrchatAccountDialog {
                         }
                         Err(error) => {
                             d.local_filters = Some(previous);
-                            let title: SharedString = if error.trim().is_empty() {
-                                t(
-                                    "dialog.user.vrchat_account.content_filters.update_failed",
-                                    cx,
-                                )
-                            } else {
-                                error.into()
-                            };
+                            let title = error_text(
+                                &error,
+                                "dialog.user.vrchat_account.content_filters.update_failed",
+                                cx,
+                            );
                             toast(ToastKind::Error, title, cx);
                         }
                     }

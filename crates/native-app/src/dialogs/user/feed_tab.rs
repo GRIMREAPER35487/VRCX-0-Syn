@@ -221,7 +221,7 @@ impl Render for FeedTab {
                     .map(|(i, row)| {
                         let created = row.created_at.clone().unwrap_or_default();
                         let compact = format_compact_date_time(created.as_str(), &prefs);
-                        let compact = if compact.is_empty() || compact == "-" {
+                        let compact = if compact.is_empty() {
                             "-".to_string()
                         } else {
                             compact

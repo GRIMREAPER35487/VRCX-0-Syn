@@ -4,9 +4,8 @@
 //! `offlineRecordService.ts` (`syncRecorderBeforeLeaving`,
 //! `syncThenRemoveRecorder`).
 
-use std::sync::Arc;
-
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use gpui::{AnyWindowHandle, App, AppContext as _, AsyncApp};
 use serde_json::{json, Value};
@@ -246,11 +245,17 @@ pub(super) async fn sync_then_remove_recorder(
         .await
         .unwrap_or(false);
     if !cleared {
-        let title = cx.update(|cx| t("offline_record.action_failed", cx).to_string());
-        cx.update(|cx| toast(ToastKind::Error, title, cx));
-        return false;
+        toast_action_failed(cx);
     }
-    true
+    cleared
+}
+
+/// The generic `offline_record.action_failed` error toast.
+fn toast_action_failed(cx: &mut AsyncApp) {
+    cx.update(|cx| {
+        let title = t("offline_record.action_failed", cx).to_string();
+        toast(ToastKind::Error, title, cx);
+    });
 }
 
 /// `disablingBackup`: a second switch-off while the first asks is ignored.
@@ -296,13 +301,9 @@ async fn disable_with_recorder(
     let settings = backend
         .call(|h| h.feed_logger().settings_view().map(|view| view.address))
         .await;
-    let address = match settings {
-        Some(Ok(address)) => address,
-        _ => {
-            let title = cx.update(|cx| t("offline_record.action_failed", cx).to_string());
-            cx.update(|cx| toast(ToastKind::Error, title, cx));
-            return false;
-        }
+    let Some(Ok(address)) = settings else {
+        toast_action_failed(cx);
+        return false;
     };
     if address.is_none() {
         return true;

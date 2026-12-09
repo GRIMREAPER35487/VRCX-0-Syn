@@ -14,7 +14,6 @@ use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::{PrivacyLockDeviceStart, PrivacyLockOutcome};
 
 use super::actions::{self, device_start, device_wait, Outcome};
-use super::model::{outcome_message, Message};
 use super::PrivacyLockHost;
 use crate::session::{now_ms, Session};
 
@@ -160,11 +159,7 @@ impl QrVerify {
                 cx.notify();
             }
             Outcome::Rejected(other) => {
-                self.error = match outcome_message(&other) {
-                    Some(Message::Key(key)) => t(key, cx).to_string(),
-                    Some(Message::Text(text)) => text,
-                    None => String::new(),
-                };
+                self.error = actions::message_text(&other, cx);
                 if other == PrivacyLockOutcome::AccountMismatch {
                     // A different account approved: a new code.
                     self.start(cx);

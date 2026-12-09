@@ -86,9 +86,8 @@ fn embed_fields(
     text: &ShareText,
 ) -> Vec<ScreenshotShareEmbedField> {
     let mut result = Vec::new();
-    let counts: Vec<i64> = group.iter().filter_map(|fact| fact.player_count).collect();
     if fields.player_count {
-        if let Some(max) = counts.iter().max() {
+        if let Some(max) = group.iter().filter_map(|fact| fact.player_count).max() {
             result.push(ScreenshotShareEmbedField {
                 name: text.player_count.clone(),
                 value: max.to_string(),
@@ -96,9 +95,8 @@ fn embed_fields(
             });
         }
     }
-    let stay = group.iter().find_map(|fact| fact.stay);
     if fields.stay {
-        if let Some(stay) = stay {
+        if let Some(stay) = group.iter().find_map(|fact| fact.stay) {
             result.push(ScreenshotShareEmbedField {
                 name: text.stay.clone(),
                 value: (text.stay_value)(stay.ms, stay.ongoing),
@@ -106,17 +104,15 @@ fn embed_fields(
             });
         }
     }
-    let people = if fields.people {
-        people_value(group, text)
-    } else {
-        String::new()
-    };
-    if !people.is_empty() {
-        result.push(ScreenshotShareEmbedField {
-            name: text.people.clone(),
-            value: people,
-            inline: false,
-        });
+    if fields.people {
+        let people = people_value(group, text);
+        if !people.is_empty() {
+            result.push(ScreenshotShareEmbedField {
+                name: text.people.clone(),
+                value: people,
+                inline: false,
+            });
+        }
     }
     result
 }

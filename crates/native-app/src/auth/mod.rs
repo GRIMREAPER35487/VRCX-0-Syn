@@ -166,12 +166,11 @@ impl LoginPage {
             subs.push(cx.subscribe_in(
                 state,
                 window,
-                move |this, input, event: &InputEvent, window, cx| match event {
+                move |this, _, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
                         // `onCancelAutoLogin`: typing stops the countdown.
                         auto_login::cancel_pending(cx);
                         // `setLoginErrors`: typing clears that field's error.
-                        let _ = input;
                         if is_password {
                             this.password_error = SharedString::default();
                         } else {
@@ -296,11 +295,11 @@ impl LoginPage {
                 match snapshot {
                     Some(Ok(snapshot)) => this.accounts = calls::accounts_of(&snapshot),
                     Some(Err(error)) => {
-                        let text = t("view.auth.toast.failed_to_load_saved_auth_snapshot", cx);
-                        let message = if error.to_string().is_empty() {
-                            text
+                        let error = error.to_string();
+                        let message = if error.is_empty() {
+                            t("view.auth.toast.failed_to_load_saved_auth_snapshot", cx)
                         } else {
-                            error.to_string().into()
+                            error.into()
                         };
                         toast(ToastKind::Error, message, cx);
                     }

@@ -60,7 +60,7 @@ pub fn tokenize(code: &str, language: &str) -> Vec<(String, Line)> {
         .map(|line| {
             let runs = match lang.as_str() {
                 "json" => json_line(line),
-                "bash" | "sh" | "shell" | "shellscript" | "zsh" => bash_line(line),
+                shell if SHELLS.contains(&shell) => bash_line(line),
                 "toml" => toml_line(line),
                 _ => vec![(0..line.len(), Token::Plain)],
             };
@@ -82,6 +82,12 @@ fn string_end(line: &str, start: usize) -> usize {
         }
     }
     bytes.len()
+}
+
+/// The end of the run starting at `start`: the first char matching `stop`,
+/// or the line's end.
+fn run_end(line: &str, start: usize, stop: impl Fn(char) -> bool) -> usize {
+    start + line[start..].find(stop).unwrap_or(line.len() - start)
 }
 
 fn push(runs: &mut Line, range: std::ops::Range<usize>, token: Token) {
@@ -111,15 +117,13 @@ fn json_line(line: &str) -> Line {
             );
             i = end;
         } else if c == b'-' || c.is_ascii_digit() {
-            let end = i + line[i..]
-                .find(|ch: char| !(ch.is_ascii_alphanumeric() || "+-.".contains(ch)))
-                .unwrap_or(line.len() - i);
+            let end = run_end(line, i, |ch| {
+                !(ch.is_ascii_alphanumeric() || "+-.".contains(ch))
+            });
             push(&mut runs, i..end, Token::Constant);
             i = end;
         } else if c.is_ascii_alphabetic() {
-            let end = i + line[i..]
-                .find(|ch: char| !ch.is_ascii_alphabetic())
-                .unwrap_or(line.len() - i);
+            let end = run_end(line, i, |ch| !ch.is_ascii_alphabetic());
             push(&mut runs, i..end, Token::Constant);
             i = end;
         } else {
@@ -147,9 +151,7 @@ fn bash_line(line: &str) -> Line {
             push(&mut runs, i..bytes.len(), Token::Comment);
             break;
         } else if matches!(c, b'|' | b'&' | b';') {
-            let end = i + line[i..]
-                .find(|ch: char| !"|&;".contains(ch))
-                .unwrap_or(line.len() - i);
+            let end = run_end(line, i, |ch| !"|&;".contains(ch));
             push(&mut runs, i..end, Token::Plain);
             command = true;
             i = end;
@@ -185,8 +187,7 @@ fn bash_line(line: &str) -> Line {
 fn toml_line(line: &str) -> Line {
     let bytes = line.as_bytes();
     let mut runs = Line::new();
-    let trimmed = line.trim_start();
-    if trimmed.starts_with('[') {
+    if line.trim_start().starts_with('[') {
         for (i, ch) in line.char_indices() {
             let token = if "[]. \t".contains(ch) {
                 Token::Plain
@@ -219,9 +220,9 @@ fn toml_line(line: &str) -> Line {
             );
             i = end;
         } else if value && (c.is_ascii_digit() || c == b'-' || c == b'+') {
-            let end = i + line[i..]
-                .find(|ch: char| !(ch.is_ascii_alphanumeric() || "+-._:".contains(ch)))
-                .unwrap_or(line.len() - i);
+            let end = run_end(line, i, |ch| {
+                !(ch.is_ascii_alphanumeric() || "+-._:".contains(ch))
+            });
             push(&mut runs, i..end, Token::Constant);
             i = end;
         } else if value && (line[i..].starts_with("true") || line[i..].starts_with("false")) {

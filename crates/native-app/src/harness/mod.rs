@@ -167,7 +167,6 @@ fn read_report(out: &Path) -> Vec<Outcome> {
         .collect()
 }
 
-/// The supervisor: children until every selected case has a line.
 /// A `--live` run signs in and writes to its data folder: it must run on a
 /// copy given with `--data-dir`, never on the profile the app normally uses.
 pub(crate) fn live_profile_is_a_copy() -> bool {
@@ -186,6 +185,7 @@ pub(crate) fn live_profile_is_a_copy() -> bool {
     }
 }
 
+/// The supervisor: children until every selected case has a line.
 fn supervise(options: &Options) -> i32 {
     if let Err(error) = std::fs::create_dir_all(&options.out) {
         eprintln!("harness: {}: {error}", options.out.display());

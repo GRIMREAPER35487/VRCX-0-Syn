@@ -440,8 +440,7 @@ impl Render for ApiCard {
                             .disabled(busy || !has_token)
                             .on_click(move |_, _, cx| copy_text(&text, copied.clone(), cx))
                     })
-                    .child({
-                        let this = this;
+                    .child(
                         Button::new("integration-api-rotate", label("rotate_token", cx))
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)
@@ -449,8 +448,8 @@ impl Render for ApiCard {
                             .disabled(busy)
                             .on_click(move |_, _, cx| {
                                 this.update(cx, |c, cx| c.run(Op::RotateToken, true, cx))
-                            })
-                    }),
+                            }),
+                    ),
             );
 
         card("integrations.api", label("header", cx), cx)

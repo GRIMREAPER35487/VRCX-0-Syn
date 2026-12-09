@@ -48,10 +48,12 @@ impl FavoritesPage {
     pub(crate) fn toolbar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let editing = self.order_editing();
-        let options = self.sort_options();
-        let selected = options.iter().position(|s| *s == self.sort).unwrap_or(0);
+        let sort_options = self.sort_options();
+        let selected = sort_options
+            .iter()
+            .position(|s| *s == self.sort)
+            .unwrap_or(0);
         let page = cx.weak_entity();
-        let sort_options = options;
         let sort = {
             let labels: Vec<gpui::SharedString> = sort_options
                 .iter()

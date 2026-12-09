@@ -55,13 +55,11 @@ pub fn type_label(kind: &str, cx: &App) -> String {
 /// is not a known one).
 pub fn type_indicator(kind: &str, cx: &App) -> AnyElement {
     let p = theme(cx).palette().clone();
-    let label = {
-        let label = type_label(kind, cx);
-        if label.is_empty() {
-            kind.to_string()
-        } else {
-            label
-        }
+    let label = type_label(kind, cx);
+    let label = if label.is_empty() {
+        kind.to_string()
+    } else {
+        label
     };
     div()
         .flex()

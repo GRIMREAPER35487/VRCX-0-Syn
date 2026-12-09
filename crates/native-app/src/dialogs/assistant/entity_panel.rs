@@ -29,6 +29,11 @@ impl AssistantDialog {
             .unwrap_or_default();
         let session = self.session.clone();
         let cards = entities.iter().map(|entity| {
+            let fallback_name = if entity.display_name.is_empty() {
+                entity.id.clone()
+            } else {
+                entity.display_name.clone()
+            };
             let card = div()
                 .w_full()
                 .max_w(px(288.))
@@ -61,11 +66,7 @@ impl AssistantDialog {
                             );
                         })
                         .child(icon("globe", 16., muted))
-                        .child(div().truncate().child(if entity.display_name.is_empty() {
-                            entity.id.clone()
-                        } else {
-                            entity.display_name.clone()
-                        })),
+                        .child(div().truncate().child(fallback_name)),
                 )
                 .into_any_element()
             } else {
@@ -74,13 +75,7 @@ impl AssistantDialog {
                 let name = friend
                     .map(|f| f.display_name.clone())
                     .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| {
-                        if entity.display_name.is_empty() {
-                            entity.id.clone()
-                        } else {
-                            entity.display_name.clone()
-                        }
-                    });
+                    .unwrap_or(fallback_name);
                 let id = entity.id.clone();
                 let title = name.clone();
                 card.child(

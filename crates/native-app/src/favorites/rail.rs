@@ -245,11 +245,10 @@ impl FavoritesPage {
                 .group_hover(hover_group.clone(), |s| s.opacity(1.))
                 .child(icon("grip-vertical", 16., muted))
                 .into_any_element()
-        } else if let Some((_, key, glyph)) = VISIBILITY
+        } else if let Some((_, _, glyph)) = VISIBILITY
             .iter()
             .find(|(value, _, _)| *value == group.visibility)
         {
-            let _ = key;
             div()
                 .flex_none()
                 .child(icon(glyph, 16., muted))

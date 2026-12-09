@@ -71,6 +71,24 @@ const COLUMNS: [Column; 6] = [
     },
 ];
 
+/// One table cell: flexible or fixed width, right-aligned when `column.right`.
+fn cell(column: &Column, content: AnyElement) -> gpui::Div {
+    let el = div().min_w_0().px(px(12.)).truncate();
+    let el = if column.flex > 0. {
+        let mut el = el.flex_basis(px(0.));
+        el.style().flex_grow = Some(column.flex);
+        el
+    } else {
+        el.w(px(column.width)).flex_none()
+    };
+    let el = if column.right {
+        el.flex().justify_end()
+    } else {
+        el
+    };
+    el.child(content)
+}
+
 /// `EmptyState loading` (`ScreenshotMetadataParts.tsx`): `min-h-72`, a
 /// spinner in the icon box, the title and the description.
 pub(super) fn loading_empty(
@@ -189,23 +207,6 @@ impl ScreenshotMetadataPage {
             self.results_list_key = key;
         }
 
-        let cell = |column: &Column, content: gpui::AnyElement| {
-            let el = div().min_w_0().px(px(12.)).truncate();
-            let el = if column.flex > 0. {
-                let mut el = el.flex_basis(px(0.));
-                el.style().flex_grow = Some(column.flex);
-                el
-            } else {
-                el.w(px(column.width)).flex_none()
-            };
-            let el = if column.right {
-                el.flex().justify_end()
-            } else {
-                el
-            };
-            el.child(content)
-        };
-
         // The header: the sortable columns are buttons.
         let mut header = div()
             .flex()
@@ -296,20 +297,7 @@ impl ScreenshotMetadataPage {
                             .into_any_element(),
                         _ => div().child(row.resolution.clone()).into_any_element(),
                     };
-                    let el = div().min_w_0().px(px(12.)).truncate();
-                    let el = if column.flex > 0. {
-                        let mut el = el.flex_basis(px(0.));
-                        el.style().flex_grow = Some(column.flex);
-                        el
-                    } else {
-                        el.w(px(column.width)).flex_none()
-                    };
-                    let el = if column.right {
-                        el.flex().justify_end()
-                    } else {
-                        el
-                    };
-                    line = line.child(el.child(content));
+                    line = line.child(cell(column, content));
                 }
                 let open = {
                     let (weak, path) = (weak.clone(), path.clone());

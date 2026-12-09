@@ -21,6 +21,7 @@ use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::photos_tab::raw_image;
 use super::{response_json, s};
+use crate::entity::json::first_text;
 use crate::entity::user::image_url;
 use crate::session::Session;
 
@@ -118,14 +119,14 @@ impl GalleryField {
                             .iter()
                             .rev()
                             .filter_map(|row| {
-                                let id = [
+                                let id = first_text([
                                     s(Some(row), "id"),
                                     s(Some(row), "fileId"),
                                     s(Some(row), "file_id"),
-                                ]
-                                .into_iter()
-                                .find(|v| !v.is_empty())?
-                                .to_string();
+                                ]);
+                                if id.is_empty() {
+                                    return None;
+                                }
                                 let raw = raw_image(row);
                                 let image = if raw.is_empty() {
                                     String::new()

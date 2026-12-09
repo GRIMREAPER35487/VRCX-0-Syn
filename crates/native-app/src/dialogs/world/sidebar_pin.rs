@@ -12,21 +12,22 @@ use super::WorldDialog;
 use crate::entity::actions::toast;
 use crate::sidepanel_tabs::{self, TabItem, TabKind, LAYOUT_KEY};
 
+/// Whether the tab is a `worldRooms` tab of this world.
+fn is_rooms_of(item: &TabItem, world_id: &str) -> bool {
+    matches!(&item.kind, TabKind::WorldRooms { world_id: w, .. } if w == world_id)
+}
+
 /// Whether a visible `worldRooms` tab of this world exists.
 pub(super) fn is_pinned(layout: &[TabItem], world_id: &str) -> bool {
-    layout.iter().any(|item| {
-        item.visible
-            && matches!(&item.kind, TabKind::WorldRooms { world_id: w, .. } if w == world_id)
-    })
+    layout
+        .iter()
+        .any(|item| item.visible && is_rooms_of(item, world_id))
 }
 
 /// `upsertWorldRoomsTab`: the tab shown, or added with a free id.
 pub(super) fn upsert(layout: &[TabItem], world_id: &str, name: &str) -> Vec<TabItem> {
     let mut layout = sidepanel_tabs::normalize(layout);
-    if let Some(existing) = layout
-        .iter_mut()
-        .find(|i| matches!(&i.kind, TabKind::WorldRooms { world_id: w, .. } if w == world_id))
-    {
+    if let Some(existing) = layout.iter_mut().find(|i| is_rooms_of(i, world_id)) {
         existing.visible = true;
         return layout;
     }
@@ -56,7 +57,7 @@ pub(super) fn upsert(layout: &[TabItem], world_id: &str, name: &str) -> Vec<TabI
 pub(super) fn remove(layout: &[TabItem], world_id: &str) -> Vec<TabItem> {
     layout
         .iter()
-        .filter(|i| !matches!(&i.kind, TabKind::WorldRooms { world_id: w, .. } if w == world_id))
+        .filter(|i| !is_rooms_of(i, world_id))
         .cloned()
         .collect()
 }
@@ -92,14 +93,13 @@ fn toggle(this: &Entity<WorldDialog>, cx: &mut App) {
     };
     let this = this.clone();
     cx.spawn(async move |cx| {
-        let wanted = world_id.clone();
         let next = backend
             .call(move |h| {
                 let layout = sidepanel_tabs::normalize_str(&h.config_string(LAYOUT_KEY, ""));
                 if pinned {
-                    remove(&layout, &wanted)
+                    remove(&layout, &world_id)
                 } else {
-                    upsert(&layout, &wanted, &name)
+                    upsert(&layout, &world_id, &name)
                 }
             })
             .await;

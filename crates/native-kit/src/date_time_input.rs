@@ -20,6 +20,7 @@ use gpui_component::input::InputState;
 
 use crate::calendar::{Calendar, CalendarState, Selection};
 use crate::components::{Button, ButtonSize, ButtonVariant};
+use crate::date_range_filter::{day_value, parse_day};
 use crate::date_time_range::{build_minute_options, Watch};
 use crate::input::TextInput;
 use crate::overlay::{Align, Popover, Select};
@@ -77,15 +78,11 @@ fn parse_time(text: &str) -> Option<(u32, u32)> {
     (hour < 24 && minute < 60).then_some((hour, minute))
 }
 
-fn parse_date(text: &str) -> Option<NaiveDate> {
-    NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d").ok()
-}
-
 /// Reads `text` as a value of `kind`; whatever does not parse is `None`.
 pub fn parse_value(kind: DateTimeKind, text: &str) -> Parts {
     match kind {
         DateTimeKind::Date => Parts {
-            date: parse_date(text),
+            date: parse_day(text),
             time: None,
         },
         DateTimeKind::Time => Parts {
@@ -98,7 +95,7 @@ pub fn parse_value(kind: DateTimeKind, text: &str) -> Parts {
                 None => (text, None),
             };
             Parts {
-                date: parse_date(date),
+                date: parse_day(date),
                 time: time.and_then(parse_time),
             }
         }
@@ -107,10 +104,7 @@ pub fn parse_value(kind: DateTimeKind, text: &str) -> Parts {
 
 /// The text for a value of `kind`; a missing part is left out of it.
 pub fn format_value(kind: DateTimeKind, parts: Parts) -> String {
-    let date = parts
-        .date
-        .map(|d| d.format("%Y-%m-%d").to_string())
-        .unwrap_or_default();
+    let date = day_value(parts.date);
     let time = parts
         .time
         .map(|(h, m)| format!("{h:02}:{m:02}"))

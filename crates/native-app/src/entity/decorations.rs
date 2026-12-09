@@ -19,6 +19,7 @@ use vrcx_0_contracts::vrchat_requests::ProfileDecorationEquipSlot;
 use vrcx_0_native_kit::images::AnimatedImage;
 use vrcx_0_native_kit::scale::px;
 
+use super::json::s;
 use super::user::{hex, image_url};
 use crate::session::Session;
 
@@ -51,19 +52,15 @@ impl Decoration {
     pub fn from_item(item: &Value) -> Self {
         let metadata = item.get("metadata");
         let asset = |kind: &str| {
-            metadata
+            let found = metadata
                 .and_then(|m| m.get("assets"))
                 .and_then(Value::as_array)
                 .and_then(|assets| {
                     assets
                         .iter()
                         .find(|a| a.get("type").and_then(Value::as_str) == Some(kind))
-                })
-                .and_then(|a| a.get("url"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
+                });
+            s(found, "url").to_string()
         };
         let start = appearance_color(metadata.and_then(|m| m.get("gradientStart")));
         let end = appearance_color(metadata.and_then(|m| m.get("gradientEnd")));

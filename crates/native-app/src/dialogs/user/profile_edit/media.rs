@@ -327,7 +327,7 @@ impl Render for MediaPicker {
                         let pick = pick.clone();
                         target.update(cx, |d, cx| {
                             d.show_color_editor = false;
-                            d.set_file(&pick.clone(), &pick, cx);
+                            d.set_file(&pick, &pick, cx);
                         })
                     })
                     .into_any_element(),

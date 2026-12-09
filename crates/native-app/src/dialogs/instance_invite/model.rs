@@ -143,11 +143,8 @@ pub fn favorite_group_items(
                 user_ids,
             });
         } else {
-            let label = if normalize_id(label).is_empty() {
-                key.clone()
-            } else {
-                normalize_id(label)
-            };
+            let label = normalize_id(label);
+            let label = if label.is_empty() { key.clone() } else { label };
             remote.push(FavoriteGroup {
                 key: format!("remote:{key}"),
                 label,

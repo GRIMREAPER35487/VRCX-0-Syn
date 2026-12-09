@@ -270,14 +270,12 @@ impl GraphContext {
         }
         if let Some(status) = &status {
             // `completedRunId`: a finished run re-reads the snapshot.
-            let completed = if status.status == "completed" && status.belongs_to(&self.user_id) {
+            self.completed_run = if status.status == "completed" && status.belongs_to(&self.user_id)
+            {
                 status.run_id
             } else {
                 0
             };
-            if completed != self.completed_run {
-                self.completed_run = completed;
-            }
         }
         if self.enabled && !self.user_id.is_empty() && has_backend {
             let key = (self.user_id.clone(), self.completed_run);

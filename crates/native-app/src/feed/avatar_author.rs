@@ -13,7 +13,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 
 use crate::backend::Backend;
 use crate::entity::actions::{self, AvatarTarget};
-
+use crate::entity::json;
 use crate::session::Session;
 
 #[derive(Clone)]
@@ -112,10 +112,7 @@ pub fn avatar_info(
 
 /// An avatar record with an id.
 fn has_id(avatar: &Value) -> bool {
-    avatar
-        .get("id")
-        .and_then(Value::as_str)
-        .is_some_and(|id| !id.trim().is_empty())
+    !json::s(Some(avatar), "id").is_empty()
 }
 
 /// `avatarMatchesFileId`: the avatar has an id and its image or thumbnail
@@ -175,24 +172,18 @@ pub fn open_author(
             s.user_id.to_string(),
         )
     };
-    let text = |key: &str| {
-        current_user
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
-    let current_avatar = text("currentAvatar");
+    let user = Some(&current_user);
+    let current_avatar = json::s(user, "currentAvatar").to_string();
     if !user_id.is_empty() && own_id == user_id && !current_avatar.is_empty() {
         let title = [
-            text("currentAvatarName"),
-            text("avatarName"),
-            info.name.clone(),
+            json::s(user, "currentAvatarName"),
+            json::s(user, "avatarName"),
+            info.name.as_str(),
         ]
         .into_iter()
         .find(|v| !v.is_empty())
-        .unwrap_or_default();
+        .unwrap_or_default()
+        .to_string();
         actions::open_avatar(
             AvatarTarget {
                 avatar_id: current_avatar,
@@ -266,7 +257,7 @@ pub fn open_author(
                 actions::toast(ToastKind::Error, text, cx);
             }
             Outcome::Avatar(avatar, name) => {
-                let id = avatar["id"].as_str().unwrap_or("").trim().to_string();
+                let id = json::s(Some(&avatar), "id").to_string();
                 let title = match avatar.get("name").and_then(Value::as_str) {
                     Some(n) if !n.is_empty() => n.to_string(),
                     _ => name,

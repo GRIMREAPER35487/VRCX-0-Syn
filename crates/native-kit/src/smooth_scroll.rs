@@ -8,11 +8,10 @@
 //! the smallest hovered one that can still move takes the notch (claimed in
 //! the capture phase), so an inner list wins over the page around it.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::scale::px;
-use std::sync::Arc;
-
 use gpui::{
     canvas, div, point, prelude::*, App, DispatchPhase, Div, Element, ElementId, Global,
     HitboxBehavior, HitboxId, ListState, ScrollEvent, ScrollHandle, Stateful, Window,
@@ -131,6 +130,18 @@ pub fn smooth_child(
     .size_0()
 }
 
+/// The scroll handle kept under `id`'s `smooth-handle` child.
+fn keyed_scroll_handle(id: Arc<ElementId>, window: &mut Window, cx: &mut App) -> ScrollHandle {
+    window
+        .use_keyed_state(
+            ElementId::NamedChild(id, "smooth-handle".into()),
+            cx,
+            |_, _| ScrollHandle::new(),
+        )
+        .read(cx)
+        .clone()
+}
+
 /// A keyed scroll handle and its [`smooth_child`], for a container built
 /// where `window` and `cx` can't be reached (a closure, a live borrow):
 /// `.overflow_y_scroll().track_scroll(&handle).child(glide)`.
@@ -140,14 +151,7 @@ pub fn smooth_parts(
     cx: &mut App,
 ) -> (ScrollHandle, impl IntoElement) {
     let id = Arc::new(id.into());
-    let handle = window
-        .use_keyed_state(
-            ElementId::NamedChild(id.clone(), "smooth-handle".into()),
-            cx,
-            |_, _| ScrollHandle::new(),
-        )
-        .read(cx)
-        .clone();
+    let handle = keyed_scroll_handle(id.clone(), window, cx);
     let glide = smooth_child(
         ElementId::NamedChild(id, "smooth-glide".into()),
         handle.clone(),
@@ -182,14 +186,7 @@ pub trait SmoothScroll: Sized {
 impl SmoothScroll for Stateful<Div> {
     fn smooth_scroll_y(self, window: &mut Window, cx: &mut App) -> Self {
         let id = Element::id(&self).unwrap_or_else(|| "smooth-scroll".into());
-        let handle = window
-            .use_keyed_state(
-                ElementId::NamedChild(Arc::new(id), "smooth-handle".into()),
-                cx,
-                |_, _| ScrollHandle::new(),
-            )
-            .read(cx)
-            .clone();
+        let handle = keyed_scroll_handle(Arc::new(id), window, cx);
         self.smooth_scroll_y_with(&handle, window, cx)
     }
 

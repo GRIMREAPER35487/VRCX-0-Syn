@@ -25,6 +25,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 
 use super::WorldDialog;
+use crate::entity::actions::error_text;
 use crate::entity::text::date_prefs;
 
 /// `ScreenshotGridDensity` `compact`: `cardMinWidth`, `cardHeight`,
@@ -115,11 +116,8 @@ impl WorldDialog {
                     }
                     Err(error) => {
                         d.screens.items.clear();
-                        d.screens.error = if error.trim().is_empty() {
-                            t("dialog.world.screenshots.load_failed", cx).to_string()
-                        } else {
-                            error
-                        };
+                        d.screens.error =
+                            error_text(&error, "dialog.world.screenshots.load_failed", cx);
                         d.screens.status = Status::Error;
                     }
                 }
@@ -145,7 +143,6 @@ impl WorldDialog {
                 return;
             };
             self.screens.active += 1;
-            let generation = self.screens.generation;
             let key = path.clone();
             self.run(
                 cx,
@@ -156,7 +153,6 @@ impl WorldDialog {
                 },
                 move |d, result, cx| {
                     d.screens.active = d.screens.active.saturating_sub(1);
-                    let _ = generation;
                     let thumb = match result {
                         Ok(path) => Thumb::Ready(path),
                         Err(_) => Thumb::Failed,
@@ -448,7 +444,7 @@ pub(super) fn screenshots_tab(
     let body: AnyElement = if loading {
         empty_card(true, "", cx)
     } else if !d.screens.error.is_empty() && count == 0 {
-        empty_card(false, &d.screens.error.clone(), cx)
+        empty_card(false, &d.screens.error, cx)
     } else if count > 0 {
         grid(d, window, cx)
     } else {

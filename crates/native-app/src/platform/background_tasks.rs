@@ -30,24 +30,23 @@ pub struct DataDirStatus {
     pub error_code: Option<String>,
 }
 
+/// `value[key]` as an owned string.
+fn text(value: &Value, key: &str) -> Option<String> {
+    value.get(key).and_then(Value::as_str).map(str::to_string)
+}
+
+/// `value.error.code`.
+fn error_code(value: &Value) -> Option<String> {
+    value.get("error").and_then(|e| text(e, "code"))
+}
+
 impl DataDirStatus {
     pub fn from_value(value: &Value) -> Self {
         Self {
-            state: value
-                .get("state")
-                .and_then(Value::as_str)
-                .unwrap_or("idle")
-                .to_string(),
-            phase: value
-                .get("phase")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            state: text(value, "state").unwrap_or_else(|| "idle".into()),
+            phase: text(value, "phase"),
             percent: value.get("percent").and_then(Value::as_u64),
-            error_code: value
-                .get("error")
-                .and_then(|e| e.get("code"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            error_code: error_code(value),
         }
     }
 
@@ -76,17 +75,12 @@ pub struct BackupStatus {
 
 impl BackupStatus {
     pub fn from_value(value: &Value) -> Self {
-        let text = |key: &str| value.get(key).and_then(Value::as_str).map(str::to_string);
         Self {
-            state: text("state").unwrap_or_else(|| "idle".into()),
-            kind: text("kind"),
-            phase: text("phase"),
+            state: text(value, "state").unwrap_or_else(|| "idle".into()),
+            kind: text(value, "kind"),
+            phase: text(value, "phase"),
             percent: value.get("percent").and_then(Value::as_u64),
-            error_code: value
-                .get("error")
-                .and_then(|e| e.get("code"))
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            error_code: error_code(value),
         }
     }
 

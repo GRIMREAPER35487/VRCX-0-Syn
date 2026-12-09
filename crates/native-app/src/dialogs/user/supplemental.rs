@@ -139,11 +139,7 @@ impl UserDialog {
                         return None;
                     }
                     let json = serde_json::from_str::<Value>(&response.data).ok()?;
-                    Some(friend_status_from(if json.is_object() {
-                        &json
-                    } else {
-                        &Value::Null
-                    }))
+                    Some(friend_status_from(&json))
                 })
                 .await
                 .flatten();

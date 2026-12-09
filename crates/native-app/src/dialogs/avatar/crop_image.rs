@@ -39,15 +39,16 @@ pub fn sniff_format(bytes: &[u8]) -> Option<ImageFormat> {
 
 /// Decodes a PNG, JPEG, WebP, GIF (first frame) or BMP file.
 pub fn decode(bytes: &[u8], renderer: SvgRenderer) -> Result<Bitmap, String> {
-    let format = sniff_format(bytes).ok_or("Failed to decode image.")?;
+    const FAILED: &str = "Failed to decode image.";
+    let format = sniff_format(bytes).ok_or(FAILED)?;
     let image = Image::from_bytes(format, bytes.to_vec())
         .to_image_data(renderer)
-        .map_err(|_| "Failed to decode image.".to_string())?;
+        .map_err(|_| FAILED)?;
     let size = image.size(0);
-    let pixels = image.as_bytes(0).ok_or("Failed to decode image.")?.to_vec();
+    let pixels = image.as_bytes(0).ok_or(FAILED)?.to_vec();
     let (width, height) = (size.width.0.max(0) as u32, size.height.0.max(0) as u32);
     if width == 0 || height == 0 || pixels.len() != (width * height * 4) as usize {
-        return Err("Failed to decode image.".into());
+        return Err(FAILED.into());
     }
     Ok(Bitmap {
         width,

@@ -132,11 +132,8 @@ impl AssistantDialog {
             .icon("plus")
             .variant(ButtonVariant::Ghost)
             .text_color(muted)
-            .on_click({
-                let this = this;
-                move |_, window, cx| {
-                    let _ = this.update(cx, |d, cx| d.start_new_session(window, cx));
-                }
+            .on_click(move |_, window, cx| {
+                let _ = this.update(cx, |d, cx| d.start_new_session(window, cx));
             });
         div()
             .flex()

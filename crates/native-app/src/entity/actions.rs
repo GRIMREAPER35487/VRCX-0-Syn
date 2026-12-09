@@ -264,18 +264,20 @@ pub fn open_in_game_then(
             cx,
         )
         .await;
-        cx.update(|cx| {
-            let key = match result {
-                Ok(InstanceLaunchOutcome::Opened) => {
-                    return toast(
-                        ToastKind::Success,
-                        t("dialog.instance.success.vrchat_launch_request_sent", cx),
-                        cx,
-                    );
-                }
-                _ => "dialog.instance.error.unable_to_open_this_instance_in_vrchat",
-            };
-            toast(ToastKind::Error, t(key, cx), cx);
+        cx.update(|cx| match result {
+            Ok(InstanceLaunchOutcome::Opened) => toast(
+                ToastKind::Success,
+                t("dialog.instance.success.vrchat_launch_request_sent", cx),
+                cx,
+            ),
+            _ => toast(
+                ToastKind::Error,
+                t(
+                    "dialog.instance.error.unable_to_open_this_instance_in_vrchat",
+                    cx,
+                ),
+                cx,
+            ),
         });
         cx.update(done);
     })

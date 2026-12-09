@@ -58,13 +58,18 @@ impl RemoteFavorite {
     }
 }
 
+/// Pushes the trimmed `id` unless it is blank or already there.
+fn push_unique(ids: &mut Vec<String>, id: &str) {
+    let id = id.trim();
+    if !id.is_empty() && !ids.iter().any(|known| known == id) {
+        ids.push(id.to_string());
+    }
+}
+
 fn add_ids(ids: &mut Vec<String>, by_group: &HashMap<String, Vec<String>>, order: &[String]) {
     for key in order {
         for id in by_group.get(key).into_iter().flatten() {
-            let id = id.trim();
-            if !id.is_empty() && !ids.iter().any(|known| known == id) {
-                ids.push(id.to_string());
-            }
+            push_unique(ids, id);
         }
     }
 }
@@ -102,10 +107,7 @@ pub fn avatar_detail_ids(
     }
     let mut ids: Vec<String> = Vec::new();
     for id in favorite_avatar_ids {
-        let id = id.trim();
-        if !id.is_empty() && !ids.iter().any(|known| known == id) {
-            ids.push(id.to_string());
-        }
+        push_unique(&mut ids, id);
     }
     add_ids(&mut ids, local_by_group, &sorted_keys(local_by_group));
     ids
@@ -171,10 +173,7 @@ pub fn remote_group_entity_ids(
         if !favorite.matches(kind) || favorite.group_key.trim() != group_key {
             continue;
         }
-        let id = favorite.favorite_id.trim();
-        if !id.is_empty() && !ids.iter().any(|known| known == id) {
-            ids.push(id.to_string());
-        }
+        push_unique(&mut ids, &favorite.favorite_id);
     }
     ids
 }

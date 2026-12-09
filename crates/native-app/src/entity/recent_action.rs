@@ -129,7 +129,7 @@ pub fn record(session: &Entity<Session>, user_id: &str, action: Action, cx: &mut
     let Some(key) = action_key(&owner, user_id, action) else {
         return;
     };
-    let now = chrono::Utc::now().timestamp_millis();
+    let now = vrcx_0_native_kit::dates::now_ms();
     let store = cx.default_global::<Store>();
     record_into(&mut store.actions, key, now, MAX_MINUTES);
     let json = serde_json::to_string(&store.actions).unwrap_or_else(|_| "{}".into());
@@ -164,7 +164,7 @@ pub fn is_recent(session: &Session, user_id: &str, action: Action, cx: &App) -> 
     else {
         return false;
     };
-    within_cooldown(timestamp, chrono::Utc::now().timestamp_millis(), minutes)
+    within_cooldown(timestamp, vrcx_0_native_kit::dates::now_ms(), minutes)
 }
 
 #[cfg(test)]

@@ -234,7 +234,7 @@ impl Translation {
             cx.notify();
             return;
         };
-        let mut target = session.read(cx).pref_str("bioLanguage").to_string();
+        let mut target = bio_language(session, cx);
         if target.is_empty() {
             target = "en".to_string();
         }
@@ -320,6 +320,10 @@ pub struct TranslatableParts {
     pub error: Option<AnyElement>,
 }
 
+fn bio_language(session: &Entity<Session>, cx: &App) -> String {
+    session.read(cx).pref_str("bioLanguage").to_string()
+}
+
 /// `TranslatableText`: translation state for `source` of `entity_id`, kept
 /// under `id`.
 pub fn translatable_text(
@@ -340,7 +344,7 @@ pub fn translatable_text(
             error: None,
         };
     };
-    let target = session.read(cx).pref_str("bioLanguage").to_string();
+    let target = bio_language(&session, cx);
     let state = window.use_keyed_state(id.clone(), cx, {
         let (entity_id, source) = (entity_id.to_string(), source.to_string());
         move |_, _| Translation::new(&entity_id, &source, target)

@@ -14,13 +14,13 @@ use tokio::sync::OnceCell;
 use vrcx_0_mcp::{ClientConfigSnippets, McpCaller, McpInstallClient, McpServerController};
 use vrcx_0_native_kit::code::CodeBlock;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
-use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::host;
+use super::settings_integration_ui::header;
 use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::session::Session;
@@ -297,22 +297,11 @@ impl Render for McpConnectDialog {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(text::BASE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(t(&format!("{prefix}.connect_client"), cx)),
-                    )
-                    .child(field_description(
-                        t(&format!("{prefix}.connect_dialog_description"), cx),
-                        cx,
-                    )),
-            )
+            .child(header(
+                t(&format!("{prefix}.connect_client"), cx),
+                t(&format!("{prefix}.connect_dialog_description"), cx),
+                cx,
+            ))
             .child(
                 div()
                     .flex()

@@ -87,15 +87,14 @@ pub(super) fn response_failure(status: i32, data: &str) -> Option<(i32, String)>
     let message = error
         .and_then(|e| {
             e.as_str()
-                .map(str::to_string)
-                .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
+                .or_else(|| e.get("message").and_then(Value::as_str))
         })
         .or_else(|| {
             json.as_ref()
                 .and_then(|j| j.get("message"))
                 .and_then(Value::as_str)
-                .map(str::to_string)
         })
+        .map(str::to_string)
         .unwrap_or_default();
     Some((status, message))
 }

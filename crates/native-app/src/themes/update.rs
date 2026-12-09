@@ -14,7 +14,7 @@ use gpui::{App, Entity, Global};
 use serde_json::Value;
 use vrcx_0_application::profile::{CommunityThemeConfigureInput, CommunityThemeProjection};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
+use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition, Toaster};
 
 use crate::backend::Backend;
 use crate::entity::actions::{toast, EntityActions};
@@ -108,10 +108,7 @@ pub fn sync_update_toast(session: &Entity<Session>, cx: &mut App) {
         return;
     };
     let Some(active) = active else {
-        let id = cx.global::<Shared>().0.lock().unwrap().toast_id.take();
-        if let Some(id) = id {
-            toaster.update(cx, |toaster, cx| toaster.dismiss(id, cx));
-        }
+        dismiss_shown(&toaster, cx);
         return;
     };
     let key = active.key();
@@ -122,10 +119,7 @@ pub fn sync_update_toast(session: &Entity<Session>, cx: &mut App) {
         }
     }
     // A toast for an older version is replaced.
-    let previous = cx.global::<Shared>().0.lock().unwrap().toast_id.take();
-    if let Some(id) = previous {
-        toaster.update(cx, |toaster, cx| toaster.dismiss(id, cx));
-    }
+    dismiss_shown(&toaster, cx);
     let title = t_with(
         "view.community_themes.toast.update_available",
         &[("name", active.theme_name.clone())],
@@ -149,6 +143,14 @@ pub fn sync_update_toast(session: &Entity<Session>, cx: &mut App) {
     let mut state = cx.global::<Shared>().0.lock().unwrap();
     state.toast_id = Some(id);
     state.shown_key = Some(key);
+}
+
+/// Closes the toast this host shows, if any.
+fn dismiss_shown(toaster: &Entity<Toaster>, cx: &mut App) {
+    let id = cx.global::<Shared>().0.lock().unwrap().toast_id.take();
+    if let Some(id) = id {
+        toaster.update(cx, |toaster, cx| toaster.dismiss(id, cx));
+    }
 }
 
 /// The result of one update: the host's projection and the updated
