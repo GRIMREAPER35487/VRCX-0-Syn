@@ -775,6 +775,16 @@ pub fn place_list(top: f32, bottom: f32, viewport: f32, want: f32, limit: f32) -
     (up, limit.min(if up { above } else { below }).max(0.))
 }
 
+/// Runs `f` once the current update is over, with no entity borrowed:
+/// the owner's callbacks may update this state back (`defer_in` would
+/// still hold it).
+fn outside(window: &Window, cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, cx| f(window, cx));
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -802,14 +812,4 @@ mod tests {
         assert_eq!(filter_items(&items, "an"), vec![1, 2]);
         assert!(filter_items(&items, "xyz").is_empty());
     }
-}
-
-/// Runs `f` once the current update is over, with no entity borrowed:
-/// the owner's callbacks may update this state back (`defer_in` would
-/// still hold it).
-fn outside(window: &Window, cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
-    let handle = window.window_handle();
-    cx.defer(move |cx| {
-        let _ = handle.update(cx, |_, window, cx| f(window, cx));
-    });
 }
