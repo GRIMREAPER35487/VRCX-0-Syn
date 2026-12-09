@@ -161,7 +161,7 @@ struct RevealState {
 /// ease-out`) and its chevron turned (`transition-transform`), from 0 to 1.
 fn reveal(id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> (f32, f32) {
     let state = window.use_keyed_state((id.clone(), "reveal"), cx, move |_, _| {
-        let v = if open { 1. } else { 0. };
+        let v = f32::from(open);
         RevealState {
             open,
             height: Tween::new(v, COLLAPSE, EASE_OUT),
@@ -171,7 +171,7 @@ fn reveal(id: &ElementId, open: bool, window: &mut Window, cx: &mut App) -> (f32
     let ((h, h_moving), (c, c_moving)) = state.update(cx, |s, _| {
         if s.open != open {
             s.open = open;
-            let v = if open { 1. } else { 0. };
+            let v = f32::from(open);
             s.height.set(v);
             s.chevron.set(v);
         }
@@ -747,6 +747,11 @@ impl RenderOnce for ResizablePanelGroup {
             (s.sizes.clone(), s.length.clone(), s.drag.is_some())
         };
         let handles = handle_count as f32;
+        let cursor = if vertical {
+            CursorStyle::ResizeRow
+        } else {
+            CursorStyle::ResizeColumn
+        };
         let mut panel_ix = 0;
         let mut handle_ix = 0;
         let mut children = Vec::new();
@@ -796,11 +801,7 @@ impl RenderOnce for ResizablePanelGroup {
                                 el.top_0().bottom_0().left(px(-5.)).w(px(11.))
                             }
                         })
-                        .cursor(if vertical {
-                            CursorStyle::ResizeRow
-                        } else {
-                            CursorStyle::ResizeColumn
-                        })
+                        .cursor(cursor)
                         .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
                             hit_focus.focus(window, cx);
                             let pos = if vertical { e.position.y } else { e.position.x };
@@ -922,11 +923,6 @@ impl RenderOnce for ResizablePanelGroup {
             )
             .absolute()
             .size_full()
-        };
-        let cursor = if vertical {
-            CursorStyle::ResizeRow
-        } else {
-            CursorStyle::ResizeColumn
         };
         self.base
             .id(self.id)
@@ -1522,14 +1518,11 @@ impl Toaster {
                 continue;
             };
             let (dx, dy) = (t.dx.at().0, t.dy.at().0);
-            let dir = (!s.cancelled)
-                .then(|| {
-                    t.position
-                        .swipe_dirs()
-                        .into_iter()
-                        .find(|d| d.displacement(dx, dy) > SWIPE_THRESHOLD)
-                })
-                .flatten();
+            let dir = t
+                .position
+                .swipe_dirs()
+                .into_iter()
+                .find(|d| !s.cancelled && d.displacement(dx, dy) > SWIPE_THRESHOLD);
             match dir {
                 Some(dir) => {
                     t.closing = Some(now);
@@ -1733,14 +1726,14 @@ impl RenderOnce for Toasts {
                 }
                 let w = width * scale;
                 let id = item.id;
-                let hover = |toaster: &Entity<Toaster>| {
+                let hover = |toaster: &Entity<Toaster>, key: u64| {
                     let toaster = toaster.clone();
                     move |hovered: &bool, _: &mut Window, cx: &mut App| {
                         toaster.update(cx, |s, cx| {
                             if *hovered {
-                                s.hovered.insert((position, id));
+                                s.hovered.insert((position, key));
                             } else {
-                                s.hovered.remove(&(position, id));
+                                s.hovered.remove(&(position, key));
                             }
                             cx.notify();
                         })
@@ -1880,7 +1873,7 @@ impl RenderOnce for Toasts {
                         .bg(bg)
                         .text_color(p.get("popover-foreground"))
                         .shadow(shadow_lg_5(dark))
-                        .on_hover(hover(&self.toaster))
+                        .on_hover(hover(&self.toaster, id))
                         .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, _, cx| {
                             let (x, y) = (
                                 crate::scale::css(e.position.x),
@@ -1919,20 +1912,7 @@ impl RenderOnce for Toasts {
                             }
                         })
                         .h(px(TOAST_GAP + 1.))
-                        .on_hover({
-                            let toaster = self.toaster.clone();
-                            let gap = u64::MAX - id;
-                            move |hovered: &bool, _, cx| {
-                                toaster.update(cx, |s, cx| {
-                                    if *hovered {
-                                        s.hovered.insert((position, gap));
-                                    } else {
-                                        s.hovered.remove(&(position, gap));
-                                    }
-                                    cx.notify();
-                                })
-                            }
-                        })
+                        .on_hover(hover(&self.toaster, u64::MAX - id))
                         .into_any_element(),
                 );
             }
@@ -2311,8 +2291,9 @@ impl RenderOnce for Command {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let state = self.state.read(cx);
-        let rows = state.rows();
-        let selected = state.selected.min(rows.len().saturating_sub(1));
+        let layout = state.layout();
+        let row_count: usize = layout.iter().map(|(_, items)| items.len()).sum();
+        let selected = state.selected.min(row_count.saturating_sub(1));
         let input = state.input.clone();
         let search = icon("search", 16., p.alpha("muted-foreground", 50.));
         let field = div().p(px(4.)).pb_0().child(
@@ -2324,7 +2305,7 @@ impl RenderOnce for Command {
         let mut list = Vec::new();
         let mut row = 0;
         let searching = !state.query.is_empty();
-        for (shown_groups, (g, visible)) in state.layout().into_iter().enumerate() {
+        for (shown_groups, (g, visible)) in layout.into_iter().enumerate() {
             let (heading, items) = &state.groups[g];
             // `CommandSeparator` is hidden while searching (no `alwaysRender`).
             if shown_groups > 0 && !searching {
@@ -2391,7 +2372,7 @@ impl RenderOnce for Command {
             }
             list.push(group.into_any_element());
         }
-        let body = if rows.is_empty() {
+        let body = if row_count == 0 {
             text_sm(div())
                 .py(px(24.))
                 .flex()

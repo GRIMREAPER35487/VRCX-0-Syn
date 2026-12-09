@@ -262,22 +262,31 @@ fn virtual_row(i: usize) -> [String; 3] {
 
 /// `grid` of `140px 110px minmax(0, 1fr)` cells, `px-3 truncate`.
 fn virtual_cells(cells: [String; 3]) -> gpui::Div {
-    div().flex().items_center().w_full().children(
-        cells
-            .into_iter()
-            .zip([Some(140.), Some(110.), None])
-            .map(|(text, w)| {
-                div()
-                    .px(px(12.))
-                    .min_w(px(0.))
-                    .truncate()
-                    .map(|el| match w {
-                        Some(w) => el.w(px(w)).flex_none(),
-                        None => el.flex_1(),
-                    })
-                    .child(text)
-            }),
-    )
+    cell_row(cells, &[Some(140.), Some(110.), None], 0.)
+}
+
+/// A row of `px-3 truncate` cells: a fixed width where `widths` has one,
+/// else `flex-1` with a `fill_min` minimum width.
+fn cell_row(
+    cells: impl IntoIterator<Item = String>,
+    widths: &[Option<f32>],
+    fill_min: f32,
+) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .w_full()
+        .children(cells.into_iter().zip(widths).map(|(text, w)| {
+            div()
+                .px(px(12.))
+                .min_w(px(0.))
+                .truncate()
+                .map(|el| match w {
+                    Some(w) => el.w(px(*w)).flex_none(),
+                    None => el.flex_1().min_w(px(fill_min)),
+                })
+                .child(text)
+        }))
 }
 
 /// The wide specimen: `140px 110px 200px minmax(190px, 1fr)`, the fourth
@@ -288,22 +297,10 @@ fn wide_cells(cells: [String; 3], i: usize) -> gpui::Div {
     } else {
         format!("Changed from {} to {}", i, i + 1)
     };
-    div().flex().items_center().w_full().children(
-        cells
-            .into_iter()
-            .chain([detail])
-            .zip([Some(140.), Some(110.), Some(200.), None])
-            .map(|(text, w)| {
-                div()
-                    .px(px(12.))
-                    .min_w(px(0.))
-                    .truncate()
-                    .map(|el| match w {
-                        Some(w) => el.w(px(w)).flex_none(),
-                        None => el.flex_1().min_w(px(190.)),
-                    })
-                    .child(text)
-            }),
+    cell_row(
+        cells.into_iter().chain([detail]),
+        &[Some(140.), Some(110.), Some(200.), None],
+        190.,
     )
 }
 
@@ -1799,13 +1796,12 @@ impl Gallery {
             .into_any_element()
     }
 
-    fn range_filter_page(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn range_filter_page(&self, _: &mut Context<Self>) -> AnyElement {
         let state = self.calendars[0].clone();
         let trigger = Button::new("range-trigger", "")
             .icon("calendar-range")
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::IconXs);
-        let _ = cx;
         div()
             .flex()
             .w(px(480.))
@@ -2718,7 +2714,6 @@ impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
         let p = t.palette().clone();
-        let _ = &p;
         let dark = t.is_dark();
         let view = cx.entity();
 
@@ -2946,6 +2941,13 @@ impl Render for Gallery {
     }
 }
 
+/// The argument after `flag`.
+fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a String> {
+    args.iter()
+        .position(|a| a == flag)
+        .and_then(|i| args.get(i + 1))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = if args.iter().any(|a| a == "--dark") {
@@ -2953,36 +2955,23 @@ fn main() {
     } else {
         Mode::Light
     };
-    let scroll: f32 = args
-        .iter()
-        .position(|a| a == "--scroll")
-        .and_then(|i| args.get(i + 1))
+    let scroll: f32 = flag_value(&args, "--scroll")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0.);
-    let tabs: usize = args
-        .iter()
-        .position(|a| a == "--tab")
-        .and_then(|i| args.get(i + 1))
+    let tabs: usize = flag_value(&args, "--tab")
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
     // `--tab N` and `--keys "tab right enter"`: keystrokes pressed after the
     // first frame, one per frame, to see focus states in a screenshot.
     let mut keys: Vec<String> = vec!["tab".to_string(); tabs];
-    if let Some(list) = args
-        .iter()
-        .position(|a| a == "--keys")
-        .and_then(|i| args.get(i + 1))
-    {
+    if let Some(list) = flag_value(&args, "--keys") {
         keys.extend(list.split_whitespace().map(str::to_string));
     }
     // `--drag "200,400>240,400"`: left-button drags in window pixels, after
     // the keys, to check scrubbing and sliders without a mouse.
     // (right click, held, from, to)
     type Drag = (bool, bool, (f32, f32), (f32, f32));
-    let drags: Vec<Drag> = args
-        .iter()
-        .position(|a| a == "--drag")
-        .and_then(|i| args.get(i + 1))
+    let drags: Vec<Drag> = flag_value(&args, "--drag")
         .map(|list| {
             list.split(';')
                 .filter_map(|d| {
@@ -3009,11 +2998,7 @@ fn main() {
                 .collect()
         })
         .unwrap_or_default();
-    let page = args
-        .iter()
-        .position(|a| a == "--page")
-        .and_then(|i| args.get(i + 1))
-        .cloned();
+    let page = flag_value(&args, "--page").cloned();
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {

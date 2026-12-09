@@ -716,13 +716,14 @@ pub fn compute_in(
 
 // ------------------------------------------------------------ State -> inputs
 
+/// Whether the boolean `key` of a state payload is set.
+fn flag_set(state: &Value, key: &str) -> bool {
+    state.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// `state.enabled` with an installed theme: the community input.
 pub fn community_input(state: &Value) -> Option<CommunityInput> {
-    if !state
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if !flag_set(state, "enabled") {
         return None;
     }
     let installed = state.get("installedTheme").filter(|v| v.is_object())?;
@@ -746,11 +747,7 @@ pub fn community_input(state: &Value) -> Option<CommunityInput> {
 
 /// The custom CSS, while `overrideCssEnabled`.
 pub fn override_css_input(state: &Value) -> Option<String> {
-    if !state
-        .get("overrideCssEnabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if !flag_set(state, "overrideCssEnabled") {
         return None;
     }
     let css = state.get("overrideCss").and_then(Value::as_str)?;
@@ -767,11 +764,7 @@ pub fn background_input(state: &Value, decoration_url: &str) -> Option<Backgroun
             decoration: true,
         });
     }
-    if !state
-        .get("enabled")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
+    if !flag_set(state, "enabled") {
         return None;
     }
     let snapshot = state.get("snapshot").filter(|v| v.is_object())?;
@@ -969,8 +962,6 @@ fn start_load(session: &gpui::Entity<Session>, cx: &mut App) {
     .detach();
 }
 
-/// Evaluates the appearance and applies it: palette overrides, the forced
-/// light/dark mode (and its restore), and the wallpaper.
 /// Recomputes the theme now (after theme safe mode flips).
 pub fn reapply(cx: &mut App) {
     if cx.has_global::<ThemeRuntime>() {
@@ -978,6 +969,8 @@ pub fn reapply(cx: &mut App) {
     }
 }
 
+/// Evaluates the appearance and applies it: palette overrides, the forced
+/// light/dark mode (and its restore), and the wallpaper.
 fn recompute(cx: &mut App) {
     let safe = crate::dialogs::shortcuts::theme_safe_mode(cx);
     let (inputs, was_forced) = {
@@ -1015,10 +1008,14 @@ fn recompute(cx: &mut App) {
             kit.mode,
         )
     };
+    let (viewport, os_dark) = {
+        let rt = cx.global::<ThemeRuntime>();
+        (rt.viewport, rt.os_dark)
+    };
     let env = ComputeEnv {
-        viewport: cx.global::<ThemeRuntime>().viewport,
+        viewport,
         reduce_motion: reduce_motion(cx),
-        os_dark: cx.global::<ThemeRuntime>().os_dark,
+        os_dark,
     };
     let computed = compute_in(&inputs, &light, &dark, current, env);
     set_overrides(computed.overrides, None, cx);
@@ -1090,8 +1087,7 @@ fn sync_viewport(window: &Window, cx: &mut App) {
     if !cx.has_global::<ThemeRuntime>() {
         return;
     }
-    let size = css_size(window.viewport_size());
-    let viewport = (f32::from(size.width), f32::from(size.height));
+    let viewport = view_css(window);
     let mode = theme(cx).mode;
     let os_dark = matches!(
         window.appearance(),

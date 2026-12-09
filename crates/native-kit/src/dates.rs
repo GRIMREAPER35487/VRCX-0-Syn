@@ -183,10 +183,9 @@ impl DateValue<'_> {
     /// The instant, unless empty or invalid.
     fn present(&self) -> Option<Timestamp> {
         if self.is_empty() {
-            None
-        } else {
-            self.timestamp()
+            return None;
         }
+        self.timestamp()
     }
 }
 
@@ -962,20 +961,19 @@ pub fn to_iso_string(ts: Timestamp) -> String {
 /// `toIsoRangeStart`: a `YYYY-MM-DD` day's local midnight as an ISO
 /// instant; empty when unset or invalid.
 pub fn to_iso_range_start(day: &str) -> String {
-    if day.is_empty() {
-        return String::new();
-    }
-    parse_date(&format!("{day}T00:00:00"))
-        .map(to_iso_string)
-        .unwrap_or_default()
+    iso_range_bound(day, "00:00:00")
 }
 
 /// `toIsoRangeEnd`: the day's last local millisecond as an ISO instant.
 pub fn to_iso_range_end(day: &str) -> String {
+    iso_range_bound(day, "23:59:59.999")
+}
+
+fn iso_range_bound(day: &str, time: &str) -> String {
     if day.is_empty() {
         return String::new();
     }
-    parse_date(&format!("{day}T23:59:59.999"))
+    parse_date(&format!("{day}T{time}"))
         .map(to_iso_string)
         .unwrap_or_default()
 }
@@ -1021,10 +1019,10 @@ pub fn day_key(date: Date) -> String {
 /// non-positive times.
 pub fn local_day_key<'v>(value: impl Into<DateValue<'v>>) -> String {
     let value: DateValue = value.into();
-    match value.timestamp() {
-        Some(ts) if ts.as_millisecond() > 0 => day_key(local(ts).date()),
-        _ => String::new(),
-    }
+    value
+        .timestamp()
+        .filter(|ts| ts.as_millisecond() > 0)
+        .map_or_else(String::new, |ts| day_key(local(ts).date()))
 }
 
 /// `parseLocalDayKey`: `YYYY-MM-DD` with missing parts as 0 / 1 (rolling
@@ -1446,11 +1444,14 @@ pub fn format_number(value: f64, locale: &str, style: NumberStyle) -> String {
         return "NaN".into();
     }
     let numbers = &data().numbers;
-    let key = if locale.is_empty() {
-        system_key(numbers, system_locale())
-    } else {
-        system_key(numbers, locale)
-    };
+    let key = system_key(
+        numbers,
+        if locale.is_empty() {
+            system_locale()
+        } else {
+            locale
+        },
+    );
     let n = &numbers[key];
     if value.is_infinite() {
         return signed(value, n, "∞".into());
@@ -1582,7 +1583,7 @@ pub fn format_pattern(dt: DateTime, pattern: &str, locale: CalendarLocale) -> St
         while i < chars.len() && chars[i] == c {
             i += 1;
         }
-        let mut len = i - start;
+        let len = i - start;
         // `do`: the ordinal day.
         if c == 'd' && len == 1 && chars.get(i) == Some(&'o') {
             out.push_str(&names.ordinal[dt.day() as usize - 1]);
@@ -1594,7 +1595,7 @@ pub fn format_pattern(dt: DateTime, pattern: &str, locale: CalendarLocale) -> St
         let month = dt.month() as usize - 1;
         let weekday = dt.weekday().to_sunday_zero_offset() as usize;
         match c {
-            'y' => out.push_str(&pad(dt.year().into(), if len == 2 { 2 } else { len })),
+            'y' => out.push_str(&pad(dt.year().into(), len)),
             'M' if len >= 4 => out.push_str(&names.MMMM[month]),
             'M' if len == 3 => out.push_str(&names.MMM[month]),
             'M' => out.push_str(&pad(dt.month().into(), len)),
@@ -1614,10 +1615,7 @@ pub fn format_pattern(dt: DateTime, pattern: &str, locale: CalendarLocale) -> St
             'P' if len == 4 => out.push_str(&format_pattern(dt, &names.PPPP, locale)),
             _ => {
                 debug_assert!(false, "date-fns token {c}{len}");
-                while len > 0 {
-                    out.push(c);
-                    len -= 1;
-                }
+                out.extend(std::iter::repeat_n(c, len));
             }
         }
     }

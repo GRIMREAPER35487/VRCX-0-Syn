@@ -1667,6 +1667,89 @@ fn pointer_tracker<T: 'static>(entity: &Entity<DataTableState<T>>) -> impl IntoE
     .size_0()
 }
 
+/// Writes the surface's width into `cell` (a new width draws again), for the
+/// stretch column.
+fn surface_measure(cell: Rc<std::cell::Cell<f32>>) -> impl IntoElement + Styled {
+    canvas(
+        move |bounds, window, _| {
+            let w = crate::scale::css(bounds.size.width);
+            if (cell.get() - w).abs() > 0.5 {
+                cell.set(w);
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+}
+
+/// One header cell: `content`, then the grip, the resize handle and the
+/// column menu around it. Returns the cell's width with it.
+#[allow(clippy::too_many_arguments)]
+fn header_cell<T: 'static>(
+    id: &ElementId,
+    v: &View<T>,
+    c: usize,
+    content: AnyElement,
+    can_reorder: bool,
+    (resizing, dragging): (Option<usize>, Option<ColumnDrag>),
+    fade: f32,
+    entity: &Entity<DataTableState<T>>,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> (f32, AnyElement) {
+    let group: SharedString = format!("{id}-head-{c}").into();
+    let grip = (v.columns[c].movable && can_reorder).then(|| {
+        let lifted = dragging.is_some_and(|d| d.column == c && d.active);
+        grip(id, c, &group, lifted, entity, p, window, cx).into_any_element()
+    });
+    let cell = cell_box(v.widths[c], v.density.pad_x)
+        .id(ElementId::NamedChild(
+            Arc::new(id.clone()),
+            format!("head-{c}").into(),
+        ))
+        .group(group)
+        .relative()
+        .h(px(v.density.header))
+        .flex()
+        .items_center()
+        .child(
+            // `flex min-w-0 items-center gap-2 pr-2` > head content
+            // (`flex-1 gap-1.5`): the label, then the grip.
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .pr(px(8.))
+                .w_full()
+                .min_w(px(0.))
+                .relative()
+                .top(px(XS_NUDGE))
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .items_center()
+                        .gap(px(6.))
+                        .child(div().min_w(px(0.)).child(content))
+                        .children(grip),
+                ),
+        )
+        .child(resize_handle(
+            id,
+            c,
+            resizing == Some(c),
+            fade,
+            entity,
+            p,
+            window,
+            cx,
+        ));
+    let menu = column_menu(id, c, entity).child_of(cell);
+    (v.widths[c], menu.into_any_element())
+}
+
 /// `VirtualListColumnHeader` (the header strip of the feed and friend log
 /// live lists): each visible column's label with its grip (drag to
 /// reorder), resize line and column menu, on the table's own state, so the
@@ -1699,72 +1782,25 @@ pub(crate) fn live_header<T: 'static>(
     let can_reorder = entity.read(cx).can_reorder();
     let mut header_cells = Vec::new();
     for &c in &v.visible {
-        let col = &v.columns[c];
-        let group: SharedString = format!("{id}-head-{c}").into();
-        let grip = (col.movable && can_reorder).then(|| {
-            let lifted = dragging.is_some_and(|d| d.column == c && d.active);
-            grip(id, c, &group, lifted, entity, &p, window, cx).into_any_element()
-        });
-        let cell = cell_box(v.widths[c], v.density.pad_x)
-            .id(ElementId::NamedChild(
-                Arc::new(id.clone()),
-                format!("head-{c}").into(),
-            ))
-            .group(group)
-            .relative()
-            .h(px(v.density.header))
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .pr(px(8.))
-                    .w_full()
-                    .min_w(px(0.))
-                    .relative()
-                    .top(px(XS_NUDGE))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .items_center()
-                            .gap(px(6.))
-                            .child(div().min_w(px(0.)).child(col.label.clone()))
-                            .children(grip),
-                    ),
-            )
-            .child(resize_handle(
-                id,
-                c,
-                resizing == Some(c),
-                fades[c].0,
-                entity,
-                &p,
-                window,
-                cx,
-            ));
-        let menu = column_menu(id, c, entity, cx).child_of(cell);
-        header_cells.push((v.widths[c], menu.into_any_element()));
+        let content = v.columns[c].label.clone().into_any_element();
+        header_cells.push(header_cell(
+            id,
+            &v,
+            c,
+            content,
+            can_reorder,
+            (resizing, dragging),
+            fades[c].0,
+            entity,
+            &p,
+            window,
+            cx,
+        ));
     }
     let header_cells = lay_out_cells(header_cells, &v.drag);
-    let measure = {
-        let cell = entity.read(cx).surface_width.clone();
-        canvas(
-            move |bounds, window, _| {
-                let w = crate::scale::css(bounds.size.width);
-                if (cell.get() - w).abs() > 0.5 {
-                    cell.set(w);
-                    window.refresh();
-                }
-            },
-            |_, _, _, _| {},
-        )
+    let measure = surface_measure(entity.read(cx).surface_width.clone())
         .absolute()
-        .size_full()
-    };
+        .size_full();
     layout_menu(
         ContextMenu::new(
             keyed(id, "header-menu"),
@@ -1858,56 +1894,19 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             } else {
                 div().child(col.label.clone()).into_any_element()
             };
-            let group: SharedString = format!("{id}-head-{c}").into();
-            let grip = (col.movable && can_reorder).then(|| {
-                let lifted = dragging.is_some_and(|d| d.column == c && d.active);
-                grip(&id, c, &group, lifted, &entity, &p, window, cx).into_any_element()
-            });
-            let cell = cell_box(v.widths[c], v.density.pad_x)
-                .id(ElementId::NamedChild(
-                    Arc::new(id.clone()),
-                    format!("head-{c}").into(),
-                ))
-                .group(group)
-                .relative()
-                .h(px(v.density.header))
-                .flex()
-                .items_center()
-                .child(
-                    // `flex min-w-0 items-center gap-2 pr-2` > head content
-                    // (`flex-1 gap-1.5`): the label, then the grip.
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .pr(px(8.))
-                        .w_full()
-                        .min_w(px(0.))
-                        .relative()
-                        .top(px(XS_NUDGE))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_1()
-                                .min_w(px(0.))
-                                .items_center()
-                                .gap(px(6.))
-                                .child(div().min_w(px(0.)).child(content))
-                                .children(grip),
-                        ),
-                )
-                .child(resize_handle(
-                    &id,
-                    c,
-                    resizing == Some(c),
-                    fades[c].0,
-                    &entity,
-                    &p,
-                    window,
-                    cx,
-                ));
-            let menu = column_menu(&id, c, &entity, cx).child_of(cell);
-            header_cells.push((v.widths[c], menu.into_any_element()));
+            header_cells.push(header_cell(
+                &id,
+                &v,
+                c,
+                content,
+                can_reorder,
+                (resizing, dragging),
+                fades[c].0,
+                &entity,
+                &p,
+                window,
+                cx,
+            ));
         }
         let head_gutter = look.select.as_ref().map(|sel| {
             let selected_rows = look
@@ -1998,7 +1997,6 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 window.request_animation_frame();
             }
             let e = entity.clone();
-            let look = look;
             let pal = p.clone();
             let rows = list(list_state.clone(), move |position, window, cx| {
                 let (v, open) = {
@@ -2159,19 +2157,10 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 // Measures the surface for the stretch column; a new width
                 // draws again.
                 let cell = entity.read(cx).surface_width.clone();
-                div().absolute().inset_0().child(
-                    canvas(
-                        move |bounds, window, _| {
-                            let w = crate::scale::css(bounds.size.width);
-                            if (cell.get() - w).abs() > 0.5 {
-                                cell.set(w);
-                                window.refresh();
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .size_full(),
-                )
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(surface_measure(cell).size_full())
             });
 
         let tracker = pointer_tracker(&entity);
@@ -2195,7 +2184,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             .child(surface)
             .child(tracker);
         root.style().refine(&self.style);
-        let pager = paged.then(|| pagination(&id, &entity, &self.page_sizes, &p, window, cx));
+        let pager = paged.then(|| pagination(&id, &entity, &self.page_sizes, cx));
         match self.footer_start {
             Some(start) => {
                 root = root.child(
@@ -2296,7 +2285,6 @@ fn column_menu<T: 'static>(
     table: &ElementId,
     column: usize,
     state: &Entity<DataTableState<T>>,
-    _: &App,
 ) -> ColumnMenu<T> {
     ColumnMenu {
         id: ElementId::NamedChild(Arc::new(table.clone()), format!("menu-{column}").into()),
@@ -2575,12 +2563,16 @@ fn sort_button<T: 'static>(
     let (fg, hover) = (p.get("muted-foreground"), p.get("foreground"));
     let dir = sort.filter(|(c, _)| *c == column).map(|(_, s)| s);
     let arrow = match dir {
-        Some(Sort::Asc) => {
-            icon("arrow-up", 14., fg).group_hover(group.clone(), move |s| s.text_color(hover))
-        }
-        Some(Sort::Desc) => {
-            icon("arrow-down", 14., fg).group_hover(group.clone(), move |s| s.text_color(hover))
-        }
+        Some(sort) => icon(
+            if sort == Sort::Asc {
+                "arrow-up"
+            } else {
+                "arrow-down"
+            },
+            14.,
+            fg,
+        )
+        .group_hover(group.clone(), move |s| s.text_color(hover)),
         None => icon("arrow-up-down", 14., fg).opacity(0.7),
     };
     let s = state.clone();
@@ -3127,9 +3119,7 @@ fn pagination<T: 'static>(
     table: &ElementId,
     state: &Entity<DataTableState<T>>,
     sizes: &[usize],
-    _: &Palette,
-    _: &mut Window,
-    cx: &mut App,
+    cx: &App,
 ) -> impl IntoElement {
     let s = state.read(cx);
     let (page, pages, size) = (s.page, s.page_count(), s.page_size);

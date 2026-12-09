@@ -191,10 +191,7 @@ impl Settings {
             interval_days: value.get("autoIntervalDays")?.as_u64()? as u8,
             retain_extra: value.get("autoRetainExtra")?.as_u64()? as u8,
             target_dir: value.get("autoTargetDir")?.as_str()?.to_string(),
-            last_auto_at: value
-                .get("lastAutoAt")
-                .and_then(Value::as_str)
-                .map(str::to_string),
+            last_auto_at: string(value, "lastAutoAt"),
         })
     }
 }
@@ -869,14 +866,7 @@ impl ProfileBackupDialog {
         cx.notify();
         let this = cx.entity();
         confirm(
-            Confirm {
-                title: t("profile_backup.rollback_cleanup_confirm_title", cx).to_string(),
-                description: t("profile_backup.rollback_cleanup_confirm_description", cx)
-                    .to_string(),
-                confirm_text: t("profile_backup.clear_rollback", cx).to_string(),
-                cancel_text: t("common.actions.cancel", cx).to_string(),
-                destructive: true,
-            },
+            rollback_confirm(cx),
             move |ok, window, cx| {
                 if !ok {
                     this.update(cx, |d, cx| {
@@ -912,19 +902,12 @@ impl ProfileBackupDialog {
                         if let Some(state) = value.get("state") {
                             d.rollback = Some(rollback_of(state));
                         }
-                        if value.get("accepted").and_then(Value::as_bool) == Some(true) {
+                        if rollback_accepted(&value) {
                             dismiss_rollback_toast(cx);
                             let title = t("profile_backup.rollback_cleanup_succeeded", cx);
                             toast(ToastKind::Success, title, cx);
                         } else {
-                            let code = value
-                                .get("error")
-                                .and_then(|e| e.get("code"))
-                                .and_then(Value::as_str);
-                            let key = code.map_or("profile_backup.rollback_error.io", |code| {
-                                profile_restore_rollback_error_key(code)
-                            });
-                            toast(ToastKind::Error, t(key, cx), cx);
+                            toast(ToastKind::Error, t(rollback_failure_key(&value), cx), cx);
                         }
                     }
                     None => {
@@ -962,13 +945,7 @@ pub fn confirm_and_clear_rollback(session: &Entity<Session>, window: &mut Window
         return;
     };
     confirm(
-        Confirm {
-            title: t("profile_backup.rollback_cleanup_confirm_title", cx).to_string(),
-            description: t("profile_backup.rollback_cleanup_confirm_description", cx).to_string(),
-            confirm_text: t("profile_backup.clear_rollback", cx).to_string(),
-            cancel_text: t("common.actions.cancel", cx).to_string(),
-            destructive: true,
-        },
+        rollback_confirm(cx),
         move |ok, _, cx| {
             if !ok {
                 return;
@@ -981,12 +958,7 @@ pub fn confirm_and_clear_rollback(session: &Entity<Session>, window: &mut Window
                     })
                     .await;
                 cx.update(|cx| {
-                    let accepted = outcome
-                        .as_ref()
-                        .and_then(|o| o.get("accepted"))
-                        .and_then(Value::as_bool)
-                        == Some(true);
-                    if accepted {
+                    if outcome.as_ref().is_some_and(rollback_accepted) {
                         dismiss_rollback_toast(cx);
                         let title = t("profile_backup.rollback_cleanup_succeeded", cx);
                         toast(ToastKind::Success, title, cx);
@@ -994,12 +966,7 @@ pub fn confirm_and_clear_rollback(session: &Entity<Session>, window: &mut Window
                     }
                     let key = outcome
                         .as_ref()
-                        .and_then(|o| o.get("error"))
-                        .and_then(|e| e.get("code"))
-                        .and_then(Value::as_str)
-                        .map_or("profile_backup.rollback_error.io", |code| {
-                            profile_restore_rollback_error_key(code)
-                        });
+                        .map_or("profile_backup.rollback_error.io", rollback_failure_key);
                     toast(ToastKind::Error, t(key, cx), cx);
                 });
             })
@@ -1008,6 +975,41 @@ pub fn confirm_and_clear_rollback(session: &Entity<Session>, window: &mut Window
         window,
         cx,
     );
+}
+
+/// The confirmation shared by both `confirmAndClearRollback` entry points.
+fn rollback_confirm(cx: &App) -> Confirm {
+    Confirm {
+        title: t("profile_backup.rollback_cleanup_confirm_title", cx).to_string(),
+        description: t("profile_backup.rollback_cleanup_confirm_description", cx).to_string(),
+        confirm_text: t("profile_backup.clear_rollback", cx).to_string(),
+        cancel_text: t("common.actions.cancel", cx).to_string(),
+        destructive: true,
+    }
+}
+
+fn rollback_accepted(outcome: &Value) -> bool {
+    outcome.get("accepted").and_then(Value::as_bool) == Some(true)
+}
+
+/// The message key of a refused rollback cleanup.
+fn rollback_failure_key(outcome: &Value) -> &'static str {
+    outcome
+        .get("error")
+        .and_then(|e| e.get("code"))
+        .and_then(Value::as_str)
+        .map_or("profile_backup.rollback_error.io", |code| {
+            profile_restore_rollback_error_key(code)
+        })
+}
+
+/// The message key of a refused restore step (`failure.code`).
+fn restore_failure_of(outcome: &Value) -> &'static str {
+    outcome
+        .get("failure")
+        .and_then(|f| f.get("code"))
+        .and_then(Value::as_str)
+        .map_or("profile_backup.error.unknown", profile_restore_failure_key)
 }
 
 fn rollback_of(state: &Value) -> (u32, bool) {
@@ -1196,17 +1198,12 @@ impl ProfileBackupDialog {
                     .gap(px(12.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(title)
-                    .children(
-                        (running)
-                            .then_some(status.percent)
-                            .flatten()
-                            .map(|percent| {
-                                div()
-                                    .text_size(px(text::XS))
-                                    .text_color(p.get("muted-foreground"))
-                                    .child(format!("{percent}%"))
-                            }),
-                    ),
+                    .children(status.percent.filter(|_| running).map(|percent| {
+                        div()
+                            .text_size(px(text::XS))
+                            .text_color(p.get("muted-foreground"))
+                            .child(format!("{percent}%"))
+                    })),
             )
             .child(body)
             .into_any_element()
@@ -1686,12 +1683,7 @@ fn open_restore_flow(session: &Entity<Session>, path: PathBuf, window: &mut Wind
                     }
                     None => {
                         let key = match &outcome {
-                            Some(Ok(value)) => value
-                                .get("failure")
-                                .and_then(|f| f.get("code"))
-                                .and_then(Value::as_str)
-                                .map(profile_restore_failure_key)
-                                .unwrap_or("profile_backup.error.unknown"),
+                            Some(Ok(value)) => restore_failure_of(value),
                             _ => "profile_backup.restore_validation_failed",
                         };
                         host::close(RESTORE_DIALOG, window, cx);
@@ -1759,12 +1751,7 @@ impl RestoreFlow {
                     Some((_, false)) if accepted => {}
                     other => {
                         let key = match other {
-                            Some((outcome, _)) => outcome
-                                .get("failure")
-                                .and_then(|f| f.get("code"))
-                                .and_then(Value::as_str)
-                                .map(profile_restore_failure_key)
-                                .unwrap_or("profile_backup.error.unknown"),
+                            Some((outcome, _)) => restore_failure_of(&outcome),
                             None => "profile_backup.restore_request_failed",
                         };
                         host::set_busy(RESTORE_DIALOG, false, cx);
@@ -1950,8 +1937,7 @@ impl Render for RestoreFlow {
             }
         };
         let footer = matches!(self.flow, Flow::Confirm(_)).then(|| {
-            let (cancel, restore) = (cx.entity(), cx.entity());
-            let _ = cancel;
+            let restore = cx.entity();
             div()
                 .flex()
                 .justify_end()

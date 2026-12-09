@@ -39,6 +39,13 @@ pub struct Col {
     pub alpha: f32,
 }
 
+const TRANSPARENT: Col = Col {
+    l: 0.,
+    a: 0.,
+    b: 0.,
+    alpha: 0.,
+};
+
 fn srgb_to_linear(c: f32) -> f32 {
     if c <= 0.04045 {
         c / 12.92
@@ -126,12 +133,7 @@ enum MixSpace {
 fn mix_colors(space: MixSpace, a: Col, pa: f32, b: Col, pb: f32, alpha_scale: f32) -> Col {
     let alpha = (a.alpha * pa + b.alpha * pb).clamp(0., 1.);
     if alpha <= 0. {
-        return Col {
-            l: 0.,
-            a: 0.,
-            b: 0.,
-            alpha: 0.,
-        };
+        return TRANSPARENT;
     }
     // Premultiplied weights.
     let (wa, wb) = (a.alpha * pa / alpha, b.alpha * pb / alpha);
@@ -295,14 +297,7 @@ fn color_at(value: &str, vars: &HashMap<String, String>, depth: u8) -> Option<Co
         return parse_hex(value);
     }
     match value.to_ascii_lowercase().as_str() {
-        "transparent" => {
-            return Some(Col {
-                l: 0.,
-                a: 0.,
-                b: 0.,
-                alpha: 0.,
-            })
-        }
+        "transparent" => return Some(TRANSPARENT),
         "black" => return Some(Col::from_srgb(0., 0., 0., 1.)),
         "white" => return Some(Col::from_srgb(1., 1., 1., 1.)),
         _ => {}
@@ -1384,9 +1379,11 @@ fn is_image_value(value: &str) -> bool {
 }
 
 fn colour_value(value: &str) -> String {
-    match value.trim() {
-        v if v.eq_ignore_ascii_case("none") => "transparent".to_string(),
-        v => v.to_string(),
+    let value = value.trim();
+    if value.eq_ignore_ascii_case("none") {
+        "transparent".to_string()
+    } else {
+        value.to_string()
     }
 }
 
@@ -1692,6 +1689,19 @@ fn parse_decls(body: &str, report: &mut CssReport) -> Vec<Decl> {
     decls
 }
 
+fn push_rule(
+    rules: &mut Vec<Rule>,
+    media: &[Cond],
+    light: bool,
+    dark: bool,
+    spec: u32,
+    decls: Vec<Decl>,
+) {
+    let mut rule = Rule::new(light, dark, spec, decls);
+    rule.media = media.to_vec();
+    rules.push(rule);
+}
+
 fn parse_into(css: &str, media: &[Cond], rules: &mut Vec<Rule>, report: &mut CssReport) {
     let mut at = 0usize;
     while at < css.len() {
@@ -1754,14 +1764,10 @@ fn parse_into(css: &str, media: &[Cond], rules: &mut Vec<Rule>, report: &mut Css
                         handled.push(i);
                     }
                 }
-                let mut rule = Rule::new(light, dark, spec, out);
-                rule.media = media.to_vec();
-                rules.push(rule);
+                push_rule(rules, media, light, dark, spec, out);
             } else if let Some((light, dark, spec, surface)) = surface_info(selector) {
                 let out = surface_decls(surface, &decls, &mut handled);
-                let mut rule = Rule::new(light, dark, spec, out);
-                rule.media = media.to_vec();
-                rules.push(rule);
+                push_rule(rules, media, light, dark, spec, out);
             } else {
                 report.ignore_selector(selector);
             }

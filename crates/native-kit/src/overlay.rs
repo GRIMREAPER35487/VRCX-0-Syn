@@ -538,11 +538,7 @@ impl RenderOnce for Tooltip {
             deferred(
                 gpui_base::Positioner::side(trigger_bounds)
                     .placement(self.side)
-                    .align(match self.align {
-                        Align::Start => gpui_base::Align::Start,
-                        Align::Center => gpui_base::Align::Center,
-                        Align::End => gpui_base::Align::End,
-                    })
+                    .align(self.align.base())
                     .offset(px(4.))
                     .margin(px(0.))
                     .boundary(boundary)
@@ -707,6 +703,16 @@ pub enum Align {
     Start,
     Center,
     End,
+}
+
+impl Align {
+    fn base(self) -> gpui_base::Align {
+        match self {
+            Align::Start => gpui_base::Align::Start,
+            Align::Center => gpui_base::Align::Center,
+            Align::End => gpui_base::Align::End,
+        }
+    }
 }
 
 type ContentFn = Box<dyn FnOnce(Action, &mut Window, &mut App) -> AnyElement>;
@@ -1099,11 +1105,7 @@ impl RenderOnce for HoverCard {
             deferred(
                 gpui_base::Positioner::side(trigger_bounds)
                     .placement(self.side)
-                    .align(match self.align {
-                        Align::Start => gpui_base::Align::Start,
-                        Align::Center => gpui_base::Align::Center,
-                        Align::End => gpui_base::Align::End,
-                    })
+                    .align(self.align.base())
                     .offset(px(self.side_offset))
                     .margin(px(0.))
                     .boundary(boundary)
@@ -1749,10 +1751,11 @@ fn menu_surface(
                         }
                     }
                     "right" => {
-                        if let Some(i) = current.filter(|&i| selectable(&entries, i)) {
-                            if matches!(entries.get(i), Some(MenuEntry::Sub(_))) {
-                                open_sub(&key_state, i, true, window, cx);
-                            }
+                        if let Some(i) = current.filter(|&i| {
+                            selectable(&entries, i)
+                                && matches!(entries.get(i), Some(MenuEntry::Sub(_)))
+                        }) {
+                            open_sub(&key_state, i, true, window, cx);
                         }
                     }
                     "left" => {

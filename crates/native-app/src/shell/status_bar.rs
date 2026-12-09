@@ -7,8 +7,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use gpui::{
-    anchored, deferred, point, Anchor, Animation, AnimationExt, BoxShadow, Div, Keystroke,
-    Stateful, WeakEntity,
+    anchored, deferred, point, Anchor, Animation, AnimationExt, Div, Keystroke, Stateful,
+    WeakEntity,
 };
 use serde_json::{Map, Value};
 use vrcx_0_native_kit::components::{kbd, Button, ButtonSize, ButtonVariant};
@@ -17,7 +17,7 @@ use vrcx_0_native_kit::dates::{
 };
 use vrcx_0_native_kit::i18n::t_with;
 use vrcx_0_native_kit::overlay::{
-    popover_header, Align, ContextMenu, DropdownMenu, HoverCard, MenuEntry, SubMenu,
+    popover_header, ring_shadow_md, Align, ContextMenu, DropdownMenu, HoverCard, MenuEntry, SubMenu,
 };
 use vrcx_0_native_kit::panels::Toaster;
 use vrcx_0_runtime_host_desktop::notification::NotificationDoNotDisturbMode;
@@ -214,14 +214,11 @@ impl Shell {
             .hover(move |st| st.bg(hover))
             // A press outside the open popover closes it too, so this sets
             // the state the press started from, flipped.
-            .on_mouse_down(gpui::MouseButton::Left, {
-                let shell = shell;
-                move |_, _, cx| {
-                    let _ = shell.update(cx, |shell, cx| {
-                        shell.zoom_open = !open;
-                        cx.notify();
-                    });
-                }
+            .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.zoom_open = !open;
+                    cx.notify();
+                });
             })
             .child(t("status_bar.zoom", cx))
             .child(format_zoom(zoom))
@@ -613,31 +610,8 @@ fn set_zoom(session: &Entity<Session>, level: i64, cx: &mut App) -> i64 {
 }
 
 /// The popover's `ring-1 ring-foreground/10` and `shadow-md`.
-fn popover_shadow(p: &Palette) -> Vec<BoxShadow> {
-    let black = |a: f32| gpui::hsla(0., 0., 0., a);
-    vec![
-        BoxShadow {
-            color: black(0.1),
-            offset: point(px(0.), px(4.)),
-            blur_radius: px(3.),
-            spread_radius: px(-1.),
-            inset: false,
-        },
-        BoxShadow {
-            color: black(0.1),
-            offset: point(px(0.), px(2.)),
-            blur_radius: px(2.),
-            spread_radius: px(-2.),
-            inset: false,
-        },
-        BoxShadow {
-            color: p.alpha("foreground", 10.),
-            offset: point(px(0.), px(0.)),
-            blur_radius: px(0.),
-            spread_radius: px(1.),
-            inset: false,
-        },
-    ]
+fn popover_shadow(p: &Palette) -> Vec<gpui::BoxShadow> {
+    ring_shadow_md(p, true)
 }
 
 /// `ALERT_BLINK`: `dimBlink(dot, { opacity: .15, halfCycles: 6,
@@ -656,6 +630,15 @@ fn dot_color(active: bool, warn: bool, p: &Palette) -> Hsla {
         p.get("status-online")
     } else {
         p.alpha("muted-foreground", 40.)
+    }
+}
+
+/// The segment label colour: `content-tertiary`, 55% while not running.
+fn running_label_color(running: bool, p: &Palette) -> Hsla {
+    if running {
+        p.get("content-tertiary")
+    } else {
+        p.alpha("content-tertiary", 55.)
     }
 }
 
@@ -717,30 +700,7 @@ fn segment(
     clickable: bool,
     p: &Palette,
 ) -> Stateful<Div> {
-    let hover = p.get("muted");
-    let secondary = p.get("content-secondary");
-    div()
-        .id(id)
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .h(px(24.))
-        .px(px(8.))
-        .when(clickable, |el| {
-            el.cursor_pointer().hover(move |s| s.bg(hover))
-        })
-        .child(dot)
-        .child(div().flex_none().text_color(label_color).child(label))
-        .when_some(value, |el, value| {
-            el.child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .text_color(secondary)
-                    .child(value),
-            )
-        })
+    plain_segment(id, Some(dot), label, label_color, value, clickable, p)
 }
 
 /// `StatusSegment`'s `Tooltip`/`TooltipContent className="max-w-xs"`.
@@ -1069,11 +1029,7 @@ impl Shell {
     fn vrchat_segment(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let running = self.session.read(cx).game_running;
-        let label_color = if running {
-            p.get("content-tertiary")
-        } else {
-            p.alpha("content-tertiary", 55.)
-        };
+        let label_color = running_label_color(running, &p);
         let shell = cx.entity().downgrade();
         let session = self.session.clone();
         let seg = segment(
@@ -1150,15 +1106,10 @@ impl Shell {
     fn steamvr_segment(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let running = self.session.read(cx).steamvr_running;
-        let label_color = if running {
-            p.get("content-tertiary")
-        } else {
-            p.alpha("content-tertiary", 55.)
-        };
         segment(
             "sb-steamvr",
             "SteamVR".into(),
-            label_color,
+            running_label_color(running, &p),
             None,
             status_dot("sb-steamvr", dot_color(running, false, &p), None, false),
             false,
@@ -2131,21 +2082,15 @@ impl Shell {
                     });
                 }
             })
-            .on_mouse_down(gpui::MouseButton::Right, {
-                let shell = shell;
-                move |_, _, cx| {
-                    let _ = shell.update(cx, |shell, cx| {
-                        shell.isolation_open = true;
-                        cx.notify();
-                    });
-                }
+            .on_mouse_down(gpui::MouseButton::Right, move |_, _, cx| {
+                let _ = shell.update(cx, |shell, cx| {
+                    shell.isolation_open = true;
+                    cx.notify();
+                });
             })
-            .on_click({
-                let ctx = ctx;
-                move |_, _, cx| {
-                    if enabled {
-                        set_game_isolation(&ctx, false, failed.clone(), off_toast.clone(), cx);
-                    }
+            .on_click(move |_, _, cx| {
+                if enabled {
+                    set_game_isolation(&ctx, false, failed.clone(), off_toast.clone(), cx);
                 }
             });
         let card = status_card("sb-isolation-card", button, card, Self::card_labels(cx));
@@ -2302,14 +2247,11 @@ impl Shell {
                             },
                             ButtonVariant::Ghost,
                         )
-                        .on_click({
-                            let shell = shell;
-                            move |_, _, cx| {
-                                let _ = shell.update(cx, |shell, cx| {
-                                    shell.isolation_open = false;
-                                    cx.notify();
-                                });
-                            }
+                        .on_click(move |_, _, cx| {
+                            let _ = shell.update(cx, |shell, cx| {
+                                shell.isolation_open = false;
+                                cx.notify();
+                            });
                         }),
                     )
                     .child(
