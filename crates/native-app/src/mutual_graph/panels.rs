@@ -62,8 +62,7 @@ impl MutualGraphPage {
     // ---------------------------------------------------------------- HUD
 
     /// `MutualFriendsHud`.
-    pub(super) fn hud(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let _ = window;
+    pub(super) fn hud(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let progress = self.progress();
         let base_count = self.base.nodes.len();
@@ -932,7 +931,6 @@ impl MutualGraphPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let _ = window;
         if !self.settings_open {
             return None;
         }

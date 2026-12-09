@@ -564,13 +564,12 @@ fn export(d: &mut GroupDialog, all: bool, cx: &mut Context<GroupDialog>) {
         return;
     }
     let file_name = format!("{}_members.json", d.group_id);
+    d.members.exporting = true;
     if !all {
         let rows: Vec<Value> = visible_rows(d).into_iter().cloned().collect();
-        d.members.exporting = true;
         save_json(file_name, rows, cx);
         return;
     }
-    d.members.exporting = true;
     let request = d.members.request;
     let id = d.group_id.clone();
     d.run(
@@ -709,6 +708,11 @@ fn grid(id: ElementId, items: Vec<AnyElement>, window: &mut Window, cx: &mut App
                 .child(measure),
         )
         .into_any_element()
+}
+
+/// `toggled`'s `<viewMode>:<bucket key>`.
+fn scoped_key(friends_only: bool, key: &str) -> String {
+    format!("{}:{key}", if friends_only { "friends" } else { "all" })
 }
 
 /// `GroupMemberTile`.
@@ -923,8 +927,7 @@ pub(super) fn members_tab(
     };
     let friends_only = m.friends_only;
     let is_open = |toggled: &HashSet<String>, key: &str, count: usize| {
-        let scoped = format!("{}:{key}", if friends_only { "friends" } else { "all" });
-        toggled.contains(&scoped) == (count > AUTO_COLLAPSE_COUNT)
+        toggled.contains(&scoped_key(friends_only, key)) == (count > AUTO_COLLAPSE_COUNT)
     };
     let buckets: Vec<Bucket> = all_buckets
         .into_iter()
@@ -1079,11 +1082,7 @@ pub(super) fn members_tab(
                 base_count
             };
             let open = is_open(&m.toggled, &bucket.key, count);
-            let scoped = format!(
-                "{}:{}",
-                if friends_only { "friends" } else { "all" },
-                bucket.key
-            );
+            let scoped = scoped_key(friends_only, &bucket.key);
             let on_toggle = this.clone();
             let header = div()
                 .id(("group-members-bucket", index))

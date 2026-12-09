@@ -203,6 +203,14 @@ fn local_game_location(roster: &Roster, id: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The friend ids of a favourite group key (remote, or `local:<id>`).
+fn group_members<'a>(roster: &'a Roster, key: &str) -> Option<&'a Vec<String>> {
+    match key.strip_prefix("local:") {
+        Some(id) => roster.local_favorites.get(id),
+        None => roster.favorite_groups.get(key),
+    }
+}
+
 /// `buildSameInstanceFriendGroups` (`includeCurrentUser`): instances with
 /// two friends, or one in ours, the busiest first.
 fn same_instance_groups(
@@ -213,10 +221,7 @@ fn same_instance_groups(
     let mut groups: Vec<(String, Vec<Friend>)> = Vec::new();
     for friend in candidates {
         let time = roster.location_times.get(&friend.id);
-        let local = time
-            .filter(|t| t.source == "gameLog")
-            .map(|t| t.location.trim().to_string())
-            .unwrap_or_default();
+        let local = local_game_location(roster, &friend.id);
         if local.is_empty() && friend.presence.kind != Kind::Online {
             continue;
         }
@@ -297,11 +302,7 @@ impl Ctx<'_> {
         local.sort_by(|l, r| compare_favorite_groups(l, r, input.group_order));
 
         for (key, label) in remote.into_iter().chain(local) {
-            let members = match key.strip_prefix("local:") {
-                Some(id) => input.roster.local_favorites.get(id),
-                None => input.roster.favorite_groups.get(&key),
-            };
-            let in_group: Vec<Friend> = members
+            let in_group: Vec<Friend> = group_members(input.roster, &key)
                 .into_iter()
                 .flatten()
                 .filter_map(|id| by_id.get(trimmed(id)).map(|f| (*f).clone()))
@@ -373,11 +374,7 @@ pub fn derive(input: &Input) -> Derived {
     } else {
         let mut ids = HashSet::new();
         for key in &selected_keys {
-            let members = match key.strip_prefix("local:") {
-                Some(id) => roster.local_favorites.get(id),
-                None => roster.favorite_groups.get(key),
-            };
-            for id in members.into_iter().flatten() {
+            for id in group_members(roster, key).into_iter().flatten() {
                 let id = id.trim();
                 if !id.is_empty() {
                     ids.insert(id.to_string());

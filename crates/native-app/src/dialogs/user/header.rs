@@ -120,6 +120,14 @@ pub(super) fn status_state_key(kind: Kind, status: &str) -> &'static str {
     }
 }
 
+/// The first non-empty string among `keys` (`a || b || c`).
+fn first_s<'a>(v: Option<&'a Value>, keys: &[&str]) -> &'a str {
+    keys.iter()
+        .map(|k| s(v, k))
+        .find(|v| !v.is_empty())
+        .unwrap_or("")
+}
+
 /// `mergePreviousDisplayNames`: the profile's past names and the game
 /// log's, without the current name, newest first as given.
 pub(super) fn previous_names(d: &UserDialog) -> Vec<(String, String)> {
@@ -136,20 +144,8 @@ pub(super) fn previous_names(d: &UserDialog) -> Vec<(String, String)> {
             let (name, at) = match row {
                 Value::String(name) => (name.trim().to_string(), String::new()),
                 row => (
-                    [s(Some(row), "displayName"), s(Some(row), "name")]
-                        .into_iter()
-                        .find(|v| !v.is_empty())
-                        .unwrap_or("")
-                        .to_string(),
-                    [
-                        s(Some(row), "updated_at"),
-                        s(Some(row), "updatedAt"),
-                        s(Some(row), "date"),
-                    ]
-                    .into_iter()
-                    .find(|v| !v.is_empty())
-                    .unwrap_or("")
-                    .to_string(),
+                    first_s(Some(row), &["displayName", "name"]).to_string(),
+                    first_s(Some(row), &["updated_at", "updatedAt", "date"]).to_string(),
                 ),
             };
             if name.is_empty() || name == current || out.iter().any(|(n, _)| *n == name) {
@@ -578,22 +574,15 @@ fn media_badges(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> Option<A
         .iter()
         .enumerate()
         .filter_map(|(i, badge)| {
-            let image = ["badgeImageUrl", "imageUrl", "iconUrl", "image"]
-                .into_iter()
-                .map(|k| s(Some(badge), k))
-                .find(|v| !v.is_empty())
-                .map(|u| image_url(u, 128, &endpoint))
-                .unwrap_or_default();
-            let badge_id = [s(Some(badge), "badgeId"), s(Some(badge), "id")]
-                .into_iter()
-                .find(|v| !v.is_empty())
-                .unwrap_or("")
-                .to_string();
-            let raw_name = ["badgeName", "name"]
-                .into_iter()
-                .map(|k| s(Some(badge), k))
-                .find(|v| !v.is_empty())
-                .unwrap_or("");
+            let image = Some(first_s(
+                Some(badge),
+                &["badgeImageUrl", "imageUrl", "iconUrl", "image"],
+            ))
+            .filter(|u| !u.is_empty())
+            .map(|u| image_url(u, 128, &endpoint))
+            .unwrap_or_default();
+            let badge_id = first_s(Some(badge), &["badgeId", "id"]).to_string();
+            let raw_name = first_s(Some(badge), &["badgeName", "name"]);
             // `isRenderableBadge`.
             if image.is_empty() && raw_name.is_empty() && badge_id.is_empty() {
                 return None;
@@ -812,31 +801,20 @@ fn media(d: &UserDialog, window: &mut Window, cx: &mut App) -> AnyElement {
     .flatten();
     let banner_raw = match banner_type {
         "color" => "",
-        "avatarBanner" => [s(profile, "bannerUrl"), s(profile, "currentAvatarImageUrl")]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or(""),
-        _ => [s(profile, "bannerUrl"), s(profile, "bannerCustomUrl")]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or(""),
+        "avatarBanner" => first_s(profile, &["bannerUrl", "currentAvatarImageUrl"]),
+        _ => first_s(profile, &["bannerUrl", "bannerCustomUrl"]),
     };
-    let banner = if banner_raw.is_empty() {
-        String::new()
-    } else {
-        image_url(banner_raw, 1024, &endpoint)
+    let sized_url = |raw: &str, size: u32| {
+        if raw.is_empty() {
+            String::new()
+        } else {
+            image_url(raw, size, &endpoint)
+        }
     };
+    let banner = sized_url(banner_raw, 1024);
     let icon_raw = s(profile, "iconUrl");
-    let icon_url = if icon_raw.is_empty() {
-        String::new()
-    } else {
-        image_url(icon_raw, 512, &endpoint)
-    };
-    let banner_fallback = if icon_raw.is_empty() {
-        String::new()
-    } else {
-        image_url(icon_raw, 1024, &endpoint)
-    };
+    let icon_url = sized_url(icon_raw, 512);
+    let banner_fallback = sized_url(icon_raw, 1024);
     let initial = title
         .chars()
         .next()
@@ -1349,11 +1327,7 @@ fn title_row(
     let state_text = t(status_state_key(presence.kind, &status), cx);
     let dot = status_dot(&presence, &status, &p);
     let title = d.profile_title();
-    let copyable = [s(profile, "displayName"), s(profile, "username")]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
-        .to_string();
+    let copyable = first_s(profile, &["displayName", "username"]).to_string();
     let show_nameplate = session
         .read(cx)
         .pref_bool("showUserDialogNameplateEffect", true);

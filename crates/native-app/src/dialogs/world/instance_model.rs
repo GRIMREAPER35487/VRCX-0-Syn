@@ -92,10 +92,7 @@ pub(super) fn resolve_after_create(requested: bool, game_running: bool) -> After
 }
 
 fn text(v: Option<&Value>, key: &str) -> String {
-    match v.and_then(|v| v.get(key)) {
-        Some(Value::String(s)) => s.trim().to_string(),
-        _ => String::new(),
-    }
+    crate::entity::json::s(v, key).to_string()
 }
 
 fn first(values: impl IntoIterator<Item = String>) -> String {
@@ -267,11 +264,7 @@ pub(super) fn build_legacy_created(
     } else {
         sanitized
     };
-    let access_type = if form.access_type.is_empty() {
-        "public".to_string()
-    } else {
-        form.access_type.clone()
-    };
+    let access_type = or_default(&form.access_type, "public");
     let instance_id = legacy_instance_tag(
         &instance_name,
         &legacy_user_id,

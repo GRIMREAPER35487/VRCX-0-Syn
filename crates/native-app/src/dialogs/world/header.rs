@@ -665,14 +665,7 @@ pub(super) fn header(
     let preview_url = if raw_image.is_empty() {
         String::new()
     } else {
-        image_url(
-            [s(world, "imageUrl"), raw_image]
-                .into_iter()
-                .find(|v| !v.is_empty())
-                .unwrap_or(""),
-            1024,
-            &endpoint,
-        )
+        image_url(raw_image, 1024, &endpoint)
     };
     let media = {
         let preview_title = title.clone();
@@ -705,7 +698,8 @@ pub(super) fn header(
 
     // The name row.
     let is_home = d.is_home_world(cx);
-    let private = !b_labs(world) && s(world, "releaseStatus") == "private";
+    let labs = b_labs(world);
+    let private = !labs && s(world, "releaseStatus") == "private";
     let author_id = s(world, "authorId").to_string();
     let author_name = s(world, "authorName").to_string();
     let name_el = if name.is_empty() {
@@ -782,7 +776,7 @@ pub(super) fn header(
     // The warning chips.
     let tags = visible_tags(world, cx);
     let mut chips: Vec<String> = Vec::new();
-    if b_labs(world) {
+    if labs {
         chips.push(t("dialog.world.tags.labs", cx).to_string());
     }
     chips.extend(tags.warnings.iter().map(|(_, l)| l.clone()));
@@ -820,18 +814,20 @@ pub(super) fn header(
         0
     };
     let count = |n: f64| (n > 0.).then(|| (compact_number(n), group_digits(n as i64)));
+    let public_count = num(world, "publicOccupants") as i64;
+    let private_count = num(world, "privateOccupants") as i64;
     let split = format!(
         "{} \u{b7} {}",
         t_count(
             "dialog.world.instances.public_count",
-            num(world, "publicOccupants") as i64,
-            &[("count", (num(world, "publicOccupants") as i64).to_string())],
+            public_count,
+            &[("count", public_count.to_string())],
             cx
         ),
         t_count(
             "dialog.world.instances.private_count",
-            num(world, "privateOccupants") as i64,
-            &[("count", (num(world, "privateOccupants") as i64).to_string())],
+            private_count,
+            &[("count", private_count.to_string())],
             cx
         ),
     );

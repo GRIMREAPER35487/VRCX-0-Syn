@@ -401,6 +401,9 @@ pub fn normalize_metadata(metadata: &Value, extra: &Value) -> NormalizedMetadata
     };
     let world = source.get("world").filter(|w| w.is_object());
     let author = source.get("author").filter(|a| a.is_object());
+    let field = |object: Option<&Value>, key: &str| {
+        object.map(|o| string_value(o.get(key))).unwrap_or_default()
+    };
     let players = source
         .get("players")
         .and_then(Value::as_array)
@@ -425,24 +428,12 @@ pub fn normalize_metadata(metadata: &Value, extra: &Value) -> NormalizedMetadata
         next_file_path: string_value(extra.get("nextFilePath")),
         next_folder_path: string_value(extra.get("nextFolderPath")),
         resolution: string_value(extra.get("resolution")),
-        file_size_bytes: extra
-            .get("fileSizeBytes")
-            .and_then(Value::as_f64)
-            .map(|n| n as i64)
-            .unwrap_or(0),
-        world_id: world.map(|w| string_value(w.get("id"))).unwrap_or_default(),
-        world_name: world
-            .map(|w| string_value(w.get("name")))
-            .unwrap_or_default(),
-        world_instance_id: world
-            .map(|w| string_value(w.get("instanceId")))
-            .unwrap_or_default(),
-        author_id: author
-            .map(|a| string_value(a.get("id")))
-            .unwrap_or_default(),
-        author_name: author
-            .map(|a| string_value(a.get("displayName")))
-            .unwrap_or_default(),
+        file_size_bytes: finite_number(extra.get("fileSizeBytes")).unwrap_or(0),
+        world_id: field(world, "id"),
+        world_name: field(world, "name"),
+        world_instance_id: field(world, "instanceId"),
+        author_id: field(author, "id"),
+        author_name: field(author, "displayName"),
         players,
         note: string_value(source.get("note")),
         application: string_value(source.get("application")),
@@ -896,10 +887,9 @@ pub fn build_grid_rows(
                 key: format!("screenshot-gallery-section:{}", section.key),
                 top,
                 height: SECTION_HEADER_HEIGHT,
-                kind: GridRowKind::Header(section.clone()),
+                kind: GridRowKind::Header(section),
             });
             top += SECTION_HEADER_HEIGHT;
-            let _ = &section;
         }
         let mut index = start;
         while index < end {

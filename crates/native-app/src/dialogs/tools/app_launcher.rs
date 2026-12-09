@@ -339,6 +339,13 @@ impl AppLauncherDialog {
             .unwrap_or(&[])
     }
 
+    fn runs(&self) -> &[Run] {
+        self.snapshot
+            .as_ref()
+            .map(|s| s.runs.as_slice())
+            .unwrap_or(&[])
+    }
+
     /// The first read, then a read every two seconds.
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
@@ -441,7 +448,7 @@ impl AppLauncherDialog {
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = backend
-                .call(move |h| call(h))
+                .call(call)
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = this.update_in(cx, |d, window, cx| {
@@ -755,11 +762,7 @@ impl AppLauncherDialog {
     fn table(&self, height: f32, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let entries = self.entries().to_vec();
-        let runs: &[Run] = self
-            .snapshot
-            .as_ref()
-            .map(|s| s.runs.as_slice())
-            .unwrap_or(&[]);
+        let runs = self.runs();
         if entries.is_empty() {
             let this = cx.entity();
             let mut empty = Empty::new(if self.loading {
@@ -970,12 +973,7 @@ impl AppLauncherDialog {
                 )
                 .into_any_element();
         };
-        let runs: &[Run] = self
-            .snapshot
-            .as_ref()
-            .map(|s| s.runs.as_slice())
-            .unwrap_or(&[]);
-        let run = active_run_for_entry(runs, &entry.id).cloned();
+        let run = active_run_for_entry(self.runs(), &entry.id).cloned();
         let saving = self.saving;
         let steam = entry.kind == AppLauncherEntryKind::SteamApp;
         let local = entry.kind == AppLauncherEntryKind::LocalApp;
@@ -1309,7 +1307,6 @@ fn toggle_field(
 
 impl Render for AppLauncherDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme(cx).palette().clone();
         let viewport = window.viewport_size();
         // `max-h-[85vh]` less the header, the dialog padding and the
         // switch row.
@@ -1356,7 +1353,6 @@ impl Render for AppLauncherDialog {
             );
         let table = self.table(height, cx);
         let details = self.details(height, cx);
-        let _ = &p;
         div()
             .flex()
             .flex_col()

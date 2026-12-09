@@ -7,6 +7,8 @@
 use serde_json::{json, Map, Value};
 use vrcx_0_native_kit::dates::{format_number, NumberStyle};
 
+use crate::entity::json::truthy;
+
 pub const EMPTY: &str = "\u{2014}";
 
 /// `PERFORMANCE_RANKS`.
@@ -469,15 +471,19 @@ pub struct Request {
     pub variant: String,
 }
 
+/// The length of the leading run of `[0-9A-Za-z-]`.
+fn id_len(text: &str) -> usize {
+    text.find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .unwrap_or(text.len())
+}
+
 /// `extractFileId`: the first `file_[0-9A-Za-z-]+`.
 fn extract_file_id(text: &str) -> &str {
     let mut from = 0;
     while let Some(found) = text[from..].find("file_") {
         let start = from + found;
         let rest = &text[start + 5..];
-        let len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .unwrap_or(rest.len());
+        let len = id_len(rest);
         if len > 0 {
             return &text[start..start + 5 + len];
         }
@@ -492,11 +498,9 @@ fn extract_file_version(text: &str) -> &str {
     while let Some(found) = text[from..].find("/file_") {
         let after = from + found + 6;
         let rest = &text[after..];
-        let id_len = rest
-            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-            .unwrap_or(rest.len());
-        if id_len > 0 && rest[id_len..].starts_with('/') {
-            let digits = &rest[id_len + 1..];
+        let len = id_len(rest);
+        if len > 0 && rest[len..].starts_with('/') {
+            let digits = &rest[len + 1..];
             let n = digits
                 .find(|c: char| !c.is_ascii_digit())
                 .unwrap_or(digits.len());
@@ -633,13 +637,7 @@ fn format_mib(value: Option<&Value>) -> String {
 /// `formatFileAnalysis`: the whole reply, plus the display sizes.
 pub fn format_file_analysis(json: &Value) -> Option<Value> {
     let reply = json.as_object()?;
-    let success = match reply.get("success") {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Number(n)) => n.as_f64() != Some(0.),
-        Some(_) => true,
-    };
-    if !success {
+    if !reply.get("success").is_some_and(truthy) {
         return None;
     }
     let mut record = reply.clone();

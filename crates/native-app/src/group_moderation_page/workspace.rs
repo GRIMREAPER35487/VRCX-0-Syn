@@ -474,11 +474,7 @@ impl Workspace {
         if tab == Tab::Members {
             return self.members.rows.rows.clone();
         }
-        let rows = self
-            .tab_rows
-            .get(&tab)
-            .map(|r| r.rows.as_slice())
-            .unwrap_or_default();
+        let rows = self.loaded_rows(tab);
         let query = self
             .queries
             .get(&tab)
@@ -502,13 +498,17 @@ impl Workspace {
     pub(super) fn current_rows(&self) -> &[Value] {
         match self.active {
             Some(Tab::Members) => &self.members.rows.rows,
-            Some(tab) => self
-                .tab_rows
-                .get(&tab)
-                .map(|r| r.rows.as_slice())
-                .unwrap_or_default(),
+            Some(tab) => self.loaded_rows(tab),
             None => &[],
         }
+    }
+
+    /// The fetched rows of a non-members tab.
+    fn loaded_rows(&self, tab: Tab) -> &[Value] {
+        self.tab_rows
+            .get(&tab)
+            .map(|r| r.rows.as_slice())
+            .unwrap_or_default()
     }
 
     // ----------------------------------------------------------- Selection

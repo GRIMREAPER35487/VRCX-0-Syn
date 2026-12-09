@@ -20,6 +20,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::actions::{self, LaunchDialogTarget};
+use super::json::{self, s};
 use super::modal;
 use super::user::hex;
 use crate::roster::Place;
@@ -128,13 +129,6 @@ fn number(v: Option<&Value>) -> Option<f64> {
     .filter(|n| n.is_finite())
 }
 
-fn text_of<'a>(v: Option<&'a Value>, key: &str) -> &'a str {
-    v.and_then(|v| v.get(key))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-}
-
 /// `resolveInstanceSource`: the record with its `ref` under it.
 pub fn instance_source(instance: &Value) -> Option<Value> {
     let source = instance.as_object()?;
@@ -173,24 +167,15 @@ fn is_group_id(id: &str) -> bool {
 
 /// `hasGroupPermission`: the member's own permissions, or a role's.
 pub fn has_group_permission(group: Option<&Value>, permission: &str) -> bool {
-    let strings = |v: Option<&Value>| -> Vec<String> {
-        v.and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
     let Some(group) = group else {
         return false;
     };
-    let direct = strings(group.pointer("/myMember/permissions"));
+    let member = group.get("myMember");
+    let direct = json::strings(member, "permissions");
     if direct.iter().any(|p| p == "*" || p == permission) {
         return true;
     }
-    let role_ids = strings(group.pointer("/myMember/roleIds"));
+    let role_ids = json::strings(member, "roleIds");
     group
         .get("roles")
         .and_then(Value::as_array)
@@ -202,7 +187,7 @@ pub fn has_group_permission(group: Option<&Value>, permission: &str) -> bool {
                 .is_some_and(|id| !id.is_empty() && role_ids.iter().any(|r| r == id))
         })
         .any(|role| {
-            strings(role.get("permissions"))
+            json::strings(Some(role), "permissions")
                 .iter()
                 .any(|p| p == "*" || p == permission)
         })
@@ -217,7 +202,7 @@ fn groups(instance: Option<&Value>) -> [Option<&Value>; 2] {
 
 /// `canCloseInstance`.
 pub fn can_close(instance: Option<&Value>, user_id: &str) -> bool {
-    let owner = text_of(instance, "ownerId");
+    let owner = s(instance, "ownerId");
     if owner.is_empty() || user_id.is_empty() {
         return false;
     }
@@ -230,7 +215,7 @@ pub fn can_close(instance: Option<&Value>, user_id: &str) -> bool {
 
 /// `canLinkInstanceCalendarEvent`.
 pub fn can_link_calendar(instance: Option<&Value>) -> bool {
-    is_group_id(text_of(instance, "ownerId"))
+    is_group_id(s(instance, "ownerId"))
         && groups(instance).iter().any(|g| {
             has_group_permission(*g, "group-instance-manage")
                 && has_group_permission(*g, "group-instance-calendar-link")
@@ -239,7 +224,7 @@ pub fn can_link_calendar(instance: Option<&Value>) -> bool {
 
 /// `canRenameInstance`.
 pub fn can_rename(instance: Option<&Value>, user_id: &str) -> bool {
-    let owner = text_of(instance, "ownerId");
+    let owner = s(instance, "ownerId");
     if owner.is_empty() || user_id.is_empty() {
         return false;
     }
@@ -371,17 +356,9 @@ impl LanguageRow {
 /// `instanceLanguageRows`.
 pub fn language_rows(instance: Option<&Value>, name: &dyn Fn(&str) -> String) -> Vec<LanguageRow> {
     let strings = |k: &str| -> Vec<String> {
-        instance
-            .and_then(|i| i.get(k))
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .filter(|s| !s.trim().is_empty())
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
+        let mut all = json::strings(instance, k);
+        all.retain(|s| !s.trim().is_empty());
+        all
     };
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     let specific = |code: &String| !same(code, "mul");
@@ -1044,7 +1021,7 @@ impl RenderOnce for InstanceActionBar {
                 session.clone(),
                 endpoint.clone(),
             );
-            let current_name = text_of(info_ref, "displayName").to_string();
+            let current_name = s(info_ref, "displayName").to_string();
             buttons.push(action_button(
                 child_id(&id, "rename"),
                 self.variant,
@@ -1116,9 +1093,9 @@ impl RenderOnce for InstanceActionBar {
             let linked_state = state.clone();
             let (location, group) = (
                 target.instance_location.clone(),
-                text_of(info_ref, "ownerId").to_string(),
+                s(info_ref, "ownerId").to_string(),
             );
-            let current = text_of(info_ref, "calendarEntryId").to_string();
+            let current = s(info_ref, "calendarEntryId").to_string();
             buttons.push(action_button(
                 child_id(&id, "calendar"),
                 self.variant,
@@ -1293,7 +1270,7 @@ impl RenderOnce for InstanceActionBar {
             }
             let close_label = t("dialog.instance.action.close_instance", cx);
             let close_button = (self.show_info && closable).then(|| {
-                let closed = !text_of(info_ref, "closedAt").is_empty();
+                let closed = !s(info_ref, "closedAt").is_empty();
                 let (location, state, session, endpoint) = (
                     target.instance_location.clone(),
                     state.clone(),
@@ -1380,27 +1357,26 @@ impl RenderOnce for InstanceActionBar {
                     .content(move |_, cx| info_tooltip(info.as_ref(), joined_at_ms, cx))
                     .into_any_element()
             });
-            let calendar_id = text_of(info_ref, "calendarEntryId");
-            let calendar_marker = (self.show_info
-                && !calendar_id.is_empty()
-                && !text_of(info_ref, "ownerId").is_empty())
-            .then(|| {
-                // `InstanceCalendarEventMarker`.
-                crate::dialogs::calendar_link::marker::CalendarEventMarker::new(
-                    child_id(&id, "calendar-event"),
-                    text_of(info_ref, "ownerId"),
-                    info_ref
-                        .and_then(|i| i.pointer("/group/name"))
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                    calendar_id,
-                    info_ref
-                        .and_then(|i| i.pointer("/group/myMember"))
-                        .is_some_and(|m| !m.is_null() && m != &Value::Bool(false)),
-                )
-                .color(muted)
-                .into_any_element()
-            });
+            let calendar_id = s(info_ref, "calendarEntryId");
+            let calendar_marker =
+                (self.show_info && !calendar_id.is_empty() && !s(info_ref, "ownerId").is_empty())
+                    .then(|| {
+                        // `InstanceCalendarEventMarker`.
+                        crate::dialogs::calendar_link::marker::CalendarEventMarker::new(
+                            child_id(&id, "calendar-event"),
+                            s(info_ref, "ownerId"),
+                            info_ref
+                                .and_then(|i| i.pointer("/group/name"))
+                                .and_then(Value::as_str)
+                                .unwrap_or_default(),
+                            calendar_id,
+                            info_ref
+                                .and_then(|i| i.pointer("/group/myMember"))
+                                .is_some_and(|m| !m.is_null() && m != &Value::Bool(false)),
+                        )
+                        .color(muted)
+                        .into_any_element()
+                    });
             (info_summary.is_some() || close_button.is_some() || calendar_marker.is_some()).then(
                 || {
                     div()
@@ -1443,22 +1419,13 @@ fn info_tooltip(instance: Option<&Value>, joined_at_ms: f64, cx: &mut App) -> An
     let platform = |k: &str| {
         number(instance.and_then(|i| i.pointer(&format!("/platforms/{k}")))).unwrap_or(0.)
     };
-    let closed_at = text_of(instance, "closedAt").to_string();
+    let closed_at = s(instance, "closedAt").to_string();
     let prefs = cx
         .try_global::<super::AppSession>()
         .map(|s| super::text::date_prefs(s.0.read(cx)))
         .unwrap_or_else(|| vrcx_0_native_kit::dates::DatePrefs::new("en"));
-    let disabled: Vec<String> = instance
-        .and_then(|i| i.get("$disabledContentSettings"))
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut disabled = json::strings(instance, "$disabledContentSettings");
+    disabled.retain(|s| !s.is_empty());
     let languages = language_rows(instance, &|key| language_name(key, cx));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

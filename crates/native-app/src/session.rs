@@ -12,6 +12,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::theme::{set_mode, Mode};
 
 use crate::backend::{Backend, Event};
+use crate::entity::json;
 use crate::nav::{self, MenuItem};
 use crate::roster::Roster;
 
@@ -195,8 +196,6 @@ pub fn now_ms() -> f64 {
         .unwrap_or(0.)
 }
 
-/// `instanceLocationKey`: `world:instance` for a real instance.
-/// `clampSidePanelWidth`.
 /// `normalizeNavWidth`: 64..480, else 240.
 pub fn normalize_nav_width(width: Option<f32>) -> f32 {
     match width {
@@ -205,6 +204,7 @@ pub fn normalize_nav_width(width: Option<f32>) -> f32 {
     }
 }
 
+/// `clampSidePanelWidth`.
 pub fn clamp_side_panel_width(width: Option<f32>) -> f32 {
     match width {
         Some(w) if w.is_finite() => w.clamp(240., 700.),
@@ -212,13 +212,13 @@ pub fn clamp_side_panel_width(width: Option<f32>) -> f32 {
     }
 }
 
+/// `instanceLocationKey`: `world:instance` for a real instance.
 pub fn instance_location_key(location: &str) -> Option<String> {
     let place = crate::roster::Place::parse(location.trim());
     (place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty())
         .then(|| format!("{}:{}", place.world_id, place.instance_id))
 }
 
-/// `epochMs`: a number, or a date string, as ms; 0 when neither.
 /// `handleGameClientEvent`: a `notification` becomes a toast (title, message
 /// as the description). The other kinds have no native surface.
 fn game_client_toast(payload: &Value, cx: &mut App) {
@@ -405,6 +405,7 @@ fn instance_closed_enabled(filters: &str) -> bool {
     list.is_empty() || list.iter().any(|f| f == "instance.closed")
 }
 
+/// `epochMs`: a number, or a date string, as ms; 0 when neither.
 fn epoch_ms(value: &Value) -> f64 {
     let ms = match value {
         Value::Number(n) => n.as_f64().unwrap_or(0.),
@@ -417,6 +418,24 @@ fn epoch_ms(value: &Value) -> f64 {
         ms
     } else {
         0.
+    }
+}
+
+/// A join's `world:instance` key and its time in ms; none for a place that
+/// is not a real instance or an unset time.
+fn instance_join(location: &str, joined_at: &Value) -> Option<(String, f64)> {
+    let key = instance_location_key(location)?;
+    let epoch = epoch_ms(joined_at);
+    (epoch != 0.).then_some((key, epoch))
+}
+
+/// The toast title for a failed config read or write: the error's own
+/// message, else the `failure_key` text.
+fn failure_title(message: String, failure_key: &str, cx: &App) -> String {
+    if message.trim().is_empty() {
+        t(failure_key, cx).to_string()
+    } else {
+        message
     }
 }
 
@@ -506,12 +525,9 @@ impl Session {
 impl Session {
     /// `recordInstanceJoin`: keeps the first and the last join.
     pub fn record_instance_join(&mut self, location: &str, joined_at: &Value) {
-        let (Some(key), epoch) = (instance_location_key(location), epoch_ms(joined_at)) else {
+        let Some((key, epoch)) = instance_join(location, joined_at) else {
             return;
         };
-        if epoch == 0. {
-            return;
-        }
         let first = self.joined_at.entry(key.clone()).or_insert(epoch);
         *first = first.min(epoch);
         let last = self.last_joined_at.entry(key).or_insert(epoch);
@@ -551,15 +567,11 @@ impl Session {
                 // `setInstanceJoinHistory` keeps the earliest per key.
                 let mut joined = std::collections::HashMap::new();
                 for row in rows {
-                    let (Some(key), epoch) = (
-                        instance_location_key(&row.location),
-                        epoch_ms(&Value::String(row.created_at)),
-                    ) else {
+                    let Some((key, epoch)) =
+                        instance_join(&row.location, &Value::String(row.created_at))
+                    else {
                         continue;
                     };
-                    if epoch == 0. {
-                        continue;
-                    }
                     let first = joined.entry(key).or_insert(epoch);
                     *first = f64::min(*first, epoch);
                 }
@@ -598,23 +610,13 @@ impl Session {
     /// How much longer `user_id` counts as just come online
     /// (`useRecentlyOnline`).
     pub fn recently_online(&self, user_id: &str) -> Option<std::time::Duration> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as f64)
-            .unwrap_or(0.);
-        crate::entity::user::recently_online(self.online_at.get(user_id).copied(), now)
+        crate::entity::user::recently_online(self.online_at.get(user_id).copied(), now_ms())
     }
 
     /// `setFavoritesSnapshot`: the roster's favourites and the group labels.
     pub fn apply_favorites_snapshot(&mut self, snapshot: &Value) {
         self.roster.apply_favorites(snapshot);
-        let text = |g: &Value, k: &str| {
-            g.get(k)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        };
+        let text = |g: &Value, k: &str| json::s(Some(g), k).to_string();
         let list = |k: &str| -> Vec<Value> {
             snapshot
                 .get(k)
@@ -697,12 +699,17 @@ impl Session {
             writes.push(("VRCX_dashboardConfigs", dashboards.clone()));
             self.dashboards_raw = dashboards;
         }
+        self.rebuild_nav(cx);
+        self.set_config_or(writes, failure_key, cx);
+        cx.notify();
+    }
+
+    /// Rebuilds the nav menu from the stored layout and dashboards.
+    fn rebuild_nav(&mut self, cx: &App) {
         let center = self.pref_str("notificationLayout") == "notification-center";
         self.nav = nav::load(&self.nav_layout_raw, &self.dashboards_raw, center, |k| {
             t(k, cx).to_string()
         });
-        self.set_config_or(writes, failure_key, cx);
-        cx.notify();
     }
 
     /// Writes config values (`configRepository.setString`), off the UI. A
@@ -739,11 +746,7 @@ impl Session {
                     if crate::dialogs::system::report_sqlite_error(&message, cx) {
                         return;
                     }
-                    let title = if message.trim().is_empty() {
-                        t(failure_key, cx).to_string()
-                    } else {
-                        message
-                    };
+                    let title = failure_title(message, failure_key, cx);
                     crate::entity::actions::toast(ToastKind::Error, title, cx);
                 });
             }
@@ -790,11 +793,7 @@ impl Session {
                         });
                     }
                     Err(message) => {
-                        let title = if message.trim().is_empty() {
-                            t(failure_key, cx).to_string()
-                        } else {
-                            message
-                        };
+                        let title = failure_title(message, failure_key, cx);
                         crate::entity::actions::toast(ToastKind::Error, title, cx);
                     }
                 }
@@ -852,18 +851,17 @@ impl Session {
                             // `loadPreferenceSnapshot` failing: the settings
                             // stay at their defaults.
                             s.preferences = Value::Null;
-                            let title = if message.trim().is_empty() {
-                                t("view.settings.toast.failed_to_load_settings", cx).to_string()
-                            } else {
-                                message
-                            };
+                            let title = failure_title(
+                                message,
+                                "view.settings.toast.failed_to_load_settings",
+                                cx,
+                            );
                             crate::entity::actions::toast(ToastKind::Error, title, cx);
                         }
                     }
-                    let center = s.pref_str("notificationLayout") == "notification-center";
-                    s.nav = nav::load(&layout, &dashboards, center, |k| t(k, cx).to_string());
                     s.nav_layout_raw = layout;
                     s.dashboards_raw = dashboards;
+                    s.rebuild_nav(cx);
                     s.nav_width = normalize_nav_width(nav_width.trim().parse().ok());
                     s.nav_collapsed = collapsed;
                     s.right_sidebar_open = right;
@@ -917,10 +915,7 @@ impl Session {
                         s.set_config(vec![("appLanguage", locale.to_string())], cx);
                     }
                     // The nav labels were built before the language was known.
-                    let center = s.pref_str("notificationLayout") == "notification-center";
-                    s.nav = nav::load(&s.nav_layout_raw, &s.dashboards_raw, center, |k| {
-                        t(k, cx).to_string()
-                    });
+                    s.rebuild_nav(cx);
                     cx.refresh_windows();
                     cx.notify();
                 });
@@ -1381,30 +1376,26 @@ impl Session {
 
     /// `handleRealtimeInstanceQueueProjection`.
     fn apply_instance_queue(&mut self, payload: &Value) {
-        let text = |k: &str| {
-            payload
-                .get(k)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .trim()
-                .to_string()
-        };
+        let text = |k: &str| json::s(Some(payload), k).to_string();
         let location = text("instanceLocation");
         if location.is_empty() {
             return;
         }
+        // The toast label: the queue's own, else the world's name.
+        let label = |queue: &InstanceQueue| {
+            if queue.instance_location == location && !queue.label.is_empty() {
+                queue.label.clone()
+            } else {
+                [text("worldName"), text("worldId"), location.clone()]
+                    .into_iter()
+                    .find(|s| !s.is_empty())
+                    .unwrap_or_default()
+            }
+        };
         let queue = &mut self.status.queue;
         match payload.get("kind").and_then(Value::as_str) {
             Some("ready") => {
-                // The toast label: the queue's own, else the world's name.
-                let label = if queue.instance_location == location && !queue.label.is_empty() {
-                    queue.label.clone()
-                } else {
-                    [text("worldName"), text("worldId"), location.clone()]
-                        .into_iter()
-                        .find(|s| !s.is_empty())
-                        .unwrap_or_default()
-                };
+                let label = label(queue);
                 if queue.instance_location.is_empty() || queue.instance_location == location {
                     *queue = InstanceQueue::default();
                 }
@@ -1416,14 +1407,7 @@ impl Session {
                 }
             }
             _ => {
-                let label = if queue.instance_location == location && !queue.label.is_empty() {
-                    queue.label.clone()
-                } else {
-                    [text("worldName"), text("worldId"), location.clone()]
-                        .into_iter()
-                        .find(|s| !s.is_empty())
-                        .unwrap_or_default()
-                };
+                let label = label(queue);
                 let number = |k: &str| payload.get(k).and_then(Value::as_i64).unwrap_or(0).max(0);
                 *queue = InstanceQueue {
                     active: true,
@@ -1678,12 +1662,7 @@ impl Session {
                 if let Some(status) = payload.get("status").and_then(Value::as_str) {
                     self.group_instances_status = status.to_string();
                 }
-                self.group_instances_error = payload
-                    .get("error")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .trim()
-                    .to_string();
+                self.group_instances_error = json::s(Some(payload), "error").to_string();
             }
             "gameLogProjection" => {
                 if let Some(location) = payload.get("currentLocation").and_then(Value::as_str) {

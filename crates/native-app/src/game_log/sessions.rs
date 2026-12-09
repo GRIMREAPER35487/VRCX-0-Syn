@@ -350,13 +350,13 @@ pub fn sessions_view(args: ViewArgs, window: &mut Window, cx: &mut App) -> AnyEl
 
     let footer_ctx = ctx;
     let footer_palette = p.clone();
-    let body = list(state.list.clone(), move |ix, window, cx| {
+    let body = list(state.list.clone(), move |ix, _, cx| {
         if ix >= count {
             return footer(&footer_palette, has_more, loading_more, cx);
         }
         let entry = footer_ctx.entries.borrow().get(ix).cloned();
         match entry {
-            Some(entry) => render_entry(&entry, &footer_ctx, window, cx),
+            Some(entry) => render_entry(&entry, &footer_ctx, cx),
             None => div().into_any_element(),
         }
     })
@@ -469,7 +469,7 @@ fn footer(p: &Palette, has_more: bool, loading: bool, cx: &mut App) -> AnyElemen
 
 // ------------------------------------------------------------ Entries
 
-fn render_entry(entry: &Entry, ctx: &Ctx, window: &mut Window, cx: &mut App) -> AnyElement {
+fn render_entry(entry: &Entry, ctx: &Ctx, cx: &mut App) -> AnyElement {
     let views = ctx.views.borrow();
     let (si, ei) = match entry {
         Entry::Day(si)
@@ -484,7 +484,7 @@ fn render_entry(entry: &Entry, ctx: &Ctx, window: &mut Window, cx: &mut App) -> 
     };
     match entry {
         Entry::Day(_) => day_divider(view, ctx, cx),
-        Entry::Header(_) => header(si, view, ctx, window, cx),
+        Entry::Header(_) => header(si, view, ctx, cx),
         Entry::Event(..) => match view.dto.events.get(ei) {
             Some(event) => padded(event_row(view, ei, event, ctx, cx)),
             None => div().into_any_element(),
@@ -597,13 +597,7 @@ fn duration_text(ms: i64) -> String {
 }
 
 /// `GameLogSessionSegment`'s header row.
-fn header(
-    si: usize,
-    view: &SessionView,
-    ctx: &Ctx,
-    _window: &mut Window,
-    cx: &mut App,
-) -> AnyElement {
+fn header(si: usize, view: &SessionView, ctx: &Ctx, cx: &mut App) -> AnyElement {
     let p = theme(cx).palette().clone();
     let s = ctx.session.read(cx);
     let dto = &view.dto;
@@ -615,9 +609,7 @@ fn header(
 
     let effective = rows::session_duration(dto).max(view.durations.max_ms);
     let live = if effective <= 0 && latest && game_running {
-        started_ms
-            .map(|start| (now_ms() - start).max(0))
-            .unwrap_or(0)
+        started_ms.map_or(0, |start| (now_ms() - start).max(0))
     } else {
         0
     };
@@ -1119,7 +1111,7 @@ fn row_box(id: &str, min_h: f32, cx: &App) -> gpui::Stateful<gpui::Div> {
 fn event_row(view: &SessionView, ei: usize, event: &Event, ctx: &Ctx, cx: &mut App) -> AnyElement {
     let key = format!("{}:{ei}", view.key);
     match event.kind.as_str() {
-        "JoinGroup" | "LeftGroup" => group_row(&key, view, event, ctx, cx),
+        "JoinGroup" | "LeftGroup" => group_row(&key, event, ctx, cx),
         "OnPlayerJoined" | "OnPlayerLeft" => {
             let leave = event.kind == "OnPlayerLeft";
             let user_id = event.user_id.clone().unwrap_or_default().trim().to_string();
@@ -1154,7 +1146,7 @@ fn event_row(view: &SessionView, ei: usize, event: &Event, ctx: &Ctx, cx: &mut A
 }
 
 /// `GroupActivityRow`: a count of players that opens to the members.
-fn group_row(key: &str, view: &SessionView, event: &Event, ctx: &Ctx, cx: &mut App) -> AnyElement {
+fn group_row(key: &str, event: &Event, ctx: &Ctx, cx: &mut App) -> AnyElement {
     let s = ctx.session.read(cx);
     let members = group_members(event);
     let count = if !members.is_empty() {
@@ -1169,7 +1161,6 @@ fn group_row(key: &str, view: &SessionView, event: &Event, ctx: &Ctx, cx: &mut A
     let expanded = ctx.open.borrow().groups.contains(key);
     let muted = muted_color(cx);
     let id = format!("gl-g-{key}");
-    let _ = view;
     let (page, k) = (ctx.page.clone(), key.to_string());
     let row = row_box(&id, 32., cx)
         .py(px(4.))

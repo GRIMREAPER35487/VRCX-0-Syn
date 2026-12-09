@@ -2,8 +2,6 @@
 //! instance (`WorldInstanceRow`): the title, the language, the
 //! `InstanceActionBar` and the users in it.
 
-use std::collections::HashSet;
-
 use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant};
@@ -19,6 +17,7 @@ use crate::entity::instance::{
     language_badges, language_name, language_rows, ActionVariant, InstanceActionBar,
     InstanceTarget, SummaryOrder,
 };
+use crate::entity::json::first_text;
 use crate::entity::location::{access_label, region_code_badge, resolve_region};
 use crate::entity::user::{image_url, status_dot, trust_color, AvatarSize, UserListItem};
 use crate::names::Lookup;
@@ -200,11 +199,7 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
             {
                 for user in users {
                     let u = Some(user);
-                    let id = [s(u, "id"), s(u, "userId")]
-                        .into_iter()
-                        .find(|v| !v.is_empty())
-                        .unwrap_or("")
-                        .to_string();
+                    let id = first_text([s(u, "id"), s(u, "userId")]);
                     let friend = session.roster.friends.get(&id);
                     // A friend elsewhere is not here.
                     if let Some(f) = friend {
@@ -507,7 +502,6 @@ fn row_title(row: &Row, d: &WorldDialog, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// `InstanceUserTiles`.
 /// The instance creator's seed record (`creatorUser`): the current
 /// instance's owner, the instance record's user fields, then the fetched
 /// profile.
@@ -583,6 +577,7 @@ fn creators_to_fetch(rows: &[Row], d: &WorldDialog, session: &Session) -> Vec<St
         .collect()
 }
 
+/// `InstanceUserTiles`.
 fn user_tiles(row: &Row, index: usize, d: &WorldDialog, cx: &App) -> Option<AnyElement> {
     if row.tiles.is_empty() {
         return None;
@@ -1040,7 +1035,6 @@ pub(super) fn instances_tab(
     } else {
         div().into_any_element()
     };
-    let _: HashSet<String> = HashSet::new();
     vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content(
         "world-dialog-instances",
         window,

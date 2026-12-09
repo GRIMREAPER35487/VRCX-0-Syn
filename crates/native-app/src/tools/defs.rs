@@ -538,7 +538,6 @@ pub fn normalize_quick_access_keys(value: &Value) -> Vec<String> {
 
 /// `parseQuickAccessToolKeys`.
 pub fn parse_quick_access_keys(value: &str) -> Vec<String> {
-    let value = if value.is_empty() { "[]" } else { value };
     serde_json::from_str::<Value>(value)
         .map(|v| normalize_quick_access_keys(&v))
         .unwrap_or_default()
@@ -554,14 +553,9 @@ pub fn normalize_recent_keys(keys: &[String]) -> Vec<String> {
 
 /// `parseRecentToolKeys`.
 pub fn parse_recent_keys(value: &str) -> Vec<String> {
-    let value = if value.is_empty() { "[]" } else { value };
-    serde_json::from_str::<Value>(value)
-        .map(|v| {
-            let mut keys = normalize_quick_access_keys(&v);
-            keys.truncate(RECENT_TOOLS_LIMIT);
-            keys
-        })
-        .unwrap_or_default()
+    let mut keys = parse_quick_access_keys(value);
+    keys.truncate(RECENT_TOOLS_LIMIT);
+    keys
 }
 
 /// `recordRecentToolOpen`'s new list: `key` first, the rest after it.

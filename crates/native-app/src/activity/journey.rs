@@ -614,6 +614,14 @@ impl ActivityPage {
             .into_any_element()
     }
 
+    /// How many screenshots were taken during `visit`.
+    fn photo_total(&self, visit: &ActivityJourneyVisit) -> i64 {
+        self.journey
+            .photos
+            .get(&visit_key(visit))
+            .map_or(0, |p| p.total)
+    }
+
     /// `JourneyDay`: the sticky header (a plain one here) and the timeline.
     #[allow(clippy::too_many_arguments)]
     fn journey_day(
@@ -632,29 +640,10 @@ impl ActivityPage {
         let day_start = day_bounds(day_key).0;
         let views: Vec<VisitView> = visits
             .iter()
-            .map(|visit| {
-                build_visit_view(
-                    visit,
-                    favorites,
-                    self.journey
-                        .photos
-                        .get(&visit_key(visit))
-                        .map_or(0, |p| p.total),
-                    home,
-                    limits,
-                )
-            })
+            .map(|visit| build_visit_view(visit, favorites, self.photo_total(visit), home, limits))
             .collect();
         let (worlds, friends) = summarize_day(visits, favorites);
-        let photo_count: i64 = visits
-            .iter()
-            .map(|v| {
-                self.journey
-                    .photos
-                    .get(&visit_key(v))
-                    .map_or(0, |p| p.total)
-            })
-            .sum();
+        let photo_count: i64 = visits.iter().map(|v| self.photo_total(v)).sum();
         let mut parts = vec![t_count(
             "view.activity.journey.world_count",
             worlds as i64,
@@ -1023,7 +1012,7 @@ impl ActivityPage {
                 .line_height(px(text::SM_LINE))
                 .text_color(muted);
             for person in &strangers {
-                row = row.child(stranger_name(&view.key, person, foreground, cx));
+                row = row.child(stranger_name(&view.key, person, foreground));
             }
             if !view.other_people.is_empty() {
                 row = row.child(other_people(&view.key, &view.other_people, act, cx));
@@ -1367,8 +1356,7 @@ fn duration_text(ms: i64) -> String {
 }
 
 /// `StrangerName`: a name with the shared time in a tooltip.
-fn stranger_name(visit_key: &str, person: &Person, hover: Hsla, cx: &App) -> AnyElement {
-    let _ = cx;
+fn stranger_name(visit_key: &str, person: &Person, hover: Hsla) -> AnyElement {
     let user_id = person.companion.user_id.clone();
     let name = person.companion.display_name.clone();
     let id = SharedString::from(format!("act-jstranger-{visit_key}-{}", person.key));

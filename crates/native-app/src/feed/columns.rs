@@ -45,6 +45,7 @@ use vrcx_0_native_kit::virtual_list::{VirtualList, VirtualListState};
 use super::cells::{detail_cell, user_id_of, user_link};
 use super::{cursor_of, filter_of, row_id, Load, PAGE_SIZE, TYPES};
 use crate::entity::actions;
+use crate::entity::json;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
 use crate::roster::Roster;
@@ -293,13 +294,7 @@ fn sanitize_column(value: &Value) -> Option<Column> {
     if types.is_empty() {
         return None;
     }
-    let text = |key: &str| {
-        object
-            .get(key)
-            .and_then(Value::as_str)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-    };
+    let text = |key: &str| json::s(Some(value), key).to_string();
     let id = Some(text("id"))
         .filter(|s| !s.is_empty())
         .unwrap_or_else(column_id);
@@ -399,12 +394,7 @@ pub(super) fn group_options(session: &Session) -> Vec<(String, String)> {
         .pointer("/favoritesBaseline/snapshot")
         .cloned()
         .unwrap_or(Value::Null);
-    let trimmed = |v: &Value, k: &str| {
-        v.get(k)
-            .and_then(Value::as_str)
-            .map(|s| s.trim().to_string())
-            .unwrap_or_default()
-    };
+    let trimmed = |v: &Value, k: &str| json::s(Some(v), k).to_string();
     let mut options: Vec<(String, String)> = Vec::new();
 
     let remote = snapshot
@@ -516,16 +506,19 @@ fn group_member_ids(roster: &Roster, groups: &Groups) -> Vec<String> {
 pub(super) fn describe(column: &Column, cx: &App) -> String {
     let scope = scope_label(&column.scope, cx);
     let exclusion = exclusion_label(&column.scope, cx);
-    let types: Vec<String> = column
-        .types
-        .iter()
-        .map(|ty| t(&format!("view.feed.filters.{ty}"), cx).to_string())
-        .collect();
-    [scope, exclusion, types.join(", ")]
+    [scope, exclusion, type_labels(column, cx).join(", ")]
         .into_iter()
         .filter(|s| !s.is_empty())
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+fn type_labels(column: &Column, cx: &App) -> Vec<String> {
+    column
+        .types
+        .iter()
+        .map(|ty| t(&format!("view.feed.filters.{ty}"), cx).to_string())
+        .collect()
 }
 
 fn scope_label(scope: &Scope, cx: &App) -> String {
@@ -887,14 +880,14 @@ impl FeedColumns {
     /// The lists a column's query needs, from the roster and the hidden
     /// users (`useFeedColumnRows`, `useFeedHiddenUserFilters`).
     fn lists(column: &Column, s: &Session) -> (Lists, bool, bool) {
-        let favorites = match &column.scope.favorites {
-            Some(groups) => group_member_ids(&s.roster, groups),
-            None => Vec::new(),
+        let members = |groups: &Option<Groups>| {
+            groups
+                .as_ref()
+                .map(|g| group_member_ids(&s.roster, g))
+                .unwrap_or_default()
         };
-        let mut excluded = match &column.scope.excluded {
-            Some(groups) => group_member_ids(&s.roster, groups),
-            None => Vec::new(),
-        };
+        let favorites = members(&column.scope.favorites);
+        let mut excluded = members(&column.scope.excluded);
         let hidden = crate::entity::friend_actions::feed_hidden_users(s);
         let location_hidden = if s.pref_bool("feedHiddenUsersHideAll", false) {
             for id in hidden {
@@ -1555,11 +1548,7 @@ impl FeedColumns {
         // Header: the title, then the scope, exclusion and type chips.
         let scope = scope_label(&column.scope, cx);
         let exclusion = exclusion_label(&column.scope, cx);
-        let labels: Vec<String> = column
-            .types
-            .iter()
-            .map(|ty| t(&format!("view.feed.filters.{ty}"), cx).to_string())
-            .collect();
+        let labels = type_labels(column, cx);
         let hidden = labels.len().saturating_sub(3);
         let covers_all = column.scope.favorites.is_none()
             && exclusion.is_empty()

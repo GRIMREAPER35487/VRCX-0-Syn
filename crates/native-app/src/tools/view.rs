@@ -85,15 +85,10 @@ fn status_label(ctx: &Ctx, summary: &Summary) -> Option<AnyElement> {
         return None;
     }
     let p = &ctx.p;
-    let color = match summary.tone {
-        Tone::Active => p.get("primary"),
-        Tone::Warning => p.get("status-askme"),
-        Tone::Neutral => p.get("muted-foreground"),
-    };
-    let dot = match summary.tone {
-        Tone::Active => p.get("primary"),
-        Tone::Warning => p.get("status-askme"),
-        Tone::Neutral => p.alpha("muted-foreground", 70.),
+    let (color, dot) = match summary.tone {
+        Tone::Active => (p.get("primary"), p.get("primary")),
+        Tone::Warning => (p.get("status-askme"), p.get("status-askme")),
+        Tone::Neutral => (p.get("muted-foreground"), p.alpha("muted-foreground", 70.)),
     };
     Some(
         div()
@@ -642,6 +637,27 @@ fn section(
 // -------------------------------------------------------------- page
 
 impl ToolsPage {
+    /// One tool with its labels and state.
+    fn item<'a>(
+        &self,
+        tool: &'static Tool,
+        statuses: &'a Summaries,
+        pinned: &std::collections::HashSet<String>,
+        open: bool,
+        cx: &App,
+    ) -> Item<'a> {
+        let key = defs::normalize_pinned_key(tool.key);
+        Item {
+            tool,
+            title: t(tool.title_key, cx),
+            description: t(tool.description_key, cx),
+            status: statuses.get(tool.key),
+            pinned: pinned.contains(&key),
+            quick: self.quick_access.contains(&key),
+            open,
+        }
+    }
+
     /// The status cards: `useToolStatusSummaries`' value.
     fn summaries(&self, cx: &App) -> Summaries {
         let tr = |key: &str, count: Option<i64>, params: &[(&str, String)]| -> String {
@@ -761,17 +777,7 @@ impl ToolsPage {
         let p = &ctx.p;
         let state = self.sortable.clone();
         let over = state.read(cx).is_over(QUICK_ACCESS_DROP_ID);
-        let item = |tool: &'static Tool, cx: &App| Item {
-            tool,
-            title: t(tool.title_key, cx),
-            description: t(tool.description_key, cx),
-            status: statuses.get(tool.key),
-            pinned: pinned.contains(&defs::normalize_pinned_key(tool.key)),
-            quick: self
-                .quick_access
-                .contains(&defs::normalize_pinned_key(tool.key)),
-            open: true,
-        };
+        let item = |tool: &'static Tool, cx: &App| self.item(tool, statuses, pinned, true, cx);
         let content: AnyElement = if tools.is_empty() {
             let page = ctx.page.clone();
             div()
@@ -1063,16 +1069,8 @@ impl ToolsPage {
                 .overflow_hidden()
                 .rounded_b(radius_xl());
             for (index, tool) in tools.iter().enumerate() {
-                let key = defs::normalize_pinned_key(tool.key);
-                let item = Item {
-                    tool,
-                    title: t(tool.title_key, cx),
-                    description: t(tool.description_key, cx),
-                    status: statuses.get(tool.key),
-                    pinned: pinned.contains(&key),
-                    quick: self.quick_access.contains(&key),
-                    open: self.rows_open.get(tool.key).copied().unwrap_or(true),
-                };
+                let open = self.rows_open.get(tool.key).copied().unwrap_or(true);
+                let item = self.item(tool, &statuses, &pinned, open, cx);
                 let row = tool_row(&ctx, &item, &state, cx);
                 list = list.child(
                     div()

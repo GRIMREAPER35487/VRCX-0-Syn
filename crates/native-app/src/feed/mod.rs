@@ -50,10 +50,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::virtual_list::{row_content, ColumnHeader, VirtualList, VirtualListState};
 
-use self::cells::{
-    detail_cell, display_name, expanded_cell, filter_target, time_cell, type_cell, user_id_of,
-    user_link,
-};
+use self::cells::{detail_cell, expanded_cell, filter_target, time_cell, type_cell, user_link};
 use crate::entity::text::date_prefs;
 use crate::session::Session;
 
@@ -1083,7 +1080,9 @@ fn cursor_of(row: &FeedRowOutput) -> Option<FeedCursorInput> {
 
 /// `canExpandFeedRow`.
 fn can_expand(row: &FeedRowOutput) -> bool {
-    let s = |v: &Option<String>| v.as_deref().unwrap_or("").to_string();
+    fn s(v: &Option<String>) -> &str {
+        v.as_deref().unwrap_or("")
+    }
     match row.r#type.as_deref().unwrap_or("") {
         "GPS" => !s(&row.previous_location).is_empty(),
         "Status" => s(&row.status_description) != s(&row.previous_status_description),
@@ -1113,16 +1112,16 @@ fn expander(row: &FeedRowOutput, open: bool, cx: &App) -> AnyElement {
         .justify_center()
         .size(px(28.))
         .rounded(px(6.))
-        .child(icon(
-            if open {
-                "chevron-down"
-            } else {
-                "chevron-right"
-            },
-            16.,
-            muted,
-        ))
+        .child(icon(chevron(open), 16., muted))
         .into_any_element()
+}
+
+fn chevron(open: bool) -> &'static str {
+    if open {
+        "chevron-down"
+    } else {
+        "chevron-right"
+    }
 }
 
 // ---------------------------------------------------------------- Render
@@ -1560,15 +1559,7 @@ impl FeedPage {
                                                 el.invisible()
                                                     .group_hover(group.clone(), |s| s.visible())
                                             })
-                                            .child(icon(
-                                                if open {
-                                                    "chevron-down"
-                                                } else {
-                                                    "chevron-right"
-                                                },
-                                                16.,
-                                                muted,
-                                            )),
+                                            .child(icon(chevron(open), 16., muted)),
                                     )
                                 })
                                 .into_any_element(),
@@ -1810,7 +1801,6 @@ impl Render for FeedPage {
         } else {
             self.list(cx, commands)
         };
-        let _ = (display_name, user_id_of);
         let tip = self
             .tip
             .then(|| first_run_tip::view(cx.entity().downgrade(), cx));

@@ -47,6 +47,15 @@ pub(super) struct Action {
     pub kind: Kind,
 }
 
+/// The translator `model::to_view` takes: plain lookup without params.
+fn translate(key: &str, params: &[(&str, String)], cx: &App) -> String {
+    if params.is_empty() {
+        t(key, cx).to_string()
+    } else {
+        t_with(key, params, cx).to_string()
+    }
+}
+
 /// `getResponseLabel`.
 fn response_label(response: &Value, cx: &App) -> String {
     let text = field(response, "text");
@@ -222,12 +231,11 @@ impl NotificationsPage {
             return actor.image().to_string();
         }
         let s = self.session.read(cx);
-        let Actor::User { id, .. } = actor else {
+        let id = match actor {
+            Actor::User { id, .. } => id,
             // A group's icon, from its profile.
-            if let Actor::Group { id, .. } = actor {
-                return self.group_image(id, &s.endpoint);
-            }
-            return String::new();
+            Actor::Group { id, .. } => return self.group_image(id, &s.endpoint),
+            Actor::System { .. } => return String::new(),
         };
         if let Some(friend) = s.roster.friends.get(id.as_str()) {
             return crate::entity::user::image_url(&friend.icon_url, 64, &s.endpoint);
@@ -291,16 +299,9 @@ impl NotificationsPage {
         let pending = self.pending.contains(&id);
         let new_this_session = self.session_unread.contains(&id);
         let unknown = t("view.notification.feed.unknown", cx).to_string();
-        let view = {
-            let tr = |key: &str, params: &[(&str, String)]| -> String {
-                if params.is_empty() {
-                    t(key, cx).to_string()
-                } else {
-                    t_with(key, params, cx).to_string()
-                }
-            };
-            model::to_view(row, &unknown, &endpoint, &tr)
-        };
+        let view = model::to_view(row, &unknown, &endpoint, &|key, params| {
+            translate(key, params, cx)
+        });
         let type_label = {
             let label = t(&view.type_label_key, cx).to_string();
             if label == view.type_label_key {
@@ -380,7 +381,7 @@ impl NotificationsPage {
 
         // The actor's avatar, which opens the sender.
         let avatar = {
-            let (row,) = (row.clone(),);
+            let row = row.clone();
             div()
                 .id(SharedString::from(format!("nrow-avatar-{id}")))
                 .flex_none()
@@ -846,18 +847,14 @@ impl NotificationsPage {
         let page = cx.entity().downgrade();
         let endpoint = self.session.read(cx).endpoint.clone();
         let unknown = t("view.notification.feed.unknown", cx).to_string();
-        let views: Vec<model::View> = {
-            let tr = |key: &str, params: &[(&str, String)]| -> String {
-                if params.is_empty() {
-                    t(key, cx).to_string()
-                } else {
-                    t_with(key, params, cx).to_string()
-                }
-            };
-            rows.iter()
-                .map(|r| model::to_view(r, &unknown, &endpoint, &tr))
-                .collect()
-        };
+        let views: Vec<model::View> = rows
+            .iter()
+            .map(|r| {
+                model::to_view(r, &unknown, &endpoint, &|key, params| {
+                    translate(key, params, cx)
+                })
+            })
+            .collect();
         let mut actors: Vec<(String, Actor, usize)> = Vec::new();
         for (ix, v) in views.iter().enumerate() {
             let key = v.actor.key();

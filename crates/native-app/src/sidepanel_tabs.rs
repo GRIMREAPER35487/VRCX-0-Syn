@@ -917,20 +917,12 @@ pub fn build_rooms(
     }
     let mut out: Vec<RoomRow> = order.into_iter().filter_map(|k| rows.remove(&k)).collect();
     out.sort_by(|a, b| {
-        if a.occupants.is_none() != b.occupants.is_none() {
-            return if a.occupants.is_none() {
-                std::cmp::Ordering::Greater
-            } else {
-                std::cmp::Ordering::Less
-            };
-        }
-        let delta = b.occupants.unwrap_or(0.) - a.occupants.unwrap_or(0.);
-        if delta != 0. {
-            return delta.partial_cmp(&0.).unwrap_or(std::cmp::Ordering::Equal);
-        }
-        b.friends
-            .len()
-            .cmp(&a.friends.len())
+        let (ao, bo) = (a.occupants.unwrap_or(0.), b.occupants.unwrap_or(0.));
+        a.occupants
+            .is_none()
+            .cmp(&b.occupants.is_none())
+            .then_with(|| bo.partial_cmp(&ao).unwrap_or(std::cmp::Ordering::Equal))
+            .then_with(|| b.friends.len().cmp(&a.friends.len()))
             .then_with(|| locale_compare(&a.location, &b.location))
     });
     out
@@ -1107,11 +1099,9 @@ fn room_friends(
 }
 
 /// `WorldRoomItem`.
-#[allow(clippy::too_many_arguments)]
 fn room_item(
     room: &RoomRow,
     info: Option<&WorldInfo>,
-    store: &WorldRooms,
     world_id: &str,
     focus: FocusHandle,
     session: &Entity<Session>,
@@ -1134,17 +1124,17 @@ fn room_item(
     let world_name = info.map(|i| i.name.clone()).unwrap_or_default();
     let capacity = info.and_then(|i| i.capacity).filter(|c| *c != 0.);
     let count = |v: Option<f64>| v.map_or("?".to_string(), |v| format!("{v}"));
-    let (current_label, visited) = {
+    let current_label = t("side_panel.you_are_here", cx);
+    let visited = {
         let s = session.read(cx);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis() as f64)
             .unwrap_or(0.);
-        let visited = instance_location_key(&room.location)
+        instance_location_key(&room.location)
             .and_then(|k| s.last_joined_at.get(&k).copied())
             .map(|at| (now - at).max(0.))
-            .filter(|elapsed| *elapsed <= 3. * 3_600_000.);
-        (t("side_panel.you_are_here", cx), visited)
+            .filter(|elapsed| *elapsed <= 3. * 3_600_000.)
     };
     let visited_label = visited.map(|elapsed| {
         if elapsed < 3_600_000. {
@@ -1184,7 +1174,6 @@ fn room_item(
     } else {
         EntityAvatar::new(EntityKind::Group, "").into_any_element()
     };
-    let _ = store;
     let key = format!("{world_id}-{}", room.location);
     let open: vrcx_0_native_kit::components::Activate = {
         let (target, title) = (room.location.clone(), world_name);
@@ -1364,10 +1353,9 @@ impl Render for WorldRoomsTab {
                 .set_rows(keys, format!("world-rooms:{}", self.world_id));
         }
 
-        let (rows, session, store, world_id, list_state, info) = (
+        let (rows, session, world_id, list_state, info) = (
             self.rows.clone(),
             self.session.clone(),
-            self.store.clone(),
             self.world_id.clone(),
             self.list.clone(),
             slot.info,
@@ -1385,7 +1373,6 @@ impl Render for WorldRoomsTab {
                         room_item(
                             &room,
                             info.as_deref(),
-                            &store,
                             &world_id,
                             focus,
                             &session,

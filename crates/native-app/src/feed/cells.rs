@@ -270,10 +270,10 @@ fn user_menu(
     };
     let group_target = place.group_id.clone();
     let is_me = !user_id.is_empty() && user_id == s_.user_id.as_ref();
+    let usable =
+        place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty();
     let can_use = !is_me
-        && place.is_real_instance
-        && !place.world_id.is_empty()
-        && !place.instance_id.is_empty()
+        && usable
         && friend_actions::can_invite_self(
             &location,
             &s_.user_id,
@@ -288,10 +288,7 @@ fn user_menu(
         .get("isBoopingEnabled")
         .and_then(serde_json::Value::as_bool)
         == Some(true);
-    let world_title = friend
-        .map(|_| String::new())
-        .filter(|t| !t.is_empty())
-        .unwrap_or_else(|| world_target.clone());
+    let world_title = world_target.clone();
     let short = place.short_name.clone();
 
     let mut entries: Vec<MenuEntry> = Vec::new();
@@ -337,8 +334,6 @@ fn user_menu(
     // `LaunchModeContextMenuGroup`.
     {
         let (l, sh, sess) = (location.clone(), short.clone(), session.clone());
-        let usable =
-            place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty();
         entries.push(
             MenuItem::new(t("dialog.instance.action.open_in_game", cx))
                 .icon("gamepad-2")

@@ -298,17 +298,23 @@ impl EgoGraph {
             iterations: self.layout.layout_iterations as u32,
             spacing: self.layout.layout_spacing as u32,
         };
-        if self.layout_keyed.as_ref() == Some(&keyed) {
-            if let Some(scene) = &self.scene {
-                // The same structure: the new names and communities on the
-                // positions it already has.
-                let base_positions = scene.base_positions.clone();
-                self.scene = Some(self.build_scene(base_positions));
-                cx.notify();
-                return;
-            }
+        // The same structure: the new names and communities on the
+        // positions it already has.
+        if self.layout_keyed.as_ref() == Some(&keyed) && self.rebuild_scene() {
+            cx.notify();
+            return;
         }
         self.start_layout(keyed, cx);
+    }
+
+    /// Rebuilds the scene on its current base positions; false without one.
+    fn rebuild_scene(&mut self) -> bool {
+        let Some(scene) = &self.scene else {
+            return false;
+        };
+        let base_positions = scene.base_positions.clone();
+        self.scene = Some(self.build_scene(base_positions));
+        true
     }
 
     fn build_scene(&self, base_positions: Vec<(f64, f64)>) -> Rc<Scene> {
@@ -382,9 +388,7 @@ impl EgoGraph {
         match key {
             LayoutKey::Iterations | LayoutKey::Spacing => self.rebuild(cx),
             LayoutKey::Separation => {
-                if let Some(scene) = &self.scene {
-                    let base_positions = scene.base_positions.clone();
-                    self.scene = Some(self.build_scene(base_positions));
+                if self.rebuild_scene() {
                     self.label_sides = None;
                 }
                 cx.notify();
@@ -405,7 +409,7 @@ impl EgoGraph {
     fn persist(&self, keys: &[LayoutKey], cx: &mut Context<Self>) {
         let entries: Vec<(&str, String)> = keys
             .iter()
-            .map(|k| (k.storage_key(), format!("{}", self.layout.get(*k))))
+            .map(|k| (k.storage_key(), self.layout.get(*k).to_string()))
             .collect();
         self.session.update(cx, |s, cx| s.set_config(entries, cx));
     }

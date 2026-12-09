@@ -354,11 +354,7 @@ impl MutualGraphPage {
             return;
         };
         self.status = SnapshotStatus::Running;
-        if !detail.is_empty() {
-            self.detail = detail;
-        } else {
-            self.detail.clear();
-        }
+        self.detail = detail;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = fetch::load_snapshot(&backend, owner.clone()).await;
@@ -418,22 +414,29 @@ impl MutualGraphPage {
             iterations: self.layout.layout_iterations as u32,
             spacing: self.layout.layout_spacing as u32,
         };
-        if self.layout_keyed.as_ref() == Some(&keyed) {
-            if let Some(scene) = &self.scene {
-                // The same structure: the new names and communities on the
-                // positions it already has.
-                let base_positions = scene.base_positions.clone();
-                self.scene = Some(Rc::new(Scene::new(
-                    self.filtered.clone(),
-                    &self.assignment,
-                    base_positions,
-                    &self.layout,
-                )));
-                cx.notify();
-                return;
-            }
+        // The same structure: the new names and communities on the
+        // positions it already has.
+        if self.layout_keyed.as_ref() == Some(&keyed) && self.rebuild_scene() {
+            cx.notify();
+            return;
         }
         self.start_layout(keyed, cx);
+    }
+
+    /// Rebuilds the scene on the positions it already has; false without a
+    /// scene.
+    fn rebuild_scene(&mut self) -> bool {
+        let Some(scene) = &self.scene else {
+            return false;
+        };
+        let base_positions = scene.base_positions.clone();
+        self.scene = Some(Rc::new(Scene::new(
+            self.filtered.clone(),
+            &self.assignment,
+            base_positions,
+            &self.layout,
+        )));
+        true
     }
 
     /// `buildSigmaGraph`'s layout, on a background thread.
@@ -510,11 +513,8 @@ impl MutualGraphPage {
     }
 
     fn toggle_focused_community(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.filters.focused_community = if self.filters.focused_community == Some(index) {
-            None
-        } else {
-            Some(index)
-        };
+        self.filters.focused_community =
+            (self.filters.focused_community != Some(index)).then_some(index);
         self.refresh_graph(cx);
     }
 
@@ -546,15 +546,7 @@ impl MutualGraphPage {
         match key {
             LayoutKey::Iterations | LayoutKey::Spacing => self.refresh_graph(cx),
             LayoutKey::Separation => {
-                if let Some(scene) = &self.scene {
-                    let base_positions = scene.base_positions.clone();
-                    self.scene = Some(Rc::new(Scene::new(
-                        self.filtered.clone(),
-                        &self.assignment,
-                        base_positions,
-                        &self.layout,
-                    )));
-                }
+                self.rebuild_scene();
                 cx.notify();
             }
             LayoutKey::Curvature => cx.notify(),
@@ -620,27 +612,22 @@ impl MutualGraphPage {
 
     /// `buildMutualFriendExcludePickerOptions`.
     fn exclude_options(&self, cx: &App) -> Vec<PickerOption> {
-        let (friends, endpoint): (HashMap<String, FriendInfo>, String) = {
-            let s = self.session.read(cx);
-            (
-                s.roster
-                    .friends
-                    .iter()
-                    .map(|(id, f)| {
-                        (
-                            id.clone(),
-                            FriendInfo {
-                                display_name: f.display_name.clone(),
-                                username: f.username.clone(),
-                                icon_url: image_url(&f.icon_url, 64, &s.endpoint),
-                            },
-                        )
-                    })
-                    .collect(),
-                s.endpoint.clone(),
-            )
-        };
-        let _ = endpoint;
+        let s = self.session.read(cx);
+        let friends: HashMap<String, FriendInfo> = s
+            .roster
+            .friends
+            .iter()
+            .map(|(id, f)| {
+                (
+                    id.clone(),
+                    FriendInfo {
+                        display_name: f.display_name.clone(),
+                        username: f.username.clone(),
+                        icon_url: image_url(&f.icon_url, 64, &s.endpoint),
+                    },
+                )
+            })
+            .collect();
         build_exclude_picker_options(&self.snapshot, &friends, &self.user_id, locale_compare)
     }
 
@@ -823,21 +810,19 @@ impl MutualGraphPage {
                 match result {
                     Ok(opted_out) => {
                         page.reload_snapshot(String::new(), owner, cx);
-                        if opted_out {
-                            let title = t_with(
+                        let (kind, key) = if opted_out {
+                            (
+                                ToastKind::Warning,
                                 "view.charts.dynamic.could_not_load_mutuals_for_value",
-                                &[("value", label)],
-                                cx,
-                            );
-                            toast(ToastKind::Warning, title, cx);
+                            )
                         } else {
-                            let title = t_with(
+                            (
+                                ToastKind::Success,
                                 "view.charts.dynamic.refreshed_mutuals_for_value",
-                                &[("value", label)],
-                                cx,
-                            );
-                            toast(ToastKind::Success, title, cx);
-                        }
+                            )
+                        };
+                        let title = t_with(key, &[("value", label)], cx);
+                        toast(kind, title, cx);
                     }
                     Err(message) => {
                         let title = if message.is_empty() {
@@ -915,11 +900,10 @@ impl MutualGraphPage {
         }
     }
 
-    fn on_mouse_up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.stage.drag.take() else {
             return;
         };
-        let _ = e;
         // `clickNode`: a click that did not drag selects (not the second
         // click of a double click).
         if !drag.moved && drag.clicks <= 1 {

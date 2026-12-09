@@ -665,13 +665,11 @@ impl Selection {
         let Some(index) = keys.iter().position(|k| k == key) else {
             return;
         };
-        let last_index = if shift {
-            self.last
-                .as_ref()
-                .and_then(|last| keys.iter().position(|k| k == last))
-        } else {
-            None
-        };
+        let last_index = self
+            .last
+            .as_ref()
+            .filter(|_| shift)
+            .and_then(|last| keys.iter().position(|k| k == last));
         let range = match last_index {
             Some(last) => selection_range_keys(keys, last as isize, index as isize),
             None => vec![key.to_string()],

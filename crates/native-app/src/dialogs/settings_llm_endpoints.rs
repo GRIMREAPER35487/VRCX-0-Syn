@@ -257,6 +257,19 @@ fn error_text(error: String, fallback: SharedString) -> SharedString {
     }
 }
 
+/// Re-renders the dialog when `input` changes.
+fn notify_on_change(
+    input: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut Context<EndpointsDialog>,
+) -> Subscription {
+    cx.subscribe_in(input, window, |_, _, event: &InputEvent, _, cx| {
+        if matches!(event, InputEvent::Change) {
+            cx.notify();
+        }
+    })
+}
+
 impl EndpointsDialog {
     fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = vrcx_0_native_kit::input::input_state("", "", window, cx);
@@ -285,21 +298,9 @@ impl EndpointsDialog {
                     cx.notify();
                 },
             ),
-            cx.subscribe_in(&name, window, |_, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(&api_key, window, |_, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
-                if matches!(event, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
+            notify_on_change(&name, window, cx),
+            notify_on_change(&api_key, window, cx),
+            notify_on_change(&search, window, cx),
             // The manual field: Enter adds the typed ids.
             cx.subscribe_in(
                 &manual,
@@ -378,8 +379,8 @@ impl EndpointsDialog {
     }
 
     fn reset_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        Self::set_text(&self.search.clone(), "", window, cx);
-        Self::set_text(&self.manual.clone(), "", window, cx);
+        Self::set_text(&self.search, "", window, cx);
+        Self::set_text(&self.manual, "", window, cx);
     }
 
     /// `applyLlmEndpointProviderPreset`.
@@ -387,19 +388,19 @@ impl EndpointsDialog {
         match PRESETS.iter().find(|p| p.0 == provider) {
             None => {
                 self.seen_base_url = String::new();
-                Self::set_text(&self.name.clone(), "", window, cx);
-                Self::set_text(&self.base_url.clone(), "", window, cx);
-                Self::set_text(&self.api_key.clone(), "", window, cx);
+                Self::set_text(&self.name, "", window, cx);
+                Self::set_text(&self.base_url, "", window, cx);
+                Self::set_text(&self.api_key, "", window, cx);
                 self.draft.clear_key = false;
             }
             Some(preset) => {
                 let changed = normalize_base_url(&self.base_url.read(cx).value())
                     != normalize_base_url(preset.4);
                 self.seen_base_url = preset.4.to_string();
-                Self::set_text(&self.name.clone(), preset.1, window, cx);
-                Self::set_text(&self.base_url.clone(), preset.4, window, cx);
+                Self::set_text(&self.name, preset.1, window, cx);
+                Self::set_text(&self.base_url, preset.4, window, cx);
                 if changed {
-                    Self::set_text(&self.api_key.clone(), "", window, cx);
+                    Self::set_text(&self.api_key, "", window, cx);
                     self.draft.clear_key = false;
                 }
             }
@@ -415,7 +416,7 @@ impl EndpointsDialog {
     fn open_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.revision += 1;
         self.draft = Draft::default();
-        Self::set_text(&self.base_url.clone(), "", window, cx);
+        Self::set_text(&self.base_url, "", window, cx);
         self.seen_base_url = String::new();
         self.apply_preset(DEFAULT_PROVIDER, window, cx);
         self.editing = true;
@@ -438,9 +439,9 @@ impl EndpointsDialog {
             reasoning: None,
         };
         self.seen_base_url = endpoint.base_url.clone();
-        Self::set_text(&self.name.clone(), &endpoint.name, window, cx);
-        Self::set_text(&self.base_url.clone(), &endpoint.base_url, window, cx);
-        Self::set_text(&self.api_key.clone(), &endpoint.api_key, window, cx);
+        Self::set_text(&self.name, &endpoint.name, window, cx);
+        Self::set_text(&self.base_url, &endpoint.base_url, window, cx);
+        Self::set_text(&self.api_key, &endpoint.api_key, window, cx);
         self.reset_search(window, cx);
         self.editing = true;
         cx.notify();
@@ -509,8 +510,8 @@ impl EndpointsDialog {
         let options = merge_models(&[&self.model_options(cx), &models]);
         self.pin_catalog(options, cx);
         self.draft.models = merge_models(&[&self.draft.models, &models]);
-        Self::set_text(&self.manual.clone(), "", window, cx);
-        Self::set_text(&self.search.clone(), "", window, cx);
+        Self::set_text(&self.manual, "", window, cx);
+        Self::set_text(&self.search, "", window, cx);
         cx.notify();
     }
 

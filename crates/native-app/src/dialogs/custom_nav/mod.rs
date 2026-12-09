@@ -94,9 +94,23 @@ fn action_label(key: &str, value: &str, cx: &App) -> SharedString {
     )
 }
 
+/// A prompt answer trimmed; `None` when cancelled or blank.
+fn trimmed_name(value: Option<String>) -> Option<String> {
+    value
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
 impl CustomNavDialog {
     fn definition(&self, key: &str) -> Option<&Definition> {
         self.definitions.iter().find(|d| d.key == key)
+    }
+
+    /// The definitions listed in the hidden column.
+    fn hidden_definitions(&self) -> impl Iterator<Item = &Definition> {
+        self.definitions
+            .iter()
+            .filter(|d| self.hidden.contains(&d.key) && !is_tool_key(&d.key))
     }
 
     /// `definitionMap` rebuilt from the stored dashboards.
@@ -231,10 +245,7 @@ impl CustomNavDialog {
             options,
             "",
             move |value, _, cx| {
-                let Some(name) = value
-                    .map(|v| v.trim().to_string())
-                    .filter(|v| !v.is_empty())
-                else {
+                let Some(name) = trimmed_name(value) else {
                     return;
                 };
                 this.update(cx, |d, cx| {
@@ -271,10 +282,7 @@ impl CustomNavDialog {
             options,
             "",
             move |value, _, cx| {
-                let Some(name) = value
-                    .map(|v| v.trim().to_string())
-                    .filter(|v| !v.is_empty())
-                else {
+                let Some(name) = trimmed_name(value) else {
                     return;
                 };
                 this.update(cx, |d, cx| {
@@ -337,10 +345,7 @@ impl CustomNavDialog {
             options,
             "",
             move |value, _, cx| {
-                let Some(name) = value
-                    .map(|v| v.trim().to_string())
-                    .filter(|v| !v.is_empty())
-                else {
+                let Some(name) = trimmed_name(value) else {
                     return;
                 };
                 this.update(cx, |d, cx| {
@@ -962,9 +967,7 @@ impl CustomNavDialog {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let items: Vec<(String, SharedString)> = self
-            .definitions
-            .iter()
-            .filter(|d| self.hidden.contains(&d.key) && !is_tool_key(&d.key))
+            .hidden_definitions()
             .map(|d| (d.key.clone(), definition_label(d, cx)))
             .collect();
         if items.is_empty() {
@@ -1031,11 +1034,7 @@ impl Render for CustomNavDialog {
             .sum();
         let rows = self.visible_rows(cx);
         let hidden = self.hidden_rows(cx);
-        let hidden_count = self
-            .definitions
-            .iter()
-            .filter(|d| self.hidden.contains(&d.key) && !is_tool_key(&d.key))
-            .count();
+        let hidden_count = self.hidden_definitions().count();
         let visible = column(
             "cn-visible",
             t("nav_menu.custom_nav.visible_items", cx),

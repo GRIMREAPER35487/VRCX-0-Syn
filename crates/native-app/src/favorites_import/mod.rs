@@ -335,6 +335,13 @@ impl FavoriteImportPage {
         self.clear_input = true;
     }
 
+    /// Ends the loading state and its progress.
+    fn stop_loading(&mut self) {
+        self.loading = false;
+        self.progress = (0, 0);
+        self.import_progress = (0, 0);
+    }
+
     fn on_session(&mut self, cx: &mut Context<Self>) {
         self.on_import_event(cx);
         if self.kind_valid
@@ -463,9 +470,7 @@ impl FavoriteImportPage {
                 }
             }
         }
-        self.loading = false;
-        self.progress = (0, 0);
-        self.import_progress = (0, 0);
+        self.stop_loading();
         if status.is_import && status.run_id == run_id {
             self.complete_import(status.succeeded, cx);
         }
@@ -691,9 +696,7 @@ impl FavoriteImportPage {
                         };
                         let text = build_error(kind, "", &message);
                         page.append_error(&text);
-                        page.loading = false;
-                        page.progress = (0, 0);
-                        page.import_progress = (0, 0);
+                        page.stop_loading();
                     }
                 }
                 cx.notify();
@@ -741,9 +744,7 @@ impl FavoriteImportPage {
 
     /// `cancelFavoriteImport`.
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.loading = false;
-        self.progress = (0, 0);
-        self.import_progress = (0, 0);
+        self.stop_loading();
         self.session_id += 1;
         self.request_cancel(cx);
         cx.notify();
@@ -954,7 +955,6 @@ impl FavoriteImportPage {
         }
 
         if !self.errors.is_empty() {
-            let page = page;
             column = column.child(
                 div()
                     .flex()

@@ -210,10 +210,6 @@ fn open_with(session: &Entity<Session>, draft: Option<Draft>, window: &mut Windo
     host::open(DIALOG, dialog, spec, window, cx);
 }
 
-fn error_text(error: &str) -> String {
-    error.to_string()
-}
-
 /// `selectionFromSession`, from the session's JSON.
 fn selection_of(session: &Value) -> Selection {
     let text = |key: &str| session.get(key).and_then(Value::as_str).map(str::to_string);
@@ -617,7 +613,7 @@ impl AssistantDialog {
                     this.refresh_sessions(window, cx);
                     cx.notify();
                 }
-                Err(error) => toast(ToastKind::Error, error_text(&error), cx),
+                Err(error) => toast(ToastKind::Error, error, cx),
             });
         })
         .detach();
@@ -629,7 +625,6 @@ impl AssistantDialog {
         &mut self,
         id: &str,
         patch: impl FnOnce(&mut SessionSummary),
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let mut sessions = self.store.sessions.clone();
@@ -638,7 +633,6 @@ impl AssistantDialog {
         }
         self.store.set_sessions(sessions);
         cx.notify();
-        let _ = window;
     }
 
     /// `renameSession`.
@@ -654,7 +648,7 @@ impl AssistantDialog {
             return;
         }
         let shown = trimmed.clone();
-        self.update_session(&id, move |s| s.title = shown, window, cx);
+        self.update_session(&id, move |s| s.title = shown, cx);
         let backend = self.session.read(cx).backend.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = assistant_call(backend, move |a| async move {
@@ -663,7 +657,7 @@ impl AssistantDialog {
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(error) = result {
-                    toast(ToastKind::Error, error_text(&error), cx);
+                    toast(ToastKind::Error, error, cx);
                 }
                 this.refresh_sessions(window, cx);
             });
@@ -679,7 +673,7 @@ impl AssistantDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.update_session(&id, move |s| s.pinned = pinned, window, cx);
+        self.update_session(&id, move |s| s.pinned = pinned, cx);
         let backend = self.session.read(cx).backend.clone();
         cx.spawn_in(window, async move |this, cx| {
             let result = assistant_call(backend, move |a| async move {
@@ -688,7 +682,7 @@ impl AssistantDialog {
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(error) = result {
-                    toast(ToastKind::Error, error_text(&error), cx);
+                    toast(ToastKind::Error, error, cx);
                 }
                 this.refresh_sessions(window, cx);
             });
@@ -749,7 +743,7 @@ impl AssistantDialog {
             pending_delete(&id, Some(false));
             cx.update(|cx| {
                 if let Err(error) = result {
-                    toast(ToastKind::Error, error_text(&error), cx);
+                    toast(ToastKind::Error, error, cx);
                 }
                 if let Some(window) = cx.active_window() {
                     let _ = window.update(cx, |_, window, cx| {
@@ -811,7 +805,7 @@ impl AssistantDialog {
                         this.selection = selection;
                         this.check_health(cx);
                     }
-                    Err(error) => toast(ToastKind::Error, error_text(&error), cx),
+                    Err(error) => toast(ToastKind::Error, error, cx),
                 }
                 cx.notify();
             });
@@ -839,7 +833,7 @@ impl AssistantDialog {
             let _ = this.update(cx, |this, cx| {
                 if let Err(error) = result {
                     this.reasoning_effort = previous;
-                    toast(ToastKind::Error, error_text(&error), cx);
+                    toast(ToastKind::Error, error, cx);
                     cx.notify();
                 }
             });
@@ -906,7 +900,7 @@ impl AssistantDialog {
                         this.check_health(cx);
                         toast(ToastKind::Error, t("assistant.not_configured", cx), cx);
                     } else {
-                        toast(ToastKind::Error, error_text(&error), cx);
+                        toast(ToastKind::Error, error, cx);
                     }
                     cx.notify();
                 }
@@ -1253,9 +1247,7 @@ impl AssistantDialog {
             cx,
         ))
         .icon("message-circle-dashed");
-        if !gate {
-            empty = empty.description(t("assistant.empty_description", cx));
-        } else {
+        if gate {
             empty = empty.child(
                 Button::new("assistant-setup", t("assistant.open_settings", cx))
                     .size(ButtonSize::Sm)
@@ -1264,6 +1256,8 @@ impl AssistantDialog {
                     })
                     .into_any_element(),
             );
+        } else {
+            empty = empty.description(t("assistant.empty_description", cx));
         }
         div()
             .flex()
@@ -1337,14 +1331,11 @@ impl AssistantDialog {
                                 ButtonVariant::Ghost
                             })
                             .size(ButtonSize::IconSm)
-                            .on_click({
-                                let this = this;
-                                move |_, window, cx| {
-                                    let _ = this.update(cx, |d, cx| {
-                                        let open = !d.store.active_panel_open();
-                                        d.set_entity_panel(open, window, cx);
-                                    });
-                                }
+                            .on_click(move |_, window, cx| {
+                                let _ = this.update(cx, |d, cx| {
+                                    let open = !d.store.active_panel_open();
+                                    d.set_entity_panel(open, window, cx);
+                                });
                             }),
                         t("assistant.entities_title", cx),
                     ))

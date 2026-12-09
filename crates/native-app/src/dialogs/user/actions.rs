@@ -22,8 +22,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::{s, UserDialog};
-use crate::entity::actions::error_text;
-use crate::entity::actions::{copy_text, toast};
+use crate::entity::actions::{copy_text, error_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::friend_actions;
 use crate::entity::json::is_vrc_plus;
@@ -658,6 +657,24 @@ pub(super) fn avatar_override(this: &Entity<UserDialog>, hide: bool, cx: &mut Ap
     );
 }
 
+/// Sends the instance invite; a remote failure is an error.
+async fn send_invite_notification(
+    h: &DesktopRuntimeHostState,
+    input: NotificationInstanceInviteInput,
+) -> Result<(), String> {
+    let outcome = h
+        .social()
+        .send_instance_invite_notification(input)
+        .await
+        .map_err(|e| e.to_string())?;
+    if outcome.status == NotificationActionStatus::RemoteFailed {
+        return Err(outcome
+            .remote_error
+            .unwrap_or_else(|| "VRChat notification request failed".into()));
+    }
+    Ok(())
+}
+
 /// `sendUserInvite()`: confirm, then invite to the current instance.
 pub(super) fn invite(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
     let d = this.read(cx);
@@ -715,19 +732,7 @@ pub(super) fn invite(this: &Entity<UserDialog>, window: &mut Window, cx: &mut Ap
             };
             run(
                 &this,
-                move |h| async move {
-                    let outcome = h
-                        .social()
-                        .send_instance_invite_notification(input)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    if outcome.status == NotificationActionStatus::RemoteFailed {
-                        return Err(outcome
-                            .remote_error
-                            .unwrap_or_else(|| "VRChat notification request failed".into()));
-                    }
-                    Ok(())
-                },
+                move |h| async move { send_invite_notification(&h, input).await },
                 Box::new(|result, d, cx| {
                     match result {
                         Ok(()) => {
@@ -931,16 +936,11 @@ pub(super) fn show_avatar_author(this: &Entity<UserDialog>, window: &mut Window,
         .detach();
 }
 
-/// `targetLabel`: the display name, else the id.
-fn target_label(d: &UserDialog) -> String {
-    label(d)
-}
-
 /// `onInviteToGroup`: opens the group invite dialog; nothing is sent until
 /// its Invite button.
 pub(super) fn group_invite(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
     let d = this.read(cx);
-    let (id, name) = (d.user_id.clone(), target_label(d));
+    let (id, name) = (d.user_id.clone(), label(d));
     super::group_invite::open(id, name, window, cx);
 }
 
@@ -957,14 +957,14 @@ pub(super) fn group_moderation(this: &Entity<UserDialog>, window: &mut Window, c
     } else {
         crate::entity::user::image_url(icon, 512, &endpoint)
     };
-    let (id, name) = (d.user_id.clone(), target_label(d));
+    let (id, name) = (d.user_id.clone(), label(d));
     super::group_moderation::open(id, name, image, window, cx);
 }
 
 /// `onReportUser`: opens the report dialog; nothing is sent until Report.
 pub(super) fn report_user(this: &Entity<UserDialog>, window: &mut Window, cx: &mut App) {
     let d = this.read(cx);
-    let (id, name) = (d.user_id.clone(), target_label(d));
+    let (id, name) = (d.user_id.clone(), label(d));
     super::report::open(id, name, window, cx);
 }
 
@@ -1072,19 +1072,7 @@ pub(super) fn invite_with_message(this: &Entity<UserDialog>, window: &mut Window
         cx.spawn(async move |cx| {
             let result: Result<(), String> = match backend {
                 Some(backend) => backend
-                    .call_async(move |h| async move {
-                        let outcome = h
-                            .social()
-                            .send_instance_invite_notification(input)
-                            .await
-                            .map_err(|e| e.to_string())?;
-                        if outcome.status == NotificationActionStatus::RemoteFailed {
-                            return Err(outcome
-                                .remote_error
-                                .unwrap_or_else(|| "VRChat notification request failed".into()));
-                        }
-                        Ok(())
-                    })
+                    .call_async(move |h| async move { send_invite_notification(&h, input).await })
                     .await
                     .unwrap_or_else(|| Err("runtime stopped".into())),
                 None => Err("not signed in".into()),

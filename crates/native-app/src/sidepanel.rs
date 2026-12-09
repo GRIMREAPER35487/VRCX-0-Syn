@@ -284,8 +284,7 @@ impl SidePanel {
         self.prefs_rev += 1;
         if let Some((_, key, _)) = GROUP_KEYS.iter().find(|(g, _, _)| *g == id) {
             let stored = if id == "sameInstance" { !open } else { open };
-            let session = self.session.clone();
-            session.update(cx, |s, cx| {
+            self.session.update(cx, |s, cx| {
                 s.set_config(vec![(key, stored.to_string())], cx)
             });
         }
@@ -608,11 +607,6 @@ fn friend_row(
 
     // `resolveFriendRowLocationState`.
     let presence = &friend.presence;
-    let state = if !local_location.is_empty() {
-        Kind::Online
-    } else {
-        presence.kind
-    };
     let api_location = if presence.kind == Kind::Active {
         String::new()
     } else {
@@ -636,7 +630,6 @@ fn friend_row(
         presence.section(),
         roster::Section::Active | roster::Section::Offline
     ) && local_location.is_empty();
-    let _ = state;
     let timer = grouped && !active_or_offline;
     let show_location = !location.is_empty()
         && !pending_offline
@@ -729,16 +722,13 @@ fn friend_row(
     let row = div()
         .id(row_id.clone())
         .relative()
-        .on_hover({
-            let hovered = hovered;
-            move |over, _, cx| {
-                hovered.update(cx, |h, cx| {
-                    if *h != *over {
-                        *h = *over;
-                        cx.notify();
-                    }
-                })
-            }
+        .on_hover(move |over, _, cx| {
+            hovered.update(cx, |h, cx| {
+                if *h != *over {
+                    *h = *over;
+                    cx.notify();
+                }
+            })
         })
         .flex()
         .items_center()
@@ -792,7 +782,7 @@ fn friend_row(
     // Focusable for the arrow keys; Enter opens the profile.
     let open: vrcx_0_native_kit::components::Activate = {
         let (id, name) = (friend.id.clone(), friend.shown_name().to_string());
-        std::rc::Rc::new(move |window, cx| {
+        Rc::new(move |window, cx| {
             crate::entity::actions::open_user((id.clone(), name.clone()), window, cx)
         })
     };
@@ -910,8 +900,7 @@ impl SidePanel {
     /// entries and redraws.
     fn store(&mut self, entries: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
         self.prefs_rev += 1;
-        let session = self.session.clone();
-        session.update(cx, |s, cx| s.set_config(entries, cx));
+        self.session.update(cx, |s, cx| s.set_config(entries, cx));
         cx.notify();
     }
 
@@ -1256,12 +1245,9 @@ fn settings_content(
         .icon("refresh-cw")
         .loading(refreshing)
         .disabled(refreshing)
-        .on_click({
-            let close = close;
-            move |_, window, cx| {
-                close(window, cx);
-                refresh_panel.update(cx, |p, cx| p.refresh_friends(cx));
-            }
+        .on_click(move |_, window, cx| {
+            close(window, cx);
+            refresh_panel.update(cx, |p, cx| p.refresh_friends(cx));
         });
 
     let mut body = div()
@@ -1522,28 +1508,20 @@ impl SidePanel {
             let active = item.id == self.active_tab;
             let color = if active { fg } else { muted };
             let label = item.label(cx);
+            let glyph = || icon(&tabs::glyph(&item.icon), 18., color).into_any_element();
             let (content, tip): (AnyElement, SharedString) = match &item.kind {
                 TabKind::Friends => (
-                    rail_content(
-                        icon(&tabs::glyph(&item.icon), 18., color).into_any_element(),
-                        Some(online.to_string()),
-                    ),
+                    rail_content(glyph(), Some(online.to_string())),
                     format!("{label} {online}/{total}").into(),
                 ),
                 TabKind::Groups => (
-                    rail_content(
-                        icon(&tabs::glyph(&item.icon), 18., color).into_any_element(),
-                        Some(groups.to_string()),
-                    ),
+                    rail_content(glyph(), Some(groups.to_string())),
                     format!("{label} {groups}").into(),
                 ),
                 TabKind::Favorites { sources, .. } => {
                     let count = tabs::collection_count(sources, &self.session.read(cx).roster);
                     (
-                        rail_content(
-                            icon(&tabs::glyph(&item.icon), 18., color).into_any_element(),
-                            Some(count.to_string()),
-                        ),
+                        rail_content(glyph(), Some(count.to_string())),
                         format!("{label} {count}").into(),
                     )
                 }
@@ -1838,8 +1816,8 @@ impl Render for SidePanel {
                 tab.into_any_element()
             }
             Some(TabKind::Favorites { sources, .. }) => {
-                let empty = tabs::collection_count(&sources, &self.session.read(cx).roster) == 0
-                    && self.session.read(cx).roster.loaded;
+                let roster = &self.session.read(cx).roster;
+                let empty = roster.loaded && tabs::collection_count(&sources, roster) == 0;
                 let message = empty.then(|| {
                     div().px(px(6.)).pt(px(4.)).child(sidebar_message(
                         t(

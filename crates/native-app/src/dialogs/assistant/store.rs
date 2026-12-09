@@ -161,6 +161,18 @@ pub struct UiApproval {
     pub status: ApprovalStatus,
 }
 
+impl UiApproval {
+    fn pending(approval: &Approval, session_id: &str) -> Self {
+        Self {
+            id: approval.id.clone(),
+            session_id: session_id.to_string(),
+            fields: approval.fields.clone(),
+            favorite_move: approval.favorite_move.clone(),
+            status: ApprovalStatus::Pending,
+        }
+    }
+}
+
 /// `UIToolCall`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiToolCall {
@@ -581,13 +593,7 @@ fn attach_running_turn(mut folded: Vec<UiMessage>, session: &LoadedSession) -> V
     if let Some(approval) = &session.pending_approval {
         for call in &mut last.tool_calls {
             if call.id == approval.tool_call_id {
-                call.approval = Some(UiApproval {
-                    id: approval.id.clone(),
-                    session_id: session.id.clone(),
-                    fields: approval.fields.clone(),
-                    favorite_move: approval.favorite_move.clone(),
-                    status: ApprovalStatus::Pending,
-                });
+                call.approval = Some(UiApproval::pending(approval, &session.id));
             }
         }
     }
@@ -678,6 +684,10 @@ impl Store {
         if self.busy_ids().contains(session_id) {
             return;
         }
+        self.drop_data(session_id);
+    }
+
+    fn drop_data(&mut self, session_id: &str) {
         self.messages.remove(session_id);
         self.surfaced.remove(session_id);
         self.panel_open.remove(session_id);
@@ -690,10 +700,7 @@ impl Store {
         if self.active.as_deref() == Some(session_id) {
             self.active = None;
         }
-        self.messages.remove(session_id);
-        self.surfaced.remove(session_id);
-        self.panel_open.remove(session_id);
-        self.busy.remove(session_id);
+        self.drop_data(session_id);
     }
 
     /// `hydrateSession`.
@@ -853,13 +860,7 @@ impl Store {
                 let message = assistant_message(messages, &e.turn_id);
                 for call in &mut message.tool_calls {
                     if call.id == e.approval.tool_call_id {
-                        call.approval = Some(UiApproval {
-                            id: e.approval.id.clone(),
-                            session_id: e.session_id.clone(),
-                            fields: e.approval.fields.clone(),
-                            favorite_move: e.approval.favorite_move.clone(),
-                            status: ApprovalStatus::Pending,
-                        });
+                        call.approval = Some(UiApproval::pending(&e.approval, &e.session_id));
                     }
                 }
             }),

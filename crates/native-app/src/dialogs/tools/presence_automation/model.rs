@@ -281,6 +281,14 @@ fn base36(mut n: u64) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
+/// A string field, `""` when missing or not a string.
+fn str_field(map: &Map<String, Value>, key: &str) -> String {
+    map.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
 fn actions_of(rule: &Rule) -> Option<&Map<String, Value>> {
     rule.get("actions").and_then(Value::as_object)
 }
@@ -293,36 +301,36 @@ pub fn has_rule_action(rule: &Rule, key: &str) -> bool {
 /// The text of an action (`rule.actions?.<key> || ''`).
 pub fn action_text(rule: &Rule, key: &str) -> String {
     actions_of(rule)
-        .and_then(|a| a.get(key))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
+        .map(|a| str_field(a, key))
+        .unwrap_or_default()
+}
+
+fn edit_actions(mut rule: Rule, edit: impl FnOnce(&mut Map<String, Value>)) -> Rule {
+    let mut actions = actions_of(&rule).cloned().unwrap_or_default();
+    edit(&mut actions);
+    rule.insert("actions".into(), Value::Object(actions));
+    rule
 }
 
 /// `updateRuleAction`.
-pub fn update_rule_action(mut rule: Rule, patch: &[(&str, Value)]) -> Rule {
-    let mut actions = actions_of(&rule).cloned().unwrap_or_default();
-    for (key, value) in patch {
-        actions.insert((*key).to_string(), value.clone());
-    }
-    rule.insert("actions".into(), Value::Object(actions));
-    rule
+pub fn update_rule_action(rule: Rule, patch: &[(&str, Value)]) -> Rule {
+    edit_actions(rule, |actions| {
+        for (key, value) in patch {
+            actions.insert((*key).to_string(), value.clone());
+        }
+    })
 }
 
 /// `removeRuleAction`.
-pub fn remove_rule_action(mut rule: Rule, key: &str) -> Rule {
-    let mut actions = actions_of(&rule).cloned().unwrap_or_default();
-    actions.remove(key);
-    rule.insert("actions".into(), Value::Object(actions));
-    rule
+pub fn remove_rule_action(rule: Rule, key: &str) -> Rule {
+    edit_actions(rule, |actions| {
+        actions.remove(key);
+    })
 }
 
 /// The `label` of a rule.
 pub fn rule_label(rule: &Rule) -> String {
-    rule.get("label")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
+    str_field(rule, "label")
 }
 
 /// `ruleTitle`.
@@ -493,10 +501,7 @@ pub fn string_array(rule: &Rule, key: &str) -> Vec<String> {
 
 /// The preset of a context rule.
 pub fn preset_of(rule: &Rule) -> String {
-    rule.get("preset")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
+    str_field(rule, "preset")
 }
 
 /// `buildContextConditions`.

@@ -466,6 +466,7 @@ impl PlayerListPage {
     /// `usePlayerListRuntime`.
     fn runtime(&self, cx: &App) -> Runtime {
         let s = self.session.read(cx);
+        let current_location = s.current_location.trim();
         let user_location = s
             .current_user
             .get("location")
@@ -478,10 +479,10 @@ impl PlayerListPage {
             user_id: s.user_id.to_string(),
             endpoint: s.endpoint.clone(),
             current_user: s.current_user.clone(),
-            current_location: if s.current_location.trim().is_empty() {
+            current_location: if current_location.is_empty() {
                 user_location
             } else {
-                s.current_location.trim().to_string()
+                current_location.to_string()
             },
             started_ms: s.status.location_started_ms,
             tail: s.status.last_game_log_ms,
@@ -765,14 +766,19 @@ impl PlayerListPage {
 
     // -------------------------------------------------------- Header
 
-    /// `PlayerListWorldHeader`'s two fetches: the world's profile and the
-    /// instance's capacity.
-    fn ensure_header(&mut self, rt: &Runtime, cx: &mut Context<Self>) {
-        let place = Place::parse(if self.context.location.is_empty() {
+    /// The roster's location, or the page's own while the roster has none.
+    fn place_location(&self) -> &str {
+        if self.context.location.is_empty() {
             &self.location
         } else {
             &self.context.location
-        });
+        }
+    }
+
+    /// `PlayerListWorldHeader`'s two fetches: the world's profile and the
+    /// instance's capacity.
+    fn ensure_header(&mut self, rt: &Runtime, cx: &mut Context<Self>) {
+        let place = Place::parse(self.place_location());
         let world_id = if place.world_id.is_empty() {
             self.context.world_id.clone()
         } else {
@@ -887,11 +893,7 @@ impl PlayerListPage {
         if !rt.game_running {
             rows.clear();
         }
-        self.parsed = Place::parse(if self.context.location.is_empty() {
-            &self.location
-        } else {
-            &self.context.location
-        });
+        self.parsed = Place::parse(self.place_location());
         self.unavailable = rt.game_running
             && self.load == Load::Ready
             && self.context.player_facts_known != Some(true)
@@ -1634,10 +1636,7 @@ impl PlayerListPage {
                 .into_any_element();
         }
         let session = self.session.clone();
-        let (striped, _) = {
-            let s = self.session.read(cx);
-            (s.pref_bool("dataTableStriped", false), ())
-        };
+        let striped = self.session.read(cx).pref_bool("dataTableStriped", false);
         let table = DataTable::new("player-list-table", &self.table)
             .virtualized()
             .unpaginated()

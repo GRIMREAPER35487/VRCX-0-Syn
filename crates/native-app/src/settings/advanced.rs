@@ -44,6 +44,7 @@ pub fn view(env: &TabEnv, _window: &mut Window, cx: &mut App) -> AnyView {
 const UI: &str = "view.settings.advanced.advanced_ui";
 const ADV: &str = "view.settings.advanced.advanced";
 const CLEANUP: &str = "view.settings.advanced.advanced.database_cleanup";
+const BEHAVIOR: &str = "view.settings.advanced.advanced_ui.behavior";
 const GAME_LOG: &str = "view.settings.advanced.advanced_ui.import_recovery.game_log";
 
 /// `AVATAR_AUTO_CLEANUP_OPTIONS`.
@@ -255,16 +256,15 @@ impl AdvancedTab {
                     }
                     cx.notify();
                 });
-                let prefix = "view.settings.advanced.advanced_ui.behavior";
                 match result {
                     Ok(Some(true)) => toast(
                         ToastKind::Success,
-                        t(&format!("{prefix}.deep_link_repair_success"), cx),
+                        t(&format!("{BEHAVIOR}.deep_link_repair_success"), cx),
                         cx,
                     ),
                     Ok(_) => toast(
                         ToastKind::Error,
-                        t(&format!("{prefix}.deep_link_repair_failed"), cx),
+                        t(&format!("{BEHAVIOR}.deep_link_repair_failed"), cx),
                         cx,
                     ),
                     Err(error) => toast(ToastKind::Error, error, cx),
@@ -290,39 +290,15 @@ impl AdvancedTab {
             );
             return;
         }
-        let prefs = this.read(cx).prefs.clone();
-        let apply = move |cx: &mut App| {
-            let prefs = prefs.clone();
-            ops::call(
-                &session,
-                move |host| ops::game_log_disabled_set(host, disabled),
-                move |result, cx| match result {
-                    Ok(()) => prefs.set_bool("gameLogDisabled", disabled, cx),
-                    Err(error) => toast(ToastKind::Error, error, cx),
-                },
-                cx,
-            );
-        };
-        if disabled {
-            confirm(
-                Confirm {
-                    title: t("confirm.title", cx).to_string(),
-                    description: t("confirm.disable_gamelog", cx).to_string(),
-                    confirm_text: String::new(),
-                    cancel_text: String::new(),
-                    destructive: false,
-                },
-                move |ok, _, cx| {
-                    if ok {
-                        apply(cx);
-                    }
-                },
-                window,
-                cx,
-            );
-        } else {
-            apply(cx);
-        }
+        Self::set_persistence_disabled(
+            this,
+            disabled,
+            "gameLogDisabled",
+            "confirm.disable_gamelog",
+            ops::game_log_disabled_set,
+            window,
+            cx,
+        );
     }
 
     /// `handleFeedPersistenceDisabledChange`.
@@ -332,15 +308,36 @@ impl AdvancedTab {
         window: &mut Window,
         cx: &mut App,
     ) {
+        Self::set_persistence_disabled(
+            this,
+            disabled,
+            "feedPersistenceDisabled",
+            "confirm.disable_feed_persistence",
+            ops::feed_persistence_disabled_set,
+            window,
+            cx,
+        );
+    }
+
+    /// Turns a history store off (behind a confirm) or back on: the runtime
+    /// call, then the `key` pref once it succeeded.
+    fn set_persistence_disabled(
+        this: &Entity<Self>,
+        disabled: bool,
+        key: &'static str,
+        confirm_key: &str,
+        set: fn(&ops::Host, bool) -> Result<(), String>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let session = Self::session(this, cx);
         let prefs = this.read(cx).prefs.clone();
         let apply = move |cx: &mut App| {
-            let prefs = prefs.clone();
             ops::call(
                 &session,
-                move |host| ops::feed_persistence_disabled_set(host, disabled),
+                move |host| set(host, disabled),
                 move |result, cx| match result {
-                    Ok(()) => prefs.set_bool("feedPersistenceDisabled", disabled, cx),
+                    Ok(()) => prefs.set_bool(key, disabled, cx),
                     Err(error) => toast(ToastKind::Error, error, cx),
                 },
                 cx,
@@ -350,10 +347,8 @@ impl AdvancedTab {
             confirm(
                 Confirm {
                     title: t("confirm.title", cx).to_string(),
-                    description: t("confirm.disable_feed_persistence", cx).to_string(),
-                    confirm_text: String::new(),
-                    cancel_text: String::new(),
-                    destructive: false,
+                    description: t(confirm_key, cx).to_string(),
+                    ..Default::default()
                 },
                 move |ok, _, cx| {
                     if ok {
@@ -378,12 +373,7 @@ impl AdvancedTab {
                 let Some(state) = state else {
                     return;
                 };
-                if state.get("cliOverride").and_then(Value::as_bool) == Some(true) {
-                    toast(
-                        ToastKind::Error,
-                        t(&format!("{ADV}.data_directory.cli_override"), cx),
-                        cx,
-                    );
+                if cli_override_blocked(&state, cx) {
                     return;
                 }
                 let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -425,12 +415,7 @@ impl AdvancedTab {
                 let Some(state) = state else {
                     return;
                 };
-                if state.get("cliOverride").and_then(Value::as_bool) == Some(true) {
-                    toast(
-                        ToastKind::Error,
-                        t(&format!("{ADV}.data_directory.cli_override"), cx),
-                        cx,
-                    );
+                if cli_override_blocked(&state, cx) {
                     return;
                 }
                 let default_dir = state
@@ -471,9 +456,9 @@ impl AdvancedTab {
     fn cleanup_data_dir(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let session = Self::session(this, cx);
         let handle = window.window_handle();
-        let this = this.clone();
+        let owner = this.clone();
         Self::refresh_data_dir(
-            &this.clone(),
+            this,
             move |state, cx| {
                 let Some(pending) = state.and_then(|s| s.get("cleanupPending").cloned()) else {
                     return;
@@ -507,7 +492,7 @@ impl AdvancedTab {
                             if !ok {
                                 return;
                             }
-                            let this_done = this.clone();
+                            let this_done = owner.clone();
                             ops::call(
                                 &session,
                                 ops::data_dir_cleanup,
@@ -735,16 +720,20 @@ impl AdvancedTab {
         );
     }
 
+    fn set_selecting(this: &Entity<Self>, selecting: bool, cx: &mut App) {
+        this.update(cx, |t, cx| {
+            t.selecting = selecting;
+            cx.notify();
+        });
+    }
+
     /// `GameLogImportField.selectFiles`: the file dialog, then the inspected
     /// files in the import dialog.
     fn select_game_log_files(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         if this.read(cx).selecting {
             return;
         }
-        this.update(cx, |t, cx| {
-            t.selecting = true;
-            cx.notify();
-        });
+        Self::set_selecting(this, true, cx);
         let session = Self::session(this, cx);
         let handle = window.window_handle();
         let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -762,10 +751,7 @@ impl AdvancedTab {
                     .collect(),
                 Ok(Err(error)) => {
                     cx.update(|cx| {
-                        this.update(cx, |t, cx| {
-                            t.selecting = false;
-                            cx.notify();
-                        });
+                        Self::set_selecting(&this, false, cx);
                         game_log_failed(error.to_string(), cx);
                     });
                     return;
@@ -774,10 +760,7 @@ impl AdvancedTab {
             };
             cx.update(|cx| {
                 if paths.is_empty() {
-                    this.update(cx, |t, cx| {
-                        t.selecting = false;
-                        cx.notify();
-                    });
+                    Self::set_selecting(&this, false, cx);
                     return;
                 }
                 let dialog_session = session.clone();
@@ -785,10 +768,7 @@ impl AdvancedTab {
                     &session,
                     move |host| ops::game_log_inspect(host, paths),
                     move |result, cx| {
-                        this.update(cx, |t, cx| {
-                            t.selecting = false;
-                            cx.notify();
-                        });
+                        Self::set_selecting(&this, false, cx);
                         match result {
                             Ok(files) => {
                                 let _ = handle.update(cx, |_, window, cx| {
@@ -809,6 +789,19 @@ impl AdvancedTab {
         })
         .detach();
     }
+}
+
+/// The CLI `--data-dir` override blocks moving the folder: toasts why.
+fn cli_override_blocked(state: &Value, cx: &mut App) -> bool {
+    let blocked = state.get("cliOverride").and_then(Value::as_bool) == Some(true);
+    if blocked {
+        toast(
+            ToastKind::Error,
+            t(&format!("{ADV}.data_directory.cli_override"), cx),
+            cx,
+        );
+    }
+    blocked
 }
 
 fn game_log_failed(error: String, cx: &mut App) {
@@ -984,8 +977,7 @@ impl AdvancedTab {
             .as_ref()
             .and_then(|s| s.get("persistedDir"))
             .and_then(Value::as_str)
-            .filter(|d| !d.is_empty())
-            .is_some();
+            .is_some_and(|d| !d.is_empty());
         let current_dir = state
             .as_ref()
             .and_then(|s| s.get("currentDir"))
@@ -1160,12 +1152,11 @@ impl AdvancedTab {
         let options: Vec<(String, SharedString)> = AVATAR_CLEANUP
             .iter()
             .map(|value| {
-                let key = if *value == "Off" {
-                    format!("{CLEANUP}.auto_cleanup_off")
-                } else {
-                    format!("{CLEANUP}.auto_cleanup_{value}")
-                };
-                (value.to_string(), t(&key, cx))
+                let suffix = if *value == "Off" { "off" } else { *value };
+                (
+                    value.to_string(),
+                    t(&format!("{CLEANUP}.auto_cleanup_{suffix}"), cx),
+                )
             })
             .collect();
         let (write, reset) = (prefs.clone(), prefs.clone());
@@ -1310,16 +1301,15 @@ impl AdvancedTab {
         // Deep link registration (`DeepLinkRegistrationField`).
         if let Some(registered) = self.deep_link {
             let repair_this = this.clone();
-            let behavior = "view.settings.advanced.advanced_ui.behavior";
             card = card.row(
                 Row::new(
                     prefs,
                     Some("advanced.troubleshooting.deep-link-registration"),
-                    t(&format!("{behavior}.deep_link_registration"), cx),
+                    t(&format!("{BEHAVIOR}.deep_link_registration"), cx),
                 )
                 .description(t(
                     &format!(
-                        "{behavior}.{}",
+                        "{BEHAVIOR}.{}",
                         if registered {
                             "deep_link_registered"
                         } else {
@@ -1331,7 +1321,7 @@ impl AdvancedTab {
                 .control(
                     outline_button(
                         "advanced-deep-link-repair",
-                        t(&format!("{behavior}.deep_link_repair"), cx),
+                        t(&format!("{BEHAVIOR}.deep_link_repair"), cx),
                     )
                     // Disabled until the native exe handles `vrcx-0://`
                     // links: repairing would point the scheme at it and
@@ -1357,11 +1347,7 @@ impl AdvancedTab {
                 move |_, cx| Self::refresh_table_sizes(&tables_this, cx),
             )),
         );
-        if let Some(sizes) = self
-            .table_sizes
-            .as_ref()
-            .filter(|s| s.as_object().is_some_and(|o| !o.is_empty()))
-        {
+        if let Some(sizes) = self.table_sizes.as_ref().filter(|s| is_filled_object(s)) {
             let items = TABLE_ROWS.iter().map(|(key, label)| {
                 let value = match sizes.get(*key) {
                     Some(Value::String(s)) => s.clone(),
@@ -1433,10 +1419,7 @@ impl AdvancedTab {
         );
 
         // VRChat config.
-        let has_config = self
-            .config
-            .as_ref()
-            .is_some_and(|c| c.as_object().is_some_and(|o| !o.is_empty()));
+        let has_config = self.config.as_ref().is_some_and(is_filled_object);
         let config_this = this.clone();
         card = card.row(
             Row::new(
@@ -1564,6 +1547,11 @@ impl AdvancedTab {
             .child(div().px(px(16.)).pb(px(8.)).child(row))
             .into_any_element()
     }
+}
+
+/// A JSON object with at least one entry.
+fn is_filled_object(value: &Value) -> bool {
+    value.as_object().is_some_and(|o| !o.is_empty())
 }
 
 /// `{count}` plural text of `view.profile.game_info.*`.

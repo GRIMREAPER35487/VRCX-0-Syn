@@ -636,21 +636,14 @@ pub fn resolve_page_size(candidate: Option<i64>, sizes: &[usize], fallback: usiz
             })
             .unwrap_or(fallback_size)
     };
-    match candidate {
-        Some(value) if value > 0 => {
-            if sizes.contains(&(value as usize)) {
-                value as usize
-            } else {
-                nearest(value)
-            }
-        }
-        _ => {
-            if sizes.contains(&fallback) {
-                fallback
-            } else {
-                nearest(fallback as i64)
-            }
-        }
+    let wanted = match candidate {
+        Some(value) if value > 0 => value as usize,
+        _ => fallback,
+    };
+    if sizes.contains(&wanted) {
+        wanted
+    } else {
+        nearest(wanted as i64)
     }
 }
 

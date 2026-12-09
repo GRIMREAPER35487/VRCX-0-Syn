@@ -91,6 +91,11 @@ pub(super) fn bio_symbols(text: &str) -> String {
     out.trim_end().to_string()
 }
 
+/// The first non-empty value, `""` when all are empty.
+fn first_set<'a>(values: impl IntoIterator<Item = &'a str>) -> &'a str {
+    values.into_iter().find(|v| !v.is_empty()).unwrap_or("")
+}
+
 /// `formatLocalizedActivityDate`: medium date and time, `—` when unset.
 fn activity_date(value: &str, d: &UserDialog, cx: &App) -> String {
     let options = DateOptions {
@@ -441,15 +446,12 @@ fn presence_section(
     let endpoint = session.read(cx).endpoint.clone();
     let place = Place::parse(&location);
     let profile = d.profile.as_ref();
-    let world_title = [
+    let world_title = first_set([
         s(profile, "worldName"),
         s(profile, "$worldName"),
         s(d.world.as_ref(), "name"),
         place.world_id.as_str(),
-    ]
-    .into_iter()
-    .find(|v| !v.is_empty())
-    .unwrap_or("")
+    ])
     .to_string();
     let mut children: Vec<AnyElement> = Vec::new();
     if location.contains(':') {
@@ -479,11 +481,8 @@ fn presence_section(
         let open_thumb = open.clone();
         let placeholder = icon("image", 24., p.get("muted-foreground")).opacity(0.5);
         let instance = d.instance.clone();
-        let short_name = [s(instance.as_ref(), "shortName"), place.short_name.as_str()]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or("")
-            .to_string();
+        let short_name =
+            first_set([s(instance.as_ref(), "shortName"), place.short_name.as_str()]).to_string();
         let target = InstanceTarget {
             short_name,
             world_name: s(profile, "worldName").to_string(),
@@ -802,18 +801,12 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
     // from their `iconUrl` (`useAvatarImageInfo`).
     let user_id = s(profile, "id").to_string();
     let avatar_row: Option<(AvatarInfo, String, Vec<String>)> = if me {
-        let name = [s(profile, "currentAvatarName"), s(profile, "avatarName")]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or("")
-            .to_string();
-        let url = [
+        let name =
+            first_set([s(profile, "currentAvatarName"), s(profile, "avatarName")]).to_string();
+        let url = first_set([
             s(profile, "currentAvatarImageUrl"),
             s(profile, "currentAvatarThumbnailImageUrl"),
-        ]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
+        ])
         .to_string();
         let tags = profile
             .and_then(|p| p.get("currentAvatarTags"))
@@ -850,14 +843,11 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
     };
     let has_avatar = avatar_row.is_some();
     if let Some((info, url, tags)) = avatar_row {
-        let raw = [
+        let raw = first_set([
             s(profile, "currentAvatarThumbnailImageUrl"),
             s(profile, "currentAvatarImageUrl"),
             url.as_str(),
-        ]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("");
+        ]);
         let thumb = if raw.is_empty() {
             String::new()
         } else {
@@ -1111,23 +1101,22 @@ fn friended_at(d: &UserDialog) -> &str {
         return stats;
     }
     let p = d.profile.as_ref();
-    [
-        "friendedAt",
-        "friended_at",
-        "friendDate",
-        "friend_date",
-        "friendAt",
-        "friend_at",
-        "friendSince",
-        "friend_since",
-        "friendshipCreatedAt",
-        "friendship_created_at",
-        "friendshipDate",
-    ]
-    .into_iter()
-    .map(|k| s(p, k))
-    .find(|v| !v.is_empty())
-    .unwrap_or("")
+    first_set(
+        [
+            "friendedAt",
+            "friended_at",
+            "friendDate",
+            "friend_date",
+            "friendAt",
+            "friend_at",
+            "friendSince",
+            "friend_since",
+            "friendshipCreatedAt",
+            "friendship_created_at",
+            "friendshipDate",
+        ]
+        .map(|k| s(p, k)),
+    )
 }
 
 /// `UserDialogActivitySummaryPanel`.

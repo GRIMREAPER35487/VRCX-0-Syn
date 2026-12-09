@@ -133,7 +133,7 @@ fn format_group_label(group: &Value) -> String {
     };
     let name = ["displayName", "name", "key"]
         .iter()
-        .map(|k| group.get(*k).map(norm).unwrap_or_default())
+        .map(|k| field(group, k))
         .find(|v| !v.is_empty())
         .unwrap_or_default();
     format!("{name}{suffix}")
@@ -792,11 +792,7 @@ fn reload_local(store: &Entity<FavoriteStore>, kind: FavoriteKind, cx: &mut App)
             .await
             .and_then(Result::ok);
         store.update(cx, |s, cx| {
-            if let Some(local) = loaded {
-                s.local[kind.index()] = local;
-            } else {
-                s.local[kind.index()] = LocalSet::default();
-            }
+            s.local[kind.index()] = loaded.unwrap_or_default();
             cx.notify();
         });
     })

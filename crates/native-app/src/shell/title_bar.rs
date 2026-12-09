@@ -289,9 +289,11 @@ fn format_update_release_date(value: &str, prefs: &DatePrefs) -> String {
     if value.is_empty() {
         return "-".into();
     }
-    match format_date_filter(value, DateFilter::Date, prefs).as_str() {
-        "-" => value.to_string(),
-        formatted => formatted.to_string(),
+    let formatted = format_date_filter(value, DateFilter::Date, prefs);
+    if formatted == "-" {
+        value.to_string()
+    } else {
+        formatted
     }
 }
 
@@ -427,22 +429,20 @@ fn update_button(
         .map(|r| r.title.clone())
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| t("dialog.system.label.vrcx_0_update", cx).to_string());
+    let version_or_dash = |version: Option<&String>| {
+        version
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .unwrap_or_else(|| "-".into())
+    };
     let rows: Vec<(SharedString, String)> = vec![
         (
             t("message.vrcx_updater.current_version", cx),
-            release
-                .as_ref()
-                .map(|r| r.current_version.clone())
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "-".into()),
+            version_or_dash(release.as_ref().map(|r| &r.current_version)),
         ),
         (
             t("message.vrcx_updater.latest_version", cx),
-            release
-                .as_ref()
-                .map(|r| r.latest_version.clone())
-                .filter(|v| !v.is_empty())
-                .unwrap_or_else(|| "-".into()),
+            version_or_dash(release.as_ref().map(|r| &r.latest_version)),
         ),
         (
             t("message.vrcx_updater.released", cx),
@@ -919,8 +919,7 @@ impl Shell {
             // `ContextMenu` when there is something to mark).
             let unseen = self.unseen;
             let bell_button = {
-                let rest = p.get("muted-foreground");
-                let button = title_button(
+                title_button(
                     "t-bell",
                     move |color| {
                         let bell = icon("bell", 16., color);
@@ -982,9 +981,7 @@ impl Shell {
                                 unseen.to_string()
                             }),
                     )
-                });
-                let _ = rest;
-                button
+                })
             };
             let menu_available = self.can_mark_all || self.marking_all;
             let bell_trigger = if menu_available {

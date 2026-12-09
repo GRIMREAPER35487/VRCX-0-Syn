@@ -84,7 +84,7 @@ struct PendingUpdate {
 
 // ---- Manifest ----------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 struct PlatformEntry {
     url: reqwest::Url,
     signature: String,
@@ -103,18 +103,12 @@ struct RemoteRelease {
 }
 
 #[derive(Deserialize)]
-struct RawPlatform {
-    url: reqwest::Url,
-    signature: String,
-}
-
-#[derive(Deserialize)]
 struct RawRelease {
     #[serde(alias = "name")]
     version: String,
     notes: Option<String>,
     pub_date: Option<String>,
-    platforms: Option<std::collections::HashMap<String, RawPlatform>>,
+    platforms: Option<std::collections::HashMap<String, PlatformEntry>>,
     url: Option<reqwest::Url>,
     signature: Option<String>,
 }
@@ -128,36 +122,19 @@ fn parse_release(bytes: &[u8]) -> std::result::Result<RemoteRelease, String> {
         chrono::DateTime::parse_from_rfc3339(date)
             .map_err(|error| format!("invalid value for `pub_date`: {error}"))?;
     }
-    let platforms = match raw.platforms {
-        Some(platforms) => Some(
-            platforms
-                .into_iter()
-                .map(|(target, platform)| {
-                    (
-                        target,
-                        PlatformEntry {
-                            url: platform.url,
-                            signature: platform.signature,
-                        },
-                    )
-                })
-                .collect(),
-        ),
-        None => {
-            // A dynamic answer must still be well formed, like the plugin
-            // requires.
-            raw.url
-                .ok_or("the `url` field was not set on the updater response")?;
-            raw.signature
-                .ok_or("the `signature` field was not set on the updater response")?;
-            None
-        }
-    };
+    if raw.platforms.is_none() {
+        // A dynamic answer must still be well formed, like the plugin
+        // requires.
+        raw.url
+            .ok_or("the `url` field was not set on the updater response")?;
+        raw.signature
+            .ok_or("the `signature` field was not set on the updater response")?;
+    }
     Ok(RemoteRelease {
         version,
         notes: raw.notes,
         pub_date: raw.pub_date,
-        platforms,
+        platforms: raw.platforms,
     })
 }
 

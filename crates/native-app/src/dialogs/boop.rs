@@ -111,16 +111,20 @@ fn default_emoji_id(name: &str) -> String {
     format!("default_{}", name.replace(' ', "_").to_lowercase())
 }
 
+fn default_choice(name: &str, file: &str) -> Choice {
+    Choice {
+        kind: EmojiKind::Default,
+        id: default_emoji_id(name),
+        image_url: format!("https://wiki-files.vrchat.com/{file}"),
+        name: name.to_string(),
+    }
+}
+
 /// `defaultEmojiChoices`.
 fn default_choices() -> Vec<Choice> {
     DEFAULT_EMOJIS
         .iter()
-        .map(|(name, file)| Choice {
-            kind: EmojiKind::Default,
-            id: default_emoji_id(name),
-            image_url: format!("https://wiki-files.vrchat.com/{file}"),
-            name: (*name).to_string(),
-        })
+        .map(|(name, file)| default_choice(name, file))
         .collect()
 }
 
@@ -197,12 +201,7 @@ fn parse_choice(value: &Value) -> Option<Choice> {
         let (name, file) = DEFAULT_EMOJIS
             .iter()
             .find(|(name, _)| default_emoji_id(name) == id)?;
-        return Some(Choice {
-            kind,
-            id,
-            image_url: format!("https://wiki-files.vrchat.com/{file}"),
-            name: (*name).to_string(),
-        });
+        return Some(default_choice(name, file));
     }
     let image_url = str_of(value, "imageUrl").trim().to_string();
     if image_url.is_empty() {

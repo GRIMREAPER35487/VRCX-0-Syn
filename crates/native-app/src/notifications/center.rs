@@ -208,28 +208,33 @@ impl gpui::Render for Drawer {
 
 /// `usesAvatar`.
 fn uses_avatar(row: &Row) -> bool {
-    matches!(
-        row.r#type.as_str(),
-        "friendRequest"
-            | "ignoredFriendRequest"
-            | "invite"
-            | "requestInvite"
-            | "inviteResponse"
-            | "requestInviteResponse"
-            | "boop"
-            | "message"
-    ) && !model::has_group_prefix(&row.sender_user_id)
+    (is_friend_notification(row) || row.r#type == "message")
+        && !model::has_group_prefix(&row.sender_user_id)
 }
 
-/// `getNotificationMessage`: the title, body and the details' texts.
-fn raw_message(row: &Row, cx: &App) -> String {
-    let tr = |key: &str, params: &[(&str, String)]| -> String {
+/// The translate callback the notification model takes.
+fn translator(cx: &App) -> impl Fn(&str, &[(&str, String)]) -> String + '_ {
+    move |key, params| {
         if params.is_empty() {
             t(key, cx).to_string()
         } else {
             t_with(key, params, cx).to_string()
         }
-    };
+    }
+}
+
+/// The row's `createdAt`, else its legacy `created_at`.
+fn created_of(row: &Row) -> &str {
+    if row.created_at.is_empty() {
+        row.created_at_legacy.as_str()
+    } else {
+        row.created_at.as_str()
+    }
+}
+
+/// `getNotificationMessage`: the title, body and the details' texts.
+fn raw_message(row: &Row, cx: &App) -> String {
+    let tr = translator(cx);
     [
         row.title.clone(),
         model::body_text(row, &tr),
@@ -335,6 +340,11 @@ impl Hover {
         let muted = p.get("muted-foreground");
         let avatar = {
             let radius = if self.person { 14. } else { 6. };
+            let icon_name = if self.person {
+                "user"
+            } else {
+                self.fallback_icon
+            };
             div()
                 .flex()
                 .flex_none()
@@ -345,29 +355,12 @@ impl Hover {
                 .bg(p.get("muted"))
                 .rounded(px(radius))
                 .child(if self.actor_image.is_empty() {
-                    icon(
-                        if self.person {
-                            "user"
-                        } else {
-                            self.fallback_icon
-                        },
-                        16.,
-                        muted,
-                    )
-                    .into_any_element()
+                    icon(icon_name, 16., muted).into_any_element()
                 } else {
                     RemoteImage::new(SharedString::from(self.actor_image.clone()))
                         .size_hint(28.)
                         .rounded(radius)
-                        .fallback(icon(
-                            if self.person {
-                                "user"
-                            } else {
-                                self.fallback_icon
-                            },
-                            16.,
-                            muted,
-                        ))
+                        .fallback(icon(icon_name, 16., muted))
                         .into_any_element()
                 })
         };
@@ -421,20 +414,21 @@ impl Hover {
                 .text_color(muted)
                 .child(text_value.to_string())
         };
+        let headline = || {
+            (!self.headline.is_empty()).then(|| {
+                div()
+                    .mb(px(4.))
+                    .text_size(px(text::SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.headline.clone())
+            })
+        };
         let body = match self.kind {
             HoverKind::Group => div()
                 .flex()
                 .flex_col()
                 .child(header)
-                .when(!self.headline.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .mb(px(4.))
-                            .text_size(px(text::SM))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(self.headline.clone()),
-                    )
-                })
+                .children(headline())
                 .when(!self.message.is_empty(), |el| {
                     el.child(small(&self.message))
                 }),
@@ -451,15 +445,7 @@ impl Hover {
                 .flex_col()
                 .child(header)
                 .children(location_line(self.type_label_is_closed()))
-                .when(!self.headline.is_empty(), |el| {
-                    el.child(
-                        div()
-                            .mb(px(4.))
-                            .text_size(px(text::SM))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(self.headline.clone()),
-                    )
-                })
+                .children(headline())
                 .when(!self.message.is_empty(), |el| {
                     el.child(small(&self.message))
                 }),
@@ -491,24 +477,14 @@ impl NotificationsPage {
     fn drawer_view(&self, row: &Row, cx: &App) -> model::View {
         let endpoint = self.session.read(cx).endpoint.clone();
         let unknown = t("view.notification.feed.unknown", cx).to_string();
-        let tr = |key: &str, params: &[(&str, String)]| -> String {
-            if params.is_empty() {
-                t(key, cx).to_string()
-            } else {
-                t_with(key, params, cx).to_string()
-            }
-        };
+        let tr = translator(cx);
         model::to_view(row, &unknown, &endpoint, &tr)
     }
 
     /// `getNotificationRelativeTime`.
     fn relative_time(&self, row: &Row, cx: &App) -> String {
         let prefs = date_prefs(self.session.read(cx));
-        let created = if row.created_at.is_empty() {
-            row.created_at_legacy.as_str()
-        } else {
-            row.created_at.as_str()
-        };
+        let created = created_of(row);
         if created.is_empty() {
             return String::new();
         }
@@ -528,11 +504,7 @@ impl NotificationsPage {
     /// `getNotificationAbsoluteTime`, else `formatNotificationTime`.
     fn absolute_time(&self, row: &Row, cx: &App) -> String {
         let prefs = date_prefs(self.session.read(cx));
-        let created = if row.created_at.is_empty() {
-            row.created_at_legacy.as_str()
-        } else {
-            row.created_at.as_str()
-        };
+        let created = created_of(row);
         if created.is_empty() {
             return String::new();
         }

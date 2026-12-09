@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
 use gpui::{
-    canvas, div, point, prelude::*, AnyElement, App, Context, DispatchPhase, ElementId, Entity,
+    canvas, div, point, prelude::*, AnyElement, Context, DispatchPhase, ElementId, Entity,
     FontWeight, Hsla, ScrollEvent, SharedString, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
@@ -105,13 +105,13 @@ fn place_bars(
     for (ix, e) in order {
         let x = at(e.start_ms);
         let w = (at(e.end_ms) - x).max(MIN_BAR_W);
-        let lane = match lane_ends.iter().position(|end| *end <= x) {
-            Some(lane) => lane,
-            None => {
+        let lane = lane_ends
+            .iter()
+            .position(|end| *end <= x)
+            .unwrap_or_else(|| {
                 lane_ends.push(0.);
                 lane_ends.len() - 1
-            }
-        };
+            });
         lane_ends[lane] = x + w;
         bars.push(Bar {
             x,
@@ -448,8 +448,6 @@ pub(super) fn timeline(
                     &prefs,
                     &endpoint,
                     &following,
-                    window,
-                    cx,
                 )
             })
             .collect();
@@ -886,8 +884,6 @@ fn bar_element(
     prefs: &vrcx_0_native_kit::dates::DatePrefs,
     endpoint: &str,
     following: &std::collections::HashSet<String>,
-    _window: &Window,
-    _cx: &mut App,
 ) -> AnyElement {
     let followed = following.contains(&event.id);
     let color: Hsla = group_color(&event.resource_id);

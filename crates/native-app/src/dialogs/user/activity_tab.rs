@@ -28,7 +28,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::UserDialog;
-use crate::entity::actions::{toast, toast_at};
+use crate::entity::actions::{error_text, toast, toast_at};
 use crate::session::Session;
 use vrcx_0_native_kit::dates::now_ms;
 
@@ -39,6 +39,7 @@ const PERIOD_KEY: &str = "activityFriendPeriodDays";
 const EXCLUDE_ENABLED_KEY: &str = "overlapExcludeEnabled";
 const EXCLUDE_START_KEY: &str = "overlapExcludeStart";
 const EXCLUDE_END_KEY: &str = "overlapExcludeEnd";
+const FAILED_TO_LOAD_KEY: &str = "dialog.user.activity.failed_to_load";
 /// `OVERLAP_LOADING_DELAY_MS`.
 const OVERLAP_LOADING_DELAY_MS: u64 = 120;
 /// `ACTIVITY_PERIODS`, in the order the select lists them.
@@ -296,11 +297,14 @@ impl ActivityTab {
         .detach();
     }
 
-    fn failed_message(&self, error: String, cx: &App) -> String {
-        if error.trim().is_empty() {
-            t("dialog.user.activity.failed_to_load", cx).to_string()
-        } else {
-            error
+    /// The overlap request's inputs from the tab's current settings.
+    fn overlap_query(&self, force: bool) -> OverlapQuery {
+        OverlapQuery {
+            range: range_days(&self.period),
+            force,
+            exclude: self.exclude_enabled,
+            start: self.exclude_start.clone(),
+            end: self.exclude_end.clone(),
         }
     }
 
@@ -392,8 +396,7 @@ impl ActivityTab {
 
     /// `refreshData`.
     fn refresh_data(&mut self, force: bool, cx: &mut Context<Self>) {
-        let user_present = !self.user_id.is_empty();
-        if !user_present {
+        if self.user_id.is_empty() {
             return;
         }
         self.generation += 1;
@@ -404,13 +407,7 @@ impl ActivityTab {
         self.loading = true;
         self.error.clear();
         cx.notify();
-        let query = OverlapQuery {
-            range,
-            force,
-            exclude: self.exclude_enabled,
-            start: self.exclude_start.clone(),
-            end: self.exclude_end.clone(),
-        };
+        let query = self.overlap_query(force);
         let Some(activity) = self.activity_request(range, force, cx) else {
             self.end(request, overlap_request);
             return;
@@ -439,7 +436,7 @@ impl ActivityTab {
                     match result {
                         Ok(view) => t.apply_overlap_view(&view, cx),
                         Err(e) => {
-                            let message = t.failed_message(e, cx);
+                            let message = error_text(&e, FAILED_TO_LOAD_KEY, cx);
                             t.error = message.clone();
                             toast(ToastKind::Error, message, cx);
                         }
@@ -503,7 +500,7 @@ impl ActivityTab {
                 }
             }
             Err(e) => {
-                let message = self.failed_message(e, cx);
+                let message = error_text(&e, FAILED_TO_LOAD_KEY, cx);
                 self.error = message.clone();
                 toast(ToastKind::Error, message, cx);
                 false
@@ -525,13 +522,7 @@ impl ActivityTab {
         let request = self.overlap_generation;
         self.begin_overlap_loading(request, cx);
         cx.notify();
-        let query = OverlapQuery {
-            range: range_days(&self.period),
-            force: false,
-            exclude: self.exclude_enabled,
-            start: self.exclude_start.clone(),
-            end: self.exclude_end.clone(),
-        };
+        let query = self.overlap_query(false);
         let Some(overlap) = self.overlap_request(&query, cx) else {
             self.finish_overlap_loading(request);
             return;
@@ -543,7 +534,7 @@ impl ActivityTab {
                     match result {
                         Ok(view) => t.apply_overlap_view(&view, cx),
                         Err(e) => {
-                            let message = t.failed_message(e, cx);
+                            let message = error_text(&e, FAILED_TO_LOAD_KEY, cx);
                             toast(ToastKind::Error, message, cx);
                         }
                     }

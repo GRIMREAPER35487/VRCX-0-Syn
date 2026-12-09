@@ -78,18 +78,23 @@ fn muted_text(cx: &App) -> gpui::Hsla {
 /// `HEAT_STEPS` as the heatmap's piece colours.
 fn piece_color(value: f64, act: &Act) -> gpui::Hsla {
     if value <= 0. {
-        act.heat_empty
-    } else if value <= 0.2 {
-        act.heat[0]
-    } else if value <= 0.4 {
-        act.heat[1]
-    } else if value <= 0.6 {
-        act.heat[2]
-    } else if value <= 0.8 {
-        act.heat[3]
-    } else {
-        act.heat[4]
+        return act.heat_empty;
     }
+    let step = [0.2, 0.4, 0.6, 0.8]
+        .iter()
+        .position(|&limit| value <= limit)
+        .unwrap_or(4);
+    act.heat[step]
+}
+
+/// A person's display name, or their id when it is blank.
+fn name_or_id(display_name: &str, user_id: &str) -> String {
+    let name = if display_name.is_empty() {
+        user_id
+    } else {
+        display_name
+    };
+    name.to_string()
 }
 
 /// `formatSeriesDate`: `MM-DD` in ISO mode, else the locale's.
@@ -421,7 +426,7 @@ impl ActivityPage {
             },
             cx,
         );
-        let format_date: FormatDate = { Rc::new(move |key| series_date(key, iso, &prefs)) };
+        let format_date: FormatDate = Rc::new(move |key| series_date(key, iso, &prefs));
         let select: SelectPoint = Rc::new(move |point, _, cx| {
             let (start, end) = (point.start_date.clone(), point.end_date.clone());
             this.update(cx, |page, cx| page.select_series_point(&start, &end, cx));
@@ -620,7 +625,6 @@ impl ActivityPage {
                     }),
             );
         }
-        let _ = act;
         div()
             .relative()
             .w_full()
@@ -876,37 +880,25 @@ impl ActivityPage {
         side: Side,
         trigger: impl IntoElement,
     ) -> AnyElement {
-        let Some(info) = self.worlds.get(world_id) else {
-            // `useActivityWorldNames`' `resolveMissingEntities`: no local
-            // summary, so the card resolves the world's remote profile
-            // (`getWorldProfile`) when it first opens.
-            if world_id.is_empty() {
-                return trigger.into_any_element();
-            }
-            return WorldCard {
-                id: SharedString::from(format!("act-world-card-{kind}-{world_id}")).into(),
-                world_id: world_id.to_string(),
-                name: row_name.to_string(),
-                image: String::new(),
-                side,
-                trigger: trigger.into_any_element(),
-                remote: true,
-            }
-            .into_any_element();
-        };
-        let name = if info.name.is_empty() {
-            row_name.to_string()
-        } else {
-            info.name.clone()
+        let info = self.worlds.get(world_id);
+        // `useActivityWorldNames`' `resolveMissingEntities`: no local
+        // summary, so the card resolves the world's remote profile
+        // (`getWorldProfile`) when it first opens.
+        if info.is_none() && world_id.is_empty() {
+            return trigger.into_any_element();
+        }
+        let name = match info {
+            Some(info) if !info.name.is_empty() => info.name.clone(),
+            _ => row_name.to_string(),
         };
         WorldCard {
             id: SharedString::from(format!("act-world-card-{kind}-{world_id}")).into(),
             world_id: world_id.to_string(),
             name,
-            image: info.image.clone(),
+            image: info.map(|i| i.image.clone()).unwrap_or_default(),
             side,
             trigger: trigger.into_any_element(),
-            remote: false,
+            remote: info.is_none(),
         }
         .into_any_element()
     }
@@ -1005,11 +997,7 @@ impl ActivityPage {
             skeleton = skeleton.child(rows);
             skeleton.into_any_element()
         } else {
-            let lead_name = if lead.display_name.is_empty() {
-                lead.user_id.clone()
-            } else {
-                lead.display_name.clone()
-            };
+            let lead_name = name_or_id(&lead.display_name, &lead.user_id);
             let lead_el = UserHoverCard::new(
                 SharedString::from(format!("act-people-lead-hc-{}", lead.user_id)),
                 lead.user_id.clone(),
@@ -1141,11 +1129,7 @@ impl ActivityPage {
             0.
         };
         let track = act.track;
-        let name = if row.display_name.is_empty() {
-            row.user_id.clone()
-        } else {
-            row.display_name.clone()
-        };
+        let name = name_or_id(&row.display_name, &row.user_id);
         let by_days = order == ActivityCompanionOrder::Days;
         let strangers = subline.is_some();
         UserHoverCard::new(
@@ -1305,11 +1289,7 @@ impl ActivityPage {
                     .child(t("view.activity.people.fading_caveat", cx)),
             );
             for row in rows {
-                let name = if row.display_name.is_empty() {
-                    row.user_id.clone()
-                } else {
-                    row.display_name.clone()
-                };
+                let name = name_or_id(&row.display_name, &row.user_id);
                 let date = format_date_filter_or_fallback(
                     &row.last_seen_together,
                     DateFilter::Short,
@@ -1741,12 +1721,14 @@ impl RenderOnce for WorldCard {
     }
 }
 
+fn session_backend(cx: &App) -> Option<crate::backend::Backend> {
+    cx.try_global::<crate::entity::AppSession>()
+        .and_then(|session| session.0.read(cx).backend.clone())
+}
+
 /// The summary's author and description (`useActivityWorldNames`' seed).
 fn load_world_card(state: &Entity<WorldCardState>, world_id: String, cx: &mut App) {
-    let Some(backend) = cx
-        .try_global::<crate::entity::AppSession>()
-        .and_then(|session| session.0.read(cx).backend.clone())
-    else {
+    let Some(backend) = session_backend(cx) else {
         return;
     };
     let state = state.clone();
@@ -1773,10 +1755,7 @@ fn load_world_card(state: &Entity<WorldCardState>, world_id: String, cx: &mut Ap
 /// `worldProfileRepository.getWorldProfile({ worldId })` for a world with
 /// no local summary: its name, picture, author and description.
 fn load_remote_world_card(state: &Entity<WorldCardState>, world_id: String, cx: &mut App) {
-    let Some(backend) = cx
-        .try_global::<crate::entity::AppSession>()
-        .and_then(|session| session.0.read(cx).backend.clone())
-    else {
+    let Some(backend) = session_backend(cx) else {
         return;
     };
     let state = state.clone();

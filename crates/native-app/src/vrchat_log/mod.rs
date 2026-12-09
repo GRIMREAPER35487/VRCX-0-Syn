@@ -815,20 +815,17 @@ impl VrchatLogPage {
                 let _ = page.update(cx, |p, cx| p.copy_selected(cx));
             })
         };
-        let clear = {
-            let page = page;
-            hint_tooltip(
-                "vrchat-log-clear-tip",
-                Button::new("vrchat-log-clear", "")
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::IconXs)
-                    .icon("x")
-                    .on_click(move |_, _, cx| {
-                        let _ = page.update(cx, |p, cx| p.clear_selection(cx));
-                    }),
-                t("common.actions.clear", cx),
-            )
-        };
+        let clear = hint_tooltip(
+            "vrchat-log-clear-tip",
+            Button::new("vrchat-log-clear", "")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconXs)
+                .icon("x")
+                .on_click(move |_, _, cx| {
+                    let _ = page.update(cx, |p, cx| p.clear_selection(cx));
+                }),
+            t("common.actions.clear", cx),
+        );
         div()
             .absolute()
             .bottom(px(12.))
@@ -900,11 +897,7 @@ impl VrchatLogPage {
                 list: self.list.clone(),
                 entries: self.entries.clone(),
                 selected: self.selected.clone(),
-                matcher: build_matcher(
-                    &self.debounced_query_for_highlight(),
-                    self.case_sensitive,
-                    self.regex,
-                ),
+                matcher: build_matcher(&self.debounced_query, self.case_sensitive, self.regex),
                 can_load_older: self.older_offset.is_some(),
                 is_loading_more: self.is_loading_more,
                 page: cx.entity().downgrade(),
@@ -912,11 +905,6 @@ impl VrchatLogPage {
             window,
             cx,
         )
-    }
-
-    /// The query the highlight uses: the one the rows were read with.
-    fn debounced_query_for_highlight(&self) -> String {
-        self.debounced_query.clone()
     }
 }
 

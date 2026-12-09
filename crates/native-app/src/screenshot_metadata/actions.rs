@@ -101,6 +101,15 @@ fn close_export_progress(cx: &mut App) {
     }
 }
 
+/// The error text, or `fallback()` when it is blank.
+pub(super) fn error_or(error: String, fallback: impl FnOnce() -> String) -> String {
+    if error.trim().is_empty() {
+        fallback()
+    } else {
+        error
+    }
+}
+
 fn destructive(
     title: String,
     description: String,
@@ -125,7 +134,7 @@ impl ScreenshotMetadataPage {
             self.search_request += 1;
             self.search_loading = false;
             self.reset_search_results(false);
-            if let Some(path) = self.metadata.as_ref().map(|m| m.file_path.clone()) {
+            if let Some(path) = self.current_path() {
                 self.load_screenshot(&path, cx);
             }
             cx.notify();
@@ -245,6 +254,11 @@ impl ScreenshotMetadataPage {
     }
 
     // ------------------------------------------------------------ Viewer
+
+    /// The file path of the shown screenshot.
+    fn current_path(&self) -> Option<String> {
+        self.metadata.as_ref().map(|m| m.file_path.clone())
+    }
 
     pub(super) fn has_selection(&self, kind: GridKind) -> bool {
         match kind {
@@ -538,7 +552,7 @@ impl ScreenshotMetadataPage {
     }
 
     pub(super) fn toggle_current_favorite(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.metadata.as_ref().map(|m| m.file_path.clone()) else {
+        let Some(path) = self.current_path() else {
             return;
         };
         let favorite = !self.favorite_paths.contains(&path);
@@ -547,7 +561,7 @@ impl ScreenshotMetadataPage {
 
     /// `openFolder`.
     pub(super) fn open_folder(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.metadata.as_ref().map(|m| m.file_path.clone()) else {
+        let Some(path) = self.current_path() else {
             return;
         };
         self.run(
@@ -558,11 +572,9 @@ impl ScreenshotMetadataPage {
             },
             |_, result, cx| {
                 if let Err(error) = result {
-                    let message = if error.trim().is_empty() {
+                    let message = error_or(error, || {
                         t("view.tools.toast.failed_to_open_folder", cx).to_string()
-                    } else {
-                        error
-                    };
+                    });
                     Self::error_toast(message, cx);
                 }
             },
@@ -571,7 +583,7 @@ impl ScreenshotMetadataPage {
 
     /// `copyImage`.
     pub(super) fn copy_image(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.metadata.as_ref().map(|m| m.file_path.clone()) else {
+        let Some(path) = self.current_path() else {
             return;
         };
         self.run(
@@ -587,11 +599,9 @@ impl ScreenshotMetadataPage {
                     cx,
                 ),
                 Err(error) => {
-                    let message = if error.trim().is_empty() {
+                    let message = error_or(error, || {
                         t("view.tools.toast.failed_to_copy_image", cx).to_string()
-                    } else {
-                        error
-                    };
+                    });
                     Self::error_toast(message, cx);
                 }
             },
@@ -600,7 +610,7 @@ impl ScreenshotMetadataPage {
 
     /// `copyPrint`: copies the framed screenshot with the saved options.
     pub(super) fn copy_print(&mut self, cx: &mut Context<Self>) {
-        if let Some(path) = self.metadata.as_ref().map(|m| m.file_path.clone()) {
+        if let Some(path) = self.current_path() {
             if !path.is_empty() {
                 copy_saved_print(&self.session, path, cx);
             }
@@ -685,7 +695,7 @@ impl ScreenshotMetadataPage {
 
     /// `deleteScreenshotFile`: confirmed first; the file goes to the trash.
     pub(super) fn delete_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.metadata.as_ref().map(|m| m.file_path.clone()) else {
+        let Some(path) = self.current_path() else {
             return;
         };
         let options = destructive(
@@ -759,11 +769,9 @@ impl ScreenshotMetadataPage {
                         }
                     }
                     Err(error) => {
-                        let message = if error.trim().is_empty() {
+                        let message = error_or(error, || {
                             t("message.screenshot_metadata.file_delete_failed", cx).to_string()
-                        } else {
-                            error
-                        };
+                        });
                         Self::error_toast(message, cx);
                     }
                 }
@@ -1014,11 +1022,9 @@ impl ScreenshotMetadataPage {
                     )
                 }
                 Some(Err(error)) => {
-                    let message = if error.trim().is_empty() {
+                    let message = error_or(error, || {
                         t("message.screenshot_metadata.export_failed", cx).to_string()
-                    } else {
-                        error
-                    };
+                    });
                     Self::error_toast(message, cx)
                 }
                 None => {}
@@ -1081,11 +1087,8 @@ impl ScreenshotMetadataPage {
                 match result {
                     Ok(()) => toast(ToastKind::Success, t("message.gallery.uploaded", cx), cx),
                     Err(error) => {
-                        let message = if error.trim().is_empty() {
-                            t("message.gallery.failed", cx).to_string()
-                        } else {
-                            error
-                        };
+                        let message =
+                            error_or(error, || t("message.gallery.failed", cx).to_string());
                         Self::error_toast(message, cx);
                     }
                 }

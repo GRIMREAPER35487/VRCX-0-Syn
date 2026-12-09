@@ -97,6 +97,13 @@ fn extract_rows(value: &Value) -> Vec<Value> {
     }
 }
 
+/// Copies every entry of `update` into `target`.
+fn merge_object(target: &mut Map<String, Value>, update: Option<&Map<String, Value>>) {
+    if let Some(update) = update {
+        target.extend(update.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+}
+
 /// `normalizeGroupEvent`.
 fn normalize_event(
     event: &Value,
@@ -276,23 +283,16 @@ impl GroupDialog {
                         }
                         let mut merged: Map<String, Value> =
                             row.as_object().cloned().unwrap_or_default();
-                        if let Some(update) = response.as_object() {
-                            for (k, v) in update {
-                                merged.insert(k.clone(), v.clone());
-                            }
-                        }
+                        merge_object(&mut merged, response.as_object());
                         let mut interest: Map<String, Value> = row
                             .get("userInterest")
                             .and_then(Value::as_object)
                             .cloned()
                             .unwrap_or_default();
-                        if let Some(update) =
-                            response.get("userInterest").and_then(Value::as_object)
-                        {
-                            for (k, v) in update {
-                                interest.insert(k.clone(), v.clone());
-                            }
-                        }
+                        merge_object(
+                            &mut interest,
+                            response.get("userInterest").and_then(Value::as_object),
+                        );
                         interest.insert("isFollowing".into(), Value::Bool(next));
                         merged.insert("userInterest".into(), Value::Object(interest));
                         *row = normalize_event(&Value::Object(merged), &group_id, None, Some(next));
@@ -421,6 +421,16 @@ fn build_series(events: &[Value]) -> Vec<Vec<Value>> {
 }
 
 // ------------------------------------------------------------ View
+
+/// The trimmed title, or the untitled-event label.
+fn display_title(event: &Value, cx: &App) -> String {
+    let own = s(Some(event), "title").trim();
+    if own.is_empty() {
+        t("dialog.group_calendar.event_card.untitled_event", cx).to_string()
+    } else {
+        own.to_string()
+    }
+}
 
 pub(super) fn events_tab(
     d: &mut GroupDialog,
@@ -662,14 +672,7 @@ fn event_row(
     let following = is_followed_by_user(&event);
     let is_series = events.len() > 1;
     let cancelled = is_cancelled(&event);
-    let title = {
-        let own = s(Some(&event), "title").trim();
-        if own.is_empty() {
-            t("dialog.group_calendar.event_card.untitled_event", cx).to_string()
-        } else {
-            own.to_string()
-        }
-    };
+    let title = display_title(&event, cx);
     let time_label = match weekly_slot_start(events) {
         Some(first) if is_series => {
             let weekday = format_date_time(
@@ -744,7 +747,6 @@ fn event_row(
         .when(!cancelled, |el| {
             el.children(status_label(&event, now, false, &prefs, cx))
         });
-    let group_name_id = key.clone();
     let summary = div()
         .flex()
         .min_w_0()
@@ -753,9 +755,7 @@ fn event_row(
         .child(thumbnail)
         .child(
             div()
-                .id(SharedString::from(format!(
-                    "group-dialog-event-{group_name_id}"
-                )))
+                .id(SharedString::from(format!("group-dialog-event-{key}")))
                 .flex()
                 .flex_col()
                 .flex_1()
@@ -1063,14 +1063,7 @@ fn hover_card_content(
     let now = now_ms();
     let banner = event_image(event, group, 512, endpoint);
     let icon_url = image_url(s(group, "iconUrl"), 64, endpoint);
-    let title = {
-        let own = s(Some(event), "title").trim();
-        if own.is_empty() {
-            t("dialog.group_calendar.event_card.untitled_event", cx).to_string()
-        } else {
-            own.to_string()
-        }
-    };
+    let title = display_title(event, cx);
     let description = s(Some(event), "description").trim().to_string();
     let access = match s(Some(event), "accessType") {
         "public" => t("group_event_hover_card.access.public", cx).to_string(),

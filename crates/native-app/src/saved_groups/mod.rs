@@ -42,6 +42,7 @@ use vrcx_0_native_kit::tile::TileShell;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use crate::entity::actions::{self, toast};
+use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::user::image_url;
 use crate::session::Session;
@@ -126,22 +127,7 @@ fn unique_group_ids(collections: &[Collection]) -> Vec<String> {
 
 /// `unwrapVrchatResponse` of the group request.
 fn group_json(response: &VrchatResponse) -> Result<Value, String> {
-    let json = serde_json::from_str::<Value>(&response.data).ok();
-    let api_error = json
-        .as_ref()
-        .and_then(|j| j.get("error"))
-        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&response.status) && api_error.is_none() {
-        return Ok(json.unwrap_or(Value::Null));
-    }
-    Err(api_error
-        .and_then(|e| {
-            e.as_str()
-                .map(str::to_string)
-                .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
-        })
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| "VRChat group request failed".to_string()))
+    response_json(response, "VRChat group request failed")
 }
 
 /// `groupProfileRepository.fetchGroupProfile({ groupId, includeRoles: false })`.
@@ -762,17 +748,12 @@ impl SavedGroupsPage {
     /// `SavedGroupFavoriteCard`: `GroupCard` with the actions menu.
     fn group_card(&self, group_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let profile = self.profiles.get(group_id);
-        let name = {
-            let name = string_field(profile, "name");
-            if profile.is_some() && !name.is_empty() {
-                name
-            } else if profile.is_some() {
-                String::new()
-            } else {
-                group_id.to_string()
-            }
-        };
         let title = string_field(profile, "name");
+        let name = if profile.is_some() {
+            title.clone()
+        } else {
+            group_id.to_string()
+        };
         let code = group_code(
             &string_field(profile, "shortCode"),
             &string_field(profile, "discriminator"),

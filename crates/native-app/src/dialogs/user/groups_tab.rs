@@ -137,7 +137,7 @@ fn is_mutual_group(row: &Value) -> bool {
 }
 
 fn group_owner_id(row: &Value) -> String {
-    let mut paths = vec![
+    let paths = [
         "ownerId",
         "owner_id",
         "ownerUserId",
@@ -153,7 +153,6 @@ fn group_owner_id(row: &Value) -> String {
     if !direct.is_empty() {
         return direct;
     }
-    paths.clear();
     if let Some(Value::String(o)) = row.get("owner") {
         if !o.trim().is_empty() {
             return o.trim().to_string();

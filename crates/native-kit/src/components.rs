@@ -588,9 +588,7 @@ impl RenderOnce for Button {
         let disabled = self.disabled || self.loading;
         // Icons carry their own colour, so a hover text colour reaches them
         // through the button's group.
-        let icon_hover = look
-            .hover_fg
-            .filter(|_| !self.expanded && !(self.disabled || self.loading));
+        let icon_hover = look.hover_fg.filter(|_| !self.expanded && !disabled);
         let (open_bg, open_fg) = look.open.unwrap_or((look.hover_bg, look.fg));
         let fg = if self.expanded { open_fg } else { look.fg };
         let ring = if self.variant == ButtonVariant::Destructive {
@@ -1723,6 +1721,7 @@ impl RenderOnce for SelectTrigger {
         let p = t.palette();
         let dark = t.is_dark();
         let hover = p.get("input/50");
+        let radius = if self.small { radius_md() } else { radius_lg() };
         let mut el = text_sm(
             div()
                 .id(self.id)
@@ -1735,7 +1734,7 @@ impl RenderOnce for SelectTrigger {
                 .h(px(if self.small { 28. } else { 32. }))
                 .pl(px(10.))
                 .pr(px(8.))
-                .rounded(if self.small { radius_md() } else { radius_lg() })
+                .rounded(radius)
                 .border_1()
                 .border_color(p.get("input"))
                 .when(dark, |el| el.bg(p.get("input/30")))
@@ -1763,15 +1762,7 @@ impl RenderOnce for SelectTrigger {
         });
         // Opened from the keyboard by the select around it (Enter, Space).
         let ring = Ring::standard(theme(cx).palette());
-        tab_stop(
-            el,
-            &key,
-            ring,
-            if self.small { radius_md() } else { radius_lg() },
-            None,
-            window,
-            cx,
-        )
+        tab_stop(el, &key, ring, radius, None, window, cx)
     }
 }
 

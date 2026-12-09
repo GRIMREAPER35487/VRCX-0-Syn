@@ -106,6 +106,20 @@ impl Geometry {
     fn logical_width(&self) -> f64 {
         self.inner_width / self.scale.max(0.01)
     }
+
+    fn logical_height(&self) -> f64 {
+        self.inner_height / self.scale.max(0.01)
+    }
+
+    /// The window's own position with the given logical width.
+    fn bounds_with_width(&self, width: f64) -> Bounds {
+        Bounds {
+            width,
+            height: self.logical_height(),
+            x: self.outer.x,
+            y: self.outer.y,
+        }
+    }
 }
 
 fn overlap(a: Rect, b: Rect) -> f64 {
@@ -170,7 +184,7 @@ pub fn resolve_sidebar_target(geometry: &Geometry, width: f64) -> (Bounds, f64) 
     (
         Bounds {
             width,
-            height: geometry.inner_height / geometry.scale.max(0.01),
+            height: geometry.logical_height(),
             x: position.x,
             y: position.y,
         },
@@ -405,12 +419,20 @@ mod win {
         unsafe { IsZoomed(hwnd(handle)) != 0 }
     }
 
+    /// The `SetWindowPos` result as `Result`.
+    fn check(ok: i32) -> Result<(), String> {
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error().to_string());
+        }
+        Ok(())
+    }
+
     /// `setWindowBounds`.
     pub fn apply_bounds(handle: isize, geometry: &Geometry, bounds: &Bounds) -> Result<(), String> {
         let width = bounds.width * geometry.scale + geometry.frame_width();
         let height = bounds.height * geometry.scale + geometry.frame_height();
         // SAFETY: plain window call on the main window.
-        let ok = unsafe {
+        check(unsafe {
             SetWindowPos(
                 hwnd(handle),
                 std::ptr::null_mut(),
@@ -420,17 +442,13 @@ mod win {
                 height.round() as i32,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             )
-        };
-        if ok == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        Ok(())
+        })
     }
 
     /// `setWindowPhysicalPosition`.
     pub fn set_position(handle: isize, x: f64, y: f64) -> Result<(), String> {
         // SAFETY: plain window call on the main window.
-        let ok = unsafe {
+        check(unsafe {
             SetWindowPos(
                 hwnd(handle),
                 std::ptr::null_mut(),
@@ -440,11 +458,7 @@ mod win {
                 0,
                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
             )
-        };
-        if ok == 0 {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-        Ok(())
+        })
     }
 
     pub fn unmaximize(handle: isize) {
@@ -693,18 +707,14 @@ fn enforce_width(handle: isize) {
     if (width - clamped).abs() < 1. {
         return;
     }
-    let bounds = Bounds {
-        width: clamped,
-        height: geometry.inner_height / geometry.scale.max(0.01),
-        x: geometry.outer.x,
-        y: geometry.outer.y,
-    };
+    let bounds = geometry.bounds_with_width(clamped);
     if let Err(error) = win::apply_bounds(handle, &geometry, &bounds) {
         tracing::warn!(%error, "failed to keep the sidebar window within its limits");
     }
 }
 
 /// What the UI thread samples for the loop.
+#[derive(Default)]
 struct UiSample {
     blocked: bool,
     reduced_motion: bool,
@@ -712,10 +722,7 @@ struct UiSample {
 
 fn ui_sample(cx: &mut App) -> UiSample {
     let Some(ctx) = cx.try_global::<ModeCtx>().cloned() else {
-        return UiSample {
-            blocked: false,
-            reduced_motion: false,
-        };
+        return UiSample::default();
     };
     let reduced_motion = ctx
         .session
@@ -1013,12 +1020,7 @@ async fn enter_window(
 /// `restoreCapturedNormalWindow`.
 fn restore_captured_normal(handle: isize, geometry: &Geometry, maximized: bool) {
     win::set_maximizable(handle, true);
-    let bounds = Bounds {
-        width: geometry.logical_width(),
-        height: geometry.inner_height / geometry.scale.max(0.01),
-        x: geometry.outer.x,
-        y: geometry.outer.y,
-    };
+    let bounds = geometry.bounds_with_width(geometry.logical_width());
     let _ = win::apply_bounds(handle, geometry, &bounds);
     if maximized {
         win::maximize(handle);
@@ -1105,7 +1107,7 @@ async fn restore_window(ctx: &ModeCtx, handle: isize) -> Result<Geometry, Geomet
             area.as_ref()
                 .map_or(f64::INFINITY, |a| a.work_area.width / scale.max(0.01)),
         );
-        let target_height = compact.inner_height / compact.scale.max(0.01);
+        let target_height = compact.logical_height();
         let initial =
             resolve_initial_restore_position(saved, area.as_ref(), target_width, &compact);
 
@@ -1167,16 +1169,8 @@ fn restore_then(remember: bool, cx: &mut App, then: impl FnOnce(&mut App) + 'sta
             Some((handle, Err(compact))) => {
                 // `restoreCapturedSidebarWindow`.
                 if compact.inner_width > 0. {
-                    let _ = win::apply_bounds(
-                        handle,
-                        &compact,
-                        &Bounds {
-                            width: compact.logical_width(),
-                            height: compact.inner_height / compact.scale.max(0.01),
-                            x: compact.outer.x,
-                            y: compact.outer.y,
-                        },
-                    );
+                    let bounds = compact.bounds_with_width(compact.logical_width());
+                    let _ = win::apply_bounds(handle, &compact, &bounds);
                 }
                 win::set_maximizable(handle, false);
                 true

@@ -238,25 +238,19 @@ pub fn load_dashboards(stored: &str) -> Vec<Dashboard> {
 pub fn dashboards_json(dashboards: &[Dashboard]) -> String {
     let list: Vec<Value> = dashboards
         .iter()
-        .filter_map(|d| {
-            let value = json!({
-                "id": d.id,
-                "name": d.name,
-                "icon": d.icon,
-                "rows": d.rows.iter().map(Row::to_value).collect::<Vec<_>>(),
-            });
-            sanitize_dashboard(&value, true)
-        })
-        .map(|d| {
-            json!({
-                "id": d.id,
-                "name": d.name,
-                "icon": d.icon,
-                "rows": d.rows.iter().map(Row::to_value).collect::<Vec<_>>(),
-            })
-        })
+        .filter_map(|d| sanitize_dashboard(&dashboard_value(d), true))
+        .map(|d| dashboard_value(&d))
         .collect();
     json!({ "dashboards": list }).to_string()
+}
+
+fn dashboard_value(d: &Dashboard) -> Value {
+    json!({
+        "id": d.id,
+        "name": d.name,
+        "icon": d.icon,
+        "rows": d.rows.iter().map(Row::to_value).collect::<Vec<_>>(),
+    })
 }
 
 // ------------------------------------------------------------ Registry
@@ -694,8 +688,12 @@ pub fn filter_list(config: &Config) -> Vec<Value> {
 
 /// `isDashboardFilterActive`: no filters means all.
 pub fn filter_active(config: &Config, filter_type: &str) -> bool {
-    let filters = filter_list(config);
-    filters.is_empty() || filters.iter().any(|f| f.as_str() == Some(filter_type))
+    config
+        .get("filters")
+        .and_then(Value::as_array)
+        .is_none_or(|filters| {
+            filters.is_empty() || filters.iter().any(|f| f.as_str() == Some(filter_type))
+        })
 }
 
 /// `getNextDashboardFilterConfig` / `getNextDashboardWidgetFilterConfig`.
@@ -899,8 +897,6 @@ pub fn preview_props(panel: Option<&Panel>) -> PreviewProps {
         panel_key,
     }
 }
-
-impl PreviewProps {}
 
 #[cfg(test)]
 mod tests {

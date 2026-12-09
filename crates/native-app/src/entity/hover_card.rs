@@ -748,7 +748,7 @@ fn card_content(
     let now = now_ms();
     let d = data.read(cx).clone();
     let model = card_model(seed.as_ref(), d.profile.as_ref(), &local_location, now);
-    if !d.location_started && (!model.world_id.is_empty()) {
+    if !d.location_started && !model.world_id.is_empty() {
         let (model, session) = (model.clone(), session.clone());
         data.update(cx, |d, cx| d.load_location(&model, &session, cx));
     }
@@ -808,21 +808,16 @@ fn card_content(
 
     // `configKeys`: the frame defaults on, the effect and nameplate off.
     let pref = |k: &str, default: bool| prefs.get(k).and_then(Value::as_bool).unwrap_or(default);
-    let icon_frame = if pref("showHoverCardAvatarFrame", true) {
-        model.icon_frame.clone()
-    } else {
-        String::new()
+    let gated = |k: &str, default: bool, value: &String| {
+        if pref(k, default) {
+            value.clone()
+        } else {
+            String::new()
+        }
     };
-    let effect = if pref("showHoverCardProfileEffect", false) {
-        model.profile_effect.clone()
-    } else {
-        String::new()
-    };
-    let nameplate = if pref("showHoverCardNameplate", false) {
-        model.nameplate.clone()
-    } else {
-        String::new()
-    };
+    let icon_frame = gated("showHoverCardAvatarFrame", true, &model.icon_frame);
+    let effect = gated("showHoverCardProfileEffect", false, &model.profile_effect);
+    let nameplate = gated("showHoverCardNameplate", false, &model.nameplate);
     let name_color = trust_color(model.trust, &prefs);
     let trust_label = t(model.trust.label_key(), cx);
     let status_text = if model.status_key.is_empty() {
@@ -849,8 +844,13 @@ fn card_content(
     } else {
         model.display_name.clone()
     };
-    let avatar_url = image_url(&model.icon_url, 128, &session.read(cx).endpoint);
-    let preview_url = image_url(&model.icon_url, 512, &session.read(cx).endpoint);
+    let (avatar_url, preview_url) = {
+        let endpoint = &session.read(cx).endpoint;
+        (
+            image_url(&model.icon_url, 128, endpoint),
+            image_url(&model.icon_url, 512, endpoint),
+        )
+    };
     let muted = p.get("muted-foreground");
     let sub = |name: &str| ElementId::NamedChild(std::sync::Arc::new(id.clone()), name.into());
 

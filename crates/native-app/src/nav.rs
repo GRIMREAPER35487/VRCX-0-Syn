@@ -285,7 +285,7 @@ fn lucide_name(value: Option<&Value>) -> &str {
 /// `normalizeNavIconKey`, giving the bare Lucide name ("" for none).
 fn normalize_icon<'a>(value: Option<&'a Value>, fallback: &'a str) -> &'a str {
     let name = lucide_name(value);
-    if !name.is_empty() && ICON_NAMES.contains(&name) {
+    if ICON_NAMES.contains(&name) {
         return name;
     }
     let fallback = fallback.strip_prefix("lucide:").unwrap_or(fallback);
@@ -487,47 +487,8 @@ pub fn load(
     let defs = definitions(&dashboards);
     let find = |key: &str| defs.iter().find(|d| d.key == key);
     let default = insert_dashboards(default_layout(), &dashboards, &[]);
-
-    let mut layout = default.clone();
-    let mut hidden: Vec<String> = Vec::new();
-    if !stored_layout.is_empty() {
-        match serde_json::from_str::<Value>(stored_layout) {
-            Ok(Value::Array(list)) => layout = insert_dashboards(list, &dashboards, &[]),
-            Ok(Value::Object(o)) if o.get("layout").is_some_and(Value::is_array) => {
-                hidden = o
-                    .get("hiddenKeys")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .filter(|k| !k.starts_with("tool-"))
-                    .map(String::from)
-                    .collect();
-                let list = o["layout"].as_array().cloned().unwrap_or_default();
-                layout = insert_dashboards(list, &dashboards, &hidden);
-            }
-            Ok(_) => {}
-            Err(_) => {
-                layout = default;
-                hidden.clear();
-            }
-        }
-    }
-
-    // `buildAppendDefinitions`: built-ins (tools only when in the layout),
-    // then dashboards in the layout or hidden.
-    let in_layout = layout_keys(&layout);
-    let append: Vec<String> = defs
-        .iter()
-        .filter(|d| {
-            if d.custom_label {
-                in_layout.contains(&d.key) || hidden.contains(&d.key)
-            } else {
-                !d.key.starts_with("tool-") || in_layout.contains(&d.key)
-            }
-        })
-        .map(|d| d.key.clone())
-        .collect();
+    let (layout, hidden) = parse_stored(stored_layout, &default, &dashboards);
+    let append = append_keys(&defs, &layout, &hidden);
 
     // `normalizeHiddenKeys`: known keys only.
     let hidden: HashSet<String> = hidden.into_iter().filter(|k| find(k).is_some()).collect();
@@ -536,13 +497,11 @@ pub fn load(
 
     let entry_for = |key: &str, source: Option<&Value>| -> Option<Entry> {
         let def = find(key)?;
-        let default_icon = normalize_icon(None, &def.icon).to_string();
-        let default_icon = if default_icon.is_empty() {
-            DEFAULT_NAV_ICON.to_string()
-        } else {
-            default_icon
+        let default_icon = match normalize_icon(None, &def.icon) {
+            "" => DEFAULT_NAV_ICON,
+            icon => icon,
         };
-        let icon = normalize_icon(source.and_then(|s| s.get("icon")), &default_icon);
+        let icon = normalize_icon(source.and_then(|s| s.get("icon")), default_icon);
         Some(Entry {
             key: def.key.clone(),
             icon: kebab(icon),
@@ -840,7 +799,7 @@ fn parse_stored(
                 .into_iter()
                 .flatten()
                 .filter_map(Value::as_str)
-                .filter(|k| !k.starts_with("tool-"))
+                .filter(|k| !is_tool_key(k))
                 .map(String::from)
                 .collect();
             let list = o["layout"].as_array().cloned().unwrap_or_default();

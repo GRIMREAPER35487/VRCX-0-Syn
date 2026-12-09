@@ -353,11 +353,11 @@ impl InterfaceTab {
     fn new(env: TabEnv, window: &mut Window, cx: &mut Context<Self>) -> Self {
         env.watch(cx);
         let prefs = env.prefs.clone();
-        let zoom_text = normalize_zoom(&env.session.read(cx).zoom_level);
-        let zoom_text = if env.session.read(cx).zoom_level.is_empty() {
+        let stored_zoom = &env.session.read(cx).zoom_level;
+        let zoom_text = if stored_zoom.is_empty() {
             DEFAULT_ZOOM
         } else {
-            zoom_text
+            normalize_zoom(stored_zoom)
         };
         let zoom = fields::number_state(zoom_text, window, cx);
         let colors = trust_colors(prefs.json("trustColor", cx).as_ref());
@@ -397,16 +397,15 @@ impl InterfaceTab {
     /// `VRCX_ZoomLevel` (the status bar's zoom reads it) and applies it: the
     /// kit scales every length by it (`platform::zoom::apply_level`).
     fn save_zoom(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let level = normalize_zoom(text);
+        let level = normalize_zoom(text).to_string();
         self.env.session.update(cx, |s, cx| {
-            s.zoom_level = level.to_string();
-            s.set_config(vec![("VRCX_ZoomLevel", level.to_string())], cx);
+            s.zoom_level = level.clone();
+            s.set_config(vec![("VRCX_ZoomLevel", level.clone())], cx);
             cx.notify();
         });
-        crate::platform::zoom::apply_level(&level.to_string(), cx);
-        self.zoom.update(cx, |input, cx| {
-            input.set_value(level.to_string(), window, cx)
-        });
+        crate::platform::zoom::apply_level(&level, cx);
+        self.zoom
+            .update(cx, |input, cx| input.set_value(level, window, cx));
     }
 
     /// `saveTrustColor`: one colour of the `VRCX_trustColor` object.
@@ -417,9 +416,9 @@ impl InterfaceTab {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((key, _, _)) = TRUST_COLORS.get(ix) else {
+        if ix >= TRUST_COLORS.len() {
             return;
-        };
+        }
         let mut colors = trust_colors(self.prefs.json("trustColor", cx).as_ref());
         if !is_hex_color(value) {
             toast(ToastKind::Error, "Invalid color. Use #RRGGBB.", cx);
@@ -428,7 +427,6 @@ impl InterfaceTab {
             return;
         }
         colors[ix] = value.trim().to_uppercase();
-        let _ = key;
         self.write_trust_colors(&colors, cx);
         let shown = colors[ix].clone();
         self.trust_inputs[ix].update(cx, |input, cx| input.set_value(shown, window, cx));
@@ -636,12 +634,13 @@ impl InterfaceTab {
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect();
+            let legacy = p.string("customFontFamily", cx);
             if !over.trim().is_empty() {
                 over.trim().to_string().into()
             } else if !selected.is_empty() {
                 selected.join(" / ").into()
-            } else if !p.string("customFontFamily", cx).trim().is_empty() {
-                p.string("customFontFamily", cx).trim().to_string().into()
+            } else if !legacy.trim().is_empty() {
+                legacy.trim().to_string().into()
             } else {
                 font_label("custom", cx)
             }

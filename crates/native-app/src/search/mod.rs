@@ -781,7 +781,7 @@ impl SearchPage {
     }
 
     fn user_card(&self, user: &Value, i: usize, cx: &App) -> AnyElement {
-        let s = |key: &str| user.get(key).and_then(Value::as_str).unwrap_or("");
+        let s = |key: &str| str_field(user, key);
         let session = self.session.read(cx);
         let id = s("id").to_string();
         let name = s("displayName").to_string();
@@ -828,11 +828,7 @@ impl SearchPage {
                 cx,
             ));
         }
-        let title = if name.is_empty() {
-            String::new()
-        } else {
-            name.clone()
-        };
+        let title = name.clone();
         let open_title = [name, s("username").to_string()]
             .into_iter()
             .find(|n| !n.is_empty())
@@ -856,7 +852,7 @@ impl SearchPage {
     }
 
     fn group_card(&self, group: &Value, i: usize, cx: &App) -> AnyElement {
-        let s = |key: &str| group.get(key).and_then(Value::as_str).unwrap_or("");
+        let s = |key: &str| str_field(group, key);
         let id = s("id").to_string();
         let name = s("name").to_string();
         let seed = group.clone();
@@ -904,7 +900,7 @@ impl SearchPage {
     }
 
     fn world_card(&self, world: &Value, i: usize, width: f32, cx: &App) -> AnyElement {
-        let s = |key: &str| world.get(key).and_then(Value::as_str).unwrap_or("");
+        let s = |key: &str| str_field(world, key);
         let id = s("id").to_string();
         let name = s("name").to_string();
         let users = world
@@ -931,7 +927,7 @@ impl SearchPage {
     }
 
     fn avatar_card(&self, avatar: &Value, i: usize, width: f32, cx: &App) -> AnyElement {
-        let s = |key: &str| avatar.get(key).and_then(Value::as_str).unwrap_or("");
+        let s = |key: &str| str_field(avatar, key);
         let id = s("id").to_string();
         let name = s("name").to_string();
         let image = match s("thumbnailImageUrl") {
@@ -1509,6 +1505,11 @@ fn select_size(cx: &Context<SearchPage>) -> impl Fn(usize, &mut Window, &mut App
 }
 
 type Click = Box<dyn Fn(&mut Window, &mut App)>;
+
+/// A record's string field, untrimmed; empty when missing.
+fn str_field<'a>(record: &'a Value, key: &str) -> &'a str {
+    record.get(key).and_then(Value::as_str).unwrap_or("")
+}
 
 /// A plain subtitle.
 fn plain(text: &str) -> AnyElement {

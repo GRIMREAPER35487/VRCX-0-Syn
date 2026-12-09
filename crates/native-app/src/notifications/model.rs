@@ -497,7 +497,7 @@ pub fn body_text(row: &Row, tr: &Translate) -> String {
     }
     let key = field(&row.details, "messageKey");
     if !key.is_empty() {
-        let params: Vec<(String, String)> = row
+        let params: Vec<(&str, String)> = row
             .details
             .get("messageParams")
             .and_then(Value::as_object)
@@ -505,18 +505,14 @@ pub fn body_text(row: &Row, tr: &Translate) -> String {
                 o.iter()
                     .map(|(k, v)| {
                         (
-                            k.clone(),
+                            k.as_str(),
                             v.as_str().map_or_else(|| v.to_string(), str::to_string),
                         )
                     })
                     .collect()
             })
             .unwrap_or_default();
-        let refs: Vec<(&str, String)> = params
-            .iter()
-            .map(|(k, v)| (k.as_str(), v.clone()))
-            .collect();
-        return tr(&key, &refs);
+        return tr(&key, &params);
     }
     row.message.trim().to_string()
 }
@@ -850,13 +846,10 @@ pub fn can_decline(row: &Row) -> bool {
 
 /// `shouldShowDeleteLog`.
 pub fn show_delete_log(row: &Row) -> bool {
-    if matches!(
+    !matches!(
         row.r#type.as_str(),
         "friendRequest" | "ignoredFriendRequest"
-    ) {
-        return is_expired(row);
-    }
-    true
+    ) || is_expired(row)
 }
 
 /// `getDismissResponse`: the `delete` response.

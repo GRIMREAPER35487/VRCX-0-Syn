@@ -212,8 +212,8 @@ pub fn location_meta(
     world: &Lookup,
     group: &Lookup,
 ) -> LocationMeta {
-    let world_name_hint = world_name_hint(hint, place, current);
-    let cached_world = world_name_hint_of(
+    let shown_hint = world_name_hint(hint, place, current);
+    let cached_world = world_name_hint(
         text_of(
             cached,
             &[
@@ -269,10 +269,10 @@ pub fn location_meta(
         place.group_id.clone()
     };
     let query_world = match world {
-        Lookup::Known(name) => world_name_hint_of(name, place, current),
+        Lookup::Known(name) => world_name_hint(name, place, current),
         _ => String::new(),
     };
-    let world_name = [world_name_hint.clone(), query_world, cached_world]
+    let world_name = [shown_hint.clone(), query_world, cached_world]
         .into_iter()
         .find(|s| !s.is_empty())
         .unwrap_or_default();
@@ -308,12 +308,8 @@ pub fn location_meta(
             && world_name.is_empty()
             && *world == Lookup::Pending,
         world_name,
-        world_name_hint,
+        world_name_hint: shown_hint,
     }
-}
-
-fn world_name_hint_of(name: &str, place: &Place, current: &str) -> String {
-    world_name_hint(name, place, current)
 }
 
 /// A click handler kept to share between menu items.
@@ -500,8 +496,7 @@ impl Styled for Location {
 }
 
 impl RenderOnce for Location {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let _ = window;
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let id = self.id.clone();
         let sub = |name: &str| SharedString::from(format!("{id}-{name}"));
@@ -637,24 +632,15 @@ impl RenderOnce for Location {
                 .into_any_element()
             }
         } else {
+            let hl_name = if shown_hint.is_empty() {
+                &meta.world_name
+            } else {
+                &shown_hint
+            };
             let highlight = self
                 .world_name_style
-                .filter(|_| {
-                    let name = if shown_hint.is_empty() {
-                        &meta.world_name
-                    } else {
-                        &shown_hint
-                    };
-                    !name.is_empty() && text.starts_with(name.as_str())
-                })
-                .map(|style| {
-                    let name = if shown_hint.is_empty() {
-                        meta.world_name.clone()
-                    } else {
-                        shown_hint.clone()
-                    };
-                    (style, name)
-                });
+                .filter(|_| !hl_name.is_empty() && text.starts_with(hl_name.as_str()))
+                .map(|style| (style, hl_name.clone()));
             let mut label = div().flex().items_center().min_w_0().overflow_hidden();
             if meta.world_name_pending {
                 label = label.child(pending_bar(96., &p));
@@ -790,12 +776,6 @@ impl RenderOnce for Location {
             let title = world_title.clone();
             let group_name = meta.group_name.clone();
             move |window: &mut Window, cx: &mut App| {
-                let target = if place.tag.is_empty() {
-                    place.world_id.clone()
-                } else {
-                    place.tag.clone()
-                };
-                let _ = target;
                 actions::open_world(
                     WorldTarget {
                         target: place.world_id.clone(),

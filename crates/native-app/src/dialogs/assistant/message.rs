@@ -57,13 +57,7 @@ impl Rows {
     pub fn render(&self, ix: usize, cx: &mut App) -> AnyElement {
         let body = match self.messages.get(ix) {
             Some(m) => self.message_row(ix, m, cx),
-            None => trace_line(
-                true,
-                t("assistant.pending", cx),
-                "assistant-pending",
-                None,
-                cx,
-            ),
+            None => trace_line(true, t("assistant.pending", cx), "assistant-pending", cx),
         };
         div()
             .w_full()
@@ -192,7 +186,6 @@ impl Rows {
                 true,
                 t("assistant.thinking", cx),
                 format!("trace-{}", m.id),
-                None,
                 cx,
             );
         }
@@ -290,11 +283,9 @@ impl Rows {
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let action = tool_label(&call.name, cx);
-        let moving = approval
-            .favorite_move
-            .as_ref()
-            .map(|f| f.items.iter().filter(|i| i.status == "wouldMove").count())
-            .unwrap_or(0);
+        let moving = approval.favorite_move.as_ref().map_or(0, |f| {
+            f.items.iter().filter(|i| i.status == "wouldMove").count()
+        });
         let answer = |approved: bool| {
             let dialog = self.dialog.clone();
             let (session, id) = (approval.session_id.clone(), approval.id.clone());
@@ -848,17 +839,16 @@ pub(super) fn prompts_for(
 }
 
 fn tool_label(name: &str, cx: &App) -> SharedString {
-    let key = format!("assistant.tools.{name}");
-    let label = t(&key, cx);
-    if label.as_ref() == key {
-        name.to_string().into()
-    } else {
-        label
-    }
+    label_or_name("assistant.tools", name, cx)
 }
 
 fn field_label(name: &str, cx: &App) -> SharedString {
-    let key = format!("assistant.approval.fields.{name}");
+    label_or_name("assistant.approval.fields", name, cx)
+}
+
+/// The translation of `{prefix}.{name}`, or `name` itself when there is none.
+fn label_or_name(prefix: &str, name: &str, cx: &App) -> SharedString {
+    let key = format!("{prefix}.{name}");
     let label = t(&key, cx);
     if label.as_ref() == key {
         name.to_string().into()
@@ -876,13 +866,7 @@ fn summary_icon(running: bool, id: &str, cx: &App) -> AnyElement {
 }
 
 /// `TraceLine` with an icon and a title.
-fn trace_line(
-    running: bool,
-    title: SharedString,
-    id: impl Into<String>,
-    _unused: Option<()>,
-    cx: &App,
-) -> AnyElement {
+fn trace_line(running: bool, title: SharedString, id: impl Into<String>, cx: &App) -> AnyElement {
     let id = id.into();
     div()
         .flex()

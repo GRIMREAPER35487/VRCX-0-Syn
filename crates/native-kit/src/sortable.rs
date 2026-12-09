@@ -183,6 +183,18 @@ struct Drag {
     scrolled_at: Instant,
 }
 
+impl Drag {
+    /// Where the dragged item's rect starts: the keyboard target, or the
+    /// pointer minus the grab.
+    fn origin(&self) -> Point<Pixels> {
+        if self.keyboard {
+            self.target
+        } else {
+            self.pointer - self.grab
+        }
+    }
+}
+
 /// The overlay gliding to the item's new place after a drop.
 #[derive(Clone, Debug)]
 struct Landing {
@@ -328,12 +340,7 @@ impl SortableState {
 
     /// The dragged item's offset from its place now, after the modifiers.
     fn drag_offset(&self, drag: &Drag, layout: Bounds<Pixels>) -> Point<Pixels> {
-        let origin = if drag.keyboard {
-            drag.target
-        } else {
-            drag.pointer - drag.grab
-        };
-        let mut offset = origin - layout.origin;
+        let mut offset = drag.origin() - layout.origin;
         match self.axis {
             Some(Axis::Horizontal) => offset.y = px(0.),
             Some(Axis::Vertical) => offset.x = px(0.),
@@ -435,32 +442,22 @@ impl SortableState {
         } else if instant {
             self.anims.insert(id.clone(), Anim::fixed(target));
         } else {
-            let current = self.anims.get(id).map(|a| a.at(now));
-            match current {
-                Some((_, _)) if self.anims[id].to == target => {}
-                Some((at, _)) => {
-                    self.anims.insert(
-                        id.clone(),
-                        Anim {
-                            from: at,
-                            to: target,
-                            since: now,
-                            duration: TRANSITION,
-                        },
-                    );
-                }
-                None if target != zero() => {
-                    self.anims.insert(
-                        id.clone(),
-                        Anim {
-                            from: zero(),
-                            to: target,
-                            since: now,
-                            duration: TRANSITION,
-                        },
-                    );
-                }
-                None => {}
+            let from = match self.anims.get(id) {
+                Some(a) if a.to == target => None,
+                Some(a) => Some(a.at(now).0),
+                None if target != zero() => Some(zero()),
+                None => None,
+            };
+            if let Some(from) = from {
+                self.anims.insert(
+                    id.clone(),
+                    Anim {
+                        from,
+                        to: target,
+                        since: now,
+                        duration: TRANSITION,
+                    },
+                );
             }
         }
         self.anims.get(id).map_or((zero(), false), |a| a.at(now))
@@ -519,15 +516,10 @@ impl SortableState {
         if self.overlay {
             self.landing = Some(Landing {
                 id: drag.active.clone(),
-                from: drag.pointer - drag.grab,
+                from: drag.origin(),
                 size: drag.size,
                 since: now,
             });
-            if drag.keyboard {
-                if let Some(l) = self.landing.as_mut() {
-                    l.from = drag.target;
-                }
-            }
         }
         Some(DragEnd {
             active: drag.active,
@@ -697,8 +689,8 @@ fn corner_distance(a: Bounds<Pixels>, b: Bounds<Pixels>) -> f32 {
 /// The gap between item `index` and its neighbour, as dnd-kit's list
 /// strategies measure it.
 fn item_gap(rects: &[Bounds<Pixels>], index: usize, active: usize, vertical: bool) -> Pixels {
-    let start = |r: &Bounds<Pixels>| if vertical { r.top() } else { r.left() };
-    let end = |r: &Bounds<Pixels>| if vertical { r.bottom() } else { r.right() };
+    let start = |r: &Bounds<Pixels>| start_of(r, vertical);
+    let end = |r: &Bounds<Pixels>| end_of(r, vertical);
     let Some(current) = rects.get(index) else {
         return px(0.);
     };
@@ -1014,16 +1006,13 @@ impl RenderOnce for SortableArea {
                         return;
                     }
                     if scrolling {
-                        let moved = listen.update(cx, |s, _| {
-                            let moved = s.auto_scroll();
-                            if moved {
+                        listen.update(cx, |s, _| {
+                            if s.auto_scroll() {
                                 s.update_over();
                             }
-                            moved
                         });
                         // Keep checking while the pointer rests near an edge.
                         window.request_animation_frame();
-                        let _ = moved;
                     }
                     let on_move = listen.clone();
                     window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
@@ -1090,12 +1079,7 @@ impl RenderOnce for SortableArea {
                     return None;
                 }
                 if let Some(d) = &s.drag {
-                    let at = if d.keyboard {
-                        d.target
-                    } else {
-                        d.pointer - d.grab
-                    };
-                    (d.active.clone(), at, d.size)
+                    (d.active.clone(), d.origin(), d.size)
                 } else {
                     let l = s.landing.clone()?;
                     let to = s.rect(&l.id).map_or(l.from, |r| r.origin);

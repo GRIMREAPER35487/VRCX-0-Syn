@@ -146,15 +146,13 @@ impl RolesDialog {
             return;
         }
         if !self.can_edit_roles() {
-            let roles: Vec<Value> = self
-                .group
-                .read(cx)
-                .group
-                .as_ref()
-                .and_then(|g| g.get("roles"))
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter(|r| r.is_object()).cloned().collect())
-                .unwrap_or_default();
+            let roles = object_rows(
+                self.group
+                    .read(cx)
+                    .group
+                    .as_ref()
+                    .and_then(|g| g.get("roles")),
+            );
             self.permissions = view_only_permission_definitions(&roles);
             self.roles = roles;
             cx.notify();
@@ -192,10 +190,7 @@ impl RolesDialog {
                 d.loading = false;
                 match result {
                     Ok((roles, permissions)) => {
-                        d.roles = roles
-                            .as_array()
-                            .map(|a| a.iter().filter(|r| r.is_object()).cloned().collect())
-                            .unwrap_or_default();
+                        d.roles = object_rows(Some(&roles));
                         d.permissions = group_permission_definitions(&permissions);
                     }
                     Err(message) => {
@@ -213,11 +208,7 @@ impl RolesDialog {
     fn select(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.selected = id.to_string();
         let sorted = sort_group_roles(&self.roles);
-        let role = if id == NEW_ROLE || id.is_empty() {
-            None
-        } else {
-            sorted.iter().find(|r| role_id(r) == id).cloned()
-        };
+        let role = self.selected_role(&sorted);
         self.form = group_role_form(role.as_ref());
         let (name, description) = (self.form.name.clone(), self.form.description.clone());
         self.name
@@ -337,7 +328,7 @@ impl RolesDialog {
         let this = cx.entity();
         confirm(
             options,
-            move |ok, window, cx| {
+            move |ok, _, cx| {
                 if !ok {
                     return;
                 }
@@ -368,7 +359,6 @@ impl RolesDialog {
                         },
                         cx,
                     );
-                    let _ = window;
                 });
             },
             window,
@@ -467,6 +457,14 @@ impl RolesDialog {
             cx,
         );
     }
+}
+
+/// The object entries of a JSON array.
+fn object_rows(value: Option<&Value>) -> Vec<Value> {
+    value
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter(|r| r.is_object()).cloned().collect())
+        .unwrap_or_default()
 }
 
 fn flag(role: &Value, key: &str) -> bool {

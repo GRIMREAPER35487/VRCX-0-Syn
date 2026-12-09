@@ -288,13 +288,7 @@ impl GroupCalendarDialog {
         self.show_featured = next;
         let session = self.session.clone();
         session.update(cx, |s, cx| {
-            s.set_config(
-                vec![(
-                    FEATURED_KEY,
-                    if next { "true" } else { "false" }.to_string(),
-                )],
-                cx,
-            )
+            s.set_config(vec![(FEATURED_KEY, next.to_string())], cx)
         });
         self.load_calendar(cx);
         cx.notify();
@@ -932,16 +926,9 @@ fn day_cell(
     p: &Palette,
 ) -> AnyElement {
     let key = date_key(date);
-    let count = if outside {
-        0
-    } else {
-        events_by_date.get(&key).map_or(0, Vec::len)
-    };
-    let followed_count = if outside {
-        0
-    } else {
-        followed.get(&key).copied().unwrap_or(0)
-    };
+    let count_of = |counts: Option<usize>| if outside { 0 } else { counts.unwrap_or(0) };
+    let count = count_of(events_by_date.get(&key).map(Vec::len));
+    let followed_count = count_of(followed.get(&key).copied());
     let muted = p.get("muted-foreground");
     let askme = p.get("status-askme");
     let dots = (0..count.min(MAX_DAY_DOTS)).map(|i| {
@@ -973,7 +960,6 @@ fn day_cell(
         })
         .child(date.day().to_string());
     let this = this.clone();
-    let click_key = key.clone();
     let hover = p.get("state-hover-surface");
     div()
         .id(SharedString::from(format!("group-calendar-day-{key}")))
@@ -1015,7 +1001,7 @@ fn day_cell(
                 .children(extra),
         )
         .on_click(move |_, _, cx| {
-            this.update(cx, |d, cx| d.select_date_key(&click_key, cx));
+            this.update(cx, |d, cx| d.select_date_key(&key, cx));
         })
         .into_any_element()
 }

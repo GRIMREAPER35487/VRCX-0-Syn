@@ -217,8 +217,15 @@ pub fn preflight_shows_progress(preflight: &Value, force_open: bool) -> bool {
             .unwrap_or(false)
 }
 
-fn number(value: &Value, key: &str) -> i64 {
-    value.get(key).and_then(Value::as_i64).unwrap_or(0)
+/// `fromVersion` and `toVersion` of a preflight or run result.
+fn versions(value: &Value) -> (i64, i64) {
+    let number = |key: &str| value.get(key).and_then(Value::as_i64).unwrap_or(0);
+    (number("fromVersion"), number("toVersion"))
+}
+
+/// A field that is present and not `null`.
+fn non_null<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
+    value.get(key).filter(|v| !v.is_null())
 }
 
 fn string(value: &Value, key: &str) -> String {
@@ -451,9 +458,7 @@ impl Flow {
 
     /// `setRunningState`.
     fn set_running(&self, preflight: Option<&Value>, force_open: bool, cx: &mut App) {
-        let (from, to) = preflight
-            .map(|p| (number(p, "fromVersion"), number(p, "toVersion")))
-            .unwrap_or((0, 0));
+        let (from, to) = preflight.map(versions).unwrap_or((0, 0));
         let show = preflight.is_some_and(|p| preflight_shows_progress(p, force_open)) || force_open;
         self.patch(cx, |s| {
             s.phase = Phase::Running;
@@ -482,7 +487,7 @@ impl Flow {
         &self,
         failed: Option<&Value>,
         fallback: Option<String>,
-        versions: Option<(i64, i64)>,
+        fallback_versions: Option<(i64, i64)>,
         retryable: bool,
         fresh_start_available: Option<bool>,
         cx: &mut gpui::AsyncApp,
@@ -504,10 +509,7 @@ impl Flow {
                     .to_string()
                 })
             };
-            let (from, to) = failed
-                .map(|f| (number(f, "fromVersion"), number(f, "toVersion")))
-                .or(versions)
-                .unwrap_or((0, 0));
+            let (from, to) = failed.map(versions).or(fallback_versions).unwrap_or((0, 0));
             let reason = failed.map(|f| string(f, "reason")).unwrap_or_default();
             let work_db = failed.map(|f| string(f, "workDbPath")).unwrap_or_default();
             let fresh = fresh_start_available.unwrap_or(failed.is_some());
@@ -575,7 +577,7 @@ impl Flow {
         if let Some(warning) = result.get("repairWarning").and_then(Value::as_str) {
             tracing::warn!("Database data repair will be retried on the next startup: {warning}");
         }
-        let (from, to) = (number(result, "fromVersion"), number(result, "toVersion"));
+        let (from, to) = versions(result);
         cx.update(|cx| {
             let detail = if upgraded {
                 t(
@@ -611,7 +613,7 @@ impl Flow {
         match outcome_of(&result) {
             Outcome::Ready { .. } => self.complete(&result, cx).await,
             Outcome::NewerSchema => {
-                let (from, to) = (number(&result, "fromVersion"), number(&result, "toVersion"));
+                let (from, to) = versions(&result);
                 cx.update(|cx| self.block_on_newer(from, to, cx))
             }
             Outcome::Failed => {
@@ -620,15 +622,10 @@ impl Flow {
                     tracing::error!("Database upgrade failed: {error}");
                 }
                 let fallback = error.map(str::to_string);
-                let failed = result
-                    .get("failedUpgrade")
-                    .filter(|v| !v.is_null())
-                    .cloned();
-                let versions = (number(&result, "fromVersion"), number(&result, "toVersion"));
                 self.block_on_failed(
-                    failed.as_ref(),
+                    non_null(&result, "failedUpgrade"),
                     fallback,
-                    Some(versions),
+                    Some(versions(&result)),
                     true,
                     Some(true),
                     cx,
@@ -699,9 +696,7 @@ impl Flow {
             Ok(result) => self.handle_result(result, cx).await,
             Err(error) => {
                 tracing::error!("Database upgrade command failed: {error}");
-                let versions = preflight
-                    .as_ref()
-                    .map(|p| (number(p, "fromVersion"), number(p, "toVersion")));
+                let preflight_versions = preflight.as_ref().map(versions);
                 let base = cx.update(|cx| {
                     t(
                         "service.database_upgrade_service.error.apply_upgrade_failed",
@@ -712,7 +707,7 @@ impl Flow {
                 self.block_on_failed(
                     None,
                     Some(format!("{base} {error}")),
-                    versions,
+                    preflight_versions,
                     true,
                     retry.then_some(true),
                     cx,
@@ -762,7 +757,7 @@ impl Flow {
                 Some("running") => {
                     flow.run(Some(preflight), false, cx).await;
                 }
-                Some("finished") => match preflight.get("result").filter(|v| !v.is_null()) {
+                Some("finished") => match non_null(&preflight, "result") {
                     Some(result) => {
                         flow.handle_result(result.clone(), cx).await;
                     }
@@ -774,18 +769,12 @@ impl Flow {
                     }
                 },
                 Some("blocked") => {
-                    let failed = preflight
-                        .get("failedUpgrade")
-                        .filter(|v| !v.is_null())
-                        .cloned();
-                    flow.block_on_failed(failed.as_ref(), None, None, true, None, cx)
+                    let failed = non_null(&preflight, "failedUpgrade");
+                    flow.block_on_failed(failed, None, None, true, None, cx)
                         .await;
                 }
                 Some("newerSchema") => {
-                    let (from, to) = (
-                        number(&preflight, "fromVersion"),
-                        number(&preflight, "toVersion"),
-                    );
+                    let (from, to) = versions(&preflight);
                     cx.update(|cx| flow.block_on_newer(from, to, cx));
                 }
                 _ => {
@@ -797,10 +786,7 @@ impl Flow {
                         cx.update(|cx| {
                             let detail =
                                 t("message.database.migration_found_description", cx).to_string();
-                            let (from, to) = (
-                                number(&preflight, "fromVersion"),
-                                number(&preflight, "toVersion"),
-                            );
+                            let (from, to) = versions(&preflight);
                             flow.patch(cx, |s| {
                                 s.open = true;
                                 s.phase = Phase::ConfirmLegacyMigration;
@@ -851,25 +837,16 @@ impl Flow {
 
     /// `skipLegacyDatabaseMigration`.
     fn skip_migration(&self, cx: &mut App) {
-        let (from, to) = {
-            let s = &self.dialog.read(cx).state;
-            (s.from_version, s.to_version)
-        };
-        let preflight = serde_json::json!({
-            "status": "upgradeRequired",
-            "fromVersion": from,
-            "toVersion": to,
-            "repairPending": false,
-        });
-        let flow = self.clone();
-        cx.spawn(async move |cx| {
-            flow.run(Some(preflight), false, cx).await;
-        })
-        .detach();
+        self.rerun(false, cx);
     }
 
     /// `retryDatabaseUpgrade`.
     fn retry(&self, cx: &mut App) {
+        self.rerun(true, cx);
+    }
+
+    /// Runs the upgrade again from the versions the dialog shows.
+    fn rerun(&self, retry: bool, cx: &mut App) {
         let (from, to) = {
             let s = &self.dialog.read(cx).state;
             (s.from_version, s.to_version)
@@ -882,7 +859,7 @@ impl Flow {
         });
         let flow = self.clone();
         cx.spawn(async move |cx| {
-            flow.run(Some(preflight), true, cx).await;
+            flow.run(Some(preflight), retry, cx).await;
         })
         .detach();
     }

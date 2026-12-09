@@ -275,6 +275,11 @@ fn normalize(value: &str) -> String {
     value.trim().to_lowercase()
 }
 
+/// Whether a normalized query is too short to search (the overview shows).
+fn is_overview(query: &str) -> bool {
+    query.chars().count() < USER_QUERY_MIN_LENGTH
+}
+
 /// A page the palette can jump to (`QuickSearchNavCommand`).
 #[derive(Clone)]
 struct NavCommand {
@@ -419,7 +424,7 @@ impl QuickSearch {
         self.request += 1;
         let request = self.request;
         let query = normalize(&self.query);
-        if query.chars().count() < USER_QUERY_MIN_LENGTH {
+        if is_overview(&query) {
             self.found = Found::default();
             self.searching_remote = false;
             self.error.clear();
@@ -523,7 +528,7 @@ impl QuickSearch {
         let direct_header = t("prompt.direct_access_omni.header", cx);
         let account = account_key(self.session.read(cx));
         let history_file = history_path(self.session.read(cx));
-        if query.chars().count() < USER_QUERY_MIN_LENGTH {
+        if is_overview(&query) {
             if let Some(text) = self.clipboard.clone() {
                 group(direct_header.clone(), vec![RowKind::Clipboard(text)]);
             }
@@ -694,7 +699,7 @@ impl gpui::Render for QuickSearch {
         }
         let p = theme(cx).palette().clone();
         let this = cx.entity();
-        let overview = normalize(&self.query).chars().count() < USER_QUERY_MIN_LENGTH;
+        let overview = is_overview(&normalize(&self.query));
 
         let spinner = self.searching_remote.then(|| {
             spinner_sized("quick-search-spinner", 16., p.get("muted-foreground")).into_any_element()
@@ -734,8 +739,7 @@ impl gpui::Render for QuickSearch {
         }
         let viewport_h = css(window.viewport_size().height);
         let body = if empty {
-            let loading = self.searching_remote;
-            (!loading).then(|| {
+            (!self.searching_remote).then(|| {
                 div()
                     .py(px(24.))
                     .flex()

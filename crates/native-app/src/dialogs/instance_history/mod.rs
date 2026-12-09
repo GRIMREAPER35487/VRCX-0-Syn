@@ -119,11 +119,7 @@ fn show_exact_instance_info(
     if location.is_empty() {
         return;
     }
-    let world_name = if world_name.trim().is_empty() {
-        place.world_id.clone()
-    } else {
-        world_name
-    };
+    let world_name = shown_world_name(&world_name, &place.world_id);
     let row = InstanceRow {
         location,
         world_id: place.world_id,
@@ -149,10 +145,7 @@ fn show_previous_instances(
     window: &mut Window,
     cx: &mut App,
 ) {
-    if (location.is_empty() && place.world_id.is_empty())
-        || place.world_id.is_empty()
-        || LOADING.with(Cell::get)
-    {
+    if place.world_id.is_empty() || LOADING.with(Cell::get) {
         return;
     }
     let Some(backend) = session.read(cx).backend.clone() else {
@@ -175,11 +168,7 @@ fn show_previous_instances(
             LOADING.with(|l| l.set(false));
             let _ = cx.update(|window, cx| match result {
                 Ok(visits) => {
-                    let shown = if world_name.trim().is_empty() {
-                        world_id.clone()
-                    } else {
-                        world_name.clone()
-                    };
+                    let shown = shown_world_name(&world_name, &world_id);
                     let current = (!location.is_empty()).then(|| InstanceRow {
                         location: location.clone(),
                         world_id: world_id.clone(),
@@ -191,19 +180,34 @@ fn show_previous_instances(
                     show(&session, title, rows, false, window, cx);
                 }
                 Err(error) => {
-                    let title: SharedString = if error.trim().is_empty() {
-                        t(
-                            "component.location.toast.failed_to_load_instance_history",
-                            cx,
-                        )
-                    } else {
-                        error.into()
-                    };
+                    let title = error_title(
+                        error,
+                        "component.location.toast.failed_to_load_instance_history",
+                        cx,
+                    );
                     toast(ToastKind::Error, title, cx);
                 }
             });
         })
         .detach();
+}
+
+/// The world name, or its id when the name is blank.
+fn shown_world_name(world_name: &str, world_id: &str) -> String {
+    if world_name.trim().is_empty() {
+        world_id.to_string()
+    } else {
+        world_name.to_string()
+    }
+}
+
+/// A backend error as a toast title, the localized `fallback` when blank.
+fn error_title(error: String, fallback: &str, cx: &App) -> SharedString {
+    if error.trim().is_empty() {
+        t(fallback, cx)
+    } else {
+        error.into()
+    }
 }
 
 /// `showPreviousInstancesDialog({ title, rows, detailsOnly })`.
@@ -743,14 +747,11 @@ impl InstanceHistory {
                             );
                         }
                         Err(error) => {
-                            let title: SharedString = if error.trim().is_empty() {
-                                t(
-                                    "dialog.previous_instances_table.toast.failed_to_delete_instance_record",
-                                    cx,
-                                )
-                            } else {
-                                error.into()
-                            };
+                            let title = error_title(
+                                error,
+                                "dialog.previous_instances_table.toast.failed_to_delete_instance_record",
+                                cx,
+                            );
                             toast(ToastKind::Error, title, cx);
                         }
                     });
@@ -786,7 +787,6 @@ impl InstanceHistory {
         let open_row = row.clone();
         let copy_location = location.clone();
         let delete_row = row.clone();
-        let delete_this = this;
         let more_label = t("dialog.previous_instances.action.more_actions", cx);
         let more = DropdownMenu::new(
             id("more"),
@@ -818,7 +818,7 @@ impl InstanceHistory {
                 .destructive()
                 .disabled(location.is_empty())
                 .on_select(move |window, cx| {
-                    InstanceHistory::delete_row(&delete_this, delete_row.clone(), window, cx)
+                    InstanceHistory::delete_row(&this, delete_row.clone(), window, cx)
                 }),
         );
         let target = InstanceTarget {
@@ -905,12 +905,13 @@ impl InstanceHistory {
         let mut matched: Vec<InstanceRow> = if query.is_empty() {
             self.rows.clone()
         } else {
-            let rows = self.rows.clone();
-            rows.into_iter()
+            self.rows
+                .iter()
                 .filter(|row| {
                     let displayed = self.displayed_text(row, cx);
                     matches_search(row, &query, &displayed)
                 })
+                .cloned()
                 .collect()
         };
         sort_by_date_desc(&mut matched);

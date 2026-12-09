@@ -13,14 +13,14 @@ mod sessions;
 mod table;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, EntityId, FocusHandle, FontWeight, Global,
-    SharedString, Subscription, WeakEntity, Window,
+    SharedString, Subscription, Window,
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
@@ -374,13 +374,12 @@ impl GameLogPage {
         if !ready {
             if user.is_empty() && self.loaded_for.is_some() {
                 self.loaded_for = None;
-                self.rows.clear();
-                self.sessions.clear();
-                self.sync_views(cx);
-                self.load = Load::Idle;
-                self.detail =
-                    t("view.game_log.empty.no_authenticated_user_is_available_for_the_game_log_snapshot", cx)
-                        .to_string();
+                let detail = t(
+                    "view.game_log.empty.no_authenticated_user_is_available_for_the_game_log_snapshot",
+                    cx,
+                )
+                .to_string();
+                self.show_empty(detail, cx);
             }
             cx.notify();
             return;
@@ -632,20 +631,17 @@ impl GameLogPage {
         } else {
             Vec::new()
         };
+        let (date_from, date_to) = if self.mode == Mode::Sessions {
+            (self.date_from.clone(), self.date_to.clone())
+        } else {
+            Default::default()
+        };
         Some(Query {
             search: self.query.trim().to_string(),
             filters: self.active_types().to_vec(),
             favorites,
-            date_from: if self.mode == Mode::Sessions {
-                self.date_from.clone()
-            } else {
-                String::new()
-            },
-            date_to: if self.mode == Mode::Sessions {
-                self.date_to.clone()
-            } else {
-                String::new()
-            },
+            date_from,
+            date_to,
             user_id: s.user_id.to_string(),
             max_table: limit("maxTableSize").unwrap_or(500),
             search_limit: limit("searchLimit").unwrap_or(50_000),
@@ -669,29 +665,23 @@ impl GameLogPage {
         self.waiting_favorites = false;
         self.live_query = None;
         if user.is_empty() {
-            self.rows.clear();
-            self.sessions.clear();
-            self.sync_views(cx);
-            self.load = Load::Idle;
-            self.detail = t(
+            let detail = t(
                 "view.game_log.empty.no_authenticated_user_is_available_for_the_game_log_snapshot",
                 cx,
             )
             .to_string();
+            self.show_empty(detail, cx);
             return;
         }
         self.loaded_for = Some(user);
         if self.favorites_only() && !favorites_loaded {
-            self.rows.clear();
-            self.sessions.clear();
-            self.sync_views(cx);
-            self.load = Load::Idle;
             self.waiting_favorites = true;
-            self.detail = t(
+            let detail = t(
                 "view.game_log.description.favorites_are_still_hydrating",
                 cx,
             )
             .to_string();
+            self.show_empty(detail, cx);
             return;
         }
         let (Some(backend), Some(query)) = (backend, self.build_query(cx)) else {
@@ -743,6 +733,15 @@ impl GameLogPage {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Drops the loaded data and idles with `detail` as the empty text.
+    fn show_empty(&mut self, detail: String, cx: &mut Context<Self>) {
+        self.rows.clear();
+        self.sessions.clear();
+        self.sync_views(cx);
+        self.load = Load::Idle;
+        self.detail = detail;
     }
 
     /// Pushes the loaded data to the table and the sessions list.
@@ -863,34 +862,19 @@ impl GameLogPage {
     }
 
     pub(super) fn toggle_group(&mut self, key: &str, cx: &mut Context<Self>) {
-        {
-            let mut open = self.open.borrow_mut();
-            if !open.groups.remove(key) {
-                open.groups.insert(key.to_string());
-            }
-        }
+        toggle_key(&mut self.open.borrow_mut().groups, key);
         self.rebuild_entries();
         cx.notify();
     }
 
     pub(super) fn toggle_videos(&mut self, key: &str, cx: &mut Context<Self>) {
-        {
-            let mut open = self.open.borrow_mut();
-            if !open.videos_closed.remove(key) {
-                open.videos_closed.insert(key.to_string());
-            }
-        }
+        toggle_key(&mut self.open.borrow_mut().videos_closed, key);
         self.rebuild_entries();
         cx.notify();
     }
 
     pub(super) fn toggle_videos_all(&mut self, key: &str, cx: &mut Context<Self>) {
-        {
-            let mut open = self.open.borrow_mut();
-            if !open.videos_all.remove(key) {
-                open.videos_all.insert(key.to_string());
-            }
-        }
+        toggle_key(&mut self.open.borrow_mut().videos_all, key);
         self.rebuild_entries();
         cx.notify();
     }
@@ -1011,10 +995,6 @@ impl GameLogPage {
         } else {
             self.active_types().to_vec()
         };
-        let resolve = |kind: &str| {
-            let r = rows::resolve_filter_type(kind).to_string();
-            r
-        };
         let pg = page.clone();
         let only_user = Rc::new(
             move |(id, _): (String, String), _: &mut Window, cx: &mut App| {
@@ -1035,7 +1015,6 @@ impl GameLogPage {
         let cur = current.clone();
         let can_exclude =
             Rc::new(move |kind: &str| cur.iter().any(|f| *f != rows::resolve_filter_type(kind)));
-        let _ = resolve;
         let pg = page.clone();
         let exclude = Rc::new(move |kind: String, _: &mut Window, cx: &mut App| {
             let kind = rows::resolve_filter_type(&kind).to_string();
@@ -1060,23 +1039,35 @@ impl GameLogPage {
 
 // ------------------------------------------------------------ Queries
 
-/// `gameLogRepository.queryGameLog`.
-fn query_rows(
-    h: &vrcx_0_runtime_host_desktop::DesktopRuntimeHostState,
-    q: &Query,
-) -> Result<Vec<GameLogRowOutput>, String> {
+/// The query's type filters without repeats, in order.
+fn unique_filters(q: &Query) -> Vec<String> {
     let mut filters: Vec<String> = Vec::new();
     for f in &q.filters {
         if !filters.contains(f) {
             filters.push(f.clone());
         }
     }
-    let mut vip: Vec<String> = Vec::new();
+    filters
+}
+
+/// The query's favourite user ids, trimmed, without blanks or repeats.
+fn unique_favorites(q: &Query) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
     for id in q.favorites.iter().map(|v| v.trim().to_string()) {
-        if !id.is_empty() && !vip.contains(&id) {
-            vip.push(id);
+        if !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
         }
     }
+    ids
+}
+
+/// `gameLogRepository.queryGameLog`.
+fn query_rows(
+    h: &vrcx_0_runtime_host_desktop::DesktopRuntimeHostState,
+    q: &Query,
+) -> Result<Vec<GameLogRowOutput>, String> {
+    let filters = unique_filters(q);
+    let vip = unique_favorites(q);
     let query = if q.search.is_empty() {
         GameLogQuery::LookupRows {
             filters,
@@ -1122,18 +1113,8 @@ fn query_sessions(
     q: &Query,
     limit: usize,
 ) -> Result<Vec<rows::SessionDto>, String> {
-    let mut ids: Vec<String> = Vec::new();
-    for id in q.favorites.iter().map(|v| v.trim().to_string()) {
-        if !id.is_empty() && !ids.contains(&id) {
-            ids.push(id);
-        }
-    }
-    let mut filters: Vec<String> = Vec::new();
-    for f in &q.filters {
-        if !filters.contains(f) {
-            filters.push(f.clone());
-        }
-    }
+    let ids = unique_favorites(q);
+    let filters = unique_filters(q);
     let input = json!({
         "search": q.search,
         "filters": filters,
@@ -1185,6 +1166,13 @@ fn merge_session_head(
     );
     next.truncate(limit);
     next
+}
+
+/// Flips `key`'s membership in `set`.
+fn toggle_key(set: &mut HashSet<String>, key: &str) {
+    if !set.remove(key) {
+        set.insert(key.to_string());
+    }
 }
 
 /// `date.toISOString()` of a local wall time.
@@ -1697,8 +1685,6 @@ impl Render for GameLogPage {
             .child(page_body().child(body))
     }
 }
-
-type _Unused = (HashMap<(), ()>, WeakEntity<GameLogPage>);
 
 #[cfg(test)]
 mod tests {

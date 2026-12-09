@@ -1123,18 +1123,21 @@ pub fn entity_fact_action(
 /// does not parse.
 pub fn link_host(link: &str) -> String {
     match url::Url::parse(link) {
-        Ok(url) => {
-            let host = url.host_str().unwrap_or_default();
-            let host = match url.port() {
-                Some(port) => format!("{host}:{port}"),
-                None => host.to_string(),
-            };
-            host.strip_prefix("www.")
-                .map(str::to_string)
-                .unwrap_or(host)
-        }
+        Ok(url) => host_without_www(&url),
         Err(_) => link.to_string(),
     }
+}
+
+/// A URL's `host[:port]` without a leading `www.`.
+fn host_without_www(url: &url::Url) -> String {
+    let host = url.host_str().unwrap_or_default();
+    let host = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+    host.strip_prefix("www.")
+        .map(str::to_string)
+        .unwrap_or(host)
 }
 
 /// A link's path and query, `/` alone dropped, cut to 14 characters and
@@ -1168,16 +1171,7 @@ pub fn favicon_url(link: &str) -> Option<String> {
 
 /// `faviconHost` with `FAVICON_HOST_ALIASES` applied.
 fn favicon_host(link: &str) -> Option<String> {
-    let host = url::Url::parse(link).ok().map(|url| {
-        let host = url.host_str().unwrap_or_default().to_string();
-        let host = match url.port() {
-            Some(port) => format!("{host}:{port}"),
-            None => host,
-        };
-        host.strip_prefix("www.")
-            .map(str::to_string)
-            .unwrap_or(host)
-    })?;
+    let host = host_without_www(&url::Url::parse(link).ok()?);
     Some(match host.as_str() {
         "twitter.com" | "mobile.twitter.com" => "x.com".to_string(),
         _ => host,
@@ -1515,10 +1509,7 @@ impl RenderOnce for EntityInfoBlock {
                         .group_hover(group, |s| s.opacity(0.8).left(px(2.)))
                         .child(icon("chevron-right", 14., muted)),
                 );
-            let activate: Activate = {
-                let on_click = on_click.clone();
-                Rc::new(move |w, cx| on_click(w, cx))
-            };
+            let activate: Activate = on_click.clone();
             el = el.on_click(move |_, w, cx| on_click(w, cx));
             el = tab_stop(
                 el,

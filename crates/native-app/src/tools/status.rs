@@ -19,6 +19,16 @@ pub enum Tone {
     Warning,
 }
 
+impl Tone {
+    fn from_active(active: bool) -> Self {
+        if active {
+            Self::Active
+        } else {
+            Self::Neutral
+        }
+    }
+}
+
 /// The two presence rule lists (`PresenceAutomationRuleKind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleKind {
@@ -135,10 +145,7 @@ pub fn count_presence_rules(rules: Option<&[Value]>) -> (usize, usize) {
         .iter()
         .filter(|rule| rule.is_object())
         .collect();
-    let enabled = configured
-        .iter()
-        .filter(|rule| rule.get("enabled") != Some(&Value::Bool(false)))
-        .count();
+    let enabled = configured.iter().filter(|rule| rule_enabled(rule)).count();
     (enabled, configured.len())
 }
 
@@ -435,7 +442,7 @@ pub fn build(raw: &Raw, tr: Translate, format_date: &dyn Fn(&str) -> String) -> 
             "presence-invite-requests".into(),
             Summary {
                 label: String::new(),
-                tone: if enabled { Tone::Active } else { Tone::Neutral },
+                tone: Tone::from_active(enabled),
                 toggle: Some(Toggle {
                     enabled,
                     action: ToggleAction::InviteRequests,
@@ -454,11 +461,7 @@ pub fn build(raw: &Raw, tr: Translate, format_date: &dyn Fn(&str) -> String) -> 
                     Some(launcher.entries.len() as i64),
                     &[],
                 ),
-                tone: if launcher.enabled {
-                    Tone::Active
-                } else {
-                    Tone::Neutral
-                },
+                tone: Tone::from_active(launcher.enabled),
                 toggle: Some(Toggle {
                     enabled: launcher.enabled,
                     action: ToggleAction::AppLauncher,
@@ -499,11 +502,7 @@ pub fn build(raw: &Raw, tr: Translate, format_date: &dyn Fn(&str) -> String) -> 
             "profile-backup".into(),
             Summary {
                 label,
-                tone: if backup.auto_enabled {
-                    Tone::Active
-                } else {
-                    Tone::Neutral
-                },
+                tone: Tone::from_active(backup.auto_enabled),
                 toggle: Some(Toggle {
                     enabled: backup.auto_enabled,
                     action: ToggleAction::ProfileBackup,
@@ -573,10 +572,7 @@ pub async fn gather(backend: Backend) -> Raw {
             let context = parse_rules(&h.config_string(RuleKind::Context.config_key(), "[]"));
             let invite = h.config_string("autoAcceptInviteRequests", "Off");
             // `app__app_launcher_snapshot_get` requires both capabilities.
-            let launcher = (require_host_capability_supported(HostCapability::GameProcessMonitor)
-                .is_ok()
-                && require_host_capability_supported(HostCapability::GameLaunch).is_ok())
-            .then(|| {
+            let launcher = launcher_supported().is_ok().then(|| {
                 let snapshot = h.app_launcher_snapshot();
                 Launcher {
                     enabled: snapshot.enabled,

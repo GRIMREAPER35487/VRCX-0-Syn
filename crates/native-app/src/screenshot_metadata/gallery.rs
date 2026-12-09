@@ -22,6 +22,7 @@ use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 
+use super::actions::error_or;
 use super::grid::{scrolling_list, GridKind};
 use super::values::{
     build_folder_tree, folder_contains, Density, FolderNode, GridSort, FAVORITES_FOLDER,
@@ -234,27 +235,14 @@ impl ScreenshotMetadataPage {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(skeleton(
-                    "screenshot-folders-skeleton-1",
-                    220.,
-                    28.,
-                    false,
-                    cx,
-                ))
-                .child(skeleton(
-                    "screenshot-folders-skeleton-2",
-                    180.,
-                    28.,
-                    false,
-                    cx,
-                ))
-                .child(skeleton(
-                    "screenshot-folders-skeleton-3",
-                    140.,
-                    28.,
-                    false,
-                    cx,
-                ))
+                .children(
+                    [
+                        ("screenshot-folders-skeleton-1", 220.),
+                        ("screenshot-folders-skeleton-2", 180.),
+                        ("screenshot-folders-skeleton-3", 140.),
+                    ]
+                    .map(|(id, width)| skeleton(id, width, 28., false, cx)),
+                )
                 .into_any_element()
         } else if let Some(root) = root {
             let mut rows: Vec<AnyElement> = Vec::new();
@@ -608,11 +596,8 @@ impl ScreenshotMetadataPage {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    let message = if error.trim().is_empty() {
-                        t("common.error.action_failed", cx).to_string()
-                    } else {
-                        error
-                    };
+                    let message =
+                        error_or(error, || t("common.error.action_failed", cx).to_string());
                     Self::error_toast(message, cx);
                 }
             },

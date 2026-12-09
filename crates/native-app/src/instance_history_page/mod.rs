@@ -945,7 +945,6 @@ impl InstanceHistoryPage {
         &self,
         chart_rows: &[ChartRow],
         selected_key: &str,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme(cx).palette().clone();
@@ -1012,16 +1011,18 @@ impl InstanceHistoryPage {
 
         let failed = t("view.charts.error.instance_activity_failed_to_load", cx);
         let destructive = p.get("destructive");
-        let dates_error = (self.dates_status != Status::Idle
-            && matches!(self.dates_status, Status::Error(_)))
-        .then(|| {
-            div().text_size(px(text::SM)).text_color(destructive).child(
-                if self.dates_error.is_empty() {
-                    failed.clone()
-                } else {
-                    SharedString::from(self.dates_error.clone())
-                },
-            )
+        let error_text = |error: &str| {
+            if error.is_empty() {
+                failed.clone()
+            } else {
+                SharedString::from(error.to_string())
+            }
+        };
+        let dates_error = matches!(self.dates_status, Status::Error(_)).then(|| {
+            div()
+                .text_size(px(text::SM))
+                .text_color(destructive)
+                .child(error_text(&self.dates_error))
         });
         let body: Option<AnyElement> = if self.chart_collapsed {
             None
@@ -1030,11 +1031,7 @@ impl InstanceHistoryPage {
                 div()
                     .text_size(px(text::SM))
                     .text_color(destructive)
-                    .child(if self.activity_error.is_empty() {
-                        failed
-                    } else {
-                        SharedString::from(self.activity_error.clone())
-                    })
+                    .child(error_text(&self.activity_error))
                     .into_any_element(),
             )
         } else {
@@ -1095,7 +1092,6 @@ impl InstanceHistoryPage {
                     .into_any_element(),
             )
         };
-        let _ = window;
         div()
             .flex()
             .flex_col()
@@ -1173,7 +1169,7 @@ impl Render for InstanceHistoryPage {
         };
 
         let toolbar = self.toolbar(&scope, window, cx);
-        let day_panel = is_day.then(|| self.day_panel(&chart_rows, &selected_key, window, cx));
+        let day_panel = is_day.then(|| self.day_panel(&chart_rows, &selected_key, cx));
         let list = self.history_list(&filtered, total, detail_row.as_ref(), window, cx);
 
         let panel = match &self.detail {

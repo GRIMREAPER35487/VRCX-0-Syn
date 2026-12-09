@@ -27,13 +27,14 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::text;
 
-use super::{actions, response_json, WorldDialog};
+use super::{actions, response_json, s, strings, WorldDialog};
 use crate::dialogs::avatar::crop_dialog::{self, CropRequest, Done, UploadOptions};
 use crate::dialogs::avatar::crop_image::base64;
 use crate::dialogs::avatar::image_upload::{validate, Problem};
 use crate::dialogs::host;
 use crate::dialogs::settings_integration_ui::{field, footer, header};
 use crate::entity::actions::toast;
+use crate::entity::json::first_text;
 
 const DETAILS_ID: &str = "world-details-dialog";
 const TAGS_ID: &str = "world-tags-dialog";
@@ -169,10 +170,7 @@ pub(super) struct TagsDraft {
 /// `createWorldTagsDraft`.
 pub(super) fn create_tags_draft(tags: &[String], disabled_abilities: &[String]) -> TagsDraft {
     let has = |tag: &str| tags.iter().any(|t| t == tag);
-    let mut features = [true; 6];
-    for (i, (_, disabled, _)) in FEATURE_TAGS.iter().enumerate() {
-        features[i] = !has(disabled);
-    }
+    let features = FEATURE_TAGS.map(|(_, disabled, _)| !has(disabled));
     TagsDraft {
         author_tags: tags
             .iter()
@@ -418,19 +416,6 @@ pub(super) fn details_patch(
         patch.insert("previewYoutubeId".into(), json!(preview));
     }
     Ok(patch)
-}
-
-fn world_strings(world: &Value, key: &str) -> Vec<String> {
-    world
-        .get(key)
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 // ---------------------------------------------------------- Saving
@@ -761,8 +746,8 @@ pub(super) fn edit_tags(this: &Entity<WorldDialog>, window: &mut Window, cx: &mu
     let Some(world) = d.world.clone() else {
         return;
     };
-    let base_tags = world_strings(&world, "tags");
-    let abilities = world_strings(&world, "disabledPropAbilities");
+    let base_tags = strings(Some(&world), "tags");
+    let abilities = strings(Some(&world), "disabledPropAbilities");
     let draft = create_tags_draft(&base_tags, &abilities);
     let author_tags = cx.new(|cx| {
         TextareaState::new(window, cx)
@@ -1102,7 +1087,7 @@ pub(super) fn edit_domains(this: &Entity<WorldDialog>, window: &mut Window, cx: 
     let Some(world) = d.world.clone() else {
         return;
     };
-    let rows: Vec<Entity<InputState>> = world_strings(&world, "urlList")
+    let rows: Vec<Entity<InputState>> = strings(Some(&world), "urlList")
         .iter()
         .map(|domain| input_state("", domain, window, cx))
         .collect();
@@ -1351,35 +1336,14 @@ fn open_crop(this: &Entity<WorldDialog>, bytes: Vec<u8>, window: &mut Window, cx
 /// `confirmWorldImageUpload`: `actionStatus` is `image-upload` while it
 /// runs; `done` closes the crop dialog.
 fn upload(this: &Entity<WorldDialog>, world: Value, bytes: Vec<u8>, done: Done, cx: &mut App) {
-    let text = |key: &str| {
-        world
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
-    let world_id = text("id");
+    let text = |key: &str| s(Some(&world), key);
+    let world_id = text("id").to_string();
     if world_id.is_empty() {
         done(cx);
         return;
     }
-    let name = {
-        let name = text("name");
-        if name.is_empty() {
-            world_id.clone()
-        } else {
-            name
-        }
-    };
-    let image_url = {
-        let url = text("imageUrl");
-        if url.is_empty() {
-            text("thumbnailImageUrl")
-        } else {
-            url
-        }
-    };
+    let name = first_text([text("name"), &world_id]);
+    let image_url = first_text([text("imageUrl"), text("thumbnailImageUrl")]);
     let backend = this.read(cx).session.read(cx).backend.clone();
     let Some(backend) = backend else {
         done(cx);

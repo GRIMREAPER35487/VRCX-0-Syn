@@ -24,7 +24,8 @@ use gpui_component::input::InputState;
 use serde_json::{json, Value};
 use vrcx_0_application::social::FriendLogNameResolutionInput;
 use vrcx_0_contracts::friend_log::{
-    FriendLogHistoryCursor, FriendLogHistoryEntryInput, FriendLogHistoryQueryInput,
+    FriendLogHistoryCursor, FriendLogHistoryEntryInput, FriendLogHistoryOutput,
+    FriendLogHistoryQueryInput,
 };
 use vrcx_0_native_kit::components::{spinner, Button, ButtonVariant};
 use vrcx_0_native_kit::data_table::{
@@ -654,11 +655,7 @@ impl FriendLogPage {
                 page.shared.running.set(false);
                 match result {
                     Some(Ok(out)) => {
-                        let fetched: Vec<FriendLogRow> = out
-                            .into_iter()
-                            .map(FriendLogRow::from_output)
-                            .filter(|r| !r.user_id.trim().is_empty())
-                            .collect();
+                        let fetched = history_rows(out);
                         page.cursor = fetched.last().map(cursor_of);
                         page.has_more = !search_mode && fetched.len() >= limit;
                         page.rows = fetched
@@ -718,11 +715,7 @@ impl FriendLogPage {
                 page.loading_older = false;
                 match result {
                     Some(Ok(out)) => {
-                        let older: Vec<FriendLogRow> = out
-                            .into_iter()
-                            .map(FriendLogRow::from_output)
-                            .filter(|r| !r.user_id.trim().is_empty())
-                            .collect();
+                        let older = history_rows(out);
                         page.cursor = older.last().map(cursor_of);
                         page.has_more = older.len() >= HISTORY_PAGE_SIZE;
                         let (next, boundary) =
@@ -1007,6 +1000,14 @@ async fn lookup(
         .into_iter()
         .map(|n| (n.user_id, n.display_name))
         .collect())
+}
+
+/// The query's rows as page rows, without those lacking a user.
+fn history_rows(out: impl IntoIterator<Item = FriendLogHistoryOutput>) -> Vec<FriendLogRow> {
+    out.into_iter()
+        .map(FriendLogRow::from_output)
+        .filter(|r| !r.user_id.trim().is_empty())
+        .collect()
 }
 
 /// `cursorFor`.

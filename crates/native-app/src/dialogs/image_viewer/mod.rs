@@ -405,9 +405,7 @@ impl ImageViewer {
         show_busy(t("message.image.downloading", cx), cx);
         cx.notify();
         let source = Source::of(&self.content, &self.full_url);
-        let backend = cx
-            .try_global::<AppSession>()
-            .and_then(|s| s.0.read(cx).backend.clone());
+        let backend = session_backend(cx);
         cx.spawn(async move |this, cx| {
             let result: Result<(), String> = match source {
                 Source::Path(path) => {
@@ -466,9 +464,7 @@ impl ImageViewer {
             &self.full_url,
             &self.content.source_path,
         );
-        let backend = cx
-            .try_global::<AppSession>()
-            .and_then(|s| s.0.read(cx).backend.clone());
+        let backend = session_backend(cx);
         cx.spawn(async move |this, cx| {
             // `Ok(None)`: the save dialog was cancelled.
             let result: Result<Option<()>, String> = async {
@@ -670,20 +666,16 @@ impl ImageViewer {
         area_height: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let nav = self.navigation.clone();
-        let enabled = {
-            let nav = nav.as_ref()?;
-            if prev {
-                nav.can_prev
-            } else {
-                nav.can_next
-            }
+        let nav = self.navigation.as_ref()?;
+        let (enabled, handler): (bool, Handler) = if prev {
+            (nav.can_prev, nav.on_prev.clone())
+        } else {
+            (nav.can_next, nav.on_next.clone())
         };
         if !enabled {
             return None;
         }
         let p = theme(cx).palette().clone();
-        let handler: Option<Handler> = nav.map(|nav| if prev { nav.on_prev } else { nav.on_next });
         let (name, id) = if prev {
             ("chevron-left", "fullscreen-viewer-prev")
         } else {
@@ -717,11 +709,9 @@ impl ImageViewer {
             .shadow_sm()
             .hover(move |s| s.bg(hover))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when_some(handler, |el, handler| {
-                el.on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    handler(window, cx);
-                })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                handler(window, cx);
             })
             .child(icon(name, 16., p.get("secondary-foreground")));
         let label = t(label_key, cx);
@@ -886,11 +876,8 @@ impl Render for ImageViewer {
             .m(px(-17.))
             .p(px(pad))
             .bg(p.get("background"))
-            .on_key_down({
-                let this = this;
-                move |event, window, cx| {
-                    this.update(cx, |viewer, cx| viewer.key_down(event, window, cx));
-                }
+            .on_key_down(move |event, window, cx| {
+                this.update(cx, |viewer, cx| viewer.key_down(event, window, cx));
             })
             .on_click(|_, window, cx| close(window, cx))
             .child(area)
@@ -1003,6 +990,11 @@ fn rotate(image: &RenderImage, turns: u8) -> Option<RenderImage> {
         _ => buffer,
     };
     Some(RenderImage::new(vec![image::Frame::new(turned)]))
+}
+
+fn session_backend(cx: &App) -> Option<crate::backend::Backend> {
+    cx.try_global::<AppSession>()
+        .and_then(|s| s.0.read(cx).backend.clone())
 }
 
 fn show_busy(title: SharedString, cx: &mut App) {

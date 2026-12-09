@@ -82,7 +82,6 @@ fn confirm_options(
     title: String,
     description: String,
     confirm_text: String,
-    destructive: bool,
     cx: &gpui::App,
 ) -> Confirm {
     Confirm {
@@ -90,7 +89,7 @@ fn confirm_options(
         description,
         confirm_text,
         cancel_text: t("common.actions.cancel", cx).to_string(),
-        destructive,
+        destructive: true,
     }
 }
 
@@ -216,7 +215,6 @@ impl FavoritesPage {
             title.to_string(),
             description.to_string(),
             t("common.actions.remove", cx).to_string(),
-            true,
             cx,
         );
         let page = cx.weak_entity();
@@ -308,7 +306,6 @@ impl FavoritesPage {
             .to_string(),
             t("view.favorites.modal.this_action_cannot_be_undone", cx).to_string(),
             t("common.actions.delete", cx).to_string(),
-            true,
             cx,
         );
         let page = cx.weak_entity();
@@ -727,7 +724,6 @@ impl FavoritesPage {
             )
             .to_string(),
             t("common.actions.clear", cx).to_string(),
-            true,
             cx,
         );
         let page = cx.weak_entity();
@@ -896,7 +892,6 @@ impl FavoritesPage {
             )
             .to_string(),
             t("common.actions.delete", cx).to_string(),
-            true,
             cx,
         );
         let page = cx.weak_entity();
@@ -1156,7 +1151,6 @@ impl FavoritesPage {
             t("view.favorites.modal.clear_avatar_history", cx).to_string(),
             t("view.favorites.modal.clear_local_avatar_history", cx).to_string(),
             t("common.actions.clear", cx).to_string(),
-            true,
             cx,
         );
         let page = cx.weak_entity();

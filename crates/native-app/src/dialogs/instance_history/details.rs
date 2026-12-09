@@ -119,13 +119,7 @@ impl DetailsPanel {
             return;
         }
         let Some(backend) = self.session.read(cx).backend.clone() else {
-            self.status = Status::Error(
-                t(
-                    "dialog.previous_instances.error.failed_to_load_instance_details",
-                    cx,
-                )
-                .to_string(),
-            );
+            self.status = Status::Error(load_failed_text(cx));
             return;
         };
         cx.spawn(async move |this, cx| {
@@ -173,11 +167,7 @@ impl DetailsPanel {
                         s.players.clear();
                         s.details.clear();
                         s.status = Status::Error(if error.trim().is_empty() {
-                            t(
-                                "dialog.previous_instances.error.failed_to_load_instance_details",
-                                cx,
-                            )
-                            .to_string()
+                            load_failed_text(cx)
                         } else {
                             error
                         });
@@ -472,6 +462,32 @@ impl DetailsPanel {
     }
 }
 
+fn load_failed_text(cx: &App) -> String {
+    t(
+        "dialog.previous_instances.error.failed_to_load_instance_details",
+        cx,
+    )
+    .to_string()
+}
+
+/// `-` for a zero count, else the count.
+fn visits_text(player: &PlayerRow) -> String {
+    if player.count > 0 {
+        player.count.to_string()
+    } else {
+        "-".into()
+    }
+}
+
+/// `-` without time, else the duration.
+fn stay_text(player: &PlayerRow) -> String {
+    if player.time > 0 {
+        duration_text(player.time as f64, false)
+    } else {
+        "-".into()
+    }
+}
+
 /// `CopyInstanceWorldNameButton`.
 fn copy_world_name_button(world_name: &str, cx: &App) -> Option<AnyElement> {
     let name = world_name.trim().to_string();
@@ -720,24 +736,12 @@ fn player_columns(
             "visits",
             t("dialog.world.info.visits", cx),
             80.,
-            |r: &PlayerRow| {
-                SharedString::from(if r.count > 0 {
-                    r.count.to_string()
-                } else {
-                    "-".into()
-                })
-            },
+            |r: &PlayerRow| SharedString::from(visits_text(r)),
         )
         .min(60.)
         .unsortable()
         .fixed()
-        .cell(move |r, _, _, _| {
-            numeric(if r.count > 0 {
-                r.count.to_string()
-            } else {
-                "-".into()
-            })
-        }),
+        .cell(move |r, _, _, _| numeric(visits_text(r))),
         Column::new(
             "joined",
             t("table.previous_instances.joined", cx),
@@ -780,24 +784,12 @@ fn player_columns(
             "time",
             t("table.previous_instances.time", cx),
             112.,
-            |r: &PlayerRow| {
-                SharedString::from(if r.time > 0 {
-                    duration_text(r.time as f64, false)
-                } else {
-                    "-".into()
-                })
-            },
+            |r: &PlayerRow| SharedString::from(stay_text(r)),
         )
         .min(70.)
         .unsortable()
         .fixed()
-        .cell(move |r, _, _, _| {
-            numeric(if r.time > 0 {
-                duration_text(r.time as f64, false)
-            } else {
-                "-".into()
-            })
-        }),
+        .cell(move |r, _, _, _| numeric(stay_text(r))),
     ]
 }
 

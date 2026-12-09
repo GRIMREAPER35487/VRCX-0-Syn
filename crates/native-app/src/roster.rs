@@ -47,7 +47,7 @@ pub struct Place {
 impl Place {
     fn from_value(v: &Value) -> Option<Self> {
         let o = v.as_object()?;
-        let s = |k: &str| o.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let s = |k: &str| str_field(v, k);
         let b = |k: &str| o.get(k).and_then(Value::as_bool).unwrap_or(false);
         Some(Self {
             tag: s("tag"),
@@ -272,6 +272,18 @@ fn str_field(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_str).unwrap_or("").to_string()
 }
 
+/// The string items of a JSON array (empty when absent or not an array).
+fn string_array(v: Option<&Value>) -> Vec<String> {
+    v.and_then(Value::as_array)
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// `resolveTrustColorKey`: moderators are vip, trolls troll, else the
 /// `$trustClass` (`x-tag-known` and so on).
 pub fn trust_of(record: &Value) -> Trust {
@@ -287,15 +299,7 @@ pub fn trust_of(record: &Value) -> Trust {
         .or_else(|| record.get("trustClass"))
         .and_then(Value::as_str)
         .unwrap_or("");
-    match class.strip_prefix("x-tag-").unwrap_or(class) {
-        "basic" => Trust::Basic,
-        "known" => Trust::Known,
-        "trusted" => Trust::Trusted,
-        "veteran" => Trust::Veteran,
-        "vip" => Trust::Vip,
-        "troll" => Trust::Troll,
-        _ => Trust::Untrusted,
-    }
+    Trust::of_class(class)
 }
 
 impl Friend {
@@ -577,18 +581,7 @@ impl Roster {
                 }
             }
         }
-        let ids = |k: &str| -> Vec<String> {
-            snapshot
-                .pointer(&format!("/ordering/{k}"))
-                .and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(String::from)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
+        let ids = |k: &str| string_array(snapshot.pointer(&format!("/ordering/{k}")));
         self.sections = [ids("onlineIds"), ids("activeIds"), ids("offlineIds")];
         self.loaded = true;
     }
@@ -668,16 +661,7 @@ impl Roster {
 
     /// `favoritesBaseline.snapshot`.
     pub fn apply_favorites(&mut self, snapshot: &Value) {
-        let ids = |v: Option<&Value>| -> Vec<String> {
-            v.and_then(Value::as_array)
-                .map(|a| {
-                    a.iter()
-                        .filter_map(Value::as_str)
-                        .map(String::from)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
+        let ids = string_array;
         let mut set: HashSet<String> = ids(snapshot.get("favoriteFriendIds")).into_iter().collect();
         // `buildFavoriteIdSet`: the local favourite groups' members too.
         if let Some(local) = snapshot
@@ -1043,17 +1027,9 @@ fn same_instance_groups<'a>(
     }
     let mut out: Vec<(String, Vec<&Friend>, bool)> = groups
         .into_iter()
-        .filter(|(location, list)| {
-            let min = if !current_location.is_empty() && location == current_location {
-                1
-            } else {
-                2
-            };
-            list.len() >= min
-        })
-        .map(|(location, list)| {
+        .filter_map(|(location, list)| {
             let current = !current_location.is_empty() && location == current_location;
-            (location, list, current)
+            (list.len() >= if current { 1 } else { 2 }).then_some((location, list, current))
         })
         .collect();
     out.sort_by_key(|g| std::cmp::Reverse(g.1.len()));

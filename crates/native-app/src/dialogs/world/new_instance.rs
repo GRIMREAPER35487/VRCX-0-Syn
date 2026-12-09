@@ -482,7 +482,6 @@ impl NewInstanceDialog {
             world: self.world.clone(),
             session: self.session.clone(),
             world_id: self.world_id.clone(),
-            world_name: self.world_name.clone(),
             user_id: self.user_id.clone(),
             after: self.after,
             options: self.options.clone(),
@@ -532,7 +531,6 @@ struct CreateCtx {
     world: Entity<WorldDialog>,
     session: Entity<Session>,
     world_id: String,
-    world_name: String,
     user_id: String,
     after: AfterCreate,
     options: Option<CreateOptions>,
@@ -767,10 +765,9 @@ async fn follow_up(
     cx: &mut gpui::AsyncApp,
 ) {
     let launch = |cx: &mut gpui::AsyncApp| {
-        let (c, name, world) = (created.clone(), ctx.world_name.clone(), ctx.world.clone());
         cx.update(|cx| {
             let _ = cx.update_window(handle, |_, window, cx| {
-                launch_created(&world, &c, &name, window, cx)
+                launch_created(&ctx.world, &created, window, cx)
             });
         });
     };
@@ -947,7 +944,6 @@ async fn open_in_game_request(
 fn launch_created(
     world: &Entity<WorldDialog>,
     created: &Created,
-    _world_name: &str,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -1075,6 +1071,40 @@ impl Expandable for FieldTrigger {
     fn expanded(self, _: bool) -> Self {
         self
     }
+}
+
+/// The `translate` callback of `option_translation`: the key's text, or an
+/// empty string when the key has none.
+fn translate_or_empty(cx: &App) -> impl Fn(&str) -> String + '_ {
+    move |k| {
+        let s = t(k, cx).to_string();
+        if s == k {
+            String::new()
+        } else {
+            s
+        }
+    }
+}
+
+/// A caption with its `used/limit` counter on the right.
+fn counted_label(
+    caption: SharedString,
+    counter: String,
+    muted: gpui::Hsla,
+    cx: &App,
+) -> impl IntoElement {
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(8.))
+        .child(label(caption, cx))
+        .child(
+            div()
+                .text_size(px(text::XS))
+                .text_color(muted)
+                .child(counter),
+        )
 }
 
 /// The first `width / 7` characters of `value`.
@@ -1225,20 +1255,12 @@ pub(crate) fn multi_select(
         .width(width.max(224.))
         .max_height(288.);
     field()
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(8.))
-                .child(label(caption, cx))
-                .child(
-                    div()
-                        .text_size(px(text::XS))
-                        .text_color(p.get("muted-foreground"))
-                        .child(format!("{}/{limit}", value.len())),
-                ),
-        )
+        .child(counted_label(
+            caption,
+            format!("{}/{limit}", value.len()),
+            p.get("muted-foreground"),
+            cx,
+        ))
         .child(if disabled {
             div().opacity(0.5).child(menu).into_any_element()
         } else {
@@ -1412,23 +1434,12 @@ impl NewInstanceDialog {
             .into_any_element();
 
         let description = field()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(label(t("dialog.new_instance.description", cx), cx))
-                    .child(
-                        div()
-                            .text_size(px(text::XS))
-                            .text_color(p.get("muted-foreground"))
-                            .child(format!(
-                                "{}/{DESCRIPTION_MAX}",
-                                f.description.chars().count()
-                            )),
-                    ),
-            )
+            .child(counted_label(
+                t("dialog.new_instance.description", cx),
+                format!("{}/{DESCRIPTION_MAX}", f.description.chars().count()),
+                p.get("muted-foreground"),
+                cx,
+            ))
             .child(text_area(&self.description, window, cx))
             .into_any_element();
 
@@ -1443,14 +1454,8 @@ impl NewInstanceDialog {
                     .enumerate()
                     .map(|(i, (id, name))| {
                         let (this, id) = (this.clone(), id.clone());
-                        let tip = option_translation(name, OptionKind::Category, |k| {
-                            let s = t(k, cx).to_string();
-                            if s == k {
-                                String::new()
-                            } else {
-                                s
-                            }
-                        });
+                        let tip =
+                            option_translation(name, OptionKind::Category, translate_or_empty(cx));
                         let on = f.category_id == id;
                         let button = Button::new(("new-instance-category", i), name.clone())
                             .variant(if on {
@@ -1510,14 +1515,7 @@ impl NewInstanceDialog {
                 .map(|(id, name)| {
                     (
                         id.clone(),
-                        option_label(name, OptionKind::Vibe, |k| {
-                            let s = t(k, cx).to_string();
-                            if s == k {
-                                String::new()
-                            } else {
-                                s
-                            }
-                        }),
+                        option_label(name, OptionKind::Vibe, translate_or_empty(cx)),
                     )
                 })
                 .collect();
@@ -1840,12 +1838,10 @@ impl Render for NewInstanceDialog {
             inner
         };
 
-        let title_key = if self.after == AfterCreate::OpenInGame {
-            "dialog.world.actions.new_instance_and_open_ingame"
-        } else if self.after == AfterCreate::SelfInvite {
-            "dialog.world.actions.new_instance_and_self_invite"
-        } else {
-            "dialog.new_instance.header"
+        let title_key = match self.after {
+            AfterCreate::OpenInGame => "dialog.world.actions.new_instance_and_open_ingame",
+            AfterCreate::SelfInvite => "dialog.world.actions.new_instance_and_self_invite",
+            AfterCreate::None => "dialog.new_instance.header",
         };
         let subtitle = if self.world_name.is_empty() {
             t("dialog.world.label.world", cx).to_string()
@@ -1930,8 +1926,7 @@ fn footer_bar(dialog: &Entity<NewInstanceDialog>, cx: &App) -> AnyElement {
                 .size(ButtonSize::Sm)
                 .disabled(submitting)
         };
-        let (d_copy, d_self, d_invite, d_launch, d_open) = (
-            dialog.clone(),
+        let (d_self, d_invite, d_launch, d_open) = (
             dialog.clone(),
             dialog.clone(),
             dialog.clone(),
@@ -1944,7 +1939,6 @@ fn footer_bar(dialog: &Entity<NewInstanceDialog>, cx: &App) -> AnyElement {
             created.clone(),
             created,
         );
-        let _ = d_copy;
         return row
             .child(
                 button("legacy-copy", t("dialog.world.info.copy_url", cx))
@@ -1972,11 +1966,8 @@ fn footer_bar(dialog: &Entity<NewInstanceDialog>, cx: &App) -> AnyElement {
                         ButtonVariant::Default
                     })
                     .on_click(move |_, window, cx| {
-                        let (world, name) = {
-                            let d = d_launch.read(cx);
-                            (d.world.clone(), d.world_name.clone())
-                        };
-                        launch_created(&world, &c_launch, &name, window, cx)
+                        let world = d_launch.read(cx).world.clone();
+                        launch_created(&world, &c_launch, window, cx)
                     }),
             )
             .children(game_running.then(|| {

@@ -858,15 +858,10 @@ pub fn build_friend_sections(
         upsert(&mut sections, descriptor, friend);
     }
     sections.sort_by(|left, right| {
-        let (lo, ro) = (
-            left.key.starts_with("instance:offline"),
-            right.key.starts_with("instance:offline"),
-        );
-        match (lo, ro) {
-            (true, false) => std::cmp::Ordering::Greater,
-            (false, true) => std::cmp::Ordering::Less,
-            _ => locale_compare(&left.title, &right.title),
-        }
+        let offline = |s: &Section| s.key.starts_with("instance:offline");
+        offline(left)
+            .cmp(&offline(right))
+            .then_with(|| locale_compare(&left.title, &right.title))
     });
     sections
 }
@@ -949,35 +944,14 @@ pub fn build_friend_world_groups(
     }
     for group in &mut groups {
         group.instances.sort_by(|l, r| {
-            if l.is_current != r.is_current {
-                return if l.is_current {
-                    std::cmp::Ordering::Less
-                } else {
-                    std::cmp::Ordering::Greater
-                };
-            }
-            if l.friends.len() != r.friends.len() {
-                return r.friends.len().cmp(&l.friends.len());
-            }
-            locale_compare(&l.location, &r.location)
+            r.is_current
+                .cmp(&l.is_current)
+                .then_with(|| r.friends.len().cmp(&l.friends.len()))
+                .then_with(|| locale_compare(&l.location, &r.location))
         });
     }
     groups.sort_by(|l, r| {
-        let lc = l.instances.first().is_some_and(|i| i.is_current);
-        let rc = r.instances.first().is_some_and(|i| i.is_current);
-        if lc != rc {
-            return if lc {
-                std::cmp::Ordering::Less
-            } else {
-                std::cmp::Ordering::Greater
-            };
-        }
-        if l.friend_count != r.friend_count {
-            return r.friend_count.cmp(&l.friend_count);
-        }
-        if l.instances.len() != r.instances.len() {
-            return r.instances.len().cmp(&l.instances.len());
-        }
+        let current = |g: &WorldGroup| g.instances.first().is_some_and(|i| i.is_current);
         let name = |g: &WorldGroup| {
             if g.name_hint.is_empty() {
                 g.world_id.clone()
@@ -985,7 +959,11 @@ pub fn build_friend_world_groups(
                 g.name_hint.clone()
             }
         };
-        locale_compare(&name(l), &name(r))
+        current(r)
+            .cmp(&current(l))
+            .then_with(|| r.friend_count.cmp(&l.friend_count))
+            .then_with(|| r.instances.len().cmp(&l.instances.len()))
+            .then_with(|| locale_compare(&name(l), &name(r)))
     });
     groups
 }

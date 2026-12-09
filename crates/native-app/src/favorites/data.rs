@@ -367,6 +367,14 @@ fn default_title(kind: Kind, tr: &dyn Fn(&str) -> String) -> String {
     })
 }
 
+/// The detail's name, or the kind's fallback title when it has none.
+fn detail_title(detail: Option<&Value>, ctx: &Ctx) -> String {
+    detail
+        .map(|d| text(d, "name"))
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| default_title(ctx.kind, ctx.tr))
+}
+
 fn friend_item(
     ctx: &Ctx,
     source: Source,
@@ -464,8 +472,7 @@ pub fn remote_items_by_group(
             let ids = data
                 .grouped_friend_ids
                 .get(&group.key)
-                .cloned()
-                .unwrap_or_default();
+                .map_or(&[][..], Vec::as_slice);
             let items: Vec<Item> = ids
                 .iter()
                 .enumerate()
@@ -548,10 +555,7 @@ pub fn remote_items_by_group(
         item.title = if is_loading {
             String::new()
         } else {
-            display
-                .map(|d| text(d, "name"))
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| default_title(ctx.kind, ctx.tr))
+            detail_title(display, ctx)
         };
         item.subtitle = if is_loading {
             String::new()
@@ -582,9 +586,8 @@ pub fn remote_items_by_group(
             .push(item);
     }
 
-    for group in groups {
-        let items = by_group.remove(&group.key).unwrap_or_default();
-        by_group.insert(group.key.clone(), sort_items(&items, sort));
+    for items in by_group.values_mut() {
+        *items = sort_items(items, sort);
     }
     by_group
 }
@@ -601,8 +604,7 @@ pub fn local_items_by_group(
         let ids = data
             .local_members
             .get(&group.key)
-            .cloned()
-            .unwrap_or_default();
+            .map_or(&[][..], Vec::as_slice);
         let mut items: Vec<Item> = if ctx.kind == Kind::Friend {
             ids.iter()
                 .enumerate()
@@ -636,10 +638,7 @@ pub fn local_items_by_group(
                     item.title = if loading {
                         String::new()
                     } else {
-                        detail
-                            .map(|d| text(d, "name"))
-                            .filter(|n| !n.is_empty())
-                            .unwrap_or_else(|| default_title(ctx.kind, ctx.tr))
+                        detail_title(detail, ctx)
                     };
                     let author = detail.map(|d| text(d, "authorName")).unwrap_or_default();
                     item.subtitle = author.clone();

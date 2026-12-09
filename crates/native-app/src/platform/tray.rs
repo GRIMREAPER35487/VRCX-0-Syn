@@ -117,16 +117,20 @@ pub struct TrayState {
     pub has_user: bool,
 }
 
+/// The backend runs in background mode.
+fn background_running(h: &DesktopRuntimeHostState) -> bool {
+    let runtime = h.backend_runtime_snapshot();
+    runtime.mode == BackendRuntimeMode::Background && runtime.phase == BackendRuntimePhase::Running
+}
+
 impl TrayState {
     /// What `refresh_tray_menu` reads.
     pub fn read(h: &DesktopRuntimeHostState) -> Self {
-        let runtime = h.backend_runtime_snapshot();
         let widget = h.desktop_widget().snapshot();
         let lock = h.privacy_lock().snapshot();
         Self {
             language: h.config_string("appLanguage", "en").to_ascii_lowercase(),
-            background_mode: runtime.mode == BackendRuntimeMode::Background
-                && runtime.phase == BackendRuntimePhase::Running,
+            background_mode: background_running(h),
             sidebar_mode: super::sidebar_mode::active(),
             community_theme: h.try_config_bool("config:vrcx_communitythemeenabled", false)
                 == Some(true),
@@ -183,7 +187,6 @@ fn check(id: &'static str, label: &str, checked: bool) -> Item {
     }
 }
 
-/// The menu, in `refresh_tray_menu`'s order. While the privacy lock is
 #[cfg(test)]
 impl Item {
     pub fn id(&self) -> &'static str {
@@ -193,6 +196,7 @@ impl Item {
     }
 }
 
+/// The menu, in `refresh_tray_menu`'s order. While the privacy lock is
 /// engaged only Open, Background mode and Exit are offered.
 pub fn build_menu(state: &TrayState, labels: &TrayLabels) -> Vec<Item> {
     let mut menu = vec![
@@ -342,9 +346,7 @@ pub(super) fn start_background_reporting(
             .await
         {
             Ok(_) => {
-                let current = h.backend_runtime_snapshot();
-                let running = current.mode == BackendRuntimeMode::Background
-                    && current.phase == BackendRuntimePhase::Running;
+                let running = background_running(&h);
                 if running {
                     h.set_frontend_tray_notification(false);
                 }
@@ -374,33 +376,24 @@ pub(super) fn start_background_reporting(
 /// with the window hidden, else starts it.
 fn toggle_background(ctx: &Ctx, cx: &mut App) {
     let next = ctx.clone();
-    call_then(
-        ctx,
-        cx,
-        |h| {
-            let runtime = h.backend_runtime_snapshot();
-            runtime.mode == BackendRuntimeMode::Background
-                && runtime.phase == BackendRuntimePhase::Running
-        },
-        move |running, cx| {
-            if running && !window_control::is_visible() {
-                let after = next.clone();
-                call_then(
-                    &next,
-                    cx,
-                    |h| {
-                        h.set_gui_backend_runtime_mode(GuiRuntimeMode::Foreground);
-                    },
-                    move |_, cx| {
-                        window_control::reveal(after.window, cx);
-                        super::refresh_tray(&after, cx);
-                    },
-                );
-            } else {
-                start_background(&next, cx);
-            }
-        },
-    );
+    call_then(ctx, cx, background_running, move |running, cx| {
+        if running && !window_control::is_visible() {
+            let after = next.clone();
+            call_then(
+                &next,
+                cx,
+                |h| {
+                    h.set_gui_backend_runtime_mode(GuiRuntimeMode::Foreground);
+                },
+                move |_, cx| {
+                    window_control::reveal(after.window, cx);
+                    super::refresh_tray(&after, cx);
+                },
+            );
+        } else {
+            start_background(&next, cx);
+        }
+    });
 }
 
 fn set_do_not_disturb(ctx: &Ctx, cx: &mut App, mode: NotificationDoNotDisturbMode) {

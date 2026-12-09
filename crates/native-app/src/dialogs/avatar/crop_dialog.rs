@@ -509,15 +509,13 @@ impl CropDialog {
         };
         self.rotation_subscription = None;
         let value = input.read(cx).value().trim().to_string();
-        if let Ok(degrees) = value.parse::<f64>() {
-            if degrees.is_finite() {
-                self.rotation = normalize_signed_rotation(degrees);
-                self.slider_generation += 1;
-                self.settle(cx);
-                return;
-            }
-        }
-        cx.notify();
+        let Some(degrees) = value.parse::<f64>().ok().filter(|d| d.is_finite()) else {
+            cx.notify();
+            return;
+        };
+        self.rotation = normalize_signed_rotation(degrees);
+        self.slider_generation += 1;
+        self.settle(cx);
     }
 
     // ------------------------------------------------------ Pointer
@@ -936,7 +934,7 @@ impl Render for CropDialog {
         let this = cx.entity();
 
         let body: AnyElement = match (&self.preview, self.status) {
-            (Some(_), _) => self.stage_view(stage_width, stage_height, window, cx),
+            (Some(_), _) => self.stage_view(stage_width, stage_height, cx),
             (None, Status::Pending) => div()
                 .flex()
                 .items_center()
@@ -1027,7 +1025,6 @@ impl CropDialog {
         &mut self,
         stage_width: f32,
         stage_height: f32,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme(cx).palette().clone();
@@ -1141,14 +1138,15 @@ impl CropDialog {
 
         // The handles: corners (`size-3`), edge grips and the rotation knob.
         let ring = gpui::black().opacity(0.65);
+        let grip = |x: f32, y: f32, w: f32, h: f32| {
+            rect(x, y, w, h)
+                .rounded_full()
+                .bg(gpui::white())
+                .border_1()
+                .border_color(ring)
+        };
         for (x, y) in [(fx, fy), (fx + fw, fy), (fx + fw, fy + fh), (fx, fy + fh)] {
-            stage = stage.child(
-                rect(x - 6., y - 6., 12., 12.)
-                    .rounded_full()
-                    .bg(gpui::white())
-                    .border_1()
-                    .border_color(ring),
-            );
+            stage = stage.child(grip(x - 6., y - 6., 12., 12.));
         }
         for (x, y, w, h) in [
             (fx + fw - 2., fy + fh / 2. - 14., 4., 28.),
@@ -1156,13 +1154,7 @@ impl CropDialog {
             (fx + fw / 2. - 14., fy + fh - 2., 28., 4.),
             (fx + fw / 2. - 14., fy - 2., 28., 4.),
         ] {
-            stage = stage.child(
-                rect(x, y, w, h)
-                    .rounded_full()
-                    .bg(gpui::white())
-                    .border_1()
-                    .border_color(ring),
-            );
+            stage = stage.child(grip(x, y, w, h));
         }
         let knob = rect(c.x as f32 - 14., fy - 22. - 14., 28., 28.)
             .flex()
@@ -1206,23 +1198,20 @@ impl CropDialog {
                 .child(div().w(px(56.)).child(TextInput::new(input)))
                 .child("\u{b0}")
                 .into_any_element(),
-            None => {
-                let this = this;
-                hint_tooltip(
-                    "image-crop-rotation-value",
-                    div()
-                        .id("image-crop-rotation-value")
-                        .cursor_text()
-                        .hover(|s| s.text_color(gpui::white()))
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(move |_, window, cx| {
-                            this.update(cx, |d, cx| d.start_rotation_input(window, cx))
-                        })
-                        .child(format!("{}\u{b0}", format_number(self.rotation_display()))),
-                    rotation_label,
-                )
-                .into_any_element()
-            }
+            None => hint_tooltip(
+                "image-crop-rotation-value",
+                div()
+                    .id("image-crop-rotation-value")
+                    .cursor_text()
+                    .hover(|s| s.text_color(gpui::white()))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(move |_, window, cx| {
+                        this.update(cx, |d, cx| d.start_rotation_input(window, cx))
+                    })
+                    .child(format!("{}\u{b0}", format_number(self.rotation_display()))),
+                rotation_label,
+            )
+            .into_any_element(),
         };
         let flips = if self.flip_h || self.flip_v {
             format!(
@@ -1240,7 +1229,6 @@ impl CropDialog {
                     el.child(div().opacity(0.3).child("\u{b7}")).child(flips)
                 }),
         );
-        let _ = window;
         stage.into_any_element()
     }
 

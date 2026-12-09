@@ -25,7 +25,7 @@ use vrcx_0_native_kit::dates::{
     format_clock, format_compact_date_time, format_date_filter, local_day_key, DateFilter,
     DateValue,
 };
-use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, MenuItem};
@@ -525,22 +525,21 @@ fn open_history_item(item: &BrowseHistoryItemOutput, window: &mut Window, cx: &m
             window,
             cx,
         ),
-        BrowseHistoryEntityKind::Avatar => {
-            let seed = history_seed(&id, &title, &item.image_url);
-            actions::open_avatar(
-                AvatarTarget {
-                    avatar_id: id,
-                    title,
-                    seed: Some(seed),
-                },
-                window,
-                cx,
-            )
-        }
-        BrowseHistoryEntityKind::Group => {
-            let seed = history_seed(&id, &title, &item.image_url);
-            crate::dialogs::group::open_seeded((id, title), Some(seed), window, cx)
-        }
+        BrowseHistoryEntityKind::Avatar => actions::open_avatar(
+            AvatarTarget {
+                seed: Some(history_seed(&id, &title, &item.image_url)),
+                avatar_id: id,
+                title,
+            },
+            window,
+            cx,
+        ),
+        BrowseHistoryEntityKind::Group => crate::dialogs::group::open_seeded(
+            (id.clone(), title.clone()),
+            Some(history_seed(&id, &title, &item.image_url)),
+            window,
+            cx,
+        ),
     }
 }
 
@@ -632,18 +631,15 @@ impl BrowseHistoryPage {
         } else {
             "browse_history.actions.clear_kind"
         };
-        let overflow = {
-            let page = page;
-            toolbar_overflow_menu("bh-overflow", cx).entry(
-                MenuItem::new(t(clear_key, cx))
-                    .icon("trash-2")
-                    .destructive()
-                    .disabled(self.items.is_empty())
-                    .on_select(move |window, cx| {
-                        let _ = page.update(cx, |p, cx| p.clear_history(window, cx));
-                    }),
-            )
-        };
+        let overflow = toolbar_overflow_menu("bh-overflow", cx).entry(
+            MenuItem::new(t(clear_key, cx))
+                .icon("trash-2")
+                .destructive()
+                .disabled(self.items.is_empty())
+                .on_select(move |window, cx| {
+                    let _ = page.update(cx, |p, cx| p.clear_history(window, cx));
+                }),
+        );
 
         page_toolbar()
             .child(
@@ -1011,7 +1007,6 @@ impl Render for BrowseHistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = self.toolbar(cx);
         let body = self.body(window, cx);
-        let _ = t_with;
         page_scaffold(false)
             .child(toolbar)
             .child(page_body().child(body))

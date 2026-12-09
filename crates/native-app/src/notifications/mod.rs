@@ -74,6 +74,44 @@ const SETTLE: Duration = Duration::from_millis(400);
 const TYPES_KEY: &str = "VRCX_notificationTableFilters";
 const QUICK_KEY: &str = "VRCX_notificationQuickFilter";
 
+/// The cursor for the page after `rows`, when `full` says there may be one.
+fn next_cursor(rows: &[Row], full: bool) -> Option<NotificationListCursor> {
+    full.then(|| rows.last())
+        .flatten()
+        .filter(|r| !r.id.is_empty() && !r.created_at.is_empty())
+        .map(|r| NotificationListCursor {
+            created_at: r.created_at.clone(),
+            id: r.id.clone(),
+        })
+}
+
+/// What a failed list read reports: the error, else the generic message.
+fn load_failure<T, E: ToString>(result: Option<Result<T, E>>, cx: &gpui::App) -> String {
+    let message = match result {
+        Some(Err(e)) => e.to_string(),
+        _ => String::new(),
+    };
+    if message.is_empty() {
+        t("view.notifications.toast.failed_to_load_notifications", cx).to_string()
+    } else {
+        message
+    }
+}
+
+/// What the rows look like, to skip no-change reloads.
+fn fingerprint_of(rows: &[Rc<Row>]) -> Vec<(String, bool, bool)> {
+    rows.iter()
+        .map(|r| (r.id.clone(), r.seen, r.expired))
+        .collect()
+}
+
+/// Whether `plan_mark_all_seen` has anything to read or dismiss.
+fn can_mark_all_of(rows: &[Rc<Row>]) -> bool {
+    let plain: Vec<Row> = rows.iter().map(|r| (**r).clone()).collect();
+    let plan = plan_mark_all_seen(&plain, chrono::Utc::now().timestamp_millis());
+    !plan.read.is_empty() || !plan.dismiss.is_empty()
+}
+
 /// `NotificationLoadStatus`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Load {
@@ -396,14 +434,7 @@ impl NotificationsPage {
                 match result {
                     Some(Ok(rows)) => {
                         let full = rows.len() as i64 >= limit;
-                        page.older_cursor = full
-                            .then(|| rows.last())
-                            .flatten()
-                            .filter(|r| !r.id.is_empty() && !r.created_at.is_empty())
-                            .map(|r| NotificationListCursor {
-                                created_at: r.created_at.clone(),
-                                id: r.id.clone(),
-                            });
+                        page.older_cursor = next_cursor(&rows, full);
                         page.loaded_limit = limit;
                         page.load = Load::Ready;
                         page.detail.clear();
@@ -413,19 +444,10 @@ impl NotificationsPage {
                         if !visible {
                             return;
                         }
-                        let message = match other {
-                            Some(Err(e)) => e.to_string(),
-                            _ => String::new(),
-                        };
                         page.source.clear();
                         page.fingerprint.clear();
                         page.load = Load::Error;
-                        page.detail = if message.is_empty() {
-                            t("view.notifications.toast.failed_to_load_notifications", cx)
-                                .to_string()
-                        } else {
-                            message
-                        };
+                        page.detail = load_failure(other, cx);
                     }
                 }
                 cx.notify();
@@ -517,30 +539,14 @@ impl NotificationsPage {
                 match result {
                     Some(Ok(rows)) => {
                         let full = rows.len() as i64 >= NOTIFICATION_OLDER_PAGE_SIZE;
-                        page.older_cursor = full
-                            .then(|| rows.last())
-                            .flatten()
-                            .filter(|r| !r.id.is_empty() && !r.created_at.is_empty())
-                            .map(|r| NotificationListCursor {
-                                created_at: r.created_at.clone(),
-                                id: r.id.clone(),
-                            });
+                        page.older_cursor = next_cursor(&rows, full);
                         let mut next = page.source.clone();
                         next.extend(rows.into_iter().map(Rc::new));
                         page.set_source(next, cx);
                         page.render_count += RENDER_STEP;
                     }
                     other => {
-                        let message = match other {
-                            Some(Err(e)) => e.to_string(),
-                            _ => String::new(),
-                        };
-                        let text = if message.is_empty() {
-                            t("view.notifications.toast.failed_to_load_notifications", cx)
-                                .to_string()
-                        } else {
-                            message
-                        };
+                        let text = load_failure(other, cx);
                         crate::entity::actions::toast(
                             vrcx_0_native_kit::panels::ToastKind::Error,
                             text,
@@ -574,10 +580,7 @@ impl NotificationsPage {
                 Rc::make_mut(row).seen = true;
             }
         }
-        let fingerprint: Vec<(String, bool, bool)> = rows
-            .iter()
-            .map(|r| (r.id.clone(), r.seen, r.expired))
-            .collect();
+        let fingerprint = fingerprint_of(&rows);
         if fingerprint == self.fingerprint {
             return;
         }
@@ -587,9 +590,7 @@ impl NotificationsPage {
                 self.session_unread.insert(row.id.clone());
             }
         }
-        let plain: Vec<Row> = rows.iter().map(|r| (**r).clone()).collect();
-        let plan = plan_mark_all_seen(&plain, chrono::Utc::now().timestamp_millis());
-        self.can_mark_all = !plan.read.is_empty() || !plan.dismiss.is_empty();
+        self.can_mark_all = can_mark_all_of(&rows);
         self.source = rows;
         cx.notify();
     }
@@ -601,14 +602,8 @@ impl NotificationsPage {
                 Rc::make_mut(row).seen = true;
             }
         }
-        self.fingerprint = self
-            .source
-            .iter()
-            .map(|r| (r.id.clone(), r.seen, r.expired))
-            .collect();
-        let plain: Vec<Row> = self.source.iter().map(|r| (**r).clone()).collect();
-        let plan = plan_mark_all_seen(&plain, chrono::Utc::now().timestamp_millis());
-        self.can_mark_all = !plan.read.is_empty() || !plan.dismiss.is_empty();
+        self.fingerprint = fingerprint_of(&self.source);
+        self.can_mark_all = can_mark_all_of(&self.source);
         cx.notify();
     }
 
@@ -934,9 +929,7 @@ impl NotificationsPage {
         let offset = -css(self.scroll.offset().y);
         let max = css(self.scroll.max_offset().y);
         let scrolled_away = offset > 8.;
-        if scrolled_away != self.scrolled_away {
-            self.scrolled_away = scrolled_away;
-        }
+        self.scrolled_away = scrolled_away;
         self.visible_len = shown.rows.len();
         let has_more = self.render_count < shown.rows.len() || self.older_cursor.is_some();
         if max > 0.
