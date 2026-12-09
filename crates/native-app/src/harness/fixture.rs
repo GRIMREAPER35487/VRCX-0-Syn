@@ -25,6 +25,46 @@ pub const AVATAR_ID: &str = "avtr_00000000-0000-4000-8000-00000000b001";
 /// A group the fixture user belongs to.
 pub const GROUP_ID: &str = "grp_00000000-0000-4000-8000-00000000d001";
 
+/// The ids the cases open: the fixture's, or the signed-in account's in a
+/// `--live` run.
+#[derive(Clone, Debug)]
+pub struct Ids {
+    pub user: String,
+    pub friend: String,
+    pub world: String,
+    pub instance: String,
+    pub avatar: String,
+    pub group: String,
+}
+
+static LIVE: std::sync::Mutex<Option<Ids>> = std::sync::Mutex::new(None);
+
+/// The live ids once set, else the fixture's.
+pub fn ids() -> Ids {
+    LIVE.lock()
+        .ok()
+        .and_then(|l| l.clone())
+        .unwrap_or_else(|| Ids {
+            user: USER_ID.into(),
+            friend: FRIEND_ID.into(),
+            world: WORLD_ID.into(),
+            instance: INSTANCE.into(),
+            avatar: AVATAR_ID.into(),
+            group: GROUP_ID.into(),
+        })
+}
+
+/// A `--live` run: the cases open the account's own records.
+pub fn set_live(ids: Ids) {
+    if let Ok(mut live) = LIVE.lock() {
+        *live = Some(ids);
+    }
+}
+
+pub fn is_live() -> bool {
+    LIVE.lock().is_ok_and(|l| l.is_some())
+}
+
 /// Seeds `session` (see the module doc).
 pub fn seed(session: &mut Session, fixture: Option<&Path>, cx: &mut Context<Session>) {
     match fixture {

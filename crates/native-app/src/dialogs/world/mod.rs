@@ -856,7 +856,9 @@ impl Render for WorldDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some((follow_up, seed)) = self.pending_new_instance.take() {
             let this = cx.entity();
-            cx.defer_in(window, move |_, window, cx| {
+            // `window.defer`, not `cx.defer_in`: the latter runs with this
+            // dialog leased, and `new_instance::begin` reads it.
+            window.defer(cx, move |window, cx| {
                 actions::new_instance(&this, follow_up, seed, window, cx)
             });
         }

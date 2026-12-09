@@ -41,6 +41,11 @@ pub struct Options {
     pub child: bool,
     /// `--fixture <dir>`: runtime events to replay (see [`fixture`]).
     pub fixture: Option<PathBuf>,
+    /// `--live`: the real backend, signed in with the profile in
+    /// `--data-dir` (which must be a copy, never the real profile).
+    pub live: bool,
+    /// `--data-dir <dir>`: passed on to the child, which the backend reads.
+    pub data_dir: Option<PathBuf>,
 }
 
 impl Options {
@@ -68,6 +73,8 @@ impl Options {
                 "--from" => options.from = rest.next()?.parse().ok()?,
                 "--child" => options.child = true,
                 "--fixture" => options.fixture = rest.next().map(PathBuf::from),
+                "--live" => options.live = true,
+                "--data-dir" => options.data_dir = rest.next().map(PathBuf::from),
                 _ => {}
             }
         }
@@ -89,6 +96,13 @@ impl Options {
         if let Some(only) = &self.only {
             args.push("--only".into());
             args.push(only.clone());
+        }
+        if self.live {
+            args.push("--live".into());
+        }
+        if let Some(dir) = &self.data_dir {
+            args.push("--data-dir".into());
+            args.push(dir.display().to_string());
         }
         args
     }
@@ -154,6 +168,24 @@ fn read_report(out: &Path) -> Vec<Outcome> {
 }
 
 /// The supervisor: children until every selected case has a line.
+/// A `--live` run signs in and writes to its data folder: it must run on a
+/// copy given with `--data-dir`, never on the profile the app normally uses.
+pub(crate) fn live_profile_is_a_copy() -> bool {
+    match vrcx_0_platform::app_paths::resolve_app_data_dir() {
+        Ok(dirs) if dirs.cli_dir.is_some() && dirs.current_dir != dirs.default_dir => true,
+        Ok(_) => {
+            eprintln!(
+                "harness: --live needs --data-dir <a copy of the profile>, never the real one"
+            );
+            false
+        }
+        Err(error) => {
+            eprintln!("harness: data directory: {error}");
+            false
+        }
+    }
+}
+
 fn supervise(options: &Options) -> i32 {
     if let Err(error) = std::fs::create_dir_all(&options.out) {
         eprintln!("harness: {}: {error}", options.out.display());
@@ -162,7 +194,13 @@ fn supervise(options: &Options) -> i32 {
     if options.from == 0 {
         let _ = std::fs::remove_file(report_path(&options.out));
     }
-    let selected = cases::selected(options.only.as_deref());
+    if options.live && !live_profile_is_a_copy() {
+        return 2;
+    }
+    let selected: Vec<_> = cases::selected(options.only.as_deref())
+        .into_iter()
+        .filter(|(_, case)| !options.live || cases::live_safe(case))
+        .collect();
     let Ok(exe) = std::env::current_exe() else {
         eprintln!("harness: no executable path");
         return 2;

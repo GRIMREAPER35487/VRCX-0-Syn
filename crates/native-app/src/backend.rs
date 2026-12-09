@@ -26,6 +26,8 @@ pub struct Backend {
     runtime: tokio::runtime::Handle,
     /// Where downloaded images are kept between runs.
     pub image_cache_dir: std::path::PathBuf,
+    /// The cookie-less client for `PUBLIC_IMAGE_HOSTS`, built on first use.
+    public_images: Arc<std::sync::OnceLock<Result<reqwest::Client, String>>>,
 }
 
 impl Backend {
@@ -100,6 +102,7 @@ impl Backend {
                 host,
                 runtime: handle,
                 image_cache_dir,
+                public_images: Default::default(),
             },
             rx,
         ))
@@ -161,18 +164,57 @@ impl Backend {
 
 /// `http(s)` images for the kit's `RemoteImages`, through the backend's
 /// VRChat web client on its own runtime.
+/// Hosts the web UI loads straight into `<img>` (the default emoji files)
+/// but the shared image fetcher refuses: it keeps VRCX's exact allowlist.
+/// Fetched here without cookies.
+const PUBLIC_IMAGE_HOSTS: &[&str] = &["wiki-files.vrchat.com"];
+
+fn is_public_image(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url
+                .host_str()
+                .is_some_and(|host| PUBLIC_IMAGE_HOSTS.contains(&host))
+    })
+}
+
+fn public_image_client(proxy: Option<String>) -> Result<reqwest::Client, String> {
+    let mut builder = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(10))
+        .read_timeout(std::time::Duration::from_secs(30));
+    if let Some(proxy) = proxy.filter(|p| !p.trim().is_empty()) {
+        let proxy = vrcx_0_core::proxy::with_remote_dns(&proxy);
+        builder = builder.proxy(reqwest::Proxy::all(proxy.as_ref()).map_err(|e| e.to_string())?);
+    }
+    builder.build().map_err(|e| e.to_string())
+}
+
 impl vrcx_0_native_kit::images::ImageFetch for Backend {
     fn fetch(&self, url: &str) -> vrcx_0_native_kit::images::FetchFuture {
         let (host, url) = (self.host.clone(), url.to_string());
-        let task = self
-            .runtime
-            .spawn(async move { host.fetch_image(&url).await });
-        Box::pin(async move {
-            match task.await {
-                Ok(result) => result.map_err(|e| e.to_string()),
-                Err(e) => Err(e.to_string()),
-            }
-        })
+        let task = if is_public_image(&url) {
+            let client = self
+                .public_images
+                .get_or_init(|| public_image_client(host.proxy_url().map(str::to_owned)))
+                .clone();
+            self.runtime.spawn(async move {
+                let response = client?
+                    .get(url)
+                    .send()
+                    .await
+                    .and_then(reqwest::Response::error_for_status)
+                    .map_err(|e| e.to_string())?;
+                response
+                    .bytes()
+                    .await
+                    .map(|bytes| bytes.to_vec())
+                    .map_err(|e| e.to_string())
+            })
+        } else {
+            self.runtime
+                .spawn(async move { host.fetch_image(&url).await.map_err(|e| e.to_string()) })
+        };
+        Box::pin(async move { task.await.map_err(|e| e.to_string())? })
     }
 }
 
@@ -261,4 +303,19 @@ pub fn single_instance() -> Option<impl Drop> {
 #[cfg(not(windows))]
 pub fn single_instance() -> Option<()> {
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_public_image;
+
+    #[test]
+    fn only_https_wiki_files_skip_the_shared_fetcher() {
+        assert!(is_public_image("https://wiki-files.vrchat.com/ZZZZ.webp"));
+        assert!(!is_public_image("http://wiki-files.vrchat.com/ZZZZ.webp"));
+        assert!(!is_public_image(
+            "https://wiki-files.vrchat.com.evil.test/a.webp"
+        ));
+        assert!(!is_public_image("https://api.vrchat.cloud/api/1/file/x/1"));
+    }
 }

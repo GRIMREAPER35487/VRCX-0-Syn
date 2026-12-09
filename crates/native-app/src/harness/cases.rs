@@ -7,7 +7,7 @@ use gpui::{App, AppContext as _, Entity, Window};
 use serde_json::{json, Value};
 use vrcx_0_contracts::vrchat_requests::InviteMessageType;
 
-use super::fixture::{AVATAR_ID, FRIEND_ID, GROUP_ID, INSTANCE, USER_ID, WORLD_ID};
+use super::fixture::{ids, AVATAR_ID, GROUP_ID, USER_ID, WORLD_ID};
 use crate::dialogs::settings_activity_filters::FilterSurface;
 use crate::entity::actions::{AvatarTarget, WorldTarget};
 use crate::session::Session;
@@ -73,10 +73,10 @@ macro_rules! tool {
 pub const DIALOGS: &[(&str, Opener)] = &[
     // -- Entity dialogs (the hooks `dialogs::register` installs).
     ("user:info", |_, w, cx| {
-        crate::entity::actions::open_user((FRIEND_ID.into(), "Fixture Friend".into()), w, cx)
+        crate::entity::actions::open_user((ids().friend, "Fixture Friend".into()), w, cx)
     }),
     ("user:self", |_, w, cx| {
-        crate::entity::actions::open_user((USER_ID.into(), "Fixture User".into()), w, cx)
+        crate::entity::actions::open_user((ids().user, "Fixture User".into()), w, cx)
     }),
     ("world:instances", |_, w, cx| {
         world_tab("instances", false, w, cx)
@@ -94,12 +94,12 @@ pub const DIALOGS: &[(&str, Opener)] = &[
         set_last_world_tab("instances");
         crate::dialogs::world::open_seeded(
             WorldTarget {
-                target: WORLD_ID.into(),
+                target: ids().world,
                 title: "Fixture World".into(),
                 new_instance: Some(false),
                 defaults: None,
             },
-            Some(world_seed(false)),
+            seed_unless_live(world_seed(false)),
             w,
             cx,
         );
@@ -108,11 +108,11 @@ pub const DIALOGS: &[(&str, Opener)] = &[
         set_last_world_tab("instances");
         crate::dialogs::world::open_seeded(
             WorldTarget {
-                target: INSTANCE.into(),
+                target: ids().instance,
                 title: "Fixture World".into(),
                 ..Default::default()
             },
-            Some(world_seed(false)),
+            seed_unless_live(world_seed(false)),
             w,
             cx,
         );
@@ -134,9 +134,9 @@ pub const DIALOGS: &[(&str, Opener)] = &[
     ("avatar:info", |_, w, cx| {
         crate::dialogs::avatar::open(
             AvatarTarget {
-                avatar_id: AVATAR_ID.into(),
+                avatar_id: ids().avatar,
                 title: "Fixture Avatar".into(),
-                seed: Some(avatar_seed()),
+                seed: seed_unless_live(avatar_seed()),
             },
             w,
             cx,
@@ -152,11 +152,11 @@ pub const DIALOGS: &[(&str, Opener)] = &[
     ("avatar:crop-fields", |_, w, cx| crop(true, w, cx)),
     // -- The user dialog's own dialogs.
     ("user:group-invite", |_, w, cx| {
-        crate::dialogs::user::group_invite::open(FRIEND_ID.into(), "Fixture Friend".into(), w, cx)
+        crate::dialogs::user::group_invite::open(ids().friend, "Fixture Friend".into(), w, cx)
     }),
     ("user:group-moderation", |_, w, cx| {
         crate::dialogs::user::group_moderation::open(
-            FRIEND_ID.into(),
+            ids().friend,
             "Fixture Friend".into(),
             String::new(),
             w,
@@ -164,11 +164,11 @@ pub const DIALOGS: &[(&str, Opener)] = &[
         )
     }),
     ("user:report", |_, w, cx| {
-        crate::dialogs::user::report::open(FRIEND_ID.into(), "Fixture Friend".into(), w, cx)
+        crate::dialogs::user::report::open(ids().friend, "Fixture Friend".into(), w, cx)
     }),
     ("user:note-memo", |_, w, cx| {
         crate::dialogs::user::note_memo::open(
-            FRIEND_ID.into(),
+            ids().friend,
             "Fixture Friend".into(),
             "A note on this friend".into(),
             "A local memo".into(),
@@ -189,25 +189,21 @@ pub const DIALOGS: &[(&str, Opener)] = &[
     }),
     // -- Other entity-level dialogs.
     ("boop:send", |_, w, cx| {
-        crate::entity::actions::boop((FRIEND_ID.into(), "Fixture Friend".into()), w, cx)
+        crate::entity::actions::boop((ids().friend, "Fixture Friend".into()), w, cx)
     }),
     ("calendar-link:assign", |_, w, cx| {
-        crate::entity::actions::calendar_link(
-            (INSTANCE.into(), GROUP_ID.into(), String::new()),
-            w,
-            cx,
-        )
+        crate::entity::actions::calendar_link((ids().instance, ids().group, String::new()), w, cx)
     }),
     ("instance:previous-list", |_, w, cx| {
         crate::entity::actions::previous_instances(
-            (INSTANCE.into(), "Fixture World".into(), false),
+            (ids().instance, "Fixture World".into(), false),
             w,
             cx,
         )
     }),
     ("instance:previous-exact", |_, w, cx| {
         crate::entity::actions::previous_instances(
-            (INSTANCE.into(), "Fixture World".into(), true),
+            (ids().instance, "Fixture World".into(), true),
             w,
             cx,
         )
@@ -216,7 +212,7 @@ pub const DIALOGS: &[(&str, Opener)] = &[
         crate::dialogs::instance_invite::open(
             s,
             crate::dialogs::instance_invite::InviteTarget {
-                location: INSTANCE.into(),
+                location: ids().instance,
                 world_name: "Fixture World".into(),
                 ..Default::default()
             },
@@ -225,7 +221,7 @@ pub const DIALOGS: &[(&str, Opener)] = &[
         )
     }),
     ("launch:instance", |s, w, cx| {
-        crate::dialogs::launch::open(s, INSTANCE, w, cx)
+        crate::dialogs::launch::open(s, &ids().instance, w, cx)
     }),
     ("image:viewer", |_, w, cx| {
         let _ = crate::dialogs::image_viewer::open_with(
@@ -309,7 +305,7 @@ pub const DIALOGS: &[(&str, Opener)] = &[
         crate::dashboard::selector::open("__none__".into(), |_, _, _| {}, w, cx)
     }),
     ("group-moderation:ban-import", |s, w, cx| {
-        crate::group_moderation_page::ban_import::open(s, GROUP_ID, |_| {}, w, cx)
+        crate::group_moderation_page::ban_import::open(s, &ids().group, |_| {}, w, cx)
     }),
     ("my-avatars:local-test", |s, w, cx| {
         crate::my_avatars::local_test::open(s, w, cx)
@@ -434,6 +430,12 @@ fn world_seed(store: bool) -> Value {
     world
 }
 
+/// A fixture record, or nothing in a `--live` run (the dialog fetches the
+/// real one).
+fn seed_unless_live(record: Value) -> Option<Value> {
+    (!super::fixture::is_live()).then_some(record)
+}
+
 fn set_last_world_tab(tab: &str) {
     if let Ok(mut last) = crate::dialogs::world::LAST_TAB.lock() {
         *last = tab.to_string();
@@ -445,11 +447,11 @@ fn world_tab(tab: &str, store: bool, window: &mut Window, cx: &mut App) {
     set_last_world_tab(tab);
     crate::dialogs::world::open_seeded(
         WorldTarget {
-            target: WORLD_ID.into(),
+            target: ids().world,
             title: "Fixture World".into(),
             ..Default::default()
         },
-        Some(world_seed(store)),
+        seed_unless_live(world_seed(store)),
         window,
         cx,
     );
@@ -480,8 +482,8 @@ fn group_tab(tab: &str, store: bool, window: &mut Window, cx: &mut App) {
         group["storeId"] = json!("store_00000000-0000-4000-8000-00000000e002");
     }
     crate::dialogs::group::open_seeded(
-        (GROUP_ID.into(), "Fixture Group".into()),
-        Some(group),
+        (ids().group, "Fixture Group".into()),
+        seed_unless_live(group),
         window,
         cx,
     );
@@ -581,7 +583,7 @@ fn sidebar_tabs(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         tab(
             "world-rooms-0",
             TabKind::WorldRooms {
-                world_id: WORLD_ID.into(),
+                world_id: ids().world,
                 name: "Fixture World".into(),
             },
             "",
@@ -676,6 +678,13 @@ pub fn all() -> Vec<Case> {
         cases.push(Case::Zoomed("settings", level));
     }
     cases
+}
+
+/// Left out of a `--live` run: the login case clears the signed-in user,
+/// and the maintenance overlay pauses database access for later cases.
+pub fn live_safe(case: &Case) -> bool {
+    !matches!(case, Case::Login)
+        && !matches!(case, Case::Dialog(name, _) if *name == "system:database-maintenance")
 }
 
 /// The cases `--only` keeps, with their indexes in [`all`].

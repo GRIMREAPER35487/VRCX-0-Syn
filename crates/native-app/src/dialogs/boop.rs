@@ -669,17 +669,10 @@ fn tile(tile: Tile, disabled: bool, size: f32, cx: &App) -> AnyElement {
         NAMED_TILE_HEIGHT
     };
     let picture: AnyElement = match &tile.image {
-        // Temporary: a plain "Error" label until the TSX image fallback
-        // icon is ported (see docs/main-page-handoff.md, Known bugs).
-        Some(url) if vrcx_0_native_kit::images::is_failed(url, cx) => div()
-            .size_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(text::XS))
-            .text_color(p.get("destructive"))
-            .child("Error")
-            .into_any_element(),
+        // `FadeInImage`'s fallback: a muted `ImageIcon size-8`.
+        Some(url) if vrcx_0_native_kit::images::is_failed(url, cx) => {
+            icon("image", 32., p.get("muted-foreground")).into_any_element()
+        }
         Some(url) => {
             AnimatedImage::new(SharedString::from(format!("{}-img", tile.id)), url.clone())
                 .size_hint(size)

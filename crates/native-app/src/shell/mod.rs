@@ -107,6 +107,9 @@ pub struct Shell {
     marking_all: bool,
     /// `windowAlwaysOnTop`.
     always_on_top: bool,
+    /// The workspace's last measured width in CSS px (0 before the first
+    /// frame): the side panel's `100%` in `getResponsiveSidePanelWidth`.
+    workspace_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// A tool entry picked while the window was out of reach
     /// (`select_entry`): opened on the next render.
     pending_tool: Option<String>,
@@ -192,6 +195,7 @@ impl Shell {
             can_mark_all: false,
             marking_all: false,
             always_on_top: false,
+            workspace_width: Default::default(),
             pending_tool: None,
             hints_visible: false,
             hint_held: false,
@@ -509,6 +513,47 @@ impl Shell {
     }
 }
 
+/// `--vrcx-0-main-content-preferred-min-width` (45rem) and
+/// `--vrcx-0-side-panel-min-width` (15rem).
+const MAIN_CONTENT_PREFERRED_MIN: f32 = 720.;
+const SIDE_PANEL_MIN: f32 = 240.;
+
+/// `max(min-width, min(preferred, 100% - main-min - resizer))`; the
+/// preferred width while the workspace is unmeasured.
+fn responsive_side_width(preferred: f32, workspace: f32, resizer: f32) -> f32 {
+    if workspace <= 0. {
+        return preferred;
+    }
+    let main_min = metric(
+        "vrcx-0-main-content-preferred-min-width",
+        MAIN_CONTENT_PREFERRED_MIN,
+    );
+    let side_min = metric("vrcx-0-side-panel-min-width", SIDE_PANEL_MIN);
+    preferred.min(workspace - main_min - resizer).max(side_min)
+}
+
+/// Records the workspace's width after layout; a change re-renders the
+/// shell so the side panel follows it.
+fn measure_width(
+    cell: std::rc::Rc<std::cell::Cell<f32>>,
+    shell: gpui::WeakEntity<Shell>,
+) -> impl IntoElement {
+    gpui::canvas(
+        move |bounds, _, cx| {
+            let width = vrcx_0_native_kit::scale::css(bounds.size.width);
+            if (width - cell.get()).abs() >= 0.5 {
+                cell.set(width);
+                let _ = shell.update(cx, |_, cx| cx.notify());
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The startup hosts, once the runtime snapshot is in.
@@ -516,7 +561,8 @@ impl Render for Shell {
         if ready && !self.startup_ran {
             self.startup_ran = true;
             let session = self.session.clone();
-            cx.defer_in(window, move |_, window, cx| {
+            // Not leasing the shell while the startup hosts run.
+            window.defer(cx, move |window, cx| {
                 crate::dialogs::system::on_startup(&session, window, cx);
             });
         } else if !ready {
@@ -567,6 +613,9 @@ impl Render for Shell {
         let gutter = metric("vrcx-0-main-content-gutter", GUTTER);
         let content_radius = metric("vrcx-0-main-content-radius", CONTENT_RADIUS);
         let resizer = metric("vrcx-0-side-panel-resizer-width", SIDE_PANEL_RESIZER);
+        // `getResponsiveSidePanelWidth`: the panel gives way first, keeping
+        // the main content at its preferred minimum width.
+        let side_width = responsive_side_width(side_width, self.workspace_width.get(), resizer);
         let side_frost = sidebar
             .then(|| {
                 crate::themes::frost_layer(
@@ -597,6 +646,10 @@ impl Render for Shell {
             }))
             .rounded(px(content_radius))
             .bg(p.get("vrcx-0-main-content-surface"))
+            .child(measure_width(
+                self.workspace_width.clone(),
+                cx.entity().downgrade(),
+            ))
             .children(crate::themes::frost_layer(
                 crate::themes::surface::MAIN_CONTENT,
                 px(content_radius),
