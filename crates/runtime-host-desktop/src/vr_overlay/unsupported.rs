@@ -21,6 +21,10 @@ impl Overlay {
         Err(unsupported_error())
     }
 
+    pub(super) fn is_running(&self) -> bool {
+        false
+    }
+
     pub(super) fn mark_config_dirty(&self) {}
 
     pub(super) fn reconcile_current(&self) {}

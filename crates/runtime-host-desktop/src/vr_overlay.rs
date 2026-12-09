@@ -42,6 +42,10 @@ impl DesktopVrOverlayRuntime {
         self.imp.set_test_mode(test_mode)
     }
 
+    pub fn is_running(&self) -> bool {
+        self.imp.is_running()
+    }
+
     pub fn mark_config_dirty(&self) {
         self.imp.mark_config_dirty();
     }

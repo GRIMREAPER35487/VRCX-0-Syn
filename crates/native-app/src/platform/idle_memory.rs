@@ -4,6 +4,10 @@
 //! build. Pages come back on use, so the first interaction after a long idle
 //! may lag briefly. Data keeps flowing; what it touches is paged back in, so
 //! the trim repeats while the app stays idle.
+//!
+//! Not while the VR overlay runs: it draws every frame from the same
+//! process, so its pages would come straight back (a page-fault burst on an
+//! overlay frame) for no saving.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -31,7 +35,17 @@ pub fn install(cx: &mut App) {
                 if GENERATION.load(Ordering::Acquire) != generation {
                     break;
                 }
-                trim_working_set();
+                let backend = cx.update(|cx| {
+                    cx.try_global::<crate::entity::AppSession>()
+                        .and_then(|app| app.0.read(cx).backend.clone())
+                });
+                let overlay = match backend {
+                    Some(backend) => backend.call(|h| h.vr_overlay_running()).await,
+                    None => None,
+                };
+                if overlay != Some(true) {
+                    trim_working_set();
+                }
                 wait = RETRIM;
             }
         })

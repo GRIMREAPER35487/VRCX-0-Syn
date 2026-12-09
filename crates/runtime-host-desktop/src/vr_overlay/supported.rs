@@ -83,6 +83,10 @@ impl Overlay {
         Ok(snapshot)
     }
 
+    pub(super) fn is_running(&self) -> bool {
+        self.runtime.snapshot().running
+    }
+
     pub(super) fn mark_config_dirty(&self) {
         self.runtime.mark_config_dirty();
     }
