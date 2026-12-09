@@ -19,7 +19,8 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::fields::{
-    self, button_row, card, select_row, switch_row, switch_row_with, tab_page, Row,
+    self, button_row, card, options, reset_to, select_row, switch_row, switch_row_with, tab_page,
+    Row,
 };
 use super::state::Prefs;
 use super::TabEnv;
@@ -117,18 +118,6 @@ fn seconds_to_ms(value: &str, min: i64, max: i64, fallback: i64) -> i64 {
         Ok(seconds) => (seconds.saturating_mul(1000)).clamp(min, max),
         Err(_) => fallback,
     }
-}
-
-fn options(items: &[(&str, &str)], cx: &App) -> Vec<(String, SharedString)> {
-    items
-        .iter()
-        .map(|(value, key)| (value.to_string(), t(key, cx)))
-        .collect()
-}
-
-fn reset_to(prefs: &Prefs, key: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
-    let prefs = prefs.clone();
-    move |_, cx| prefs.reset(key, cx)
 }
 
 /// A select row over a string preference, with the field's reset.

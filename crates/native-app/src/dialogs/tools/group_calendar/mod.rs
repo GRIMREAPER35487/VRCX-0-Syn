@@ -12,7 +12,7 @@ mod timeline;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use chrono::{Datelike, Days, Months, NaiveDate, Weekday};
+use chrono::{Datelike, Days, Months, NaiveDate};
 use gpui::{
     div, point, prelude::*, AnyElement, App, BoxShadow, Context, Entity, FontWeight, ScrollHandle,
     SharedString, Subscription, Window,
@@ -109,24 +109,9 @@ pub(super) struct GroupCalendarDialog {
 /// `unwrapVrchatResponse`'s failure: a non-2xx status or an `error` in the
 /// body, as its message.
 pub(super) fn response_error(status: i32, data: &str, fallback: &str) -> Option<String> {
-    let json = serde_json::from_str::<Value>(data).ok();
-    let api_error = json
-        .as_ref()
-        .and_then(|j| j.get("error"))
-        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&status) && api_error.is_none() {
-        return None;
-    }
-    Some(
-        api_error
-            .and_then(|e| {
-                e.as_str()
-                    .map(str::to_string)
-                    .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
-            })
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_else(|| format!("{fallback} ({status})")),
-    )
+    crate::entity::json::parse_response(status, data)
+        .err()
+        .map(|message| message.unwrap_or_else(|| format!("{fallback} ({status})")))
 }
 
 /// `normalizedRows`: the title and description with the bio symbols
@@ -140,25 +125,6 @@ pub(super) fn normalize_event(event: &Value) -> Value {
         }
     }
     event
-}
-
-/// `weekStartsOn` (0 Sunday to 6 Saturday, 1 by default).
-fn week_start(session: &Session) -> Weekday {
-    match session
-        .preferences
-        .get("weekStartsOn")
-        .and_then(Value::as_i64)
-        .filter(|d| (0..7).contains(d))
-        .unwrap_or(1)
-    {
-        0 => Weekday::Sun,
-        2 => Weekday::Tue,
-        3 => Weekday::Wed,
-        4 => Weekday::Thu,
-        5 => Weekday::Fri,
-        6 => Weekday::Sat,
-        _ => Weekday::Mon,
-    }
 }
 
 impl GroupCalendarDialog {
@@ -708,7 +674,7 @@ impl GroupCalendarDialog {
         } else {
             (40., 2., 8., 6.)
         };
-        let start = week_start(self.session.read(cx));
+        let start = self.session.read(cx).week_start();
         let followed = build_followed_count_by_date(&self.events, &self.following, &self.zone);
         let first = self.visible_month;
         let lead = u64::from(first.weekday().days_since(start));

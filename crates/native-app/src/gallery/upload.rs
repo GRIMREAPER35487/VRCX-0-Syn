@@ -13,7 +13,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 
 use super::model::{
-    build_print_upload_params, local_timestamp, prepend_unique, response_json, uploaded_record,
+    build_print_upload_params, local_timestamp, prepend_unique, uploaded_record,
     validate_image_file, Tab, UploadTarget,
 };
 use super::GalleryPage;
@@ -21,6 +21,7 @@ use crate::dialogs::avatar::crop_dialog::{
     self, BorderField, CropRequest, Done, NoteField, UploadOptions,
 };
 use crate::entity::actions::toast;
+use crate::entity::json::response_json;
 
 /// `UPLOAD_TIMEOUT_MS`.
 const UPLOAD_TIMEOUT: Duration = Duration::from_secs(30);
@@ -279,7 +280,7 @@ impl GalleryPage {
                     .await
                     .map_err(|_| "Upload timed out".to_string())?
                     .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "")
+                    response_json(&response, "")
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));

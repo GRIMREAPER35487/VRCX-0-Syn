@@ -20,8 +20,8 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use crate::backend::Backend;
 use crate::entity::actions::{self, AvatarTarget, EntityActions, LaunchDialogTarget, WorldTarget};
+use crate::entity::json::response_json;
 use crate::entity::AppSession;
-use crate::gallery::model::response_json;
 
 /// `busy` in `QuickSearchProvider`: one direct access at a time.
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -56,11 +56,7 @@ async fn lookup(
                 .search_instance_short_name(short_name.clone())
                 .await
                 .map_err(|e| e.to_string())?;
-            let json = response_json(
-                response.status,
-                &response.data,
-                "Resolving the short name failed",
-            )?;
+            let json = response_json(&response, "Resolving the short name failed")?;
             Ok(instance_from_short_name(&json, &short_name))
         }
         Some(DirectAccessTarget::GroupShortCode { short_code }) => {
@@ -71,11 +67,7 @@ async fn lookup(
                 })
                 .await
                 .map_err(|e| e.to_string())?;
-            let json = response_json(
-                response.status,
-                &response.data,
-                "Searching the group code failed",
-            )?;
+            let json = response_json(&response, "Searching the group code failed")?;
             Ok(group_from_short_code(&json, &short_code))
         }
         _ => Ok(None),

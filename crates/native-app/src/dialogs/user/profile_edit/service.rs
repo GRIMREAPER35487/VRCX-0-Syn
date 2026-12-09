@@ -14,7 +14,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 
 use super::super::parts;
 use crate::entity::actions::toast;
-use crate::gallery::model::response_json;
+use crate::entity::json::response_json;
 use crate::session::Session;
 
 /// What `profile/{id}` owns and the editor shows: the media and background
@@ -72,7 +72,7 @@ pub(super) async fn fetch_appearance(
             .user_profile(user_id, true)
             .await
             .map_err(|e| e.to_string())?;
-        response_json(response.status, &response.data, "")
+        response_json(&response, "")
     })
     .await
 }

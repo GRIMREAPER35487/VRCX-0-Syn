@@ -1088,11 +1088,7 @@ impl FriendLogPage {
 
         // The date range, inside the search field.
         let s = self.session.read(cx);
-        let week_start = match s.preferences.get("weekStartsOn").and_then(Value::as_i64) {
-            Some(0) => chrono::Weekday::Sun,
-            Some(6) => chrono::Weekday::Sat,
-            _ => chrono::Weekday::Mon,
-        };
+        let week_start = s.week_start();
         let pg = page.clone();
         let dates = DateRangeFilter::new(
             "fl-dates",

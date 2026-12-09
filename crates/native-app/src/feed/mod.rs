@@ -1334,17 +1334,7 @@ impl FeedPage {
         });
         let pg = page;
         let today_date = chrono::Local::now().date_naive();
-        let week_start = match self
-            .session
-            .read(cx)
-            .preferences
-            .get("weekStartsOn")
-            .and_then(Value::as_i64)
-        {
-            Some(0) => chrono::Weekday::Sun,
-            Some(6) => chrono::Weekday::Sat,
-            _ => chrono::Weekday::Mon,
-        };
+        let week_start = self.session.read(cx).week_start();
         let dates = DateRangeFilter::new(
             "feed-dates",
             self.date_from.clone(),

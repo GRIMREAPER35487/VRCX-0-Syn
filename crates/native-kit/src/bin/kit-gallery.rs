@@ -39,7 +39,7 @@ use vrcx_0_native_kit::entity_dialog::{
     entity_action_item, entity_action_sub, entity_dialog_scaffold, entity_dialog_tab_content,
     entity_fact_list, entity_info_section, entity_info_sections, entity_link_fact_row,
     EntityActionDropdown, EntityDialogTabs, EntityDialogTwoColumnLayout, EntityFactRow,
-    EntityInfoBlock, EntityInfoGrid, EntityOverviewCard, EntityRawJson,
+    EntityInfoBlock, EntityInfoGrid, EntityOverviewCard, EntityRawJson, LinkFact,
 };
 use vrcx_0_native_kit::extras::{
     field_list, focus_otp, Breadcrumb, InputOtp, Item, ItemSize, ItemVariant, OtpPattern, OtpState,
@@ -2017,7 +2017,13 @@ impl Gallery {
                             .child(EntityFactRow::new("Language").value(""))
                             .child(entity_link_fact_row(
                                 "link",
-                                "https://www.twitter.com/someone/status/12345678",
+                                LinkFact {
+                                    link: "https://www.twitter.com/someone/status/12345678".into(),
+                                    host: "twitter.com".into(),
+                                    path: "/someone/status\u{2026}".into(),
+                                    favicon: Some("https://icons.duckduckgo.com/ip2/x.com.ico".into()),
+                                    monochrome: false,
+                                },
                                 |_, _, _| {},
                                 |_, _, _| {},
                                 cx,
@@ -2056,7 +2062,10 @@ impl Gallery {
                             "last_login": 1.5e9,
                             "note": null,
                             "presence": { "status": "active", "world": "wrld_1" }
-                        }),
+                        })
+                        .as_object()
+                        .cloned()
+                        .unwrap_or_default(),
                     ))
                 } else {
                     entity_dialog_tab_content("info", window, cx).child(

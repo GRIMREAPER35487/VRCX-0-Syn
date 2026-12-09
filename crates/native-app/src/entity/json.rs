@@ -24,29 +24,33 @@ pub fn strings(v: Option<&Value>, k: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// `unwrapVrchatResponse`: the body of a VRChat response, or the failure it
-/// throws (the API's own message when it sent one).
-pub fn response_json(response: &VrchatResponse, fallback: &str) -> Result<Value, String> {
-    let json = serde_json::from_str::<Value>(&response.data).ok();
+/// A 2xx reply's JSON body (`null` when it isn't JSON) unless the body
+/// carries an API `error`; otherwise the error's message, `None` when blank.
+pub fn parse_response(status: i32, data: &str) -> Result<Value, Option<String>> {
+    let json = serde_json::from_str::<Value>(data).ok();
     let api_error = json
         .as_ref()
         .and_then(|j| j.get("error"))
         .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&response.status) && api_error.is_none() {
+    if (200..300).contains(&status) && api_error.is_none() {
         return Ok(json.unwrap_or(Value::Null));
     }
-    let message = api_error
+    Err(api_error
         .and_then(|e| {
             e.as_str()
                 .map(str::to_string)
                 .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
         })
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| fallback.to_string());
-    Err(message)
+        .filter(|m| !m.trim().is_empty()))
 }
 
-/// JavaScript truthiness of a JSON value.
+/// `unwrapVrchatResponse`: the body of a VRChat response, or the failure it
+/// throws (the API's own message when it sent one).
+pub fn response_json(response: &VrchatResponse, fallback: &str) -> Result<Value, String> {
+    parse_response(response.status, &response.data)
+        .map_err(|message| message.unwrap_or_else(|| fallback.to_string()))
+}
+
 /// JavaScript's truthiness of a JSON value.
 pub fn truthy(value: &Value) -> bool {
     match value {
@@ -58,7 +62,6 @@ pub fn truthy(value: &Value) -> bool {
     }
 }
 
-/// The first non-blank value, trimmed.
 /// The first non-empty text, trimmed (`a || b || c` over strings).
 pub fn first_text<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
     values
@@ -80,9 +83,65 @@ pub fn is_vrc_plus(user: &Value) -> bool {
             .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("system_supporter")))
 }
 
+// ---------------------------------------------------------------- Raw JSON
+
+/// VRCX `textToHex`: UTF-16 code units in upper-case hex, space-separated.
+pub fn text_to_hex(text: &str) -> String {
+    text.encode_utf16()
+        .map(|unit| format!("{unit:X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// VRCX `formatJsonVars`: the entity's fields without `$` keys, sorted, with
+/// `_hexDisplayName` (users, or anything with a `user.displayName`) or
+/// `_hexName` (anything else with a `name`) first.
+pub fn format_json_vars(value: &Value) -> Vec<(String, Value)> {
+    let Some(map) = value.as_object() else {
+        return Vec::new();
+    };
+    let mut fields: Vec<(String, Value)> = map
+        .iter()
+        .filter(|(key, _)| !key.starts_with('$'))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    fields.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
+    let display = |v: &Value| match v {
+        Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let first = if let Some(name) = map
+        .get("displayName")
+        .filter(|_| fields.iter().any(|(k, _)| k == "displayName"))
+    {
+        Some(("_hexDisplayName", text_to_hex(&display(name))))
+    } else if let Some(name) = map
+        .get("user")
+        .and_then(|u| u.get("displayName"))
+        .filter(|n| truthy(n))
+    {
+        Some(("_hexDisplayName", text_to_hex(&display(name))))
+    } else {
+        map.get("name")
+            .filter(|_| fields.iter().any(|(k, _)| k == "name"))
+            .map(|name| ("_hexName", text_to_hex(&display(name))))
+    };
+    if let Some((key, hex)) = first {
+        // `{ [key]: hex, ...sorted }`: the key comes first, but a field
+        // already named so keeps its own value.
+        let value = match fields.iter().position(|(k, _)| k == key) {
+            Some(i) => fields.remove(i).1,
+            None => Value::String(hex),
+        };
+        fields.insert(0, (key.to_string(), value));
+    }
+    fields
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn errors_use_the_api_message() {
@@ -104,5 +163,30 @@ mod tests {
             response_json(&plain, "fallback"),
             Err("fallback".to_string())
         );
+    }
+
+    #[test]
+    fn json_vars_drop_dollar_keys_sort_and_lead_with_the_hex_name() {
+        let user = json!({ "displayName": "Ab", "$online": true, "id": "usr_1", "bio": "" });
+        let keys: Vec<String> = format_json_vars(&user)
+            .into_iter()
+            .map(|(k, _)| k)
+            .collect();
+        assert_eq!(keys, ["_hexDisplayName", "bio", "displayName", "id"]);
+        assert_eq!(format_json_vars(&user)[0].1, json!("41 62"));
+
+        let world = json!({ "name": "W", "id": "wrld_1" });
+        assert_eq!(
+            format_json_vars(&world)[0],
+            ("_hexName".into(), json!("57"))
+        );
+
+        let favorite = json!({ "user": { "displayName": "Z" }, "id": "f" });
+        assert_eq!(format_json_vars(&favorite)[0].0, "_hexDisplayName");
+    }
+
+    #[test]
+    fn hex_is_utf16_code_units() {
+        assert_eq!(text_to_hex("é😀"), "E9 D83D DE00");
     }
 }

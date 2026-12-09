@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 
-use chrono::Weekday;
 use gpui::{div, prelude::*, AnyElement, Context, SharedString, Window};
 use vrcx_0_native_kit::calendar::{Calendar, Selection};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Switch};
@@ -63,25 +62,6 @@ pub(super) fn step_day(days: &[String], selected: &str, next: bool) -> Option<St
     fallback.map(|d| (*d).clone())
 }
 
-/// `weekStartsOn` (0 Sunday to 6 Saturday, 1 by default).
-fn week_start(session: &crate::session::Session) -> Weekday {
-    let index = session
-        .preferences
-        .get("weekStartsOn")
-        .and_then(serde_json::Value::as_i64)
-        .filter(|d| (0..7).contains(d))
-        .unwrap_or(1);
-    match index {
-        0 => Weekday::Sun,
-        2 => Weekday::Tue,
-        3 => Weekday::Wed,
-        4 => Weekday::Thu,
-        5 => Weekday::Fri,
-        6 => Weekday::Sat,
-        _ => Weekday::Mon,
-    }
-}
-
 impl InstanceHistoryPage {
     pub(super) fn toolbar(
         &self,
@@ -121,7 +101,7 @@ impl InstanceHistoryPage {
             };
             let (prefs, week) = {
                 let s = self.session.read(cx);
-                (date_prefs(s), week_start(s))
+                (date_prefs(s), s.week_start())
             };
             let today = chrono::Local::now().date_naive();
             let user_set = self.range.source == Source::User;
@@ -446,7 +426,7 @@ impl InstanceHistoryPage {
 
         let (prefs, week) = {
             let s = self.session.read(cx);
-            (date_prefs(s), week_start(s))
+            (date_prefs(s), s.week_start())
         };
         let text_label = if selected.is_empty() {
             String::new()

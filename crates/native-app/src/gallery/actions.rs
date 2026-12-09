@@ -10,11 +10,11 @@ use vrcx_0_native_kit::panels::ToastKind;
 
 use super::model::{
     self, extract_file_id, file_id, file_rows, merge_current_user_media_fields,
-    profile_media_file_url, profile_media_update, response_json, run_bulk_delete, sort_prints,
-    ProfileField, Tab,
+    profile_media_file_url, profile_media_update, run_bulk_delete, sort_prints, ProfileField, Tab,
 };
 use super::{Favorites, GalleryPage};
 use crate::entity::actions::toast;
+use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
 
 /// `GALLERY_FILE_LIST_LIMIT`: `getFileList({ n: 100 })`.
@@ -73,7 +73,7 @@ impl GalleryPage {
                                 })
                                 .await
                                 .map_err(|e| e.to_string())?;
-                            let json = response_json(response.status, &response.data, "")?;
+                            let json = response_json(&response, "")?;
                             Ok(file_rows(&json))
                         }
                         None => {
@@ -81,7 +81,7 @@ impl GalleryPage {
                                 .prints(user_id, LIST_LIMIT)
                                 .await
                                 .map_err(|e| e.to_string())?;
-                            let json = response_json(response.status, &response.data, "")?;
+                            let json = response_json(&response, "")?;
                             let mut rows = json.as_array().cloned().unwrap_or_default();
                             sort_prints(&mut rows);
                             Ok(rows)
@@ -149,7 +149,7 @@ impl GalleryPage {
                         .user_profile(user_id, true)
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "")
+                    response_json(&response, "")
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
@@ -261,7 +261,7 @@ impl GalleryPage {
                         .delete_media_file(file)
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "").map(|_| ())
+                    response_json(&response, "").map(|_| ())
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
@@ -342,7 +342,7 @@ impl GalleryPage {
                         .delete_print(print.clone())
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "")?;
+                    response_json(&response, "")?;
                     Ok(h.media()
                         .set_print_favorite(&print, false)
                         .ok()
@@ -434,13 +434,13 @@ impl GalleryPage {
                         .update_user(input)
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "")?;
+                    response_json(&response, "")?;
                     let response = h
                         .vrchat_remote()
                         .user_profile(user_id, true)
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "")
+                    response_json(&response, "")
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
@@ -715,7 +715,7 @@ impl GalleryPage {
                                     remote.delete_media_file(id).await
                                 }
                                 .map_err(|e| e.to_string())?;
-                                response_json(response.status, &response.data, "").map(|_| ())
+                                response_json(&response, "").map(|_| ())
                             })
                             .await
                             .unwrap_or_else(|| Err(String::new()))

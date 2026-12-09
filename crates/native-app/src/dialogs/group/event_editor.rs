@@ -523,7 +523,7 @@ impl Render for EventEditor {
                 cx,
             ))
             .child(text_area(&self.description, window, cx));
-        let week_start = week_start(self.session.read(cx));
+        let week_start = self.session.read(cx).week_start();
         let start_bad = errors.contains(&FormError::StartInPast);
         let range_bad = errors.contains(&FormError::DateRange);
         let dates = pair(
@@ -912,22 +912,4 @@ fn footer(state: &Entity<EventEditor>, cx: &App) -> AnyElement {
         .on_click(move |_, _, cx| submit.update(cx, |e, cx| e.submit(cx))),
     )
     .into_any_element()
-}
-
-/// `weekStartsOn` (Monday by default).
-fn week_start(session: &Session) -> chrono::Weekday {
-    use chrono::Weekday;
-    match session
-        .preferences
-        .get("weekStartsOn")
-        .and_then(Value::as_i64)
-    {
-        Some(0) => Weekday::Sun,
-        Some(2) => Weekday::Tue,
-        Some(3) => Weekday::Wed,
-        Some(4) => Weekday::Thu,
-        Some(5) => Weekday::Fri,
-        Some(6) => Weekday::Sat,
-        _ => Weekday::Mon,
-    }
 }

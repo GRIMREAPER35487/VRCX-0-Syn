@@ -651,6 +651,21 @@ impl Session {
         !self.user_id.is_empty()
     }
 
+    /// `weekStartsOn` as a day index (0 Sunday to 6 Saturday, 1 by default).
+    pub fn week_start_index(&self) -> usize {
+        self.preferences
+            .get("weekStartsOn")
+            .and_then(Value::as_i64)
+            .filter(|d| (0..7).contains(d))
+            .unwrap_or(1) as usize
+    }
+
+    /// `weekStartsOn` as a weekday (Monday by default).
+    pub fn week_start(&self) -> chrono::Weekday {
+        use chrono::Weekday::*;
+        [Sun, Mon, Tue, Wed, Thu, Fri, Sat][self.week_start_index()]
+    }
+
     pub fn pref_bool(&self, key: &str, fallback: bool) -> bool {
         self.preferences
             .get(key)

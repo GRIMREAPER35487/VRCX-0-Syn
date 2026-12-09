@@ -867,7 +867,9 @@ impl UserDialog {
             "json" => entity_dialog_tab_content("user-dialog-json", window, cx)
                 .child(EntityRawJson::new(
                     "user-dialog-raw-json",
-                    self.profile.clone().unwrap_or(Value::Null),
+                    crate::entity::json::format_json_vars(
+                        &self.profile.clone().unwrap_or(Value::Null),
+                    ),
                 ))
                 .into_any_element(),
             _ => div().into_any_element(),

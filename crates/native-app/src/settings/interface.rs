@@ -34,8 +34,8 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::fields::{
-    self, button_row, card, multi_toggle_row, section_heading, segmented_row, select_row,
-    switch_row, switch_row_inverted, tab_page, Row, ToggleItem,
+    self, button_row, card, multi_toggle_row, options, reset_to, section_heading, segmented_row,
+    select_row, switch_row, switch_row_inverted, tab_page, Row, ToggleItem,
 };
 use super::state::Prefs;
 use super::TabEnv;
@@ -323,18 +323,6 @@ fn is_valid_font_list(value: &str) -> bool {
     }
     // A comma inside a quoted name would split wrongly, as in the TSX.
     value.split(',').all(is_font_token)
-}
-
-fn reset_to(prefs: &Prefs, key: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
-    let prefs = prefs.clone();
-    move |_, cx| prefs.reset(key, cx)
-}
-
-fn options(items: &[(&str, &str)], cx: &App) -> Vec<(String, SharedString)> {
-    items
-        .iter()
-        .map(|(value, key)| (value.to_string(), t(key, cx)))
-        .collect()
 }
 
 // ------------------------------------------------------------------- Tab

@@ -22,7 +22,7 @@ use super::super::parts;
 use super::model::{apply_decoration_override, SLOTS};
 use super::service::{self, Update};
 use crate::entity::actions::toast;
-use crate::gallery::model::response_json;
+use crate::entity::json::response_json;
 use crate::inventory::model::{
     is_equipped_decoration, resolve_decoration_mutation, resolve_decoration_preview_url,
     resolve_name, DecorationAction,
@@ -187,7 +187,7 @@ impl Decorations {
                     None => remote.unequip_profile_decoration(slot_enum(slot)).await,
                 }
                 .map_err(|e| e.to_string())?;
-                response_json(response.status, &response.data, "").map(|_| ())
+                response_json(&response, "").map(|_| ())
             })
             .await;
             if result.is_ok() {

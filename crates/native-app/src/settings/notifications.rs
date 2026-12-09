@@ -30,7 +30,8 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::fields::{
-    self, button_row, card, select_row, switch_row, switch_row_with, tab_page, Row,
+    self, button_row, card, options, reset_to, select_row, switch_row, switch_row_with, tab_page,
+    Row,
 };
 use super::state::Prefs;
 use super::TabEnv;
@@ -66,13 +67,6 @@ struct NotificationsTab {
     _subscriptions: Vec<Subscription>,
 }
 
-fn opts(items: &[(&str, &str)], cx: &App) -> Vec<(String, SharedString)> {
-    items
-        .iter()
-        .map(|(v, k)| (v.to_string(), t(k, cx)))
-        .collect()
-}
-
 /// The `view.settings.notifications.notifications.conditions.*` labels.
 fn condition(value: &str) -> &'static str {
     match value {
@@ -91,11 +85,6 @@ fn condition_options(values: &[&str], cx: &App) -> Vec<(String, SharedString)> {
         .iter()
         .map(|v| (v.to_string(), t(condition(v), cx)))
         .collect()
-}
-
-fn reset_to(prefs: &Prefs, key: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
-    let prefs = prefs.clone();
-    move |_, cx| prefs.reset(key, cx)
 }
 
 impl NotificationsTab {
@@ -398,7 +387,7 @@ impl NotificationsTab {
             p,
             "notifications.in-app.layout",
             t(&format!("{P}layout"), cx),
-            opts(
+            options(
                 &[
                     (
                         "notification-center",
@@ -584,7 +573,7 @@ impl NotificationsTab {
             p,
             "notifications.desktop_widget.order",
             t(&format!("{w}order"), cx),
-            opts(
+            options(
                 &[
                     (
                         "top",

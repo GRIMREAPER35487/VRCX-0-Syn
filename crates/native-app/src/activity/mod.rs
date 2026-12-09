@@ -20,7 +20,7 @@ mod style;
 
 use std::collections::{HashMap, HashSet};
 
-use chrono::{Local, NaiveDateTime, TimeZone, Weekday};
+use chrono::{Local, NaiveDateTime, TimeZone};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FocusHandle, SharedString, Window};
 use vrcx_0_contracts::activity_page::{ActivityCompanionOrder, ActivityPageView};
 use vrcx_0_contracts::AvatarUsageRow;
@@ -289,7 +289,7 @@ impl ActivityPage {
         let this = cx.entity();
         let (prefs, week) = {
             let s = self.session.read(cx);
-            (date_prefs(s), week_start(s))
+            (date_prefs(s), s.week_start())
         };
         let today = Local::now().date_naive();
         let placeholder_key = if id == "act-journey-range" {
@@ -493,28 +493,6 @@ impl ActivityPage {
         page_toolbar()
             .child(page_toolbar_row().child(views).child(actions_row.ml_auto()))
             .into_any_element()
-    }
-}
-
-/// `weekStartsOn` (0 Sunday to 6 Saturday, 1 by default).
-pub(super) fn week_start_index(session: &Session) -> usize {
-    session
-        .preferences
-        .get("weekStartsOn")
-        .and_then(serde_json::Value::as_i64)
-        .filter(|d| (0..7).contains(d))
-        .unwrap_or(1) as usize
-}
-
-fn week_start(session: &Session) -> Weekday {
-    match week_start_index(session) {
-        0 => Weekday::Sun,
-        2 => Weekday::Tue,
-        3 => Weekday::Wed,
-        4 => Weekday::Thu,
-        5 => Weekday::Fri,
-        6 => Weekday::Sat,
-        _ => Weekday::Mon,
     }
 }
 

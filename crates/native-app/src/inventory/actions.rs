@@ -20,8 +20,9 @@ use super::model::{
 };
 use super::InventoryPage;
 use crate::entity::actions::toast;
+use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
-use crate::gallery::model::{file_id, response_json};
+use crate::gallery::model::file_id;
 
 /// `VRCHAT_API_DEFAULT_PAGE_SIZE`.
 const PAGE_SIZE: i32 = 100;
@@ -87,7 +88,7 @@ impl InventoryPage {
                                 })
                                 .await
                                 .map_err(|e| e.to_string())?;
-                            let json = response_json(response.status, &response.data, "")?;
+                            let json = response_json(&response, "")?;
                             lists.push(json.as_array().cloned().unwrap_or_default());
                         }
                         Ok(merge_file_rows(lists))
@@ -197,7 +198,7 @@ impl InventoryPage {
                         .delete_media_file(file)
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "").map(|_| ())
+                    response_json(&response, "").map(|_| ())
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
@@ -263,7 +264,7 @@ impl InventoryPage {
                         )
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "").map(|_| ())
+                    response_json(&response, "").map(|_| ())
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
@@ -323,7 +324,7 @@ impl InventoryPage {
                         .consume_inventory_bundle(item)
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "").map(|_| ())
+                    response_json(&response, "").map(|_| ())
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
@@ -391,7 +392,7 @@ impl InventoryPage {
                             .await
                     }
                     .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "").map(|_| ())
+                    response_json(&response, "").map(|_| ())
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
@@ -493,7 +494,7 @@ impl InventoryPage {
                         .redeem_reward(code)
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "").map(|_| ())
+                    response_json(&response, "").map(|_| ())
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
@@ -545,7 +546,7 @@ impl InventoryPage {
                         })
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(response.status, &response.data, "")
+                    response_json(&response, "")
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));

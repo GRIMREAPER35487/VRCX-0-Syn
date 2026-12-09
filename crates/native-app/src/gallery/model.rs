@@ -743,28 +743,6 @@ where
     }
 }
 
-/// `unwrapVrchatResponse`: the body of a VRChat response, or the API's own
-/// message (else `fallback`).
-pub fn response_json(status: i32, data: &str, fallback: &str) -> Result<Value, String> {
-    let json = serde_json::from_str::<Value>(data).ok();
-    let api_error = json
-        .as_ref()
-        .and_then(|j| j.get("error"))
-        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&status) && api_error.is_none() {
-        return Ok(json.unwrap_or(Value::Null));
-    }
-    let message = api_error
-        .and_then(|e| {
-            e.as_str()
-                .map(str::to_string)
-                .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
-        })
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| fallback.to_string());
-    Err(message)
-}
-
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -1038,26 +1016,6 @@ mod tests {
         assert_eq!(outcome.deleted, 1);
         assert!(!outcome.cancelled);
         assert!(ran.deleted.borrow().is_empty());
-    }
-
-    #[test]
-    fn responses_unwrap_the_body_or_the_api_message() {
-        assert_eq!(
-            response_json(200, r#"[{"id":"file_1"}]"#, "x").unwrap(),
-            json!([{"id": "file_1"}])
-        );
-        assert_eq!(
-            response_json(404, r#"{"error":{"message":"Not found"}}"#, "fallback"),
-            Err("Not found".to_string())
-        );
-        assert_eq!(
-            response_json(500, "", "fallback"),
-            Err("fallback".to_string())
-        );
-        assert_eq!(
-            response_json(200, r#"{"error":"nope"}"#, "fallback"),
-            Err("nope".to_string())
-        );
     }
 
     #[test]

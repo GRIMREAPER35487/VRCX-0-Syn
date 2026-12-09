@@ -695,8 +695,11 @@ impl WorldDialog {
             "info" => info_tab::info_tab(self, &this, window, cx),
             "json" => entity_dialog_tab_content("world-dialog-json", window, cx)
                 .child(
-                    EntityRawJson::new("world-dialog-raw-json", self.json_view())
-                        .file_analysis(Some(Value::Object(self.analysis.clone()))),
+                    EntityRawJson::new(
+                        "world-dialog-raw-json",
+                        crate::entity::json::format_json_vars(&self.json_view()),
+                    )
+                    .file_analysis(Some(Value::Object(self.analysis.clone()))),
                 )
                 .into_any_element(),
             "visit-history" => visit_history_tab::visit_history_tab(self, window, cx),

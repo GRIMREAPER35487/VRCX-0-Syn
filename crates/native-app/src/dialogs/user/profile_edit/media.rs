@@ -25,9 +25,10 @@ use super::colors::{color_field, field_color};
 use super::model::{banner_color_update, current_selection, DEFAULT_BANNER_COLOR};
 use super::service::{self, Update};
 use crate::entity::actions::toast;
+use crate::entity::json::response_json;
 use crate::entity::user::{hex, image_url};
 use crate::gallery::model::{
-    is_vrc_plus, latest_file_url, profile_media_file_url, profile_media_update, response_json,
+    is_vrc_plus, latest_file_url, profile_media_file_url, profile_media_update,
     usable_without_vrc_plus, ProfileField,
 };
 use crate::session::Session;
@@ -108,7 +109,7 @@ impl MediaPicker {
                     })
                     .await
                     .map_err(|e| e.to_string())?;
-                response_json(response.status, &response.data, "")
+                response_json(&response, "")
             })
             .await;
             let _ = this.update(cx, |d, cx| {

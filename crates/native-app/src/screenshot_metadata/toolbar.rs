@@ -4,7 +4,6 @@
 
 use crate::dialogs::assistant::{Draft, DraftTopic, MentionTarget};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, Window};
-use serde_json::Value;
 use vrcx_0_core::screenshots::ScreenshotPeopleMatch;
 use vrcx_0_native_kit::chips_combobox::{ChipItem, ChipsCombobox, ChipsComboboxState, QueryReason};
 use vrcx_0_native_kit::components::{
@@ -306,17 +305,7 @@ impl ScreenshotMetadataPage {
                 )
             });
         let today = chrono::Local::now().date_naive();
-        let week_start = match self
-            .session
-            .read(cx)
-            .preferences
-            .get("weekStartsOn")
-            .and_then(Value::as_i64)
-        {
-            Some(0) => chrono::Weekday::Sun,
-            Some(6) => chrono::Weekday::Sat,
-            _ => chrono::Weekday::Mon,
-        };
+        let week_start = self.session.read(cx).week_start();
         let pg = page.clone();
         let dates = DateRangeFilter::new(
             "screenshot-dates",

@@ -107,21 +107,8 @@ fn response_json(
     response: Result<vrcx_0_contracts::vrchat_api::VrchatResponse, impl std::fmt::Display>,
 ) -> Result<Value, String> {
     let response = response.map_err(|e| e.to_string())?;
-    let json = serde_json::from_str::<Value>(&response.data).ok();
-    let api_error = json
-        .as_ref()
-        .and_then(|j| j.get("error"))
-        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&response.status) && api_error.is_none() {
-        return Ok(json.unwrap_or(Value::Null));
-    }
-    Err(api_error
-        .and_then(|e| {
-            e.as_str()
-                .map(str::to_string)
-                .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
-        })
-        .unwrap_or_default())
+    crate::entity::json::parse_response(response.status, &response.data)
+        .map_err(Option::unwrap_or_default)
 }
 
 /// `extractGroupEventRows`.

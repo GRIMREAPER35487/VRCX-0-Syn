@@ -621,8 +621,11 @@ impl AvatarDialog {
             "gallery" => info_tab::gallery_tab(self, &this, window, cx),
             "json" => entity_dialog_tab_content("avatar-dialog-json", window, cx)
                 .child(
-                    EntityRawJson::new("avatar-dialog-raw-json", self.json_view())
-                        .file_analysis(Some(Value::Object(self.analysis.records.clone()))),
+                    EntityRawJson::new(
+                        "avatar-dialog-raw-json",
+                        crate::entity::json::format_json_vars(&self.json_view()),
+                    )
+                    .file_analysis(Some(Value::Object(self.analysis.records.clone()))),
                 )
                 .into_any_element(),
             _ => info_tab::info_tab(self, &this, window, cx),

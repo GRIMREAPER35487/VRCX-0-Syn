@@ -3,6 +3,7 @@
 //! so some builder options have no caller until their page lands.
 
 pub mod actions;
+pub mod bio_link;
 pub mod decorations;
 pub mod favorite_menu;
 pub mod friend_actions;

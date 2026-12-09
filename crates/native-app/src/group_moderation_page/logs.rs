@@ -559,17 +559,7 @@ impl LogsPanel {
         let no_rows = self.rows.is_empty();
         let file = format!("{}_logs.json", self.group_id);
         let rows_for_json = self.rows.clone();
-        let week_start = match self
-            .session
-            .read(cx)
-            .preferences
-            .get("weekStartsOn")
-            .and_then(Value::as_i64)
-        {
-            Some(0) => chrono::Weekday::Sun,
-            Some(6) => chrono::Weekday::Sat,
-            _ => chrono::Weekday::Mon,
-        };
+        let week_start = self.session.read(cx).week_start();
         let left = div()
             .flex()
             .flex_wrap()

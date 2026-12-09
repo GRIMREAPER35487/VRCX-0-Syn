@@ -574,17 +574,7 @@ impl BrowseHistoryPage {
         // `DateTimeRangePicker` in the search's `trailing`.
         let prefs = date_prefs(self.session.read(cx));
         let today = chrono::Local::now().date_naive();
-        let week_start = match self
-            .session
-            .read(cx)
-            .preferences
-            .get("weekStartsOn")
-            .and_then(serde_json::Value::as_i64)
-        {
-            Some(0) => chrono::Weekday::Sun,
-            Some(6) => chrono::Weekday::Sat,
-            _ => chrono::Weekday::Mon,
-        };
+        let week_start = self.session.read(cx).week_start();
         let labels = PickerLabels {
             placeholder: t("browse_history.date_range", cx),
             start: t("browse_history.date_range_start", cx),

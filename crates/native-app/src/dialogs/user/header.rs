@@ -1669,7 +1669,7 @@ fn facts(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElement {
     for (i, link) in links.iter().enumerate() {
         list = list.child(entity_link_fact_row(
             ("user-dialog-link", i),
-            link,
+            crate::entity::bio_link::fact(link),
             |link, _, cx| cx.open_url(link),
             |link, _, cx| actions::copy_user_text(link, "dialog.group.info.links", cx),
             cx,

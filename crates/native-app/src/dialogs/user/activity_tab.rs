@@ -795,18 +795,6 @@ pub(super) fn select_control(
 }
 
 impl ActivityTab {
-    /// `weekStartsOn` (0 Sunday to 6 Saturday).
-    fn week_starts_on(&self, cx: &App) -> usize {
-        self.session
-            .read(cx)
-            .preferences
-            .get("weekStartsOn")
-            .and_then(Value::as_i64)
-            .and_then(|d| usize::try_from(d).ok())
-            .filter(|d| *d < 7)
-            .unwrap_or(1)
-    }
-
     /// `onActivityChartRightClick` / `onOverlapChartRightClick`.
     fn context_handlers(&self, cx: &mut Context<Self>) -> (ContextFn, ContextFn) {
         let this = cx.entity();
@@ -1140,7 +1128,7 @@ impl Render for ActivityTab {
         let p = theme(cx).palette().clone();
         let dark = theme(cx).is_dark();
         let muted = p.get("muted-foreground");
-        let week_starts_on = self.week_starts_on(cx);
+        let week_starts_on = self.session.read(cx).week_start_index();
         let days = day_labels(cx);
         // `getDisplayDayLabels`.
         let display_days: Vec<String> = (0..7)

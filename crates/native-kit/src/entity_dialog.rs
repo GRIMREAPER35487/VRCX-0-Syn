@@ -533,69 +533,6 @@ pub fn entity_action_sub(
 
 // ---------------------------------------------------------------- Raw JSON
 
-/// VRCX `textToHex`: UTF-16 code units in upper-case hex, space-separated.
-pub fn text_to_hex(text: &str) -> String {
-    text.encode_utf16()
-        .map(|unit| format!("{unit:X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// VRCX `formatJsonVars`: the entity's fields without `$` keys, sorted, with
-/// `_hexDisplayName` (users, or anything with a `user.displayName`) or
-/// `_hexName` (anything else with a `name`) first.
-pub fn format_json_vars(value: &Value) -> Vec<(String, Value)> {
-    let Some(map) = value.as_object() else {
-        return Vec::new();
-    };
-    let mut fields: Vec<(String, Value)> = map
-        .iter()
-        .filter(|(key, _)| !key.starts_with('$'))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    fields.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
-    let display = |v: &Value| match v {
-        Value::String(s) => s.clone(),
-        other => other.to_string(),
-    };
-    let first = if let Some(name) = map
-        .get("displayName")
-        .filter(|_| fields.iter().any(|(k, _)| k == "displayName"))
-    {
-        Some(("_hexDisplayName", text_to_hex(&display(name))))
-    } else if let Some(name) = map
-        .get("user")
-        .and_then(|u| u.get("displayName"))
-        .filter(|n| truthy(n))
-    {
-        Some(("_hexDisplayName", text_to_hex(&display(name))))
-    } else {
-        map.get("name")
-            .filter(|_| fields.iter().any(|(k, _)| k == "name"))
-            .map(|name| ("_hexName", text_to_hex(&display(name))))
-    };
-    if let Some((key, hex)) = first {
-        // `{ [key]: hex, ...sorted }`: the key comes first, but a field
-        // already named so keeps its own value.
-        let value = match fields.iter().position(|(k, _)| k == key) {
-            Some(i) => fields.remove(i).1,
-            None => Value::String(hex),
-        };
-        fields.insert(0, (key.to_string(), value));
-    }
-    fields
-}
-
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0. && !f.is_nan()),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
-}
-
 /// `JSON.stringify(fields, null, 2)` for an object given as ordered fields.
 pub fn pretty_fields(fields: &[(String, Value)]) -> String {
     if fields.is_empty() {
@@ -616,8 +553,8 @@ pub fn pretty_fields(fields: &[(String, Value)]) -> String {
     format!("{{\n{}\n}}", body.join(",\n"))
 }
 
-/// `EntityRawJson`: a "Copy" button over the entity's JSON
-/// ([`format_json_vars`]) as a collapsible tree (nested values start
+/// `EntityRawJson`: a "Copy" button over the entity's JSON fields (in
+/// the order given) as a collapsible tree (nested values start
 /// collapsed; a key or its arrow toggles it), and the file analysis below
 /// it when there is one. Copying takes both, as pretty JSON.
 ///
@@ -626,15 +563,18 @@ pub fn pretty_fields(fields: &[(String, Value)]) -> String {
 #[derive(IntoElement)]
 pub struct EntityRawJson {
     id: ElementId,
-    value: Value,
+    fields: Vec<(String, Value)>,
     file_analysis: Option<Value>,
 }
 
 impl EntityRawJson {
-    pub fn new(id: impl Into<ElementId>, value: Value) -> Self {
+    pub fn new(
+        id: impl Into<ElementId>,
+        fields: impl IntoIterator<Item = (String, Value)>,
+    ) -> Self {
         Self {
             id: id.into(),
-            value,
+            fields: fields.into_iter().collect(),
             file_analysis: None,
         }
     }
@@ -649,7 +589,7 @@ impl RenderOnce for EntityRawJson {
         let (tree_scroll, tree_glide) =
             crate::smooth_scroll::smooth_parts((self.id.clone(), "tree-scroll"), window, cx);
         let p = theme(cx).palette().clone();
-        let fields = format_json_vars(&self.value);
+        let fields = self.fields;
         let mut copy_text = pretty_fields(&fields);
         if let Some(analysis) = &self.file_analysis {
             copy_text.push_str("\n\n");
@@ -1119,78 +1059,22 @@ pub fn entity_fact_action(
     )
 }
 
-/// A link's host without `www.` (`linkHost`), or the link itself when it
-/// does not parse.
-pub fn link_host(link: &str) -> String {
-    match url::Url::parse(link) {
-        Ok(url) => host_without_www(&url),
-        Err(_) => link.to_string(),
-    }
-}
-
-/// A URL's `host[:port]` without a leading `www.`.
-fn host_without_www(url: &url::Url) -> String {
-    let host = url.host_str().unwrap_or_default();
-    let host = match url.port() {
-        Some(port) => format!("{host}:{port}"),
-        None => host.to_string(),
-    };
-    host.strip_prefix("www.")
-        .map(str::to_string)
-        .unwrap_or(host)
-}
-
-/// A link's path and query, `/` alone dropped, cut to 14 characters and
-/// `…` past 18 (`linkPath`).
-pub fn link_path(link: &str) -> String {
-    let Ok(url) = url::Url::parse(link) else {
-        return String::new();
-    };
-    let mut path = url.path().to_string();
-    if let Some(query) = url.query().filter(|q| !q.is_empty()) {
-        path.push('?');
-        path.push_str(query);
-    }
-    if path == "/" {
-        path.clear();
-    }
-    let units: Vec<u16> = path.encode_utf16().collect();
-    if units.len() > 18 {
-        format!("{}\u{2026}", String::from_utf16_lossy(&units[..14]))
-    } else {
-        path
-    }
-}
-
-/// `BioLinkFavicon`'s source: DuckDuckGo's icon for the link's host
-/// (`twitter.com` as `x.com`), or none when the link does not parse.
-pub fn favicon_url(link: &str) -> Option<String> {
-    let host = favicon_host(link)?;
-    (!host.is_empty()).then(|| format!("https://icons.duckduckgo.com/ip2/{host}.ico"))
-}
-
-/// `faviconHost` with `FAVICON_HOST_ALIASES` applied.
-fn favicon_host(link: &str) -> Option<String> {
-    let host = host_without_www(&url::Url::parse(link).ok()?);
-    Some(match host.as_str() {
-        "twitter.com" | "mobile.twitter.com" => "x.com".to_string(),
-        _ => host,
-    })
-}
-
-/// `MONOCHROME_FAVICON_HOSTS`: favicons the web turns white in dark mode
-/// (`dark:opacity-85 dark:brightness-0 dark:invert`).
-pub fn monochrome_favicon(link: &str) -> bool {
-    favicon_host(link).as_deref() == Some("github.com")
+/// A bio link as the app shows it: the link, its host and shortened path,
+/// its favicon's source, and whether that favicon turns white in dark mode.
+pub struct LinkFact {
+    pub link: String,
+    pub host: String,
+    pub path: String,
+    pub favicon: Option<String>,
+    pub monochrome: bool,
 }
 
 /// `EntityLinkFactRow`: a bio link as a fact: its favicon (an external-link
 /// icon until it loads or when it fails) and host, then its shortened path
 /// with "Open link" and "Copy" actions.
-/// GitHub's favicon is white in dark mode, as on the web.
 pub fn entity_link_fact_row(
     id: impl Into<ElementId>,
-    link: &str,
+    fact: LinkFact,
     on_open: impl Fn(&str, &mut Window, &mut App) + 'static,
     on_copy: impl Fn(&str, &mut Window, &mut App) + 'static,
     cx: &App,
@@ -1198,12 +1082,12 @@ pub fn entity_link_fact_row(
     let id: ElementId = id.into();
     let muted = theme(cx).palette().get("content-secondary");
     let fallback = icon("external-link", 14., muted);
-    let white = theme(cx).is_dark() && monochrome_favicon(link);
+    let white = theme(cx).is_dark() && fact.monochrome;
     let favicon = div()
         .size(px(14.))
         .flex_none()
         .when(white, |el| el.opacity(0.85))
-        .child(match favicon_url(link) {
+        .child(match fact.favicon {
             Some(src) => RemoteImage::new(src)
                 .silhouette(white)
                 .fallback(fallback)
@@ -1216,11 +1100,11 @@ pub fn entity_link_fact_row(
         .items_center()
         .gap(px(6.))
         .child(favicon)
-        .child(div().truncate().child(link_host(link)));
-    let (open_link, copy_link) = (link.to_string(), link.to_string());
+        .child(div().truncate().child(fact.host));
+    let (open_link, copy_link) = (fact.link.clone(), fact.link.clone());
     EntityFactRow::new(label).child(
-        EntityFactValue::new((id.clone(), "value"), link_path(link))
-            .title(link.to_string())
+        EntityFactValue::new((id.clone(), "value"), fact.path)
+            .title(fact.link)
             .child(entity_fact_action(
                 (id.clone(), "open"),
                 t("common.actions.open_link", cx),
@@ -1543,31 +1427,6 @@ mod tests {
     }
 
     #[test]
-    fn json_vars_drop_dollar_keys_sort_and_lead_with_the_hex_name() {
-        let user = json!({ "displayName": "Ab", "$online": true, "id": "usr_1", "bio": "" });
-        let keys: Vec<String> = format_json_vars(&user)
-            .into_iter()
-            .map(|(k, _)| k)
-            .collect();
-        assert_eq!(keys, ["_hexDisplayName", "bio", "displayName", "id"]);
-        assert_eq!(format_json_vars(&user)[0].1, json!("41 62"));
-
-        let world = json!({ "name": "W", "id": "wrld_1" });
-        assert_eq!(
-            format_json_vars(&world)[0],
-            ("_hexName".into(), json!("57"))
-        );
-
-        let favorite = json!({ "user": { "displayName": "Z" }, "id": "f" });
-        assert_eq!(format_json_vars(&favorite)[0].0, "_hexDisplayName");
-    }
-
-    #[test]
-    fn hex_is_utf16_code_units() {
-        assert_eq!(text_to_hex("é😀"), "E9 D83D DE00");
-    }
-
-    #[test]
     fn pretty_fields_match_json_stringify() {
         let fields = vec![
             ("a".to_string(), json!(1)),
@@ -1578,25 +1437,6 @@ mod tests {
             "{\n  \"a\": 1,\n  \"b\": {\n    \"c\": [\n      1,\n      2\n    ]\n  }\n}"
         );
         assert_eq!(pretty_fields(&[]), "{}");
-    }
-
-    #[test]
-    fn links_show_host_and_a_short_path() {
-        assert_eq!(link_host("https://www.twitter.com/name"), "twitter.com");
-        assert_eq!(link_host("not a url"), "not a url");
-        assert_eq!(link_path("https://a.com/"), "");
-        assert_eq!(link_path("https://a.com/abc?x=1"), "/abc?x=1");
-        assert_eq!(
-            link_path("https://a.com/a-very-long-path-name"),
-            "/a-very-long-p\u{2026}"
-        );
-        assert_eq!(
-            favicon_url("https://twitter.com/x").as_deref(),
-            Some("https://icons.duckduckgo.com/ip2/x.com.ico")
-        );
-        assert_eq!(favicon_url("nope"), None);
-        assert!(monochrome_favicon("https://www.github.com/vrcx-team"));
-        assert!(!monochrome_favicon("https://gitlab.com/x"));
     }
 
     #[test]

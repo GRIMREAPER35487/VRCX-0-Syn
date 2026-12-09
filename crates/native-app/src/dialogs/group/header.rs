@@ -740,7 +740,7 @@ pub(super) fn header(
         for (i, link) in strings(group, "links").iter().enumerate() {
             list = list.child(entity_link_fact_row(
                 ("group-dialog-link", i),
-                link,
+                crate::entity::bio_link::fact(link),
                 |link, _, cx| cx.open_url(link),
                 |link, _, cx| actions::copy_group_text(link, "dialog.group.info.links", cx),
                 cx,

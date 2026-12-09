@@ -591,7 +591,9 @@ impl GroupDialog {
             "json" => entity_dialog_tab_content("group-dialog-json", window, cx)
                 .child(EntityRawJson::new(
                     "group-dialog-raw-json",
-                    self.group.clone().unwrap_or(Value::Null),
+                    crate::entity::json::format_json_vars(
+                        &self.group.clone().unwrap_or(Value::Null),
+                    ),
                 ))
                 .into_any_element(),
             // `set_tab` only keeps the tabs `tabs` lists; anything else is the

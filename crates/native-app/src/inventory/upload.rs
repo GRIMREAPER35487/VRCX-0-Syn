@@ -18,11 +18,12 @@ use super::model::{Category, UploadTarget};
 use super::InventoryPage;
 use crate::dialogs::avatar::crop_dialog::{self, CropRequest, Done, UploadOptions};
 use crate::entity::actions::toast;
+use crate::entity::json::response_json;
 use crate::gallery::emoji::{
     build_emoji_upload_params, parse_emoji_upload_settings, EmojiUploadSettings,
 };
 use crate::gallery::model::{
-    prepend_unique, response_json, uploaded_record, validate_image_file, MAX_IMAGE_UPLOAD_BYTES,
+    prepend_unique, uploaded_record, validate_image_file, MAX_IMAGE_UPLOAD_BYTES,
 };
 
 /// `UPLOAD_TIMEOUT_MS`.
@@ -293,7 +294,7 @@ impl InventoryPage {
                         .await
                         .map_err(|_| "Upload timed out".to_string())?
                         .map_err(|e| e.to_string())?;
-                        response_json(response.status, &response.data, "")
+                        response_json(&response, "")
                     })
                     .await
                     .unwrap_or_else(|| Err(String::new())),

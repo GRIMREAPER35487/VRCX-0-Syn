@@ -134,24 +134,9 @@ fn store_presets(session: &Entity<Session>, presets: &[Preset], cx: &mut App) ->
 /// `unwrapVrchatResponse`'s failure: a non-2xx status or an `error` in
 /// the body, as its message.
 fn response_error(status: i32, data: &str) -> Option<String> {
-    let json = serde_json::from_str::<Value>(data).ok();
-    let api_error = json
-        .as_ref()
-        .and_then(|j| j.get("error"))
-        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&status) && api_error.is_none() {
-        return None;
-    }
-    Some(
-        api_error
-            .and_then(|e| {
-                e.as_str()
-                    .map(str::to_string)
-                    .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
-            })
-            .filter(|m| !m.trim().is_empty())
-            .unwrap_or_default(),
-    )
+    crate::entity::json::parse_response(status, data)
+        .err()
+        .map(Option::unwrap_or_default)
 }
 
 /// `saveCurrentUserPatch` (`useFriendsSidebarActions`): sends `patch`

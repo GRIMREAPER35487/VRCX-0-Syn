@@ -35,7 +35,7 @@ use super::style::{
     exhibit, face, hours, option_segmented, option_toggle, rank_row, thumb, Act, ExhibitSpec,
     RankRow,
 };
-use super::{activity_empty, loading, no_history, week_start_index, ActivityPage};
+use super::{activity_empty, loading, no_history, ActivityPage};
 use crate::entity::actions::{self, AvatarTarget, WorldTarget};
 use crate::entity::hover_card::UserHoverCard;
 use crate::entity::text::date_prefs;
@@ -553,7 +553,7 @@ impl ActivityPage {
         let (width, probe) = measured("act-heat-width", window, cx);
         let plot = (width - LEFT - RIGHT).max(0.);
         let cell = plot / 24.;
-        let week_start = week_start_index(self.session.read(cx));
+        let week_start = self.session.read(cx).week_start_index();
         let unit = t("view.activity.unit.minutes", cx).to_string();
         let day_names: Vec<String> = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"]
             .iter()

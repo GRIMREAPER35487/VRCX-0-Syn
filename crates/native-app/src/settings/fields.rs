@@ -259,6 +259,20 @@ impl RenderOnce for Row {
 
 // ------------------------------------------------------------ Row helpers
 
+/// A click handler that resets `key` to its default.
+pub fn reset_to(prefs: &Prefs, key: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
+    let prefs = prefs.clone();
+    move |_, cx| prefs.reset(key, cx)
+}
+
+/// `(value, i18n key)` pairs as select options with translated labels.
+pub fn options(items: &[(&str, &str)], cx: &App) -> Vec<(String, SharedString)> {
+    items
+        .iter()
+        .map(|(value, key)| (value.to_string(), t(key, cx)))
+        .collect()
+}
+
 fn control_id(setting_id: &'static str) -> ElementId {
     (ElementId::from(setting_id), "control").into()
 }
