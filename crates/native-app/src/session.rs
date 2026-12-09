@@ -1068,7 +1068,7 @@ impl Session {
         if let Some(endpoint) = payload.get("endpoint").and_then(Value::as_str) {
             self.endpoint = endpoint.to_string();
         }
-        self.phase_snapshot = payload.clone();
+        self.phase_snapshot = kept_phase(payload);
     }
 
     /// `authenticatedSessionProjection` / the combined snapshot's
@@ -1738,10 +1738,94 @@ impl Session {
     }
 }
 
+/// The fields of a friend record the pages read from
+/// `phase_snapshot.friendBaseline.snapshot.friendsById` (the friend list's
+/// extra columns, the instance widget's platform, trust and languages).
+const KEPT_FRIEND_FIELDS: [&str; 17] = [
+    "id",
+    "$friendNumber",
+    "friendNumber",
+    "memo",
+    "$memo",
+    "$trustLevel",
+    "$trustClass",
+    "$trustSortNum",
+    "$languages",
+    "languages",
+    "language",
+    "tags",
+    "bio",
+    "bioLinks",
+    "note",
+    "date_joined",
+    "$platform",
+];
+
+/// What `phase_snapshot` keeps of a phase payload: `updatedAt`, the
+/// favourites baseline, and each friend record cut to [`KEPT_FRIEND_FIELDS`].
+/// The rest (presence, full profiles, the friend baseline's other parts) is
+/// already in the typed roster, and keeping the whole payload held a second
+/// copy of every friend for the session.
+fn kept_phase(payload: &Value) -> Value {
+    let mut kept = serde_json::Map::new();
+    for key in ["updatedAt", "favoritesBaseline"] {
+        if let Some(value) = payload.get(key) {
+            kept.insert(key.to_string(), value.clone());
+        }
+    }
+    if let Some(friends) = payload
+        .pointer("/friendBaseline/snapshot/friendsById")
+        .and_then(Value::as_object)
+    {
+        let friends: serde_json::Map<String, Value> = friends
+            .iter()
+            .map(|(id, record)| {
+                let cut: serde_json::Map<String, Value> = KEPT_FRIEND_FIELDS
+                    .iter()
+                    .filter_map(|field| record.get(*field).map(|v| (field.to_string(), v.clone())))
+                    .collect();
+                (id.clone(), Value::Object(cut))
+            })
+            .collect();
+        kept.insert(
+            "friendBaseline".to_string(),
+            serde_json::json!({ "snapshot": { "friendsById": friends } }),
+        );
+    }
+    Value::Object(kept)
+}
+
 #[cfg(test)]
 mod event_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn kept_phase_cuts_friend_records_and_drops_the_rest() {
+        let payload = json!({
+            "updatedAt": "2026-12-08T00:00:00Z",
+            "presenceById": { "usr_a": { "status": "active" } },
+            "favoritesBaseline": { "snapshot": { "favoriteWorldGroups": [{ "name": "g" }] } },
+            "friendBaseline": { "snapshot": {
+                "order": ["usr_a"],
+                "friendsById": { "usr_a": {
+                    "id": "usr_a", "bio": "hi", "$platform": "standalonewindows",
+                    "tags": ["language_eng"], "currentAvatarImageUrl": "https://x/big",
+                    "statusDescription": "busy"
+                } }
+            } }
+        });
+        let kept = kept_phase(&payload);
+        assert_eq!(kept["updatedAt"], payload["updatedAt"]);
+        assert_eq!(kept["favoritesBaseline"], payload["favoritesBaseline"]);
+        assert!(kept.get("presenceById").is_none());
+        assert!(kept.pointer("/friendBaseline/snapshot/order").is_none());
+        let record = &kept["friendBaseline"]["snapshot"]["friendsById"]["usr_a"];
+        assert_eq!(
+            record,
+            &json!({ "id": "usr_a", "bio": "hi", "$platform": "standalonewindows", "tags": ["language_eng"] })
+        );
+    }
 
     #[test]
     fn mark_all_progress_only_updates_while_running() {

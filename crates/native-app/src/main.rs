@@ -52,6 +52,11 @@ mod sidepanel_groups;
 mod sidepanel_self;
 mod sidepanel_tabs;
 mod themes;
+
+/// mimalloc instead of the Windows heap: the app frees a lot in bursts
+/// (images, JSON pages) and the system heap keeps most of it reserved.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod tools;
 mod vrchat_log;
 
@@ -97,6 +102,7 @@ fn main() {
                 .with_fetch(std::sync::Arc::new(backend.clone()))
                 .with_disk_cache(backend.image_cache_dir.clone())
                 .install(cx);
+            themes::wallpaper::start_trim(cx);
             let session = cx.new(|_| Session::default());
             Session::start(&session, backend.clone(), events, cx);
             let bounds = Bounds {

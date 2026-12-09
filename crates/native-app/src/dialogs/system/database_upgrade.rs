@@ -1132,7 +1132,9 @@ fn indeterminate_progress(id: &'static str, cx: &App) -> AnyElement {
                 .bg(p.get("primary"))
                 .with_animation(
                     id,
-                    Animation::new(Duration::from_millis(1500)).repeat(),
+                    Animation::new(Duration::from_millis(1500))
+                        .repeat()
+                        .with_max_fps(vrcx_0_native_kit::components::LOOP_FPS),
                     |el, delta| el.left(relative(-0.4 + delta * 1.4)),
                 ),
         )

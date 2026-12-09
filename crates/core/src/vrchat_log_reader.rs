@@ -168,13 +168,25 @@ pub fn parse_log_document(file_name: &str, content: &str) -> ParsedLogDocument {
 
 pub fn parse_log_entries(file_name: &str, content: &str) -> Vec<LogEntry> {
     let mut entries = Vec::new();
+    for_each_log_entry(file_name, content.lines(), |entry| entries.push(entry));
+    entries
+}
+
+/// [`parse_log_entries`] one entry at a time, over the file's lines (line
+/// endings stripped), so a large log never has to sit in memory whole.
+pub fn for_each_log_entry<L: AsRef<str>>(
+    file_name: &str,
+    lines: impl IntoIterator<Item = L>,
+    mut each: impl FnMut(LogEntry),
+) {
     let mut current: Option<LogEntry> = None;
 
-    for (index, line) in content.lines().enumerate() {
+    for (index, line) in lines.into_iter().enumerate() {
+        let line = line.as_ref();
         let line_number = u32::try_from(index).unwrap_or(u32::MAX).saturating_add(1);
         if let Some((timestamp, level, message)) = parse_log_header(line) {
             if let Some(entry) = current.take() {
-                entries.push(entry);
+                each(entry);
             }
             current = Some(LogEntry {
                 timestamp,
@@ -197,9 +209,8 @@ pub fn parse_log_entries(file_name: &str, content: &str) -> Vec<LogEntry> {
     }
 
     if let Some(entry) = current {
-        entries.push(entry);
+        each(entry);
     }
-    entries
 }
 
 pub(crate) fn parse_log_header(line: &str) -> Option<(String, String, String)> {

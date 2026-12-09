@@ -683,7 +683,9 @@ fn status_dot(
         .child(dot)
         .with_animation(
             SharedString::from(format!("{id}-pulse")),
-            Animation::new(Duration::from_secs(2)).repeat(),
+            Animation::new(Duration::from_secs(2))
+                .repeat()
+                .with_max_fps(vrcx_0_native_kit::components::SLOW_LOOP_FPS),
             |el, delta| el.opacity((delta * std::f32::consts::TAU).cos() * 0.25 + 0.75),
         )
         .into_any_element()
@@ -1711,7 +1713,9 @@ impl Shell {
             phase => {
                 let animation = Animation::new(Duration::from_millis(SYNC_CYCLE_MS));
                 let animation = if phase == SyncPhase::Syncing {
-                    animation.repeat()
+                    animation
+                        .repeat()
+                        .with_max_fps(vrcx_0_native_kit::components::SLOW_LOOP_FPS)
                 } else {
                     animation
                 };

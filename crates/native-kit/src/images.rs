@@ -47,8 +47,15 @@ pub trait ImageFetch: Send + Sync {
 
 /// Images kept decoded in memory by default.
 pub const MEMORY_LIMIT: usize = 400;
-/// Decoded bytes kept in memory by default.
-pub const MEMORY_BUDGET: usize = 160 * 1024 * 1024;
+/// Decoded bytes kept in memory by default. Images on screen are never
+/// dropped, so a page that shows more than this still draws them all.
+pub const MEMORY_BUDGET: usize = 64 * 1024 * 1024;
+/// Images not drawn for this long are dropped by the idle trim, so leaving
+/// an image-heavy page gives its memory (and GPU textures) back even when
+/// nothing new loads. The disk cache makes bringing them back cheap.
+pub const IDLE_KEEP: Duration = Duration::from_secs(60);
+/// How often the idle trim runs.
+const TRIM_EVERY: Duration = Duration::from_secs(15);
 /// Images drawn this recently are never evicted (they are on screen).
 pub const RECENT: Duration = Duration::from_secs(2);
 /// Decode sizes, in device pixels: a hint rounds up to the next one.
@@ -137,9 +144,20 @@ impl RemoteImages {
         self
     }
 
-    /// Installs the store as the global the image elements use.
+    /// Installs the store as the global the image elements use, and starts
+    /// the idle trim ([`IDLE_KEEP`]).
     pub fn install(self, cx: &mut App) {
         cx.set_global(self);
+        // An idle window does not redraw, so images on screen would look
+        // unused: one forced redraw first marks everything on screen as drawn
+        // (a minimized window draws nothing, so its images go, as they should).
+        cx.spawn(async move |cx| loop {
+            cx.background_executor().timer(TRIM_EVERY).await;
+            cx.update(|cx| cx.refresh_windows());
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            cx.update(|cx| trim_unused(IDLE_KEEP, cx));
+        })
+        .detach();
     }
 
     /// Decoded images in memory now.
@@ -358,6 +376,39 @@ fn evict(cx: &mut App) {
         }
         count -= 1;
         total -= bytes;
+    }
+    for image in dropped {
+        cx.drop_image(image, None);
+    }
+}
+
+/// Drops every decoded image (and its silhouette) not drawn in the last
+/// `keep`, whatever the limits: the eviction above only runs when a new image
+/// arrives, so without this a page left behind keeps its images for good.
+pub fn trim_unused(keep: Duration, cx: &mut App) {
+    let Some(images) = cx.try_global::<RemoteImages>() else {
+        return;
+    };
+    let stale: Vec<Key> = images
+        .entries
+        .iter()
+        .filter_map(|(key, entry)| match entry {
+            Entry::Ready { drawn_at, .. } if drawn_at.elapsed() >= keep => Some(key.clone()),
+            _ => None,
+        })
+        .collect();
+    if stale.is_empty() {
+        return;
+    }
+    let images = cx.global_mut::<RemoteImages>();
+    let mut dropped = Vec::new();
+    for key in stale {
+        if let Some(Entry::Ready { image, .. }) = images.entries.remove(&key) {
+            dropped.push(image);
+        }
+        if let Some(white) = images.silhouettes.remove(&key) {
+            dropped.push(white);
+        }
     }
     for image in dropped {
         cx.drop_image(image, None);

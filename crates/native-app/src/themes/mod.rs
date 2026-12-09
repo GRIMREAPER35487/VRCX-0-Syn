@@ -30,7 +30,7 @@ mod logic;
 pub(crate) use logic::{PROFILE_BACKGROUND_ASSET_URL, PROFILE_BACKGROUND_FILES};
 pub mod update;
 mod view;
-mod wallpaper;
+pub mod wallpaper;
 
 pub use apply::{background_layer, frost_layer, main_content_background_layer, surface};
 

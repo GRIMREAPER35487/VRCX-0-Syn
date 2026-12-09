@@ -456,9 +456,55 @@ pub struct Processed {
     slots: HashMap<ProcKey, Slot>,
     /// Ready keys, least recently used first.
     order: VecDeque<ProcKey>,
+    /// When each ready copy was last asked for: one unused for
+    /// [`vrcx_0_native_kit::images::IDLE_KEEP`] (an old window size, a theme
+    /// left behind) is dropped.
+    used: HashMap<ProcKey, std::time::Instant>,
 }
 
 impl Global for Processed {}
+
+/// Runs [`drop_stale`] every 15 s, so copies go even once no wallpaper is
+/// drawn at all (a theme without one). Call once at startup.
+pub fn start_trim(cx: &mut App) {
+    cx.spawn(async move |cx| loop {
+        cx.background_executor()
+            .timer(std::time::Duration::from_secs(15))
+            .await;
+        cx.update(drop_stale);
+    })
+    .detach();
+}
+
+/// Drops the processed copies nobody asked for in
+/// [`vrcx_0_native_kit::images::IDLE_KEEP`].
+fn drop_stale(cx: &mut App) {
+    if !cx.has_global::<Processed>() {
+        return;
+    }
+    let store = cx.global_mut::<Processed>();
+    let keep = vrcx_0_native_kit::images::IDLE_KEEP;
+    let stale: Vec<ProcKey> = store
+        .used
+        .iter()
+        .filter(|(_, at)| at.elapsed() >= keep)
+        .map(|(key, _)| key.clone())
+        .collect();
+    if stale.is_empty() {
+        return;
+    }
+    let mut dropped = Vec::new();
+    for key in stale {
+        store.used.remove(&key);
+        store.order.retain(|k| *k != key);
+        if let Some(Slot::Ready(image)) = store.slots.remove(&key) {
+            dropped.push(image);
+        }
+    }
+    for image in dropped {
+        cx.drop_image(image, None);
+    }
+}
 
 /// Ready copies kept (a window-sized BGRA image is 4-16 MB).
 const KEEP: usize = 6;
@@ -495,10 +541,12 @@ pub fn wallpaper_pixels(
             .blurs()
             .then(|| ((view.0 / 32.).round() as u32, (view.1 / 32.).round() as u32)),
     };
+    drop_stale(cx);
     let store = cx.global_mut::<Processed>();
     match store.slots.get(&key) {
         Some(Slot::Ready(image)) => {
             let image = image.clone();
+            store.used.insert(key.clone(), std::time::Instant::now());
             let touched = store
                 .order
                 .iter()
@@ -533,9 +581,11 @@ pub fn wallpaper_pixels(
                         Some(frame) => {
                             let image = Arc::new(RenderImage::new(vec![frame]));
                             store.slots.insert(key.clone(), Slot::Ready(image));
+                            store.used.insert(key.clone(), std::time::Instant::now());
                             store.order.push_back(key);
                             while store.order.len() > KEEP {
                                 if let Some(old) = store.order.pop_front() {
+                                    store.used.remove(&old);
                                     if let Some(Slot::Ready(image)) = store.slots.remove(&old) {
                                         dropped.push(image);
                                     }

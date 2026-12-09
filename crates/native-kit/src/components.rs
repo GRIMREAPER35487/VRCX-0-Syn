@@ -1395,12 +1395,21 @@ pub fn spinner(id: impl Into<ElementId>, cx: &App) -> impl IntoElement {
     spinner_sized(id, 16., theme(cx).palette().get("foreground"))
 }
 
+/// Redraws a second for a looping animation (a spinner turning): each
+/// frame of a loop re-renders the whole window, so a spinner left on screen
+/// must not run at the display's refresh rate.
+pub const LOOP_FPS: f32 = 30.;
+/// Redraws a second for a slow fade loop (skeleton pulse, a blinking dot).
+pub const SLOW_LOOP_FPS: f32 = 12.;
+
 /// [`spinner`] at another size (`size-3`, `size-5`) or colour (it takes
 /// `currentColor` on the web: muted inside muted text).
 pub fn spinner_sized(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
     icon("loader-circle", size, color).with_animation(
         id,
-        Animation::new(Duration::from_secs(1)).repeat(),
+        Animation::new(Duration::from_secs(1))
+            .repeat()
+            .with_max_fps(LOOP_FPS),
         |svg, delta| svg.with_transformation(Transformation::rotate(percentage(delta))),
     )
 }
@@ -1427,7 +1436,9 @@ pub fn skeleton(
 pub fn skeleton_box(id: impl Into<ElementId>, el: Div, cx: &App) -> impl IntoElement {
     el.bg(theme(cx).palette().get("muted")).with_animation(
         id,
-        Animation::new(Duration::from_secs(2)).repeat(),
+        Animation::new(Duration::from_secs(2))
+            .repeat()
+            .with_max_fps(SLOW_LOOP_FPS),
         |el, delta| {
             // cubic-bezier(.4,0,.6,1) 0%,100% opacity 1; 50% opacity .5
             let wave = (delta * std::f32::consts::TAU).cos() * 0.25 + 0.75;

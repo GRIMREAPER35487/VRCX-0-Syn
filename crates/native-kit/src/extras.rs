@@ -664,7 +664,9 @@ impl RenderOnce for InputOtp {
                                 .bg(p.get("foreground"))
                                 .with_animation(
                                     "otp-caret",
-                                    Animation::new(Duration::from_millis(1250)).repeat(),
+                                    Animation::new(Duration::from_millis(1250))
+                                        .repeat()
+                                        .with_max_fps(crate::components::SLOW_LOOP_FPS),
                                     |el, t| el.opacity(caret_opacity(t)),
                                 ),
                         )

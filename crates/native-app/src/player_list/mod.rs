@@ -66,6 +66,8 @@ const LAYOUT_KEY: &str = "VRCX_nativePlayerListState";
 const CLOCK_MS: u64 = 30_000;
 /// How many lookups run at once.
 const PARALLEL: usize = 3;
+/// Fetched profiles kept before only the current players' are.
+const PROFILE_KEEP: usize = 200;
 /// `PLAYER_LIST_COLUMN_IDS` (then `note`).
 const COLUMN_IDS: [&str; 11] = [
     "avatar",
@@ -708,6 +710,7 @@ impl PlayerListPage {
                         }
                         page.context = context;
                         page.players = players;
+                        page.prune_profiles();
                         page.load = Load::Ready;
                         page.detail = if page.context.player_facts_known == Some(true) {
                             "Current instance roster is ready.".into()
@@ -921,6 +924,19 @@ impl PlayerListPage {
             });
         }
         cx.notify();
+    }
+
+    /// Keeps the fetched profiles from growing with every player met all
+    /// night: past [`PROFILE_KEEP`] only the current players' stay (the
+    /// others are fetched again if they come back).
+    fn prune_profiles(&mut self) {
+        if self.profiles.len() <= PROFILE_KEEP {
+            return;
+        }
+        let here: HashSet<&str> = self.players.iter().map(|p| p.user_id.trim()).collect();
+        self.profiles.retain(|id, _| here.contains(id.as_str()));
+        self.profile_requested
+            .retain(|id| here.contains(id.as_str()));
     }
 
     /// `usePlayerListProfileData`: each player's profile, three at a time.

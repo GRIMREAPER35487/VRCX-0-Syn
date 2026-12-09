@@ -35,7 +35,11 @@ impl Backend {
     /// `start_host_services`) and returns it with its event stream.
     pub fn boot() -> Result<(Self, mpsc::UnboundedReceiver<Event>), String> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        // The workspace's thread policy (2-8 workers, 64 blocking), as
+        // `src-tauri` uses: tokio's default is a worker per logical CPU.
         let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(vrcx_0_application_core::recommended_tokio_worker_threads())
+            .max_blocking_threads(vrcx_0_application_core::recommended_tokio_max_blocking_threads())
             .thread_name("vrcx-0-native-runtime")
             .enable_all()
             .build()
