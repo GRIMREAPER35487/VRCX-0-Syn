@@ -1314,7 +1314,14 @@ impl RenderOnce for EntityInfoBlock {
         let group: SharedString = format!("info-item-{:?}", self.id).into();
         let body = if self.children.is_empty() {
             let has_hint = self.hint.is_some();
+            // `items-baseline` of the value (mono values are `text-xs`) and the hint.
+            let value_size = if self.mono { text::XS } else { text::SM };
+            let margins = crate::theme::baseline_margins(
+                &[(value_size, text::SM * 1.375), (text::XS, text::XS_LINE)],
+                cx,
+            );
             let value = div()
+                .mt(px(margins[0]))
                 .text_color(p.get("content-secondary"))
                 .text_size(px(text::SM))
                 .line_height(snug(text::SM))
@@ -1334,12 +1341,13 @@ impl RenderOnce for EntityInfoBlock {
             div()
                 .flex()
                 .min_w_0()
-                .items_baseline()
+                .items_start()
                 .gap(px(6.))
                 .child(value)
                 .when_some(self.hint, |el, hint| {
                     el.child(
                         text_xs(div())
+                            .mt(px(margins[1]))
                             .min_w_0()
                             .truncate()
                             .text_color(p.get("content-tertiary"))

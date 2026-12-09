@@ -268,7 +268,7 @@ impl Render for HeartRateCard {
                 div()
                     .flex_none()
                     .flex()
-                    .items_baseline()
+                    .items_start()
                     .text_size(px(20.))
                     .line_height(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -276,6 +276,10 @@ impl Render for HeartRateCard {
                     .child(
                         div()
                             .ml(px(4.))
+                            .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                &[(20., 20.), (text::XS, text::XS_LINE)],
+                                cx,
+                            )[1]))
                             .text_size(px(text::XS))
                             .line_height(px(text::XS_LINE))
                             .font_weight(FontWeight::NORMAL)

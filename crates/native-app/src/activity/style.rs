@@ -128,7 +128,7 @@ pub(super) fn exhibit(
             div()
                 .mt(px(6.))
                 .flex()
-                .items_baseline()
+                .items_start()
                 .gap(px(6.))
                 .child(
                     div()
@@ -141,7 +141,12 @@ pub(super) fn exhibit(
                 )
                 .children(spec.unit.map(|unit| {
                     div()
+                        .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                            &[(44., 46.), (text::BASE, text::BASE_LINE)],
+                            cx,
+                        )[1]))
                         .text_size(px(text::BASE))
+                        .line_height(px(text::BASE_LINE))
                         .text_color(muted)
                         .child(unit)
                 })),

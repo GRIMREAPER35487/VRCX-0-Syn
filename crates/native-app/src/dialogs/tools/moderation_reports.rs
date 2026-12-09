@@ -521,10 +521,23 @@ fn row(ix: usize, report: &Report, cx: &App) -> AnyElement {
                     div()
                         .flex()
                         .min_w_0()
-                        .items_baseline()
+                        .items_start()
                         .gap(px(12.))
-                        .child(label)
-                        .children(date),
+                        .child(
+                            div()
+                                .min_w_0()
+                                .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                    &[(text::SM, text::SM_LINE), (text::XS, text::XS_LINE)],
+                                    cx,
+                                )[0]))
+                                .child(label),
+                        )
+                        .children(date.map(|d| {
+                            d.mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                &[(text::SM, text::SM_LINE), (text::XS, text::XS_LINE)],
+                                cx,
+                            )[1]))
+                        })),
                 )
                 .child(line(summary, p.get("muted-foreground")))
                 .children(description),

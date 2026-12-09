@@ -617,7 +617,7 @@ impl GroupCalendarDialog {
             .child(
                 div()
                     .flex()
-                    .items_baseline()
+                    .items_start()
                     .gap(px(8.))
                     .px(px(4.))
                     .child(
@@ -629,6 +629,10 @@ impl GroupCalendarDialog {
                     )
                     .child(
                         div()
+                            .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                &[(text::SM, text::SM_LINE), (text::XS, text::XS_LINE)],
+                                cx,
+                            )[1]))
                             .text_size(px(text::XS))
                             .line_height(px(text::XS_LINE))
                             .text_color(p.get("muted-foreground"))

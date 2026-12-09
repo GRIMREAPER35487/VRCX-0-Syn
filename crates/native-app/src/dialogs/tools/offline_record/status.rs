@@ -167,19 +167,25 @@ impl OfflineRecordDialog {
                     .child(
                         div()
                             .flex()
-                            .items_baseline()
+                            .items_start()
                             .gap(px(8.))
                             .child(
                                 div()
                                     .truncate()
                                     .text_size(px(text::SM))
+                                    .line_height(px(text::SM_LINE))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(address.to_string()),
                             )
                             .children(status.map(|s| {
                                 div()
                                     .flex_none()
+                                    .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                        &[(text::SM, text::SM_LINE), (text::XS, text::XS_LINE)],
+                                        cx,
+                                    )[1]))
                                     .text_size(px(text::XS))
+                                    .line_height(px(text::XS_LINE))
                                     .text_color(muted)
                                     .child(format!("v{}", s.logger_version))
                             }))
@@ -187,7 +193,12 @@ impl OfflineRecordDialog {
                                 || {
                                     div()
                                         .flex_none()
+                                        .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                            &[(text::SM, text::SM_LINE), (text::XS, text::XS_LINE)],
+                                            cx,
+                                        )[1]))
                                         .text_size(px(text::XS))
+                                        .line_height(px(text::XS_LINE))
                                         .text_color(muted)
                                         .child(t("offline_record.update.up_to_date", cx))
                                 },

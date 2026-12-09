@@ -130,13 +130,14 @@ impl ScreenshotMetadataPage {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .items_baseline()
+                    .items_start()
                     .gap(px(8.))
                     .px(px(4.))
                     .child(
                         div()
                             .truncate()
                             .text_size(px(text::SM))
+                            .line_height(px(text::SM_LINE))
                             .font_weight(FontWeight::MEDIUM)
                             .child(
                                 self.metadata
@@ -150,7 +151,12 @@ impl ScreenshotMetadataPage {
                         d.child(
                             div()
                                 .flex_none()
+                                .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                    &[(text::SM, text::SM_LINE), (text::XS, text::XS_LINE)],
+                                    cx,
+                                )[1]))
                                 .text_size(px(text::XS))
+                                .line_height(px(text::XS_LINE))
                                 .text_color(p.get("muted-foreground"))
                                 .font_features(vrcx_0_native_kit::theme::text_features(&["tnum"]))
                                 .child(position),

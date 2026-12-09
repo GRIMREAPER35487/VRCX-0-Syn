@@ -677,7 +677,7 @@ impl ActivityPage {
         let (foreground, muted) = (p.get("foreground"), p.get("muted-foreground"));
         let header = div()
             .flex()
-            .items_baseline()
+            .items_start()
             .gap(px(12.))
             .mb(px(16.))
             .py(px(10.))
@@ -693,6 +693,10 @@ impl ActivityPage {
             )
             .child(
                 div()
+                    .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                        &[(text::SM, text::SM_LINE), (text::XS, text::XS_LINE)],
+                        cx,
+                    )[1]))
                     .text_size(px(text::XS))
                     .line_height(px(text::XS_LINE))
                     .text_color(muted)

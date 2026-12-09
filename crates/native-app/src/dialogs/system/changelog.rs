@@ -262,26 +262,34 @@ fn section_view(
             div()
                 .flex()
                 .flex_wrap()
-                .items_baseline()
+                .items_start()
                 .gap(px(8.))
                 .child(
                     div()
                         .text_size(px(text::BASE))
+                        .line_height(px(text::BASE_LINE))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(section.release.canonical_version.clone()),
                 )
                 .when(!published.is_empty(), |el| {
                     el.child(
                         div()
+                            .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                &[(text::BASE, text::BASE_LINE), (text::XS, text::XS_LINE)],
+                                cx,
+                            )[1]))
                             .text_size(px(text::XS))
+                            .line_height(px(text::XS_LINE))
                             .text_color(p.get("muted-foreground"))
                             .child(published),
                     )
                 })
                 .when(is_current, |el| {
                     el.child(
-                        Badge::new(t("dialog.change_log.current_version", cx))
-                            .variant(BadgeVariant::Secondary),
+                        div().self_center().child(
+                            Badge::new(t("dialog.change_log.current_version", cx))
+                                .variant(BadgeVariant::Secondary),
+                        ),
                     )
                 }),
         )

@@ -692,11 +692,15 @@ impl ActivityPage {
                 div()
                     .mt(px(12.))
                     .flex()
-                    .items_baseline()
+                    .items_start()
                     .justify_between()
                     .gap(px(12.))
                     .child(
                         div()
+                            .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                &[(20., 26.), (text::BASE, text::BASE_LINE)],
+                                cx,
+                            )[0]))
                             .min_w_0()
                             .truncate()
                             .text_size(px(20.))
@@ -708,16 +712,26 @@ impl ActivityPage {
                     .child(
                         div()
                             .flex_none()
+                            .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                &[(20., 26.), (text::BASE, text::BASE_LINE)],
+                                cx,
+                            )[1]))
                             .flex()
-                            .items_baseline()
+                            .items_start()
                             .font_features(text_features(&["tnum"]))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(text::BASE))
+                            .line_height(px(text::BASE_LINE))
                             .text_color(foreground)
                             .child(hours(lead.minutes as f64))
                             .child(
                                 div()
+                                    .mt(px(vrcx_0_native_kit::theme::baseline_margins(
+                                        &[(text::BASE, text::BASE_LINE), (text::XS, text::XS_LINE)],
+                                        cx,
+                                    )[1]))
                                     .text_size(px(text::XS))
+                                    .line_height(px(text::XS_LINE))
                                     .font_weight(FontWeight::NORMAL)
                                     .text_color(muted)
                                     .child(hours_unit.clone()),
