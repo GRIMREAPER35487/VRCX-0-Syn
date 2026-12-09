@@ -147,11 +147,12 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
             let Some(target) = PENDING.take_for_owner(&owner) else {
                 return;
             };
-            let Some(handle) = cx.windows().into_iter().next() else {
+            // `show_main_window_for_desktop_notification` (built again when
+            // background mode destroyed it).
+            super::window_control::reveal(cx);
+            let Some(handle) = super::main_window::current(cx) else {
                 return;
             };
-            // `show_main_window_for_desktop_notification`.
-            super::window_control::reveal(handle, cx);
             let _ = handle.update(cx, |_, window, cx| open_target(target, window, cx));
         });
     })

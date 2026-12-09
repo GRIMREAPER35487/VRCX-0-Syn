@@ -756,14 +756,11 @@ impl Shell {
                             "component.app_status_bar.toast.failed_to_start_background_mode",
                             cx,
                         );
-                        move |window, cx| {
+                        move |_, cx| {
                             let Some(backend) = session.read(cx).backend.clone() else {
                                 return;
                             };
-                            let ctx = crate::platform::Ctx {
-                                backend,
-                                window: window.window_handle(),
-                            };
+                            let ctx = crate::platform::Ctx { backend };
                             let (toaster, failed) = (toaster.clone(), failed.clone());
                             crate::platform::tray::start_background_then(
                                 &ctx,

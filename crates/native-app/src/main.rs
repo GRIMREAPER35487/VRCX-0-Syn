@@ -108,28 +108,38 @@ fn main() {
                 size: size(px(1550.), px(910.)),
             };
             // Created hidden, so no black frame shows while the pages build;
-            // `platform::init` shows it once the first frame is drawn.
-            let main_window = cx
-                .open_window(
-                    WindowOptions {
-                        show: false,
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        titlebar: Some(TitlebarOptions {
-                            title: Some("VRCX-0".into()),
-                            appears_transparent: true,
+            // `platform::init` shows it once the first frame is drawn. Built
+            // again, where it was, after background mode destroyed it.
+            let build_session = session.clone();
+            let build: platform::main_window::Builder =
+                std::rc::Rc::new(move |restore: Option<WindowBounds>, cx: &mut App| {
+                    let session = build_session.clone();
+                    cx.open_window(
+                        WindowOptions {
+                            show: false,
+                            window_bounds: Some(restore.unwrap_or(WindowBounds::Windowed(bounds))),
+                            titlebar: Some(TitlebarOptions {
+                                title: Some("VRCX-0".into()),
+                                appears_transparent: true,
+                                ..Default::default()
+                            }),
                             ..Default::default()
-                        }),
-                        ..Default::default()
-                    },
-                    |window, cx| app_window::build(&session, window, cx),
-                )
-                .expect("window");
+                        },
+                        |window, cx| app_window::build(&session, window, cx),
+                    )
+                    .map_err(|error| tracing::warn!(%error, "failed to open the main window"))
+                    .ok()
+                    .map(Into::into)
+                });
+            let main_window = build(None, cx).expect("window");
+            platform::main_window::install(main_window, build, cx);
             // Tray, close to tray, start minimized, autostart, deep links.
-            platform::init(&session, &backend, main_window.into(), cx);
+            platform::init(&session, &backend, main_window, cx);
             // Notification sync, unseen dots, desktop toast clicks, cooldowns.
             notifications::install(&session, cx);
             cx.on_window_closed(|cx, _| {
-                if cx.windows().is_empty() {
+                // Background mode destroys the window without quitting.
+                if cx.windows().is_empty() && !platform::main_window::is_destroyed() {
                     cx.quit();
                 }
             })

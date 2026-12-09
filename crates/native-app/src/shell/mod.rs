@@ -145,7 +145,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         sync_table_density(&session, cx);
-        crate::themes::apply::init(&session, cx);
+        // Once per app: a main window built again after background mode
+        // reuses the session the theme runtime already observes.
+        static THEME_INIT: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !THEME_INIT.swap(true, std::sync::atomic::Ordering::AcqRel) {
+            crate::themes::apply::init(&session, cx);
+        }
         cx.observe(&session, |shell, session, cx| {
             sync_table_density(&session, cx);
             // `CommunityThemeUpdateToastHost` follows the theme state.
@@ -156,6 +162,18 @@ impl Shell {
         .detach();
         // The tray's Game isolation item, when off, opens the status bar's
         // card (`gameIsolationConfirmRequested`).
+        // `capture_background_resume_route`: the page a destroyed main
+        // window comes back on.
+        let route_shell = cx.weak_entity();
+        cx.set_global(crate::platform::main_window::RouteReader(std::rc::Rc::new(
+            move |cx| {
+                route_shell
+                    .upgrade()
+                    .map(|shell| shell.read(cx).route.clone())
+            },
+        )));
+        let route =
+            crate::platform::main_window::take_resume_route(cx).unwrap_or_else(|| "feed".into());
         let isolation_shell = cx.weak_entity();
         crate::platform::hooks::set_game_isolation_confirm(
             move |_, cx| {
@@ -224,7 +242,7 @@ impl Shell {
             activation: None,
             route_open: HashMap::new(),
             route_open_requested: false,
-            route: "feed".into(),
+            route,
             sidebar_last_route: SharedString::default(),
             wheel_zoom: Default::default(),
             wheel_clock: std::time::Instant::now(),

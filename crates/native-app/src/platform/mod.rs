@@ -34,6 +34,7 @@ pub mod deep_link;
 pub mod desktop_notifier;
 pub mod idle_memory;
 pub mod launch;
+pub mod main_window;
 pub mod notification_activation;
 pub mod sidebar_mode;
 pub mod single_instance;
@@ -116,11 +117,11 @@ pub fn request_tray_refresh() {
     post(PlatformEvent::RefreshTray);
 }
 
-/// What the event handlers need.
+/// What the event handlers need. The main window is looked up when needed
+/// ([`main_window::current`]): background mode can destroy and rebuild it.
 #[derive(Clone)]
 pub struct Ctx {
     pub backend: Backend,
-    pub window: AnyWindowHandle,
 }
 
 /// Hooks into UI that lives in the shell.
@@ -194,19 +195,19 @@ fn handle_event(event: PlatformEvent, ctx: &Ctx, cx: &mut App) {
     match event {
         PlatformEvent::Focus => {
             FOREGROUND_REQUESTED.store(true, Ordering::Release);
-            window_control::reveal(ctx.window, cx);
+            window_control::reveal(cx);
         }
         PlatformEvent::Forwarded(args) => {
             FOREGROUND_REQUESTED.store(true, Ordering::Release);
             for url in LaunchArgs::parse(args).urls {
                 deep_link::queue(&url, cx);
             }
-            window_control::reveal(ctx.window, cx);
+            window_control::reveal(cx);
         }
         PlatformEvent::TrayMenu(id) => tray::handle_menu(&id, ctx, cx),
         PlatformEvent::TrayNotify(notify) => tray::set_notify(notify, cx),
         PlatformEvent::RefreshTray => refresh_tray(ctx, cx),
-        PlatformEvent::TrayShortcut => tray_shortcut::toggle_window(ctx, cx),
+        PlatformEvent::TrayShortcut => tray_shortcut::toggle_window(cx),
         PlatformEvent::TrayRealtimeInterrupted(interrupted) => {
             tray::set_realtime_interrupted(interrupted, cx)
         }
@@ -239,9 +240,7 @@ async fn startup(ctx: Ctx, launch: LaunchArgs, tray_available: bool, cx: &mut As
         FOREGROUND_REQUESTED.load(Ordering::Acquire),
     );
     cx.update(|cx| match action {
-        StartupWindowAction::None | StartupWindowAction::Minimize => {
-            window_control::reveal(ctx.window, cx)
-        }
+        StartupWindowAction::None | StartupWindowAction::Minimize => window_control::reveal(cx),
         StartupWindowAction::HideToTray { start_background } => {
             // `arm_background_delay`, else `start_background_mode_for_current_session`.
             if start_background {
@@ -268,7 +267,6 @@ pub fn init(session: &Entity<Session>, backend: &Backend, window: AnyWindowHandl
     let _ = BUS.set(sender);
     let ctx = Ctx {
         backend: backend.clone(),
-        window,
     };
 
     let tray_available = tray::install(cx);

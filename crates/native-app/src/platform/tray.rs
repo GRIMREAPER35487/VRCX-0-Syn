@@ -362,8 +362,9 @@ pub(super) fn start_background_reporting(
     cx.spawn(async move |cx| {
         let result = task.await.unwrap_or_else(|| Err(String::new()));
         cx.update(|cx| {
+            // Tauri destroys the window here (it rebuilds on the next show).
             if matches!(result, Ok(true)) {
-                window_control::hide();
+                super::main_window::destroy_for_background(cx);
             }
             super::refresh_tray(&ctx, cx);
             done(result, cx);
@@ -386,7 +387,7 @@ fn toggle_background(ctx: &Ctx, cx: &mut App) {
                     h.set_gui_backend_runtime_mode(GuiRuntimeMode::Foreground);
                 },
                 move |_, cx| {
-                    window_control::reveal(after.window, cx);
+                    window_control::reveal(cx);
                     super::refresh_tray(&after, cx);
                 },
             );
@@ -442,8 +443,10 @@ fn toggle_game_isolation(ctx: &Ctx, cx: &mut App) {
             if ask {
                 // `gameIsolationConfirmRequested`: the confirm lives in the
                 // status bar's game isolation card.
-                window_control::reveal(next.window, cx);
-                super::hooks::game_isolation_confirm(next.window, cx);
+                window_control::reveal(cx);
+                if let Some(window) = super::main_window::current(cx) {
+                    super::hooks::game_isolation_confirm(window, cx);
+                }
             }
             super::refresh_tray(&next, cx);
         },
@@ -477,7 +480,7 @@ fn engage_privacy_lock(ctx: &Ctx, cx: &mut App) {
             if engaged {
                 super::deep_link::clear(cx);
             } else {
-                window_control::reveal(next.window, cx);
+                window_control::reveal(cx);
             }
             super::refresh_tray(&next, cx);
         },
@@ -504,7 +507,7 @@ fn disable_community_theme(ctx: &Ctx, cx: &mut App) {
 /// `on_menu_event`.
 pub fn handle_menu(id: &str, ctx: &Ctx, cx: &mut App) {
     match id {
-        "tray-open" => window_control::reveal(ctx.window, cx),
+        "tray-open" => window_control::reveal(cx),
         "tray-toggle-background-mode" | "tray-stop-background-mode" => toggle_background(ctx, cx),
         // `toggle_sidebar_mode_from_tray` (`sidebarModeToggleRequested`).
         "tray-toggle-sidebar-mode" => super::sidebar_mode::toggle(cx),

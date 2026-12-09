@@ -1240,6 +1240,13 @@ pub fn blocked(cx: &App) -> bool {
 
 /// `initializeWindowDisplayMode` + `initializeWindowAlwaysOnTop` and the
 /// auto-hide hydration, once the main window is open.
+/// The main window was built again (background mode destroyed the old one).
+pub fn set_window(window: AnyWindowHandle, cx: &mut App) {
+    if cx.has_global::<ModeCtx>() {
+        cx.global_mut::<ModeCtx>().window = window;
+    }
+}
+
 pub fn init(session: &Entity<Session>, backend: &Backend, window: AnyWindowHandle, cx: &mut App) {
     let ctx = ModeCtx {
         session: session.clone(),

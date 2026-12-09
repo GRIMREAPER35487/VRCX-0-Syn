@@ -20,6 +20,8 @@ static PLACED: AtomicBool = AtomicBool::new(false);
 static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(false);
 /// The window is closing for good: the next close request goes through.
 static QUITTING: AtomicBool = AtomicBool::new(false);
+/// A tray icon exists (closing can hide to it), from the first [`register`].
+static TRAY_AVAILABLE: AtomicBool = AtomicBool::new(false);
 
 pub fn set_close_to_tray(enabled: bool) {
     CLOSE_TO_TRAY.store(enabled, Ordering::Release);
@@ -54,6 +56,9 @@ pub fn close_action(quitting: bool, close_to_tray: bool, tray_available: bool) -
 /// Registers the main window: remembers its handle and intercepts close
 /// requests. Returns whether the window was found.
 pub fn register(handle: AnyWindowHandle, tray_available: bool, cx: &mut App) -> bool {
+    TRAY_AVAILABLE.store(tray_available, Ordering::Release);
+    // A new window is created hidden: its first reveal lets GPUI show it.
+    PLACED.store(false, Ordering::Release);
     handle
         .update(cx, |_, window, cx| {
             if let Some(hwnd) = hwnd_of(window) {
@@ -78,6 +83,16 @@ pub fn register(handle: AnyWindowHandle, tray_available: bool, cx: &mut App) -> 
             });
         })
         .is_ok()
+}
+
+/// [`register`] for a main window built again after background mode.
+pub fn register_again(handle: AnyWindowHandle, cx: &mut App) {
+    register(handle, TRAY_AVAILABLE.load(Ordering::Acquire), cx);
+}
+
+/// The main window was destroyed: nothing to show, hide or ask about.
+pub fn forget() {
+    MAIN_HWND.store(0, Ordering::Release);
 }
 
 #[cfg(windows)]
@@ -123,8 +138,11 @@ pub fn hide() {
     }
 }
 
-/// `window.is_visible()`.
+/// `window.is_visible()` (a destroyed window is not).
 pub fn is_visible() -> bool {
+    if super::main_window::is_destroyed() {
+        return false;
+    }
     #[cfg(windows)]
     if let Some(hwnd) = hwnd() {
         use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
@@ -188,8 +206,12 @@ pub fn minimize() {
 }
 
 /// `present_main_window`: show, restore if minimized, focus. The first
-/// reveal of a window created hidden also lets GPUI place it.
-pub fn reveal(handle: AnyWindowHandle, cx: &mut App) {
+/// reveal of a window created hidden also lets GPUI place it. A window
+/// destroyed for background mode is built again first (`ensure_main_window`).
+pub fn reveal(cx: &mut App) {
+    let Some(handle) = super::main_window::ensure(cx) else {
+        return;
+    };
     // `sidebar_auto_hide::park(app, false)`.
     super::sidebar_mode::park(false);
     // `cancel_background_delay` in `present_main_window`.

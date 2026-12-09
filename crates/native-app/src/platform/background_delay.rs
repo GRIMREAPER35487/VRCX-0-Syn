@@ -136,10 +136,9 @@ fn arm(ctx: &Ctx, cx: &mut App, minutes: u64) {
 /// not take, bring the foreground window back
 /// (`restore_foreground_window_from_background_mode`).
 fn start_after_delay(ctx: &Ctx, cx: &mut App) {
-    let window = ctx.window;
     tray::start_background_reporting(ctx, cx, move |result, cx| {
         if matches!(result, Ok(false)) {
-            window_control::reveal(window, cx);
+            window_control::reveal(cx);
         }
     });
 }

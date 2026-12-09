@@ -24,7 +24,7 @@ use vrcx_0_runtime_host_desktop::tray_shortcut::{
     TrayShortcutWindowState,
 };
 
-use super::{sidebar_mode, window_control, Ctx, PlatformEvent};
+use super::{sidebar_mode, window_control, PlatformEvent};
 use crate::backend::Backend;
 use crate::session::Session;
 
@@ -327,7 +327,7 @@ fn on_hotkey() {
 }
 
 /// `toggle_main_window_from_shortcut`.
-pub fn toggle_window(ctx: &Ctx, cx: &mut App) {
+pub fn toggle_window(cx: &mut App) {
     if RECORDING.load(Ordering::Acquire) {
         return;
     }
@@ -338,7 +338,7 @@ pub fn toggle_window(ctx: &Ctx, cx: &mut App) {
         edge_hidden: sidebar_mode::is_edge_hidden(),
     };
     match tray_shortcut_window_action(Some(window)) {
-        TrayShortcutWindowAction::Show => window_control::reveal(ctx.window, cx),
+        TrayShortcutWindowAction::Show => window_control::reveal(cx),
         TrayShortcutWindowAction::Hide => {
             // `hide_to_tray_with_background_policy`.
             window_control::hide();
