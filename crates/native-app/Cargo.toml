@@ -56,3 +56,6 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 # dialog on a fixture session (no backend, no network), records panics and
 # saves a screenshot per case. See src/harness/mod.rs.
 harness = ["gpui/test-support", "gpui_platform/test-support"]
+
+[build-dependencies]
+embed-resource = "3"

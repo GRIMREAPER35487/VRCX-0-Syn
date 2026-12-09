@@ -12303,6 +12303,7 @@ dependencies = [
  "auto-launch",
  "base64 0.23.1",
  "chrono",
+ "embed-resource",
  "gpui-component",
  "gpui-pre",
  "gpui-pre-platform",
