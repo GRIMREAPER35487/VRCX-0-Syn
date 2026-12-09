@@ -199,7 +199,7 @@ impl DetailsPanel {
             && s.current_location == location
             && end <= start;
         let snapshot = s.current_user.clone();
-        let now = chrono::Utc::now().timestamp_millis() as f64;
+        let now = vrcx_0_native_kit::dates::now_ms() as f64;
         let to = if ongoing { now } else { end };
         cx.spawn(async move |this, cx| {
             let rows = backend

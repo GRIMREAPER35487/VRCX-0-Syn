@@ -190,10 +190,7 @@ pub struct InstanceQueue {
 
 /// `Date.now()`.
 pub fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.)
+    vrcx_0_native_kit::dates::now_ms() as f64
 }
 
 /// `normalizeNavWidth`: 64..480, else 240.

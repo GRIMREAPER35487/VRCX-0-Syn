@@ -42,10 +42,7 @@ pub(crate) struct PickOptions {
     pub on_use: OnUse,
 }
 
-/// `sm:max-w-lg`.
-fn width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_lg as width;
 
 /// Why an image is not accepted: the i18n key of the message.
 fn image_problem(path: &Path, size: u64) -> Option<&'static str> {

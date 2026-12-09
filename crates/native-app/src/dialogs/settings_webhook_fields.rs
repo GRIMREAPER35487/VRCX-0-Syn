@@ -261,9 +261,7 @@ impl Render for WebhookFieldsDialog {
     }
 }
 
-fn width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    768f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_3xl as width;
 
 /// Opens the dialog (the "Configure" button of the fields row).
 pub fn open(prefs: &Prefs, window: &mut Window, cx: &mut App) {

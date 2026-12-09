@@ -148,3 +148,27 @@ pub fn nice(x: f64) -> f64 {
     };
     nice_fraction * 10f64.powf(exponent)
 }
+
+/// JavaScript's `toFixed`: the nearest value, ties to the larger.
+pub fn to_fixed(value: f64, digits: i32) -> String {
+    let scale = 10f64.powi(digits);
+    let rounded = (value * scale + 0.5).floor() / scale;
+    format!("{:.*}", digits as usize, rounded)
+}
+
+/// `formatBytes` (shared/utils/formatBytes.ts): B, KB, MB or GB, one
+/// decimal under 10 of a unit above bytes.
+pub fn format_bytes(value: f64) -> String {
+    if !value.is_finite() || value <= 0. {
+        return "0 B".to_string();
+    }
+    let units = ["B", "KB", "MB", "GB"];
+    let mut size = value;
+    let mut unit = 0;
+    while size >= 1024. && unit < units.len() - 1 {
+        size /= 1024.;
+        unit += 1;
+    }
+    let digits = if size >= 10. || unit == 0 { 0 } else { 1 };
+    format!("{} {}", to_fixed(size, digits), units[unit])
+}

@@ -261,7 +261,7 @@ pub fn on_startup(session: &Entity<Session>, cx: &mut App) {
             let Some(pending) = Pending::of(&state) else {
                 return;
             };
-            if !cleanup_prompt_due(&pending, chrono::Utc::now().timestamp_millis()) {
+            if !cleanup_prompt_due(&pending, vrcx_0_native_kit::dates::now_ms()) {
                 return;
             }
             show_cleanup_offer(&session, pending, cx);

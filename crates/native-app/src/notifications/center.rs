@@ -604,7 +604,7 @@ impl NotificationsPage {
         let show_dot = unseen && !expired;
 
         let countdown = if is_queue_ready {
-            center_model::remaining_ms(&row.expires_at, chrono::Utc::now().timestamp_millis())
+            center_model::remaining_ms(&row.expires_at, vrcx_0_native_kit::dates::now_ms())
                 .map(center_model::format_countdown)
                 .unwrap_or_default()
         } else {
@@ -1682,7 +1682,7 @@ impl NotificationsPage {
         self.sync_revision(cx);
         self.missing.borrow_mut().clear();
         self.media.begin_frame();
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now_ms = vrcx_0_native_kit::dates::now_ms();
         let groups = center_model::groups(&self.source, now_ms);
         let unseen = self.source.iter().filter(|r| model::is_unseen(r)).count();
         let ticking = groups

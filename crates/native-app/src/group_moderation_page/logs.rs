@@ -510,7 +510,7 @@ impl LogsPanel {
         host::open(
             EXPORT_DIALOG,
             dialog,
-            host::DialogSpec::popover(|viewport| 640f32.min(f32::from(viewport.width) - 32.)),
+            host::DialogSpec::popover(|viewport| crate::dialogs::chrome::width(640., viewport)),
             window,
             cx,
         );

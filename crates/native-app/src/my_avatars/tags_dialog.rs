@@ -1,10 +1,7 @@
 //! `ManageAvatarTagsDialog.tsx`: the avatar's local tags, each with a
 //! colour, added by name and saved to the local database.
 
-use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, Pixels, Size, Subscription, WeakEntity,
-    Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, WeakEntity, Window};
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
@@ -23,10 +20,7 @@ use crate::dialogs::settings_integration_ui::{field, footer, header};
 
 const DIALOG: &str = "my-avatars-manage-tags";
 
-/// `sm:max-w-xl`.
-fn width(viewport: Size<Pixels>) -> f32 {
-    576f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_xl as width;
 
 struct TagsDialog {
     page: WeakEntity<MyAvatarsPage>,

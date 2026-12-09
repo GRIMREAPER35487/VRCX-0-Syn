@@ -295,7 +295,7 @@ pub fn create_group_event_form(now_ms: i64) -> GroupEventForm {
 
 /// `groupEventFormFromEvent`.
 pub fn group_event_form_from_event(event: &Value) -> GroupEventForm {
-    let base = create_group_event_form(Utc::now().timestamp_millis());
+    let base = create_group_event_form(vrcx_0_native_kit::dates::now_ms());
     let e = Some(event);
     let recurrence = event.get("recurrence").filter(|r| r.is_object());
     let frequency = match str_of(recurrence, "frequency") {

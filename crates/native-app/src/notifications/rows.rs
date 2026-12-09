@@ -329,7 +329,7 @@ impl NotificationsPage {
         let inline_count = if row.r#type == "friendRequest" { 3 } else { 2 };
         let inline: Vec<Action> = ordered.iter().take(inline_count).cloned().collect();
         let overflow: Vec<Action> = ordered.iter().skip(inline_count).cloned().collect();
-        let now_ms = chrono::Utc::now().timestamp_millis();
+        let now_ms = vrcx_0_native_kit::dates::now_ms();
         let expires_ms = parse_date(&row.expires_at).map(|t| t.as_millisecond());
         let expires_label = match expires_ms {
             Some(at) if !inline.is_empty() && !view.expired && at > now_ms => {

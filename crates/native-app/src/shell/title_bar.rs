@@ -266,7 +266,7 @@ fn notification_counts(h: &DesktopRuntimeHostState, owner: String) -> Option<(us
         .iter()
         .filter(|r| (r.version == 2 || r.r#type == "friendRequest") && !r.seen && !r.expired)
         .count();
-    let plan = plan_mark_all_seen(&rows, chrono::Utc::now().timestamp_millis());
+    let plan = plan_mark_all_seen(&rows, vrcx_0_native_kit::dates::now_ms());
     Some((unseen, !plan.read.is_empty() || !plan.dismiss.is_empty()))
 }
 

@@ -24,10 +24,7 @@ use crate::session::Session;
 const DIALOG: &str = "friend-profile-load";
 const STATUS_KEY: &str = "friendProfileLoadStatus";
 
-/// `sm:max-w-md` inside the viewport's `calc(100% - 2rem)`.
-fn width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    448f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_md as width;
 
 /// What the dialog shows of a status payload.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -24,10 +24,7 @@ use crate::session::Session;
 
 const DIALOG: &str = "privacy-lock-password";
 
-/// `sm:max-w-sm`.
-fn width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    384f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_sm as width;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Method {

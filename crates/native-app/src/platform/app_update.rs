@@ -602,9 +602,9 @@ fn schedule_ui_delay(version: String, started_at: String, cx: &mut App) {
     });
     let started_ms = DateTime::parse_from_rfc3339(&started_at)
         .map(|d| d.timestamp_millis())
-        .unwrap_or_else(|_| Utc::now().timestamp_millis());
+        .unwrap_or_else(|_| vrcx_0_native_kit::dates::now_ms());
     let remaining = (started_ms + AUTO_DOWNLOAD_UI_DELAY.as_millis() as i64
-        - Utc::now().timestamp_millis())
+        - vrcx_0_native_kit::dates::now_ms())
     .max(0) as u64;
     cx.spawn(async move |cx| {
         cx.background_executor()

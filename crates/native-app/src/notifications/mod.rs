@@ -108,7 +108,7 @@ fn fingerprint_of(rows: &[Rc<Row>]) -> Vec<(String, bool, bool)> {
 /// Whether `plan_mark_all_seen` has anything to read or dismiss.
 fn can_mark_all_of(rows: &[Rc<Row>]) -> bool {
     let plain: Vec<Row> = rows.iter().map(|r| (**r).clone()).collect();
-    let plan = plan_mark_all_seen(&plain, chrono::Utc::now().timestamp_millis());
+    let plan = plan_mark_all_seen(&plain, vrcx_0_native_kit::dates::now_ms());
     !plan.read.is_empty() || !plan.dismiss.is_empty()
 }
 
@@ -944,7 +944,7 @@ impl NotificationsPage {
         let visible: Vec<usize> = shown.rows.iter().copied().take(self.render_count).collect();
 
         // Day sections (`groupByDay`).
-        let now = chrono::Utc::now().timestamp_millis();
+        let now = vrcx_0_native_kit::dates::now_ms();
         let (today, yesterday) = (local_day_key(now), local_day_key(now - 86_400_000));
         let prefs = date_prefs(self.session.read(cx));
         let mut days: Vec<(String, i64, Vec<usize>)> = Vec::new();

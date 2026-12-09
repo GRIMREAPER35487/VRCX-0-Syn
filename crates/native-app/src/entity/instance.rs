@@ -1419,10 +1419,7 @@ fn info_tooltip(instance: Option<&Value>, joined_at_ms: f64, cx: &mut App) -> An
     let mut disabled = json::strings(instance, "$disabledContentSettings");
     disabled.retain(|s| !s.is_empty());
     let languages = language_rows(instance, &|key| language_name(key, cx));
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.);
+    let now = crate::session::now_ms();
     let pc = hex("#0078d4").unwrap_or(gpui::white());
     let quest = hex("#3ddc84").unwrap_or(gpui::white());
     let line = |s: String| tooltip_text(s).into_any_element();

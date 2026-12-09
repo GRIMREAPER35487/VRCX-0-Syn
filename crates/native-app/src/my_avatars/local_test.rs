@@ -1,7 +1,7 @@
 //! `LocalTestAvatarsDialog.tsx`: the local test avatars (`.vrca` files
 //! VRChat keeps on disk), searchable and deletable.
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_host_desktop::local_test_avatars::{self, LocalTestAvatarOutput};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
@@ -24,26 +24,9 @@ use crate::session::Session;
 
 const DIALOG: &str = "my-avatars-local-test";
 
-/// `sm:max-w-xl`.
-fn width(viewport: Size<Pixels>) -> f32 {
-    576f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_xl as width;
 
-/// `formatBytes`.
-pub(super) fn format_bytes(value: f64) -> String {
-    if !value.is_finite() || value <= 0. {
-        return "0 B".to_string();
-    }
-    let units = ["B", "KB", "MB", "GB"];
-    let mut size = value;
-    let mut unit = 0;
-    while size >= 1024. && unit < units.len() - 1 {
-        size /= 1024.;
-        unit += 1;
-    }
-    let digits = if size >= 10. || unit == 0 { 0 } else { 1 };
-    format!("{size:.digits$} {}", units[unit])
-}
+pub(super) use crate::entity::format::format_bytes;
 
 /// `LoadState`.
 enum Load {

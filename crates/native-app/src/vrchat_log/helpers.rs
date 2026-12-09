@@ -109,27 +109,9 @@ pub fn prefs_json(prefs: &Prefs) -> String {
     .to_string()
 }
 
-/// JavaScript's `toFixed`: the nearest value, ties to the larger.
-fn to_fixed(value: f64, digits: i32) -> String {
-    let scale = 10f64.powi(digits);
-    let rounded = (value * scale + 0.5).floor() / scale;
-    format!("{:.*}", digits as usize, rounded)
-}
-
 /// `formatBytes`.
 pub fn format_bytes(value: u64) -> String {
-    if value == 0 {
-        return "0 B".into();
-    }
-    let units = ["B", "KB", "MB", "GB"];
-    let mut size = value as f64;
-    let mut unit = 0;
-    while size >= 1024. && unit < units.len() - 1 {
-        size /= 1024.;
-        unit += 1;
-    }
-    let digits = if size >= 10. || unit == 0 { 0 } else { 1 };
-    format!("{} {}", to_fixed(size, digits), units[unit])
+    crate::entity::format::format_bytes(value as f64)
 }
 
 /// `fileLabel`.

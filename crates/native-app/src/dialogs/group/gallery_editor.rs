@@ -327,15 +327,9 @@ pub(super) fn remove_image(
 
 // ---------------------------------------------------------- Form dialog
 
-/// `sm:max-w-lg`.
-fn form_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_lg as form_width;
 
-/// `sm:max-w-2xl`.
-fn image_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    672f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_2xl as image_width;
 
 /// `openCreate` (no gallery) / `openEdit(gallery)`: the gallery form.
 pub(super) fn open_form(

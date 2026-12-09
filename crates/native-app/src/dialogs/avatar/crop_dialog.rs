@@ -16,7 +16,7 @@ use gpui::{
     canvas, div, img, prelude::*, AnyElement, App, AppContext, Bounds, Context, Entity,
     FocusHandle, FontWeight, Image, ImageFormat, ImageSource, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderImage, ScrollEvent, SharedString,
-    Size as GpuiSize, Subscription, Window,
+    Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVariant};
@@ -77,10 +77,7 @@ pub struct BorderField {
     pub default_checked: bool,
 }
 
-/// `sm:max-w-3xl`.
-fn width(viewport: GpuiSize<Pixels>) -> f32 {
-    768f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_3xl as width;
 
 /// A toolbar button's action.
 type ToolAction = Rc<dyn Fn(&mut CropDialog, &mut Context<CropDialog>)>;

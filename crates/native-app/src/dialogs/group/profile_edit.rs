@@ -6,8 +6,8 @@
 //! (`appVrchatGroupUpdate`), as in the web.
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Pixels, SharedString, Size,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    Window,
 };
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use serde_json::Value;
@@ -36,10 +36,7 @@ const LIST_LIMIT: usize = 3;
 /// `GROUP_JOIN_STATES`.
 const JOIN_STATES: [&str; 4] = ["open", "request", "invite", "closed"];
 
-/// `sm:max-w-xl`.
-fn width(viewport: Size<Pixels>) -> f32 {
-    576f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_xl as width;
 
 // ---------------------------------------------------------- The model
 

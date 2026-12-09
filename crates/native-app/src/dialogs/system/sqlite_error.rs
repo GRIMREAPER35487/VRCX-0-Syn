@@ -110,7 +110,7 @@ pub fn show(message: &str, category: Option<Category>, window: &mut Window, cx: 
     let Some(category) = category.or_else(|| Category::of_message(message)) else {
         return false;
     };
-    if !claim(category, chrono::Utc::now().timestamp_millis()) {
+    if !claim(category, vrcx_0_native_kit::dates::now_ms()) {
         return false;
     }
     // `alert` has one button; `confirm` the default pair.

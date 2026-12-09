@@ -21,10 +21,7 @@ use crate::session::Session;
 
 const DIALOG: &str = "invite-message-templates";
 
-/// `sm:max-w-xl`.
-fn width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    576f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::width_xl as width;
 
 /// The room the list gets in a `max-h-[85vh]` dialog: the viewport's 85%
 /// less the header, tabs and padding.

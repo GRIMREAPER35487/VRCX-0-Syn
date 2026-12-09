@@ -62,7 +62,7 @@ impl FavoritesPage {
         host::open(
             EXPORT_ID,
             dialog,
-            DialogSpec::popover(|viewport| 768f32.min(f32::from(viewport.width) - 32.)),
+            DialogSpec::popover(crate::dialogs::chrome::width_3xl),
             window,
             cx,
         );
@@ -115,7 +115,7 @@ impl FavoritesPage {
         host::open(
             SHARE_ID,
             dialog,
-            DialogSpec::popover(|viewport| 672f32.min(f32::from(viewport.width) - 32.)),
+            DialogSpec::popover(crate::dialogs::chrome::width_2xl),
             window,
             cx,
         );
