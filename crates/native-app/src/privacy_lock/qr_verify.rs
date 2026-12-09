@@ -15,6 +15,7 @@ use vrcx_0_runtime_host_desktop::{PrivacyLockDeviceStart, PrivacyLockOutcome};
 
 use super::actions::{self, device_start, device_wait, Outcome};
 use super::PrivacyLockHost;
+use crate::auth::format_remaining;
 use crate::session::{now_ms, Session};
 
 /// `size={164}`.
@@ -181,11 +182,6 @@ impl QrVerify {
         self.error.clear();
         self.start(cx);
     }
-}
-
-/// `formatRemaining`.
-pub(crate) fn format_remaining(seconds: i64) -> String {
-    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 /// `secondsUntil`.

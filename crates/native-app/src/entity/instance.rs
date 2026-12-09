@@ -20,6 +20,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::actions::{self, LaunchDialogTarget};
+use super::format::finite_json_number as number;
 use super::json::{self, s};
 use super::modal;
 use super::user::hex;
@@ -119,15 +120,6 @@ impl ActionTarget {
 }
 
 // ------------------------------------------------------------ Checks
-
-fn number(v: Option<&Value>) -> Option<f64> {
-    match v? {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) if !s.trim().is_empty() => s.trim().parse().ok(),
-        _ => None,
-    }
-    .filter(|n| n.is_finite())
-}
 
 /// `resolveInstanceSource`: the record with its `ref` under it.
 pub fn instance_source(instance: &Value) -> Option<Value> {

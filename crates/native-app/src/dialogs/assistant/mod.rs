@@ -19,6 +19,7 @@ mod prompts;
 mod sidebar;
 mod store;
 
+pub(crate) use logic::valid_reasoning_efforts;
 pub use mentions::MentionTarget;
 pub use prompts::DraftTopic;
 

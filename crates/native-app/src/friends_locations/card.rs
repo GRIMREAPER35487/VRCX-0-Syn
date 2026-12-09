@@ -302,6 +302,85 @@ fn menu_entries(a: &CardActions, context: bool, cx: &App) -> Vec<MenuEntry> {
     entries
 }
 
+/// What [`decorated_avatar`] needs besides the friend: the element id
+/// prefix, the page's decoration toggles, whether the decorations play, the
+/// avatar's size and the nameplate's corner radius.
+pub(super) struct AvatarSpec<'a> {
+    pub id: &'a str,
+    pub show_frame: bool,
+    pub show_nameplate: bool,
+    pub active: bool,
+    pub avatar_size: f32,
+    pub nameplate_radius: f32,
+    pub session: &'a Entity<Session>,
+    pub endpoint: &'a str,
+}
+
+/// A friend's status avatar with its profile icon frame, and the nameplate
+/// to lay behind the row (`FriendsLocationCardItem` and `FriendChip`).
+pub(super) fn decorated_avatar(
+    friend: &Friend,
+    spec: AvatarSpec,
+    window: &mut Window,
+    cx: &mut App,
+) -> (UserStatusAvatar, Option<AnyElement>) {
+    let p = theme(cx).palette().clone();
+    let AvatarSpec {
+        id,
+        show_frame,
+        show_nameplate,
+        active,
+        avatar_size,
+        nameplate_radius,
+        session,
+        endpoint,
+    } = spec;
+    let frame_id = if show_frame {
+        friend.icon_frame.trim()
+    } else {
+        ""
+    };
+    let nameplate_id = if show_nameplate {
+        friend.nameplate.trim()
+    } else {
+        ""
+    };
+    let frame = (!frame_id.is_empty())
+        .then(|| {
+            profile_avatar_frame(
+                SharedString::from(format!("{id}-frame")),
+                frame_id,
+                active,
+                avatar_size,
+                session,
+                window,
+                cx,
+            )
+        })
+        .flatten();
+    let nameplate = (!nameplate_id.is_empty())
+        .then(|| {
+            profile_nameplate(
+                SharedString::from(format!("{id}-nameplate")),
+                nameplate_id,
+                active,
+                p.get("object-surface"),
+                nameplate_radius,
+                session,
+                window,
+                cx,
+            )
+        })
+        .flatten();
+    let mut avatar =
+        UserStatusAvatar::sized(image_url(&friend.icon_url, 64, endpoint), avatar_size)
+            .dot(status_dot(&friend.presence, &friend.status, &p));
+    if let Some(frame) = frame {
+        avatar = avatar.frame(frame);
+    }
+    (avatar, nameplate)
+}
+
 /// `FriendsLocationCardItem` and `FriendLocationCard`.
 pub fn friend_card(
     ctx: &CardCtx,
@@ -387,51 +466,21 @@ pub fn friend_card(
         .detach();
     }
     let active = hover_now || recently.is_some() || location.is_traveling;
-    let frame_id = if ctx.show_frame {
-        friend.icon_frame.trim()
-    } else {
-        ""
-    };
-    let nameplate_id = if ctx.show_nameplate {
-        friend.nameplate.trim()
-    } else {
-        ""
-    };
-    let frame = (!frame_id.is_empty())
-        .then(|| {
-            profile_avatar_frame(
-                SharedString::from(format!("{id}-frame")),
-                frame_id,
-                active,
-                density.avatar_size,
-                &ctx.session,
-                window,
-                cx,
-            )
-        })
-        .flatten();
-    let nameplate = (!nameplate_id.is_empty())
-        .then(|| {
-            profile_nameplate(
-                SharedString::from(format!("{id}-nameplate")),
-                nameplate_id,
-                active,
-                p.get("object-surface"),
-                8.,
-                &ctx.session,
-                window,
-                cx,
-            )
-        })
-        .flatten();
-    let mut avatar = UserStatusAvatar::sized(
-        image_url(&friend.icon_url, 64, &endpoint),
-        density.avatar_size,
-    )
-    .dot(status_dot(&friend.presence, &friend.status, &p));
-    if let Some(frame) = frame {
-        avatar = avatar.frame(frame);
-    }
+    let (avatar, nameplate) = decorated_avatar(
+        friend,
+        AvatarSpec {
+            id: &id,
+            show_frame: ctx.show_frame,
+            show_nameplate: ctx.show_nameplate,
+            active,
+            avatar_size: density.avatar_size,
+            nameplate_radius: 8.,
+            session: &ctx.session,
+            endpoint: &endpoint,
+        },
+        window,
+        cx,
+    );
     let avatar_node = UserHoverCard::new(
         SharedString::from(format!("{id}-avatar-hover")),
         friend.id.clone(),

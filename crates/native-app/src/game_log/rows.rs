@@ -9,6 +9,7 @@ use serde::Deserialize;
 use vrcx_0_contracts::game_log_query::GameLogRowOutput;
 use vrcx_0_native_kit::data_table::LogFilterTarget;
 
+use crate::entity::table_prefs;
 use crate::roster::Place;
 
 /// `GAME_LOG_FILTER_TYPES`, in menu order.
@@ -34,7 +35,7 @@ pub const DATE_RANGE_MAX_DAYS: u32 = 7;
 /// `GAME_LOG_LIVE_REFRESH_THROTTLE_MS`.
 pub const LIVE_REFRESH_MS: u64 = 1000;
 /// `GAME_LOG_DEFAULT_PAGE_SIZES`.
-pub const DEFAULT_PAGE_SIZES: [usize; 6] = [10, 15, 20, 25, 50, 100];
+pub const DEFAULT_PAGE_SIZES: [usize; 6] = table_prefs::DEFAULT_PAGE_SIZES;
 
 /// `GAME_LOG_DETAILLESS_TYPES`.
 pub fn is_detailless(kind: &str) -> bool {
@@ -461,48 +462,14 @@ pub fn session_friends(
 
 /// `resolveGameLogPageSize`: a size from `sizes`, the nearest to the
 /// candidate when it is not one.
+#[cfg(test)]
 pub fn resolve_page_size(candidate: i64, sizes: &[usize], fallback: usize) -> usize {
-    let first = sizes.first().copied().unwrap_or(DEFAULT_PAGE_SIZES[0]);
-    let nearest = |value: usize| {
-        sizes
-            .iter()
-            .copied()
-            .reduce(|prev, size| {
-                if size.abs_diff(value) < prev.abs_diff(value) {
-                    size
-                } else {
-                    prev
-                }
-            })
-            .unwrap_or(first)
-    };
-    let wanted = if candidate > 0 {
-        candidate as usize
-    } else {
-        fallback
-    };
-    if sizes.contains(&wanted) {
-        wanted
-    } else {
-        nearest(wanted)
-    }
+    table_prefs::resolve_page_size(Some(candidate), sizes, fallback)
 }
 
-/// `sanitizeGameLogPageSizes`.
-pub fn sanitize_page_sizes(values: &[i64]) -> Vec<usize> {
-    let mut sizes: Vec<usize> = values
-        .iter()
-        .filter(|n| **n > 0 && **n <= 1000)
-        .map(|n| *n as usize)
-        .collect();
-    sizes.sort_unstable();
-    sizes.dedup();
-    if sizes.is_empty() {
-        DEFAULT_PAGE_SIZES.to_vec()
-    } else {
-        sizes
-    }
-}
+// `sanitizeGameLogPageSizes`.
+#[cfg(test)]
+pub use crate::entity::table_prefs::sanitize_page_sizes;
 
 #[cfg(test)]
 mod tests {

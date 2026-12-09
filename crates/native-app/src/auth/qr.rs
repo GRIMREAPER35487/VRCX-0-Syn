@@ -46,12 +46,12 @@ pub(crate) struct DevicePending {
 }
 
 /// `formatRemaining`.
-fn format_remaining(seconds: i64) -> String {
+pub(crate) fn format_remaining(seconds: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 /// `secondsUntil`: `expires_at` and `now_ms` are in milliseconds.
-fn seconds_until(expires_at: i64, now_ms: i64) -> i64 {
+pub(crate) fn seconds_until(expires_at: i64, now_ms: i64) -> i64 {
     ((expires_at - now_ms) as f64 / 1000.).ceil().max(0.) as i64
 }
 

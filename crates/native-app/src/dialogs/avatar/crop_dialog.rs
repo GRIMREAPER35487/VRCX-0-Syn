@@ -38,6 +38,7 @@ use super::crop_math::{
 use crate::dialogs::host;
 use crate::dialogs::settings_integration_ui::{footer, header};
 use crate::entity::actions::toast;
+use crate::entity::format::format_number;
 
 const ID: &str = "image-crop-dialog";
 
@@ -856,15 +857,6 @@ impl CropDialog {
             let _ = window.drop_image(old);
         }
         self.rendered = Some((w, h, placement));
-    }
-}
-
-/// A number as JavaScript prints it for these values: no `.0`.
-fn format_number(value: f64) -> String {
-    if value.fract() == 0. {
-        format!("{}", value as i64)
-    } else {
-        format!("{value}")
     }
 }
 

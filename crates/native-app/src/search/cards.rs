@@ -17,6 +17,7 @@ use vrcx_0_native_kit::theme::{radius_md, radius_sm, text, text_features, theme}
 use vrcx_0_native_kit::tile::TileShell;
 
 use super::Tab;
+use crate::entity::format::group_digits;
 
 type Click = Box<dyn Fn(&mut Window, &mut App) + 'static>;
 
@@ -112,22 +113,6 @@ pub fn hot_user_count(count: i64, cx: &App) -> gpui::Div {
                 .bg(theme(cx).palette().get("status-online")),
         )
         .child(group_digits(count))
-}
-
-/// `count.toLocaleString(i18n.language)`: digits in groups of three.
-fn group_digits(count: i64) -> String {
-    let digits = count.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    if count < 0 {
-        out.insert(0, '-');
-    }
-    out
 }
 
 /// A friend shown on a hot world: their name and avatar image URL.

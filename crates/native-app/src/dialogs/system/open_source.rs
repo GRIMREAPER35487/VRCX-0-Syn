@@ -19,17 +19,13 @@ use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
+use crate::dialogs::chrome::width_5xl;
 use crate::dialogs::host;
 use crate::entity::json::strings;
 
 const DIALOG: &str = "open-source-notice";
 const MANIFEST_PATH: &str = "licenses/third-party-licenses.json";
 const DEFAULT_NOTICE_PATH: &str = "licenses/THIRD_PARTY_NOTICES.txt";
-
-/// `sm:max-w-5xl`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    1024f32.min(f32::from(viewport.width) - 32.)
-}
 
 /// `max-h-[85vh]`.
 fn dialog_height(viewport: gpui::Size<gpui::Pixels>) -> f32 {
@@ -179,7 +175,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
         cx,
     );
     let dialog = cx.new(|cx| OpenSourceDialog::new(query, window, cx));
-    let mut spec = host::DialogSpec::popover(dialog_width);
+    let mut spec = host::DialogSpec::popover(width_5xl);
     spec.height = Some(dialog_height);
     host::open(DIALOG, dialog.clone(), spec, window, cx);
     OpenSourceDialog::load(&dialog, cx);

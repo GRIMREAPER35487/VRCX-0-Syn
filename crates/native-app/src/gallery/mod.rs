@@ -21,7 +21,6 @@ use gpui::{
     FontWeight, KeyDownEvent, Subscription, Window,
 };
 use vrcx_0_application::social::PrintFavoriteState;
-use vrcx_0_contracts::resolve_config_key;
 use vrcx_0_native_kit::components::{Badge, BadgeVariant, ToggleGroup, ToggleGroupVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{Align, Popover};
@@ -35,6 +34,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 use self::model::{is_vrc_plus, Density, PrintFilter, Selection, Tab, DENSITY_OPTIONS};
 use self::tiles::TileGrid;
 use crate::entity::actions::navigate;
+use crate::entity::table_prefs;
 use crate::session::Session;
 
 /// `STORAGE_KEYS.galleryGridDensity` as the native app stores it.
@@ -133,34 +133,14 @@ impl GalleryPage {
             _subscriptions: vec![cx.observe(&session, |page, _, cx| page.on_session(cx))],
             session,
         };
-        page.read_saved_density(cx);
+        table_prefs::read_saved_density(
+            &page.session,
+            DENSITY_KEY,
+            cx,
+            |page: &mut Self, density| page.density = density,
+        );
         page.on_session(cx);
         page
-    }
-
-    /// `readGalleryGridDensityPreference`.
-    fn read_saved_density(&mut self, cx: &mut Context<Self>) {
-        let Some(backend) = self.session.read(cx).backend.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let values = backend
-                .call(|h| h.local_data().config_list_values())
-                .await
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            let key = resolve_config_key(DENSITY_KEY);
-            let saved = values
-                .iter()
-                .find(|e| e.key == key)
-                .map(|e| e.value.clone())
-                .unwrap_or_default();
-            let _ = this.update(cx, |page, cx| {
-                page.density = Density::sanitize(&saved);
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     /// The signed-in user and endpoint, once the session is ready.
@@ -206,18 +186,6 @@ impl GalleryPage {
         }
     }
 
-    /// `changeGridDensity`.
-    fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
-        if self.density == density {
-            return;
-        }
-        self.density = density;
-        self.session.update(cx, |s, cx| {
-            s.set_config(vec![(DENSITY_KEY, density.key().to_string())], cx)
-        });
-        cx.notify();
-    }
-
     /// `GalleryGridDensityMenu`.
     fn density_menu(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
@@ -259,7 +227,15 @@ impl GalleryPage {
                         .on_select(move |i, _, cx| {
                             if let Some(next) = DENSITY_OPTIONS.get(i) {
                                 let next = *next;
-                                let _ = page.update(cx, |page, cx| page.set_density(next, cx));
+                                let _ = page.update(cx, |page, cx| {
+                                    table_prefs::set_density(
+                                        &page.session,
+                                        DENSITY_KEY,
+                                        &mut page.density,
+                                        next,
+                                        cx,
+                                    )
+                                });
                             }
                         }),
                 )

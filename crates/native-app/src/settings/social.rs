@@ -27,6 +27,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use super::fields::{self, card, switch_row, tab_page, Row};
 use super::state::Prefs;
 use super::TabEnv;
+use crate::entity::format::parse_int;
 use crate::entity::friend_actions::{feed_hidden_users, set_feed_hidden};
 
 pub fn view(env: &TabEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -40,17 +41,7 @@ const PICKER_LIMIT: usize = 100;
 
 /// `normalizeRecentActionCooldownMinutes`: 60 when not a number, else 1..=1440.
 fn normalize_minutes(raw: &str) -> i64 {
-    // `Number.parseInt`: the leading integer.
-    let raw = raw.trim();
-    let end = raw
-        .char_indices()
-        .take_while(|(i, c)| c.is_ascii_digit() || (*i == 0 && (*c == '-' || *c == '+')))
-        .map(|(i, c)| i + c.len_utf8())
-        .last()
-        .unwrap_or(0);
-    raw[..end]
-        .parse::<i64>()
-        .map_or(60, |v| v.clamp(1, MINUTES_PER_DAY))
+    parse_int(raw).map_or(60, |v| v.clamp(1, MINUTES_PER_DAY))
 }
 
 /// `localFavoriteFriendsGroups`.

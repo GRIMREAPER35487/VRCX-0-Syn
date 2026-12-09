@@ -31,6 +31,8 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::actions::EntityActions;
+use super::compare::normalize_entity_id as norm;
+use super::format::number_or_zero as number;
 use super::hover_card::AppSession;
 use super::modal::{prompt, Prompt};
 use crate::entity::json::response_json;
@@ -91,33 +93,8 @@ pub enum FavoriteMenuStyle {
 
 // ---------------------------------------------------------------- Helpers
 
-/// `normalizeEntityId`.
-fn norm(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.trim().to_string(),
-        Value::Null => String::new(),
-        Value::Number(n) => n.to_string(),
-        Value::Bool(b) => b.to_string(),
-        other => other.to_string().trim().to_string(),
-    }
-}
-
 fn field(value: &Value, key: &str) -> String {
     value.get(key).map(norm).unwrap_or_default()
-}
-
-/// `Number(x) || 0`.
-fn number(value: Option<&Value>) -> f64 {
-    let n = match value {
-        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.),
-        Some(Value::String(s)) => s.trim().parse().unwrap_or(0.),
-        _ => 0.,
-    };
-    if n.is_finite() {
-        n
-    } else {
-        0.
-    }
 }
 
 /// `formatGroupLabel`.

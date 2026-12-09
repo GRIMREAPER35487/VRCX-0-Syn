@@ -14,6 +14,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::store::{Chart, UiToolCall};
+use crate::entity::format::nice;
 
 /// `VISIBLE_CHART_LIMIT`.
 pub const VISIBLE_CHART_LIMIT: usize = 2;
@@ -108,24 +109,6 @@ pub fn collect_charts(tool_calls: &[UiToolCall]) -> Vec<&Chart> {
         }
     }
     latest.into_iter().flat_map(|(_, c)| c.iter()).collect()
-}
-
-/// ECharts' nice number (`nice(x, round)`).
-fn nice(x: f64) -> f64 {
-    let exponent = x.log10().floor();
-    let fraction = x / 10f64.powf(exponent);
-    let nice_fraction = if fraction < 1.5 {
-        1.
-    } else if fraction < 2.5 {
-        2.
-    } else if fraction < 4. {
-        3.
-    } else if fraction < 7. {
-        5.
-    } else {
-        10.
-    };
-    nice_fraction * 10f64.powf(exponent)
 }
 
 /// The value axis: the interval and the top of it for `splitNumber: 3`.

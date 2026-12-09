@@ -29,18 +29,15 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::role_rules::*;
 use super::{response_json, s, GroupDialog};
+use crate::dialogs::chrome::width_5xl;
 use crate::entity::actions::toast;
 use crate::entity::instance::has_group_permission;
+use crate::entity::json::flag;
 use crate::entity::modal::{confirm, Confirm};
 
 const DIALOG_ID: &str = "group-roles";
 const I18N: &str = "dialog.group_roles";
 const NEW_ROLE: &str = "__new__";
-
-/// `sm:max-w-5xl`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    1024f32.min(f32::from(viewport.width) - 32.)
-}
 
 /// The dialog opens for a member (the header's Roles entry).
 pub(super) fn open(group: &Entity<GroupDialog>, window: &mut Window, cx: &mut App) {
@@ -49,7 +46,7 @@ pub(super) fn open(group: &Entity<GroupDialog>, window: &mut Window, cx: &mut Ap
     super::super::host::open(
         DIALOG_ID,
         state,
-        super::super::host::DialogSpec::popover(dialog_width),
+        super::super::host::DialogSpec::popover(width_5xl),
         window,
         cx,
     );
@@ -465,10 +462,6 @@ fn object_rows(value: Option<&Value>) -> Vec<Value> {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter(|r| r.is_object()).cloned().collect())
         .unwrap_or_default()
-}
-
-fn flag(role: &Value, key: &str) -> bool {
-    role.get(key).and_then(Value::as_bool).unwrap_or(false)
 }
 
 impl Render for RolesDialog {

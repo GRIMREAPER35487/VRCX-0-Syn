@@ -11,6 +11,7 @@ use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::scale::{css, px};
 
 use super::style::Act;
+use crate::entity::format::nice;
 
 /// `CHART_HEIGHT`.
 pub(super) const CHART_HEIGHT: f32 = 210.;
@@ -25,24 +26,6 @@ const LABEL_WIDTH: f32 = 46.;
 
 pub(super) type SelectPoint = Rc<dyn Fn(&ActivitySeriesPoint, &mut Window, &mut App)>;
 pub(super) type FormatDate = Rc<dyn Fn(&str) -> String>;
-
-/// ECharts' nice number (`nice(x, round)`).
-fn nice(x: f64) -> f64 {
-    let exponent = x.log10().floor();
-    let fraction = x / 10f64.powf(exponent);
-    let nice_fraction = if fraction < 1.5 {
-        1.
-    } else if fraction < 2.5 {
-        2.
-    } else if fraction < 4. {
-        3.
-    } else if fraction < 7. {
-        5.
-    } else {
-        10.
-    };
-    nice_fraction * 10f64.powf(exponent)
-}
 
 /// The value axis: the interval and the top of it, in minutes, for
 /// `split_number` intervals.

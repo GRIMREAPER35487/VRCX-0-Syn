@@ -23,6 +23,7 @@ use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, text_features, theme}
 
 use crate::dialogs::world::store_tab::format_credits;
 use crate::entity::actions;
+use crate::entity::format::{json_number, parse_rfc3339_ms as parse_ms};
 use crate::entity::text::date_prefs;
 use crate::entity::user::image_url;
 use crate::session::Session;
@@ -73,19 +74,7 @@ fn text_of<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// `Number(value)`: numbers and numeric strings; `NaN` as `None`.
 fn number(value: &Value, key: &str) -> Option<f64> {
-    match value.get(key)? {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) => s.trim().parse().ok(),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        _ => None,
-    }
-}
-
-/// `Date.parse`, in milliseconds.
-fn parse_ms(text: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(text)
-        .map(|d| d.timestamp_millis())
-        .ok()
+    json_number(value.get(key))
 }
 
 /// `loadPurchases`: only the user's own purchases, the newest first.

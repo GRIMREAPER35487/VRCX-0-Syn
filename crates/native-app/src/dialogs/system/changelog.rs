@@ -22,7 +22,7 @@ use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::changelog_model::{
     build_changelog_sections, changelog_channel, changelog_fetch_done, find_changelog_release,
@@ -32,6 +32,7 @@ use super::changelog_model::{
     GITHUB_RELEASES_URL,
 };
 use super::{current_version, toaster};
+use crate::dialogs::chrome::{band, width_5xl};
 use crate::dialogs::host;
 use crate::entity::text::date_prefs;
 use crate::session::Session;
@@ -45,11 +46,6 @@ pub const LINK_SPONSORS: &str = "https://github.com/sponsors/Map1en";
 const TOAST_CONFIG_KEY: &str = "VRCX_showPostUpdateChangelogToast";
 const SEEN_VERSION_CONFIG_KEY: &str = "VRCX_seenPostUpdateChangelogVersion";
 const LAST_STARTED_VERSION_CONFIG_KEY: &str = "VRCX_lastStartedVersion";
-
-/// `sm:max-w-5xl`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    1024f32.min(f32::from(viewport.width) - 32.)
-}
 
 /// `h-[min(85vh,820px)]`.
 fn dialog_height(viewport: gpui::Size<gpui::Pixels>) -> f32 {
@@ -70,7 +66,7 @@ pub fn open(session: &Entity<Session>, target_version: &str, window: &mut Window
         loading: true,
         error: String::new(),
     });
-    let mut spec = host::DialogSpec::popover(dialog_width).footer(footer);
+    let mut spec = host::DialogSpec::popover(width_5xl).footer(footer);
     spec.height = Some(dialog_height);
     host::open(DIALOG, dialog.clone(), spec, window, cx);
     ChangelogDialog::load(&dialog, cx);
@@ -543,19 +539,10 @@ impl Render for ChangelogDialog {
 /// Close.
 fn footer(_window: &mut Window, cx: &mut App) -> AnyElement {
     let p = theme(cx).palette().clone();
-    div()
-        .flex()
+    band(cx)
         .flex_wrap()
-        .items_center()
         .justify_between()
         .gap(px(12.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             div()
                 .flex()

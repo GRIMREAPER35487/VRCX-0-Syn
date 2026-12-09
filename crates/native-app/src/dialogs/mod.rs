@@ -8,6 +8,7 @@ pub mod assistant;
 pub(crate) mod avatar;
 mod boop;
 pub(crate) mod calendar_link;
+pub mod chrome;
 pub mod custom_nav;
 mod direct_access;
 pub(crate) mod group;

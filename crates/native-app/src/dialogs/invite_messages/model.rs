@@ -3,6 +3,7 @@
 //! save check and the translator's draft logic. No UI here.
 // Send-dialog helpers: used once `pick` has callers.
 
+use crate::entity::format::parse_int;
 pub(crate) use crate::entity::json::response_json;
 use crate::entity::json::truthy;
 use chrono::DateTime;
@@ -61,19 +62,6 @@ fn js_string(value: &Value) -> String {
         Value::String(s) => s.clone(),
         other => other.to_string(),
     }
-}
-
-/// `Number.parseInt(text, 10)`: the leading integer, else `None` (`NaN`).
-fn parse_int(text: &str) -> Option<i64> {
-    let text = text.trim_start();
-    let (sign, digits) = match text.strip_prefix('-') {
-        Some(rest) => (-1, rest),
-        None => (1, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let end = digits
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(digits.len());
-    digits[..end].parse::<i64>().ok().map(|n| n * sign)
 }
 
 /// `inviteMessageSourceRows`: an array, the `messages` array of an object,

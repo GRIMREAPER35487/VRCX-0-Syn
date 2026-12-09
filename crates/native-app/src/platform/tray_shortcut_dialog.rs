@@ -17,12 +17,13 @@ use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_runtime_host_desktop::tray_shortcut::{
     TrayShortcutBinding, TrayShortcutError, TrayShortcutUpdate,
 };
 
 use super::{tray_shortcut, window_control};
+use crate::dialogs::chrome::{band, width_md};
 use crate::dialogs::host;
 use crate::session::Session;
 
@@ -38,11 +39,6 @@ pub fn error_key(error: TrayShortcutError) -> &'static str {
         TrayShortcutError::Unavailable => "shortcuts.tray.error.unavailable",
         TrayShortcutError::Unsupported => "shortcuts.tray.error.unsupported",
     }
-}
-
-/// `sm:max-w-md` inside the viewport's `calc(100% - 2rem)`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    448f32.min(f32::from(viewport.width) - 32.)
 }
 
 struct Recorder {
@@ -86,7 +82,7 @@ pub fn open(
     let footer_recorder = recorder.clone();
     let close_recorder = recorder.clone();
     let mut spec =
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| footer(&footer_recorder, cx));
+        host::DialogSpec::popover(width_md).footer(move |_, cx| footer(&footer_recorder, cx));
     // The cleanup of the effect: stop the hook, stop the poll.
     spec.on_close = Some(Box::new(move |_, cx| {
         close_recorder.update(cx, |r, _| {
@@ -235,7 +231,6 @@ fn save(recorder: &Entity<Recorder>, window: &mut Window, cx: &mut App) {
 }
 
 fn footer(recorder: &Entity<Recorder>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let (pending, can_save) = {
         let r = recorder.read(cx);
         (
@@ -249,19 +244,9 @@ fn footer(recorder: &Entity<Recorder>, cx: &App) -> AnyElement {
         )
     };
     let save_recorder = recorder.clone();
-    div()
-        .flex()
+    band(cx)
         .flex_wrap()
-        .items_center()
         .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             Button::new("tray-shortcut-cancel", t("common.actions.cancel", cx))
                 .variant(ButtonVariant::Outline)

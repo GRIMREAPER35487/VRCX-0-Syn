@@ -15,8 +15,9 @@ use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
+use super::chrome::{band, width_lg};
 use super::host;
 use crate::entity::actions::toast;
 use crate::session::Session;
@@ -72,10 +73,6 @@ struct MigrationDialog {
     closed: bool,
 }
 
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
-}
-
 /// Opens the dialog for `plan` (`useDataDirMigrationStore.openDialog`).
 pub fn open(session: &Entity<Session>, plan: &Value, window: &mut Window, cx: &mut App) {
     let dialog = cx.new(|_| MigrationDialog {
@@ -107,7 +104,7 @@ pub fn open(session: &Entity<Session>, plan: &Value, window: &mut Window, cx: &m
     });
     let footer_dialog = dialog.clone();
     let close_dialog = dialog.clone();
-    let mut spec = host::DialogSpec::popover(dialog_width).footer(move |_, cx| {
+    let mut spec = host::DialogSpec::popover(width_lg).footer(move |_, cx| {
         // Escape, the backdrop and the X are ignored while the move runs.
         let running = footer_dialog.read(cx).running();
         host::set_busy(DIALOG, running, cx);
@@ -273,7 +270,6 @@ fn cancel(dialog: &Entity<MigrationDialog>, cx: &mut App) {
 }
 
 fn footer(dialog: &Entity<MigrationDialog>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let d = dialog.read(cx);
     let (running, completed, can_start) = (d.running(), d.completed(), d.can_start());
     let copying = d.phase.as_deref() == Some("copying");
@@ -284,19 +280,7 @@ fn footer(dialog: &Entity<MigrationDialog>, cx: &App) -> AnyElement {
         _ => "data_dir_migration.start",
     };
     let (cancel_dialog, go_dialog) = (dialog.clone(), dialog.clone());
-    let bar = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl());
+    let bar = band(cx).flex_wrap().justify_end();
     if running {
         return bar
             .child(

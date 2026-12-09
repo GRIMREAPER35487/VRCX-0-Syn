@@ -4,8 +4,10 @@
 
 pub mod actions;
 pub mod bio_link;
+pub mod compare;
 pub mod decorations;
 pub mod favorite_menu;
+pub mod format;
 pub mod friend_actions;
 pub mod group_event;
 pub mod hover_card;
@@ -16,6 +18,7 @@ pub mod memo;
 pub mod modal;
 pub mod name_colour;
 pub mod recent_action;
+pub mod table_prefs;
 pub mod text;
 pub mod user;
 

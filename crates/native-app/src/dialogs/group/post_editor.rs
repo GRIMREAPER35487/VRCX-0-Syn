@@ -17,20 +17,16 @@ use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::gallery_field::GalleryField;
 use super::{response_json, s, strings, GroupDialog};
+use crate::dialogs::chrome::{band, width_2xl};
 use crate::entity::actions::toast;
 use crate::entity::json::first_text;
 use crate::entity::modal::{confirm, Confirm};
 
 const DIALOG_ID: &str = "group-post-editor";
-
-/// `sm:max-w-2xl`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    672f32.min(f32::from(viewport.width) - 32.)
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -61,7 +57,7 @@ fn open(group: &Entity<GroupDialog>, mode: Mode, post: &Value, window: &mut Wind
     super::super::host::open(
         DIALOG_ID,
         state,
-        super::super::host::DialogSpec::popover(dialog_width)
+        super::super::host::DialogSpec::popover(width_2xl)
             .footer(move |_, cx| footer(&footer_state, cx)),
         window,
         cx,
@@ -478,22 +474,11 @@ impl Render for PostEditor {
 
 /// `DialogFooter`: Cancel (secondary) and Create / Edit Post.
 fn footer(state: &Entity<PostEditor>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let e = state.read(cx);
     let (submitting, edit) = (e.submitting, e.mode == Mode::Edit);
     let submit = state.clone();
-    div()
-        .flex()
-        .items_center()
+    band(cx)
         .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             Button::new("group-post-cancel", t("common.actions.cancel", cx))
                 .variant(ButtonVariant::Secondary)

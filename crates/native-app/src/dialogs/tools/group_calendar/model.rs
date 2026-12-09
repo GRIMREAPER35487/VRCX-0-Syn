@@ -10,6 +10,8 @@ use serde_json::Value;
 pub use vrcx_0_native_kit::dates::now_ms;
 use vrcx_0_native_kit::dates::{calendar_date_key, parse_date};
 
+use crate::entity::compare::locale_compare_lowercased as locale_compare;
+
 pub use crate::entity::group_event::{
     default_occurrence_index, event_group_id, event_id, event_image, event_status,
     format_event_range, humanize, is_cancelled, is_followed_by_user, s, time_ms, weekly_slot_start,
@@ -155,13 +157,6 @@ pub struct TimelineEvent {
 pub struct TimelineData {
     pub resources: Vec<(String, String)>,
     pub events: Vec<TimelineEvent>,
-}
-
-/// `localeCompare`, roughly: case-insensitive, then case.
-fn locale_compare(a: &str, b: &str) -> Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| b.cmp(a))
 }
 
 /// A group's display name: its known name, else its id.

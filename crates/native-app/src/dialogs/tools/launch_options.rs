@@ -18,8 +18,8 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
+use super::super::chrome::{footer, header, width_3xl};
 use super::super::host;
-use super::super::settings_integration_ui::{footer, header};
 use crate::entity::actions::toast;
 use crate::session::Session;
 
@@ -27,11 +27,6 @@ const DIALOG: &str = "tools-launch-options";
 /// `links.vrchatDocsLaunchOptions`.
 const VRCHAT_DOCS: &str = "https://docs.vrchat.com/docs/launch-options";
 const UNITY_MANUAL: &str = "https://docs.unity3d.com/Manual/CommandLineArguments.html";
-
-/// `max-w-3xl` (768px) inside the viewport's `calc(100% - 2rem)`.
-fn width_3xl(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    768f32.min(f32::from(viewport.width) - 32.)
-}
 
 /// `String(launchArguments).replace(/\s+/g, ' ').trim()`.
 fn normalize_arguments(arguments: &str) -> String {

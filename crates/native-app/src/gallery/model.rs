@@ -334,19 +334,7 @@ pub fn file_id(file: &Value) -> &str {
 
 /// `extractFileId`: the first `file_...` in the text.
 pub fn extract_file_id(s: &str) -> String {
-    let Some(start) = s.find("file_") else {
-        return String::new();
-    };
-    let tail = &s[start + 5..];
-    let len = tail
-        .bytes()
-        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'-')
-        .count();
-    if len == 0 {
-        // `file_` alone is no match; look further on.
-        return extract_file_id(&s[start + 5..]);
-    }
-    s[start..start + 5 + len].to_string()
+    crate::entity::compare::extract_file_id(s).to_string()
 }
 
 /// `getLatestFileUrl`: the last version's file URL.

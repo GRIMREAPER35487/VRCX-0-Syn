@@ -21,8 +21,9 @@ use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem, Select};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
+use super::chrome::{band, width_5xl};
 use super::host;
 use crate::entity::actions::toast;
 use crate::entity::json::strings;
@@ -208,26 +209,11 @@ pub fn write_raw(
 /// `DialogFooter` on the dialog host's muted band, with `left` and `right`
 /// button groups.
 pub fn footer(left: Vec<AnyElement>, right: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    div()
-        .flex()
-        .items_center()
+    band(cx)
         .justify_between()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(div().flex().gap(px(8.)).children(left))
         .child(div().flex().gap(px(8.)).children(right))
         .into_any_element()
-}
-
-pub fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    1024f32.min(f32::from(viewport.width) - 32.)
 }
 
 struct FiltersDialog {
@@ -693,7 +679,7 @@ pub fn open(surface: FilterSurface, prefs: &Prefs, window: &mut Window, cx: &mut
     host::open(
         surface.dialog_id(),
         dialog,
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| {
+        host::DialogSpec::popover(width_5xl).footer(move |_, cx| {
             let loaded = !footer_dialog.read(cx).definitions.is_empty();
             let reset = footer_dialog.clone();
             let save = footer_dialog.clone();

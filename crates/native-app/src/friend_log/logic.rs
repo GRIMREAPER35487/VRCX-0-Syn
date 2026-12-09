@@ -4,9 +4,13 @@
 
 use std::cmp::Ordering;
 
-pub use crate::game_log::rows::{resolve_page_size, sanitize_page_sizes, DEFAULT_PAGE_SIZES};
-use chrono::{DateTime, Local, NaiveDate, TimeZone};
+pub use crate::game_log::rows::DEFAULT_PAGE_SIZES;
+#[cfg(test)]
+use crate::game_log::rows::{resolve_page_size, sanitize_page_sizes};
+use chrono::{Local, NaiveDate, TimeZone};
 use vrcx_0_contracts::friend_log::FriendLogHistoryOutput;
+
+use crate::entity::format::parse_rfc3339_ms as parse_ms;
 
 /// `FRIEND_LOG_TYPES` (`domain/friends/friendLog`), in menu order.
 pub const FRIEND_LOG_TYPES: [&str; 6] = [
@@ -112,13 +116,6 @@ impl FriendLogRow {
             &self.user_id
         }
     }
-}
-
-/// `Date.parse` on the ISO timestamps (milliseconds).
-fn parse_ms(value: &str) -> Option<i64> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|d| d.timestamp_millis())
 }
 
 /// The date column's order: by time, then by row id (`sortRows`).

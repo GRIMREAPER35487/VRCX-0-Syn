@@ -13,7 +13,7 @@ use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Window};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 const DIALOG_ID: &str = "side-panel-group-order";
 const DIALOG_WIDTH: f32 = 384.;
@@ -127,21 +127,10 @@ fn footer(
     on_reset: &OnReset,
     cx: &App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let (reset_state, confirm_state) = (state.clone(), state.clone());
     let (on_confirm, on_reset) = (on_confirm.clone(), on_reset.clone());
-    div()
-        .flex()
-        .items_center()
+    crate::dialogs::chrome::band(cx)
         .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             Button::new("group-order-reset", t("common.actions.reset", cx))
                 .variant(ButtonVariant::Secondary)

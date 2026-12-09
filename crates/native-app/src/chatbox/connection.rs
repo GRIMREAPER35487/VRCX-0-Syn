@@ -13,21 +13,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 use super::ui::Synced;
 use super::PageHandle;
 
-/// `Number.parseInt(text, 10)`: the leading whole number, if any.
-pub fn parse_int(text: &str) -> Option<i64> {
-    let text = text.trim_start();
-    let (sign, digits) = match text.strip_prefix('-') {
-        Some(rest) => (-1, rest),
-        None => (1, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let end = digits
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(digits.len());
-    if end == 0 {
-        return None;
-    }
-    digits[..end].parse::<i64>().ok().map(|n| n * sign)
-}
+pub use crate::entity::format::parse_int;
 
 /// `commitPort`: the entered port when it is `1..=65535`, else the saved one.
 pub fn committed_port(text: &str, current: u16) -> u16 {

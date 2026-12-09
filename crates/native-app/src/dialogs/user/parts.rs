@@ -8,7 +8,7 @@ use std::sync::Arc;
 use gpui::{div, prelude::*, App, SharedString};
 use serde_json::Value;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use crate::backend::Backend;
@@ -45,19 +45,7 @@ pub(super) fn header(
 /// `DialogFooter` on the dialog's muted band: the caller adds the buttons,
 /// which sit at the end.
 pub(super) fn footer(cx: &App) -> gpui::Div {
-    let p = theme(cx).palette().clone();
-    div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
+    crate::dialogs::chrome::band(cx).justify_end()
 }
 
 /// Runs `f` on the backend; a stopped runtime or no session is an error.

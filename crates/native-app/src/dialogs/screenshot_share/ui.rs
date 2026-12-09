@@ -5,24 +5,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ElementId, FontWeight, Pixels, ScrollHandle, SharedString,
-    Size, Window,
+    div, prelude::*, AnyElement, App, ElementId, FontWeight, ScrollHandle, SharedString, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::Checkbox;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
-/// `sm:max-w-lg`, less the viewport's 1rem margins.
-pub fn width_lg(viewport: Size<Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
-}
-
-/// `sm:max-w-5xl`.
-pub fn width_5xl(viewport: Size<Pixels>) -> f32 {
-    1024f32.min(f32::from(viewport.width) - 32.)
-}
+// The dialog widths and `DialogFooter` live in `dialogs::chrome`.
+pub use crate::dialogs::chrome::{footer as footer_band, width_5xl, width_lg};
 
 /// A dialog's content width: its width less the 1rem padding each side.
 pub fn content_width(window: &Window, max: f32) -> f32 {
@@ -36,26 +28,6 @@ pub fn dialog_title(title: impl Into<SharedString>) -> gpui::Div {
         .line_height(px(text::BASE))
         .font_weight(FontWeight::MEDIUM)
         .child(title.into())
-}
-
-/// `DialogFooter`: the muted band under the body, buttons at the end.
-pub fn footer_band(children: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
-        .children(children)
-        .into_any_element()
 }
 
 /// A footer that takes no room (a dialog whose footer is not showing).

@@ -7,6 +7,8 @@
 use serde_json::{json, Map, Value};
 use vrcx_0_native_kit::dates::{format_number, NumberStyle};
 
+use crate::entity::compare::extract_file_id;
+use crate::entity::format::parse_int;
 use crate::entity::json::truthy;
 
 pub const EMPTY: &str = "\u{2014}";
@@ -477,21 +479,6 @@ fn id_len(text: &str) -> usize {
         .unwrap_or(text.len())
 }
 
-/// `extractFileId`: the first `file_[0-9A-Za-z-]+`.
-fn extract_file_id(text: &str) -> &str {
-    let mut from = 0;
-    while let Some(found) = text[from..].find("file_") {
-        let start = from + found;
-        let rest = &text[start + 5..];
-        let len = id_len(rest);
-        if len > 0 {
-            return &text[start..start + 5 + len];
-        }
-        from = start + 5;
-    }
-    ""
-}
-
 /// `extractFileVersion`: the digits after `/file_<id>/`.
 fn extract_file_version(text: &str) -> &str {
     let mut from = 0;
@@ -511,19 +498,6 @@ fn extract_file_version(text: &str) -> &str {
         from = after;
     }
     ""
-}
-
-/// `parseInt(text, 10)`: the leading digits.
-fn parse_int(text: &str) -> Option<i64> {
-    let text = text.trim_start();
-    let (sign, digits) = match text.strip_prefix('-') {
-        Some(rest) => (-1, rest),
-        None => (1, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let n = digits
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(digits.len());
-    digits[..n].parse::<i64>().ok().map(|v| v * sign)
 }
 
 /// `compareUnityVersion`: is the package's `unitySortNumber` no newer than

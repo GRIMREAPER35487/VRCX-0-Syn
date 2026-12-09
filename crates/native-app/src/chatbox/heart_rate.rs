@@ -19,6 +19,7 @@ use super::model::{
 };
 use super::ui::{settings_card, SettingsCardSpec, Synced};
 use super::PageHandle;
+use crate::dialogs::chrome::width_md;
 use crate::dialogs::host;
 use crate::dialogs::settings_activity_filters::footer;
 use crate::dialogs::settings_integration_ui::header;
@@ -161,7 +162,7 @@ impl HeartRateCard {
         host::open(
             DIALOG_ID,
             dialog,
-            host::DialogSpec::popover(dialog_width).footer(move |_, cx| {
+            host::DialogSpec::popover(width_md).footer(move |_, cx| {
                 let state = footer_dialog.read(cx);
                 let (loaded, saving) = (state.loaded, state.saving);
                 let reset = footer_dialog.clone();
@@ -195,11 +196,6 @@ impl HeartRateCard {
             cx,
         );
     }
-}
-
-/// `sm:max-w-md`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    448f32.min(f32::from(viewport.width) - 32.)
 }
 
 impl Render for HeartRateCard {

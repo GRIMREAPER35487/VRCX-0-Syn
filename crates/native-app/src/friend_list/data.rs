@@ -17,6 +17,7 @@ use super::rows::{
 };
 use super::state::{self, SavedLayout, COLUMN_IDS};
 use super::{hidden_columns, sort_of, FriendListPage, LAYOUT_KEY};
+use crate::entity::table_prefs;
 
 /// `STATS_HYDRATION_DEBOUNCE_MS`.
 const STATS_DEBOUNCE: Duration = Duration::from_millis(400);
@@ -190,25 +191,14 @@ impl FriendListPage {
 
     /// `tablePageSizes` and the starting size (`tablePageSize`, 20).
     pub(super) fn page_sizes(&self, cx: &App) -> Vec<usize> {
-        let prefs = &self.session.read(cx).preferences;
-        let configured: Vec<i64> = prefs
-            .get("tablePageSizes")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_i64).collect())
-            .unwrap_or_default();
-        state::sanitize_page_sizes(&configured)
+        table_prefs::configured_page_sizes(&self.session.read(cx).preferences)
     }
 
     fn start_page_size(&self, cx: &App) -> usize {
-        let sizes = self.page_sizes(cx);
-        let size = self
-            .session
-            .read(cx)
-            .preferences
-            .get("tablePageSize")
-            .and_then(Value::as_i64)
-            .unwrap_or(20);
-        state::resolve_page_size(Some(size), &sizes, state::DEFAULT_PAGE_SIZES[1])
+        table_prefs::page_sizes_and_size(&self.session.read(cx).preferences, |_| {
+            state::DEFAULT_PAGE_SIZES[1]
+        })
+        .1
     }
 
     /// The saved layout (`readPersistedFriendListState`) and the page size
@@ -221,16 +211,8 @@ impl FriendListPage {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let values = backend
-                .call(|h| h.local_data().config_list_values())
-                .await
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            let key = vrcx_0_contracts::resolve_config_key(LAYOUT_KEY);
-            let raw = values
-                .iter()
-                .find(|e| e.key == key)
-                .map(|e| e.value.clone());
+            let values = table_prefs::load_config(&backend).await;
+            let raw = table_prefs::config_value(&values, LAYOUT_KEY);
             let _ = this.update(cx, |page, cx| {
                 let layout = raw.map(|r| SavedLayout::parse(&r)).unwrap_or_default();
                 page.table.update(cx, |t, _| {

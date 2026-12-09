@@ -3,14 +3,14 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, AnyElement, Context, Entity, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::data_table::{Column, DataTable};
 use vrcx_0_native_kit::dates::{time_to_text, DateFilter, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{text, theme, Palette};
+use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{compare_by, performance_label, performance_rating, tags_text, Avatar};
 use super::parts::{
@@ -18,6 +18,7 @@ use super::parts::{
     visibility_indicator, Dispatch,
 };
 use super::{current_avatar_id, Busy, MyAvatarsPage};
+use crate::entity::table_prefs;
 use crate::entity::text::TimestampText;
 use crate::session::Session;
 
@@ -235,34 +236,6 @@ pub(super) fn columns(
     ]
 }
 
-/// `<Trans>`'s `<b>` tags: the marked text in the foreground, medium.
-fn bold_runs(text: &str, p: &Palette) -> Vec<AnyElement> {
-    let mut out: Vec<AnyElement> = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("<b>") {
-        if start > 0 {
-            out.push(div().child(rest[..start].to_string()).into_any_element());
-        }
-        let after = &rest[start + 3..];
-        let Some(end) = after.find("</b>") else {
-            rest = after;
-            break;
-        };
-        out.push(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.get("foreground"))
-                .child(after[..end].to_string())
-                .into_any_element(),
-        );
-        rest = &after[end + 4..];
-    }
-    if !rest.is_empty() {
-        out.push(div().child(rest.to_string()).into_any_element());
-    }
-    out
-}
-
 impl MyAvatarsPage {
     /// `MyAvatarsTableView`.
     pub(super) fn table_view(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -316,7 +289,7 @@ impl MyAvatarsPage {
                     .flex()
                     .text_size(px(text::SM))
                     .text_color(p.get("muted-foreground"))
-                    .children(bold_runs(&summary, &p)),
+                    .children(table_prefs::bold_runs(&summary, &p)),
             )
             .page_keys_scope(&self.focus)
             .size_full()

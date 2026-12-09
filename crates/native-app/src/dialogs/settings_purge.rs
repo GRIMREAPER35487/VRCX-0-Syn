@@ -14,6 +14,7 @@ use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 
+use super::chrome::width_md;
 use super::host;
 use super::settings_integration_ui::{footer as footer_band, header};
 use crate::entity::actions::toast;
@@ -34,10 +35,6 @@ struct PurgeDialog {
     in_progress: bool,
 }
 
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    448f32.min(f32::from(viewport.width) - 32.)
-}
-
 /// Opens the dialog (`setPurgeDialogOpen(true)`).
 pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let dialog = cx.new(|_| PurgeDialog {
@@ -49,7 +46,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     host::open(
         DIALOG,
         dialog,
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| footer(&footer_dialog, cx)),
+        host::DialogSpec::popover(width_md).footer(move |_, cx| footer(&footer_dialog, cx)),
         window,
         cx,
     );

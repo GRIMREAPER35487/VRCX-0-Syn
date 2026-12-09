@@ -7,6 +7,8 @@ use std::cmp::Ordering;
 
 use serde_json::Value;
 
+use crate::entity::json::{first_text_of as first_text, text_of as text};
+
 /// `GroupMemberVisibility`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visibility {
@@ -50,22 +52,6 @@ pub struct GroupRow {
     pub banner_url: String,
     pub owner_id: String,
     pub visibility: Visibility,
-}
-
-fn text(value: Option<&Value>) -> String {
-    match value {
-        Some(Value::String(s)) => s.trim().to_string(),
-        Some(Value::Number(n)) => n.to_string(),
-        _ => String::new(),
-    }
-}
-
-fn first_text(candidates: &[Option<&Value>]) -> String {
-    candidates
-        .iter()
-        .map(|v| text(*v))
-        .find(|s| !s.is_empty())
-        .unwrap_or_default()
 }
 
 /// `groupIdForRow`.

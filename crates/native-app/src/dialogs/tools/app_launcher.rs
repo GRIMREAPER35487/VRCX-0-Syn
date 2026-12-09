@@ -33,8 +33,9 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
+use super::super::chrome::width;
 use super::super::host;
-use super::export_lists::{dialog_header, max_width};
+use super::export_lists::dialog_header;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
@@ -254,7 +255,7 @@ struct AppLauncherDialog {
 }
 
 fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    max_width(1180., viewport)
+    width(1180., viewport)
 }
 
 /// Opens the dialog.

@@ -16,6 +16,8 @@ mod status;
 mod webhook;
 mod wizard;
 
+pub(crate) use service::toast_action_failed;
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -29,8 +31,8 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
+use super::super::chrome::width_2xl;
 use super::super::host;
-use super::export_lists::max_width;
 use crate::entity::actions::toast;
 use crate::entity::modal::Confirm;
 use crate::session::Session;
@@ -44,11 +46,6 @@ const DEVICE_LOGIN_POLL_TICKS: u32 = 3;
 
 /// `useOfflineRecordStore().riskAcknowledged`: kept for the whole run.
 static RISK_ACKNOWLEDGED: AtomicBool = AtomicBool::new(false);
-
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    // `sm:max-w-2xl`.
-    max_width(672., viewport)
-}
 
 /// `FeedLoggerSettingsView`.
 struct Settings {
@@ -151,7 +148,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         }
     });
     let closing = dialog.clone();
-    let mut spec = host::DialogSpec::popover(dialog_width);
+    let mut spec = host::DialogSpec::popover(width_2xl);
     spec.on_close = Some(Box::new(move |_, cx| {
         closing.update(cx, |d, _| d.generation += 1);
     }));

@@ -28,7 +28,7 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sortable::{
     DragHandle, Droppable, SortableArea, SortableItem, SortableState, Strategy,
 };
-use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use self::layout::{
     clean_layout, clone_layout, create_folder_id, create_folder_item, drag_end, folder_drop_id,
@@ -1097,18 +1097,8 @@ fn footer(state: &Entity<CustomNavDialog>, cx: &App) -> AnyElement {
     let p = theme(cx).palette().clone();
     let (folder, dashboard, reset, save) =
         (state.clone(), state.clone(), state.clone(), state.clone());
-    div()
-        .flex()
-        .items_center()
+    crate::dialogs::chrome::band(cx)
         .justify_between()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             div()
                 .flex()

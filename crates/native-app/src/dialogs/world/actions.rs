@@ -14,8 +14,8 @@ use vrcx_0_native_kit::panels::ToastKind;
 use super::{response_json, s, Cache, WorldDialog, DIALOG_ID};
 pub(super) use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
+use crate::entity::compare::extract_file_id;
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
-use crate::entity::json::first_text;
 use crate::entity::memo::SaveMemo;
 use crate::entity::modal::{confirm, Confirm};
 
@@ -79,7 +79,7 @@ fn finish(d: &mut WorldDialog, cx: &mut Context<WorldDialog>) {
 /// The world's name, else its id.
 fn name_or_id(d: &WorldDialog) -> String {
     let w = d.world.as_ref();
-    first_text([s(w, "name"), s(w, "id")])
+    crate::entity::compare::name_or_id(s(w, "name"), s(w, "id"))
 }
 
 /// `copyWorldText`: `dialog.world.dynamic.value_copied`.
@@ -291,33 +291,18 @@ pub(crate) fn asset_args(world: &Value) -> Option<(String, i32, String, i32)> {
         Some(p) if !s(Some(p), "assetUrl").is_empty() => s(Some(p), "assetUrl"),
         _ => s(Some(world), "assetUrl"),
     };
-    let file_id = extract_file_id(asset_url)?;
-    let version: i32 = extract_file_version(asset_url, &file_id)?;
+    let file_id = Some(extract_file_id(asset_url)).filter(|id| !id.is_empty())?;
+    let version: i32 = extract_file_version(asset_url, file_id)?;
     let variant = match selected.map(|p| s(Some(p), "variant")) {
         None | Some("") | Some("standard") => "security".to_string(),
         Some(v) => v.to_string(),
     };
     Some((
-        file_id,
+        file_id.to_string(),
         version,
         variant,
         extract_variant_version(asset_url),
     ))
-}
-
-/// `extractFileId`: the first `file_[0-9A-Za-z-]+`.
-fn extract_file_id(s: &str) -> Option<String> {
-    let start = s.find("file_")?;
-    let id: String = s[start..]
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    // The pattern's class has no `_` after the prefix.
-    let tail: String = id["file_".len()..]
-        .chars()
-        .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
-    (!tail.is_empty()).then(|| format!("file_{tail}"))
 }
 
 /// `extractFileVersion`: the number after `/file_…/`.
@@ -747,7 +732,7 @@ mod tests {
     #[test]
     fn asset_url_parts() {
         let url = "https://api.vrchat.cloud/api/1/file/file_1a2b-3c/12/file?v=7";
-        assert_eq!(extract_file_id(url).as_deref(), Some("file_1a2b-3c"));
+        assert_eq!(extract_file_id(url), "file_1a2b-3c");
         assert_eq!(extract_file_version(url, "file_1a2b-3c"), Some(12));
         assert_eq!(extract_variant_version(url), 7);
         assert_eq!(extract_variant_version("https://x/y"), 0);

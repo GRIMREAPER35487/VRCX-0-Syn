@@ -27,6 +27,7 @@ use super::worlds_tab::{
 };
 use super::{s, UserDialog};
 use crate::entity::actions::open_group;
+use crate::entity::json::text_of;
 use crate::entity::user::hex;
 use crate::session::Session;
 
@@ -51,17 +52,11 @@ fn truthy(v: Option<&Value>) -> bool {
 
 /// `firstText`: the first path holding text.
 fn first_text(row: &Value, paths: &[&str]) -> String {
-    for p in paths {
-        let text = match path(row, p) {
-            Some(Value::String(v)) => v.trim().to_string(),
-            Some(Value::Number(n)) => n.to_string(),
-            _ => String::new(),
-        };
-        if !text.is_empty() {
-            return text;
-        }
-    }
-    String::new()
+    paths
+        .iter()
+        .map(|p| text_of(path(row, p)))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
 }
 
 /// `normalizedBoolean` of the first non-null value among `paths` (`??`).

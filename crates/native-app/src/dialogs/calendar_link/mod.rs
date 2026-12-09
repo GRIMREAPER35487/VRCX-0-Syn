@@ -22,6 +22,7 @@ use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
 use self::format::{event_id, format_event_range, linkable_calendar_events, s};
+use super::chrome::width_md;
 use super::host::{self, DialogSpec};
 use super::settings_integration_ui::footer;
 use crate::entity::actions::toast;
@@ -35,11 +36,6 @@ const ID: &str = "instance-calendar-link-dialog";
 /// Runs with the instance record the link request answered with
 /// (`setInstanceInfo(resolveInstanceSource(response.json))`).
 pub type OnLinked = Rc<dyn Fn(&Value, &mut App)>;
-
-/// `sm:max-w-md`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    448f32.min(f32::from(viewport.width) - 32.)
-}
 
 /// `InstanceCalendarLinkDialog` for `(location, group id, current event
 /// id)`, calling `on_linked` with the updated instance record after a
@@ -77,7 +73,7 @@ pub fn open_with(
     host::open(
         ID,
         dialog,
-        DialogSpec::popover(dialog_width).footer(move |_, cx| footer_view(&footer_dialog, cx)),
+        DialogSpec::popover(width_md).footer(move |_, cx| footer_view(&footer_dialog, cx)),
         window,
         cx,
     );
@@ -292,7 +288,7 @@ impl Render for CalendarLinkDialog {
                 .position(|id| *id == self.selected)
                 .unwrap_or(ids.len());
             // `w-full` of the dialog's body.
-            let width = dialog_width(css_size(window.viewport_size())) - 32.;
+            let width = width_md(css_size(window.viewport_size())) - 32.;
             div()
                 .w_full()
                 .child(

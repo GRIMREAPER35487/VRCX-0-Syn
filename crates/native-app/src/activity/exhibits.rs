@@ -37,6 +37,7 @@ use super::style::{
 };
 use super::{activity_empty, loading, no_history, ActivityPage};
 use crate::entity::actions::{self, AvatarTarget, WorldTarget};
+use crate::entity::compare::name_or_id;
 use crate::entity::hover_card::UserHoverCard;
 use crate::entity::text::date_prefs;
 use crate::entity::user::image_url;
@@ -85,16 +86,6 @@ fn piece_color(value: f64, act: &Act) -> gpui::Hsla {
         .position(|&limit| value <= limit)
         .unwrap_or(4);
     act.heat[step]
-}
-
-/// A person's display name, or their id when it is blank.
-fn name_or_id(display_name: &str, user_id: &str) -> String {
-    let name = if display_name.is_empty() {
-        user_id
-    } else {
-        display_name
-    };
-    name.to_string()
 }
 
 /// `formatSeriesDate`: `MM-DD` in ISO mode, else the locale's.

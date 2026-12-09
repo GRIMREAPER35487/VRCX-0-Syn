@@ -11,6 +11,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 
 use crate::backend::Backend;
+use crate::dialogs::tools::offline_record::toast_action_failed;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
@@ -53,14 +54,6 @@ pub fn set_auto_backup(
     .detach();
 }
 
-/// Toasts `offline_record.action_failed`.
-fn action_failed(cx: &mut AsyncApp) {
-    cx.update(|cx| {
-        let title = t("offline_record.action_failed", cx).to_string();
-        toast(ToastKind::Error, title, cx);
-    });
-}
-
 /// `confirmDisablingBackupWithRecorder`.
 async fn confirm_disabling(
     backend: &Backend,
@@ -88,7 +81,7 @@ async fn disable_with_recorder(
     let address = match settings {
         Some(Ok(address)) => address,
         _ => {
-            action_failed(cx);
+            toast_action_failed(cx);
             return false;
         }
     };
@@ -147,7 +140,7 @@ async fn sync_then_remove(
         .await
         .unwrap_or(false);
     if !cleared {
-        action_failed(cx);
+        toast_action_failed(cx);
         return false;
     }
     true

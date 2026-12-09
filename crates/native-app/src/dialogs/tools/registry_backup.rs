@@ -17,18 +17,13 @@ use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
+use super::super::chrome::{footer, header, width_3xl};
 use super::super::host;
-use super::super::settings_integration_ui::{footer, header};
 use crate::entity::modal::{confirm, prompt_required, Confirm, Prompt};
 use crate::entity::text::date_prefs;
 use crate::session::Session;
 
 const DIALOG: &str = "tools-registry-backup";
-
-/// `max-w-3xl` (768px) inside the viewport's `calc(100% - 2rem)`.
-fn width_3xl(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    768f32.min(f32::from(viewport.width) - 32.)
-}
 
 /// A `RegistryBackupSnapshot`.
 #[derive(Clone, Debug, PartialEq, Eq)]

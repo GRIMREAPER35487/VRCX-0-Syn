@@ -129,9 +129,7 @@ pub(super) fn pretty_json(value: &Value) -> String {
 }
 
 /// The dialog width: `sm:max-w-*` less the viewport margins.
-pub(super) fn max_width(max: f32, viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    max.min(f32::from(viewport.width) - 32.)
-}
+pub(super) use crate::dialogs::chrome::width as max_width;
 
 fn export_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
     max_width(768., viewport)

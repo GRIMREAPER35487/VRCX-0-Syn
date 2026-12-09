@@ -5,6 +5,8 @@
 use serde_json::Value;
 use vrcx_0_contracts::vrchat_requests::GroupRoleMutation;
 
+use crate::entity::json::flag;
+
 pub const GROUP_ROLE_NAME_MAX: usize = 64;
 pub const GROUP_ROLE_DESCRIPTION_MAX: usize = 512;
 
@@ -64,10 +66,6 @@ pub fn string_list(value: Option<&Value>) -> Vec<String> {
 
 fn text<'a>(role: &'a Value, key: &str) -> &'a str {
     role.get(key).and_then(Value::as_str).unwrap_or("")
-}
-
-fn flag(role: &Value, key: &str) -> bool {
-    role.get(key).and_then(Value::as_bool) == Some(true)
 }
 
 pub fn role_id(role: &Value) -> &str {

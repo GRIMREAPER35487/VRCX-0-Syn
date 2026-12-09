@@ -19,6 +19,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::changelog_model::format_release_display_version;
 use super::current_version;
+use crate::dialogs::chrome::width;
 use crate::dialogs::host;
 use crate::session::Session;
 
@@ -43,7 +44,7 @@ const SUPPORT_LINKS: [(&str, &str, &str, &str); 3] = [
 
 /// `sm:max-w-[560px]`.
 fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    560f32.min(f32::from(viewport.width) - 32.)
+    width(560., viewport)
 }
 
 /// An `AboutContributor`.

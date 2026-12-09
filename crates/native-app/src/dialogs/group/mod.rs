@@ -241,6 +241,33 @@ const MODERATION_PERMISSIONS: [&str; 6] = [
     "group-audit-view",
 ];
 
+/// Runs `f` on the backend, then `done` on the dialog `D` (if it is still
+/// open). Shared by the group and world dialogs' `run`.
+pub(crate) fn run_on_backend<D, T, F, Fut>(
+    session: &Entity<Session>,
+    cx: &mut Context<D>,
+    f: F,
+    done: impl FnOnce(&mut D, T, &mut Context<D>) + 'static,
+) where
+    D: 'static,
+    T: Send + 'static,
+    F: FnOnce(std::sync::Arc<vrcx_0_runtime_host_desktop::DesktopRuntimeHostState>) -> Fut
+        + Send
+        + 'static,
+    Fut: Future<Output = T> + Send + 'static,
+{
+    let Some(backend) = session.read(cx).backend.clone() else {
+        return;
+    };
+    cx.spawn(async move |this, cx| {
+        let Some(out) = backend.call_async(f).await else {
+            return;
+        };
+        let _ = this.update(cx, |d, cx| done(d, out, cx));
+    })
+    .detach();
+}
+
 /// `GroupDialogContent`'s state (`useGroupDialogState`).
 pub struct GroupDialog {
     pub(super) session: Entity<Session>,
@@ -338,16 +365,7 @@ impl GroupDialog {
             + 'static,
         Fut: Future<Output = T> + Send + 'static,
     {
-        let Some(backend) = self.session.read(cx).backend.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let Some(out) = backend.call_async(f).await else {
-                return;
-            };
-            let _ = this.update(cx, |d, cx| done(d, out, cx));
-        })
-        .detach();
+        run_on_backend(&self.session, cx, f, done);
     }
 
     /// The first load: `useGroupDialogState`'s profile and previous

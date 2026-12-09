@@ -32,6 +32,7 @@ use vrcx_0_native_kit::theme::{radius_lg, radius_md, text_features, theme};
 
 use super::{response_json, s, strings, GroupDialog};
 use crate::entity::actions::{image_preview, open_user};
+use crate::entity::group_event::time_ms as timestamp_ms;
 use crate::entity::json::first_text;
 use crate::entity::text::{date_prefs, translatable_text, Density};
 use crate::entity::user::image_url;
@@ -173,14 +174,6 @@ fn raw_image(post: &Value) -> String {
         s(Some(post), "fileUrl"),
         s(Some(post), "url"),
     ])
-}
-
-/// `timestampMs`.
-fn timestamp_ms(value: &str) -> Option<i64> {
-    if value.is_empty() {
-        return None;
-    }
-    parse_date(value).map(|ts| ts.as_millisecond())
 }
 
 /// `postDayKey` (`toDateString`, in the system time zone).

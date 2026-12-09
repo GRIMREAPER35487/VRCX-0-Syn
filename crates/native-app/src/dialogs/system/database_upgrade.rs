@@ -27,6 +27,7 @@ use vrcx_0_runtime_host_desktop::{
     DatabaseUpgradeLifecycle, LegacyMigrationLifecycle, LegacyMigrationRequestMode,
 };
 
+use crate::dialogs::chrome::{width_lg, width_sm};
 use crate::dialogs::host;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
@@ -319,23 +320,13 @@ pub fn initialize(
 pub fn set_maintenance_active(active: bool, window: &mut Window, cx: &mut App) {
     if active {
         let dialog = cx.new(|_| MaintenanceDialog);
-        let mut spec = host::DialogSpec::popover(dialog_width);
+        let mut spec = host::DialogSpec::popover(width_sm);
         spec.close_button = false;
         host::open(MAINTENANCE_DIALOG, dialog, spec, window, cx);
         host::set_busy(MAINTENANCE_DIALOG, true, cx);
     } else {
         host::close(MAINTENANCE_DIALOG, window, cx);
     }
-}
-
-/// `sm:max-w-sm`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    384f32.min(f32::from(viewport.width) - 32.)
-}
-
-/// `sm:max-w-lg` for the alerts.
-fn alert_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
 }
 
 impl DatabaseUpgradeDialog {
@@ -389,7 +380,7 @@ impl Flow {
         let _ = self.handle.update(cx, move |_, window, cx| {
             let is_open = host::is_open(DIALOG, cx);
             if want_open && !is_open {
-                let mut spec = host::DialogSpec::popover(alert_width);
+                let mut spec = host::DialogSpec::popover(width_lg);
                 spec.close_button = false;
                 host::open(DIALOG, dialog.clone(), spec, window, cx);
             } else if !want_open && is_open {

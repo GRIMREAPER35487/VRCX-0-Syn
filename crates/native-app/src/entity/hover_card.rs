@@ -22,6 +22,7 @@ use super::actions::{self, WorldTarget};
 use super::decorations::{profile_avatar_frame, profile_effect, profile_nameplate};
 use super::location::Location;
 use super::user::{image_url, status_dot, trust_color, user_status_dot, DotVariant, StatusDot};
+use crate::entity::format::finite_json_number as number;
 use crate::entity::json::s;
 use crate::roster::{status_of, Friend, Kind, Place, Presence, Trust};
 use crate::session::now_ms;
@@ -45,15 +46,6 @@ pub struct Population {
     pub users: f64,
     pub capacity: f64,
     pub full: bool,
-}
-
-fn number(v: Option<&Value>) -> Option<f64> {
-    match v? {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) if !s.trim().is_empty() => s.trim().parse().ok(),
-        _ => None,
-    }
-    .filter(|n| n.is_finite())
 }
 
 /// `normalizeInstanceCounts`.

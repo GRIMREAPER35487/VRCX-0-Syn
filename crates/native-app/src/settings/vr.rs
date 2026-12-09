@@ -25,6 +25,7 @@ use super::fields::{
 use super::state::Prefs;
 use super::TabEnv;
 use crate::dialogs::settings_activity_filters::{self, FilterSurface};
+use crate::entity::format::parse_int;
 
 pub fn view(env: &TabEnv, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| VrTab::new(env.clone(), window, cx)).into()
@@ -109,12 +110,7 @@ const WRIST_SIZES: [(&str, &str); 3] = [
 /// `secondsInputToMilliseconds`: whole seconds (`parseInt`) as clamped
 /// milliseconds, or `fallback` when not a number.
 fn seconds_to_ms(value: &str, min: i64, max: i64, fallback: i64) -> i64 {
-    let value = value.trim();
-    let end = value
-        .char_indices()
-        .find(|(ix, c)| !(c.is_ascii_digit() || (*ix == 0 && (*c == '-' || *c == '+'))))
-        .map_or(value.len(), |(ix, _)| ix);
-    value[..end].parse::<i64>().map_or(fallback, |seconds| {
+    parse_int(value).map_or(fallback, |seconds| {
         seconds.saturating_mul(1000).clamp(min, max)
     })
 }

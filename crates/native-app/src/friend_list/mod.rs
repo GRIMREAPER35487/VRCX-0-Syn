@@ -20,9 +20,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use gpui::{
-    div, prelude::*, AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
@@ -37,6 +35,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 use self::rows::{FriendRow, Sources};
 use self::state::{COLUMN_IDS, HIDEABLE};
 use crate::entity::actions as entity_actions;
+use crate::entity::table_prefs;
 use crate::session::Session;
 
 /// The saved table layout. The WebView keeps it in localStorage; the
@@ -421,7 +420,7 @@ impl FriendListPage {
             .flex()
             .text_size(px(text::SM))
             .text_color(p.get("muted-foreground"))
-            .children(bold_runs(&summary, &p))
+            .children(table_prefs::bold_runs(&summary, &p))
             .into_any_element()
     }
 
@@ -442,34 +441,6 @@ impl FriendListPage {
             .size_full()
             .into_any_element()
     }
-}
-
-/// `<Trans>`'s `<b>` tags: the marked text in the foreground, medium.
-fn bold_runs(text: &str, p: &vrcx_0_native_kit::theme::Palette) -> Vec<AnyElement> {
-    let mut out: Vec<AnyElement> = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("<b>") {
-        if start > 0 {
-            out.push(div().child(rest[..start].to_string()).into_any_element());
-        }
-        let after = &rest[start + 3..];
-        let Some(end) = after.find("</b>") else {
-            rest = after;
-            break;
-        };
-        out.push(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.get("foreground"))
-                .child(after[..end].to_string())
-                .into_any_element(),
-        );
-        rest = &after[end + 4..];
-    }
-    if !rest.is_empty() {
-        out.push(div().child(rest.to_string()).into_any_element());
-    }
-    out
 }
 
 impl Render for FriendListPage {

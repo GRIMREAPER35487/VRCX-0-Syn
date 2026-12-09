@@ -41,6 +41,7 @@ use super::instance_model::{
 };
 use super::{actions, response_json, CreateOptions, WorldDialog};
 use crate::backend::Backend;
+use crate::dialogs::chrome::band;
 use crate::dialogs::host;
 use crate::dialogs::instance_invite::{self, InviteTarget};
 use crate::entity::actions::{copy_text, launch_location, toast};
@@ -1890,7 +1891,6 @@ impl Render for NewInstanceDialog {
 
 /// `DialogFooter`.
 fn footer_bar(dialog: &Entity<NewInstanceDialog>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let (legacy, submitting, game_running, self_invite_label, created, user_id) = {
         let d = dialog.read(cx);
         (
@@ -1902,19 +1902,7 @@ fn footer_bar(dialog: &Entity<NewInstanceDialog>, cx: &App) -> AnyElement {
             d.user_id.clone(),
         )
     };
-    let row = div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(vrcx_0_native_kit::theme::radius_xl());
+    let row = band(cx).flex_wrap().justify_end();
     if let Some(created) = created {
         let invite_disabled = (created.access_type == "friends" || created.access_type == "invite")
             && !created.owner_id.is_empty()

@@ -38,6 +38,7 @@ use self::model::{
     remember_launch_profile, vrcx_instance_deep_link, DEFAULT_PROFILE_INPUT,
 };
 use self::profile::ProfileOption;
+use super::chrome::{band, width_md};
 use super::host;
 use super::instance_invite::{self, InviteTarget};
 use crate::entity::actions::{copy_text, error_text, toast, LaunchDialogTarget};
@@ -97,7 +98,7 @@ pub fn open_with(
     host::open(
         DIALOG,
         dialog.clone(),
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| footer(&footer_dialog, cx)),
+        host::DialogSpec::popover(width_md).footer(move |_, cx| footer(&footer_dialog, cx)),
         window,
         cx,
     );
@@ -153,11 +154,6 @@ pub fn quick_launch(
         },
         cx,
     );
-}
-
-/// `sm:max-w-md`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    448f32.min(f32::from(viewport.width) - 32.)
 }
 
 /// What `resolveLaunchDialogDetails` returned (`LaunchDialogDetails`).
@@ -695,7 +691,6 @@ impl LaunchDialog {
 /// `DialogFooter`: Invite and Self Invite on the left, Share and the copy
 /// menu on the right.
 fn footer(dialog: &Entity<LaunchDialog>, cx: &mut App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let inputs = dialog.read(cx).inputs(cx);
     let view = derive(&inputs, cx);
 
@@ -795,18 +790,8 @@ fn footer(dialog: &Entity<LaunchDialog>, cx: &mut App) -> AnyElement {
         t("dialog.launch.more_copy_options", cx),
     );
 
-    div()
-        .flex()
-        .items_center()
+    band(cx)
         .justify_between()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(vrcx_0_native_kit::theme::radius_xl())
         .child(div().flex().gap(px(4.)).child(invite).child(self_invite))
         .child(div().flex().gap(px(2.)).child(share).child(more))
         .into_any_element()
@@ -962,7 +947,7 @@ impl Render for LaunchDialog {
             avatar_switch::render(&this, &self.avatars, s, &avatar_value, !busy.is_empty(), cx)
         });
         // `sm:max-w-md` less the dialog's padding, the row's and the hint.
-        let field_width = dialog_width(css_size(window.viewport_size())) - 32. - 30.;
+        let field_width = width_md(css_size(window.viewport_size())) - 32. - 30.;
         let profile_row = profile::render(&this, &self.profile, !busy.is_empty(), field_width, cx);
 
         div()

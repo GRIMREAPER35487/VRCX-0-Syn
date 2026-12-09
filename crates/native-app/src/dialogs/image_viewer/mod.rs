@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use gpui::{
     canvas, div, img, point, prelude::*, AnyElement, App, Bounds, ClipboardItem, Context,
-    CursorStyle, Entity, FocusHandle, Image, ImageFormat, ImageSource, KeyDownEvent, MouseButton,
+    CursorStyle, Entity, FocusHandle, Image, ImageSource, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
     ScrollEvent, SharedString, Window,
 };
@@ -38,6 +38,7 @@ use self::math::{
     actual_size_scale, contain_fit, contain_size, derive_file_name, to_full_size_url, Transform,
     DOUBLE_CLICK_ZOOM, MAX_SCALE, WHEEL_ZOOM_STEP, ZOOM_STEP,
 };
+use super::avatar::crop_image::sniff_format;
 use super::host::{self, DialogSpec};
 use crate::entity::actions::{toast, EntityActions};
 use crate::entity::AppSession;
@@ -947,23 +948,6 @@ fn decode_data_url(data_url: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The clipboard format named by the file's first bytes.
-fn sniff_format(bytes: &[u8]) -> Option<ImageFormat> {
-    if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
-        Some(ImageFormat::Png)
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(ImageFormat::Jpeg)
-    } else if bytes.len() > 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some(ImageFormat::Webp)
-    } else if bytes.starts_with(b"GIF8") {
-        Some(ImageFormat::Gif)
-    } else if bytes.starts_with(b"BM") {
-        Some(ImageFormat::Bmp)
-    } else {
-        None
-    }
-}
-
 /// `appSaveImageFile`'s starting folder.
 fn save_directory() -> std::path::PathBuf {
     let home = std::env::var_os("USERPROFILE")
@@ -1024,6 +1008,8 @@ fn end_busy(cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    use gpui::ImageFormat;
+
     use super::*;
 
     #[test]

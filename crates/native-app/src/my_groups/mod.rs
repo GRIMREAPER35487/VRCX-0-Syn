@@ -51,6 +51,7 @@ use self::rows::{
     GroupRow, SectionKey, Sort,
 };
 use crate::entity::actions::{self, toast};
+use crate::entity::table_prefs::grid_columns;
 use crate::session::Session;
 
 /// Bumped by [`notify_changed`] (`useMyGroupsRevisionStore.bumpRevision`).
@@ -65,14 +66,6 @@ pub fn notify_changed() {
 /// `GROUP_GRID_CLASS_NAME`: `minmax(14rem, 1fr)` cells with `gap-2`.
 const CARD_MIN: f32 = 224.;
 const CARD_GAP: f32 = 8.;
-
-/// The columns of a grid of `minmax(min, 1fr)` cells inside `width`, and
-/// the cell width.
-fn grid_columns(width: f32, min: f32, gap: f32) -> (usize, f32) {
-    let min = min.min(width.max(1.));
-    let cols = (((width + gap) / (min + gap)).floor() as usize).max(1);
-    (cols, (width - gap * (cols as f32 - 1.)) / cols as f32)
-}
 
 /// `LoadStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

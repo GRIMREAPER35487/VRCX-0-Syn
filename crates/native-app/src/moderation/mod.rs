@@ -32,6 +32,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use crate::entity::actions;
 use crate::entity::modal::{confirm, Confirm};
+use crate::entity::table_prefs;
 use crate::entity::text::TimestampText;
 use crate::feed::table_store::TableStore;
 use crate::session::Session;
@@ -445,18 +446,8 @@ impl ModerationPage {
         self.filters_ready = true;
         let saved_table = self.store.read(&self.session, cx);
         cx.spawn(async move |this, cx| {
-            let values = backend
-                .call(|h| h.local_data().config_list_values())
-                .await
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            let get = |key: &str| {
-                let key = vrcx_0_contracts::resolve_config_key(key);
-                values
-                    .iter()
-                    .find(|e| e.key == key)
-                    .map(|e| e.value.clone())
-            };
+            let values = table_prefs::load_config(&backend).await;
+            let get = |key: &str| table_prefs::config_value(&values, key);
             let types = parse_types(&get(TYPE_FILTERS_KEY).unwrap_or_else(|| "[]".into()));
             let saved = match saved_table {
                 Some(read) => read.await,

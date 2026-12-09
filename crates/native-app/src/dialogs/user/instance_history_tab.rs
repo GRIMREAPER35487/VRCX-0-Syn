@@ -40,7 +40,7 @@ use super::parts::call;
 use super::UserDialog;
 use crate::dialogs::instance_history::details::DetailsPanel;
 use crate::dialogs::instance_history::rows::{format_count, matches_search, InstanceRow, LIMIT};
-use crate::dialogs::instance_history::UserNames;
+use crate::dialogs::instance_history::{displayed_text, UserNames};
 use crate::entity::actions::{self, copy_text, toast};
 use crate::entity::instance::{InstanceActionBar, InstanceTarget};
 use crate::entity::location::Location;
@@ -254,33 +254,6 @@ impl HistoryTab {
         let panel = cx.new(|cx| DetailsPanel::new(session, users, row, true, Some(back), cx));
         self.detail = Some((visit.uid, panel));
         cx.notify();
-    }
-
-    /// `rowDisplayedSearchText`: the date as shown, the creator's name and
-    /// the group's.
-    fn displayed_text(&self, row: &InstanceRow, cx: &mut App) -> String {
-        let prefs = date_prefs(self.session.read(cx));
-        let date = format_date_time(row.created_at.as_str(), &ROW_DATE_FORMAT, &prefs, None, "");
-        let owner = row.owner_user_id();
-        let owner_name = if owner.is_empty() {
-            String::new()
-        } else {
-            self.users
-                .name(&owner, &self.session, cx)
-                .unwrap_or_default()
-        };
-        let group = row.owner_group_id();
-        let group_name = if group.is_empty() {
-            String::new()
-        } else {
-            let names = self.session.read(cx).names.clone();
-            names.group(&group, &self.session, cx).unwrap_or_default()
-        };
-        [date, owner_name, group_name]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
     }
 
     /// `deleteRow` (`variant === 'user'`): confirm, then
@@ -639,7 +612,7 @@ impl HistoryTab {
             visits
                 .into_iter()
                 .filter(|v| {
-                    let displayed = self.displayed_text(&v.row, cx);
+                    let displayed = displayed_text(&v.row, &self.session, &self.users, cx);
                     matches_search(&v.row, &query, &displayed)
                 })
                 .collect()

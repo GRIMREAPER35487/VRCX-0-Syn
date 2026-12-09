@@ -106,13 +106,7 @@ pub(super) struct GroupCalendarDialog {
     _subscriptions: Vec<Subscription>,
 }
 
-/// `unwrapVrchatResponse`'s failure: a non-2xx status or an `error` in the
-/// body, as its message.
-pub(super) fn response_error(status: i32, data: &str, fallback: &str) -> Option<String> {
-    crate::entity::json::parse_response(status, data)
-        .err()
-        .map(|message| message.unwrap_or_else(|| format!("{fallback} ({status})")))
-}
+pub(super) use crate::entity::json::response_error;
 
 /// `normalizedRows`: the title and description with the bio symbols
 /// replaced.

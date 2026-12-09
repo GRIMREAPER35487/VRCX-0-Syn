@@ -16,10 +16,7 @@ pub const EXCLUDED_FRIENDS_KEY: &str = "VRCX_MutualGraphExcludedFriends";
 pub const MIN_DEGREE_MIN: u32 = 0;
 pub const MIN_DEGREE_MAX: u32 = 20;
 
-/// `normalizeMutualFriendId`.
-pub fn normalize_id(value: &str) -> String {
-    value.trim().to_string()
-}
+pub use crate::entity::compare::{normalize_id, option_matches};
 
 /// `isValidMutualFriendId`.
 pub fn is_valid_id(value: &str) -> bool {
@@ -530,17 +527,7 @@ pub struct FriendInfo {
     pub icon_url: String,
 }
 
-/// `truncateMutualFriendLabel`.
-pub fn truncate_label(value: &str, max_length: usize) -> String {
-    let chars: Vec<char> = value.chars().collect();
-    if chars.len() <= max_length {
-        value.to_string()
-    } else {
-        let mut text: String = chars[..max_length.saturating_sub(1)].iter().collect();
-        text.push('…');
-        text
-    }
-}
+pub use crate::entity::format::truncate_label;
 
 /// `buildMutualFriendExcludePickerOptions`, sorted by label.
 pub fn build_exclude_picker_options(
@@ -588,15 +575,6 @@ pub fn build_exclude_picker_options(
     }
     items.sort_by(|a, b| compare(&a.label, &b.label));
     items
-}
-
-/// `friendOptionMatches`: every whitespace-separated token is in the text.
-pub fn option_matches(search: &str, query: &str) -> bool {
-    let text = search.to_lowercase();
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|token| text.contains(token))
 }
 
 #[cfg(test)]

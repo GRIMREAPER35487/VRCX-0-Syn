@@ -9,6 +9,7 @@ use vrcx_0_contracts::game_log_query::{GameLogInstancePlayerOutput, GameLogPlaye
 use vrcx_0_contracts::AvatarWearSegment;
 use vrcx_0_native_kit::dates::{time_to_text, DateValue, TimeUnitLabels};
 
+use crate::entity::format::info_chart_height;
 use crate::roster::Place;
 
 /// `DIALOG_INSTANCE_HISTORY_LIMIT`.
@@ -522,7 +523,7 @@ pub const GRID_BOTTOM: f32 = 24.;
 
 /// `infoChartHeight`.
 pub fn chart_height(rows: usize, top_inset: f32) -> f32 {
-    (rows as f32 * (BAR_WIDTH + 10.) + 200. + top_inset).max(220.)
+    info_chart_height(rows, BAR_WIDTH, top_inset)
 }
 
 /// `infoChartFirstBarTop`.

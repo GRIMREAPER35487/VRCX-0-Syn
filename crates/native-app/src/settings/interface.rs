@@ -39,6 +39,7 @@ use super::fields::{
 };
 use super::state::Prefs;
 use super::TabEnv;
+use crate::dialogs::chrome::{band, header as dialog_header, width_lg};
 use crate::dialogs::host;
 use crate::entity::actions::toast;
 
@@ -1353,41 +1354,7 @@ fn save_fonts(prefs: &Prefs, family: &str, pack: &str, cx: &mut App) {
 
 /// `DialogFooter` on the dialog host's muted band.
 fn dialog_footer(buttons: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
-        .children(buttons)
-        .into_any_element()
-}
-
-/// `DialogHeader`: title and description.
-fn dialog_header(title: SharedString, description: SharedString, cx: &App) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(text::BASE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(field_description(description, cx))
-        .into_any_element()
-}
-
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
+    band(cx).justify_end().children(buttons).into_any_element()
 }
 
 const PAGE_SIZES_DIALOG: &str = "settings-table-page-sizes";
@@ -1588,7 +1555,7 @@ pub(crate) fn open_page_sizes(prefs: &Prefs, window: &mut Window, cx: &mut App) 
     host::open(
         PAGE_SIZES_DIALOG,
         dialog,
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| {
+        host::DialogSpec::popover(width_lg).footer(move |_, cx| {
             let dialog = footer_dialog.clone();
             dialog_footer(
                 vec![Button::new("page-sizes-ok", t("dialog.alertdialog.ok", cx))
@@ -1765,7 +1732,7 @@ pub(crate) fn open_table_limits(prefs: &Prefs, window: &mut Window, cx: &mut App
     host::open(
         LIMITS_DIALOG,
         dialog,
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| {
+        host::DialogSpec::popover(width_lg).footer(move |_, cx| {
             let dialog = footer_dialog.clone();
             let valid = dialog.read(cx).valid(cx);
             let prefs = prefs.clone();

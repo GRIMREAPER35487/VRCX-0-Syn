@@ -12,7 +12,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::perms::Tab;
 use super::rows::ActionKey;
-use crate::entity::json::{response_json, s, strings};
+use crate::entity::json::{response_json, rows_of, s, strings};
 
 pub type Host = Arc<DesktopRuntimeHostState>;
 
@@ -24,14 +24,6 @@ const FAILED: &str = "VRChat group request failed";
 
 fn err(e: impl ToString) -> String {
     e.to_string()
-}
-
-/// `responseRows(json, key)`.
-pub fn rows_of(json: &Value, key: &str) -> Vec<Value> {
-    json.as_array()
-        .or_else(|| json.get(key).and_then(Value::as_array))
-        .cloned()
-        .unwrap_or_default()
 }
 
 /// A group of `getUserGroupsOverview`.

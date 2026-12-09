@@ -18,9 +18,11 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{active_columns, column_label, Config, INSTANCE_COLUMNS};
 use super::widget::{self, join_compact, Updater};
+use crate::entity::format::parse_time_ms as parse_ms;
 use crate::entity::json::s;
 use crate::entity::location::{access_label, Location};
 use crate::entity::text::language_name;
+use crate::player_list::platform_meta;
 use crate::roster::{locale_compare, Place};
 use crate::session::{now_ms, Session};
 
@@ -89,22 +91,6 @@ fn current_name(current_user: &Value) -> String {
     }
 }
 
-/// `parseTimeMs`: a number of ms or a date text; 0 when neither.
-fn parse_ms(value: &str) -> f64 {
-    let value = value.trim();
-    if value.is_empty() {
-        return 0.;
-    }
-    if let Ok(number) = value.parse::<f64>() {
-        if number.is_finite() && number > 0. {
-            return number;
-        }
-    }
-    vrcx_0_native_kit::dates::parse_date(value)
-        .map(|ts| ts.as_millisecond() as f64)
-        .unwrap_or(0.)
-}
-
 /// `comparePlayers`: the join time, then the name.
 fn sort_players(players: &mut [Player]) {
     let name = |p: &Player| {
@@ -152,17 +138,6 @@ fn decorate_current_user(
     }];
     out.extend(players.into_iter().filter(|p| !is_current(p)));
     out
-}
-
-/// `resolvePlatformMeta`: the label and the icon.
-fn platform_meta(platform: &str) -> (String, Option<&'static str>) {
-    let normalized = platform.trim().to_lowercase();
-    match normalized.as_str() {
-        "standalonewindows" | "pc" | "windows" => ("PC".into(), Some("monitor")),
-        "android" | "quest" => ("Android".into(), Some("rectangle-goggles")),
-        "ios" => ("iOS".into(), Some("apple")),
-        _ => (normalized, None),
-    }
 }
 
 /// `normalizeProfileLanguageRows` and the `friend.language` fallback: the

@@ -1,58 +1,14 @@
 //! Shared pieces of the Integrations tab's dialogs (`DialogHeader`,
 //! `DialogFooter`, `FieldGroup` fields, config reads).
 
-use gpui::{div, prelude::*, AnyElement, App, FontWeight, SharedString};
+use gpui::{div, prelude::*, AnyElement, App, SharedString};
 use vrcx_0_native_kit::forms::{field_description, label};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use crate::backend::Backend;
 
-/// `sm:max-w-lg`.
-pub fn width_lg(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    512f32.min(f32::from(viewport.width) - 32.)
-}
-
-/// `sm:max-w-2xl`.
-pub fn width_2xl(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    672f32.min(f32::from(viewport.width) - 32.)
-}
-
-/// `DialogHeader`: title and description.
-pub fn header(title: SharedString, description: SharedString, cx: &App) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(px(text::BASE))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(title),
-        )
-        .child(field_description(description, cx))
-        .into_any_element()
-}
-
-/// `DialogFooter` on the dialog host's muted band.
-pub fn footer(buttons: Vec<AnyElement>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
-        .children(buttons)
-        .into_any_element()
-}
+// The dialog widths, `DialogHeader` and `DialogFooter` live in `chrome`.
+pub use super::chrome::{footer, header, width_2xl, width_lg};
 
 /// A dialog `Field`: a label, an optional description and the control
 /// beneath.

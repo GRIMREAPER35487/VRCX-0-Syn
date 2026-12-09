@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};
 
+use crate::entity::compare::locale_compare_lowercased;
+
 // ------------------------------------------------------------ Types
 
 /// `MyAvatarsViewMode`.
@@ -374,7 +376,7 @@ pub fn collect_tags(avatars: &[Avatar]) -> Vec<String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
-    tags.sort_by(|a, b| locale_cmp(a, b));
+    tags.sort_by(|a, b| locale_compare_lowercased(a, b));
     tags
 }
 
@@ -446,13 +448,6 @@ pub fn active_filter_count(
 }
 
 // ------------------------------------------------------------ Sorting
-
-/// `localeCompare` for the tag list: case-insensitive, then lowercase first.
-fn locale_cmp(a: &str, b: &str) -> Ordering {
-    a.to_lowercase()
-        .cmp(&b.to_lowercase())
-        .then_with(|| b.cmp(a))
-}
 
 /// TanStack's `alphanumeric` sorting: digit runs compare as numbers, the
 /// rest case-insensitively.
@@ -574,8 +569,10 @@ pub fn sorted(avatars: &[Avatar], sorting: Option<(&str, bool)>) -> Vec<Avatar> 
 
 // ------------------------------------------------------------ State
 
-/// `MY_AVATARS_DEFAULT_PAGE_SIZES`.
-pub const DEFAULT_PAGE_SIZES: [usize; 6] = [10, 15, 20, 25, 50, 100];
+// `MY_AVATARS_DEFAULT_PAGE_SIZES`, `sanitizeMyAvatarsPageSizes` and
+// `resolveMyAvatarsPageSize` live in `table_prefs`; the tests use them.
+#[cfg(test)]
+use crate::entity::table_prefs::{resolve_page_size, sanitize_page_sizes, DEFAULT_PAGE_SIZES};
 
 /// `MY_AVATARS_DB_GRID_DENSITY_KEYS`.
 pub const LEGACY_DENSITY_KEYS: [&str; 4] = [
@@ -602,49 +599,6 @@ pub fn sanitize_sorting(entries: &[(String, bool)]) -> (String, bool) {
         .map(|(id, desc)| (normalize_column_id(id), *desc))
         .find(|(id, _)| SORT_COLUMN_IDS.contains(&id.as_str()))
         .unwrap_or_else(|| ("updated_at".into(), true))
-}
-
-/// `sanitizeMyAvatarsPageSizes`.
-pub fn sanitize_page_sizes(values: &[i64]) -> Vec<usize> {
-    let mut sizes: Vec<usize> = values
-        .iter()
-        .filter(|v| **v > 0 && **v <= 1000)
-        .map(|v| *v as usize)
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    if sizes.is_empty() {
-        sizes = DEFAULT_PAGE_SIZES.to_vec();
-    }
-    sizes
-}
-
-/// `resolveMyAvatarsPageSize`: the size itself when allowed, else the
-/// nearest allowed one (the first on a tie).
-pub fn resolve_page_size(candidate: Option<i64>, sizes: &[usize], fallback: usize) -> usize {
-    let fallback_size = sizes.first().copied().unwrap_or(DEFAULT_PAGE_SIZES[0]);
-    let nearest = |value: i64| {
-        sizes
-            .iter()
-            .copied()
-            .reduce(|previous, size| {
-                if (size as i64 - value).abs() < (previous as i64 - value).abs() {
-                    size
-                } else {
-                    previous
-                }
-            })
-            .unwrap_or(fallback_size)
-    };
-    let wanted = match candidate {
-        Some(value) if value > 0 => value as usize,
-        _ => fallback,
-    };
-    if sizes.contains(&wanted) {
-        wanted
-    } else {
-        nearest(wanted as i64)
-    }
 }
 
 /// `sanitizeMyAvatarsGridDensity`.

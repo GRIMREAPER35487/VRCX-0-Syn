@@ -15,7 +15,7 @@ use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{text, theme};
 
 use crate::dialogs::host;
 use crate::entity::actions::toast;
@@ -200,21 +200,10 @@ impl LoadDialog {
 fn footer(dialog: &Entity<LoadDialog>, cx: &App) -> AnyElement {
     let session = dialog.read(cx).session.clone();
     let progress = progress_of(status_of(session.read(cx)));
-    let p = theme(cx).palette().clone();
     let cancel_session = session;
-    div()
-        .flex()
+    crate::dialogs::chrome::band(cx)
         .flex_wrap()
-        .items_center()
         .justify_between()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             Button::new("fpl-minimize", t("nativeShell.menu.window.minimize", cx))
                 .variant(ButtonVariant::Outline)

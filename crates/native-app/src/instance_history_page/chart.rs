@@ -16,6 +16,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::data::{day_bounds, ChartRow, DAY_MS, HOUR_MS, MINUTE_MS};
 use crate::dialogs::instance_history::rows::duration_text;
+use crate::entity::format::{info_chart_height, truncate_label};
 
 const GRID_TOP: f32 = 24.;
 const GRID_LEFT: f32 = 170.;
@@ -91,15 +92,6 @@ fn axis_window(rows: &[ChartRow], day_start: f64) -> Axis {
     }
 }
 
-/// `truncateLabel`.
-fn truncate_label(value: &str, max: usize) -> String {
-    if value.chars().count() <= max {
-        return value.to_string();
-    }
-    let head: String = value.chars().take(max.saturating_sub(1)).collect();
-    format!("{head}\u{2026}")
-}
-
 /// `worldNameLabel`.
 fn world_label(row: &ChartRow, cx: &App) -> String {
     if row.world_name.is_empty() {
@@ -107,11 +99,6 @@ fn world_label(row: &ChartRow, cx: &App) -> String {
     } else {
         row.world_name.clone()
     }
-}
-
-/// The chart's height: `max(220, rows * (barWidth + 10) + 200)`.
-pub fn chart_height(rows: usize, bar_width: f32) -> f32 {
-    (rows as f32 * (bar_width + 10.) + 200.).max(220.)
 }
 
 /// Opens the visit a bar stands for.
@@ -134,7 +121,7 @@ pub fn activity_chart(spec: ChartSpec, cx: &mut App) -> AnyElement {
     let p = theme(cx).palette().clone();
     let border = p.get("border");
     let muted = p.get("muted-foreground");
-    let height = chart_height(rows.len(), spec.bar_width);
+    let height = info_chart_height(rows.len(), spec.bar_width, 0.);
     let (day_start, _) = day_bounds(spec.day).unwrap_or((0., 0.));
     let axis = axis_window(rows, day_start);
     let plot_h = height - GRID_TOP - GRID_BOTTOM;

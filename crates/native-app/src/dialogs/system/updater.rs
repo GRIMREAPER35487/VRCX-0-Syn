@@ -19,6 +19,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use super::changelog_model::{format_release_display_version, ReleaseChannel};
 use super::current_version;
 use crate::backend::Backend;
+use crate::dialogs::chrome::width_sm;
 use crate::dialogs::host::{self, DialogSpec};
 use crate::dialogs::settings_integration_ui::footer;
 use crate::entity::AppSession;
@@ -29,22 +30,11 @@ const DIALOG: &str = "updater";
 /// `links.releases`.
 const LINK_RELEASES: &str = "https://github.com/Map1en/VRCX-0/releases";
 
-/// `sm:max-w-sm`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    384f32.min(f32::from(viewport.width) - 32.)
-}
-
 /// Opens the dialog (`setSystemHostOpen('updaterOpen', true)`).
 pub fn open(window: &mut Window, cx: &mut App) {
     if app_update::update_check_disabled() {
         let dialog = cx.new(|_| DisabledDialog);
-        host::open(
-            DIALOG,
-            dialog,
-            DialogSpec::popover(dialog_width),
-            window,
-            cx,
-        );
+        host::open(DIALOG, dialog, DialogSpec::popover(width_sm), window, cx);
         return;
     }
     let dialog = cx.new(UpdaterDialog::new);
@@ -53,7 +43,7 @@ pub fn open(window: &mut Window, cx: &mut App) {
     host::open(
         DIALOG,
         dialog,
-        DialogSpec::popover(dialog_width).footer(move |_, cx| footer_view(&footer_dialog, cx)),
+        DialogSpec::popover(width_sm).footer(move |_, cx| footer_view(&footer_dialog, cx)),
         window,
         cx,
     );
@@ -491,7 +481,7 @@ impl UpdaterDialog {
         p: &vrcx_0_native_kit::theme::Palette,
         cx: &App,
     ) -> gpui::AnyElement {
-        let width = dialog_width(css_size(window.viewport_size())) - 32.;
+        let width = width_sm(css_size(window.viewport_size())) - 32.;
         let disabled = self.downloading || *phase == Phase::Installing;
         let labels = [
             t(channel_key(ReleaseChannel::Stable), cx),

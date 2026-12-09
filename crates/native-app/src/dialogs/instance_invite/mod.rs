@@ -10,7 +10,7 @@
 //! instance form; the launch dialog (`LaunchDialogHost`) opens it too once
 //! that host is ported.
 
-mod model;
+pub(crate) mod model;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, Focusable as _, FontWeight, KeyDownEvent,
@@ -38,6 +38,7 @@ use self::model::{
     friends_in_current_instance_ids, group_badge, normalize_id, option_matches, profile_icon,
     selectable_user_ids,
 };
+use super::chrome::{band, width_2xl};
 use super::host;
 use crate::entity::actions::{error_text, toast};
 use crate::entity::location::Location;
@@ -61,11 +62,6 @@ pub struct InviteTarget {
     pub endpoint: String,
 }
 
-/// `sm:max-w-2xl`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    672f32.min(f32::from(viewport.width) - 32.)
-}
-
 /// Opens the dialog (`<InstanceInviteDialog open location=... />`).
 pub fn open(session: &Entity<Session>, target: InviteTarget, window: &mut Window, cx: &mut App) {
     let query = vrcx_0_native_kit::input::input_state(
@@ -79,7 +75,7 @@ pub fn open(session: &Entity<Session>, target: InviteTarget, window: &mut Window
     host::open(
         DIALOG,
         dialog.clone(),
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| footer(&footer_dialog, cx)),
+        host::DialogSpec::popover(width_2xl).footer(move |_, cx| footer(&footer_dialog, cx)),
         window,
         cx,
     );
@@ -495,7 +491,6 @@ impl InviteDialog {
 
 /// `DialogFooter`: Cancel and `Invite (n)`.
 fn footer(dialog: &Entity<InviteDialog>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let (sending, count) = {
         let d = dialog.read(cx);
         (d.sending, d.selected.len())
@@ -506,19 +501,9 @@ fn footer(dialog: &Entity<InviteDialog>, cx: &App) -> AnyElement {
     } else {
         t("dialog.invite.invite", cx).to_string()
     };
-    div()
-        .flex()
+    band(cx)
         .flex_wrap()
-        .items_center()
         .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(vrcx_0_native_kit::theme::radius_xl())
         .child(
             Button::new("invite-cancel", t("common.actions.cancel", cx))
                 .variant(ButtonVariant::Outline)

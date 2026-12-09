@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, EntityId, FocusHandle, FontWeight, Global,
-    SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, EntityId, FocusHandle, Global, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
@@ -53,6 +53,7 @@ use self::sessions::{
 };
 use crate::entity::actions;
 use crate::entity::modal::{self, Confirm};
+use crate::entity::table_prefs;
 use crate::entity::text::date_prefs;
 use crate::feed::table_store::TableStore;
 use crate::session::Session;
@@ -410,18 +411,8 @@ impl GameLogPage {
         };
         let saved_table = self.store.read(&self.session, cx);
         cx.spawn(async move |this, cx| {
-            let values = backend
-                .call(|h| h.local_data().config_list_values())
-                .await
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            let get = |key: &str| {
-                let key = vrcx_0_contracts::resolve_config_key(key);
-                values
-                    .iter()
-                    .find(|e| e.key == key)
-                    .map(|e| e.value.clone())
-            };
+            let values = table_prefs::load_config(&backend).await;
+            let get = |key: &str| table_prefs::config_value(&values, key);
             let types = |key: &str, allowed: &[&str]| -> Vec<String> {
                 get(key)
                     .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
@@ -465,21 +456,9 @@ impl GameLogPage {
 
     /// `tablePageSizes` and the starting size (`tablePageSize`, 20).
     fn page_sizes(&self, cx: &App) -> (Vec<usize>, usize) {
-        let prefs = &self.session.read(cx).preferences;
-        let configured: Vec<i64> = prefs
-            .get("tablePageSizes")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_i64).collect())
-            .unwrap_or_default();
-        let sizes = rows::sanitize_page_sizes(&configured);
-        let size = prefs
-            .get("tablePageSize")
-            .and_then(Value::as_i64)
-            .unwrap_or(20);
-        (
-            sizes.clone(),
-            rows::resolve_page_size(size, &sizes, DEFAULT_PAGE_SIZES[1]),
-        )
+        table_prefs::page_sizes_and_size(&self.session.read(cx).preferences, |_| {
+            DEFAULT_PAGE_SIZES[1]
+        })
     }
 
     fn save(&self, entries: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
@@ -1564,40 +1543,12 @@ impl GameLogPage {
                     .flex()
                     .text_size(px(text::SM))
                     .text_color(p.get("muted-foreground"))
-                    .children(bold_runs(&summary, &p)),
+                    .children(table_prefs::bold_runs(&summary, &p)),
             )
             .page_keys_scope(&self.focus)
             .size_full()
             .into_any_element()
     }
-}
-
-/// `<Trans>`'s `<b>` tags: the marked text in the foreground, medium.
-fn bold_runs(text: &str, p: &vrcx_0_native_kit::theme::Palette) -> Vec<AnyElement> {
-    let mut out: Vec<AnyElement> = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("<b>") {
-        if start > 0 {
-            out.push(div().child(rest[..start].to_string()).into_any_element());
-        }
-        let after = &rest[start + 3..];
-        let Some(end) = after.find("</b>") else {
-            rest = after;
-            break;
-        };
-        out.push(
-            div()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.get("foreground"))
-                .child(after[..end].to_string())
-                .into_any_element(),
-        );
-        rest = &after[end + 4..];
-    }
-    if !rest.is_empty() {
-        out.push(div().child(rest.to_string()).into_any_element());
-    }
-    out
 }
 
 impl Render for GameLogPage {

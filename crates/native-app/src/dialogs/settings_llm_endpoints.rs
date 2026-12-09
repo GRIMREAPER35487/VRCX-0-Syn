@@ -33,6 +33,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
+use super::chrome::width;
 use super::host;
 use crate::backend::Backend;
 use crate::entity::actions::toast;
@@ -231,7 +232,7 @@ pub struct EndpointsDialog {
 }
 
 fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    640f32.min(f32::from(viewport.width) - 32.)
+    width(640., viewport)
 }
 
 /// Opens the manager (`openLlmEndpointsManager`). `on_close` runs when it

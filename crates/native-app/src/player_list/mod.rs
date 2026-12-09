@@ -13,6 +13,8 @@ mod header;
 mod mutuals;
 mod rows;
 
+pub(crate) use rows::platform_meta;
+
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 use std::time::Duration;

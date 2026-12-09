@@ -13,7 +13,7 @@ use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{text, theme};
 
 use super::list::{error_alert, InviteList, ListProps};
 use super::messages::InviteMessages;
@@ -21,6 +21,7 @@ use super::model::{
     action_label_key, dialog_title_key, requires_message, InviteMessageRow, InviteMessageUse,
 };
 use super::templates::{list_max_height, refresh_button};
+use crate::dialogs::chrome::band;
 use crate::dialogs::host;
 use crate::session::Session;
 
@@ -250,7 +251,6 @@ impl Render for PickDialog {
 
 /// `DialogFooter` (`sm:justify-between`) on the dialog host's muted band.
 fn footer_bar(dialog: &Entity<PickDialog>, cx: &App) -> gpui::AnyElement {
-    let p = theme(cx).palette().clone();
     let d = dialog.read(cx);
     let (sending, selected) = (d.sending, d.selected.clone());
     let action = t(action_label_key(d.options.message_type), cx);
@@ -309,18 +309,8 @@ fn footer_bar(dialog: &Entity<PickDialog>, cx: &App) -> gpui::AnyElement {
         .on_click(move |_, window, cx| {
             send_dialog.update(cx, |this, cx| this.send(window, cx));
         });
-    div()
-        .flex()
-        .items_center()
+    band(cx)
         .justify_between()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             div()
                 .flex()

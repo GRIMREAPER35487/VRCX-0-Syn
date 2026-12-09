@@ -21,8 +21,9 @@ use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tipped};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_lg, radius_xl, text, theme, Palette};
+use vrcx_0_native_kit::theme::{radius_lg, text, theme, Palette};
 
+use super::chrome::band;
 use crate::entity::actions::toast;
 use crate::entity::json;
 use crate::entity::AppSession;
@@ -723,21 +724,10 @@ impl Render for SocialStatusDialog {
 
 /// `DialogFooter`: Cancel (outline) and Update.
 fn footer(state: &Entity<SocialStatusDialog>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let busy = state.read(cx).saving;
     let save = state.clone();
-    div()
-        .flex()
-        .items_center()
+    band(cx)
         .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             Button::new("social-status-cancel", t("common.actions.cancel", cx))
                 .variant(ButtonVariant::Outline)

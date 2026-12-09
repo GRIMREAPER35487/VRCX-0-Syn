@@ -251,7 +251,7 @@ pub(super) async fn sync_then_remove_recorder(
 }
 
 /// The generic `offline_record.action_failed` error toast.
-fn toast_action_failed(cx: &mut AsyncApp) {
+pub(crate) fn toast_action_failed(cx: &mut AsyncApp) {
     cx.update(|cx| {
         let title = t("offline_record.action_failed", cx).to_string();
         toast(ToastKind::Error, title, cx);

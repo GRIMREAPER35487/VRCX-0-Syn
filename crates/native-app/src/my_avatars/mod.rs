@@ -28,7 +28,6 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
-use vrcx_0_contracts::resolve_config_key;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::data_table::{DataTableState, Sort};
 use vrcx_0_native_kit::i18n::t;
@@ -40,6 +39,7 @@ use self::model::{
     Avatar, Density, Filters, PlatformFilter, ReleaseFilter, Source, ViewMode, COLUMN_IDS,
 };
 use self::parts::Dispatch;
+use crate::entity::table_prefs;
 use crate::session::Session;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -227,16 +227,7 @@ impl MyAvatarsPage {
 
     /// `tablePageSizes` and the starting size (`tablePageSize`).
     fn configured_page_sizes(session: &Entity<Session>, cx: &App) -> (Vec<usize>, usize) {
-        let prefs = &session.read(cx).preferences;
-        let configured: Vec<i64> = prefs
-            .get("tablePageSizes")
-            .and_then(Value::as_array)
-            .map(|a| a.iter().filter_map(Value::as_i64).collect())
-            .unwrap_or_default();
-        let sizes = model::sanitize_page_sizes(&configured);
-        let size = prefs.get("tablePageSize").and_then(Value::as_i64);
-        let size = model::resolve_page_size(size, &sizes, 20);
-        (sizes, size)
+        table_prefs::page_sizes_and_size(&session.read(cx).preferences, |_| 20)
     }
 
     /// The signed-in user and endpoint.
@@ -301,18 +292,8 @@ impl MyAvatarsPage {
         };
         self.state_requested = true;
         cx.spawn(async move |this, cx| {
-            let values = backend
-                .call(|h| h.local_data().config_list_values())
-                .await
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            let get = |key: &str| {
-                let key = resolve_config_key(key);
-                values
-                    .iter()
-                    .find(|e| e.key == key)
-                    .map(|e| e.value.clone())
-            };
+            let values = table_prefs::load_config(&backend).await;
+            let get = |key: &str| table_prefs::config_value(&values, key);
             let view = ViewMode::parse(&get(VIEW_MODE_KEY).unwrap_or_default());
             let density = match get(DENSITY_KEY).filter(|v| !v.trim().is_empty()) {
                 Some(saved) => model::sanitize_density(&saved),
@@ -382,7 +363,7 @@ impl MyAvatarsPage {
         let size = layout
             .and_then(|l| l.get("pageSize"))
             .and_then(Value::as_i64);
-        self.page_size = model::resolve_page_size(size, &self.page_sizes, self.page_size);
+        self.page_size = table_prefs::resolve_page_size(size, &self.page_sizes, self.page_size);
         let page_size = self.page_size;
         self.table.update(cx, |t, _| {
             for (c, id) in COLUMN_IDS.iter().enumerate() {

@@ -915,7 +915,7 @@ pub fn build_grid_rows(
 /// `auto-fill` columns of `GALLERY_GRID`: as many as fit the width.
 pub fn grid_columns(width: f32, min_width: f32, gap: f32) -> usize {
     let safe = (width - GRID_HORIZONTAL_INSET).max(0.);
-    (((safe + gap) / (min_width + gap)).floor() as usize).max(1)
+    crate::entity::table_prefs::grid_column_count(safe, min_width, gap)
 }
 
 // ------------------------------------------------------------ Selection

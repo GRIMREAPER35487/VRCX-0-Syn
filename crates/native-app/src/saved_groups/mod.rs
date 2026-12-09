@@ -44,6 +44,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 use crate::entity::actions::{self, toast};
 use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
+use crate::entity::table_prefs::grid_columns;
 use crate::entity::user::image_url;
 use crate::session::Session;
 
@@ -104,14 +105,6 @@ fn group_code(short_code: &str, discriminator: &str) -> String {
         ("", disc) => disc.to_string(),
         (short, disc) => format!("{short}.{disc}"),
     }
-}
-
-/// The columns of a grid of `minmax(min, 1fr)` cells inside `width`, and
-/// the cell width.
-fn grid_columns(width: f32, min: f32, gap: f32) -> (usize, f32) {
-    let min = min.min(width.max(1.));
-    let cols = (((width + gap) / (min + gap)).floor() as usize).max(1);
-    (cols, (width - gap * (cols as f32 - 1.)) / cols as f32)
 }
 
 /// The unique group ids over all collections, in first-seen order.

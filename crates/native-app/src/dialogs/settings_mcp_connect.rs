@@ -19,6 +19,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
+use super::chrome::width_3xl;
 use super::host;
 use super::settings_integration_ui::header;
 use crate::backend::Backend;
@@ -167,10 +168,6 @@ struct McpConnectDialog {
     selected: usize,
 }
 
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    768f32.min(f32::from(viewport.width) - 32.)
-}
-
 /// Opens the dialog with the running server's config snippets.
 pub fn open(
     session: &Entity<Session>,
@@ -188,7 +185,7 @@ pub fn open(
     host::open(
         DIALOG,
         dialog,
-        host::DialogSpec::popover(dialog_width),
+        host::DialogSpec::popover(width_3xl),
         window,
         cx,
     );

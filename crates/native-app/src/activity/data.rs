@@ -14,6 +14,7 @@ use super::journey::JourneyState;
 use super::journey_model::{self, PageMode};
 use super::model::{self, normalize_companion_order, normalize_range, utc_offset_minutes, Range};
 use super::{now_ms, ActivityPage, WorldInfo};
+use crate::dialogs::instance_invite::model::profile_icon;
 use crate::entity::user::image_url;
 
 /// `AVATAR_LIMIT`.
@@ -523,23 +524,4 @@ impl ActivityPage {
             .detach();
         }
     }
-}
-
-/// A profile's icon (`userIcon`, `profilePicOverride`, then the avatar's
-/// thumbnail), the `iconUrl` the repositories derive.
-fn profile_icon(profile: &Value) -> String {
-    [
-        "userIcon",
-        "profilePicOverride",
-        "currentAvatarThumbnailImageUrl",
-    ]
-    .iter()
-    .find_map(|k| {
-        profile
-            .get(*k)
-            .and_then(Value::as_str)
-            .filter(|v| !v.is_empty())
-    })
-    .unwrap_or("")
-    .to_string()
 }

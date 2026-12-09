@@ -524,7 +524,7 @@ fn compare_by(
 }
 
 /// `activeStatusRank` + `compareByActiveStatus`.
-fn compare_active_status(a: &Friend, b: &Friend) -> Ordering {
+pub fn compare_active_status(a: &Friend, b: &Friend) -> Ordering {
     let rank = |f: &Friend| match status_of(&f.status) {
         s @ ("join me" | "ask me" | "busy") => s,
         _ => "active",
@@ -832,11 +832,18 @@ pub enum Row {
 }
 
 /// `normalizeSidebarFilterQuery` + `friendMatchesSidebarFilterQuery`.
-fn matches_query(f: &Friend, query: &str) -> bool {
+pub fn matches_query(f: &Friend, query: &str) -> bool {
     query.is_empty()
         || [&f.display_name, &f.username]
             .iter()
             .any(|v| v.to_lowercase().contains(query))
+}
+
+/// `list` sorted by the chosen sort methods.
+pub fn sorted_by<'a>(mut list: Vec<&'a Friend>, roster: &Roster, prefs: &Prefs) -> Vec<&'a Friend> {
+    let stay = |id: &str| roster.location_times.get(id).and_then(|t| t.since_ms);
+    sort_friends(&mut list, &prefs.sort_methods, &stay);
+    list
 }
 
 /// `buildFriendsSidebarVirtualRows` for the Friends tab.
@@ -859,11 +866,6 @@ pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location:
         .chain(&offline)
         .copied()
         .collect();
-    fn sorted_by<'a>(mut list: Vec<&'a Friend>, roster: &Roster, prefs: &Prefs) -> Vec<&'a Friend> {
-        let stay = |id: &str| roster.location_times.get(id).and_then(|t| t.since_ms);
-        sort_friends(&mut list, &prefs.sort_methods, &stay);
-        list
-    }
     let sorted = |list| sorted_by(list, roster, prefs);
 
     if !roster.loaded && all.is_empty() {

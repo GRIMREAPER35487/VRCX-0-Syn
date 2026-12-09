@@ -4,7 +4,12 @@
 
 use serde_json::Value;
 
-pub const DEFAULT_PAGE_SIZES: [usize; 6] = [10, 15, 20, 25, 50, 100];
+use crate::entity::table_prefs::DEFAULT_PAGE_SIZES as TABLE_DEFAULT_PAGE_SIZES;
+#[cfg(test)]
+use crate::entity::table_prefs::{resolve_page_size, sanitize_page_sizes};
+
+/// `FRIEND_LIST_DEFAULT_PAGE_SIZES`.
+pub const DEFAULT_PAGE_SIZES: [usize; 6] = TABLE_DEFAULT_PAGE_SIZES;
 
 /// `FRIEND_LIST_SEARCH_FILTERS`: the scope id and its label key.
 pub const SEARCH_FILTERS: [(&str, &str); 7] = [
@@ -54,22 +59,6 @@ pub fn sanitize_sorting(id: Option<&str>, desc: bool) -> (String, bool) {
     }
 }
 
-/// `sanitizeFriendListPageSizes`.
-pub fn sanitize_page_sizes(value: &[i64]) -> Vec<usize> {
-    let mut sizes: Vec<usize> = value
-        .iter()
-        .filter(|n| **n > 0 && **n <= 1000)
-        .map(|n| *n as usize)
-        .collect();
-    sizes.sort_unstable();
-    sizes.dedup();
-    if sizes.is_empty() {
-        DEFAULT_PAGE_SIZES.to_vec()
-    } else {
-        sizes
-    }
-}
-
 /// The columns the column menu can hide: not the spacer, the bulk checkbox
 /// (shown by the bulk mode), `friendNumber` (always shown) or the name.
 pub const HIDEABLE: [&str; 13] = [
@@ -96,36 +85,6 @@ pub fn sanitize_hidden(hidden: &[String]) -> Vec<String> {
         .filter(|id| hidden.iter().any(|h| h == **id))
         .map(|id| id.to_string())
         .collect()
-}
-
-/// `resolveFriendListPageSize`: `candidate` when offered, else the nearest
-/// offered size; with no usable candidate `fallback`, or its nearest.
-pub fn resolve_page_size(candidate: Option<i64>, sizes: &[usize], fallback: usize) -> usize {
-    let nearest = |value: usize| -> usize {
-        sizes
-            .iter()
-            .copied()
-            .reduce(|previous, size| {
-                if size.abs_diff(value) < previous.abs_diff(value) {
-                    size
-                } else {
-                    previous
-                }
-            })
-            .unwrap_or(DEFAULT_PAGE_SIZES[0])
-    };
-    match candidate {
-        Some(n) if n > 0 => {
-            let n = n as usize;
-            if sizes.contains(&n) {
-                n
-            } else {
-                nearest(n)
-            }
-        }
-        _ if sizes.contains(&fallback) => fallback,
-        _ => nearest(fallback),
-    }
 }
 
 /// The saved layout as the native app keeps it in config.

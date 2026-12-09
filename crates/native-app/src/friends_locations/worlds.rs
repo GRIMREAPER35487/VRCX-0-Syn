@@ -16,13 +16,13 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
+use super::card::{decorated_avatar, AvatarSpec};
 use super::model::{DensityConfig, WorldGroup, WorldInstance};
 use crate::entity::actions::{self, WorldTarget};
-use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
 use crate::entity::hover_card::{instance_counts, Population};
 use crate::entity::location::{access_label, region_code_badge};
 use crate::entity::text::date_prefs;
-use crate::entity::user::{affinity_badge, image_url, status_dot, UserStatusAvatar};
+use crate::entity::user::{affinity_badge, image_url};
 use crate::entity::UserHoverCard;
 use crate::names::Lookup;
 use crate::roster::{Friend, Place};
@@ -163,48 +163,21 @@ fn friend_chip(
     } else {
         friend.status_description.trim().to_string()
     };
-    let frame_id = if ctx.show_frame {
-        friend.icon_frame.trim()
-    } else {
-        ""
-    };
-    let nameplate_id = if ctx.show_nameplate {
-        friend.nameplate.trim()
-    } else {
-        ""
-    };
-    let frame = (!frame_id.is_empty())
-        .then(|| {
-            profile_avatar_frame(
-                SharedString::from(format!("{id}-frame")),
-                frame_id,
-                active,
-                size,
-                &ctx.session,
-                window,
-                cx,
-            )
-        })
-        .flatten();
-    let nameplate = (!nameplate_id.is_empty())
-        .then(|| {
-            profile_nameplate(
-                SharedString::from(format!("{id}-nameplate")),
-                nameplate_id,
-                active,
-                p.get("object-surface"),
-                6.,
-                &ctx.session,
-                window,
-                cx,
-            )
-        })
-        .flatten();
-    let mut avatar = UserStatusAvatar::sized(image_url(&friend.icon_url, 64, &endpoint), size)
-        .dot(status_dot(&friend.presence, &friend.status, &p));
-    if let Some(frame) = frame {
-        avatar = avatar.frame(frame);
-    }
+    let (avatar, nameplate) = decorated_avatar(
+        friend,
+        AvatarSpec {
+            id: &id,
+            show_frame: ctx.show_frame,
+            show_nameplate: ctx.show_nameplate,
+            active,
+            avatar_size: size,
+            nameplate_radius: 6.,
+            session: &ctx.session,
+            endpoint: &endpoint,
+        },
+        window,
+        cx,
+    );
     let (user_id, name) = (friend.id.clone(), friend.display_name.clone());
     let hover_bg = p.get("state-hover-surface");
     let chip = div()

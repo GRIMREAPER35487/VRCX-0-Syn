@@ -28,7 +28,7 @@ use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use vrcx_0_native_kit::tile::{tile_check, TileShell};
 
 use crate::entity::actions::toast;
-use crate::entity::json::is_vrc_plus;
+use crate::entity::json::{is_vrc_plus, response_error};
 use crate::entity::user::image_url;
 use crate::entity::AppSession;
 use crate::session::Session;
@@ -326,14 +326,6 @@ fn inventory_emoji(item: &Value) -> Option<Choice> {
             ("", "id"),
         ]),
     })
-}
-
-/// `unwrapVrchatResponse`'s failure: a non-2xx status or an `error` in the
-/// body, as its message.
-fn response_error(status: i32, data: &str, fallback: &str) -> Option<String> {
-    crate::entity::json::parse_response(status, data)
-        .err()
-        .map(|message| message.unwrap_or_else(|| format!("{fallback} ({status})")))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -955,20 +947,9 @@ impl Render for BoopDialog {
 /// `DialogFooter`: Emoji manager on the left, Cancel and Send on the right,
 /// on the kit dialog's muted band.
 fn footer(state: &Entity<BoopDialog>, cx: &App) -> impl IntoElement {
-    let p = theme(cx).palette().clone();
     let sending = state.read(cx).sending;
     let send_state = state.clone();
-    div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
+    crate::dialogs::chrome::band(cx)
         .child(
             // `navigate('/tools/inventory')` has no hook in the native shell
             // yet, so this only closes the dialog.

@@ -259,6 +259,36 @@ fn dialog_header(title: SharedString, description: String, cx: &App) -> gpui::Di
 
 // ---------------------------------------------------------------- Names
 
+/// `rowDisplayedSearchText`: the date as shown, the creator's name and
+/// the group's.
+pub(crate) fn displayed_text(
+    row: &InstanceRow,
+    session: &Entity<Session>,
+    users: &UserNames,
+    cx: &mut App,
+) -> String {
+    let prefs = date_prefs(session.read(cx));
+    let date = format_date_time(row.created_at.as_str(), &ROW_DATE_FORMAT, &prefs, None, "");
+    let owner = row.owner_user_id();
+    let owner_name = if owner.is_empty() {
+        String::new()
+    } else {
+        users.name(&owner, session, cx).unwrap_or_default()
+    };
+    let group = row.owner_group_id();
+    let group_name = if group.is_empty() {
+        String::new()
+    } else {
+        let names = session.read(cx).names.clone();
+        names.group(&group, session, cx).unwrap_or_default()
+    };
+    [date, owner_name, group_name]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Instance creators' and players' names (`useKnownUserFacts`, then
 /// `getUserProfile` for the rest): friends and you from the session, the
 /// others fetched once each. Cheap to clone (shared).
@@ -645,33 +675,6 @@ impl InstanceHistory {
         cx.notify();
     }
 
-    /// `rowDisplayedSearchText`: the date as shown, the creator's name and
-    /// the group's.
-    fn displayed_text(&self, row: &InstanceRow, cx: &mut App) -> String {
-        let prefs = date_prefs(self.session.read(cx));
-        let date = format_date_time(row.created_at.as_str(), &ROW_DATE_FORMAT, &prefs, None, "");
-        let owner = row.owner_user_id();
-        let owner_name = if owner.is_empty() {
-            String::new()
-        } else {
-            self.users
-                .name(&owner, &self.session, cx)
-                .unwrap_or_default()
-        };
-        let group = row.owner_group_id();
-        let group_name = if group.is_empty() {
-            String::new()
-        } else {
-            let names = self.session.read(cx).names.clone();
-            names.group(&group, &self.session, cx).unwrap_or_default()
-        };
-        [date, owner_name, group_name]
-            .into_iter()
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(" ")
-    }
-
     /// The dialog's title and description.
     fn header(&self, cx: &App) -> (SharedString, String) {
         if self.details_only {
@@ -908,7 +911,7 @@ impl InstanceHistory {
             self.rows
                 .iter()
                 .filter(|row| {
-                    let displayed = self.displayed_text(row, cx);
+                    let displayed = displayed_text(row, &self.session, &self.users, cx);
                     matches_search(row, &query, &displayed)
                 })
                 .cloned()

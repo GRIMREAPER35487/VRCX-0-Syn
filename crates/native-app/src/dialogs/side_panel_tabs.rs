@@ -27,8 +27,9 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sortable::{
     array_move, Axis, DragHandle, SortableArea, SortableItem, SortableState, Strategy,
 };
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
+use super::chrome::band;
 use crate::session::Session;
 use crate::sidepanel_tabs::{
     self as tabs, glyph, normalize, TabItem, TabKind, WorldRooms, NAV_ICON_OPTIONS,
@@ -690,21 +691,10 @@ impl TabsDialog {
 
 /// `DialogFooter`: Reset to the left, Cancel (outline) and Save.
 fn footer(state: &Entity<TabsDialog>, on_save: &OnSave, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let (reset_state, save_state) = (state.clone(), state.clone());
     let on_save = on_save.clone();
-    div()
-        .flex()
-        .items_center()
+    band(cx)
         .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             div().mr_auto().child(
                 Button::new("tabs-reset", t("common.actions.reset", cx))

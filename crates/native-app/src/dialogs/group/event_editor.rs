@@ -23,22 +23,19 @@ use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::event_form::*;
 use super::gallery_field::GalleryField;
 use super::{response_json, s, GroupDialog};
+use crate::dialogs::chrome::{band, width_2xl};
 use crate::entity::actions::toast;
+use crate::entity::format::js_number_text;
 use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
 
 const DIALOG_ID: &str = "group-event-editor";
 const I18N: &str = "dialog.group_event_edit";
-
-/// `sm:max-w-2xl`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    672f32.min(f32::from(viewport.width) - 32.)
-}
 
 const WEEKDAY_KEYS: [&str; 7] = [
     "common.days.monday",
@@ -67,16 +64,6 @@ const ENDS: [RepeatEnd; 3] = [
     RepeatEnd::AfterDate,
 ];
 
-/// `Number(value)`: an empty field is 0, text that is not a number NaN.
-fn number(value: &str) -> f64 {
-    let value = value.trim();
-    if value.is_empty() {
-        0.
-    } else {
-        value.parse().unwrap_or(f64::NAN)
-    }
-}
-
 /// `openCreate`.
 pub(super) fn open_create(group: &Entity<GroupDialog>, window: &mut Window, cx: &mut App) {
     open(group, create_group_event_form(now_ms()), window, cx);
@@ -99,7 +86,7 @@ fn open(group: &Entity<GroupDialog>, form: GroupEventForm, window: &mut Window, 
     super::super::host::open(
         DIALOG_ID,
         state,
-        super::super::host::DialogSpec::popover(dialog_width)
+        super::super::host::DialogSpec::popover(width_2xl)
             .footer(move |_, cx| footer(&footer_state, cx)),
         window,
         cx,
@@ -363,13 +350,13 @@ impl EventEditor {
             .collect();
         form.starts_at = value(&self.starts_at);
         form.ends_at = value(&self.ends_at);
-        form.interval = number(&value(&self.interval));
-        form.occurrence_count = number(&value(&self.occurrences));
+        form.interval = js_number_text(&value(&self.interval));
+        form.occurrence_count = js_number_text(&value(&self.occurrences));
         form.repeat_end_date = value(&self.end_date);
         form.tags = value(&self.tags);
-        form.host_early_join_minutes = number(&value(&self.host_early));
-        form.guest_early_join_minutes = number(&value(&self.guest_early));
-        form.close_instance_after_end_minutes = number(&value(&self.close_after));
+        form.host_early_join_minutes = js_number_text(&value(&self.host_early));
+        form.guest_early_join_minutes = js_number_text(&value(&self.guest_early));
+        form.close_instance_after_end_minutes = js_number_text(&value(&self.close_after));
         form.languages = self
             .languages
             .read(cx)
@@ -851,23 +838,11 @@ impl Render for EventEditor {
 
 /// `DialogFooter`: Delete (edit only), Cancel and Save / Create.
 fn footer(state: &Entity<EventEditor>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let e = state.read(cx);
     let (saving, is_edit) = (e.saving, e.form.mode == Mode::Edit);
     let invalid = !e.errors(cx).is_empty();
     let (submit, delete) = (state.clone(), state.clone());
-    let mut row = div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl());
+    let mut row = band(cx).justify_end();
     if is_edit {
         row = row.child(
             div().mr_auto().child(

@@ -11,6 +11,7 @@ use super::model::{
     SortValue, Source,
 };
 use super::Kind;
+use crate::entity::format::number_or_zero as number;
 use crate::entity::user::image_url;
 use crate::roster::Friend;
 
@@ -65,20 +66,6 @@ pub struct FavData {
     pub remote_ready: bool,
     /// Profiles of favourite users who are not friends, by id.
     pub fetched_users: HashMap<String, Value>,
-}
-
-/// `Number(x) || 0`.
-fn number(value: Option<&Value>) -> f64 {
-    let n = match value {
-        Some(Value::Number(n)) => n.as_f64().unwrap_or(0.),
-        Some(Value::String(s)) => s.trim().parse().unwrap_or(0.),
-        _ => 0.,
-    };
-    if n.is_finite() {
-        n
-    } else {
-        0.
-    }
 }
 
 fn text(value: &Value, key: &str) -> String {

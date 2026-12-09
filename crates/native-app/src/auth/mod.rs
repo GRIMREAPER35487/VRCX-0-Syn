@@ -16,6 +16,8 @@ mod qr;
 mod two_factor;
 mod view;
 
+pub(crate) use qr::{format_remaining, seconds_until};
+
 use std::time::Duration;
 
 use gpui::{

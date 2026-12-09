@@ -34,6 +34,7 @@ use vrcx_0_native_kit::theme::{radius_lg, theme, Palette};
 
 use super::{response_json, GroupDialog};
 use crate::entity::actions::{open_user, toast};
+use crate::entity::json::rows_of;
 use crate::entity::user::{image_url, UserListItem};
 
 /// `VRCHAT_API_DEFAULT_PAGE_SIZE`.
@@ -157,14 +158,6 @@ fn owned_unique(current: &[Value], incoming: Vec<Value>) -> Vec<Value> {
         }
     }
     out
-}
-
-/// `responseRows(json, key)`.
-fn rows_of(json: &Value, key: &str) -> Vec<Value> {
-    json.as_array()
-        .or_else(|| json.get(key).and_then(Value::as_array))
-        .cloned()
-        .unwrap_or_default()
 }
 
 /// A staff role (`StaffRole`).

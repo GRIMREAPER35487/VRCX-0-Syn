@@ -21,6 +21,7 @@ use vrcx_0_native_kit::data_table::{
     table_storage_key, DataTableState, Sort, TableLayout, COLUMN_SIZING_SAVE_DELAY,
 };
 
+use crate::entity::table_prefs;
 use crate::session::Session;
 
 /// Writes waiting out the delay: the keys to write and the timer.
@@ -195,32 +196,7 @@ fn saved_sorting<S: AsRef<str>>(saved: &Value, ids: &[S]) -> Option<(String, boo
 /// the nearest offered one; no usable stored size gives `fallback` (or the
 /// nearest offered to it).
 pub fn resolve_page_size(candidate: Option<i64>, sizes: &[usize], fallback: usize) -> usize {
-    let allowed: Vec<usize> = sizes.iter().copied().filter(|s| *s > 0).collect();
-    let nearest = |value: usize| {
-        allowed
-            .iter()
-            .copied()
-            .reduce(|best, size| {
-                if size.abs_diff(value) < best.abs_diff(value) {
-                    size
-                } else {
-                    best
-                }
-            })
-            .unwrap_or(fallback.max(1))
-    };
-    match candidate.filter(|n| *n > 0) {
-        Some(n) => {
-            let n = n as usize;
-            if allowed.contains(&n) {
-                n
-            } else {
-                nearest(n)
-            }
-        }
-        None if allowed.contains(&fallback) => fallback,
-        None => nearest(fallback),
-    }
+    table_prefs::resolve_page_size_or(candidate, sizes, fallback, fallback.max(1))
 }
 
 /// `writePersistedTableState`: the patch over the stored object, with

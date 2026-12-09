@@ -27,11 +27,12 @@ use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::gallery_field::GalleryField;
 use super::{response_json, s, strings};
+use crate::dialogs::chrome::band;
 use crate::dialogs::host;
 use crate::entity::actions::toast;
 use crate::entity::instance::has_group_permission;
@@ -557,19 +558,8 @@ fn dialog_header(title: SharedString, description: String, cx: &App) -> AnyEleme
 
 /// `DialogFooter`: the cancel and confirm buttons.
 fn dialog_footer(cancel: Button, ok: Button, cx: &App) -> AnyElement {
-    let p = theme(cx).palette();
-    div()
-        .flex()
-        .items_center()
+    band(cx)
         .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(cancel)
         .child(ok)
         .into_any_element()

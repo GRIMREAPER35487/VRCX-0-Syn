@@ -2,6 +2,8 @@
 //! rotate maths and `fullscreenImageViewerUtils.ts` (the full-size URL and
 //! the download's file name).
 
+use crate::entity::compare::extract_file_id;
+
 pub const MIN_SCALE: f32 = 0.1;
 pub const MAX_SCALE: f32 = 10.;
 pub const ZOOM_STEP: f32 = 1.2;
@@ -187,23 +189,6 @@ fn ensure_image_extension(name: &str) -> String {
     } else {
         format!("{name}.png")
     }
-}
-
-/// `extractFileId`: `file_[0-9A-Za-z-]+`.
-fn extract_file_id(text: &str) -> String {
-    let mut from = 0;
-    while let Some(found) = text[from..].find("file_") {
-        let start = from + found;
-        let id: String = text[start + 5..]
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
-            .collect();
-        if !id.is_empty() {
-            return format!("file_{id}");
-        }
-        from = start + 1;
-    }
-    String::new()
 }
 
 /// `decodeURIComponent`, leaving malformed escapes alone.

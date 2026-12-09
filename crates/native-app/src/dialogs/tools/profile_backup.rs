@@ -34,8 +34,8 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
+use super::super::chrome::{width_3xl, width_lg};
 use super::super::host;
-use super::export_lists::max_width;
 use super::offline_record::confirm_disabling_backup_with_recorder;
 use crate::backend::Backend;
 use crate::entity::actions::toast;
@@ -310,11 +310,6 @@ pub struct ProfileBackupDialog {
     _subscriptions: Vec<Subscription>,
 }
 
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    // `sm:max-w-3xl`.
-    max_width(768., viewport)
-}
-
 pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let interval = input_state("", "7", window, cx);
     let keep = input_state("", "3", window, cx);
@@ -352,7 +347,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         }
     });
     let closing = dialog.clone();
-    let mut spec = host::DialogSpec::popover(dialog_width);
+    let mut spec = host::DialogSpec::popover(width_3xl);
     spec.on_close = Some(Box::new(move |_, cx| {
         closing.update(cx, |d, _| d.generation += 1);
     }));
@@ -1612,11 +1607,6 @@ struct RestoreFlow {
     confirming: Rc<Cell<bool>>,
 }
 
-fn restore_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    // `sm:max-w-lg`.
-    max_width(512., viewport)
-}
-
 /// Opens the restore dialog for the picked backup and validates it
 /// (`validateProfileRestore`).
 fn open_restore_flow(session: &Entity<Session>, path: PathBuf, window: &mut Window, cx: &mut App) {
@@ -1631,7 +1621,7 @@ fn open_restore_flow(session: &Entity<Session>, path: PathBuf, window: &mut Wind
         _progress_sub: cx.observe(session, |f: &mut RestoreFlow, _, cx| f.follow_progress(cx)),
         confirming: confirming.clone(),
     });
-    let mut spec = host::DialogSpec::popover(restore_width);
+    let mut spec = host::DialogSpec::popover(width_lg);
     spec.close_button = false;
     // Closing from the confirmation discards the staged backup
     // (`cancelRestore`).

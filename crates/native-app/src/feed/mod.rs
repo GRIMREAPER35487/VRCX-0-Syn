@@ -51,6 +51,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::virtual_list::{row_content, ColumnHeader, VirtualList, VirtualListState};
 
 use self::cells::{detail_cell, expanded_cell, filter_target, time_cell, type_cell, user_link};
+use crate::entity::table_prefs;
 use crate::entity::text::date_prefs;
 use crate::session::Session;
 
@@ -381,18 +382,8 @@ impl FeedPage {
         self.prefs_ready = true;
         let saved_table = self.store.read(&self.session, cx);
         cx.spawn(async move |this, cx| {
-            let values = backend
-                .call(|h| h.local_data().config_list_values())
-                .await
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            let get = |key: &str| {
-                let key = vrcx_0_contracts::resolve_config_key(key);
-                values
-                    .iter()
-                    .find(|e| e.key == key)
-                    .map(|e| e.value.clone())
-            };
+            let values = table_prefs::load_config(&backend).await;
+            let get = |key: &str| table_prefs::config_value(&values, key);
             let filters: Vec<FeedFilter> = get("feedTableFilters")
                 .and_then(|v| serde_json::from_str::<Vec<String>>(&v).ok())
                 .unwrap_or_default()
@@ -420,30 +411,9 @@ impl FeedPage {
     /// `sanitizeFeedPageSizes` of `tablePageSizes` and the starting size
     /// (`tablePageSize`, 20, resolved against them).
     fn page_sizes(&self, cx: &App) -> (Vec<usize>, usize) {
-        let prefs = &self.session.read(cx).preferences;
-        let mut sizes: Vec<usize> = prefs
-            .get("tablePageSizes")
-            .and_then(Value::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_i64)
-                    .filter(|n| *n > 0 && *n <= 1000)
-                    .map(|n| n as usize)
-                    .collect()
-            })
-            .unwrap_or_default();
-        sizes.sort_unstable();
-        sizes.dedup();
-        if sizes.is_empty() {
-            sizes = PAGE_SIZES.to_vec();
-        }
-        let size = prefs
-            .get("tablePageSize")
-            .and_then(Value::as_i64)
-            .unwrap_or(20);
-        let fallback = sizes.get(1).copied().unwrap_or(PAGE_SIZES[1]);
-        let size = table_store::resolve_page_size(Some(size), &sizes, fallback);
-        (sizes, size)
+        table_prefs::page_sizes_and_size(&self.session.read(cx).preferences, |sizes| {
+            sizes.get(1).copied().unwrap_or(PAGE_SIZES[1])
+        })
     }
 
     /// `useFirstRunTipVisibility`: once per user, the tip shows when it was

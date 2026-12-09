@@ -18,7 +18,7 @@ use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Select};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::columns::{
     confirm_restore_preset, describe, group_options, new_column, preset_columns, Column,
@@ -516,20 +516,9 @@ impl Render for ColumnsManager {
 
 /// `DialogFooter` (`sm:justify-between`): Restore preset, Save.
 fn footer(state: &Entity<ColumnsManager>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let state = state.downgrade();
-    div()
-        .flex()
-        .items_center()
+    crate::dialogs::chrome::band(cx)
         .justify_between()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             Button::new(
                 "feed-columns-restore",

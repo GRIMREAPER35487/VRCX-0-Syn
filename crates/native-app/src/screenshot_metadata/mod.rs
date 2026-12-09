@@ -47,6 +47,7 @@ use self::values::{
     Density, GridSort, NormalizedMetadata, SearchRow, SearchScope, SearchSort, TIMELINE_FOLDER,
 };
 use crate::entity::actions::toast;
+use crate::entity::table_prefs;
 use crate::session::Session;
 
 const DETAILS_VISIBLE_KEY: &str = "VRCX_nativeScreenshotDetailsVisible";
@@ -458,14 +459,7 @@ impl ScreenshotMetadataPage {
             cx,
             |h| h.local_data().config_list_values().unwrap_or_default(),
             |page, values, cx| {
-                let get = |key: &str| {
-                    let key = resolve_config_key(key);
-                    values
-                        .iter()
-                        .find(|e| e.key == key)
-                        .map(|e| e.value.clone())
-                        .unwrap_or_default()
-                };
+                let get = |key: &str| table_prefs::config_value(&values, key).unwrap_or_default();
                 page.stored_folder = get(FOLDER_KEY);
                 if get(LAYOUT_KEY) == "list" {
                     page.layout = SearchLayout::List;

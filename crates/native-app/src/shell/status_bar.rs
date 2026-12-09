@@ -23,6 +23,7 @@ use vrcx_0_native_kit::panels::Toaster;
 use vrcx_0_runtime_host_desktop::notification::NotificationDoNotDisturbMode;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
+use crate::dialogs::tools::profile_backup::profile_backup_error_key as backup_error_key;
 use crate::entity::text::date_prefs;
 use crate::session::{now_ms, InstanceQueue};
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
@@ -2880,27 +2881,6 @@ fn backup_label_key(status: &crate::platform::background_tasks::BackupStatus) ->
         (Some("deliver"), _) => "profile_backup.phase_deliver",
         _ if status.kind.as_deref() == Some("auto") => "profile_backup.automatic_running",
         _ => "profile_backup.manual_running",
-    }
-}
-
-/// `profileBackupErrorKey`.
-fn backup_error_key(code: &str) -> &'static str {
-    match code {
-        "operationBusy" => "profile_backup.error.busy",
-        "deliveryPending" => "profile_backup.error.delivery_pending",
-        "pendingRestore" => "profile_backup.error.pending_restore",
-        "pendingDataDirMigration" => "data_dir_migration.error.pendingMigration",
-        "directoryUnavailable" => "profile_backup.error.directory_unavailable",
-        "permissionDenied" => "profile_backup.error.permission_denied",
-        "localDiskFull" => "profile_backup.error.local_disk_full",
-        "targetDiskFull" => "profile_backup.error.target_disk_full",
-        "deviceRemoved" => "profile_backup.error.device_removed",
-        "alreadyExists" => "profile_backup.error.already_exists",
-        "artifactMissing" => "profile_backup.error.backup_unavailable",
-        "snapshotFailed" => "profile_backup.error.snapshot_failed",
-        "packageFailed" => "profile_backup.error.package_failed",
-        "io" => "profile_backup.error.io",
-        _ => "profile_backup.error.unknown",
     }
 }
 

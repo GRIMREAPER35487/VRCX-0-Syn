@@ -122,22 +122,7 @@ pub(super) fn num(v: Option<&Value>, k: &str) -> f64 {
     }
 }
 
-/// `Number.prototype.toLocaleString()` for a whole number (en).
-pub(super) fn group_digits(n: i64) -> String {
-    let digits = n.unsigned_abs().to_string();
-    let mut out = String::new();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    if n < 0 {
-        format!("-{out}")
-    } else {
-        out
-    }
-}
+pub(super) use crate::entity::format::group_digits;
 
 /// `getWorldProfile({ worldId, force, dialog: true })`.
 pub(super) async fn fetch_world(
@@ -383,16 +368,7 @@ impl WorldDialog {
             + 'static,
         Fut: Future<Output = T> + Send + 'static,
     {
-        let Some(backend) = self.session.read(cx).backend.clone() else {
-            return;
-        };
-        cx.spawn(async move |this, cx| {
-            let Some(out) = backend.call_async(f).await else {
-                return;
-            };
-            let _ = this.update(cx, |d, cx| done(d, out, cx));
-        })
-        .detach();
+        crate::dialogs::group::run_on_backend(&self.session, cx, f, done);
     }
 
     /// The first load: `useWorldDialogData`.

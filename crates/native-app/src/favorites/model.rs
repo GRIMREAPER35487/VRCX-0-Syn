@@ -176,16 +176,7 @@ pub fn normalize_search_value(value: &str) -> String {
     value.trim().to_lowercase()
 }
 
-/// `normalizeFavoriteEntityId` on a JSON value.
-pub fn normalize_entity_id(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.trim().to_string(),
-        Value::Null => String::new(),
-        Value::Number(n) => n.to_string(),
-        Value::Bool(b) => b.to_string(),
-        other => other.to_string().trim().to_string(),
-    }
-}
+pub use crate::entity::compare::normalize_entity_id;
 
 /// `localeCompare(.., { sensitivity: 'base' })`: case-insensitive.
 fn base_compare(a: &str, b: &str) -> Ordering {

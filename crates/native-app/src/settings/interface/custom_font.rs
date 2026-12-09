@@ -24,15 +24,11 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::{compose_custom_font, dialog_footer, dialog_header, is_valid_font_list, FONT_DIALOG};
+use crate::dialogs::chrome::width_2xl;
 use crate::dialogs::host;
 use crate::entity::actions::toast;
 use crate::settings::fields;
 use crate::settings::state::Prefs;
-
-/// `sm:max-w-2xl`.
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    672f32.min(f32::from(viewport.width) - 32.)
-}
 
 /// Width of the fields: the dialog's `p-4` content box.
 const FIELD_WIDTH: f32 = 640.;
@@ -614,7 +610,7 @@ pub(super) fn open(prefs: &Prefs, window: &mut Window, cx: &mut App) {
     host::open(
         FONT_DIALOG,
         dialog,
-        host::DialogSpec::popover(dialog_width).footer(move |_, cx| {
+        host::DialogSpec::popover(width_2xl).footer(move |_, cx| {
             let disabled = footer_dialog.read(cx).save_disabled(cx);
             let dialog = footer_dialog.clone();
             dialog_footer(

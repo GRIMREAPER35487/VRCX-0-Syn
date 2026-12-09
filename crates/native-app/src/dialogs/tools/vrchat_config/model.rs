@@ -2,6 +2,7 @@
 //! the form's field reads, the resolution keys and the save normalisation;
 //! plus `VRChatScreenshotResolutions` / `VRChatCameraResolutions`.
 
+use crate::entity::format::{format_number, js_number_text};
 use crate::entity::json::truthy;
 use serde_json::{Map, Number, Value};
 
@@ -85,24 +86,6 @@ pub fn parse_vrchat_config(json: &str) -> Result<VrchatConfig, String> {
     }
 }
 
-/// JavaScript's `Number(text)` for the text a field can hold.
-fn js_number(text: &str) -> f64 {
-    let text = text.trim();
-    if text.is_empty() {
-        return 0.;
-    }
-    text.parse::<f64>().unwrap_or(f64::NAN)
-}
-
-/// `String(number)` for the integers and decimals a config holds.
-pub fn format_number(value: f64) -> String {
-    if value.fract() == 0. && value.abs() < 1e15 {
-        format!("{}", value as i64)
-    } else {
-        value.to_string()
-    }
-}
-
 /// `getConfigFieldValue` as the text an input shows: a string as it is, a
 /// number as `Number(value)` prints, anything else empty.
 pub fn config_field_text(config: &VrchatConfig, key: &str) -> String {
@@ -115,7 +98,7 @@ pub fn config_field_text(config: &VrchatConfig, key: &str) -> String {
 
 /// `getResolutionKey`: `WxH` for a positive size, else `__default__`.
 pub fn resolution_key(width: &str, height: &str) -> String {
-    let (width, height) = (js_number(width), js_number(height));
+    let (width, height) = (js_number_text(width), js_number_text(height));
     if width > 0. && height > 0. {
         format!("{}x{}", format_number(width), format_number(height))
     } else {
@@ -143,7 +126,7 @@ pub fn apply_resolution(config: &mut VrchatConfig, key_prefix: &str, value: Opti
     };
     let mut parts = value.split('x');
     let size = |part: Option<&str>| {
-        let number = part.map(js_number).unwrap_or(f64::NAN);
+        let number = part.map(js_number_text).unwrap_or(f64::NAN);
         if number.is_nan() || number == 0. {
             Value::String(String::new())
         } else if number.fract() == 0. {
@@ -158,22 +141,7 @@ pub fn apply_resolution(config: &mut VrchatConfig, key_prefix: &str, value: Opti
     config.insert(height_key, height);
 }
 
-/// `Number.parseInt(text, 10)`: leading whitespace, a sign, then digits.
-pub fn js_parse_int(text: &str) -> Option<i64> {
-    let text = text.trim_start();
-    let (negative, digits) = match text.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let end = digits
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(digits.len());
-    if end == 0 {
-        return None;
-    }
-    let value = digits[..end].parse::<i64>().ok()?;
-    Some(if negative { -value } else { value })
-}
+pub use crate::entity::format::parse_int as js_parse_int;
 
 /// `normalizeVrchatConfigForSave`: drops the date-sorting flag when on and
 /// the empty or `false` values, and turns numeric text into numbers.

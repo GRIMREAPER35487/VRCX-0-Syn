@@ -52,11 +52,7 @@ fn finish(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
 /// The group's name, else its id (`group?.name || group?.id`).
 fn name_or_id(d: &GroupDialog) -> String {
     let g = d.group.as_ref();
-    [s(g, "name"), s(g, "id")]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
-        .to_string()
+    crate::entity::compare::name_or_id(s(g, "name"), s(g, "id"))
 }
 
 /// `copyGroupText`: `dialog.group.dynamic.value_copied`.

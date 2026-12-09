@@ -29,9 +29,11 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
+use super::super::chrome::width_3xl;
 use super::super::host;
-use super::export_lists::{current_user_id, dialog_header, friend_ids, max_width, memo_map};
+use super::export_lists::{current_user_id, dialog_header, friend_ids, memo_map};
 use crate::entity::actions::{image_preview, open_user, toast};
+use crate::entity::compare::name_or_id;
 use crate::entity::user::image_url;
 use crate::session::Session;
 
@@ -74,11 +76,6 @@ fn counter_level(length: usize) -> Counter {
     }
 }
 
-/// A name to show, or the id when the name is empty.
-fn name_or_id(name: &str, id: &str) -> String {
-    (if name.is_empty() { id } else { name }).to_string()
-}
-
 /// Whether a run is still going.
 fn is_active(state: &NoteExportState) -> bool {
     matches!(
@@ -115,10 +112,6 @@ struct NoteExportDialog {
     poll_generation: u64,
 }
 
-fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    max_width(768., viewport)
-}
-
 /// Opens the dialog (`initializeExportDialog`).
 pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let dialog = cx.new(|_| NoteExportDialog {
@@ -136,7 +129,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         poll_generation: 0,
     });
     let closing = dialog.clone();
-    let mut spec = host::DialogSpec::popover(dialog_width);
+    let mut spec = host::DialogSpec::popover(width_3xl);
     // Closing still cancels an active run.
     spec.on_close = Some(Box::new(move |_, cx| {
         let (session, active) = {

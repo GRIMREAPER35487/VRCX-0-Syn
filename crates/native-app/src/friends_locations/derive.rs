@@ -18,6 +18,7 @@ use super::model::{
     ContentMode, DensityConfig, FavoriteLabels, Grouping, Section, SectionKind, Segment, Tr,
     ViewMode, WorldGroup,
 };
+use crate::entity::table_prefs::grid_column_count;
 use crate::roster::{Friend, Kind, Place, Roster};
 
 /// `sectionHeaderGap`, `sectionHeaderTopGap`, `sectionHeaderBaseHeight`.
@@ -181,9 +182,7 @@ pub struct Derived {
 /// `cardGridColumns` for a content width.
 pub fn grid_columns(width: f32, density: &DensityConfig) -> usize {
     let available = (width - GRID_EDGE_INSET * 2.).max(0.);
-    let columns = ((available + density.grid_gap) / (density.grid_min_width + density.grid_gap))
-        .floor() as usize;
-    columns.max(1)
+    grid_column_count(available, density.grid_min_width, density.grid_gap)
 }
 
 fn trimmed(id: &str) -> &str {

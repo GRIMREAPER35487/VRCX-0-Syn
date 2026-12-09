@@ -29,8 +29,8 @@ use self::model::{
     resolution_key, row_key, to_tab_json, Resolution, VrchatConfig, CAMERA_RESOLUTIONS,
     MIN_CACHE_SIZE_GB, SCREENSHOT_RESOLUTIONS,
 };
+use super::super::chrome::{footer, header, width_3xl};
 use super::super::host;
-use super::super::settings_integration_ui::{footer, header};
 use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::json::truthy;
@@ -40,11 +40,6 @@ use crate::session::Session;
 const DIALOG: &str = "tools-vrchat-config";
 /// `links.vrchatDocsConfigurationFile`.
 const DOCS_URL: &str = "https://docs.vrchat.com/docs/configuration-file";
-
-/// `max-w-3xl` (768px) inside the viewport's `calc(100% - 2rem)`.
-fn width_3xl(viewport: gpui::Size<gpui::Pixels>) -> f32 {
-    768f32.min(f32::from(viewport.width) - 32.)
-}
 
 /// A text field of the form: its config key and the text it started with,
 /// so an untouched field leaves the config's own value alone.

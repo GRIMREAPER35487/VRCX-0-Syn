@@ -842,18 +842,8 @@ impl FeedColumns {
         };
         self.read_started = true;
         cx.spawn(async move |this, cx| {
-            let values = backend
-                .call(|h| h.local_data().config_list_values())
-                .await
-                .and_then(Result::ok)
-                .unwrap_or_default();
-            let get = |key: &str| {
-                let key = vrcx_0_contracts::resolve_config_key(key);
-                values
-                    .iter()
-                    .find(|e| e.key == key)
-                    .map(|e| e.value.clone())
-            };
+            let values = crate::entity::table_prefs::load_config(&backend).await;
+            let get = |key: &str| crate::entity::table_prefs::config_value(&values, key);
             let mode = get(VIEW_MODE_KEY).unwrap_or_default();
             let columns = get(COLUMNS_KEY)
                 .and_then(|v| serde_json::from_str::<Value>(&v).ok())

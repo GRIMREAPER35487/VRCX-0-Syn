@@ -11,6 +11,20 @@ pub fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
         .trim()
 }
 
+/// Whether a record's field is the boolean `true` (missing or other: false).
+pub fn flag(v: &Value, k: &str) -> bool {
+    v.get(k).and_then(Value::as_bool) == Some(true)
+}
+
+/// `responseRows(json, key)`: the body itself when it is an array, else its
+/// `key` array.
+pub fn rows_of(json: &Value, key: &str) -> Vec<Value> {
+    json.as_array()
+        .or_else(|| json.get(key).and_then(Value::as_array))
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// A record's string array field.
 pub fn strings(v: Option<&Value>, k: &str) -> Vec<String> {
     v.and_then(|v| v.get(k))
@@ -51,6 +65,65 @@ pub fn response_json(response: &VrchatResponse, fallback: &str) -> Result<Value,
         .map_err(|message| message.unwrap_or_else(|| fallback.to_string()))
 }
 
+/// `unwrapVrchatResponse`'s failure: a non-2xx status or an `error` in the
+/// body, as its message (`fallback (status)` when the API sent none).
+pub fn response_error(status: i32, data: &str, fallback: &str) -> Option<String> {
+    parse_response(status, data)
+        .err()
+        .map(|message| message.unwrap_or_else(|| format!("{fallback} ({status})")))
+}
+
+/// `normalizeProfileLanguageRows`: `$languages`, `languages`, then the
+/// `language_*` tags, as key and display name.
+pub fn language_rows(profile: &Value) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut add = |entry: &Value| {
+        let raw = match entry {
+            Value::String(text) => text.as_str(),
+            Value::Object(_) => ["key", "id", "value", "label", "name"]
+                .into_iter()
+                .map(|k| s(Some(entry), k))
+                .find(|v| !v.is_empty())
+                .unwrap_or(""),
+            _ => "",
+        };
+        let key = raw.trim().to_lowercase();
+        let key = key.strip_prefix("language_").unwrap_or(&key).to_string();
+        if key.is_empty() || rows.iter().any(|(k, _)| *k == key) {
+            return;
+        }
+        let name = if entry.is_object() {
+            ["value", "label", "name"]
+                .into_iter()
+                .map(|k| s(Some(entry), k))
+                .find(|v| !v.is_empty())
+                .unwrap_or("")
+                .to_string()
+        } else {
+            String::new()
+        };
+        let name = if name.is_empty() {
+            crate::entity::text::language_name(&key)
+        } else {
+            name
+        };
+        rows.push((key, name));
+    };
+    for field in ["$languages", "languages"] {
+        if let Some(list) = profile.get(field).and_then(Value::as_array) {
+            list.iter().for_each(&mut add);
+        }
+    }
+    if let Some(tags) = profile.get("tags").and_then(Value::as_array) {
+        for tag in tags.iter().filter_map(Value::as_str) {
+            if tag.trim().to_lowercase().starts_with("language_") {
+                add(&Value::String(tag.trim().to_lowercase()));
+            }
+        }
+    }
+    rows
+}
+
 /// JavaScript's truthiness of a JSON value.
 pub fn truthy(value: &Value) -> bool {
     match value {
@@ -72,7 +145,26 @@ pub fn first_text<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
         .to_string()
 }
 
-/// `isVrcPlusSupporter`: `$isVRCPlus` or the `system_supporter` tag.
+/// A value as text: a string trimmed, a number as written, anything else
+/// (or missing) empty.
+pub fn text_of(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// VRCX `firstText`: the first of `values` with text (see [`text_of`]).
+pub fn first_text_of(values: &[Option<&Value>]) -> String {
+    values
+        .iter()
+        .map(|v| text_of(*v))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+/// `isVrcPlusSupporter`:`$isVRCPlus` or the `system_supporter` tag.
 pub fn is_vrc_plus(user: &Value) -> bool {
     user.get("$isVRCPlus")
         .and_then(Value::as_bool)

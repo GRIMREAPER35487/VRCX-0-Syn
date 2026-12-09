@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::entity::json::first_text;
+use crate::entity::json::{first_text, language_rows};
 use crate::roster::{Friend, Kind, Presence, Section, Trust};
 
 /// `FRIEND_LIST_DEFAULT_SEARCH_FILTER_IDS`.
@@ -66,10 +66,7 @@ impl FriendRow {
     }
 }
 
-/// `normalizeFriendListId`.
-pub fn normalize_id(value: &str) -> String {
-    value.trim().to_string()
-}
+pub use crate::entity::compare::normalize_id;
 
 /// The record fields the roster's `Friend` does not keep: read from the
 /// friend baseline's record.
@@ -131,57 +128,6 @@ fn parse_leading_int(text: &str) -> i64 {
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(digits.len());
     digits[..end].parse::<i64>().map_or(0, |n| n * sign)
-}
-
-/// `normalizeProfileLanguageRows`: `$languages`, `languages`, then the
-/// `language_*` tags, as key and display name.
-pub fn language_rows(profile: &Value) -> Vec<(String, String)> {
-    let mut rows: Vec<(String, String)> = Vec::new();
-    let mut add = |entry: &Value| {
-        let raw = match entry {
-            Value::String(text) => text.as_str(),
-            Value::Object(_) => ["key", "id", "value", "label", "name"]
-                .into_iter()
-                .map(|k| entry.get(k).and_then(Value::as_str).unwrap_or(""))
-                .find(|v| !v.trim().is_empty())
-                .unwrap_or(""),
-            _ => "",
-        };
-        let key = raw.trim().to_lowercase();
-        let key = key.strip_prefix("language_").unwrap_or(&key).to_string();
-        if key.is_empty() || rows.iter().any(|(k, _)| *k == key) {
-            return;
-        }
-        let name = if entry.is_object() {
-            ["value", "label", "name"]
-                .into_iter()
-                .map(|k| entry.get(k).and_then(Value::as_str).unwrap_or("").trim())
-                .find(|v| !v.is_empty())
-                .unwrap_or("")
-                .to_string()
-        } else {
-            String::new()
-        };
-        let name = if name.is_empty() {
-            crate::entity::text::language_name(&key)
-        } else {
-            name
-        };
-        rows.push((key, name));
-    };
-    for field in ["$languages", "languages"] {
-        if let Some(list) = profile.get(field).and_then(Value::as_array) {
-            list.iter().for_each(&mut add);
-        }
-    }
-    if let Some(tags) = profile.get("tags").and_then(Value::as_array) {
-        for tag in tags.iter().filter_map(Value::as_str) {
-            if tag.trim().to_lowercase().starts_with("language_") {
-                add(&Value::String(tag.trim().to_lowercase()));
-            }
-        }
-    }
-    rows
 }
 
 impl Extra {

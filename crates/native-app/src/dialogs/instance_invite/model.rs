@@ -5,12 +5,8 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+pub use crate::entity::compare::{normalize_id, option_matches};
 use crate::roster::{Roster, Section};
-
-/// `normalizeString`.
-pub fn normalize_id(value: &str) -> String {
-    value.trim().to_string()
-}
 
 /// `onlineFriendIdsFromGroup`: the unique ids (trimmed, in order) of
 /// friends whose presence section is online.
@@ -189,16 +185,6 @@ pub fn profile_icon(profile: &Value) -> String {
     })
     .unwrap_or("")
     .to_string()
-}
-
-/// `friendOptionMatches`: every whitespace-separated token of the query is
-/// in the option's search text, case-blind.
-pub fn option_matches(search: &str, query: &str) -> bool {
-    let text = search.to_lowercase();
-    query
-        .to_lowercase()
-        .split_whitespace()
-        .all(|token| text.contains(token))
 }
 
 /// The badge `FriendMultiSelectOption.badge` shows: the first favourite

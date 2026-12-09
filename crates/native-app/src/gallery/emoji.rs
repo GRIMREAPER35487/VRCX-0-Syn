@@ -27,6 +27,8 @@ use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
+use crate::entity::format;
+
 /// `emojiAnimationStyleNames`.
 pub const STYLE_NAMES: [&str; 27] = [
     "Aura",
@@ -127,15 +129,9 @@ fn nonzero_or(value: i32, default: i32) -> i32 {
     }
 }
 
-/// `parseInt`: the leading integer of the text.
+/// `parseInt`: the leading integer of the text, when it fits an `i32`.
 fn parse_int(value: &str) -> Option<i32> {
-    let value = value.trim_start();
-    let end = value
-        .char_indices()
-        .take_while(|(i, c)| c.is_ascii_digit() || (*i == 0 && (*c == '-' || *c == '+')))
-        .map(|(i, c)| i + c.len_utf8())
-        .last()?;
-    value[..end].parse().ok()
+    format::parse_int(value).and_then(|n| i32::try_from(n).ok())
 }
 
 /// `parseEmojiUploadSettings`: a file name such as

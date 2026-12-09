@@ -11,8 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions, Pixels, Size,
-    Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions, Window,
 };
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::{json, Map, Value};
@@ -34,6 +33,7 @@ use crate::dialogs::avatar::image_upload::{validate, Problem};
 use crate::dialogs::host;
 use crate::dialogs::settings_integration_ui::{field, footer, header};
 use crate::entity::actions::toast;
+use crate::entity::format::parse_int;
 use crate::entity::json::first_text;
 
 const DETAILS_ID: &str = "world-details-dialog";
@@ -85,15 +85,7 @@ const CONTENT_TAG_OPTIONS: [(&str, &str); 5] = [
 const THIRD_PERSON_DISABLED_TAG: &str = "feature_third_person_view_disabled";
 const PLAYER_MOVEMENT_PROP_ABILITY: &str = "player_movement";
 
-/// `sm:max-w-xl`.
-fn width_xl(viewport: Size<Pixels>) -> f32 {
-    576f32.min(f32::from(viewport.width) - 32.)
-}
-
-/// `sm:max-w-md`.
-fn width_md(viewport: Size<Pixels>) -> f32 {
-    448f32.min(f32::from(viewport.width) - 32.)
-}
+use crate::dialogs::chrome::{width_md, width_xl};
 
 // ---------------------------------------------------------- The model
 
@@ -240,20 +232,6 @@ pub(super) fn build_disabled_prop_abilities(
         abilities.push(PLAYER_MOVEMENT_PROP_ABILITY.to_string());
     }
     abilities
-}
-
-/// `Number.parseInt(value, 10)`: the leading integer, if any.
-fn parse_int(value: &str) -> Option<i64> {
-    let text = value.trim_start();
-    let (sign, rest) = match text.strip_prefix('-') {
-        Some(rest) => (-1, rest),
-        None => (1, text.strip_prefix('+').unwrap_or(text)),
-    };
-    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-    if digits.is_empty() {
-        return None;
-    }
-    digits.parse::<i64>().ok().map(|n| n * sign)
 }
 
 /// A percent-decoded query value (`URLSearchParams`).

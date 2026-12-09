@@ -100,14 +100,7 @@ pub type Choice = (String, String);
 pub fn js_number(value: Option<&Value>) -> f64 {
     match value {
         Some(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
-        Some(Value::String(s)) => {
-            let s = s.trim();
-            if s.is_empty() {
-                0.
-            } else {
-                s.parse::<f64>().unwrap_or(f64::NAN)
-            }
-        }
+        Some(Value::String(s)) => crate::entity::format::js_number_text(s),
         Some(Value::Bool(b)) => f64::from(u8::from(*b)),
         Some(Value::Null) => 0.,
         _ => f64::NAN,

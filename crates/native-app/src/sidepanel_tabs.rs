@@ -30,7 +30,8 @@ use crate::entity::friend_actions::{can_invite_self, friend_ids};
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::image_url;
 use crate::roster::{
-    locale_compare, sort_friends, sort_status, status_of, Friend, Kind, Place, Prefs, Roster, Row,
+    compare_active_status as compare_active, locale_compare, matches_query,
+    sorted_by as sort_by_prefs, Friend, Kind, Place, Prefs, Roster, Row,
 };
 use crate::session::{instance_location_key, Session};
 use crate::sidepanel_groups::launch_entries;
@@ -451,23 +452,6 @@ pub fn collection_count(sources: &[String], roster: &Roster) -> usize {
         .count()
 }
 
-/// `friendMatchesSidebarFilterQuery`.
-fn matches_query(f: &Friend, query: &str) -> bool {
-    query.is_empty()
-        || [&f.display_name, &f.username]
-            .iter()
-            .any(|v| v.to_lowercase().contains(query))
-}
-
-/// `compareActiveStatus`.
-fn compare_active(a: &Friend, b: &Friend) -> std::cmp::Ordering {
-    let rank = |f: &Friend| match status_of(&f.status) {
-        s @ ("join me" | "ask me" | "busy") => s,
-        _ => "active",
-    };
-    sort_status(rank(a), rank(b))
-}
-
 /// `buildSameInstanceFriendGroups` over `sorted`: the instances two or more
 /// of them share (ours needs one).
 fn same_instance_groups<'a>(
@@ -524,13 +508,6 @@ fn keep_ids<'a>(list: Vec<&'a Friend>, ids: &HashSet<String>, query: &str) -> Ve
     list.into_iter()
         .filter(|f| ids.contains(&f.id) && matches_query(f, query))
         .collect()
-}
-
-/// `list` sorted by the chosen sort methods.
-fn sort_by_prefs<'a>(mut list: Vec<&'a Friend>, roster: &Roster, prefs: &Prefs) -> Vec<&'a Friend> {
-    let stay = |id: &str| roster.location_times.get(id).and_then(|t| t.since_ms);
-    sort_friends(&mut list, &prefs.sort_methods, &stay);
-    list
 }
 
 /// `list` without the friends in `hidden`.

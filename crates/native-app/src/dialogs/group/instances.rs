@@ -7,7 +7,8 @@
 
 use serde_json::{json, Map, Value};
 
-use crate::entity::json;
+use crate::entity::format::json_number as number;
+use crate::entity::json::{self, first_text_of as first_text, text_of as text};
 use crate::roster::{locale_compare, Place};
 
 /// A user the roster says is in a live instance: the record the row shows,
@@ -25,24 +26,6 @@ fn assign_objects(target: &mut Map<String, Value>, sources: [Option<&Value>; 2])
             target.insert(k.clone(), v.clone());
         }
     }
-}
-
-/// `String(value).trim()` for strings and numbers, else "".
-fn text(v: Option<&Value>) -> String {
-    match v {
-        Some(Value::String(s)) => s.trim().to_string(),
-        Some(Value::Number(n)) => n.to_string(),
-        _ => String::new(),
-    }
-}
-
-/// `firstText`: the first non-blank of the values.
-fn first_text(values: &[Option<&Value>]) -> String {
-    values
-        .iter()
-        .map(|v| text(*v))
-        .find(|s| !s.is_empty())
-        .unwrap_or_default()
 }
 
 fn path<'a>(v: &'a Value, pointer: &str) -> Option<&'a Value> {
@@ -458,15 +441,6 @@ pub fn row_users(row: &Value) -> Vec<Value> {
 /// `firstKnownValue`: the first value that is a finite number.
 fn first_known(values: &[Option<f64>]) -> Option<f64> {
     values.iter().flatten().copied().find(|n| n.is_finite())
-}
-
-fn number(v: Option<&Value>) -> Option<f64> {
-    match v? {
-        Value::Number(n) => n.as_f64(),
-        Value::String(s) if !s.trim().is_empty() => s.trim().parse().ok(),
-        Value::Bool(b) => Some(f64::from(u8::from(*b))),
-        _ => None,
-    }
 }
 
 /// `playerCount` of a row.

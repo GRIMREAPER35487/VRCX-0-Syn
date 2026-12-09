@@ -17,6 +17,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, text_features, theme};
 
 use crate::entity::actions::{self, toast, AvatarTarget, WorldTarget};
+use crate::entity::json::response_error;
 use crate::entity::text::date_prefs;
 use crate::session::Session;
 
@@ -73,14 +74,6 @@ fn merge_reports(current: &[Report], next: Vec<Report>) -> Vec<Report> {
         }
     }
     merged
-}
-
-/// `unwrapVrchatResponse`'s failure: a non-2xx status or an `error` in the
-/// body, as its message.
-fn response_error(status: i32, data: &str, fallback: &str) -> Option<String> {
-    crate::entity::json::parse_response(status, data)
-        .err()
-        .map(|message| message.unwrap_or_else(|| format!("{fallback} ({status})")))
 }
 
 /// `{ results, hasNext }` of a page response.

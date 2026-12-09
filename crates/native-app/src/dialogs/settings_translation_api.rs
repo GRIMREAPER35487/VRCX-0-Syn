@@ -17,6 +17,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
+use super::assistant::valid_reasoning_efforts;
 use super::host;
 use super::settings_integration_ui::{field, footer, header, read_config, width_2xl};
 use super::settings_llm_endpoints::{self, assistant_call};
@@ -85,19 +86,6 @@ impl Endpoint {
         (!model.is_empty())
             .then(|| self.model_reasoning.iter().find(|r| r.model_id == model))
             .flatten()
-    }
-}
-
-/// `getValidReasoningEfforts`: a mandatory model cannot turn reasoning off.
-fn valid_reasoning_efforts(reasoning: Option<&LlmModelReasoning>) -> Vec<String> {
-    let Some(reasoning) = reasoning else {
-        return Vec::new();
-    };
-    let efforts = reasoning.supported_efforts.iter().filter(|e| !e.is_empty());
-    if reasoning.mandatory {
-        efforts.filter(|e| e.as_str() != "none").cloned().collect()
-    } else {
-        efforts.cloned().collect()
     }
 }
 

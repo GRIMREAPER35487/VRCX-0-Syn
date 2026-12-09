@@ -14,7 +14,7 @@ use std::collections::{HashMap, HashSet};
 
 use vrcx_0_native_kit::i18n::interpolate;
 
-use crate::roster::{locale_compare, sort_friends, sort_status, status_of, Friend, Place};
+use crate::roster::{compare_active_status, locale_compare, sort_friends, Friend, Place};
 
 /// `t(key, params)` for the text of a section, or a plain function.
 pub type Tr<'a> = &'a dyn Fn(&str, &[(&str, String)]) -> String;
@@ -638,15 +638,6 @@ pub fn sort_by_prefs(
     let mut refs: Vec<&Friend> = friends.iter().collect();
     sort_friends(&mut refs, &methods, stay_since);
     refs.into_iter().cloned().collect()
-}
-
-/// `compareByActiveStatus`.
-fn compare_active_status(a: &Friend, b: &Friend) -> std::cmp::Ordering {
-    let rank = |f: &Friend| match status_of(&f.status) {
-        s @ ("join me" | "ask me" | "busy") => s,
-        _ => "active",
-    };
-    sort_status(rank(a), rank(b))
 }
 
 /// `sortActiveFriendsBySidebarPrefs`.

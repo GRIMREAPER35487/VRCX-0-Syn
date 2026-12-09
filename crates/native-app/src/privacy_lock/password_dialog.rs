@@ -11,12 +11,13 @@ use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::input::{secret_input_state, TextInput};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_xl, text, theme};
+use vrcx_0_native_kit::theme::{text, theme};
 
 use super::actions::{failed_text, message_text, run, Call, Outcome};
 use super::model::{validate_new_password, DialogView, LOCK_CODE_LENGTH};
 use super::qr_verify::QrVerify;
 use super::PrivacyLockHost;
+use crate::dialogs::chrome::band;
 use crate::dialogs::host;
 use crate::entity::actions::toast;
 use crate::session::Session;
@@ -569,24 +570,13 @@ impl Render for PasswordDialog {
 
 /// `DialogFooter`: Cancel and the view's submit.
 fn footer_bar(dialog: &Entity<PasswordDialog>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let d = dialog.read(cx);
     let (submitting, view, show) = (d.submitting, d.active_view(cx), d.show_submit(cx));
     let (_, _, submit_key) = view.copy();
     let (cancel, submit) = (dialog.clone(), dialog.clone());
-    div()
-        .flex()
+    band(cx)
         .flex_wrap()
-        .items_center()
         .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
         .child(
             Button::new("privacy-lock-cancel", t("common.actions.cancel", cx))
                 .variant(ButtonVariant::Outline)
