@@ -75,6 +75,13 @@ fn init_log() {
     if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 5 << 20) {
         let _ = std::fs::remove_file(&path);
     }
+    // A panic (a release build aborts right after) leaves its message and
+    // place in the log.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        tracing::error!(%info, "panic");
+        default_hook(info);
+    }));
     let Ok(file) = std::fs::OpenOptions::new()
         .create(true)
         .append(true)

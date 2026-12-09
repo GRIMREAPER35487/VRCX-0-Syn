@@ -2088,8 +2088,11 @@ impl RenderOnce for ContextMenu {
         let position = *at.read(cx);
         let open_at = at.clone();
         let open_focus = focus.clone();
+        // `min-w-0`: in a flex row the trigger may shrink below its
+        // content, so a truncating child (a location line) still ends in `…`.
         let mut root = div()
             .id(self.id.clone())
+            .min_w_0()
             .when(self.fill, |el| el.size_full())
             .child(self.child)
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {

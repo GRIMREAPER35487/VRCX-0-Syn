@@ -84,7 +84,7 @@ impl ChipsComboboxState {
                     (this.auto_highlight && !this.matches(cx).is_empty()).then_some(0);
                 if let Some(f) = this.on_query.clone() {
                     let text = this.input.read(cx).value().to_string();
-                    cx.defer_in(window, move |_, window, cx| {
+                    outside(window, cx, move |window, cx| {
                         f(text, QueryReason::Typed, window, cx)
                     });
                 }
@@ -200,8 +200,11 @@ impl ChipsComboboxState {
 
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_placeholder(window, cx);
+        // Deferred, as `on_query`: this state is mid-update here, and the
+        // owner may update it back (new items for the new scope).
         if let Some(f) = self.on_change.clone() {
-            f(self.selected.clone(), window, cx);
+            let selected = self.selected.clone();
+            outside(window, cx, move |window, cx| f(selected, window, cx));
         }
         cx.notify();
     }
@@ -220,7 +223,9 @@ impl ChipsComboboxState {
         self.changed(window, cx);
         if had_text {
             if let Some(f) = self.on_query.clone() {
-                f(String::new(), QueryReason::Picked, window, cx);
+                outside(window, cx, move |window, cx| {
+                    f(String::new(), QueryReason::Picked, window, cx)
+                });
             }
         }
     }
@@ -797,4 +802,14 @@ mod tests {
         assert_eq!(filter_items(&items, "an"), vec![1, 2]);
         assert!(filter_items(&items, "xyz").is_empty());
     }
+}
+
+/// Runs `f` once the current update is over, with no entity borrowed:
+/// the owner's callbacks may update this state back (`defer_in` would
+/// still hold it).
+fn outside(window: &Window, cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, window, cx| f(window, cx));
+    });
 }
