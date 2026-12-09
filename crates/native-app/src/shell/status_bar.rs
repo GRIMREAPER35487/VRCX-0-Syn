@@ -678,17 +678,14 @@ fn status_dot(
     if !pulse {
         return dot;
     }
-    div()
-        .flex_none()
-        .child(dot)
-        .with_animation(
-            SharedString::from(format!("{id}-pulse")),
-            Animation::new(Duration::from_secs(2))
-                .repeat()
-                .with_max_fps(vrcx_0_native_kit::components::SLOW_LOOP_FPS),
-            |el, delta| el.opacity((delta * std::f32::consts::TAU).cos() * 0.25 + 0.75),
-        )
-        .into_any_element()
+    vrcx_0_native_kit::idle::looping(
+        div().flex_none().child(dot),
+        SharedString::from(format!("{id}-pulse")),
+        Animation::new(Duration::from_secs(2))
+            .repeat()
+            .with_max_fps(vrcx_0_native_kit::components::SLOW_LOOP_FPS),
+        |el, delta| el.opacity((delta * std::f32::consts::TAU).cos() * 0.25 + 0.75),
+    )
 }
 
 /// `StatusSegment`: `h-6 px-2 gap-1.5`, the dot, the `content-tertiary`
@@ -1711,25 +1708,27 @@ impl Shell {
         let glyph = match sync.phase {
             SyncPhase::Idle => glyph.into_any_element(),
             phase => {
+                let id = SharedString::from(format!("sb-offline-sync-{phase:?}"));
                 let animation = Animation::new(Duration::from_millis(SYNC_CYCLE_MS));
-                let animation = if phase == SyncPhase::Syncing {
-                    animation
-                        .repeat()
-                        .with_max_fps(vrcx_0_native_kit::components::SLOW_LOOP_FPS)
-                } else {
-                    animation
+                let blink = |el: Div, delta: f32| {
+                    let half = delta * 2.;
+                    let eased = gpui::ease_in_out(if half < 1. { half } else { 2. - half });
+                    el.opacity(SYNC_DIM + eased * (1. - SYNC_DIM))
                 };
-                glyph
-                    .with_animation(
-                        SharedString::from(format!("sb-offline-sync-{phase:?}")),
-                        animation,
-                        |el, delta| {
-                            let half = delta * 2.;
-                            let eased = gpui::ease_in_out(if half < 1. { half } else { 2. - half });
-                            el.opacity(SYNC_DIM + eased * (1. - SYNC_DIM))
-                        },
+                if phase == SyncPhase::Syncing {
+                    vrcx_0_native_kit::idle::looping(
+                        glyph,
+                        id,
+                        animation
+                            .repeat()
+                            .with_max_fps(vrcx_0_native_kit::components::SLOW_LOOP_FPS),
+                        blink,
                     )
-                    .into_any_element()
+                } else {
+                    glyph
+                        .with_animation(id, animation, blink)
+                        .into_any_element()
+                }
             }
         };
         let button = div()

@@ -22,6 +22,7 @@ pub mod fonts;
 pub mod forms;
 pub mod i18n;
 pub mod icons;
+pub mod idle;
 pub mod images;
 pub mod input;
 pub mod layout;

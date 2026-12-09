@@ -151,11 +151,18 @@ impl RemoteImages {
         // An idle window does not redraw, so images on screen would look
         // unused: one forced redraw first marks everything on screen as drawn
         // (a minimized window draws nothing, so its images go, as they should).
+        // An idle window left on screen is not redrawn for this: it keeps its
+        // images, and its memory stays trimmed (`idle`).
         cx.spawn(async move |cx| loop {
             cx.background_executor().timer(TRIM_EVERY).await;
+            if crate::idle::holding_frame() {
+                continue;
+            }
             cx.update(|cx| cx.refresh_windows());
             cx.background_executor().timer(Duration::from_secs(1)).await;
-            cx.update(|cx| trim_unused(IDLE_KEEP, cx));
+            if !crate::idle::holding_frame() {
+                cx.update(|cx| trim_unused(IDLE_KEEP, cx));
+            }
         })
         .detach();
     }

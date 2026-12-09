@@ -8,9 +8,9 @@ use std::time::Duration;
 
 use crate::scale::px;
 use gpui::{
-    div, percentage, point, prelude::*, svg, Animation, AnimationExt, AnyElement, App, BoxShadow,
-    ClickEvent, Div, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels,
-    SharedString, Stateful, Styled, Transformation, Window,
+    div, percentage, point, prelude::*, svg, Animation, AnyElement, App, BoxShadow, ClickEvent,
+    Div, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton, Pixels, SharedString,
+    Stateful, Styled, Transformation, Window,
 };
 
 use crate::theme::{radius_lg, radius_md, radius_sm, radius_xl, text, theme, Palette};
@@ -1405,7 +1405,8 @@ pub const SLOW_LOOP_FPS: f32 = 12.;
 /// [`spinner`] at another size (`size-3`, `size-5`) or colour (it takes
 /// `currentColor` on the web: muted inside muted text).
 pub fn spinner_sized(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement {
-    icon("loader-circle", size, color).with_animation(
+    crate::idle::looping(
+        icon("loader-circle", size, color),
         id,
         Animation::new(Duration::from_secs(1))
             .repeat()
@@ -1434,7 +1435,8 @@ pub fn skeleton(
 /// A skeleton of any size and shape: `el` sized and rounded by the caller
 /// (`h-3.5 w-3/5`, `size-10 rounded-[10px]`), on `bg-muted`, pulsing.
 pub fn skeleton_box(id: impl Into<ElementId>, el: Div, cx: &App) -> impl IntoElement {
-    el.bg(theme(cx).palette().get("muted")).with_animation(
+    crate::idle::looping(
+        el.bg(theme(cx).palette().get("muted")),
         id,
         Animation::new(Duration::from_secs(2))
             .repeat()

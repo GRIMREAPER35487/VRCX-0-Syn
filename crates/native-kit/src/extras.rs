@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use crate::scale::px;
 use gpui::{
-    div, prelude::*, Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId,
-    Entity, FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, SharedString, Window,
+    div, prelude::*, Animation, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity,
+    FocusHandle, Focusable, FontWeight, KeyDownEvent, MouseButton, SharedString, Window,
 };
 
 use crate::components::{corners, icon, tab_stop, text_sm, text_xs, Activate, Ring};
@@ -657,19 +657,14 @@ impl RenderOnce for InputOtp {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(
-                            div()
-                                .w(px(1.))
-                                .h(px(16.))
-                                .bg(p.get("foreground"))
-                                .with_animation(
-                                    "otp-caret",
-                                    Animation::new(Duration::from_millis(1250))
-                                        .repeat()
-                                        .with_max_fps(crate::components::SLOW_LOOP_FPS),
-                                    |el, t| el.opacity(caret_opacity(t)),
-                                ),
-                        )
+                        .child(crate::idle::looping(
+                            div().w(px(1.)).h(px(16.)).bg(p.get("foreground")),
+                            "otp-caret",
+                            Animation::new(Duration::from_millis(1250))
+                                .repeat()
+                                .with_max_fps(crate::components::SLOW_LOOP_FPS),
+                            |el, t| el.opacity(caret_opacity(t)),
+                        ))
                 });
                 let ring = is_active.then(|| {
                     corners(

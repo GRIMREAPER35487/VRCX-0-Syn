@@ -471,7 +471,11 @@ pub fn start_trim(cx: &mut App) {
         cx.background_executor()
             .timer(std::time::Duration::from_secs(15))
             .await;
-        cx.update(drop_stale);
+        // An idle window on screen is not redrawn, so the copy it shows
+        // looks unused: keep it until the window is in use again.
+        if !vrcx_0_native_kit::idle::holding_frame() {
+            cx.update(drop_stale);
+        }
     })
     .detach();
 }

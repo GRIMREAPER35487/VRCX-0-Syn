@@ -185,12 +185,16 @@ impl Shell {
             });
         }));
         cx.set_global(actions);
-        // `statusBarTicker`: one 1s tick for every live timer.
+        // `statusBarTicker`: one 1s tick for every live timer; none while
+        // the app is idle (nobody is looking at the clock).
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(1))
                 .await;
             let alive = this.update(cx, |shell, cx| {
+                if vrcx_0_native_kit::idle::is_idle() {
+                    return;
+                }
                 if shell.status_hover || status_bar::countdown_active(&shell.session, cx) {
                     cx.notify();
                 }
@@ -776,6 +780,8 @@ impl Render for Shell {
         let modifiers_shell = shell.clone();
         div()
             .size_full()
+            // `appIdleService`'s activity events.
+            .child(vrcx_0_native_kit::idle::activity_listener())
             // The side panel resizer's drag: the panel ends at the window's
             // right gutter, so its width follows the pointer.
             .when(self.resizing, |el| {

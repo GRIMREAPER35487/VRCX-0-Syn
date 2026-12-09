@@ -15,8 +15,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, relative, Animation, AnimationExt as _, AnyElement, AnyWindowHandle, App,
-    Context, Entity, FontWeight, SharedString, Window,
+    div, prelude::*, relative, Animation, AnyElement, AnyWindowHandle, App, Context, Entity,
+    FontWeight, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
@@ -1122,22 +1122,20 @@ fn indeterminate_progress(id: &'static str, cx: &App) -> AnyElement {
         .rounded_full()
         .overflow_hidden()
         .bg(p.alpha("primary", 20.))
-        .child(
+        .child(vrcx_0_native_kit::idle::looping(
             div()
                 .absolute()
                 .top_0()
                 .bottom_0()
                 .w(relative(0.4))
                 .rounded_full()
-                .bg(p.get("primary"))
-                .with_animation(
-                    id,
-                    Animation::new(Duration::from_millis(1500))
-                        .repeat()
-                        .with_max_fps(vrcx_0_native_kit::components::LOOP_FPS),
-                    |el, delta| el.left(relative(-0.4 + delta * 1.4)),
-                ),
-        )
+                .bg(p.get("primary")),
+            id,
+            Animation::new(Duration::from_millis(1500))
+                .repeat()
+                .with_max_fps(vrcx_0_native_kit::components::LOOP_FPS),
+            |el, delta| el.left(relative(-0.4 + delta * 1.4)),
+        ))
         .into_any_element()
 }
 

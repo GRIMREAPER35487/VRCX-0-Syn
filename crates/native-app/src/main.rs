@@ -99,6 +99,8 @@ fn main() {
                 .with_disk_cache(backend.image_cache_dir.clone())
                 .install(cx);
             themes::wallpaper::start_trim(cx);
+            vrcx_0_native_kit::idle::install(cx);
+            platform::idle_memory::install(cx);
             let session = cx.new(|_| Session::default());
             Session::start(&session, backend.clone(), events, cx);
             let bounds = Bounds {
