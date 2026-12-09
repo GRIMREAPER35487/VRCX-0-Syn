@@ -865,12 +865,8 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
         };
         let locked = !info.owner.is_empty() && info.owner == user_id;
         let link = {
-            let (session, info, url, user_id) = (
-                d.session.clone(),
-                info.clone(),
-                url.clone(),
-                user_id.clone(),
-            );
+            let (session, info, url, user_id) =
+                (d.session.clone(), info.clone(), url.clone(), user_id);
             move |window: &mut Window, cx: &mut App| {
                 open_author(&session, &url, &info, &user_id, window, cx)
             }
@@ -912,7 +908,7 @@ fn profile_links_panel(d: &UserDialog, cx: &App) -> AnyElement {
                             .when(locked, |el| {
                                 el.child(icon("lock", 12., p.get("muted-foreground")))
                             })
-                            .child(div().min_w_0().truncate().child(info.name.clone())),
+                            .child(div().min_w_0().truncate().child(info.name)),
                     )
                     .when(!tags.is_empty(), |el| {
                         el.child(

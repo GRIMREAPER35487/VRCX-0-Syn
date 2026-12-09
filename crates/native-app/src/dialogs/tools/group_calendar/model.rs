@@ -7,58 +7,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, Local, NaiveDate};
 use serde_json::Value;
-use vrcx_0_native_kit::dates::{
-    calendar_date_key, format_date_time, local, parse_date, DateOptions, DatePrefs, MonthStyle,
-    Numeric, TextStyle,
+use vrcx_0_native_kit::dates::{calendar_date_key, parse_date};
+
+pub use crate::entity::group_event::{
+    default_occurrence_index, event_group_id, event_id, event_image, event_status,
+    format_event_range, humanize, is_cancelled, is_followed_by_user, s, time_ms, weekly_slot_start,
+    EventStatus,
 };
-
-use crate::entity::user::image_url;
-
-/// `EVENT_SOON_WINDOW_MS`.
-pub const EVENT_SOON_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// `DATE_KEY_FORMAT`.
 const DATE_KEY_FORMAT: &str = "%Y-%m-%d";
-
-/// A string field, empty when missing.
-pub fn s<'a>(value: Option<&'a Value>, key: &str) -> &'a str {
-    value
-        .and_then(|v| v.get(key))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-}
-
-/// `getEventId`.
-pub fn event_id(event: &Value) -> String {
-    let id = s(Some(event), "id");
-    if id.is_empty() {
-        s(Some(event), "eventId")
-    } else {
-        id
-    }
-    .to_string()
-}
-
-/// `getEventGroupId`.
-pub fn event_group_id(event: &Value) -> String {
-    [
-        s(Some(event), "ownerId"),
-        s(Some(event), "groupId"),
-        s(event.get("group"), "id"),
-    ]
-    .into_iter()
-    .find(|v| !v.is_empty())
-    .unwrap_or("")
-    .to_string()
-}
-
-/// The instant in ms, if valid.
-pub fn time_ms(value: &str) -> Option<i64> {
-    if value.is_empty() {
-        return None;
-    }
-    parse_date(value).map(|ts| ts.as_millisecond())
-}
 
 pub fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
@@ -315,186 +273,16 @@ pub fn build_event_series(events: &[Value]) -> Vec<(String, Vec<Value>)> {
         .collect()
 }
 
-/// `weeklySlotStart`: the first start, when every start shares weekday,
-/// hour and minute.
-pub fn weekly_slot_start(events: &[Value]) -> Option<String> {
-    if events.len() < 2 {
-        return None;
-    }
-    let starts: Vec<_> = events
-        .iter()
-        .map(|e| parse_date(s(Some(e), "startsAt")).map(local))
-        .collect();
-    let first = starts[0]?;
-    starts
-        .iter()
-        .all(|start| {
-            start.is_some_and(|d| {
-                d.weekday() == first.weekday()
-                    && d.hour() == first.hour()
-                    && d.minute() == first.minute()
-            })
-        })
-        .then(|| s(Some(&events[0]), "startsAt").to_string())
-}
-
-/// `defaultOccurrenceIndex`.
-pub fn default_occurrence_index(events: &[Value], now: i64) -> usize {
-    events
-        .iter()
-        .position(|e| event_status(e, now) != Some(EventStatus::Ended))
-        .unwrap_or(events.len().saturating_sub(1))
-}
-
 // ------------------------------------------------------------ Event format
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EventStatus {
-    Live,
-    Upcoming,
-    Ended,
-}
-
-/// `eventStatus`.
-pub fn event_status(event: &Value, now: i64) -> Option<EventStatus> {
-    let start = time_ms(s(Some(event), "startsAt"))?;
-    let finish = time_ms(s(Some(event), "endsAt")).unwrap_or(start);
-    Some(if now >= finish {
-        EventStatus::Ended
-    } else if now >= start {
-        EventStatus::Live
-    } else {
-        EventStatus::Upcoming
-    })
-}
-
-/// `isCancelledEvent`: `/^\s*[([]?\s*cancell?ed\b/i`.
-pub fn is_cancelled(event: &Value) -> bool {
-    let title = s(Some(event), "title").to_lowercase();
-    let rest = title.trim_start();
-    let rest = rest.strip_prefix(['(', '[']).unwrap_or(rest).trim_start();
-    rest.strip_prefix("cancelled")
-        .or_else(|| rest.strip_prefix("canceled"))
-        .is_some_and(|after| {
-            !after
-                .chars()
-                .next()
-                .is_some_and(|c| c.is_alphanumeric() || c == '_')
-        })
-}
-
-/// `formatEventRange`.
-pub fn format_event_range(event: &Value, with_date: bool, prefs: &DatePrefs) -> String {
-    let start = s(Some(event), "startsAt");
-    if start.is_empty() {
-        return String::new();
-    }
-    let date_time = DateOptions::new()
-        .month(MonthStyle::TwoDigit)
-        .day(Numeric::TwoDigit)
-        .weekday(TextStyle::Short)
-        .hour(Numeric::TwoDigit)
-        .minute(Numeric::TwoDigit);
-    let time = DateOptions::new()
-        .hour(Numeric::TwoDigit)
-        .minute(Numeric::TwoDigit);
-    let first = format_date_time(
-        start,
-        if with_date { &date_time } else { &time },
-        prefs,
-        None,
-        "",
-    );
-    let end_value = s(Some(event), "endsAt");
-    if end_value.is_empty() {
-        return first;
-    }
-    let same_day = match (parse_date(start), parse_date(end_value)) {
-        (Some(a), Some(b)) => local(a).date() == local(b).date(),
-        _ => false,
-    };
-    let end = format_date_time(
-        end_value,
-        if same_day { &time } else { &date_time },
-        prefs,
-        None,
-        "",
-    );
-    if end.is_empty() {
-        first
-    } else {
-        format!("{first} - {end}")
-    }
-}
-
-/// `eventImageUrl`: the event's image, else the group's banner or icon.
-pub fn event_image(
-    event: &Value,
-    group: Option<&Value>,
-    resolution: u32,
-    endpoint: &str,
-) -> String {
-    let raw = [
-        s(Some(event), "imageUrl"),
-        s(Some(event), "thumbnailImageUrl"),
-        s(group, "bannerUrl"),
-        s(group, "iconUrl"),
-    ]
-    .into_iter()
-    .find(|v| !v.is_empty())
-    .unwrap_or("");
-    image_url(raw, resolution, endpoint)
-}
 
 /// The event's title, or the untitled label's key to show instead.
 pub fn event_title(event: &Value) -> Option<&str> {
     Some(s(Some(event), "title").trim()).filter(|t| !t.is_empty())
 }
 
-/// `encodeURIComponent`, as `pathSegment` does.
-pub fn path_segment(value: &str) -> String {
-    value
-        .bytes()
-        .map(|b| match b {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => (b as char).to_string(),
-            other => format!("%{other:02X}"),
-        })
-        .collect()
-}
-
-/// `humanize`.
-pub fn humanize(value: &str) -> String {
-    let text = value.trim().replace('_', " ");
-    let mut chars = text.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-        None => String::new(),
-    }
-}
-
 /// A palette colour of the group.
 pub fn group_color(group_id: &str) -> gpui::Hsla {
     gpui::rgb(GANTT_COLORS[group_palette_index(group_id)]).into()
-}
-
-/// Whether `event` is followed by the current user (`userInterest`).
-pub fn is_followed_by_user(event: &Value) -> bool {
-    event
-        .get("userInterest")
-        .and_then(|u| u.get("isFollowing"))
-        .and_then(Value::as_bool)
-        == Some(true)
 }
 
 /// Events grouped by group for the list view: `(group id, name, events)`

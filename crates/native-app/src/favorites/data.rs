@@ -367,7 +367,6 @@ fn default_title(kind: Kind, tr: &dyn Fn(&str) -> String) -> String {
     })
 }
 
-#[allow(clippy::too_many_arguments)]
 fn friend_item(
     ctx: &Ctx,
     source: Source,

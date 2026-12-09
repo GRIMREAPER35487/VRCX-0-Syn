@@ -1643,7 +1643,7 @@ fn open_restore_flow(session: &Entity<Session>, path: PathBuf, window: &mut Wind
         if !confirming.replace(false) {
             return;
         }
-        let backend = discard_backend.clone();
+        let backend = discard_backend;
         cx.spawn(async move |cx| {
             let discarded = backend
                 .call(|h| h.profile_backup().discard_staged_restore().is_ok())

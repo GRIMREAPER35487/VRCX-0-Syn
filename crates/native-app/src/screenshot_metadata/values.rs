@@ -477,18 +477,6 @@ pub fn is_virtual_folder(folder: &str) -> bool {
     )
 }
 
-/// `getGalleryFolderPathSet`.
-pub fn folder_path_set(tree: Option<&ScreenshotFolderTree>) -> HashSet<String> {
-    tree.map(|t| {
-        t.folders
-            .iter()
-            .map(|f| f.path.clone())
-            .filter(|p| !p.is_empty())
-            .collect()
-    })
-    .unwrap_or_default()
-}
-
 /// `resolveGalleryFolder`: the first preferred folder that exists (or is
 /// virtual), else the latest folder with images, else the root.
 pub fn resolve_gallery_folder(tree: Option<&ScreenshotFolderTree>, preferred: &[&str]) -> String {
@@ -704,57 +692,6 @@ pub fn captured_time(image: &ScreenshotLibraryImage) -> i64 {
         &image.file_name,
         image.modified_at,
     )
-}
-
-/// `ScreenshotTimelineMark`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct TimelineMark {
-    pub month_key: String,
-    pub year: String,
-    pub month_start_ms: i64,
-    pub top: f32,
-}
-
-/// `buildScreenshotTimelineMarks`: the first section of each month.
-pub fn timeline_marks(rows: &[GridRow]) -> Vec<TimelineMark> {
-    let mut marks: Vec<TimelineMark> = Vec::new();
-    for row in rows {
-        let GridRowKind::Header(section) = &row.kind else {
-            continue;
-        };
-        let Some(month_key) = section.key.get(..7).filter(|k| !k.is_empty()) else {
-            continue;
-        };
-        if marks.last().is_some_and(|m| m.month_key == month_key) {
-            continue;
-        }
-        let mut parts = month_key.split('-').map(|p| p.parse::<i32>().ok());
-        let (Some(Some(year)), Some(Some(month))) = (parts.next(), parts.next()) else {
-            continue;
-        };
-        let start = NaiveDate::from_ymd_opt(year, month as u32, 1)
-            .and_then(local_midnight_ms)
-            .unwrap_or(0);
-        marks.push(TimelineMark {
-            month_key: month_key.to_string(),
-            year: year.to_string(),
-            month_start_ms: start,
-            top: row.top,
-        });
-    }
-    marks
-}
-
-/// `findTimelineMarkAt`.
-pub fn find_timeline_mark(marks: &[TimelineMark], scroll_top: f32) -> Option<&TimelineMark> {
-    let mut current = marks.first();
-    for mark in marks {
-        if mark.top > scroll_top + 1. {
-            break;
-        }
-        current = Some(mark);
-    }
-    current
 }
 
 /// `findCurrentSection`: the last section header at or above `scroll_top`.
@@ -983,19 +920,6 @@ pub fn build_grid_rows(
         }
     }
     (rows, top)
-}
-
-/// `resolveScreenshotGridRevealScrollTop`: where to scroll to bring a row
-/// into view, centred; `None` when it already shows.
-pub fn reveal_scroll_top(row: &GridRow, scroll_top: f32, viewport_height: f32) -> Option<f32> {
-    if row.top >= scroll_top && row.top + row.height <= scroll_top + viewport_height {
-        return None;
-    }
-    Some(
-        (row.top - (viewport_height - row.height) / 2.)
-            .round()
-            .max(0.),
-    )
 }
 
 /// `auto-fill` columns of `GALLERY_GRID`: as many as fit the width.

@@ -363,7 +363,7 @@ impl Render for TabsDialog {
                                 .variant(ButtonVariant::Ghost)
                                 .size(ButtonSize::IconSm)
                                 .icon("more-vertical"),
-                            label.clone(),
+                            label,
                         ),
                     )
                     .align(Align::End)
@@ -497,7 +497,7 @@ impl Render for TabsDialog {
             .collect();
 
         let add = {
-            let add_this = this.clone();
+            let add_this = this;
             Button::new(
                 "tab-add-favorite",
                 t("side_panel.settings.custom_tabs.add_favorite_tab", cx),

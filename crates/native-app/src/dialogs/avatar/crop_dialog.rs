@@ -1207,7 +1207,7 @@ impl CropDialog {
                 .child("\u{b0}")
                 .into_any_element(),
             None => {
-                let this = this.clone();
+                let this = this;
                 hint_tooltip(
                     "image-crop-rotation-value",
                     div()

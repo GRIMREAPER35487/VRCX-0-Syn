@@ -192,7 +192,12 @@ pub const DIALOGS: &[(&str, Opener)] = &[
         crate::entity::actions::boop((ids().friend, "Fixture Friend".into()), w, cx)
     }),
     ("calendar-link:assign", |_, w, cx| {
-        crate::entity::actions::calendar_link((ids().instance, ids().group, String::new()), w, cx)
+        crate::dialogs::calendar_link::open_with(
+            (ids().instance, ids().group, String::new()),
+            None,
+            w,
+            cx,
+        )
     }),
     ("instance:previous-list", |_, w, cx| {
         crate::entity::actions::previous_instances(

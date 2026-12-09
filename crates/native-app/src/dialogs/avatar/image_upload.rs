@@ -169,7 +169,7 @@ pub fn begin(change: ImageChange, window: &mut Window, cx: &mut App) {
 fn open_crop(change: Rc<ImageChange>, bytes: Vec<u8>, window: &mut Window, cx: &mut App) {
     let title = change.crop_title.clone();
     let on_confirm = {
-        let change = change.clone();
+        let change = change;
         Rc::new(
             move |bytes: Vec<u8>,
                   _options: crop_dialog::UploadOptions,
@@ -220,7 +220,7 @@ fn upload(change: Rc<ImageChange>, bytes: Vec<u8>, done: Done, cx: &mut App) {
         finish_failed("not signed in".into(), &change, done, cx);
         return;
     };
-    let id = avatar_id.clone();
+    let id = avatar_id;
     cx.spawn(async move |cx| {
         let result: Result<Value, String> = backend
             .call_async(move |h| async move {

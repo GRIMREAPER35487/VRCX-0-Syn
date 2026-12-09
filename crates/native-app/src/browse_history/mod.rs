@@ -633,7 +633,7 @@ impl BrowseHistoryPage {
             "browse_history.actions.clear_kind"
         };
         let overflow = {
-            let page = page.clone();
+            let page = page;
             toolbar_overflow_menu("bh-overflow", cx).entry(
                 MenuItem::new(t(clear_key, cx))
                     .icon("trash-2")
@@ -763,7 +763,7 @@ impl BrowseHistoryPage {
             .child(body);
 
         let page = cx.entity().downgrade();
-        let remove_item = item.clone();
+        let remove_item = item;
         let remove = hint_tooltip(
             format!("{name}-rm-tip"),
             Button::new(format!("{name}-rm"), "")
@@ -789,7 +789,7 @@ impl BrowseHistoryPage {
             .group_hover(group.clone(), |s| s.opacity(1.))
             .child(remove);
 
-        let tile = TileShell::new(SharedString::from(name.clone()), false, cx)
+        let tile = TileShell::new(SharedString::from(name), false, cx)
             .group(group)
             .child(pressable)
             .child(action);

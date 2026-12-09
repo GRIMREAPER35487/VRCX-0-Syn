@@ -104,7 +104,7 @@ pub(super) fn file_tile(
     };
     let delete = {
         let (page, id) = (env.page.clone(), id.clone());
-        MediaAction::new("delete", t("common.actions.delete", cx))
+        MediaAction::new(t("common.actions.delete", cx))
             .icon("trash-2")
             .destructive()
             .disabled(busy)
@@ -193,32 +193,26 @@ pub(super) fn item_tile(
     let primary = if item_type == "bundle" {
         let (page, id) = (env.page.clone(), id.clone());
         Some(
-            MediaAction::new(
-                "consume-bundle",
-                t("dialog.gallery_icons.consume_bundle", cx),
-            )
-            .icon("gift")
-            .disabled(busy)
-            .on_select(move |_, cx| {
-                let id = id.clone();
-                let _ = page.update(cx, |page, cx| page.consume_inventory_bundle(id, cx));
-            }),
+            MediaAction::new(t("dialog.gallery_icons.consume_bundle", cx))
+                .icon("gift")
+                .disabled(busy)
+                .on_select(move |_, cx| {
+                    let id = id.clone();
+                    let _ = page.update(cx, |page, cx| page.consume_inventory_bundle(id, cx));
+                }),
         )
     } else {
         mutation.as_ref().map(|mutation| {
             let page = env.page.clone();
             let item = item.clone();
-            MediaAction::new(
-                "profile-decoration",
-                t(
-                    if mutation.action == DecorationAction::Unequip {
-                        "dialog.inventory.unequip"
-                    } else {
-                        "dialog.inventory.equip"
-                    },
-                    cx,
-                ),
-            )
+            MediaAction::new(t(
+                if mutation.action == DecorationAction::Unequip {
+                    "dialog.inventory.unequip"
+                } else {
+                    "dialog.inventory.equip"
+                },
+                cx,
+            ))
             .disabled(busy || env.decoration_pending)
             .on_select(move |_, cx| {
                 let item = item.clone();
@@ -248,17 +242,14 @@ pub(super) fn item_tile(
     };
     let archive = {
         let (page, id) = (env.page.clone(), id.clone());
-        MediaAction::new(
-            if archived { "unarchive" } else { "archive" },
-            t(
-                if archived {
-                    "dialog.inventory.unarchive"
-                } else {
-                    "dialog.inventory.archive"
-                },
-                cx,
-            ),
-        )
+        MediaAction::new(t(
+            if archived {
+                "dialog.inventory.unarchive"
+            } else {
+                "dialog.inventory.archive"
+            },
+            cx,
+        ))
         .icon(if archived { "rotate-ccw" } else { "archive" })
         .disabled(busy)
         .on_select(move |_, cx| {

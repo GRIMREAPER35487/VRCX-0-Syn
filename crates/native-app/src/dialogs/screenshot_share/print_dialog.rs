@@ -559,7 +559,7 @@ impl Render for PrintDialog {
             )
         };
         let stay = {
-            let this = this.clone();
+            let this = this;
             check_row(
                 "screenshot-print-stay",
                 current.stay,

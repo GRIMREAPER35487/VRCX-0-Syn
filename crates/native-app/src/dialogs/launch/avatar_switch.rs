@@ -461,7 +461,6 @@ pub(super) fn render(
     };
     let width = switch.width.clone();
     let measure = {
-        let width = width.clone();
         canvas(move |b, _, _| width.set(css(b.size.width)), |_, _, _, _| {})
             .absolute()
             .size_full()

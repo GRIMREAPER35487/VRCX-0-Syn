@@ -249,10 +249,10 @@ impl FontDialog {
         }
         self.prefs.set_many(
             vec![
-                ("customFontPrimary", json!(primary), primary.clone()),
-                ("customFontSecondary", json!(secondary), secondary.clone()),
-                ("customFontOverride", json!(over), over.clone()),
-                ("customFontFamily", json!(family), family.clone()),
+                ("customFontPrimary", json!(primary), primary),
+                ("customFontSecondary", json!(secondary), secondary),
+                ("customFontOverride", json!(over), over),
+                ("customFontFamily", json!(family), family),
                 ("appFontFamily", json!("custom"), "custom".to_string()),
             ],
             cx,

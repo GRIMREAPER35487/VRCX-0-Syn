@@ -201,7 +201,7 @@ fn footer(dialog: &Entity<LoadDialog>, cx: &App) -> AnyElement {
     let session = dialog.read(cx).session.clone();
     let progress = progress_of(status_of(session.read(cx)));
     let p = theme(cx).palette().clone();
-    let cancel_session = session.clone();
+    let cancel_session = session;
     div()
         .flex()
         .flex_wrap()

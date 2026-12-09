@@ -394,7 +394,7 @@ impl<T: Expandable> RenderOnce for DateTimeRangePicker<T> {
                             })
                         }
                     };
-                    let (h_cur, m_cur) = (current.clone(), current.clone());
+                    let (h_cur, m_cur) = (current.clone(), current);
                     let (hours_opts, minute_opts) = (hours.clone(), minute_options.clone());
                     let set_h = set(state.clone());
                     let set_m = set(state.clone());

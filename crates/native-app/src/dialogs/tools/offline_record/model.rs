@@ -295,12 +295,6 @@ pub fn error_key(code: &str) -> Option<&'static str> {
     })
 }
 
-/// `formatUnixTime`'s input check: a missing time is `-`.
-#[allow(dead_code)]
-pub fn unix_time_ms(seconds: Option<i64>) -> Option<f64> {
-    seconds.map(|s| s as f64 * 1000.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

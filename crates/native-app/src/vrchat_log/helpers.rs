@@ -671,7 +671,7 @@ mod tests {
         assert_eq!(tail_plan(&[f.clone()], "a.txt", 100, None), TailPlan::Read);
         f.size = 101;
         assert_eq!(
-            tail_plan(&[f.clone()], "a.txt", 100, modified.as_deref()),
+            tail_plan(&[f], "a.txt", 100, modified.as_deref()),
             TailPlan::Read
         );
     }

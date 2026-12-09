@@ -550,7 +550,7 @@ pub fn normalize_group_instance(row: &Value, location: &str, users: &[Value]) ->
     let launch = first_text(&[
         row.get("shortName"),
         row.get("secureName"),
-        Some(&Value::String(parsed.short_name.clone())),
+        Some(&Value::String(parsed.short_name)),
     ]);
     out.insert("location".into(), json!(location));
     out.insert("tag".into(), json!(location));
@@ -568,7 +568,7 @@ pub fn normalize_group_instance(row: &Value, location: &str, users: &[Value]) ->
             json!({
                 "id": owner_id,
                 "userId": owner_id,
-                "displayName": if owner_name.is_empty() { owner_id.clone() } else { owner_name },
+                "displayName": if owner_name.is_empty() { owner_id } else { owner_name },
             })
         } else {
             Value::Null

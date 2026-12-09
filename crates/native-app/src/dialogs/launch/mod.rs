@@ -189,8 +189,6 @@ struct Inputs {
     session: Entity<Session>,
     target: LaunchTarget,
     details: Details,
-    #[allow(dead_code)]
-    loading: bool,
     busy: &'static str,
     profile_invalid: bool,
 }
@@ -203,8 +201,6 @@ struct View {
     instance_name: String,
     world_name: String,
     share_url: String,
-    #[allow(dead_code)]
-    can_invite: bool,
     action_disabled: bool,
     launch_disabled: bool,
     invite_disabled: bool,
@@ -277,7 +273,6 @@ fn derive(inputs: &Inputs, cx: &mut App) -> View {
         subtitle,
         world_name,
         share_url,
-        can_invite,
     }
 }
 
@@ -321,7 +316,6 @@ impl LaunchDialog {
             session: self.session.clone(),
             target: self.target.clone(),
             details: self.details.clone(),
-            loading: self.loading,
             busy: self.busy,
             profile_invalid: self.profile.invalid(cx),
         }

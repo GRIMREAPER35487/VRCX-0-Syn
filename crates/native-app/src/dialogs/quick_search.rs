@@ -769,7 +769,7 @@ impl gpui::Render for QuickSearch {
                 .child(SharedString::from(self.error.clone()))
         });
 
-        let keys = this.clone();
+        let keys = this;
         div()
             .flex()
             .flex_col()

@@ -61,16 +61,6 @@ impl Tab {
         }
     }
 
-    /// `FILE_TABS[tab].tag`: the media file tag the list asks for.
-    #[allow(dead_code)]
-    pub fn file_tag(self) -> Option<&'static str> {
-        match self {
-            Tab::Gallery => Some("gallery"),
-            Tab::Icons => Some("icon"),
-            Tab::Prints => None,
-        }
-    }
-
     /// `UPLOAD_ASPECT_RATIOS`: width over height of the cropped upload.
     pub fn upload_aspect(self) -> f64 {
         match self {
@@ -113,12 +103,6 @@ pub enum UploadTarget {
     Gallery,
     Icons,
     Prints,
-    // Inventory has its own upload targets; the Gallery page has no emoji or
-    // sticker tab.
-    #[allow(dead_code)]
-    Emojis,
-    #[allow(dead_code)]
-    Stickers,
 }
 
 impl UploadTarget {
@@ -136,7 +120,6 @@ impl UploadTarget {
             UploadTarget::Gallery => Tab::Gallery.upload_aspect(),
             UploadTarget::Icons => Tab::Icons.upload_aspect(),
             UploadTarget::Prints => Tab::Prints.upload_aspect(),
-            UploadTarget::Emojis | UploadTarget::Stickers => 1.,
         }
     }
 
@@ -404,29 +387,6 @@ fn is_blob_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// `alt`: `displayName || name || id`.
-#[allow(dead_code)]
-pub fn file_alt(file: &Value) -> String {
-    for key in ["displayName", "name", "id"] {
-        let value = text(file, key);
-        if !value.is_empty() {
-            return value.to_string();
-        }
-    }
-    String::new()
-}
-
-/// `print.note || printId`.
-#[allow(dead_code)]
-pub fn print_label(print: &Value) -> String {
-    let note = text(print, "note");
-    if note.is_empty() {
-        file_id(print).to_string()
-    } else {
-        note.to_string()
-    }
-}
-
 /// `print.files.image`.
 pub fn print_image(print: &Value) -> String {
     print
@@ -654,16 +614,6 @@ pub fn favorite_warning_key(kind: Option<&str>) -> &'static str {
     }
 }
 
-#[allow(dead_code)]
-pub fn cleanup_warning_key(kind: Option<&str>) -> &'static str {
-    match kind {
-        Some("too_many_favorites") => {
-            "view.tools.prints_favorites.warning.too_many_favorites_event"
-        }
-        _ => "",
-    }
-}
-
 // ------------------------------------------------------------ Selection
 
 /// `computeSelectionRangeKeys`: the inclusive range between two indexes,
@@ -692,11 +642,6 @@ impl Selection {
 
     pub fn contains(&self, key: &str) -> bool {
         self.selected.iter().any(|k| k == key)
-    }
-
-    #[allow(dead_code)]
-    pub fn selected(&self) -> &[String] {
-        &self.selected
     }
 
     /// `isAllSelected`.
@@ -878,10 +823,7 @@ mod tests {
         assert!(UploadTarget::Gallery.allowed(false));
         assert!(UploadTarget::Icons.allowed(false));
         assert!(!UploadTarget::Prints.allowed(false));
-        assert!(!UploadTarget::Emojis.allowed(false));
-        assert!(!UploadTarget::Stickers.allowed(false));
-        assert!(UploadTarget::Stickers.allowed(true));
-        assert_eq!(UploadTarget::Emojis.aspect(), 1.);
+        assert!(UploadTarget::Prints.allowed(true));
         assert_eq!(UploadTarget::Prints.aspect(), 16. / 9.);
     }
 
@@ -935,33 +877,6 @@ mod tests {
         assert_eq!(extract_file_id("no file here"), "");
         assert_eq!(extract_file_id("file_ then file_x1"), "file_x1");
         assert_eq!(extract_file_id(""), "");
-    }
-
-    #[test]
-    fn the_latest_version_gives_the_url_and_names_hide_ids() {
-        let file = json!({
-            "id": "file_1",
-            "versions": [
-                {"file": {"url": "old"}},
-                {"file": {"url": "new"}}
-            ]
-        });
-        assert_eq!(latest_file_url(&file), "new");
-        assert_eq!(latest_file_url(&json!({})), "");
-        assert_eq!(
-            useful_display_name(&json!({"displayName": "Cat", "id": "file_1"})),
-            "Cat"
-        );
-        assert_eq!(
-            useful_display_name(&json!({"name": "file_1", "id": "file_1"})),
-            ""
-        );
-        assert_eq!(
-            useful_display_name(&json!({"name": "File_ab-1_Blob", "id": "file_1"})),
-            ""
-        );
-        assert_eq!(file_alt(&json!({"name": "n", "id": "i"})), "n");
-        assert_eq!(file_alt(&json!({"id": "i"})), "i");
     }
 
     #[test]
@@ -1040,21 +955,6 @@ mod tests {
     }
 
     #[test]
-    fn warning_keys_only_know_too_many_favorites() {
-        assert_eq!(
-            favorite_warning_key(Some("too_many_favorites")),
-            "view.tools.prints_favorites.warning.too_many_favorites"
-        );
-        assert_eq!(favorite_warning_key(Some("x")), "");
-        assert_eq!(favorite_warning_key(None), "");
-        assert_eq!(
-            cleanup_warning_key(Some("too_many_favorites")),
-            "view.tools.prints_favorites.warning.too_many_favorites_event"
-        );
-        assert_eq!(cleanup_warning_key(None), "");
-    }
-
-    #[test]
     fn selection_ranges_are_inclusive_and_clamped() {
         let keys = ids(&["a", "b", "c", "d", "e"]);
         assert_eq!(selection_range_keys(&keys, 1, 3), ids(&["b", "c", "d"]));
@@ -1063,36 +963,6 @@ mod tests {
         assert_eq!(selection_range_keys(&keys, -5, 2), ids(&["a", "b", "c"]));
         assert_eq!(selection_range_keys(&keys, 2, 999), ids(&["c", "d", "e"]));
         assert!(selection_range_keys(&[], 0, 3).is_empty());
-    }
-
-    #[test]
-    fn shift_select_extends_to_a_range() {
-        let keys = ids(&["a", "b", "c", "d", "e"]);
-        let mut selection = Selection::default();
-        selection.select_item(&keys, "b", true, false);
-        selection.select_item(&keys, "d", true, true);
-        assert_eq!(selection.selected(), ids(&["b", "c", "d"]).as_slice());
-        assert!(selection.has_selection());
-        assert!(!selection.is_all_selected(&keys));
-        // Unchecking with shift removes the range from the last key (d) to b.
-        selection.select_item(&keys, "b", false, true);
-        assert!(selection.selected().is_empty());
-    }
-
-    #[test]
-    fn select_all_toggles_and_unknown_keys_are_ignored() {
-        let keys = ids(&["a", "b"]);
-        let mut selection = Selection::default();
-        selection.toggle_select_all(&keys);
-        assert!(selection.is_all_selected(&keys));
-        selection.toggle_select_all(&keys);
-        assert!(!selection.has_selection());
-        selection.select_item(&keys, "zzz", true, false);
-        assert!(!selection.has_selection());
-        selection.toggle_select_all(&keys);
-        selection.retain_available(&ids(&["b"]));
-        assert_eq!(selection.selected(), ids(&["b"]).as_slice());
-        assert!(!Selection::default().is_all_selected(&[]));
     }
 
     struct Run {
@@ -1199,6 +1069,61 @@ mod tests {
         assert_eq!(
             response_json(200, r#"{"error":"nope"}"#, "fallback"),
             Err("nope".to_string())
+        );
+    }
+
+    #[test]
+    fn shift_select_extends_to_a_range() {
+        let keys = ids(&["a", "b", "c", "d", "e"]);
+        let mut selection = Selection::default();
+        selection.select_item(&keys, "b", true, false);
+        selection.select_item(&keys, "d", true, true);
+        assert_eq!(selection.selected, ids(&["b", "c", "d"]).as_slice());
+        assert!(selection.has_selection());
+        assert!(!selection.is_all_selected(&keys));
+        // Unchecking with shift removes the range from the last key (d) to b.
+        selection.select_item(&keys, "b", false, true);
+        assert!(selection.selected.is_empty());
+    }
+
+    #[test]
+    fn select_all_toggles_and_unknown_keys_are_ignored() {
+        let keys = ids(&["a", "b"]);
+        let mut selection = Selection::default();
+        selection.toggle_select_all(&keys);
+        assert!(selection.is_all_selected(&keys));
+        selection.toggle_select_all(&keys);
+        assert!(!selection.has_selection());
+        selection.select_item(&keys, "zzz", true, false);
+        assert!(!selection.has_selection());
+        selection.toggle_select_all(&keys);
+        selection.retain_available(&ids(&["b"]));
+        assert_eq!(selection.selected, ids(&["b"]).as_slice());
+        assert!(!Selection::default().is_all_selected(&[]));
+    }
+
+    #[test]
+    fn the_latest_version_gives_the_url_and_names_hide_ids() {
+        let file = json!({
+            "id": "file_1",
+            "versions": [
+                {"file": {"url": "old"}},
+                {"file": {"url": "new"}}
+            ]
+        });
+        assert_eq!(latest_file_url(&file), "new");
+        assert_eq!(latest_file_url(&json!({})), "");
+        assert_eq!(
+            useful_display_name(&json!({"displayName": "Cat", "id": "file_1"})),
+            "Cat"
+        );
+        assert_eq!(
+            useful_display_name(&json!({"name": "file_1", "id": "file_1"})),
+            ""
+        );
+        assert_eq!(
+            useful_display_name(&json!({"name": "File_ab-1_Blob", "id": "file_1"})),
+            ""
         );
     }
 }

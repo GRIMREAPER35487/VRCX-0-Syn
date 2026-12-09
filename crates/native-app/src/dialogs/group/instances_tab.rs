@@ -426,7 +426,7 @@ fn instance_row(
 
     // The world's name (`useLocationMetadata`).
     let (shown_world, pending) = if !world_name.is_empty() {
-        (world_name.clone(), false)
+        (world_name, false)
     } else if place.world_id.is_empty() {
         (String::new(), false)
     } else {
@@ -550,8 +550,8 @@ fn instance_row(
     let bar = InstanceActionBar::new(
         SharedString::from(format!("{key}-bar")),
         InstanceTarget {
-            location: location.clone(),
-            short_name: launch_token.clone(),
+            location,
+            short_name: launch_token,
             world_name: shown_world,
             ..InstanceTarget::default()
         },

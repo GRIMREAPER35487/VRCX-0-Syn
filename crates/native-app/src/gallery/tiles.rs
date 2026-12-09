@@ -7,7 +7,6 @@
 //! [`TileGrid`] lays items out in rows of as many tiles as fit and builds
 //! only the visible rows, [`measure_tile_grid`] and [`tile_height`] are the
 //! geometry (`measureTileGrid`).
-#![allow(dead_code)]
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -54,11 +53,6 @@ pub fn measure_tile_grid(
 /// One tile's width among `columns` with `gap` between them.
 pub fn tile_width(width: f32, columns: usize, gap: f32) -> f32 {
     ((width.max(0.) - gap * (columns as f32 - 1.)) / columns as f32).max(0.)
-}
-
-/// `tileHeight` for a tile `width` wide (see [`measure_tile_grid`]).
-pub fn tile_height(width: f32, aspect_ratio: f32, extra_height: f32) -> f32 {
-    ((width - TILE_BORDER).max(0.) / aspect_ratio + TILE_BORDER + extra_height).ceil()
 }
 
 /// The rows `item_count` items make with `columns` to a row.
@@ -256,7 +250,6 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 /// `MediaAssetAction`: a row of the tile's menu or its primary button.
 #[derive(Clone)]
 pub struct MediaAction {
-    pub key: SharedString,
     pub label: SharedString,
     pub icon: Option<&'static str>,
     pub destructive: bool,
@@ -265,9 +258,8 @@ pub struct MediaAction {
 }
 
 impl MediaAction {
-    pub fn new(key: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+    pub fn new(label: impl Into<SharedString>) -> Self {
         Self {
-            key: key.into(),
             label: label.into(),
             icon: None,
             destructive: false,
@@ -814,20 +806,6 @@ mod tests {
         // Always at least one column, even with no width yet.
         assert_eq!(measure_tile_grid(0., 200., 12., 1., 0.).0, 1);
         assert_eq!(measure_tile_grid(-50., 200., 12., 1., 0.).0, 1);
-    }
-
-    #[test]
-    fn tile_height_follows_the_aspect_ratio_and_border() {
-        // Width 200 is 198 inside the border: 4:3 gives 148.5, plus 2.
-        assert_eq!(tile_height(200., 4. / 3., 0.), 151.);
-        assert_eq!(tile_height(200., 1., 0.), 200.);
-        assert_eq!(tile_height(200., 1., 80.), 280.);
-        // Never below the border and the extra.
-        assert_eq!(tile_height(0., 1., 0.), 2.);
-        let (columns, height) = measure_tile_grid(624., 200., 12., 1., 0.);
-        assert_eq!(columns, 3);
-        // (624 - 24) / 3 = 200 wide.
-        assert_eq!(height, 200.);
     }
 
     #[test]

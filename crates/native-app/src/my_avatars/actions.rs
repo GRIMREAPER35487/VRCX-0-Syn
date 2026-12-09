@@ -165,7 +165,7 @@ impl MyAvatarsPage {
                 });
             })
         };
-        let mut raw = avatar.raw.clone();
+        let mut raw = avatar.raw;
         if let Some(map) = raw.as_object_mut() {
             map.entry("id").or_insert(Value::String(id.clone()));
         }

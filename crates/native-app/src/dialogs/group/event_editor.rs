@@ -412,7 +412,7 @@ impl EventEditor {
         self.saving = true;
         cx.notify();
         let edit = form.mode == Mode::Edit;
-        let event_id = form.event_id.clone();
+        let event_id = form.event_id;
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {

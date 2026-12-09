@@ -910,7 +910,7 @@ impl JsonCtx {
                 .child(
                     div()
                         .id(ElementId::NamedChild(
-                            std::sync::Arc::new(id.clone().into()),
+                            std::sync::Arc::new(id.into()),
                             "more".into(),
                         ))
                         .mx(px(4.))

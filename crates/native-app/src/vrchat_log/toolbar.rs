@@ -277,7 +277,7 @@ impl VrchatLogPage {
             VrchatLogPage::toggle_regex,
         );
         let search = {
-            let page = page.clone();
+            let page = page;
             ToolbarSearch::new("vrchat-log-search", &self.search)
                 .width(SEARCH_WIDTH)
                 .on_clear(move |_, cx| {

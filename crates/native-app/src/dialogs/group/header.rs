@@ -465,9 +465,9 @@ pub(super) fn header(
 
     // The name, short code, languages and owner.
     let name_el = if name.is_empty() {
-        div().min_w_0().child(title.clone()).into_any_element()
+        div().min_w_0().child(title).into_any_element()
     } else {
-        let copy = name.clone();
+        let copy = name;
         hint_tooltip(
             "group-dialog-name-tip",
             div()
@@ -476,7 +476,7 @@ pub(super) fn header(
                 .min_w_0()
                 .cursor_pointer()
                 .line_clamp(2)
-                .child(title.clone())
+                .child(title)
                 .on_click(move |_, _, cx| {
                     actions::copy_group_text(&copy, "dialog.group.info.name", cx)
                 }),
@@ -662,7 +662,7 @@ pub(super) fn header(
     let membership = if v.member_status.is_empty() {
         s(group, "membershipStatus").to_string()
     } else {
-        v.member_status.clone()
+        v.member_status
     };
     let metrics = div()
         .grid()

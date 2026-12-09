@@ -699,7 +699,7 @@ fn post_card(
         );
 
     div()
-        .group(group_name.clone())
+        .group(group_name)
         .rounded(radius_lg())
         .border_1()
         .border_color(p.get("border"))

@@ -40,12 +40,8 @@ fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
     448f32.min(f32::from(viewport.width) - 32.)
 }
 
-/// The `calendar_link` hook: `(location, group id, current event id)`.
-pub fn open(args: (String, String, String), window: &mut Window, cx: &mut App) {
-    open_with(args, None, window, cx);
-}
-
-/// [`open`], calling `on_linked` with the updated instance record after a
+/// `InstanceCalendarLinkDialog` for `(location, group id, current event
+/// id)`, calling `on_linked` with the updated instance record after a
 /// successful assign or remove.
 pub fn open_with(
     (location, group_id, current): (String, String, String),

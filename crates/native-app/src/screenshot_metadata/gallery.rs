@@ -191,7 +191,7 @@ impl ScreenshotMetadataPage {
         let scanning = self.scan_status.as_ref().is_some_and(|s| s.running);
         let page = cx.weak_entity();
         let refresh = {
-            let page = page.clone();
+            let page = page;
             toolbar_icon_button(
                 "screenshot-folders-refresh",
                 "refresh-cw",
@@ -781,7 +781,7 @@ impl ScreenshotMetadataPage {
                     .child(share_menu(
                         "screenshot-bar-share",
                         &self.session,
-                        selected.clone(),
+                        selected,
                         disabled,
                         window,
                         cx,

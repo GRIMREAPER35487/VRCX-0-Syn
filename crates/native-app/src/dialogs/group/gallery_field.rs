@@ -113,7 +113,7 @@ impl GalleryField {
                 d.loading = false;
                 match result {
                     Ok(Value::Array(files)) => {
-                        let endpoint = d.session.read(cx).endpoint.to_string();
+                        let endpoint = d.session.read(cx).endpoint.clone();
                         d.options = files
                             .iter()
                             .rev()

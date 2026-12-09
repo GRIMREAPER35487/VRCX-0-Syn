@@ -9,7 +9,6 @@
 //! and the display pieces look names up by id instead.
 
 // The ports mirror their TypeScript counterparts, fields and helpers included.
-#![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
 
@@ -72,20 +71,6 @@ impl Segment {
     pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
-
-    /// `isFriendsLocationsSegment`.
-    pub fn parse(value: &str) -> Option<Segment> {
-        Self::ALL.into_iter().find(|s| s.value() == value)
-    }
-}
-
-/// `buildFriendsLocationsSegmentOptions`: every segment, in order, with its
-/// count (0 for a missing one).
-pub fn segment_options(counts: &HashMap<&str, usize>) -> Vec<(Segment, usize)> {
-    Segment::ALL
-        .into_iter()
-        .map(|s| (s, counts.get(s.value()).copied().unwrap_or(0)))
-        .collect()
 }
 
 /// `parseConfigArray`: the non-empty strings of a JSON array.
@@ -193,10 +178,6 @@ impl Density {
         }
     }
 
-    pub fn index(self) -> usize {
-        Self::ALL.iter().position(|d| *d == self).unwrap_or(1)
-    }
-
     /// `sanitizeFriendsLocationsDensity`: unknown values read compact.
     pub fn sanitize(value: &str) -> Density {
         Self::ALL
@@ -289,21 +270,6 @@ pub fn resolve_world_id_candidate(values: &[&str]) -> String {
         .iter()
         .map(|v| v.trim())
         .find(|v| v.starts_with("wrld_"))
-        .unwrap_or("")
-        .to_string()
-}
-
-/// `isRawWorldReference`.
-pub fn is_raw_world_reference(value: &str) -> bool {
-    !resolve_world_id_candidate(&[value]).is_empty()
-}
-
-/// `resolveDisplayWorldName`: the first readable name that is not an id.
-pub fn resolve_display_world_name(values: &[&str]) -> String {
-    values
-        .iter()
-        .map(|v| v.trim())
-        .find(|v| !v.is_empty() && !is_raw_world_reference(v))
         .unwrap_or("")
         .to_string()
 }
@@ -452,7 +418,7 @@ pub fn summarize_location(location: &str, friend: Option<&Friend>, tr: Option<Tr
         meta: [
             friend_group_name(friend),
             place.access_type_name.clone(),
-            place.instance_name.clone(),
+            place.instance_name,
         ]
         .into_iter()
         .filter(|s| !s.is_empty())
@@ -815,6 +781,8 @@ pub fn build_same_instance_sections(
 pub enum Grouping {
     Flat,
     FavoriteGroup,
+    /// The TS default branch (by instance); no page asks for it.
+    #[cfg_attr(not(test), allow(dead_code))]
     Instance,
 }
 
@@ -965,7 +933,7 @@ pub fn build_friend_world_groups(
             None => {
                 group.instances.push(WorldInstance {
                     location: location.clone(),
-                    group_id: target.group_id.clone(),
+                    group_id: target.group_id,
                     group_name: friend_group_name(Some(friend)),
                     is_current: is_same_instance_location(&location, current_location),
                     friends: Vec::new(),
@@ -1057,34 +1025,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn segment_options_keep_the_order_and_add_counts() {
-        let counts: HashMap<&str, usize> = [
-            ("online", 12),
-            ("favorite", 3),
-            ("same-instance", 2),
-            ("active", 4),
-            ("offline", 80),
-        ]
-        .into();
-        let options: Vec<(&str, usize)> = segment_options(&counts)
-            .into_iter()
-            .map(|(s, n)| (s.value(), n))
-            .collect();
-        assert_eq!(
-            options,
-            [
-                ("online", 12),
-                ("favorite", 3),
-                ("same-instance", 2),
-                ("active", 4),
-                ("offline", 80)
-            ]
-        );
-        assert_eq!(Segment::parse("same-instance"), Some(Segment::SameInstance));
-        assert_eq!(Segment::parse("bad"), None);
-    }
-
-    #[test]
     fn config_arrays_drop_empty_entries() {
         assert!(parse_config_array("bad json").is_empty());
         assert_eq!(
@@ -1103,15 +1043,6 @@ pub(crate) mod tests {
         assert_eq!(card_row_height(&dense, ContentMode::Full), 72.);
         assert_eq!(card_row_height(&dense, ContentMode::Status), 52.);
         assert_eq!(card_row_height(&dense, ContentMode::Identity), 52.);
-    }
-
-    #[test]
-    fn readable_world_names_beat_ids() {
-        assert_eq!(
-            resolve_display_world_name(&["wrld_123", "Club Orion"]),
-            "Club Orion"
-        );
-        assert_eq!(resolve_display_world_name(&["wrld_123"]), "");
     }
 
     #[test]

@@ -773,7 +773,7 @@ impl ModerationPage {
         }
 
         let refresh = {
-            let page = page.clone();
+            let page = page;
             toolbar_refresh_button(
                 "mod-refresh",
                 self.load == Load::Running,

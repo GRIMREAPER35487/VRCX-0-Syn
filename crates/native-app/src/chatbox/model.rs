@@ -360,14 +360,9 @@ pub struct HeartRateParametersEditor {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(tag = "result", rename_all = "camelCase")]
 pub enum SendOutcome {
-    Sent {
-        #[allow(dead_code)]
-        text: String,
-    },
+    Sent { text: String },
     Empty,
-    Paused {
-        reason: PauseReason,
-    },
+    Paused { reason: PauseReason },
 }
 
 // ----------------------------------------------------------------- Helpers

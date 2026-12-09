@@ -1180,11 +1180,7 @@ pub(super) fn members_tab(
                     cx,
                 )));
             if !model_error.is_empty() {
-                footer = footer.child(
-                    div()
-                        .text_color(p.get("destructive"))
-                        .child(model_error.clone()),
-                );
+                footer = footer.child(div().text_color(p.get("destructive")).child(model_error));
             }
             if has_more {
                 footer = footer.child(
@@ -1204,7 +1200,7 @@ pub(super) fn members_tab(
                     canvas(
                         move |bounds, window, cx| {
                             if window.content_mask().bounds.intersects(&bounds) {
-                                let sentinel = sentinel.clone();
+                                let sentinel = sentinel;
                                 cx.defer(move |cx| {
                                     sentinel.update(cx, load_more);
                                 });

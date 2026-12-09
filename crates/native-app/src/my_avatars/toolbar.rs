@@ -109,7 +109,7 @@ impl MyAvatarsPage {
             });
 
         let refresh = {
-            let page = page.clone();
+            let page = page;
             toolbar_refresh_button(
                 "my-avatars-refresh",
                 self.load == Load::Running,

@@ -68,14 +68,6 @@ impl FavoriteKind {
         }
     }
 
-    fn type_name(self) -> &'static str {
-        match self {
-            Self::Friend => "friend",
-            Self::Avatar => "avatar",
-            Self::World => "world",
-        }
-    }
-
     /// The baseline's group list for this kind (`resolveGroups`).
     fn groups_key(self) -> &'static str {
         match self {
@@ -170,16 +162,6 @@ fn remote_tag(record: &Value) -> String {
         .and_then(|tags| tags.first())
         .map(norm)
         .unwrap_or_default()
-}
-
-/// A record's `$groupKey`; `createDefaultFavoriteCachedRef` builds it as
-/// `type:tags[0]` when the baseline did not carry one.
-fn record_group_key(record: &Value) -> String {
-    let key = field(record, "$groupKey");
-    if !key.is_empty() {
-        return key;
-    }
-    format!("{}:{}", field(record, "type"), remote_tag(record))
 }
 
 /// `resolveRemoteFavoriteGroup`: the index of the record's group.

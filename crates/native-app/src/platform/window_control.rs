@@ -104,7 +104,6 @@ fn hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
 }
 
 /// The main window's raw `HWND`, once it is registered.
-#[allow(dead_code)]
 pub fn raw_handle() -> Option<isize> {
     match MAIN_HWND.load(Ordering::Acquire) {
         0 => None,

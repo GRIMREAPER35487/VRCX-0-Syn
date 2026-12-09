@@ -737,7 +737,7 @@ impl MutualGraphPage {
                             .truncate()
                             .text_size(px(12.))
                             .line_height(px(16.))
-                            .child(community.label.clone()),
+                            .child(community.label),
                     )
                     .child(icon("scan-search", 14., muted)),
             );

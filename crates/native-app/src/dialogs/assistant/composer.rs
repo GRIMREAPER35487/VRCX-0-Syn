@@ -422,7 +422,7 @@ impl AssistantDialog {
                             .size(ButtonSize::IconSm)
                             .disabled(disabled)
                             .on_click({
-                                let this = this.clone();
+                                let this = this;
                                 move |_, window, cx| {
                                     let _ = this.update(cx, |d, cx| d.start_mention(window, cx));
                                 }

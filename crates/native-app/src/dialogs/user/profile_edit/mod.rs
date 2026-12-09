@@ -533,7 +533,7 @@ impl ProfileEditDialog {
         }
 
         let cancel = this.clone();
-        let save = this.clone();
+        let save = this;
         div()
             .flex()
             .flex_col()

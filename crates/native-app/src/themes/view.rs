@@ -184,7 +184,6 @@ impl ThemesPage {
         let normalized = normalize_custom_theme_color(&draft);
         let invalid = normalized.is_none();
         let custom_value = normalized
-            .clone()
             .or_else(|| active_custom.clone())
             .unwrap_or_else(|| DEFAULT_CUSTOM_THEME_COLOR.to_string());
         let page = cx.weak_entity();
@@ -247,7 +246,7 @@ impl ThemesPage {
             })
             .collect();
         chips.push({
-            let page = page.clone();
+            let page = page;
             let value = custom_value.clone();
             accent_chip(
                 "themes-accent-custom".into(),
@@ -443,7 +442,6 @@ impl ThemesPage {
 
 /// One accent button: `h-7`, the swatch dot and the label, filled when it
 /// is the current colour.
-#[allow(clippy::too_many_arguments)]
 fn accent_chip(
     id: String,
     selected: bool,

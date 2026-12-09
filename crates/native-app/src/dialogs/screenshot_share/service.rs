@@ -646,7 +646,7 @@ pub fn render_captions(
             let mut captions = HashMap::new();
             for (fact, text) in jobs {
                 let caption = raster::render_caption(&fact, &options, &content, &text)?;
-                captions.insert(fact.path.clone(), caption);
+                captions.insert(fact.path, caption);
             }
             Ok(captions)
         })

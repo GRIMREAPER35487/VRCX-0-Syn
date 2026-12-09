@@ -337,7 +337,7 @@ pub(super) fn media_panel(
         return div().into_any_element();
     };
     let wide = css(window.viewport_size().width) >= 640.;
-    let endpoint = d.session.read(cx).endpoint.to_string();
+    let endpoint = d.session.read(cx).endpoint.clone();
     let busy = d.busy();
     let disabled = busy || !state.mutating.is_empty();
     let group = d.group.as_ref();

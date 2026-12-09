@@ -1,7 +1,6 @@
 //! `InviteMessageDialog`: choose one of the invite message templates (and
 //! optionally an image) and use it: the caller's `on_use` sends it.
 // The send dialog: the user dialog and notifications will open it.
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -164,9 +163,7 @@ impl PickDialog {
         cx.notify();
         let task = (self.options.on_use)(
             InviteMessageUse {
-                message: row.message.clone(),
                 row,
-                message_type,
                 image_data: self.image_data.clone(),
             },
             cx,

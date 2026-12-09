@@ -321,7 +321,7 @@ pub fn name_cell(avatar: &Avatar, window: &mut Window, cx: &mut App) -> AnyEleme
             open_details(&open, window, cx);
         })
         .child(name.clone());
-    let card_name = name.clone();
+    let card_name = name;
     let card_picture = picture;
     let hover = HoverCard::new(SharedString::from(format!("{id}-hover")), button)
         .side(Side::Right)

@@ -1353,7 +1353,7 @@ impl FeedPage {
                     }),
             )
         });
-        let pg = page.clone();
+        let pg = page;
         let today_date = chrono::Local::now().date_naive();
         let week_start = match self
             .session

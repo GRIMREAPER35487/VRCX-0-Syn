@@ -1025,7 +1025,7 @@ impl GameLogPage {
         let can_filter =
             Rc::new(move |kind: &str| av.contains(&rows::resolve_filter_type(kind).to_string()));
         let pg = page.clone();
-        let av = available.clone();
+        let av = available;
         let only_type = Rc::new(move |kind: String, _: &mut Window, cx: &mut App| {
             let kind = rows::resolve_filter_type(&kind).to_string();
             if av.contains(&kind) {
@@ -1359,7 +1359,7 @@ impl GameLogPage {
             let tip = t("view.game_log.label.session_date_range", cx);
             let pg = page.clone();
             DateTimeRangePicker::new("gl-dates", value, labels, today, move |state| {
-                search_date_range_trigger("gl-dates-trigger", tip.clone(), state.active)
+                search_date_range_trigger("gl-dates-trigger", tip, state.active)
             })
             .format(move |d| {
                 let iso = iso_of(d);
@@ -1396,7 +1396,7 @@ impl GameLogPage {
         );
         let all_open = self.all_sessions_open();
         let can_toggle = self.sessions_visible();
-        let pg = page.clone();
+        let pg = page;
         let expand = (!table_mode).then(|| {
             toolbar_icon_button(
                 "gl-expand",
@@ -1698,7 +1698,6 @@ impl Render for GameLogPage {
     }
 }
 
-#[allow(dead_code)]
 type _Unused = (HashMap<(), ()>, WeakEntity<GameLogPage>);
 
 #[cfg(test)]

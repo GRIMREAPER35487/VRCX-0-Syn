@@ -882,7 +882,6 @@ impl RenderOnce for ResizablePanelGroup {
         }
         // Measures the group, and follows the pointer during a drag.
         let measure = {
-            let length = length.clone();
             let state = self.state.clone();
             canvas(
                 move |bounds, _, _| {
@@ -1993,7 +1992,7 @@ impl RenderOnce for Toasts {
                             cx.notify();
                         });
                     });
-                    let e = toaster.clone();
+                    let e = toaster;
                     window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
                         e.update(cx, |s, cx| {
                             s.swipe_end();

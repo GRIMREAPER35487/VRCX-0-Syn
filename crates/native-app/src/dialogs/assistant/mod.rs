@@ -1338,7 +1338,7 @@ impl AssistantDialog {
                             })
                             .size(ButtonSize::IconSm)
                             .on_click({
-                                let this = this.clone();
+                                let this = this;
                                 move |_, window, cx| {
                                     let _ = this.update(cx, |d, cx| {
                                         let open = !d.store.active_panel_open();

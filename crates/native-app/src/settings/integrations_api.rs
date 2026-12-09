@@ -441,7 +441,7 @@ impl Render for ApiCard {
                             .on_click(move |_, _, cx| copy_text(&text, copied.clone(), cx))
                     })
                     .child({
-                        let this = this.clone();
+                        let this = this;
                         Button::new("integration-api-rotate", label("rotate_token", cx))
                             .variant(ButtonVariant::Outline)
                             .size(ButtonSize::Sm)

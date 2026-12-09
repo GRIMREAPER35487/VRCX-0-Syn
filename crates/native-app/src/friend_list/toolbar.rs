@@ -82,7 +82,7 @@ impl FriendListPage {
                 })
             };
             let cancel = {
-                let page = page.clone();
+                let page = page;
                 Button::new("fl-bulk-cancel", t("common.actions.cancel", cx))
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Default)
@@ -162,7 +162,7 @@ impl FriendListPage {
             };
             let columns = table_column_visibility_menu("fl-columns", &self.table, cx);
             let overflow = {
-                let page = page.clone();
+                let page = page;
                 toolbar_overflow_menu("fl-overflow", cx).entry(
                     MenuItem::new(t("view.friend_list.bulk_unfriend", cx))
                         .icon("user-minus")

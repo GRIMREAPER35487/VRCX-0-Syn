@@ -303,7 +303,7 @@ impl InviteList {
         let p = theme(cx).palette().clone();
         let saving = self.saving;
         let list = cx.entity();
-        let (cancel, save) = (list.clone(), list.clone());
+        let (cancel, save) = (list.clone(), list);
         let save_row = row.clone();
         let length = js_length(&self.draft.read(cx).value());
         div()

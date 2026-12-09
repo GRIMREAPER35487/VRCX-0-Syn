@@ -198,7 +198,7 @@ impl Render for MediaPicker {
         let banner = self.banner();
         let (profile, endpoint) = {
             let s = self.session.read(cx);
-            (s.current_user.clone(), s.endpoint.to_string())
+            (s.current_user.clone(), s.endpoint.clone())
         };
         let vrc_plus = is_vrc_plus(&profile);
         let selection = current_selection(banner, &profile);

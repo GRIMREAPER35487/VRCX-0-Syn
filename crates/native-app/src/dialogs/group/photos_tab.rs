@@ -309,7 +309,7 @@ pub(super) fn photos_tab(
                     let image = image_url(&raw_image(&photo.row), 256, &endpoint);
                     let label = row_label(photo);
                     let raw = raw_image(&photo.row);
-                    let preview_title = label.clone();
+                    let preview_title = label;
                     let preview_url = if raw.is_empty() {
                         String::new()
                     } else {

@@ -322,7 +322,7 @@ fn avatar_lane_row(
                 .h(px(6.))
                 .rounded(px(3.))
                 .bg(color);
-            let open = segment.clone();
+            let open = segment;
             let body = div()
                 .id(("ih-wear-lane-open", i))
                 .relative()

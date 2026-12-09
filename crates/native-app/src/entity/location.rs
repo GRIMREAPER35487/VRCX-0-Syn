@@ -457,12 +457,6 @@ impl Location {
         self.disable_tooltip = true;
         self
     }
-    /// `isOpenPreviousInstanceInfoDialog`: clicking opens the exact
-    /// instance's history instead of the world.
-    pub fn open_previous_instance_info(mut self) -> Self {
-        self.open_previous_instance_info = true;
-        self
-    }
     /// `enableContextMenu`.
     pub fn context_menu(mut self) -> Self {
         self.context_menu = true;
@@ -490,11 +484,6 @@ impl Location {
     /// `worldNameClassName`: the world name in this colour and weight.
     pub fn world_name_style(mut self, color: Hsla, weight: FontWeight) -> Self {
         self.world_name_style = Some((color, weight));
-        self
-    }
-    /// `contextMenuExtraItems`.
-    pub fn extra_item(mut self, item: MenuItem) -> Self {
-        self.extra_items.push(item.into());
         self
     }
     /// More `contextMenuExtraItems` (a log filter group).
@@ -683,7 +672,7 @@ impl RenderOnce for Location {
                             )
                             .child(div().min_w_0().truncate().child(rest))
                     }
-                    None => label.child(div().min_w_0().truncate().child(text.clone())),
+                    None => label.child(div().min_w_0().truncate().child(text)),
                 };
                 if show_id && !meta.instance_name.is_empty() {
                     label = label.child(
@@ -839,7 +828,7 @@ impl RenderOnce for Location {
                     .on_select(move |window, cx| open(window, cx)),
             )
             .entry({
-                let url = share_url.clone();
+                let url = share_url;
                 MenuItem::new(t("dialog.world.actions.share", cx))
                     .icon("share-2")
                     .on_select(move |_, cx| {

@@ -723,10 +723,10 @@ fn file_tile(tile: FileTile, width: f32, height: f32, cx: &mut gpui::App) -> Any
     let title = if display.is_empty() {
         t(tab.title_key(), cx).to_string()
     } else {
-        display.clone()
+        display
     };
     let preview = {
-        let (url, title) = (url.clone(), title.clone());
+        let (url, title) = (url.clone(), title);
         move |window: &mut gpui::Window, cx: &mut gpui::App| {
             image_preview((url.clone(), title.clone()), window, cx)
         }
@@ -740,29 +740,26 @@ fn file_tile(tile: FileTile, width: f32, height: f32, cx: &mut gpui::App) -> Any
     };
 
     let preview_action = (!url.is_empty()).then(|| {
-        MediaAction::new("preview", t("common.actions.open", cx))
+        MediaAction::new(t("common.actions.open", cx))
             .icon("eye")
             .on_select(preview.clone())
     });
     let use_action = (has_primary && !can_use).then(|| {
-        MediaAction::new("use-profile-media", primary_label.clone())
+        MediaAction::new(primary_label.clone())
             .icon("check")
             .disabled(primary_disabled)
             .on_select(set_profile.clone())
     });
     let delete_action = {
         let (page, id) = (page.clone(), id.clone());
-        MediaAction::new(
-            "delete",
-            t(
-                if is_current {
-                    "view.tools.gallery_selection.delete_locked_in_use"
-                } else {
-                    "common.actions.delete"
-                },
-                cx,
-            ),
-        )
+        MediaAction::new(t(
+            if is_current {
+                "view.tools.gallery_selection.delete_locked_in_use"
+            } else {
+                "common.actions.delete"
+            },
+            cx,
+        ))
         .icon("trash-2")
         .destructive()
         .disabled(busy || is_current)
@@ -774,7 +771,7 @@ fn file_tile(tile: FileTile, width: f32, height: f32, cx: &mut gpui::App) -> Any
         })
     };
     let toggle = {
-        let (page, id) = (page.clone(), id.clone());
+        let (page, id) = (page, id.clone());
         move |checked: bool, shift: bool, _: &mut gpui::Window, cx: &mut gpui::App| {
             let id = id.clone();
             let _ = page.update(cx, |page, cx| {
@@ -874,17 +871,14 @@ fn print_tile(tile: PrintTile, width: f32, height: f32, cx: &mut gpui::App) -> A
     };
     let favorite_action = {
         let (page, id) = (page.clone(), id.clone());
-        MediaAction::new(
-            if favorite { "unfavorite" } else { "favorite" },
-            t(
-                if favorite {
-                    "view.tools.prints_favorites.unfavorite"
-                } else {
-                    "view.tools.prints_favorites.favorite"
-                },
-                cx,
-            ),
-        )
+        MediaAction::new(t(
+            if favorite {
+                "view.tools.prints_favorites.unfavorite"
+            } else {
+                "view.tools.prints_favorites.favorite"
+            },
+            cx,
+        ))
         .icon(if favorite { "star-off" } else { "star" })
         .disabled(busy)
         .on_select(move |_, cx| {
@@ -893,18 +887,15 @@ fn print_tile(tile: PrintTile, width: f32, height: f32, cx: &mut gpui::App) -> A
         })
     };
     let delete_action = {
-        let (page, id) = (page.clone(), id.clone());
-        MediaAction::new(
-            "delete",
-            t(
-                if favorite {
-                    "view.tools.gallery_selection.delete_locked_favorite"
-                } else {
-                    "common.actions.delete"
-                },
-                cx,
-            ),
-        )
+        let (page, id) = (page, id.clone());
+        MediaAction::new(t(
+            if favorite {
+                "view.tools.gallery_selection.delete_locked_favorite"
+            } else {
+                "common.actions.delete"
+            },
+            cx,
+        ))
         .icon("trash-2")
         .destructive()
         .disabled(busy || favorite)

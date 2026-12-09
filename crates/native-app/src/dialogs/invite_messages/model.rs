@@ -2,7 +2,6 @@
 //! `InviteMessageTranslator.tsx`'s state): rows, cooldowns, titles, the
 //! save check and the translator's draft logic. No UI here.
 // Send-dialog helpers: used once `pick` has callers.
-#![allow(dead_code)]
 
 use chrono::DateTime;
 use serde_json::Value;
@@ -50,8 +49,6 @@ pub(crate) struct InviteMessageRow {
 #[derive(Clone, Debug)]
 pub(crate) struct InviteMessageUse {
     pub row: InviteMessageRow,
-    pub message_type: InviteMessageType,
-    pub message: String,
     /// The attached image, base64 (`imageData`); empty for none.
     pub image_data: String,
 }

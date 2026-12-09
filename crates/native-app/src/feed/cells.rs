@@ -235,7 +235,7 @@ pub fn user_link(
                 .on_click(open)
         })
         .when(user_id.is_empty(), |el| el.opacity(0.5))
-        .child(name.clone());
+        .child(name);
     let (session, commands) = (session.clone(), commands.clone());
     let target = filter_target(row, s_, cx);
     let row = row.clone();
@@ -364,7 +364,7 @@ fn user_menu(
     }
     entries.push(MenuEntry::Separator);
     {
-        let (l, sh, sess) = (location.clone(), short.clone(), session.clone());
+        let (l, sh, sess) = (location, short, session.clone());
         entries.push(
             MenuItem::new(t("dialog.launch.self_invite", cx))
                 .icon("external-link")
@@ -524,8 +524,8 @@ fn avatar_line(
     let clickable = !image_url.trim().is_empty();
     let resolving = info.resolving;
     let (open_session, open_url, open_user_id) =
-        (session.clone(), image_url.trim().to_string(), user.clone());
-    let open_info = info.clone();
+        (session.clone(), image_url.trim().to_string(), user);
+    let open_info = info;
     let tags = tags
         .as_ref()
         .filter(|t| show_tags && !t.is_empty())

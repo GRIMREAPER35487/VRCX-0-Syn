@@ -83,16 +83,6 @@ pub fn acquire() -> Option<()> {
     }
 }
 
-/// Lets go of the mutex and the wake window, for a restart that starts the
-/// new copy before this one has exited (call on the UI thread, before
-/// spawning). Not called until the title bar's Restart item is wired to it.
-#[allow(dead_code)]
-pub fn release() {
-    #[cfg(windows)]
-    imp::destroy_receiver();
-    GUARD.with(|slot| slot.borrow_mut().take());
-}
-
 /// Creates the window second launches message. Call once on the UI thread
 /// (GPUI's message loop delivers the messages).
 pub fn start_receiver() -> bool {
@@ -119,8 +109,8 @@ mod imp {
     use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, FindWindowW, RegisterClassW, SendMessageW,
-        UnregisterClassW, WM_COPYDATA, WNDCLASSW, WS_EX_TOOLWINDOW,
+        CreateWindowExW, DefWindowProcW, FindWindowW, RegisterClassW, SendMessageW, WM_COPYDATA,
+        WNDCLASSW, WS_EX_TOOLWINDOW,
     };
 
     use super::{forward_payload, parse_forwarded, CLASS_NAME, COPYDATA_ID, WINDOW_NAME};
@@ -218,17 +208,6 @@ mod imp {
             RECEIVER.with(|slot| slot.set(hwnd as isize));
         }
         true
-    }
-
-    pub fn destroy_receiver() {
-        let raw = RECEIVER.with(|slot| slot.replace(0));
-        if raw != 0 {
-            let class = wide(CLASS_NAME);
-            unsafe {
-                DestroyWindow(raw as HWND);
-                UnregisterClassW(class.as_ptr(), GetModuleHandleW(std::ptr::null()));
-            }
-        }
     }
 }
 

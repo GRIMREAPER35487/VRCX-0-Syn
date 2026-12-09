@@ -221,7 +221,7 @@ impl ToolsPage {
         };
         self.loaded = true;
         // `useToolsQuickAccessState`.
-        let reader = backend.clone();
+        let reader = backend;
         cx.spawn(async move |this, cx| {
             let stored = reader
                 .call(|h| h.config_string(defs::QUICK_ACCESS_CONFIG_KEY, "[]"))

@@ -209,6 +209,9 @@ impl Shell {
         if self.unseen > 0 {
             notified.insert("notification".into());
         }
+        if crate::inventory::model::has_unseen_bundles() {
+            notified.insert("inventory".into());
+        }
         let has_notifications = !notified.is_empty();
         let marking = self.marking_all;
         let row = std::rc::Rc::new(RowCx { shell: cx.entity() });
@@ -520,7 +523,7 @@ impl Shell {
         } else {
             width
         };
-        let list_row = row.clone();
+        let list_row = row;
         div()
             .flex_none()
             .h_full()
@@ -603,7 +606,7 @@ impl Shell {
             .iter()
             .enumerate()
             .map(|(n, entry)| crate::dialogs::shortcuts::HintItem {
-                icon: entry.icon.to_string(),
+                icon: entry.icon.clone(),
                 label: label(entry, cx),
                 keys: (n + 1).to_string().into(),
             })

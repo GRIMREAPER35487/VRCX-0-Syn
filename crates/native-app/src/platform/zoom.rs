@@ -40,11 +40,6 @@ pub fn rem_size_for(level: i64) -> f32 {
     BASE_REM * level.clamp(MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL) as f32 / 100.
 }
 
-/// `level` moved by `delta` percent, clamped (`stepQueuedZoomLevelPreference`).
-pub fn stepped(level: &str, delta: i64) -> i64 {
-    (normalize_zoom_level(level) + delta).clamp(MIN_ZOOM_LEVEL, MAX_ZOOM_LEVEL)
-}
-
 /// Sets the app-wide page zoom from the stored level text: the kit scales
 /// every length by it and all windows redraw. Returns the level in effect.
 pub fn apply_level(level: &str, cx: &mut App) -> i64 {
@@ -126,15 +121,6 @@ mod tests {
         assert_eq!(wheel.feed(-30., 1700), None);
         assert_eq!(wheel.feed(0., 1710), None);
         assert_eq!(wheel.feed(-60., 1720), Some(ZOOM_STEP));
-    }
-
-    #[test]
-    fn stepping_clamps() {
-        assert_eq!(stepped("100", ZOOM_STEP), 105);
-        assert_eq!(stepped("100", -ZOOM_STEP), 95);
-        assert_eq!(stepped("200", ZOOM_STEP), 200);
-        assert_eq!(stepped("50", -ZOOM_STEP), 50);
-        assert_eq!(stepped("", ZOOM_STEP), 105);
     }
 
     #[test]

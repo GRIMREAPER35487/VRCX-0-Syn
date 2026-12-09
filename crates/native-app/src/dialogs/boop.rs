@@ -791,7 +791,7 @@ impl Render for BoopDialog {
             .collect();
         let selected = tabs.iter().position(|s| *s == source).unwrap_or(0);
         let tab_this = this.clone();
-        let tab_sources = tabs.clone();
+        let tab_sources = tabs;
         let tab_list =
             Tabs::new("boop-tabs", labels)
                 .selected(selected)

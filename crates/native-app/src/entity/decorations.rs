@@ -355,7 +355,7 @@ pub fn profile_nameplate(
     )?;
     let reduce = reduce_motion(session, cx);
     let id = id.into();
-    let image = decoration_image(id.clone(), &item, active, true, 256, reduce, window, cx);
+    let image = decoration_image(id, &item, active, true, 256, reduce, window, cx);
     // The mask, as strips from the left edge (100% from the right) in.
     let mut strips = Vec::new();
     for pair in MASK.windows(2).rev() {

@@ -355,9 +355,6 @@ pub struct ErrorEvent {
     pub session_id: String,
     pub turn_id: String,
     #[serde(default)]
-    #[allow(dead_code)]
-    pub code: String,
-    #[serde(default)]
     pub message: String,
 }
 

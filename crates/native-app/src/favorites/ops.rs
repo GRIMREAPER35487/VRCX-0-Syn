@@ -671,7 +671,7 @@ impl FavoritesPage {
         };
         let renaming = display_name.is_some();
         let input_kind = favorite_type(self.kind, &group);
-        let name = group.name.clone();
+        let name = group.name;
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
@@ -748,7 +748,7 @@ impl FavoritesPage {
             return;
         };
         let input_kind = favorite_type(self.kind, &group);
-        let name = group.name.clone();
+        let name = group.name;
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
@@ -891,7 +891,7 @@ impl FavoritesPage {
             t("view.favorites.modal.delete_local_favorite_group", cx).to_string(),
             t_with(
                 "view.favorites.modal.delete_value",
-                &[("value", group.label.clone())],
+                &[("value", group.label)],
                 cx,
             )
             .to_string(),

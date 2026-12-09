@@ -20,7 +20,7 @@ use vrcx_0_application::game::{InstanceLaunchInput, InstanceLaunchMode, Instance
 use vrcx_0_application::social::VrchatGroupUserGroupsInput;
 use vrcx_0_contracts::vrchat_requests::{InstanceCreateRequest, InstanceCreateType};
 use vrcx_0_native_kit::components::{
-    icon, Button, ButtonSize, ButtonVariant, Checkbox, Expandable, SelectTrigger, Tabs,
+    Button, ButtonSize, ButtonVariant, Checkbox, Expandable, SelectTrigger, Tabs,
 };
 use vrcx_0_native_kit::forms::{field, field_description, field_row, label};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -28,7 +28,7 @@ use vrcx_0_native_kit::input::{input_state, text_area, text_input, textarea_stat
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem, Select};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css_size, px};
-use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::instance_model::{
     api_group_access_type, api_minimum_avatar_performance, api_region, api_type,
@@ -305,7 +305,6 @@ impl NewInstanceDialog {
                     |this: &mut Self, state, ev: &InputEvent, window, cx| {
                         if matches!(ev, InputEvent::Change) {
                             let value = state.read(cx).value().to_string();
-                            #[allow(clippy::redundant_closure_call)]
                             ($apply)(this, value, window, cx);
                             this.changed(cx);
                         }
@@ -1819,11 +1818,7 @@ impl NewInstanceDialog {
                     created.location.clone(),
                     cx,
                 ))
-                .child(readonly(
-                    t("dialog.new_instance.url", cx),
-                    created.url.clone(),
-                    cx,
-                ));
+                .child(readonly(t("dialog.new_instance.url", cx), created.url, cx));
         }
         out.into_any_element()
     }
@@ -2029,9 +2024,4 @@ fn footer_bar(dialog: &Entity<NewInstanceDialog>, cx: &App) -> AnyElement {
         .on_click(move |_, window, cx| submit.update(cx, |d, cx| d.submit(window, cx))),
     )
     .into_any_element()
-}
-
-#[allow(dead_code)]
-fn unused(_: AnyElement) {
-    let _ = (icon, radius_md);
 }

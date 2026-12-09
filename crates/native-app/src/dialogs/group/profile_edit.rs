@@ -605,7 +605,7 @@ impl Render for ProfileDialog {
         let prompt_disabled = saving || self.join_state != "open";
         let prompt = {
             let toggle = {
-                let this = this.clone();
+                let this = this;
                 move |_: &mut Window, cx: &mut App| {
                     this.update(cx, |d, cx| {
                         d.allow_prompt = !d.allow_prompt;

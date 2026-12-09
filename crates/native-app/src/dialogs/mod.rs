@@ -61,6 +61,5 @@ pub fn register(actions: &mut EntityActions) {
     actions.launch = Some(std::rc::Rc::new(launch::quick_launch));
     actions.launch_dialog = Some(std::rc::Rc::new(launch::open_target));
     actions.image_preview = Some(std::rc::Rc::new(image_viewer::open));
-    actions.calendar_link = Some(std::rc::Rc::new(calendar_link::open));
     actions.direct_access = Some(std::rc::Rc::new(direct_access::open));
 }

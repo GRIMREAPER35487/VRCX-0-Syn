@@ -216,7 +216,6 @@ fn close_unless_busy(id: &'static str, window: &mut Window, cx: &mut App) {
 }
 
 /// Whether dialog `id` is open.
-#[allow(dead_code)]
 pub fn is_open(id: &'static str, cx: &App) -> bool {
     cx.try_global::<AppDialogs>()
         .is_some_and(|d| d.stack.iter().any(|e| e.id == id))

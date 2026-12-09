@@ -160,7 +160,7 @@ fn show_previous_instances(
     };
     LOADING.with(|l| l.set(true));
     let session = session.clone();
-    let world_id = place.world_id.clone();
+    let world_id = place.world_id;
     window
         .spawn(cx, async move |cx| {
             let lookup = world_id.clone();
@@ -490,11 +490,7 @@ pub fn instance_details_summary(row: &InstanceRow, session: &Session, cx: &App) 
         &t("location.traveling", cx),
     );
     let parts: Vec<String> = [
-        if text.is_empty() {
-            world_name.clone()
-        } else {
-            text
-        },
+        if text.is_empty() { world_name } else { text },
         if place.instance_name.is_empty() {
             String::new()
         } else {
@@ -719,7 +715,7 @@ impl InstanceHistory {
                 let Some(backend) = this.read(cx).session.read(cx).backend.clone() else {
                     return;
                 };
-                let (this, row, location) = (this.clone(), row.clone(), location.clone());
+                let (this, row, location) = (this.clone(), row.clone(), location);
                 cx.spawn(async move |cx| {
                     let result = backend
                         .call(move |h| {
@@ -790,7 +786,7 @@ impl InstanceHistory {
         let open_row = row.clone();
         let copy_location = location.clone();
         let delete_row = row.clone();
-        let delete_this = this.clone();
+        let delete_this = this;
         let more_label = t("dialog.previous_instances.action.more_actions", cx);
         let more = DropdownMenu::new(
             id("more"),
@@ -832,7 +828,7 @@ impl InstanceHistory {
         let creator = creator_cell(id("creator"), row, &self.session, &self.users, cx);
         let summary = if self.group_variant {
             // `StaticLocation` (`showGroupLink={false}`, no tooltip).
-            Location::new(id("location"), location.clone(), &self.session)
+            Location::new(id("location"), location, &self.session)
                 .hint(row.world_name.clone())
                 .link(false)
                 .group_link(false)

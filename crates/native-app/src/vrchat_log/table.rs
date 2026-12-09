@@ -290,7 +290,7 @@ fn log_row(
         .line_height(px(20.))
         .cursor_default()
         .on_click({
-            let page = page.clone();
+            let page = page;
             move |_, _, cx| {
                 let _ = page.update(cx, |p, cx| p.toggle_selected(line, cx));
             }
@@ -401,7 +401,7 @@ pub fn render(props: TableProps, window: &mut Window, cx: &mut App) -> AnyElemen
     let count = props.entries.len() + offset;
 
     let rows = {
-        let props = props.clone();
+        let props = props;
         list(state.clone(), move |ix, window, cx| {
             if props.can_load_older && ix == 0 {
                 return load_older_row(&props, cx);

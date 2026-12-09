@@ -652,7 +652,7 @@ impl PlayerListPage {
         }
         match progress {
             Some((done, total)) => {
-                let stop = page.clone();
+                let stop = page;
                 strip = strip.child(
                     Button::new(
                         "player-list-mutual-stop",
@@ -682,7 +682,7 @@ impl PlayerListPage {
                             }),
                     );
                 }
-                let hide = page.clone();
+                let hide = page;
                 strip = strip.child(
                     Button::new(
                         "player-list-mutual-hide",

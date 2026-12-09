@@ -421,10 +421,7 @@ impl ActivityPage {
             },
             cx,
         );
-        let format_date: FormatDate = {
-            let prefs = prefs.clone();
-            Rc::new(move |key| series_date(key, iso, &prefs))
-        };
+        let format_date: FormatDate = { Rc::new(move |key| series_date(key, iso, &prefs)) };
         let select: SelectPoint = Rc::new(move |point, _, cx| {
             let (start, end) = (point.start_date.clone(), point.end_date.clone());
             this.update(cx, |page, cx| page.select_series_point(&start, &end, cx));

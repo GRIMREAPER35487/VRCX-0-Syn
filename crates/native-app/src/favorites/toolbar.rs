@@ -51,7 +51,7 @@ impl FavoritesPage {
         let options = self.sort_options();
         let selected = options.iter().position(|s| *s == self.sort).unwrap_or(0);
         let page = cx.weak_entity();
-        let sort_options = options.clone();
+        let sort_options = options;
         let sort = {
             let labels: Vec<gpui::SharedString> = sort_options
                 .iter()

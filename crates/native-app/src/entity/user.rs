@@ -396,10 +396,6 @@ impl UserListItem {
         self.user_id = Some(id.into());
         self
     }
-    pub fn hover_side(mut self, side: vrcx_0_native_kit::overlay::Side) -> Self {
-        self.hover_side = side;
-        self
-    }
     pub fn hover_disabled(mut self, disabled: bool) -> Self {
         self.hover_disabled = disabled;
         self

@@ -571,7 +571,6 @@ pub fn mark_bundles_seen() {
 }
 
 /// `hasUnseenInventoryBundles` of the shared store, for the nav dot.
-#[allow(dead_code)] // read by the navigation menu's Tools dot
 pub fn has_unseen_bundles() -> bool {
     with_bundles(|store| store.has_unseen())
 }

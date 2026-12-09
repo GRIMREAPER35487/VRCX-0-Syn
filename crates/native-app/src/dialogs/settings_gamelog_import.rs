@@ -366,7 +366,7 @@ impl Render for ImportDialog {
             ));
         }
         if !results && self.has_status("accountMismatch") {
-            let this = this.clone();
+            let this = this;
             body = body.child(consent_field(
                 "game-log-import-confirm-mismatch",
                 t(&format!("{PREFIX}.mismatch_warning"), cx),

@@ -114,7 +114,7 @@ impl WebhookFieldsDialog {
             "webhookFields",
             "webhookFields",
             json!(text),
-            text.clone(),
+            text,
             cx,
         );
     }
@@ -151,7 +151,7 @@ impl Render for WebhookFieldsDialog {
                 let checked = selected.contains(&field);
                 let label: SharedString = t(&format!("{PREFIX}{}", label_key(&field)), cx);
                 let dialog = dialog.clone();
-                let name = field.clone();
+                let name = field;
                 div()
                     .id(("webhook-field", ix))
                     .flex()

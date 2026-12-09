@@ -25,15 +25,7 @@ pub enum ReleaseChannel {
     Beta,
 }
 
-impl ReleaseChannel {
-    #[allow(dead_code)]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            ReleaseChannel::Stable => "stable",
-            ReleaseChannel::Beta => "beta",
-        }
-    }
-}
+impl ReleaseChannel {}
 
 /// `ReleaseVersionInfo`.
 #[derive(Clone, Debug, PartialEq, Eq)]

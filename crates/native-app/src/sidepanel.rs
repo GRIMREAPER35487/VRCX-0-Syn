@@ -730,7 +730,7 @@ fn friend_row(
         .id(row_id.clone())
         .relative()
         .on_hover({
-            let hovered = hovered.clone();
+            let hovered = hovered;
             move |over, _, cx| {
                 hovered.update(cx, |h, cx| {
                     if *h != *over {
@@ -1257,7 +1257,7 @@ fn settings_content(
         .loading(refreshing)
         .disabled(refreshing)
         .on_click({
-            let close = close.clone();
+            let close = close;
             move |_, window, cx| {
                 close(window, cx);
                 refresh_panel.update(cx, |p, cx| p.refresh_friends(cx));
@@ -1553,7 +1553,7 @@ impl SidePanel {
                     let count = self.world_rooms.count(world_id, &session, cx);
                     (
                         rail_content(cover, count.map(|n| n.to_string())),
-                        label.clone().into(),
+                        label.into(),
                     )
                 }
             };
@@ -1628,7 +1628,7 @@ impl SidePanel {
                     .into_any_element(),
             );
         }
-        let plus_panel = panel_weak.clone();
+        let plus_panel = panel_weak;
         let plus = div()
             .id("rail-plus")
             .flex()

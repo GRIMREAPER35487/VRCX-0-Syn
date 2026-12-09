@@ -686,7 +686,7 @@ pub(super) fn build_defaults(
         ]),
         group_id: selected_group_id,
         group_access_type: first([
-            seed.group_access_type.clone(),
+            seed.group_access_type,
             normalize_group_access_type(&stored.group_access_type).to_string(),
             "plus".into(),
         ]),

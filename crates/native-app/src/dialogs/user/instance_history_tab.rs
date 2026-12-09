@@ -323,7 +323,7 @@ impl HistoryTab {
                     return;
                 };
                 let event_ids: Vec<i64> = visit.events.iter().copied().filter(|e| *e > 0).collect();
-                let (this, uid, location) = (this.clone(), visit.uid, location.clone());
+                let (this, uid, location) = (this.clone(), visit.uid, location);
                 cx.spawn(async move |cx| {
                     let result = if event_ids.is_empty() {
                         Ok(0)
@@ -455,7 +455,7 @@ impl HistoryTab {
         let open_visit = visit.clone();
         let copy_location = location.clone();
         let delete_visit = visit.clone();
-        let delete_this = this.clone();
+        let delete_this = this;
         let more_label = t("dialog.previous_instances.action.more_actions", cx);
         let more = DropdownMenu::new(
             id("more"),
@@ -499,7 +499,7 @@ impl HistoryTab {
         let summary = if location.is_empty() {
             div().child("-").into_any_element()
         } else {
-            Location::new(id("location"), location.clone(), &self.session)
+            Location::new(id("location"), location, &self.session)
                 .hint(row.world_name.clone())
                 .link(false)
                 .group_link(false)

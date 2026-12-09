@@ -115,7 +115,7 @@ impl SystemTab {
         let this = cx.entity();
         let session = self.env.session.clone();
         let open = {
-            let (this, session, binding) = (this.clone(), session.clone(), binding.clone());
+            let (this, session, binding) = (this.clone(), session, binding.clone());
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 this.update(cx, |tab, cx| {
                     tab.tray_error = None;
@@ -155,8 +155,8 @@ impl SystemTab {
             );
         }
         if unavailable {
-            let this = this.clone();
-            let retry = binding.clone();
+            let this = this;
+            let retry = binding;
             controls = controls.child(
                 Button::new("system-tray-shortcut-retry", t("common.action.retry", cx))
                     .variant(ButtonVariant::Outline)
@@ -667,7 +667,7 @@ impl Render for SystemTab {
         let proxy_set = !p.string("proxyServer", cx).is_empty()
             || !session.read(cx).pref_str("proxyServer").is_empty();
         let proxy_session = session.clone();
-        let proxy_toggle_session = session.clone();
+        let proxy_toggle_session = session;
         let mut network = card(
             "system.network",
             t("view.settings.general.application.network_header", cx),

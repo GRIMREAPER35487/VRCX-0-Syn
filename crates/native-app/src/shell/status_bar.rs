@@ -215,7 +215,7 @@ impl Shell {
             // A press outside the open popover closes it too, so this sets
             // the state the press started from, flipped.
             .on_mouse_down(gpui::MouseButton::Left, {
-                let shell = shell.clone();
+                let shell = shell;
                 move |_, _, cx| {
                     let _ = shell.update(cx, |shell, cx| {
                         shell.zoom_open = !open;
@@ -1116,7 +1116,7 @@ impl Shell {
                         if st.last_game_log_type.is_empty() {
                             "-".to_string()
                         } else {
-                            st.last_game_log_type.clone()
+                            st.last_game_log_type
                         },
                         muted,
                     ))
@@ -1638,7 +1638,7 @@ impl Shell {
         let entries: Vec<MenuEntry> = if enabled {
             let session = self.session.clone();
             let (pin_ctx, pin_failed) = (ctx.clone(), failed.clone());
-            let (through_ctx, through_failed) = (ctx.clone(), failed.clone());
+            let (through_ctx, through_failed) = (ctx, failed);
             vec![
                 Item::new(t("desktop_widget.tray.show", cx))
                     .on_select(move |_, cx| {
@@ -1964,7 +1964,7 @@ impl Shell {
                 .into(),
         );
         entries.push(MenuEntry::Separator);
-        let shell = ctx.shell.clone();
+        let shell = ctx.shell;
         entries.push(
             Item::new(t("status_bar.chatbox_open", cx))
                 .on_select(move |_, cx| {
@@ -2132,7 +2132,7 @@ impl Shell {
                 }
             })
             .on_mouse_down(gpui::MouseButton::Right, {
-                let shell = shell.clone();
+                let shell = shell;
                 move |_, _, cx| {
                     let _ = shell.update(cx, |shell, cx| {
                         shell.isolation_open = true;
@@ -2141,7 +2141,7 @@ impl Shell {
                 }
             })
             .on_click({
-                let ctx = ctx.clone();
+                let ctx = ctx;
                 move |_, _, cx| {
                     if enabled {
                         set_game_isolation(&ctx, false, failed.clone(), off_toast.clone(), cx);
@@ -2303,7 +2303,7 @@ impl Shell {
                             ButtonVariant::Ghost,
                         )
                         .on_click({
-                            let shell = shell.clone();
+                            let shell = shell;
                             move |_, _, cx| {
                                 let _ = shell.update(cx, |shell, cx| {
                                     shell.isolation_open = false;

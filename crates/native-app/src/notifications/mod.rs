@@ -838,7 +838,7 @@ impl NotificationsPage {
             )
         };
         let mark_all = {
-            let page = page.clone();
+            let page = page;
             toolbar_icon_button(
                 "notif-mark-all",
                 "check-check",

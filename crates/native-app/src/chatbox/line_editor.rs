@@ -311,7 +311,7 @@ impl LineEditor {
         }
 
         let symbols = {
-            let this = this.clone();
+            let this = this;
             Popover::new(
                 SharedString::from(format!("chatbox-symbols-{}", self.target.line_id)),
                 trigger(
@@ -557,7 +557,7 @@ impl LineEditor {
             ));
         }
         if used.contains("progress") {
-            let target = target.clone();
+            let target = target;
             let control = format_select(
                 id("progress"),
                 label("progress", cx),

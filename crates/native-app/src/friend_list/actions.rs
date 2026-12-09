@@ -39,7 +39,7 @@ impl FriendListPage {
         let description = if friend.display_name.is_empty() {
             id.clone()
         } else {
-            friend.display_name.clone()
+            friend.display_name
         };
         let options = Confirm {
             title: t("view.friends.modal.unfriend_user", cx).to_string(),

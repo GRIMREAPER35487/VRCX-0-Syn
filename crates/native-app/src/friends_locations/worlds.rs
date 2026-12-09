@@ -225,7 +225,7 @@ fn friend_chip(
         .hover(move |s| s.bg(hover_bg))
         .when(pending, |el| el.opacity(0.6))
         .on_hover({
-            let hovered = hovered.clone();
+            let hovered = hovered;
             move |over, _, cx| {
                 hovered.update(cx, |h, cx| {
                     if *h != *over {
@@ -565,7 +565,7 @@ fn instance_row(
 
 /// The `(group name)` link.
 fn group_link(id: &SharedString, group_id: &str, name: String, muted: gpui::Hsla) -> AnyElement {
-    let (group_id, title) = (group_id.to_string(), name.clone());
+    let (group_id, title) = (group_id.to_string(), name);
     div()
         .id(SharedString::from(format!("{id}-group-link")))
         .min_w(px(0.))
@@ -662,7 +662,7 @@ pub fn world_section(
         )
         .into_any_element()
     } else {
-        div().child(name.clone()).into_any_element()
+        div().child(name).into_any_element()
     };
     div()
         .flex()

@@ -663,7 +663,7 @@ impl GroupModerationDialog {
                         )
                     } else {
                         let ask = this.clone();
-                        let id = group.group_id.clone();
+                        let id = group.group_id;
                         Button::new(
                             "user-group-ban",
                             t("dialog.group_member_moderation.ban", cx),

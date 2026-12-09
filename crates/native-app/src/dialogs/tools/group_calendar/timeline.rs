@@ -247,7 +247,7 @@ fn wheel_zoom_overlay(this: Entity<GroupCalendarDialog>) -> impl IntoElement {
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
             move |bounds, hitbox, window, _| {
-                let this = this.clone();
+                let this = this;
                 window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble
                         || !(ev.modifiers.control || ev.modifiers.platform)

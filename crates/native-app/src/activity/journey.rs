@@ -1201,7 +1201,6 @@ impl ActivityPage {
     }
 
     /// `JourneyPhotos`.
-    #[allow(clippy::too_many_arguments)]
     fn photo_strip(
         &self,
         visit_key: &str,

@@ -295,7 +295,7 @@ impl Render for ReportDialog {
             width,
         )
         .on_change({
-            let this = this.clone();
+            let this = this;
             move |i, _, cx| {
                 this.update(cx, |d, cx| {
                     d.reason = i.checked_sub(1);

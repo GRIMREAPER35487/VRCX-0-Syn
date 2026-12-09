@@ -1002,7 +1002,7 @@ impl CustomNavDialog {
                     .text_color(p.get("muted-foreground"))
                     .hover(move |s| s.bg(hover))
                     .child(icon("eye", 16., p.get("muted-foreground")))
-                    .child(div().flex_1().min_w(px(0.)).truncate().child(label.clone()))
+                    .child(div().flex_1().min_w(px(0.)).truncate().child(label))
                     .on_click(move |_, _, cx| {
                         this.update(cx, |d, cx| d.show_item(&show, cx));
                     });

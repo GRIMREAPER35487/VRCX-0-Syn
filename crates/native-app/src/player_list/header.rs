@@ -137,9 +137,9 @@ pub fn world_header(input: HeaderInput, window: &mut Window, cx: &mut App) -> Op
                 .any(|tag| tag.as_str() == Some("feature_avatar_scaling_disabled"))
         });
     let world_target = if parsed.is_real_instance && !parsed.tag.is_empty() {
-        parsed.tag.clone()
+        parsed.tag
     } else {
-        world_id.clone()
+        world_id
     };
     let release: Option<(&str, String)> = if world
         .and_then(|w| w.get("isLabs"))
@@ -199,7 +199,7 @@ pub fn world_header(input: HeaderInput, window: &mut Window, cx: &mut App) -> Op
 
     // First line: world, author, release status, avatar scaling.
     let name_button = {
-        let (target, title) = (world_target.clone(), world_name.clone());
+        let (target, title) = (world_target, world_name.clone());
         div()
             .id("player-list-world-name")
             .flex()
@@ -232,7 +232,7 @@ pub fn world_header(input: HeaderInput, window: &mut Window, cx: &mut App) -> Op
         .gap(px(8.))
         .child(name_button);
     if !author_name.is_empty() {
-        let (id, name) = (author_id.clone(), author_name.clone());
+        let (id, name) = (author_id, author_name.clone());
         first = first.child(dot_separator(cx)).child(
             div()
                 .id("player-list-world-author")
@@ -247,7 +247,7 @@ pub fn world_header(input: HeaderInput, window: &mut Window, cx: &mut App) -> Op
                         actions::open_user((id.clone(), name.clone()), window, cx)
                     }
                 })
-                .child(author_name.clone()),
+                .child(author_name),
         );
     }
     if let Some((name, label)) = release {

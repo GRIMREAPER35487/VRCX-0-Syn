@@ -152,40 +152,6 @@ fn normalizes_scroll_positions() {
 }
 
 #[test]
-fn resolves_the_gallery_folder() {
-    let tree = ScreenshotFolderTree {
-        root_path: "D:\\Root".into(),
-        folders: vec![
-            folder("D:\\Old", "D:\\Root", "Old", 2, 10),
-            folder("D:\\New", "D:\\Root", "New", 1, 20),
-            folder("D:\\Empty", "D:\\Root", "Empty", 0, 99),
-        ],
-    };
-    assert_eq!(
-        resolve_gallery_folder(Some(&tree), &["D:\\Missing", "D:\\Old"]),
-        "D:\\Old"
-    );
-    assert_eq!(resolve_gallery_folder(Some(&tree), &[""]), "D:\\New");
-    assert_eq!(
-        folder_path_set(Some(&tree)),
-        HashSet::from([
-            "D:\\Old".to_string(),
-            "D:\\New".to_string(),
-            "D:\\Empty".to_string()
-        ])
-    );
-    let bare = ScreenshotFolderTree {
-        root_path: "D:\\Root".into(),
-        folders: Vec::new(),
-    };
-    assert_eq!(resolve_gallery_folder(Some(&bare), &[""]), "D:\\Root");
-    assert_eq!(
-        resolve_gallery_folder(Some(&bare), &[FAVORITES_FOLDER, "D:\\Root"]),
-        FAVORITES_FOLDER
-    );
-}
-
-#[test]
 fn resolves_the_path_after_a_delete() {
     let mut m = NormalizedMetadata {
         previous_file_path: "D:\\Photos\\a.png".into(),
@@ -340,30 +306,6 @@ fn keys_days_in_local_time() {
 }
 
 #[test]
-fn marks_the_first_day_of_each_month() {
-    let rows = grid_rows();
-    let marks = timeline_marks(&rows);
-    let summary: Vec<(&str, f32)> = marks
-        .iter()
-        .map(|m| (m.month_key.as_str(), m.top))
-        .collect();
-    assert_eq!(summary.len(), 2);
-    assert_eq!(summary[0], ("2026-07", 0.));
-    assert_eq!(summary[1].0, "2026-06");
-    assert_eq!(marks[1].month_start_ms, local_ms(2026, 6, 1, 0, 0));
-    assert_eq!(
-        find_timeline_mark(&marks, marks[1].top - 5.)
-            .unwrap()
-            .month_key,
-        "2026-07"
-    );
-    assert_eq!(
-        find_timeline_mark(&marks, marks[1].top).unwrap().month_key,
-        "2026-06"
-    );
-}
-
-#[test]
 fn finds_the_section_scrolled_past() {
     let rows = grid_rows();
     assert_eq!(find_current_section(&rows, 0.).unwrap().key, "2026-07-04");
@@ -386,13 +328,6 @@ fn lays_out_grid_rows() {
     assert_eq!(total, 320.);
     assert_eq!(grid_columns(1000., 208., 12.), 4);
     assert_eq!(grid_columns(10., 208., 12.), 1);
-}
-
-#[test]
-fn reveals_a_row_centred() {
-    let (rows, _) = build_grid_rows(10, 1, 100., 0., None);
-    assert_eq!(reveal_scroll_top(&rows[1], 0., 300.), None);
-    assert_eq!(reveal_scroll_top(&rows[8], 0., 300.), Some(700.));
 }
 
 #[test]
@@ -565,5 +500,31 @@ fn reports_the_export_toast_view() {
             percent: 100,
             written_files: 4
         }
+    );
+}
+
+#[test]
+fn resolves_the_gallery_folder() {
+    let tree = ScreenshotFolderTree {
+        root_path: "D:\\Root".into(),
+        folders: vec![
+            folder("D:\\Old", "D:\\Root", "Old", 2, 10),
+            folder("D:\\New", "D:\\Root", "New", 1, 20),
+            folder("D:\\Empty", "D:\\Root", "Empty", 0, 99),
+        ],
+    };
+    assert_eq!(
+        resolve_gallery_folder(Some(&tree), &["D:\\Missing", "D:\\Old"]),
+        "D:\\Old"
+    );
+    assert_eq!(resolve_gallery_folder(Some(&tree), &[""]), "D:\\New");
+    let bare = ScreenshotFolderTree {
+        root_path: "D:\\Root".into(),
+        folders: Vec::new(),
+    };
+    assert_eq!(resolve_gallery_folder(Some(&bare), &[""]), "D:\\Root");
+    assert_eq!(
+        resolve_gallery_folder(Some(&bare), &[FAVORITES_FOLDER, "D:\\Root"]),
+        FAVORITES_FOLDER
     );
 }

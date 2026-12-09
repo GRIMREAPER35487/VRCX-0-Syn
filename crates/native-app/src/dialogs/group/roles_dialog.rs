@@ -564,12 +564,8 @@ impl Render for RolesDialog {
                         rid.clone(),
                         (i > 0).then(|| ids[i - 1].clone()),
                     );
-                    let (down_this, down_ids, down_active, down_over) = (
-                        this.clone(),
-                        ids.clone(),
-                        rid.clone(),
-                        ids.get(i + 1).cloned(),
-                    );
+                    let (down_this, down_ids, down_active, down_over) =
+                        (this.clone(), ids.clone(), rid, ids.get(i + 1).cloned());
                     controls = controls
                         .child(
                             Button::new((id, 1000 + i), "")

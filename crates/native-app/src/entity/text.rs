@@ -40,13 +40,11 @@ pub struct TimestampText {
 }
 
 enum TimestampValue {
-    Millis(f64),
     Text(String),
 }
 
 fn value(v: &TimestampValue) -> DateValue<'_> {
     match v {
-        TimestampValue::Millis(ms) => DateValue::Millis(*ms),
         TimestampValue::Text(s) => DateValue::Text(s.as_str()),
     }
 }
@@ -54,9 +52,6 @@ fn value(v: &TimestampValue) -> DateValue<'_> {
 impl TimestampText {
     pub fn new(id: impl Into<ElementId>, value: impl Into<String>) -> Self {
         Self::with(id, TimestampValue::Text(value.into()))
-    }
-    pub fn millis(id: impl Into<ElementId>, ms: f64) -> Self {
-        Self::with(id, TimestampValue::Millis(ms))
     }
     fn with(id: impl Into<ElementId>, value: TimestampValue) -> Self {
         Self {

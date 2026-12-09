@@ -60,9 +60,6 @@ pub struct EntityActions {
     pub launch: Hook<(String, String, bool)>,
     /// `showLaunchDialog(tag, shortName, launchToken, { worldName })`.
     pub launch_dialog: Hook<LaunchDialogTarget>,
-    /// `InstanceCalendarLinkDialog`: instance location, group id and the
-    /// linked event id.
-    pub calendar_link: Hook<(String, String, String)>,
     /// `boopPrompt` then `deliverFriendBoop` (`BoopEmojiDialog`): user id
     /// and label.
     pub boop: Hook<(String, String)>,
@@ -140,7 +137,6 @@ opener!(direct_access, direct_access, String);
 opener!(image_preview, image_preview, (String, String));
 opener!(launch, launch, (String, String, bool));
 opener!(launch_dialog, launch_dialog, LaunchDialogTarget);
-opener!(calendar_link, calendar_link, (String, String, String));
 opener!(boop, boop, (String, String));
 opener!(navigate, navigate, String);
 
@@ -204,7 +200,7 @@ pub fn self_invite_then(
     }
     let location = launch_location(location);
     let short_name = if short_name.trim().is_empty() {
-        place.short_name.clone()
+        place.short_name
     } else {
         short_name.trim().to_string()
     };

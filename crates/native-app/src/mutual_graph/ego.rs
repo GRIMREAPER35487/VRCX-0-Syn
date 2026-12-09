@@ -623,7 +623,6 @@ impl EgoGraph {
         let bounds_cell = self.stage_bounds.clone();
         let measure = canvas(
             {
-                let bounds_cell = bounds_cell.clone();
                 move |bounds, _, cx| {
                     let before = bounds_cell.get();
                     if before.size != bounds.size || before.origin != bounds.origin {

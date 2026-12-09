@@ -570,7 +570,7 @@ impl WorldDialog {
         self.run(
             cx,
             {
-                let world = world.clone();
+                let world = world;
                 move |_| async move { actions::read_cache(&world) }
             },
             |d, cache, cx| {
@@ -579,7 +579,7 @@ impl WorldDialog {
             },
         );
         if !user_id.is_empty() {
-            let (uid, wid) = (user_id.clone(), self.profile_id.clone());
+            let (uid, wid) = (user_id, self.profile_id.clone());
             self.run(
                 cx,
                 move |h| async move {
@@ -674,7 +674,7 @@ impl WorldDialog {
             {
                 continue;
             }
-            let key = location.clone();
+            let key = location;
             self.run(
                 cx,
                 move |h| async move {

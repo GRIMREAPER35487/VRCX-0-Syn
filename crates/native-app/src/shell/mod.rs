@@ -151,6 +151,18 @@ impl Shell {
             cx.notify()
         })
         .detach();
+        // The tray's Game isolation item, when off, opens the status bar's
+        // card (`gameIsolationConfirmRequested`).
+        let isolation_shell = cx.weak_entity();
+        crate::platform::hooks::set_game_isolation_confirm(
+            move |_, cx| {
+                let _ = isolation_shell.update(cx, |shell, cx| {
+                    shell.isolation_open = true;
+                    cx.notify();
+                });
+            },
+            cx,
+        );
         let toaster = cx.new(|_| vrcx_0_native_kit::panels::Toaster::new());
         cx.set_global(crate::entity::AppSession(session.clone()));
         let modals = cx.new(|_| crate::entity::modal::Modals::default());
@@ -842,7 +854,7 @@ impl Render for Shell {
                 gpui::canvas(
                     |_, _, _| (),
                     move |_, _, window, _| {
-                        let shell = shell.clone();
+                        let shell = shell;
                         window.on_mouse_event(move |ev: &gpui::ScrollEvent, phase, _, cx| {
                             if phase != gpui::DispatchPhase::Capture {
                                 return;

@@ -502,8 +502,8 @@ impl CardData {
         }
         // Mutual friends, for people who are not friends.
         if show_mutuals {
-            let b = backend.clone();
-            let uid = user_id.clone();
+            let b = backend;
+            let uid = user_id;
             cx.spawn(async move |this, cx| {
                 let rows = b
                     .call_async(move |h| async move {
@@ -824,7 +824,7 @@ fn card_content(
                 cx,
             ))
             .child(skeleton_box(
-                (id.clone(), "sk-2"),
+                (id, "sk-2"),
                 bar(gpui::relative(2. / 3.), 12.),
                 cx,
             ))
@@ -883,7 +883,7 @@ fn card_content(
 
     // Header: avatar, name, trust, online for.
     let avatar = {
-        let preview = preview_url.clone();
+        let preview = preview_url;
         let title = display_name.clone();
         div()
             .id(sub("avatar"))
@@ -948,7 +948,7 @@ fn card_content(
                     .line_height(px(text::SM_LINE))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(name_color)
-                    .child(display_name.clone())
+                    .child(display_name)
                     .on_click(move |_, window, cx| {
                         actions::open_user((uid.clone(), title.clone()), window, cx)
                     }),

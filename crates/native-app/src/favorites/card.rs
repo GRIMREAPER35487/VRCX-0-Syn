@@ -165,7 +165,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
             &s.group_instances,
         );
     let is_me = item.id == me;
-    let short = place.short_name.clone();
+    let short = place.short_name;
 
     let page = env.page.clone();
     let session = env.session.clone();
@@ -219,12 +219,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
         Kind::Avatar => {
             if !item.is_private && item.release_status() == "public" {
                 entries.push(
-                    share(
-                        page.clone(),
-                        it.clone(),
-                        t("dialog.avatar.info.copy_vrcx_url", cx),
-                    )
-                    .into(),
+                    share(page.clone(), it, t("dialog.avatar.info.copy_vrcx_url", cx)).into(),
                 );
             }
         }
@@ -244,7 +239,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
     }
     if item.kind == Kind::Avatar {
         entries.push(MenuEntry::Separator);
-        let (page, id) = (page.clone(), item.id.clone());
+        let (page, id) = (page, item.id.clone());
         entries.push(
             MenuItem::new(t("dialog.avatar.actions.select", cx))
                 .disabled(item.id.is_empty() || item.id == current_avatar)
@@ -281,7 +276,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
             );
         }
         {
-            let (uid, name) = (uid.clone(), name.clone());
+            let (uid, name) = (uid, name);
             entries.push(
                 MenuItem::new(t("dialog.user.actions.send_boop", cx))
                     .disabled(is_me || !can_boop)
@@ -300,7 +295,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
             );
         }
         {
-            let (loc, short, session) = (friend_location.clone(), short.clone(), session.clone());
+            let (loc, short, session) = (friend_location, short, session);
             entries.push(
                 MenuItem::new(t("dialog.launch.self_invite", cx))
                     .disabled(!can_use_location)

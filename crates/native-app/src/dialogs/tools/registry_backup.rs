@@ -654,7 +654,7 @@ impl Render for RegistryDialog {
                 t("common.actions.select", cx)
             };
             let (this, keys) = (
-                this.clone(),
+                this,
                 self.backups
                     .iter()
                     .map(|b| b.key.clone())

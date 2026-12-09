@@ -612,7 +612,6 @@ pub fn toolbar_toggle(
 /// `ToolbarIconButton`: an `icon` button with a tooltip, quiet
 /// (`vrcx-0-quiet-control`) or, when `active`, on the selected surface; a
 /// spinner and disabled while `loading`.
-#[allow(clippy::too_many_arguments)]
 pub fn toolbar_icon_button(
     id: impl Into<ElementId>,
     icon_name: impl Into<SharedString>,

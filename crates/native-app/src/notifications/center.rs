@@ -1008,10 +1008,10 @@ impl NotificationsPage {
             actor_image: image,
             person: show_avatar,
             fallback_icon: model::disc_icon(row),
-            title: sender.clone().trim().to_string(),
-            type_label: type_label.clone(),
+            title: sender.trim().to_string(),
+            type_label,
             location: if kind == "instance.closed" || is_friend_notification(row) {
-                location.clone()
+                location
             } else {
                 None
             },
@@ -1025,9 +1025,9 @@ impl NotificationsPage {
                 }
             },
             message: if is_group_notification(row) {
-                view.body.clone()
+                view.body
             } else {
-                message.clone()
+                message
             },
             friend_message: [
                 row.message.clone(),
@@ -1038,7 +1038,7 @@ impl NotificationsPage {
             .into_iter()
             .find(|v| !v.is_empty())
             .unwrap_or_default(),
-            absolute: absolute.clone(),
+            absolute,
             kind: if is_group_notification(row) {
                 HoverKind::Group
             } else if is_friend_notification(row) {
@@ -1047,7 +1047,7 @@ impl NotificationsPage {
                 HoverKind::Other
             },
         };
-        let hover_session = session.clone();
+        let hover_session = session;
         let hover_id = id.clone();
 
         let row_el = div()
@@ -1585,7 +1585,7 @@ impl NotificationsPage {
             )
         };
         let refresh = {
-            let page = page.clone();
+            let page = page;
             Tooltip::new(
                 "ncenter-refresh-tip",
                 Button::new("ncenter-refresh", "")

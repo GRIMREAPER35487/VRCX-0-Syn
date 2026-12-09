@@ -779,7 +779,7 @@ impl InstanceHistoryPage {
                     let names: HashMap<String, String> = summaries
                         .into_iter()
                         .filter(|(_, w)| !w.name.trim().is_empty())
-                        .map(|(id, w)| (id, w.name.clone()))
+                        .map(|(id, w)| (id, w.name))
                         .collect();
                     let rows: Vec<ActivityRaw> = rows
                         .into_iter()
@@ -1038,7 +1038,7 @@ impl InstanceHistoryPage {
                     .into_any_element(),
             )
         } else {
-            let on_activate_this = this.clone();
+            let on_activate_this = this;
             let chart = if chart_rows.is_empty() {
                 div().min_h(px(96.)).w_full().into_any_element()
             } else {

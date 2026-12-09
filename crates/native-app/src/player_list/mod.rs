@@ -827,7 +827,7 @@ impl PlayerListPage {
             self.capacity = None;
             self.capacity_for = capacity_key.clone();
             if let (false, Some(backend)) = (capacity_key.is_empty(), backend) {
-                let instance = place.instance_id.clone();
+                let instance = place.instance_id;
                 cx.spawn(async move |this, cx| {
                     let (world, key) = (world_id, capacity_key);
                     let json = backend

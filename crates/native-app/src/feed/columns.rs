@@ -1698,9 +1698,9 @@ impl FeedColumns {
             exact_time: session.read(cx).pref_str("feedTimeDisplayMode") == "exact",
             show_type: multi,
         };
-        let row_session = session.clone();
+        let row_session = session;
         let list_id = SharedString::from(format!("feed-col-list-{id}"));
-        let older = this.clone();
+        let older = this;
         let older_id = id.clone();
         let empty = self.pane_empty(pane, covers_all, column, cx);
         let list = VirtualList::new(list_id, &pane.list, move |ix, _, cx| {

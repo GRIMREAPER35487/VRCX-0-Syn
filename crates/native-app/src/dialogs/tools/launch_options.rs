@@ -276,7 +276,7 @@ impl Render for LaunchDialog {
             .line_height(px(text::XS_LINE))
             .text_color(p.get("muted-foreground"))
             .children(hints.map(|key| div().child(t(key, cx))));
-        let browse_this = this.clone();
+        let browse_this = this;
         let browse_button = Button::new(
             "launch-options-browse",
             t("dialog.screenshot_metadata.browse", cx),

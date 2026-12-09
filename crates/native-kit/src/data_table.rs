@@ -1642,7 +1642,7 @@ fn pointer_tracker<T: 'static>(entity: &Entity<DataTableState<T>>) -> impl IntoE
                     });
                 }
             });
-            let e = drag.clone();
+            let e = drag;
             window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
                 let (resizing, dragging) = {
                     let s = e.read(cx);
@@ -1710,7 +1710,7 @@ pub(crate) fn live_header<T: 'static>(
                 Arc::new(id.clone()),
                 format!("head-{c}").into(),
             ))
-            .group(group.clone())
+            .group(group)
             .relative()
             .h(px(v.density.header))
             .flex()
@@ -1868,7 +1868,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                     Arc::new(id.clone()),
                     format!("head-{c}").into(),
                 ))
-                .group(group.clone())
+                .group(group)
                 .relative()
                 .h(px(v.density.header))
                 .flex()
@@ -1998,7 +1998,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 window.request_animation_frame();
             }
             let e = entity.clone();
-            let look = look.clone();
+            let look = look;
             let pal = p.clone();
             let rows = list(list_state.clone(), move |position, window, cx| {
                 let (v, open) = {
@@ -2701,7 +2701,6 @@ fn resize_handle<T: 'static>(
 
 /// A `ghost sm` `vrcx-0-quiet-control` page button: chevron, label and the
 /// arrow key it answers to.
-#[allow(clippy::too_many_arguments)]
 fn page_button(
     key: ElementId,
     label: SharedString,

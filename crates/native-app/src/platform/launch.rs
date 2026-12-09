@@ -66,7 +66,6 @@ pub fn get() -> LaunchArgs {
 /// `std::env::args().any(|arg| arg == "--autostart")`: what
 /// `DesktopRuntimeHostOptions::launched_from_autostart` takes (`backend.rs`
 /// still passes `false`).
-#[allow(dead_code)]
 pub fn launched_from_autostart() -> bool {
     LAUNCH
         .get()

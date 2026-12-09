@@ -7,7 +7,6 @@
 //!
 //! `pub(crate)` for the Inventory page; the gallery page itself uploads no
 //! emoji.
-#![allow(dead_code)]
 
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -207,27 +206,6 @@ pub fn emoji_frame_layout(frame_count: i64) -> FrameLayout {
     }
 }
 
-/// `buildEmojiKeyframes`: where in the sheet each frame sits, as the
-/// percentages `background-position` takes.
-pub fn emoji_frame_positions(frame_count: i64) -> Vec<(f32, f32)> {
-    let layout = emoji_frame_layout(frame_count);
-    let max_index = layout.frames_per_line - 1;
-    (0..layout.frame_count)
-        .map(|index| {
-            let column = index % layout.frames_per_line;
-            let row = index / layout.frames_per_line;
-            let at = |n: usize| {
-                if max_index > 0 {
-                    n as f32 / max_index as f32 * 100.
-                } else {
-                    0.
-                }
-            };
-            (at(column), at(row))
-        })
-        .collect()
-}
-
 /// The frame showing `elapsed_ms` into the animation: each of the `count`
 /// frames lasts `1000 / fps`, a ping-pong loop plays back and forth
 /// (`animation-direction: alternate`).
@@ -369,10 +347,6 @@ impl EmojiSettingsForm {
         }
     }
 
-    pub fn settings(&self) -> &EmojiUploadSettings {
-        &self.settings
-    }
-
     /// Shows settings from outside (a picked file's name set them).
     pub fn set_settings(
         &mut self,
@@ -466,7 +440,7 @@ impl Render for EmojiSettingsForm {
                         .child(NumberField::new(id, state).width(112.).min(min).max(64.))
                 };
             let ping = {
-                let this = this.clone();
+                let this = this;
                 checkbox_row(
                     "gallery-emoji-loop-pingpong",
                     settings.loop_ping_pong,
@@ -625,18 +599,6 @@ mod tests {
         assert_eq!(emoji_frame_layout(500).frame_count, 64);
         assert_eq!(emoji_frame_layout(-3).frame_count, 1);
         assert_eq!(emoji_frame_layout(16).frame_size, 256.);
-    }
-
-    #[test]
-    fn frame_positions_walk_the_sheet_row_by_row() {
-        let positions = emoji_frame_positions(4);
-        assert_eq!(
-            positions,
-            vec![(0., 0.), (100., 0.), (0., 100.), (100., 100.)]
-        );
-        assert_eq!(emoji_frame_positions(6).len(), 6);
-        let (x, y) = emoji_frame_positions(6)[5];
-        assert!((x - 100. / 3.).abs() < 1e-3 && (y - 100. / 3.).abs() < 1e-3);
     }
 
     #[test]

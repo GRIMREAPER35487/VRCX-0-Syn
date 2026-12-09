@@ -193,7 +193,7 @@ impl Render for AfkCard {
         }
 
         let open = self.open.unwrap_or(false);
-        let toggle_card = this.clone();
+        let toggle_card = this;
         settings_card(
             SettingsCardSpec {
                 id: "chatbox-afk",

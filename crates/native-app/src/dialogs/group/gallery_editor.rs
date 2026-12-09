@@ -505,7 +505,7 @@ impl Render for GalleryForm {
         let this = cx.entity();
         let saving = self.saving;
         let edit = !self.gallery_id.is_empty();
-        let toggle = this.clone();
+        let toggle = this;
         div()
             .flex()
             .flex_col()

@@ -333,7 +333,7 @@ fn detail_cell(row: &GameLogRowOutput, session: &Entity<Session>, cx: &App) -> A
         .gap(px(4.))
         .ml_auto();
     if !external.is_empty() {
-        let url = external.clone();
+        let url = external;
         tools = tools.child(icon_button(
             format!("{id}-open"),
             "external-link",
@@ -347,7 +347,7 @@ fn detail_cell(row: &GameLogRowOutput, session: &Entity<Session>, cx: &App) -> A
         ));
     }
     if !copy.is_empty() {
-        let text_to_copy = copy.clone();
+        let text_to_copy = copy;
         tools = tools.child(icon_button(
             format!("{id}-copy"),
             "copy",
@@ -362,7 +362,7 @@ fn detail_cell(row: &GameLogRowOutput, session: &Entity<Session>, cx: &App) -> A
         ));
     }
     Tooltip::new(
-        id.clone(),
+        id,
         div()
             .flex()
             .items_center()

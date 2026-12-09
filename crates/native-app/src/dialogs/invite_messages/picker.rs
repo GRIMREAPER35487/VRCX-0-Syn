@@ -83,30 +83,16 @@ impl InviteMessagePicker {
         }
     }
 
-    /// The chosen slot.
-    #[allow(dead_code)]
-    pub fn value(&self) -> Option<i64> {
-        self.value
-    }
-
     /// Sets the chosen slot from outside (a controlled `value`).
-    #[allow(dead_code)]
     pub fn set_value(&mut self, value: Option<i64>, cx: &mut Context<Self>) {
         self.value = value;
         cx.notify();
     }
 
     /// `disabled`.
-    #[allow(dead_code)]
     pub fn set_disabled(&mut self, disabled: bool, cx: &mut Context<Self>) {
         self.disabled = disabled;
         cx.notify();
-    }
-
-    /// Reloads the templates.
-    #[allow(dead_code)]
-    pub fn reload(&self, cx: &mut App) {
-        self.messages.update(cx, |m, cx| m.reload(cx));
     }
 
     /// `pick`: sets the value and tells the owner.
@@ -223,7 +209,7 @@ impl Render for InviteMessagePicker {
                     .child(
                         ScrollArea::new("invite-picker-list")
                             .max_h(px(LIST_MAX_HEIGHT))
-                            .child(list.clone()),
+                            .child(list),
                     )
                     .child(
                         div()

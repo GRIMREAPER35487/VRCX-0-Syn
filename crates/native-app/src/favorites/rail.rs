@@ -271,7 +271,7 @@ impl FavoritesPage {
         };
         let (source, key) = (group.source, group.key.clone());
         let select = div()
-            .id(row_id.clone())
+            .id(row_id)
             .flex()
             .flex_1()
             .min_w_0()
@@ -378,7 +378,7 @@ impl FavoritesPage {
                         .into(),
                 );
                 entries.push(MenuEntry::Separator);
-                let g = target.clone();
+                let g = target;
                 entries.push(
                     MenuItem::new(t("common.actions.clear", cx))
                         .destructive()
@@ -397,7 +397,7 @@ impl FavoritesPage {
                         }))
                         .into(),
                 );
-                let g = target.clone();
+                let g = target;
                 entries.push(
                     MenuItem::new(t("common.actions.delete", cx))
                         .destructive()

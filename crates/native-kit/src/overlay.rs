@@ -515,7 +515,7 @@ impl RenderOnce for Tooltip {
         let escape = canvas(|_, _, _| {}, {
             let state = state.clone();
             move |_, _, window, _| {
-                let state = state.clone();
+                let state = state;
                 window.on_key_event(move |e: &KeyDownEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture && e.keystroke.key == "escape" {
                         state.update(cx, |s, cx| {
@@ -1072,7 +1072,7 @@ impl RenderOnce for HoverCard {
         let scroll_close = canvas(|_, _, _| {}, {
             let (state, popup_bounds) = (state.clone(), popup_bounds.clone());
             move |_, _, window, _| {
-                let (state, popup_bounds) = (state.clone(), popup_bounds.clone());
+                let (state, popup_bounds) = (state.clone(), popup_bounds);
                 window.on_mouse_event(move |e: &gpui::ScrollEvent, phase, _, cx| {
                     if phase != DispatchPhase::Capture {
                         return;
@@ -1473,7 +1473,6 @@ fn choose(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn menu_surface(
     id: ElementId,
     layout: MenuLayout,
@@ -1733,7 +1732,7 @@ fn menu_surface(
             }
         })
         .on_key_down({
-            let entries = entries.clone();
+            let entries = entries;
             move |event: &KeyDownEvent, window, cx| {
                 let current = key_state.read(cx).highlighted;
                 match event.keystroke.key.as_str() {
@@ -2099,7 +2098,7 @@ impl RenderOnce for ContextMenu {
                 cx.stop_propagation();
             });
         if let Some(position) = position {
-            let close_at = at.clone();
+            let close_at = at;
             let close: Action = Rc::new(move |_, cx| {
                 close_at.update(cx, |p, cx| {
                     *p = None;

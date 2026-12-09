@@ -364,7 +364,7 @@ impl Render for PurchaseHistoryDialog {
                 ),
             )
         });
-        let refresh_this = this.clone();
+        let refresh_this = this;
         let active = self.tab;
         let refresh = div().ml_auto().child(hint_tooltip(
             "purchase-history-refresh-tip",

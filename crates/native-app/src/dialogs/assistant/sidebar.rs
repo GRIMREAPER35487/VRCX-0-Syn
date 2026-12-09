@@ -133,7 +133,7 @@ impl AssistantDialog {
             .variant(ButtonVariant::Ghost)
             .text_color(muted)
             .on_click({
-                let this = this.clone();
+                let this = this;
                 move |_, window, cx| {
                     let _ = this.update(cx, |d, cx| d.start_new_session(window, cx));
                 }
@@ -358,7 +358,7 @@ impl AssistantDialog {
                     });
                 })
             };
-            let close = this.clone();
+            let close = this;
             col = col.child(
                 div()
                     .self_end()

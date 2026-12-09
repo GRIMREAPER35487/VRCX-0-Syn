@@ -1,12 +1,12 @@
 //! Shared entity display pieces (`Location`, `UserHoverCard`, status dots,
 //! decorations) and the actions they trigger. Pages are ported onto these,
 //! so some builder options have no caller until their page lands.
-#![allow(dead_code)]
 
 pub mod actions;
 pub mod decorations;
 pub mod favorite_menu;
 pub mod friend_actions;
+pub mod group_event;
 pub mod hover_card;
 pub mod instance;
 pub mod location;

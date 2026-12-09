@@ -415,7 +415,7 @@ impl NotificationsPage {
             .when(actor_name.is_empty(), |el| {
                 el.text_size(px(text::SM)).font_weight(FontWeight::MEDIUM)
             })
-            .child(type_label.clone());
+            .child(type_label);
 
         // Headline, message and the emoji.
         let message_text = (!content.message.is_empty())

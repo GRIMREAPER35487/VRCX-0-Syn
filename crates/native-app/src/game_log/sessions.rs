@@ -347,7 +347,7 @@ pub fn sessions_view(args: ViewArgs, window: &mut Window, cx: &mut App) -> AnyEl
         }
     }
 
-    let footer_ctx = ctx.clone();
+    let footer_ctx = ctx;
     let footer_palette = p.clone();
     let body = list(state.list.clone(), move |ix, window, cx| {
         if ix >= count {
@@ -421,7 +421,7 @@ pub fn sessions_view(args: ViewArgs, window: &mut Window, cx: &mut App) -> AnyEl
         });
     let smooth = smooth_wheel(
         "gl-sessions-smooth",
-        ScrollTarget::List(state.list.clone()),
+        ScrollTarget::List(state.list),
         window,
         cx,
     );
@@ -1493,14 +1493,7 @@ fn video_row(view: &SessionView, ei: usize, event: &Event, ctx: &Ctx, cx: &mut A
         kind_label: event_label("VideoPlay", cx).to_string(),
         ..Default::default()
     };
-    let (copy_text, open_url) = (
-        if url.is_empty() {
-            label.clone()
-        } else {
-            url.clone()
-        },
-        url,
-    );
+    let (copy_text, open_url) = (if url.is_empty() { label } else { url.clone() }, url);
     ContextMenu::deferred(SharedString::from(format!("{id}-m")), row, move |_, cx| {
         let mut entries: Vec<vrcx_0_native_kit::overlay::MenuEntry> = Vec::new();
         if link {
@@ -1608,6 +1601,5 @@ mod tests {
         assert!(facepile_index("") < FACEPILE.len());
     }
 
-    #[allow(dead_code)]
     fn _unused(_: Palette) {}
 }

@@ -281,7 +281,7 @@ impl InstanceHistoryPage {
                         .thumb_active(t)
                 })
         };
-        let leave_this = this.clone();
+        let leave_this = this;
         let body = div()
             .id("ih-list-body")
             .relative()

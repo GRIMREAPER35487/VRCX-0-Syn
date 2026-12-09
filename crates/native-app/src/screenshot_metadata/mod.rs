@@ -19,7 +19,6 @@ mod library;
 mod results;
 mod scrubber;
 mod toolbar;
-#[allow(dead_code)]
 mod values;
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -251,8 +250,6 @@ pub struct ScreenshotMetadataPage {
     favorites_loading: bool,
     people_facets: Vec<ScreenshotFacet>,
     world_facets: Vec<ScreenshotFacet>,
-    #[allow(dead_code)]
-    last_scan_at: Option<String>,
     unfriended: HashSet<String>,
     unfriended_requested: bool,
 
@@ -345,7 +342,6 @@ impl ScreenshotMetadataPage {
             favorites_loading: false,
             people_facets: Vec::new(),
             world_facets: Vec::new(),
-            last_scan_at: None,
             unfriended: HashSet::new(),
             unfriended_requested: false,
             gallery_sort: GridSort::default(),

@@ -214,7 +214,7 @@ pub fn send_invite(
                 } else {
                     place.tag.clone()
                 },
-                world_id: place.world_id.clone(),
+                world_id: place.world_id,
                 world_name: String::new(),
                 message_slot: None,
                 image_data: String::new(),
@@ -425,7 +425,7 @@ pub fn friend_menu(
         .get("isBoopingEnabled")
         .and_then(Value::as_bool)
         == Some(true);
-    let short = place.short_name.clone();
+    let short = place.short_name;
     let (user_id, name, location) = (user_id.to_string(), name.to_string(), location.to_string());
 
     let mut entries: Vec<MenuEntry> = Vec::new();
@@ -466,7 +466,7 @@ pub fn friend_menu(
     }
     entries.push(MenuEntry::Separator);
     {
-        let (l, sh, sess) = (location.clone(), short.clone(), session.clone());
+        let (l, sh, sess) = (location, short, session.clone());
         entries.push(
             MenuItem::new(t("dialog.user.info.self_invite_tooltip", cx))
                 .disabled(!can_use)

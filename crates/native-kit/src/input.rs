@@ -569,7 +569,7 @@ fn text_menu(
                         close_text_menu(&on_press, cx);
                     }
                 });
-                let on_scroll = slot.clone();
+                let on_scroll = slot;
                 window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
                     if phase == DispatchPhase::Capture {
                         close_text_menu(&on_scroll, cx);

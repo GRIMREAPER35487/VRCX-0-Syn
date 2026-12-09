@@ -954,7 +954,7 @@ impl FavoriteImportPage {
         }
 
         if !self.errors.is_empty() {
-            let page = page.clone();
+            let page = page;
             column = column.child(
                 div()
                     .flex()

@@ -1793,7 +1793,7 @@ mod tests {
 
     #[test]
     fn parses_date_strings_like_js() {
-        let ms = |s: &str| parse_date(s).map(|t| t.as_millisecond());
+        let ms = |s: &str| parse_date(s).map(jiff::Timestamp::as_millisecond);
         assert_eq!(ms("2024-01-02T03:04:05.678Z"), Some(1_704_164_645_678));
         assert_eq!(ms("2024-01-02T03:04:05+09:00"), Some(1_704_132_245_000));
         assert_eq!(ms("2024-01-02"), Some(1_704_153_600_000));

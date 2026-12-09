@@ -845,7 +845,7 @@ impl SavedGroupsPage {
             )
         });
         let open_id = group_id.to_string();
-        let open_title = title.clone();
+        let open_title = title;
         let tile = TileShell::new(format!("saved-group-{group_id}"), false, cx)
             .flex()
             .items_start()

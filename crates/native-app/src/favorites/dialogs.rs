@@ -289,7 +289,7 @@ impl Render for ExportDialog {
                 .iter()
                 .map(|g| SharedString::from(format!("{} ({})", g.label, g.count))),
         );
-        let (remote_this, local_this) = (this.clone(), this.clone());
+        let (remote_this, local_this) = (this.clone(), this);
         let selects = div()
             .flex()
             .flex_wrap()
@@ -646,7 +646,7 @@ impl Render for ShareDialog {
                 });
                 let (open_url, copy_url) = (url.clone(), url);
                 let manage_session = self.session.clone();
-                let this = this.clone();
+                let this = this;
                 div()
                     .flex()
                     .flex_col()
@@ -744,8 +744,7 @@ impl Render for ShareDialog {
                 let title_empty = self.title.read(cx).value().trim().is_empty();
                 let share_disabled =
                     self.sharing || loading || title_empty || worlds.world_ids.is_empty();
-                let (listed_this, notes_this, create_this) =
-                    (this.clone(), this.clone(), this.clone());
+                let (listed_this, notes_this, create_this) = (this.clone(), this.clone(), this);
                 div()
                 .flex()
                 .flex_col()

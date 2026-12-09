@@ -182,7 +182,6 @@ impl PresenceDialog {
             360.,
             disabled,
             Self::changed(this, {
-                let id = id.clone();
                 move |d, ix: usize, _, cx| {
                     let Some((value, _)) = CONTEXT_PRESETS.get(ix) else {
                         return;

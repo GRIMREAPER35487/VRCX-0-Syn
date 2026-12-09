@@ -76,9 +76,6 @@ pub(super) enum Action {
     /// `appFeedLoggerUnpair`.
     SignOut,
     SyncNow,
-    /// `appFeedLoggerStatus`.
-    #[allow(dead_code)]
-    Status,
 }
 
 /// The probe after the action and, for a sync, its report (both as the
@@ -141,7 +138,6 @@ pub(super) async fn perform(h: Arc<Host>, action: Action) -> Result<Outcome, Act
             let report = feed.sync_now().await.map_err(err)?;
             sync = serde_json::to_value(&report).ok();
         }
-        Action::Status => {}
     }
     let probe = feed
         .probe()

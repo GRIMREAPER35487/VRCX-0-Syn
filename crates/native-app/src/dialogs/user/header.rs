@@ -885,7 +885,7 @@ fn media(d: &UserDialog, window: &mut Window, cx: &mut App) -> AnyElement {
     let shown = if banner.is_empty() {
         banner_fallback.clone()
     } else {
-        banner.clone()
+        banner
     };
     let clickable = banner_color.is_none() && !shown.is_empty();
     let banner_el = div()
@@ -928,7 +928,7 @@ fn media(d: &UserDialog, window: &mut Window, cx: &mut App) -> AnyElement {
     let icon_el = if icon_url.is_empty() {
         placeholder(64.).into_any_element()
     } else {
-        let (url, title) = (icon_url.clone(), title.clone());
+        let (url, title) = (icon_url.clone(), title);
         div()
             .relative()
             .size(px(64.))
@@ -1032,7 +1032,7 @@ fn action_menu(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElemen
         );
     }
     if !fallback_avatar.is_empty() {
-        let fallback_id = fallback_avatar.clone();
+        let fallback_id = fallback_avatar;
         entries.push(
             item(t("dialog.user.actions.show_fallback_avatar", cx), "user")
                 .on_select(move |window, cx| {
@@ -1404,7 +1404,7 @@ fn title_row(
             .min_w_0()
             .truncate()
             .text_size(px(font))
-            .child(title.clone())
+            .child(title)
             .into_any_element()
     } else {
         hint_tooltip(
@@ -1419,7 +1419,7 @@ fn title_row(
                 .on_click(move |_, _, cx| {
                     actions::copy_user_text(&copyable, "dialog.user.info.display_name", cx)
                 })
-                .child(title.clone()),
+                .child(title),
             t("common.actions.copy", cx),
         )
         .into_any_element()

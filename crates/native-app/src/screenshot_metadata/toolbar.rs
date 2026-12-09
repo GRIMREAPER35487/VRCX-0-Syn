@@ -372,7 +372,7 @@ impl ScreenshotMetadataPage {
         }
 
         let assistant = {
-            let pg = page.clone();
+            let pg = page;
             Tooltip::new(
                 "screenshot-assistant",
                 Button::new("screenshot-assistant-button", "")

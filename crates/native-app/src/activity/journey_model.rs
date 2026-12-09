@@ -377,7 +377,7 @@ mod tests {
         let b = visit("wrld_b:1", 300, 400);
         let mut a2 = a.clone();
         a2.end_ms = 250;
-        let merged = merge_visits(&[a.clone(), b.clone()], &[a2.clone()]);
+        let merged = merge_visits(&[a, b], &[a2]);
         assert_eq!(merged.len(), 2);
         assert_eq!(merged[0].start_ms, 300);
         assert_eq!(merged[1].end_ms, 250);

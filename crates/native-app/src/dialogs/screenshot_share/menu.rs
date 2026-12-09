@@ -116,7 +116,7 @@ impl Render for ShareMenu {
             t("view.tools.screenshot_share.more", cx),
         )
         .intent();
-        let mut menu = DropdownMenu::new((id.clone(), "menu"), chevron)
+        let mut menu = DropdownMenu::new((id, "menu"), chevron)
             .align(Align::End)
             .fit()
             .min_width(192.);

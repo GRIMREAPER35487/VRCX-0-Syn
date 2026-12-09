@@ -721,7 +721,7 @@ impl ScreenshotMetadataPage {
                             div()
                                 .text_size(px(text::SM))
                                 .text_color(muted)
-                                .child(m.application.clone()),
+                                .child(m.application),
                         ),
                 );
             }

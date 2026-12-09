@@ -1364,7 +1364,7 @@ impl RenderOnce for DragHandle {
             .child(self.child);
         if !self.disabled {
             let (state, id) = (self.state.clone(), self.id.clone());
-            let press_focus = focus.clone();
+            let press_focus = focus;
             el = el.cursor(CursorStyle::OpenHand).on_mouse_down(
                 MouseButton::Left,
                 move |e: &MouseDownEvent, window, cx| {
@@ -1384,7 +1384,7 @@ impl RenderOnce for DragHandle {
                     });
                 },
             );
-            let (state, id) = (self.state.clone(), self.id.clone());
+            let (state, id) = (self.state.clone(), self.id);
             el = el.on_key_down(move |e: &KeyDownEvent, window, cx| {
                 if !matches!(e.keystroke.key.as_str(), "space" | "enter") {
                     return;

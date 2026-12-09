@@ -79,7 +79,6 @@ fn or_stopped(result: Option<Result<(), String>>) -> Result<(), String> {
 
 impl NotificationsPage {
     /// `runExclusive`: nothing runs while the same row has an action going.
-    #[allow(clippy::type_complexity)]
     fn exclusive<T, F, Fut>(
         &mut self,
         id: &str,
@@ -779,7 +778,7 @@ pub(super) fn send_invite_response_with_message(
         .cloned()
         .unwrap_or_else(|| "this user".to_string());
     let on_use: OnUse = {
-        let (page, row) = (page.clone(), row.clone());
+        let (page, row) = (page.clone(), row);
         Rc::new(move |used, cx| {
             let backend = page
                 .read_with(cx, |p, cx| p.session.read(cx).backend.clone())

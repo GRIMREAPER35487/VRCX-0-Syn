@@ -158,7 +158,7 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
             continue;
         }
         if !locations.iter().any(|(l, _)| same_instance(l, &location)) {
-            locations.push((place.tag.clone().if_empty(&location), 0.));
+            locations.push((place.tag.if_empty(&location), 0.));
         }
         friend_at.push((
             location,
@@ -679,7 +679,7 @@ fn instance_row(
     );
     let languages = badges.first().map(|first| {
         let more = badges.len() - 1;
-        let label = language_name(&first.code, cx).to_string();
+        let label = language_name(&first.code, cx);
         let label = if more > 0 {
             format!("{label} +{more}")
         } else {
@@ -695,7 +695,7 @@ fn instance_row(
     let place = Place::parse(&row.location);
     let target = InstanceTarget {
         location: row.location.clone(),
-        short_name: place.short_name.clone(),
+        short_name: place.short_name,
         world_name,
         ..InstanceTarget::default()
     };

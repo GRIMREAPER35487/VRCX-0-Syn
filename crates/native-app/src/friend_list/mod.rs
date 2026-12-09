@@ -174,7 +174,7 @@ impl FriendListPage {
         let sel_shared = shared.clone();
         let sel_page = page.clone();
         let un_shared = shared.clone();
-        let un_page = page.clone();
+        let un_page = page;
         let avatar_session = session.clone();
         let name_session = session.clone();
         let rank_session = session.clone();

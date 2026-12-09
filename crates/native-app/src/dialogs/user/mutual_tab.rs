@@ -729,7 +729,7 @@ impl Render for MutualTab {
             && !visible.is_empty();
         let show_graph_view = self.view == MutualView::Graph;
         let on_clear = this.clone();
-        let on_refresh = this.clone();
+        let on_refresh = this;
         let header = div()
             .flex()
             .flex_wrap()

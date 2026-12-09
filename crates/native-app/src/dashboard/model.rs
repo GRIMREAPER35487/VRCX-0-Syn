@@ -900,14 +900,7 @@ pub fn preview_props(panel: Option<&Panel>) -> PreviewProps {
     }
 }
 
-impl PreviewProps {
-    /// `onConfigChange`: only widgets take one; it builds the panel value.
-    #[allow(dead_code)]
-    pub fn with_config(&self, config: &Config) -> Option<Panel> {
-        let def = self.definition?;
-        (def.category == Category::Widget).then(|| widget_panel_value(def.key, config))
-    }
-}
+impl PreviewProps {}
 
 #[cfg(test)]
 mod tests {
@@ -1106,34 +1099,6 @@ mod tests {
     }
 
     #[test]
-    fn resolves_widget_panels_into_preview_props() {
-        let panel = Panel::Config {
-            key: "widget:feed".into(),
-            config: config(json!({ "showType": true })),
-        };
-        let props = preview_props(Some(&panel));
-        assert_eq!(props.panel_key.as_deref(), Some("widget:feed"));
-        assert_eq!(props.definition.map(|d| d.key), Some("widget:feed"));
-        assert_eq!(props.config, config(json!({ "showType": true })));
-        assert_eq!(
-            props.with_config(&config(json!({ "filters": ["GPS"] }))),
-            Some(Panel::Config {
-                key: "widget:feed".into(),
-                config: config(json!({ "filters": ["GPS"] }))
-            })
-        );
-    }
-
-    #[test]
-    fn keeps_unsupported_panel_keys_explicit() {
-        let props = preview_props(Some(&Panel::Key("legacy-panel".into())));
-        assert_eq!(props.panel_key.as_deref(), Some("legacy-panel"));
-        assert!(props.definition.is_none());
-        assert!(props.config.is_empty());
-        assert!(props.with_config(&Config::new()).is_none());
-    }
-
-    #[test]
     fn creates_panel_values_from_the_registry() {
         assert_eq!(create_panel_value("__none__"), None);
         assert_eq!(
@@ -1176,5 +1141,25 @@ mod tests {
         assert_eq!(again.len(), 1);
         assert!(again[0].rows[0].id.is_some());
         assert!(load_dashboards("not json").is_empty());
+    }
+
+    #[test]
+    fn resolves_widget_panels_into_preview_props() {
+        let panel = Panel::Config {
+            key: "widget:feed".into(),
+            config: config(json!({ "showType": true })),
+        };
+        let props = preview_props(Some(&panel));
+        assert_eq!(props.panel_key.as_deref(), Some("widget:feed"));
+        assert_eq!(props.definition.map(|d| d.key), Some("widget:feed"));
+        assert_eq!(props.config, config(json!({ "showType": true })));
+    }
+
+    #[test]
+    fn keeps_unsupported_panel_keys_explicit() {
+        let props = preview_props(Some(&Panel::Key("legacy-panel".into())));
+        assert_eq!(props.panel_key.as_deref(), Some("legacy-panel"));
+        assert!(props.definition.is_none());
+        assert!(props.config.is_empty());
     }
 }

@@ -1187,7 +1187,7 @@ fn room_item(
     let _ = store;
     let key = format!("{world_id}-{}", room.location);
     let open: vrcx_0_native_kit::components::Activate = {
-        let (target, title) = (room.location.clone(), world_name.clone());
+        let (target, title) = (room.location.clone(), world_name);
         Rc::new(move |window, cx| {
             actions::open_world(
                 WorldTarget {
@@ -1302,11 +1302,7 @@ fn room_item(
         window,
     );
     // `ContextMenuContent`: view details, launch modes, self invite.
-    let (sess, location, short) = (
-        session.clone(),
-        room.location.clone(),
-        place.short_name.clone(),
-    );
+    let (sess, location, short) = (session.clone(), room.location.clone(), place.short_name);
     ContextMenu::deferred(
         SharedString::from(format!("room-menu-{key}")),
         row,
@@ -1374,7 +1370,7 @@ impl Render for WorldRoomsTab {
             self.store.clone(),
             self.world_id.clone(),
             self.list.clone(),
-            slot.info.clone(),
+            slot.info,
         );
         SidebarList::new(
             SharedString::from(format!("world-rooms-list-{}", self.world_id)),

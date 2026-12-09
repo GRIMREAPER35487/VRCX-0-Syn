@@ -242,8 +242,6 @@ fn trust_label_key(trust: Trust) -> &'static str {
 
 /// `DashboardInstancePlayerRow`.
 struct Row {
-    #[allow(dead_code)]
-    id: String,
     user_id: String,
     display_name: String,
     is_friend: bool,
@@ -491,7 +489,6 @@ impl InstanceWidget {
                     }
                 };
                 Row {
-                    id: player.id.clone(),
                     user_id: user.to_string(),
                     display_name: if player.display_name.is_empty() {
                         friend.map(|f| f.display_name.clone()).unwrap_or_default()
@@ -588,7 +585,7 @@ fn summary(widget: &InstanceWidget, rows: &[Row], cx: &App) -> AnyElement {
     } else {
         Location::new(
             SharedString::from(format!("{}-summary-location", widget.id)),
-            tag.clone(),
+            tag,
             &widget.session,
         )
         .hint(context.world_name.clone())

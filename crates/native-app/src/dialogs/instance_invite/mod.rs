@@ -881,7 +881,7 @@ impl Render for InviteDialog {
         };
 
         let add_self = {
-            let (this, me) = (this.clone(), me.clone());
+            let (this, me) = (this.clone(), me);
             Button::new("invite-add-self", t("dialog.invite.add_self", cx))
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)

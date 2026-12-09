@@ -621,7 +621,7 @@ impl Render for PagesCard {
         );
 
         let open = self.open.unwrap_or(config.status_enabled);
-        let toggle_card = this.clone();
+        let toggle_card = this;
         settings_card(
             SettingsCardSpec {
                 id: "chatbox-status",

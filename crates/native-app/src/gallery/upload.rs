@@ -35,9 +35,6 @@ fn upload_request(
     let value = match UploadTarget::from_tab(tab) {
         UploadTarget::Gallery => json!({ "assetKind": "gallery", "imageData": image_data }),
         UploadTarget::Icons => json!({ "assetKind": "icons", "imageData": image_data }),
-        UploadTarget::Emojis | UploadTarget::Stickers => {
-            return Err("Unsupported upload target".into());
-        }
         UploadTarget::Prints => {
             let (note, timestamp) = build_print_upload_params(options.note.as_deref(), timestamp);
             json!({

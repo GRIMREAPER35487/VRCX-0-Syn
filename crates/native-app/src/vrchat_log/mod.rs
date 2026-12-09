@@ -816,7 +816,7 @@ impl VrchatLogPage {
             })
         };
         let clear = {
-            let page = page.clone();
+            let page = page;
             hint_tooltip(
                 "vrchat-log-clear-tip",
                 Button::new("vrchat-log-clear", "")

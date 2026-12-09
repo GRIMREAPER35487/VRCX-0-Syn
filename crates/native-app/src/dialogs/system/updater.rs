@@ -235,7 +235,7 @@ impl UpdaterDialog {
         let changing = self.is_changing_channel();
         let state = app_update::state(cx);
         let known = if !changing && state.has_available_update {
-            state.latest_release.clone()
+            state.latest_release
         } else {
             None
         };

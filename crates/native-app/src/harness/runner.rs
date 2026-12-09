@@ -55,7 +55,7 @@ pub fn run_child(options: Options) -> i32 {
         None
     };
     let fixture_dir = options.fixture.clone();
-    let out = options.out.clone();
+    let out = options.out;
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {

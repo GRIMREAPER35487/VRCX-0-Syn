@@ -43,7 +43,6 @@ pub mod tray_shortcut_dialog;
 pub mod updater;
 pub mod window_control;
 // Kept ready for when the kit sizes in `rems` (see the module docs).
-#[allow(dead_code)]
 pub mod zoom;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -102,19 +101,16 @@ pub fn post(event: PlatformEvent) {
 }
 
 /// `RuntimeHostActions::focus_main_window`.
-#[allow(dead_code)]
 pub fn request_focus() {
     post(PlatformEvent::Focus);
 }
 
 /// `RuntimeHostActions::set_tray_icon_notification`.
-#[allow(dead_code)]
 pub fn request_tray_notify(notify: bool) {
     post(PlatformEvent::TrayNotify(notify));
 }
 
 /// `RuntimeHostActions::refresh_tray_menu`.
-#[allow(dead_code)]
 pub fn request_tray_refresh() {
     post(PlatformEvent::RefreshTray);
 }
@@ -144,7 +140,6 @@ pub mod hooks {
     /// What the tray's Game isolation item does when it is off
     /// (`gameIsolationConfirmRequested`): open the status bar's game
     /// isolation card. Without a hook the item only shows the window.
-    #[allow(dead_code)]
     pub fn set_game_isolation_confirm(
         hook: impl Fn(AnyWindowHandle, &mut App) + 'static,
         cx: &mut App,

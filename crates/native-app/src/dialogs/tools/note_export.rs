@@ -692,7 +692,7 @@ impl NoteExportDialog {
         let avatar = if thumb.is_empty() {
             circle(None).into_any_element()
         } else {
-            let (title, url) = (row.name.clone(), full.clone());
+            let (title, url) = (row.name.clone(), full);
             circle(Some(
                 RemoteImage::new(thumb)
                     .size_hint(44.)

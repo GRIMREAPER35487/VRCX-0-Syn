@@ -161,7 +161,7 @@ impl InstanceHistoryPage {
             )
         });
 
-        let refresh_this = this.clone();
+        let refresh_this = this;
         let refresh = toolbar_refresh_button(
             "ih-refresh",
             self.rows_status == Status::Running,
@@ -229,7 +229,7 @@ impl InstanceHistoryPage {
                 .unwrap_or("");
                 options.push(TargetOption {
                     value: scope.current_user.clone(),
-                    label: self_label.clone(),
+                    label: self_label,
                     icon_url: icon_of(own),
                 });
             }
@@ -349,13 +349,7 @@ impl InstanceHistoryPage {
                                                 }
                                             }),
                                     )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .truncate()
-                                            .child(option.label.clone()),
-                                    )
+                                    .child(div().flex_1().min_w_0().truncate().child(option.label))
                                     .when(is_selected, |el| {
                                         el.child(vrcx_0_native_kit::components::icon(
                                             "check", 16., fg,

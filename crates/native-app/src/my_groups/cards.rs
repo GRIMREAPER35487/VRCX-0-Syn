@@ -219,7 +219,7 @@ impl MyGroupsPage {
             .child(tile);
 
         if edit_mode {
-            let toggle_page = page.clone();
+            let toggle_page = page;
             let toggle_id = id.clone();
             card = card.child(div().absolute().top(px(8.)).left(px(8.)).child(
                 Checkbox::new(format!("my-group-check-{id}"), selected).on_change(

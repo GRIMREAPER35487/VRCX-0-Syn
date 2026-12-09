@@ -1276,7 +1276,7 @@ impl Gallery {
         let v2 = view.clone();
         let v3 = view.clone();
         let v4 = view.clone();
-        let v5 = view.clone();
+        let v5 = view;
         let chips_value: Vec<usize> = (0..4).filter(|&i| self.chips[i]).collect();
         page_scaffold(false)
             .child(

@@ -351,7 +351,7 @@ impl Render for ColumnsManager {
             };
             let exclude_select = {
                 let this = this.clone();
-                let (keys, first) = (selected_excluded.clone(), first.clone());
+                let (keys, first) = (selected_excluded.clone(), first);
                 Select::new(
                     "feed-columns-exclude",
                     [

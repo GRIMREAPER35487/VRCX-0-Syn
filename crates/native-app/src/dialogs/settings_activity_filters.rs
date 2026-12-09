@@ -29,7 +29,6 @@ use crate::settings::state::Prefs;
 
 /// The surface whose filters a dialog edits (the wrist, VR and HMD ones are
 /// for the VR tab).
-#[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum FilterSurface {
     Wrist,

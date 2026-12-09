@@ -1219,7 +1219,7 @@ impl Render for DomainsDialog {
             })
             .collect();
         let add = {
-            let this = this.clone();
+            let this = this;
             Button::new(
                 "world-allowed-domain-add",
                 t("dialog.world.action.add_domain", cx),

@@ -3,15 +3,13 @@
 //! `groupEventActions.ts`, for the group calendar's day, list and
 //! discover views.
 
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
-    format_date_time, format_relative_time, parse_date, DateOptions, DatePrefs, MinUnit,
-    MonthStyle, Numeric, RelativeStyle, TextStyle,
+    format_date_time, DateOptions, DatePrefs, MonthStyle, Numeric, TextStyle,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
@@ -23,11 +21,11 @@ use vrcx_0_native_kit::theme::{radius_lg, radius_md, text_features, theme};
 
 use super::model::{
     default_occurrence_index, event_group_id, event_id, event_image, event_status, event_title,
-    format_event_range, humanize, is_cancelled, path_segment, s, time_ms, weekly_slot_start,
-    EventStatus, EVENT_SOON_WINDOW_MS,
+    format_event_range, humanize, is_cancelled, s, weekly_slot_start, EventStatus,
 };
 use super::GroupCalendarDialog;
-use crate::entity::actions::{copy_text, toast};
+use crate::entity::actions::toast;
+use crate::entity::group_event::{copy_event_link, save_calendar_file, status_label};
 use crate::entity::text::date_prefs;
 use crate::entity::user::image_url;
 use crate::session::Session;
@@ -53,66 +51,6 @@ pub(super) struct RowProps<'a> {
     pub group_profile: Option<Value>,
     pub variant: Variant,
     pub on_open: Option<OnOpen>,
-}
-
-/// `GroupEventStatusLabel`.
-fn status_label(
-    event: &Value,
-    now: i64,
-    hide_distant: bool,
-    prefs: &DatePrefs,
-    cx: &App,
-) -> Option<AnyElement> {
-    let p = theme(cx).palette().clone();
-    match event_status(event, now)? {
-        EventStatus::Live => {
-            let online = p.get("status-online");
-            Some(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(online)
-                    .child(div().size(px(6.)).rounded_full().bg(online))
-                    .child(t("group_event_hover_card.live", cx))
-                    .into_any_element(),
-            )
-        }
-        EventStatus::Upcoming => {
-            let start = time_ms(s(Some(event), "startsAt"))?;
-            let soon = start - now <= EVENT_SOON_WINDOW_MS;
-            if !soon && hide_distant {
-                return None;
-            }
-            let relative = parse_date(&chrono::Utc::now().to_rfc3339())
-                .map(|at| {
-                    format_relative_time(
-                        s(Some(event), "startsAt"),
-                        at,
-                        &prefs.locale(),
-                        RelativeStyle::Long,
-                        MinUnit::Second,
-                    )
-                })
-                .unwrap_or_default();
-            Some(
-                div()
-                    .when(soon, |el| el.text_color(p.get("foreground")))
-                    .child(t_with(
-                        "group_event_hover_card.starts_in",
-                        &[("time", relative)],
-                        cx,
-                    ))
-                    .into_any_element(),
-            )
-        }
-        EventStatus::Ended => Some(
-            div()
-                .child(t("group_event_hover_card.ended", cx))
-                .into_any_element(),
-        ),
-    }
 }
 
 /// The title, or the untitled label.
@@ -215,7 +153,7 @@ pub(super) fn event_row(
                 .text_size(px(14.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .when(cancelled, |el| el.text_color(muted).line_through())
-                .child(title.clone()),
+                .child(title),
         )
         .when(following, |el| el.child(icon("star", 12., askme)));
     let time_row = div()
@@ -488,10 +426,10 @@ pub(super) fn event_row(
         .child(buttons);
 
     // `GroupEventHoverCard`.
-    let card_event = event.clone();
-    let card_name = group_name.clone();
-    let card_prefs = prefs.clone();
-    let card_endpoint = endpoint.clone();
+    let card_event = event;
+    let card_name = group_name;
+    let card_prefs = prefs;
+    let card_endpoint = endpoint;
     HoverCard::new(
         SharedString::from(format!("group-calendar-event-hover-{key}")),
         card,
@@ -683,22 +621,6 @@ pub(super) fn hover_card_content(
 
 // ------------------------------------------------------------ Actions
 
-/// `copyEventLink`: `vrchatGroupCalendarUrl(groupId, eventId)`.
-pub(super) fn copy_event_link(event: &Value, cx: &mut App) {
-    let group_id = event_group_id(event);
-    let id = event_id(event);
-    if group_id.is_empty() || id.is_empty() {
-        return;
-    }
-    let url = format!(
-        "https://vrchat.com/home/group/{}/calendar/{}",
-        path_segment(&group_id),
-        path_segment(&id)
-    );
-    let message = t("dialog.group_calendar.event_card.copied_event_link", cx);
-    copy_text(&url, message, cx);
-}
-
 /// `getCalendarIcs`, then `then` with the content (or an error toast).
 pub(super) fn with_event_ics(
     session: &Entity<Session>,
@@ -757,34 +679,6 @@ pub(super) fn with_event_ics(
                 ),
                 cx,
             ),
-        });
-    })
-    .detach();
-}
-
-/// `saveCalendarFile(fileName, content)`: a save dialog, then the file.
-fn save_calendar_file(file_name: String, content: String, cx: &mut App) {
-    let directory = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(|home| PathBuf::from(home).join("Downloads"))
-        .filter(|dir| dir.is_dir())
-        .unwrap_or_else(std::env::temp_dir);
-    let receiver = cx.prompt_for_new_path(&directory, Some(&file_name));
-    cx.spawn(async move |cx| {
-        let path = match receiver.await {
-            Ok(Ok(Some(path))) => path,
-            _ => return,
-        };
-        cx.update(|cx| {
-            if let Err(error) = vrcx_0_host_desktop::calendar::write_calendar_file(&path, &content)
-            {
-                let fallback = t("host.tools_dialogs.toast.failed_to_save_ics_file", cx);
-                toast(
-                    ToastKind::Error,
-                    user_facing_error(&error.to_string(), &fallback),
-                    cx,
-                );
-            }
         });
     })
     .detach();

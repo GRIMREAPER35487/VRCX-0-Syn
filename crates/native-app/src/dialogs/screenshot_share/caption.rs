@@ -111,17 +111,6 @@ pub enum PrintFont {
 }
 
 impl PrintFont {
-    #[allow(dead_code)]
-    pub const ALL: [PrintFont; 7] = [
-        Self::Caption,
-        Self::Extra,
-        Self::ClassicNote,
-        Self::ModernNote,
-        Self::Title,
-        Self::Name,
-        Self::Meta,
-    ];
-
     /// The canvas font: size in px, weight 500 and italic.
     pub fn spec(self) -> (f32, bool, bool) {
         match self {

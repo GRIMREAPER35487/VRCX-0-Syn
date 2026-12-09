@@ -28,7 +28,7 @@ pub enum Requirement {
 #[derive(Clone, Copy, Debug)]
 pub struct Card {
     pub id: &'static str,
-    /// The manifest column; cards are looked up by id.
+    /// The manifest column (generated data); cards are looked up by id.
     #[allow(dead_code)]
     pub tab: &'static str,
     pub title_key: &'static str,

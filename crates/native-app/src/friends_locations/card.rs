@@ -220,7 +220,7 @@ fn menu_entries(a: &CardActions, context: bool, cx: &App) -> Vec<MenuEntry> {
     {
         let a2 = a.clone();
         let (location, short) = (a.raw_location.clone(), a.short_name.clone());
-        let session = a2.session.clone();
+        let session = a2.session;
         entries.push(item(
             t(
                 if context {
@@ -334,7 +334,7 @@ pub fn friend_card(
         let loc = if location.local.is_empty() {
             live_tag
         } else {
-            location.local.clone()
+            location.local
         };
         let place = Place::parse(&loc);
         let s = ctx.session.read(cx);
@@ -354,7 +354,7 @@ pub fn friend_card(
     let actions = CardActions {
         session: ctx.session.clone(),
         user_id: friend.id.trim().to_string(),
-        name: name.clone(),
+        name,
         raw_location: launch_location,
         short_name,
         world: target_world.then(|| {
@@ -658,7 +658,7 @@ pub fn friend_card(
         })
         .when(pending_offline, |el| el.opacity(0.6))
         .on_hover({
-            let hovered = hovered.clone();
+            let hovered = hovered;
             move |over, _, cx| {
                 hovered.update(cx, |h, cx| {
                     if *h != *over {

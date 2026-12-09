@@ -307,7 +307,7 @@ impl RenderOnce for NumberField {
             |_, _| Scrub::default(),
         );
         let down = (scrub.clone(), state.clone());
-        let paint = (scrub.clone(), state.clone());
+        let paint = (scrub, state.clone());
         div()
             .flex()
             .flex_col()
@@ -610,7 +610,7 @@ impl RenderOnce for Slider {
         let paint_state = state.clone();
         let on_change = self.on_change.clone();
         let on_commit = self.on_commit.clone();
-        let canvas_bounds = bounds.clone();
+        let canvas_bounds = bounds;
         root = root.child(
             canvas(
                 move |b, _, _| canvas_bounds.set(b),

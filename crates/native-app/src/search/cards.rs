@@ -294,7 +294,7 @@ pub fn media_card(
             .into_any_element()
     };
     let tile =
-        TileShell::new(id.clone(), false, cx)
+        TileShell::new(id, false, cx)
             .flex()
             .flex_col()
             .on_activate(move |window, cx| on_click(window, cx))

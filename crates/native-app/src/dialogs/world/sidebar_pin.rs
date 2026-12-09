@@ -179,7 +179,7 @@ mod tests {
             .iter()
             .any(|i| matches!(&i.kind, TabKind::WorldRooms { name, .. } if name == "Rooms")));
 
-        let mut hidden = pinned.clone();
+        let mut hidden = pinned;
         for item in hidden.iter_mut() {
             if matches!(item.kind, TabKind::WorldRooms { .. }) {
                 item.visible = false;

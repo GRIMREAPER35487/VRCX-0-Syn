@@ -723,14 +723,6 @@ impl InstanceActionBar {
         self.order = order;
         self
     }
-    pub fn disable_tooltip(mut self) -> Self {
-        self.disable_tooltip = true;
-        self
-    }
-    pub fn disable_info_tooltip(mut self, disable: bool) -> Self {
-        self.disable_info_tooltip = Some(disable);
-        self
-    }
     pub fn refresh_tooltip(mut self, text: impl Into<SharedString>) -> Self {
         self.refresh_tooltip = Some(text.into());
         self

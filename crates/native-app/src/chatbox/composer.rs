@@ -15,7 +15,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
-use super::model::{char_count, PauseReason, SendOutcome};
+use super::model::{char_count, SendOutcome};
 use super::translate::{shorten_prompt, translate, Translated};
 use super::ui::{card_content, card_sm, limit_area};
 use super::PageHandle;
@@ -319,14 +319,6 @@ impl Composer {
             s.set_config(vec![(TRANSLATE_ON_CONFIG_KEY, value.to_string())], cx)
         });
         cx.notify();
-    }
-
-    #[allow(dead_code)]
-    fn pause_reason(&self, cx: &gpui::App) -> Option<PauseReason> {
-        self.page
-            .read_with(cx, |page, _| page.status().and_then(|s| s.pause_reason))
-            .ok()
-            .flatten()
     }
 
     fn translation_failed(&self, cx: &mut Context<Self>) {
@@ -644,14 +636,11 @@ impl Render for Composer {
                 if translation_enabled {
                     body = body.child(
                         div().flex().child(
-                            Button::new(
-                                "chatbox-option-translation-settings",
-                                settings_label.clone(),
-                            )
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
-                            .icon("languages")
-                            .on_click(|_, window, cx| open_translation_settings(window, cx)),
+                            Button::new("chatbox-option-translation-settings", settings_label)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .icon("languages")
+                                .on_click(|_, window, cx| open_translation_settings(window, cx)),
                         ),
                     );
                 }
@@ -914,7 +903,7 @@ impl Render for Composer {
         });
 
         let field = text_area(&self.input, window, cx);
-        let key_this = this.clone();
+        let key_this = this;
         card_sm(cx)
             .capture_key_down(move |event: &KeyDownEvent, window, cx| {
                 key_this.update(cx, |this, cx| this.on_key(event, window, cx));

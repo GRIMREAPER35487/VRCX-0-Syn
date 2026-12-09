@@ -887,7 +887,7 @@ impl Render for ImageViewer {
             .p(px(pad))
             .bg(p.get("background"))
             .on_key_down({
-                let this = this.clone();
+                let this = this;
                 move |event, window, cx| {
                     this.update(cx, |viewer, cx| viewer.key_down(event, window, cx));
                 }

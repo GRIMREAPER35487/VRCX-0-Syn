@@ -145,6 +145,7 @@ fn instance_group_id(v: &Value) -> String {
         first_text(v, &["/instance/owner_id"]),
         Some(parsed.trim()),
     ];
+    // Bound first: the tail expression would outlive `parsed`.
     let id = candidates
         .into_iter()
         .flatten()
@@ -565,7 +566,7 @@ fn header_row(
     let (tab, gid, title) = (tab.clone(), group_id.to_string(), name.to_string());
     let label = format!("{name} - {count}");
     let open_group: vrcx_0_native_kit::components::Activate = {
-        let (tab, gid, title) = (tab.clone(), gid.clone(), title.clone());
+        let (tab, gid, title) = (tab, gid, title);
         Rc::new(move |window, cx| {
             if count == 0 {
                 actions::open_group((gid.clone(), title.clone()), window, cx);
@@ -680,7 +681,7 @@ fn instance_row(
         location_line(&location, "", session, cx)
     };
     let open: vrcx_0_native_kit::components::Activate = {
-        let (gid, title) = (group_id.clone(), name.clone());
+        let (gid, title) = (group_id, name.clone());
         // `seedData: instance?.group || instance`.
         let seed = instance
             .get("group")
@@ -717,7 +718,7 @@ fn instance_row(
                         .text_size(px(text::SM))
                         .line_height(px(20.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(name.clone())
+                        .child(name)
                         .when_some(counts, |el, counts| {
                             el.child(
                                 div()
@@ -748,7 +749,7 @@ fn instance_row(
         Some(open),
         window,
     );
-    let (sess, short) = (session.clone(), place.short_name.clone());
+    let (sess, short) = (session.clone(), place.short_name);
     ContextMenu::deferred(
         SharedString::from(format!("group-instance-menu-{key}")),
         row,

@@ -1111,7 +1111,7 @@ impl FriendLogPage {
             })
             .trailing(dates);
 
-        let pg = page.clone();
+        let pg = page;
         let refresh = toolbar_refresh_button(
             "fl-refresh",
             self.load == Load::Running,
@@ -1212,7 +1212,7 @@ impl FriendLogPage {
         );
         let row_page = page.clone();
         let reload_page = page.clone();
-        let older_page = page.clone();
+        let older_page = page;
         let list = VirtualList::new("fl-list", &self.list, move |ix, window, cx| {
             let Some(row) = ordered.borrow().get(ix).cloned() else {
                 return div().into_any_element();

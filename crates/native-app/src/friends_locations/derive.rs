@@ -4,7 +4,6 @@
 //! when its inputs change and keeps the rows.
 
 // The ports mirror their TypeScript counterparts, fields and helpers included.
-#![allow(dead_code)]
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -142,22 +141,6 @@ impl VRow {
             | VRow::Chips { key, .. } => key,
         }
     }
-
-    /// The row's height when known (`height`); worlds rows are measured.
-    pub fn height(&self, grid_gap: f32) -> Option<f32> {
-        match self {
-            VRow::GroupHeader { top_gap, .. } | VRow::Header { top_gap, .. } => {
-                Some(HEADER_HEIGHT + top_gap)
-            }
-            VRow::Divider { height, .. } => Some(*height),
-            VRow::Cards {
-                top_gap,
-                grid_row_height,
-                ..
-            } => Some(grid_row_height + grid_gap + top_gap),
-            VRow::World { .. } | VRow::Chips { .. } => None,
-        }
-    }
 }
 
 pub struct Input<'a> {
@@ -184,11 +167,14 @@ pub struct Input<'a> {
 pub struct Derived {
     pub segments: Vec<(Segment, usize)>,
     pub rows: Vec<VRow>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub world_groups: Vec<WorldGroup>,
+    #[cfg_attr(not(test), allow(dead_code))]
     pub private_world_friends: Vec<Friend>,
     pub has_visible_sections: bool,
     pub is_loading: bool,
-    /// The visible sections (people view), for tests and callers.
+    /// The visible sections (people view), for tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub sections: Vec<Section>,
 }
 
@@ -680,17 +666,11 @@ pub fn derive(input: &Input) -> Derived {
             .chain(private_sections)
             .collect()
     } else if !search_active && input.segment == Segment::Active {
-        vec![flat_section(visible_friends.clone(), ContentMode::Status)]
+        vec![flat_section(visible_friends, ContentMode::Status)]
     } else if !search_active && input.segment == Segment::Offline {
-        vec![flat_section(visible_friends.clone(), ContentMode::Identity)]
+        vec![flat_section(visible_friends, ContentMode::Identity)]
     } else {
-        build_friend_sections(
-            visible_friends.clone(),
-            Grouping::Flat,
-            favorite_ids,
-            &labels,
-            tr,
-        )
+        build_friend_sections(visible_friends, Grouping::Flat, favorite_ids, &labels, tr)
     };
 
     // The worlds view.
@@ -1083,16 +1063,5 @@ mod tests {
         assert_eq!(grid_columns(400., &compact), 2);
         // (800 - 2 + 8) / (180 + 8) = 4.28
         assert_eq!(grid_columns(800., &compact), 4);
-    }
-
-    #[test]
-    fn rows_use_the_section_geometry() {
-        let (roster, texts, collapsed) = (sample(), texts(), HashSet::new());
-        let derived = run(&roster, &texts, &collapsed, Segment::Online, |_| {});
-        let gap = Density::Compact.config().grid_gap;
-        // Header then cards: 40 + 0 (first), then 80 + 8 + 4 (status).
-        assert_eq!(derived.rows[0].height(gap), Some(40.));
-        assert_eq!(derived.rows[1].height(gap), Some(104. + 8. + 4.));
-        assert_eq!(derived.rows[2].height(gap), Some(40. + 16.));
     }
 }

@@ -511,7 +511,7 @@ impl RenderOnce for ChipsCombobox {
                     .map(|t| div().ml_auto().flex_none().flex().items_center().child(t)),
             )
             .on_click({
-                let focus = focus.clone();
+                let focus = focus;
                 let state = self.state.clone();
                 move |_, window, cx| {
                     window.focus(&focus, cx);

@@ -534,13 +534,13 @@ impl Render for PasswordDialog {
                 "privacy-lock-clear-link",
                 "privacy_lock.action.clear_link",
                 None,
-                this.clone(),
+                this,
             ))),
             DialogView::Clear => Some(div().flex().justify_center().child(link(
                 "privacy-lock-clear-back",
                 "privacy_lock.action.back",
                 Some(DialogView::Change),
-                this.clone(),
+                this,
             ))),
             DialogView::Create => None,
         };

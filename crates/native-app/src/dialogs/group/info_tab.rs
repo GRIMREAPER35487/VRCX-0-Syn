@@ -340,11 +340,7 @@ fn announcement_section(
                     .flex()
                     .gap(px(4.))
                     .child(label)
-                    .child(
-                        div()
-                            .text_color(p.get("foreground"))
-                            .child(author_name.clone()),
-                    )
+                    .child(div().text_color(p.get("foreground")).child(author_name))
                     .into_any_element(),
             );
         } else {
@@ -366,11 +362,7 @@ fn announcement_section(
                     .flex()
                     .gap(px(4.))
                     .child(label)
-                    .child(
-                        div()
-                            .text_color(p.get("foreground"))
-                            .child(editor_name.clone()),
-                    )
+                    .child(div().text_color(p.get("foreground")).child(editor_name))
                     .into_any_element(),
             );
         } else {
@@ -400,7 +392,7 @@ fn announcement_section(
             div()
                 .truncate()
                 .font_weight(FontWeight::MEDIUM)
-                .child(title.clone()),
+                .child(title),
         )
         .child(
             div()
@@ -471,7 +463,7 @@ pub(super) fn info_tab(
     };
     let banner = {
         let has = !banner_url.is_empty();
-        let preview = (banner_url.clone(), title.clone());
+        let preview = (banner_url.clone(), title);
         div()
             .id("group-dialog-banner")
             .flex()

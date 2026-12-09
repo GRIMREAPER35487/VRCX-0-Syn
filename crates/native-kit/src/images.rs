@@ -257,7 +257,6 @@ fn start_load(key: Key, cx: &mut App) {
     let fetch = images.fetch.clone();
     let disk = images.disk.clone();
     let task = cx.background_spawn({
-        let source = source.clone();
         async move {
             let bytes = if remote {
                 let cached = disk.as_ref().map(|dir| dir.join(cache_name(&source)));

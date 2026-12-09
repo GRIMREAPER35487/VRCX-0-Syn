@@ -964,7 +964,7 @@ impl ActivityTab {
         if self.has_overlap_data {
             let on_toggle = this.clone();
             let on_start = this.clone();
-            let on_end = this.clone();
+            let on_end = this;
             header_right = Some(
                 div()
                     .flex()

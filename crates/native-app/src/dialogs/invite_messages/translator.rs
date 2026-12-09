@@ -384,7 +384,7 @@ impl Render for Translator {
                     div()
                         .text_size(px(text::SM))
                         .whitespace_normal()
-                        .child(result.text.clone()),
+                        .child(result.text),
                 )
                 .children(hint.map(|hint| {
                     div()

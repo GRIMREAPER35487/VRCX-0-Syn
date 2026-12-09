@@ -788,7 +788,7 @@ mod tests {
         assert!(drag_end(&layout, "folder:social", Some("folder:social")).is_none());
         assert!(drag_end(&layout, "item:home", None).is_none());
         // The drop zone of an empty folder.
-        let mut empty = layout.clone();
+        let mut empty = layout;
         if let LayoutEntry::Folder(f) = &mut empty[1] {
             f.items.clear();
         }
@@ -805,7 +805,7 @@ mod tests {
         let ungrouped = ungroup_folder(&layout, 1).unwrap();
         assert_eq!(keys(&ungrouped), ["home", "friends", "groups", "tools"]);
         assert!(ungroup_folder(&layout, 0).is_none());
-        let mut emptied = layout.clone();
+        let mut emptied = layout;
         if let LayoutEntry::Folder(f) = &mut emptied[1] {
             f.items.clear();
         }

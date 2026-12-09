@@ -249,8 +249,7 @@ struct AppLauncherDialog {
     delay: Entity<InputState>,
     /// The entry whose values the three fields show.
     fields_for: String,
-    #[allow(dead_code)]
-    subscriptions: Vec<Subscription>,
+    _subscriptions: Vec<Subscription>,
     poll_generation: u64,
 }
 
@@ -319,7 +318,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             args: args.clone(),
             delay: delay.clone(),
             fields_for: String::new(),
-            subscriptions,
+            _subscriptions: subscriptions,
             poll_generation: 0,
         }
     });
@@ -610,7 +609,7 @@ impl AppLauncherDialog {
             };
             let picked = match path {
                 Some(path) => {
-                    let picked = picked_app_launcher_target(path).map_err(|e| e.to_string());
+                    let picked = picked_app_launcher_target(path);
                     if let Ok(target) = &picked {
                         if target.kind == AppLauncherEntryKind::LocalApp {
                             let file = target.target.clone();
@@ -646,7 +645,7 @@ impl AppLauncherDialog {
                 let mut entry = default_entry(picked.kind.clone(), new_entry_id());
                 entry.name = picked.name.clone();
                 entry.target = picked.target.clone();
-                entry.process_name = Some(picked.process_name.clone().unwrap_or_default());
+                entry.process_name = Some(picked.process_name.unwrap_or_default());
                 let entry = normalize_entry(entry);
                 let mut entries = d.entries().to_vec();
                 entries.push(entry.clone());
@@ -1246,7 +1245,7 @@ impl AppLauncherDialog {
                     .child(if entry.name.is_empty() {
                         short_target(&entry)
                     } else {
-                        entry.name.clone()
+                        entry.name
                     }),
             )
             .child(

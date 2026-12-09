@@ -256,7 +256,6 @@ impl Render for ShareDialog {
             .unwrap_or(0);
         let select = {
             let this = this.clone();
-            let valid = valid.clone();
             Select::new("screenshot-share-target", labels, selected, width).on_change(
                 move |index, _, cx| {
                     if let Some(next) = valid.get(index) {
@@ -330,7 +329,7 @@ impl Render for ShareDialog {
         });
 
         let remember = {
-            let this = this.clone();
+            let this = this;
             check_row(
                 "screenshot-share-remember",
                 self.remember,

@@ -445,7 +445,7 @@ fn action_menu(d: &WorldDialog, this: &Entity<WorldDialog>, cx: &App) -> AnyElem
             .into(),
         ];
         if !package.is_empty() {
-            let url = package.clone();
+            let url = package;
             manage.push(
                 item(t("dialog.world.actions.download_package", cx), "download")
                     .on_select(move |_, cx| cx.open_url(&url))
@@ -709,9 +709,9 @@ pub(super) fn header(
     let author_id = s(world, "authorId").to_string();
     let author_name = s(world, "authorName").to_string();
     let name_el = if name.is_empty() {
-        div().min_w_0().child(title.clone()).into_any_element()
+        div().min_w_0().child(title).into_any_element()
     } else {
-        let copy = name.clone();
+        let copy = name;
         hint_tooltip(
             "world-dialog-name-tip",
             div()
@@ -719,7 +719,7 @@ pub(super) fn header(
                 .flex_1()
                 .min_w_0()
                 .cursor_pointer()
-                .child(title.clone())
+                .child(title)
                 .on_click(move |_, _, cx| {
                     actions::copy_world_text(&copy, "dialog.world.info.name", cx)
                 }),

@@ -363,7 +363,7 @@ impl Render for HeartRateCard {
             .child(notes);
 
         let open = self.open.unwrap_or(active);
-        let toggle_card = this.clone();
+        let toggle_card = this;
         settings_card(
             SettingsCardSpec {
                 id: "chatbox-heart-rate",

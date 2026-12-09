@@ -366,20 +366,12 @@ fn save(dialog: &Entity<TranslationDialog>, window: &mut Window, cx: &mut App) {
     };
     Prefs::new(session.clone()).set_many_or(
         vec![
-            ("bioLanguage", json!(bio), bio.clone()),
+            ("bioLanguage", json!(bio), bio),
             ("translationApiType", json!(api_type), api_type.to_string()),
-            (
-                "translationEndpointId",
-                json!(endpoint_id),
-                endpoint_id.clone(),
-            ),
-            ("translationApiModel", json!(model), model.clone()),
-            ("translationApiPrompt", json!(prompt), prompt.clone()),
-            (
-                "translationApiReasoningEffort",
-                json!(effort),
-                effort.clone(),
-            ),
+            ("translationEndpointId", json!(endpoint_id), endpoint_id),
+            ("translationApiModel", json!(model), model),
+            ("translationApiPrompt", json!(prompt), prompt),
+            ("translationApiReasoningEffort", json!(effort), effort),
         ],
         "view.settings.toast.failed_to_save_translation_settings",
         cx,

@@ -40,15 +40,6 @@ fn present(value: &str) -> bool {
     !value.is_empty()
 }
 
-/// `formatWidgetTime`: `--` without a timestamp.
-#[allow(dead_code)]
-pub fn format_time(value: &str, prefs: &DatePrefs) -> String {
-    if !present(value) {
-        return "--".into();
-    }
-    format_date_filter(DateValue::Text(value), DateFilter::Time, prefs)
-}
-
 /// `formatWidgetDate`.
 pub fn format_date(value: &str, prefs: &DatePrefs) -> String {
     if !present(value) {
@@ -91,7 +82,6 @@ pub fn filter_strings(config: &Config) -> Vec<String> {
 /// `DashboardWidgetHeader`: the title as a link to its page (with the
 /// external-link icon on hover), a count, and `actions` shown while the
 /// pointer is over the header.
-#[allow(clippy::too_many_arguments)]
 pub fn header(
     id: &str,
     title: impl Into<SharedString>,
@@ -225,7 +215,6 @@ pub fn loading(id: &str, label: impl Into<SharedString>, cx: &App) -> AnyElement
 
 /// `DashboardWidgetTimelineRow`: a day heading when the day changes, then a
 /// row with the time in a 4.75rem column and `content`.
-#[allow(clippy::too_many_arguments)]
 pub fn timeline_row(
     id: &str,
     value: &str,
@@ -310,13 +299,6 @@ mod tests {
             .to_rfc3339();
         assert_eq!(day_key(&value), "2026-08-12");
         assert_eq!(day_key("not a date at all"), "not a date");
-    }
-
-    #[test]
-    fn shows_a_placeholder_for_rows_without_a_timestamp() {
-        let prefs = DatePrefs::new("en");
-        assert_eq!(format_date("", &prefs), "--");
-        assert_eq!(format_time("", &prefs), "--");
     }
 
     #[test]

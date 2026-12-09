@@ -109,7 +109,7 @@ pub(super) fn apply_rows(d: &mut AvatarDialog, rows: Vec<Value>, endpoint: &str)
 }
 
 fn endpoint(this: &Entity<AvatarDialog>, cx: &App) -> String {
-    this.read(cx).session.read(cx).endpoint.to_string()
+    this.read(cx).session.read(cx).endpoint.clone()
 }
 
 /// Runs `action` then re-reads the gallery; the dialog shows the new rows

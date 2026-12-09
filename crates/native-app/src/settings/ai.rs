@@ -601,7 +601,7 @@ impl Render for AiTab {
 
         let (t_enabled, t_lan, t_writes) = (tab.clone(), tab.clone(), tab.clone());
         let (t_connect, t_apply, t_refresh, t_rotate) =
-            (tab.clone(), tab.clone(), tab.clone(), tab.clone());
+            (tab.clone(), tab.clone(), tab.clone(), tab);
         let rotated = t(&format!("{MCP}.token_rotated"), cx);
 
         let mut status_row = Row::new(

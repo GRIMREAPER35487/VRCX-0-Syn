@@ -249,7 +249,7 @@ impl InventoryPage {
         self.mutating = key.clone();
         cx.notify();
         let (category, tab) = (self.category, self.active_sub_tab());
-        let item = id.clone();
+        let item = id;
         cx.spawn(async move |this, cx| {
             let result: Result<(), String> = backend
                 .call_async(move |h| async move {
@@ -314,7 +314,7 @@ impl InventoryPage {
         self.mutating = key.clone();
         cx.notify();
         let (category, tab) = (self.category, self.active_sub_tab());
-        let item = id.clone();
+        let item = id;
         cx.spawn(async move |this, cx| {
             let result: Result<(), String> = backend
                 .call_async(move |h| async move {
@@ -553,6 +553,8 @@ impl InventoryPage {
                 if let (Ok(json), true) = (result, page.is_current(&target, cx)) {
                     super::model::set_bundles(&target.0, bundle_ids_of(&json));
                     cx.notify();
+                    // The nav's inventory dot reads the store.
+                    cx.refresh_windows();
                 }
             });
         })
