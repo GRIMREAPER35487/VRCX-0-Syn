@@ -1274,7 +1274,7 @@ fn parse_time_ms(value: &str) -> Option<f64> {
 }
 
 /// A slider's first value, unscaled and snapped to `step`.
-fn snap(values: &[f32], scale: f64, step: f64) -> f64 {
+pub(super) fn snap(values: &[f32], scale: f64, step: f64) -> f64 {
     let raw = f64::from(values.first().copied().unwrap_or(0.)) / scale;
     (raw / step).round() * step
 }

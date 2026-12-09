@@ -206,6 +206,46 @@ impl Trust {
             Trust::Troll => "troll",
         }
     }
+
+    /// The trust a `$trustClass` key (`known`, `x-tag-known`'s tail) names.
+    pub fn from_key(key: &str) -> Option<Trust> {
+        Some(match key {
+            "untrusted" => Trust::Untrusted,
+            "basic" => Trust::Basic,
+            "known" => Trust::Known,
+            "trusted" => Trust::Trusted,
+            "veteran" => Trust::Veteran,
+            "vip" => Trust::Vip,
+            "troll" => Trust::Troll,
+            _ => return None,
+        })
+    }
+
+    /// The roster trust a `$trustClass` stands for (visitor when unknown).
+    pub fn of_class(class: &str) -> Trust {
+        Trust::from_key(class.strip_prefix("x-tag-").unwrap_or(class)).unwrap_or(Trust::Untrusted)
+    }
+
+    /// `TRUST_COLOR_ENTRIES[*].labelKey`.
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Trust::Untrusted => "view.settings.appearance.user_colors.trust_levels.visitor",
+            Trust::Basic => "view.settings.appearance.user_colors.trust_levels.new_user",
+            Trust::Known => "view.settings.appearance.user_colors.trust_levels.user",
+            Trust::Trusted => "view.settings.appearance.user_colors.trust_levels.known_user",
+            Trust::Veteran => "view.settings.appearance.user_colors.trust_levels.trusted_user",
+            Trust::Vip => "view.settings.appearance.user_colors.trust_levels.vrchat_team",
+            Trust::Troll => "view.settings.appearance.user_colors.trust_levels.nuisance",
+        }
+    }
+
+    /// `TRUST_COLOR_ENTRIES[*].labelKey` by `className` (`x-tag-*` only).
+    pub fn class_label_key(class: &str) -> Option<&'static str> {
+        class
+            .strip_prefix("x-tag-")
+            .and_then(Trust::from_key)
+            .map(Trust::label_key)
+    }
 }
 
 /// A friend record (`FriendRecord` with `$presence`), the fields the side

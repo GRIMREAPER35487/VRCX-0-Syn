@@ -12,7 +12,6 @@
 //! colours).
 
 mod cards;
-mod colour;
 pub(crate) mod requests;
 
 use std::collections::HashMap;
@@ -793,7 +792,7 @@ impl SearchPage {
         let image = image_url(image, 128, &session.endpoint);
         let level = s("$trustLevel").to_string();
         let colour = if session.pref_bool("randomUserColours", false) && !id.is_empty() {
-            colour::name_colour(
+            crate::entity::name_colour::name_colour(
                 &id,
                 theme(cx).is_dark(),
                 session.pref_str("randomUserColourStyle"),

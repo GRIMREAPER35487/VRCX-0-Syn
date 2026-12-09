@@ -253,20 +253,6 @@ pub fn platform_meta(platform: &str) -> (String, Option<&'static str>) {
     }
 }
 
-/// `TRUST_COLOR_ENTRIES[*].labelKey` by `className`.
-pub fn trust_label_key(class: &str) -> Option<&'static str> {
-    Some(match class {
-        "x-tag-untrusted" => "view.settings.appearance.user_colors.trust_levels.visitor",
-        "x-tag-basic" => "view.settings.appearance.user_colors.trust_levels.new_user",
-        "x-tag-known" => "view.settings.appearance.user_colors.trust_levels.user",
-        "x-tag-trusted" => "view.settings.appearance.user_colors.trust_levels.known_user",
-        "x-tag-veteran" => "view.settings.appearance.user_colors.trust_levels.trusted_user",
-        "x-tag-vip" => "view.settings.appearance.user_colors.trust_levels.vrchat_team",
-        "x-tag-troll" => "view.settings.appearance.user_colors.trust_levels.nuisance",
-        _ => return None,
-    })
-}
-
 /// A profile as the table reads it (`PlayerListProfileRecord` after
 /// `normalizeUserRef`).
 #[derive(Clone, Debug, Default)]

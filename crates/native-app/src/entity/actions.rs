@@ -281,3 +281,12 @@ pub fn open_in_game_then(
     })
     .detach();
 }
+
+/// The error's text, or the translated `fallback` when it is empty.
+pub fn error_text(error: &str, fallback: &str, cx: &App) -> String {
+    if error.trim().is_empty() {
+        t(fallback, cx).to_string()
+    } else {
+        error.to_string()
+    }
+}

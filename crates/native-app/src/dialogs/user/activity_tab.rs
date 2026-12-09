@@ -30,6 +30,7 @@ use vrcx_0_native_kit::theme::{radius_lg, theme};
 use super::UserDialog;
 use crate::entity::actions::{toast, toast_at};
 use crate::session::Session;
+use vrcx_0_native_kit::dates::now_ms;
 
 /// A right-click handler.
 type ContextFn = Rc<dyn Fn(&mut App)>;
@@ -98,13 +99,6 @@ fn range_days(period: &str) -> i64 {
 fn utc_offset_minutes() -> i64 {
     use chrono::Offset;
     i64::from(chrono::Local::now().offset().fix().local_minus_utc()) / 60
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// `hourLabel`.

@@ -8,7 +8,7 @@
 //! row is `friend_log_history_delete`.
 
 mod cells;
-mod logic;
+pub(crate) mod logic;
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

@@ -217,4 +217,14 @@ mod tests {
         assert_eq!(hsv_to_rgb(0., 1., 1.), [255, 0, 0]);
         assert_eq!(hsv_to_rgb(1. / 3., 1., 1.), [0, 255, 0]);
     }
+
+    #[test]
+    fn colours_are_stable_per_id() {
+        let a = name_colour("usr_a", true, "classic");
+        assert_eq!(a, name_colour("usr_a", true, "classic"));
+        assert_ne!(
+            name_colour("usr_a", true, "pastel"),
+            name_colour("usr_b", true, "pastel")
+        );
+    }
 }

@@ -9,8 +9,7 @@
 //! `appSocialUnfriendSelection` behind the same confirmation as the TSX.
 
 mod actions;
-mod cells;
-mod colour;
+pub(crate) mod cells;
 mod data;
 pub(crate) mod profile_load;
 mod rows;

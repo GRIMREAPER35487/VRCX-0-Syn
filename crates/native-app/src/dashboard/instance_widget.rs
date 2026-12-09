@@ -20,7 +20,7 @@ use super::model::{active_columns, column_label, Config, INSTANCE_COLUMNS};
 use super::widget::{self, join_compact, Updater};
 use crate::entity::location::{access_label, Location};
 use crate::entity::text::language_name;
-use crate::roster::{locale_compare, Place, Trust};
+use crate::roster::{locale_compare, Place};
 use crate::session::{now_ms, Session};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -225,19 +225,6 @@ fn language_entries(record: &Value) -> Vec<(String, String)> {
         }
     }
     rows
-}
-
-/// `TRUST_COLOR_ENTRIES[*].labelKey` of a roster trust.
-fn trust_label_key(trust: Trust) -> &'static str {
-    match trust {
-        Trust::Untrusted => "view.settings.appearance.user_colors.trust_levels.visitor",
-        Trust::Basic => "view.settings.appearance.user_colors.trust_levels.new_user",
-        Trust::Known => "view.settings.appearance.user_colors.trust_levels.user",
-        Trust::Trusted => "view.settings.appearance.user_colors.trust_levels.known_user",
-        Trust::Veteran => "view.settings.appearance.user_colors.trust_levels.trusted_user",
-        Trust::Vip => "view.settings.appearance.user_colors.trust_levels.vrchat_team",
-        Trust::Troll => "view.settings.appearance.user_colors.trust_levels.nuisance",
-    }
 }
 
 /// `DashboardInstancePlayerRow`.
@@ -484,7 +471,7 @@ impl InstanceWidget {
                 let trust_level = {
                     let own = text_of("$trustLevel");
                     match (own.is_empty(), friend) {
-                        (true, Some(f)) => t(trust_label_key(f.trust), cx).to_string(),
+                        (true, Some(f)) => t(f.trust.label_key(), cx).to_string(),
                         _ => own,
                     }
                 };

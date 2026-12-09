@@ -19,7 +19,6 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use chrono::{Local, NaiveDate, TimeZone};
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString,
     Subscription, Window,
@@ -59,6 +58,7 @@ use crate::entity::text::date_prefs;
 use crate::session::Session;
 
 use self::table_store::TableStore;
+use crate::friend_log::logic::iso_range;
 
 /// `FEED_PAGE_SIZE`.
 const PAGE_SIZE: usize = 80;
@@ -119,26 +119,6 @@ enum Load {
 enum Entry {
     Day(String),
     Row(usize),
-}
-
-/// `toIsoRangeStart` / `toIsoRangeEnd`: a local day's first or last
-/// moment in UTC ISO form.
-fn iso_range(day: &str, end: bool) -> String {
-    let Ok(date) = NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d") else {
-        return String::new();
-    };
-    let time = if end {
-        date.and_hms_milli_opt(23, 59, 59, 999)
-    } else {
-        date.and_hms_opt(0, 0, 0)
-    };
-    time.and_then(|t| Local.from_local_datetime(&t).earliest())
-        .map(|t| {
-            t.with_timezone(&chrono::Utc)
-                .format("%Y-%m-%dT%H:%M:%S%.3fZ")
-                .to_string()
-        })
-        .unwrap_or_default()
 }
 
 pub struct FeedPage {

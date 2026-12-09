@@ -4,6 +4,7 @@
 
 use std::cmp::Ordering;
 
+pub use crate::game_log::rows::{resolve_page_size, sanitize_page_sizes, DEFAULT_PAGE_SIZES};
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use vrcx_0_contracts::friend_log::FriendLogHistoryOutput;
 
@@ -32,9 +33,6 @@ pub const FRIEND_LOG_TYPE_GROUPS: [(&str, [&str; 2]); 3] = [
         ["DisplayName", "TrustLevel"],
     ),
 ];
-
-/// `DEFAULT_PAGE_SIZES`.
-pub const DEFAULT_PAGE_SIZES: [usize; 6] = [10, 15, 20, 25, 50, 100];
 
 /// `FRIEND_HISTORY_PAGE_SIZE`.
 pub const HISTORY_PAGE_SIZE: usize = 80;
@@ -242,50 +240,6 @@ pub fn parse_type_filters(saved: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
-}
-
-/// `sanitizePageSizes`.
-pub fn sanitize_page_sizes(values: &[i64]) -> Vec<usize> {
-    let mut sizes: Vec<usize> = values
-        .iter()
-        .filter(|n| **n > 0 && **n <= 1000)
-        .map(|n| *n as usize)
-        .collect();
-    sizes.sort_unstable();
-    sizes.dedup();
-    if sizes.is_empty() {
-        DEFAULT_PAGE_SIZES.to_vec()
-    } else {
-        sizes
-    }
-}
-
-/// `resolvePageSize`: a size from `sizes`, the nearest to the candidate
-/// when it is not one.
-pub fn resolve_page_size(candidate: i64, sizes: &[usize], fallback: usize) -> usize {
-    let first = sizes.first().copied().unwrap_or(DEFAULT_PAGE_SIZES[0]);
-    let nearest = |value: usize| {
-        sizes
-            .iter()
-            .copied()
-            .reduce(|prev, size| {
-                if size.abs_diff(value) < prev.abs_diff(value) {
-                    size
-                } else {
-                    prev
-                }
-            })
-            .unwrap_or(first)
-    };
-    if candidate > 0 {
-        let c = candidate as usize;
-        return if sizes.contains(&c) { c } else { nearest(c) };
-    }
-    if sizes.contains(&fallback) {
-        fallback
-    } else {
-        nearest(fallback)
-    }
 }
 
 #[cfg(test)]

@@ -22,9 +22,11 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::{s, UserDialog};
+use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::friend_actions;
+use crate::entity::json::is_vrc_plus;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::recent_action::{self, Action as RecentAction};
 use crate::roster::Place;
@@ -75,14 +77,6 @@ fn label(d: &UserDialog) -> String {
     match s(d.profile.as_ref(), "displayName") {
         "" => d.user_id.clone(),
         name => name.to_string(),
-    }
-}
-
-fn error_text(error: &str, fallback: &str, cx: &App) -> String {
-    if error.trim().is_empty() {
-        t(fallback, cx).to_string()
-    } else {
-        error.to_string()
     }
 }
 
@@ -996,17 +990,6 @@ pub(super) fn save_self_setting(
         let _ = weak.update(cx, finish);
     })
     .detach();
-}
-
-/// `isLocalUserVrcPlusSupporter`: `$isVRCPlus` or the `system_supporter` tag.
-fn is_vrc_plus(user: &Value) -> bool {
-    user.get("$isVRCPlus")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || user
-            .get("tags")
-            .and_then(Value::as_array)
-            .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("system_supporter")))
 }
 
 /// `InviteContext`, as `buildInviteContext({ requireCurrentUser: true })`

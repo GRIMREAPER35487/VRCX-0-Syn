@@ -12,6 +12,7 @@ use gpui::{App, Context, Window};
 use super::model::{tag_patch_entries, Action, Avatar, Tag};
 use super::{current_avatar_id, tags_dialog, Host, MyAvatarsPage};
 use crate::dialogs::avatar::{self as avatar_dialog, Saved};
+use crate::entity::actions::error_text;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 
@@ -49,15 +50,6 @@ async fn save_call(h: Host, avatar_id: String, params: Value) -> Result<Value, S
 enum Editor {
     Details,
     ContentTags,
-}
-
-/// An error's text, or the fallback when it has none.
-fn error_text(error: &str, fallback: &str, cx: &App) -> String {
-    if error.trim().is_empty() {
-        t(fallback, cx).to_string()
-    } else {
-        error.to_string()
-    }
 }
 
 impl MyAvatarsPage {

@@ -42,6 +42,7 @@ use crate::entity::group_event::{
 };
 use crate::entity::text::date_prefs;
 use crate::entity::user::image_url;
+use vrcx_0_native_kit::dates::now_ms;
 
 /// `COLLAPSED_CHIP_COUNT`.
 const COLLAPSED_CHIP_COUNT: usize = 7;
@@ -369,10 +370,6 @@ impl GroupDialog {
 }
 
 // ------------------------------------------------------------ Event format
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
 
 /// `eventTimeMs`: 0 when invalid.
 fn event_time_ms(value: &str) -> i64 {

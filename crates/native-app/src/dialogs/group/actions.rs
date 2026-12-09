@@ -26,19 +26,11 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::{fetch_group, response_json, s, Collection, GroupDialog, DIALOG_ID};
+use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
 
 type Host = Arc<DesktopRuntimeHostState>;
-
-/// `error.message`, else the fallback key's text.
-fn error_text(error: &str, fallback: &str, cx: &App) -> String {
-    if error.trim().is_empty() {
-        t(fallback, cx).to_string()
-    } else {
-        error.to_string()
-    }
-}
 
 /// Sets `actionStatus` when idle; false when something is running.
 fn begin(this: &Entity<GroupDialog>, status: &str, cx: &mut App) -> bool {

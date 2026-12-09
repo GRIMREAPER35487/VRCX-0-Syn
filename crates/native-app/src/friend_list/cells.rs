@@ -10,8 +10,8 @@ use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
-use super::colour::name_colour;
 use super::rows::FriendRow;
+use crate::entity::name_colour::name_colour;
 use crate::entity::text::{language_name, TimestampText};
 use crate::entity::user::{image_url, status_dot, trust_color, user_status_dot, DotVariant};
 use crate::roster::Trust;
@@ -21,7 +21,7 @@ use crate::session::Session;
 pub const EMPTY: &str = "\u{2014}";
 
 /// The avatar's size: `--vrcx-0-table-row-height - 1rem`.
-fn avatar_size(session: &Entity<Session>, cx: &App) -> f32 {
+pub fn avatar_size(session: &Entity<Session>, cx: &App) -> f32 {
     if session.read(cx).pref_str("tableDensity") == "compact" {
         16.
     } else {
@@ -103,39 +103,12 @@ pub fn display_name(row: &FriendRow, session: &Entity<Session>, cx: &App) -> Any
         .into_any_element()
 }
 
-/// The roster trust a `$trustClass` stands for.
-fn trust_of_class(class: &str) -> Trust {
-    match class.strip_prefix("x-tag-").unwrap_or(class) {
-        "basic" => Trust::Basic,
-        "known" => Trust::Known,
-        "trusted" => Trust::Trusted,
-        "veteran" => Trust::Veteran,
-        "vip" => Trust::Vip,
-        "troll" => Trust::Troll,
-        _ => Trust::Untrusted,
-    }
-}
-
-/// `$trustClass`'s label when the record carries no `$trustLevel`.
-fn trust_label_key(class: &str) -> Option<&'static str> {
-    Some(match class {
-        "x-tag-untrusted" => "view.settings.appearance.user_colors.trust_levels.visitor",
-        "x-tag-basic" => "view.settings.appearance.user_colors.trust_levels.new_user",
-        "x-tag-known" => "view.settings.appearance.user_colors.trust_levels.user",
-        "x-tag-trusted" => "view.settings.appearance.user_colors.trust_levels.known_user",
-        "x-tag-veteran" => "view.settings.appearance.user_colors.trust_levels.trusted_user",
-        "x-tag-vip" => "view.settings.appearance.user_colors.trust_levels.vrchat_team",
-        "x-tag-troll" => "view.settings.appearance.user_colors.trust_levels.nuisance",
-        _ => return None,
-    })
-}
-
 /// The label the rank column shows and sorts by.
 pub fn rank_label(row: &FriendRow, cx: &App) -> String {
     if !row.trust_level.is_empty() {
         return row.trust_level.clone();
     }
-    match trust_label_key(&row.trust_class) {
+    match Trust::class_label_key(&row.trust_class) {
         Some(key) => t(key, cx).to_string(),
         None => String::new(),
     }
@@ -146,7 +119,7 @@ pub fn rank(row: &FriendRow, session: &Entity<Session>, cx: &App) -> AnyElement 
     let colour = (!row.trust_class.is_empty()).then(|| {
         trust_color(
             row.trust
-                .unwrap_or_else(|| trust_of_class(&row.trust_class)),
+                .unwrap_or_else(|| Trust::of_class(&row.trust_class)),
             &session.read(cx).preferences,
         )
     });

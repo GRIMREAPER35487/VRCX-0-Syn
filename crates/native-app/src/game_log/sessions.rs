@@ -41,6 +41,7 @@ use crate::entity::hover_card::UserHoverCard;
 use crate::entity::text::{date_prefs, TimestampText};
 use crate::entity::user::{affinity_badge, image_url};
 use crate::session::Session;
+use vrcx_0_native_kit::dates::now_ms;
 
 /// `FACEPILE_AVATAR_LIMIT`.
 const FACEPILE_LIMIT: usize = 5;
@@ -764,13 +765,6 @@ fn header(
                 .child(meta.join(" \u{b7} ")),
         )
         .into_any_element()
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 thread_local! {

@@ -28,8 +28,10 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 use super::model::{self, field, Row};
 use super::{NotificationsPage, NOTIFICATION_LIST_LOAD_LIMIT};
 use crate::dialogs::invite_messages::pick::{OnUse, PickOptions};
+use crate::entity::actions::error_text;
 use crate::entity::actions::{self as entity_actions, toast, AvatarTarget, WorldTarget};
 use crate::entity::friend_actions;
+use crate::entity::json::is_vrc_plus;
 use crate::entity::modal::{confirm, Confirm};
 use crate::roster::Place;
 
@@ -61,15 +63,6 @@ fn unwrap_outcome(outcome: NotificationActionOutcome) -> Result<(), String> {
             .filter(|e| !e.is_empty())
             .unwrap_or_else(|| "Notification local update failed.".into())),
         _ => Ok(()),
-    }
-}
-
-/// `error instanceof Error ? error.message : t(fallback)`.
-fn error_text(error: &str, fallback: &str, cx: &App) -> String {
-    if error.trim().is_empty() {
-        t(fallback, cx).to_string()
-    } else {
-        error.to_string()
     }
 }
 
@@ -729,17 +722,6 @@ pub(super) fn accept_request_invite(page: &Page, row: Rc<Row>, window: &mut Wind
     );
 }
 
-/// `isLocalUserVrcPlusSupporter`: `$isVRCPlus` or the `system_supporter` tag.
-fn is_vrc_plus_supporter(user: &Value) -> bool {
-    user.get("$isVRCPlus")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || user
-            .get("tags")
-            .and_then(Value::as_array)
-            .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("system_supporter")))
-}
-
 /// `sendInviteResponseWithMessage` then the page's `InviteMessageDialog`:
 /// the picker lists the user's `message_type` templates; using one sends
 /// that reply (`sendInviteResponseSlot`, `appNotificationInviteResponseSend`)
@@ -757,7 +739,7 @@ pub(super) fn send_invite_response_with_message(
             (
                 p.session.clone(),
                 s.user_id.to_string(),
-                is_vrc_plus_supporter(&s.current_user),
+                is_vrc_plus(&s.current_user),
             )
         })
         .ok()

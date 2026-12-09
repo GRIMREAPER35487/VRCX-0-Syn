@@ -6,6 +6,7 @@
 
 use std::future::Future;
 
+pub use crate::entity::json::is_vrc_plus;
 use serde_json::{json, Value};
 
 // ------------------------------------------------------------ Tabs
@@ -537,17 +538,6 @@ pub fn merge_current_user_media_fields(user: &mut Value, profile: &Value) {
             user.insert(key.into(), value);
         }
     }
-}
-
-/// `isVrcPlusSupporter`: `$isVRCPlus` or the `system_supporter` tag.
-pub fn is_vrc_plus(user: &Value) -> bool {
-    user.get("$isVRCPlus")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || user
-            .get("tags")
-            .and_then(Value::as_array)
-            .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("system_supporter")))
 }
 
 // ------------------------------------------------------------ Prints

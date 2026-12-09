@@ -5,6 +5,7 @@
 
 use std::rc::Rc;
 
+use crate::entity::json::s;
 use gpui::{div, prelude::*, AnyElement, App, Entity, Hsla, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::icon;
@@ -40,13 +41,6 @@ pub struct HeaderInput<'a> {
     pub capacity: Option<i64>,
     pub description_open: bool,
     pub on_toggle_description: ToggleFn,
-}
-
-fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
-    v.and_then(|v| v.get(k))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
 }
 
 /// `getWorldImage`: the thumbnail (else the image) at 256.

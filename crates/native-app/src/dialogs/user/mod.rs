@@ -45,10 +45,8 @@ mod supplemental;
 pub(crate) mod vrchat_account;
 mod worlds_tab;
 
-use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, Pixels, SharedString, Size, Subscription,
-    Window,
-};
+pub(super) use crate::entity::json::s;
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, spinner};
 use vrcx_0_native_kit::entity_dialog::{
@@ -73,21 +71,6 @@ pub(super) const OWNER_USER_ID: &str = "usr_63f57413-1470-4703-b655-50b7c0845414
 /// report).
 const DIALOG_ID: &str = "user-dialog";
 
-/// `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)]`.
-fn dialog_width(viewport: Size<Pixels>) -> f32 {
-    let vw = f32::from(viewport.width);
-    if vw >= 640. {
-        (vw * 0.96).min(1152.)
-    } else {
-        vw - 32.
-    }
-}
-
-/// `max-h-[90vh]`, as a fixed height.
-fn dialog_height(viewport: Size<Pixels>) -> f32 {
-    (f32::from(viewport.height) * 0.9).max(200.)
-}
-
 /// `openUserDialog({ userId, title })`.
 pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut App) {
     let user_id = user_id.trim().to_string();
@@ -110,7 +93,10 @@ pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut Ap
     let active = user_id.clone();
     let view = cx.new(|cx| UserDialog::new(user_id, title, session, cx));
     let id = active.clone();
-    let mut spec = super::host::DialogSpec::panel(dialog_width, dialog_height);
+    let mut spec = super::host::DialogSpec::panel(
+        super::host::entity_dialog_width,
+        super::host::entity_dialog_height,
+    );
     spec.on_close = Some(Box::new(move |_, cx| {
         // A replaced dialog's close must not clear the newer one's id.
         if cx.try_global::<ActiveUser>().is_some_and(|a| a.0 == id) {
@@ -238,13 +224,6 @@ pub(super) struct Relationship {
     pub row_id: i64,
     pub unfriend: bool,
     pub created_at: String,
-}
-
-pub(super) fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
-    v.and_then(|v| v.get(k))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
 }
 
 pub(super) fn b(v: Option<&Value>, k: &str) -> bool {

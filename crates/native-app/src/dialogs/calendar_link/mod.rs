@@ -28,6 +28,7 @@ use crate::entity::actions::toast;
 use crate::entity::text::date_prefs;
 use crate::entity::AppSession;
 use crate::session::Session;
+use vrcx_0_native_kit::dates::now_ms;
 
 const ID: &str = "instance-calendar-link-dialog";
 
@@ -260,10 +261,6 @@ impl CalendarLinkDialog {
         })
         .detach();
     }
-}
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 impl Render for CalendarLinkDialog {

@@ -22,7 +22,9 @@ use super::actions::{self, WorldTarget};
 use super::decorations::{profile_avatar_frame, profile_effect, profile_nameplate};
 use super::location::Location;
 use super::user::{image_url, status_dot, trust_color, user_status_dot, DotVariant, StatusDot};
+use crate::entity::json::s;
 use crate::roster::{status_of, Friend, Kind, Place, Presence, Trust};
+use crate::session::now_ms;
 use crate::session::Session;
 
 // ------------------------------------------------------------ Model
@@ -84,19 +86,6 @@ fn status_label_key(presence: &Presence, status: &str) -> &'static str {
     }
 }
 
-/// `TRUST_COLOR_ENTRIES[*].labelKey`.
-fn trust_label_key(trust: Trust) -> &'static str {
-    match trust {
-        Trust::Untrusted => "view.settings.appearance.user_colors.trust_levels.visitor",
-        Trust::Basic => "view.settings.appearance.user_colors.trust_levels.new_user",
-        Trust::Known => "view.settings.appearance.user_colors.trust_levels.user",
-        Trust::Trusted => "view.settings.appearance.user_colors.trust_levels.known_user",
-        Trust::Veteran => "view.settings.appearance.user_colors.trust_levels.trusted_user",
-        Trust::Vip => "view.settings.appearance.user_colors.trust_levels.vrchat_team",
-        Trust::Troll => "view.settings.appearance.user_colors.trust_levels.nuisance",
-    }
-}
-
 /// `resolveTrust` for a profile from the API: its `tags` and
 /// `developerType` (`computeTrustLevel`), or the roster's flags.
 fn profile_trust(profile: &Value) -> Trust {
@@ -155,13 +144,6 @@ pub struct CardModel {
     pub tag: String,
     pub is_real_instance: bool,
     pub is_traveling: bool,
-}
-
-fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
-    v.and_then(|v| v.get(k))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
 }
 
 /// The model from the roster's friend (`seed`), the fetched profile, and
@@ -702,13 +684,6 @@ impl RenderOnce for UserHoverCard {
     }
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.)
-}
-
 /// `NoteLine`.
 fn note_line(icon_name: &str, label: SharedString, text: String, p: &Palette) -> AnyElement {
     div()
@@ -849,7 +824,7 @@ fn card_content(
         String::new()
     };
     let name_color = trust_color(model.trust, &prefs);
-    let trust_label = t(trust_label_key(model.trust), cx);
+    let trust_label = t(model.trust.label_key(), cx);
     let status_text = if model.status_key.is_empty() {
         SharedString::default()
     } else {

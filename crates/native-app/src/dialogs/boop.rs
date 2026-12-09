@@ -28,6 +28,7 @@ use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use vrcx_0_native_kit::tile::{tile_check, TileShell};
 
 use crate::entity::actions::toast;
+use crate::entity::json::is_vrc_plus;
 use crate::entity::user::image_url;
 use crate::entity::AppSession;
 use crate::session::Session;
@@ -379,18 +380,6 @@ struct BoopDialog {
     recent: Rows,
     custom: Rows,
     inventory: Rows,
-}
-
-/// `isLocalUserVrcPlusSupporter`: `$isVRCPlus` or the `system_supporter`
-/// tag.
-fn is_vrc_plus(user: &Value) -> bool {
-    user.get("$isVRCPlus")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || user
-            .get("tags")
-            .and_then(Value::as_array)
-            .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("system_supporter")))
 }
 
 impl BoopDialog {

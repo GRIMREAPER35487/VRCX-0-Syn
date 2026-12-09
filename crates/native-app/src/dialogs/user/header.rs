@@ -35,13 +35,7 @@ use crate::entity::recent_action::Action as RecentAction;
 use crate::entity::text::date_prefs;
 use crate::entity::user::{image_url, status_dot, user_status_dot, DotVariant};
 use crate::roster::{status_of, Kind};
-
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(0.)
-}
+use crate::session::now_ms;
 
 /// `compactUserId`.
 pub(super) fn compact_user_id(id: &str) -> String {

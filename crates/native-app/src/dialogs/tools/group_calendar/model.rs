@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{Datelike, Local, NaiveDate};
 use serde_json::Value;
+pub use vrcx_0_native_kit::dates::now_ms;
 use vrcx_0_native_kit::dates::{calendar_date_key, parse_date};
 
 pub use crate::entity::group_event::{
@@ -17,10 +18,6 @@ pub use crate::entity::group_event::{
 
 /// `DATE_KEY_FORMAT`.
 const DATE_KEY_FORMAT: &str = "%Y-%m-%d";
-
-pub fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
 
 // ------------------------------------------------------------ Date keys
 

@@ -19,22 +19,13 @@ use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::{s, UserDialog};
 use crate::entity::actions::open_user;
+use crate::entity::json::first_text;
 use crate::entity::user::{image_url, status_dot, trust_color, UserListItem};
 use crate::roster::{trust_of, Friend, Kind, LocationTime, Place, Trust};
 
 /// `hasGroupIdPrefix`.
 pub(super) fn is_group_id(id: &str) -> bool {
     id.trim().starts_with("grp_")
-}
-
-/// The first non-empty text, trimmed (`a || b || c` over strings).
-fn first_text<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
-    values
-        .into_iter()
-        .map(str::trim)
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
-        .to_string()
 }
 
 /// `resolveOwnerId`: the owner (or creator, user or group) a record names,

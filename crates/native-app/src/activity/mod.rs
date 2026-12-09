@@ -45,6 +45,7 @@ use self::model::{
 };
 use crate::entity::text::date_prefs;
 use crate::session::Session;
+pub(super) use vrcx_0_native_kit::dates::now_ms;
 
 /// What the overview was loaded for (`useActivityPageResource`'s inputs).
 pub(super) type OverviewKey = (String, i64, Option<i64>, ActivityCompanionOrder);
@@ -534,10 +535,6 @@ pub(super) fn naive_ms(time: NaiveDateTime) -> i64 {
         }
         chrono::LocalResult::None => time.and_utc().timestamp_millis(),
     }
-}
-
-pub(super) fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
 }
 
 impl Render for ActivityPage {

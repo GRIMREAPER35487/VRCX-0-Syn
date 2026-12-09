@@ -8,7 +8,7 @@
 //! `queryGameLog` is `GameLogQuery::{LookupRows, SearchRows,
 //! RowsByLocation}`, `queryLatestSessions` is the sessions query.
 
-mod rows;
+pub(crate) mod rows;
 mod sessions;
 mod table;
 

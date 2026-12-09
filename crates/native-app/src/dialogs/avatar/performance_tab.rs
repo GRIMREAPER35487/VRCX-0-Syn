@@ -326,7 +326,7 @@ fn stat_grid(facts: Vec<Fact>, two_columns: bool, cx: &App) -> AnyElement {
 /// Is the content wide enough for two columns (`@2xl/performance`)?
 fn two_columns(window: &Window) -> bool {
     let viewport = css_size(window.viewport_size());
-    let dialog = super::dialog_width(viewport);
+    let dialog = crate::dialogs::host::entity_dialog_width(viewport);
     // Beside the rail (20rem and the gap) when the layout is wide; the
     // dialog's padding and the tab panel's inset either way.
     let content = if f32::from(viewport.width) >= 880. {

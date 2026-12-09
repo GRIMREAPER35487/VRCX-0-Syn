@@ -31,6 +31,7 @@ use super::{response_json, s, GroupDialog};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
+use vrcx_0_native_kit::dates::now_ms;
 
 const DIALOG_ID: &str = "group-event-editor";
 const I18N: &str = "dialog.group_event_edit";
@@ -66,10 +67,6 @@ const ENDS: [RepeatEnd; 3] = [
     RepeatEnd::AfterOccurrences,
     RepeatEnd::AfterDate,
 ];
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
 
 /// `Number(value)`: an empty field is 0, text that is not a number NaN.
 fn number(value: &str) -> f64 {

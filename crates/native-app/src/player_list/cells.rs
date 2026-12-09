@@ -12,27 +12,19 @@ use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Side};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
-use super::colour::name_colour;
 use super::mutuals::Mutuals;
-use super::rows::{trust_label_key, Row};
+use super::rows::Row;
 use crate::entity::hover_card::UserHoverCard;
+use crate::entity::name_colour::name_colour;
 use crate::entity::text::language_name;
 use crate::entity::user::{status_dot, trust_color, user_status_dot, DotVariant, StatusDot};
+use crate::friend_list::cells::avatar_size;
 use crate::mutual_graph::community::{hsla as mutual_hsla, GraphTheme};
 use crate::roster::{Presence, Trust};
 use crate::session::Session;
 
 /// `DATA_TABLE_EMPTY_VALUE`.
 const EMPTY: &str = "\u{2014}";
-
-/// The avatar's size: `--vrcx-0-table-row-height - 1rem`.
-fn avatar_size(session: &Entity<Session>, cx: &App) -> f32 {
-    if session.read(cx).pref_str("tableDensity") == "compact" {
-        16.
-    } else {
-        24.
-    }
-}
 
 /// `AvatarCell`.
 pub fn avatar(row: &Row, session: &Entity<Session>, cx: &App) -> AnyElement {
@@ -105,28 +97,15 @@ pub fn display_name(row: &Row, session: &Entity<Session>, cx: &App) -> AnyElemen
     .into_any_element()
 }
 
-/// The roster trust a `$trustClass` stands for.
-fn trust_of_class(class: &str) -> Trust {
-    match class.strip_prefix("x-tag-").unwrap_or(class) {
-        "basic" => Trust::Basic,
-        "known" => Trust::Known,
-        "trusted" => Trust::Trusted,
-        "veteran" => Trust::Veteran,
-        "vip" => Trust::Vip,
-        "troll" => Trust::Troll,
-        _ => Trust::Untrusted,
-    }
-}
-
 /// The `rank` cell: the trust label in the trust colour.
 pub fn rank(row: &Row, session: &Entity<Session>, cx: &App) -> AnyElement {
-    let label = match trust_label_key(&row.trust_class) {
+    let label = match Trust::class_label_key(&row.trust_class) {
         Some(key) => t(key, cx).to_string(),
         None => row.trust_level.clone(),
     };
     let colour = (!row.trust_class.is_empty()).then(|| {
         trust_color(
-            trust_of_class(&row.trust_class),
+            Trust::of_class(&row.trust_class),
             &session.read(cx).preferences,
         )
     });

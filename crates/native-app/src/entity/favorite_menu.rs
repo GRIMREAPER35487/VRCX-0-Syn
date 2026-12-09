@@ -22,7 +22,6 @@ use std::sync::Arc;
 use gpui::{div, prelude::*, App, Context, ElementId, Entity, Global, SharedString, Window};
 use serde_json::{json, Map, Value};
 use vrcx_0_application::favorites::{FavoriteRemoteAddInput, FavoriteRemoteDeleteInput};
-use vrcx_0_contracts::vrchat_api::VrchatResponse;
 use vrcx_0_contracts::VrchatFavoriteType;
 use vrcx_0_core::FavoriteEntityKind;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
@@ -34,6 +33,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 use super::actions::EntityActions;
 use super::hover_card::AppSession;
 use super::modal::{prompt, Prompt};
+use crate::entity::json::response_json;
 use crate::session::Session;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -180,28 +180,6 @@ fn resolve_remote_group(record: &Value, groups: &[Value]) -> Option<usize> {
     groups
         .iter()
         .position(|g| candidates.contains(&field(g, "key")))
-}
-
-/// The body of a VRChat response, or the failure `unwrapVrchatResponse`
-/// throws (the API's own message when it sent one).
-fn response_json(response: &VrchatResponse, fallback: &str) -> Result<Value, String> {
-    let json = serde_json::from_str::<Value>(&response.data).ok();
-    let api_error = json
-        .as_ref()
-        .and_then(|j| j.get("error"))
-        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&response.status) && api_error.is_none() {
-        return Ok(json.unwrap_or(Value::Null));
-    }
-    let message = api_error
-        .and_then(|e| {
-            e.as_str()
-                .map(str::to_string)
-                .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
-        })
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| fallback.to_string());
-    Err(message)
 }
 
 /// `toast.add({ type, title, description })`.

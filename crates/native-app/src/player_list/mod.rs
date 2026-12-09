@@ -9,7 +9,6 @@
 //! mutual-friends column and its scan are in [`mutuals`].
 
 mod cells;
-mod colour;
 mod header;
 mod mutuals;
 mod rows;

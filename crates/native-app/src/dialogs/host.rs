@@ -429,3 +429,20 @@ fn ring(p: &vrcx_0_native_kit::theme::Palette) -> Vec<BoxShadow> {
         },
     ]
 }
+
+/// The entity dialogs' (avatar, group, user, world) width.
+/// `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)]`.
+pub fn entity_dialog_width(viewport: Size<Pixels>) -> f32 {
+    let vw = f32::from(viewport.width);
+    if vw >= 640. {
+        (vw * 0.96).min(1152.)
+    } else {
+        vw - 32.
+    }
+}
+
+/// The entity dialogs' height.
+/// `max-h-[90vh]`, as a fixed height.
+pub fn entity_dialog_height(viewport: Size<Pixels>) -> f32 {
+    (f32::from(viewport.height) * 0.9).max(200.)
+}

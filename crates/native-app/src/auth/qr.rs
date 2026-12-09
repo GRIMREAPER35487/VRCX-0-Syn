@@ -21,6 +21,7 @@ use vrcx_0_native_kit::theme::{radius_lg, text, theme, Palette};
 
 use super::view::panel;
 use super::{calls, Busy, LoginPage};
+use vrcx_0_native_kit::dates::now_ms;
 
 /// `QrLoginView`.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,13 +53,6 @@ fn format_remaining(seconds: i64) -> String {
 /// `secondsUntil`: `expires_at` and `now_ms` are in milliseconds.
 fn seconds_until(expires_at: i64, now_ms: i64) -> i64 {
     ((expires_at - now_ms) as f64 / 1000.).ceil().max(0.) as i64
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// `Alert` with its icon: a `size-4` icon beside an optional title and the

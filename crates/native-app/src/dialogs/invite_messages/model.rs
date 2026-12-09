@@ -3,9 +3,10 @@
 //! save check and the translator's draft logic. No UI here.
 // Send-dialog helpers: used once `pick` has callers.
 
+pub(crate) use crate::entity::json::response_json;
+use crate::entity::json::truthy;
 use chrono::DateTime;
 use serde_json::Value;
-use vrcx_0_contracts::vrchat_api::VrchatResponse;
 use vrcx_0_contracts::vrchat_requests::InviteMessageType;
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 
@@ -51,17 +52,6 @@ pub(crate) struct InviteMessageUse {
     pub row: InviteMessageRow,
     /// The attached image, base64 (`imageData`); empty for none.
     pub image_data: String,
-}
-
-/// JavaScript's truthiness of a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0. && !f.is_nan()),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
 }
 
 /// `String(value)` for the JSON scalars a record carries.
@@ -190,28 +180,6 @@ pub(crate) fn requires_message(message_type: InviteMessageType) -> bool {
     )
 }
 
-/// `unwrapVrchatResponse`: the body of a VRChat response, or the API's own
-/// message (else `fallback`).
-pub(crate) fn response_json(response: &VrchatResponse, fallback: &str) -> Result<Value, String> {
-    let json = serde_json::from_str::<Value>(&response.data).ok();
-    let api_error = json
-        .as_ref()
-        .and_then(|j| j.get("error"))
-        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&response.status) && api_error.is_none() {
-        return Ok(json.unwrap_or(Value::Null));
-    }
-    let message = api_error
-        .and_then(|e| {
-            e.as_str()
-                .map(str::to_string)
-                .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
-        })
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| fallback.to_string());
-    Err(message)
-}
-
 /// What `saveInviteMessage` decides before it calls the API.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum SaveCheck {
@@ -312,6 +280,7 @@ pub(crate) fn js_length(text: &str) -> usize {
 mod tests {
     use super::*;
     use serde_json::json;
+    use vrcx_0_contracts::vrchat_api::VrchatResponse;
 
     #[test]
     fn rows_read_every_shape_the_api_answers_with() {

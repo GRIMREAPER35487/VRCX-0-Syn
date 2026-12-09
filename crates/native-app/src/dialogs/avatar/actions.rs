@@ -12,6 +12,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::{s, AvatarDialog, GalleryLoad, DIALOG_ID};
+pub(super) use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::modal::{confirm, Confirm};
@@ -57,15 +58,6 @@ where
         let _ = weak.update(cx, |d, cx| done(result, d, cx));
     })
     .detach();
-}
-
-/// The error's text, or the translated `fallback` when it is empty.
-pub(super) fn error_text(error: &str, fallback: &str, cx: &App) -> String {
-    if error.trim().is_empty() {
-        t(fallback, cx).to_string()
-    } else {
-        error.to_string()
-    }
 }
 
 /// `avatar.name || avatar.id`.

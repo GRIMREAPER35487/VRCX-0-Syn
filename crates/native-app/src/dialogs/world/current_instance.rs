@@ -13,6 +13,7 @@ use vrcx_0_application::social::VrchatGroupProfileInput;
 use vrcx_0_core::vrchat_ids::is_group_id;
 
 use super::{response_json, s, WorldDialog};
+use crate::entity::json::first_text;
 
 /// `ownerUser` / `ownerGroup`: the instance's owner and its record.
 #[derive(Clone, Debug, PartialEq)]
@@ -42,16 +43,6 @@ pub(super) struct Live {
 pub(super) fn is_instance_location(target: &str) -> bool {
     let place = crate::roster::Place::parse(target);
     place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty()
-}
-
-/// `firstText`: the first non-blank text.
-fn first_text<'a>(values: impl IntoIterator<Item = &'a str>) -> String {
-    values
-        .into_iter()
-        .map(str::trim)
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
-        .to_string()
 }
 
 /// `firstRecord`: the first object at these keys of `instance`.

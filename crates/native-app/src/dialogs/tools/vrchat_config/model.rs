@@ -2,6 +2,7 @@
 //! the form's field reads, the resolution keys and the save normalisation;
 //! plus `VRChatScreenshotResolutions` / `VRChatCameraResolutions`.
 
+use crate::entity::json::truthy;
 use serde_json::{Map, Number, Value};
 
 /// `VrchatConfig`: every key VRChat knows (or will), kept as it was read.
@@ -161,17 +162,6 @@ pub fn apply_resolution(config: &mut VrchatConfig, key_prefix: &str, value: Opti
     let height = size(parts.next());
     config.insert(width_key, width);
     config.insert(height_key, height);
-}
-
-/// JavaScript truthiness of a JSON value.
-fn truthy(value: &Value) -> bool {
-    match value {
-        Value::Null => false,
-        Value::Bool(b) => *b,
-        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0. && !f.is_nan()),
-        Value::String(s) => !s.is_empty(),
-        _ => true,
-    }
 }
 
 /// `Number.parseInt(text, 10)`: leading whitespace, a sign, then digits.

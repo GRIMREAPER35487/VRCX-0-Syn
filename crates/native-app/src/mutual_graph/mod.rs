@@ -26,17 +26,17 @@ mod label_placement;
 mod layout;
 pub mod model;
 mod panels;
+mod stage;
 pub mod strangers;
 mod view;
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, prelude::*, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription, Window,
+    canvas, div, prelude::*, App, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ScrollEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
@@ -55,9 +55,9 @@ use self::model::{
     normalize_ids, FriendInfo, Graph, LayoutKey, LayoutSettings, PickerOption, Snapshot,
     ViewFilters, EXCLUDED_FRIENDS_KEY, LAYOUT_DEFAULTS, MIN_DEGREE_MAX, MIN_DEGREE_MIN,
 };
+use self::stage::Stage;
 use self::view::{
-    choose_labels, hit_test, lit_set, node_look, paint_stage, Camera, Frame, Scene, Transition,
-    HOVER_ENTER_MS, HOVER_LEAVE_MS, SELECTION_MS,
+    choose_labels, lit_set, node_look, paint_stage, Camera, Frame, Scene, Transition, SELECTION_MS,
 };
 use crate::entity::actions::{open_user, toast};
 use crate::entity::modal::{confirm, Confirm};
@@ -112,15 +112,6 @@ enum Slot {
     MinDegree,
 }
 
-/// A pointer press on the stage.
-struct Drag {
-    last: (f64, f64),
-    start: (f64, f64),
-    moved: bool,
-    node: Option<usize>,
-    clicks: usize,
-}
-
 /// A layout's input that decides whether a new layout is needed.
 #[derive(Clone, PartialEq)]
 struct LayoutKeyed {
@@ -166,13 +157,8 @@ pub struct MutualGraphPage {
     // Selection and the stage.
     selected: Option<String>,
     refreshing: String,
-    camera: Camera,
-    hovered: Option<usize>,
-    pointer_over: bool,
-    hover: Transition,
+    stage: Stage,
     selection: Transition,
-    drag: Option<Drag>,
-    stage_bounds: Rc<Cell<Bounds<Pixels>>>,
     // Chrome.
     search: Entity<InputState>,
     exclude_search: Entity<InputState>,
@@ -240,13 +226,8 @@ impl MutualGraphPage {
             starting: false,
             selected: None,
             refreshing: String::new(),
-            camera: Camera::fitted((0., 0., 1., 1.)),
-            hovered: None,
-            pointer_over: false,
-            hover: Transition::new(0.),
+            stage: Stage::new(),
             selection: Transition::new(0.),
-            drag: None,
-            stage_bounds: Rc::new(Cell::new(Bounds::default())),
             search,
             exclude_search,
             exclude_query: String::new(),
@@ -280,7 +261,7 @@ impl MutualGraphPage {
         if user_id != self.user_id {
             self.user_id = user_id;
             self.selected = None;
-            self.hovered = None;
+            self.stage.hovered = None;
             self.refreshing.clear();
             self.last_handled_run = 0;
             self.reload_snapshot(String::new(), self.user_id.clone(), cx);
@@ -421,9 +402,7 @@ impl MutualGraphPage {
                 self.selection.run(0., 0., Instant::now());
             }
         }
-        self.hovered = None;
-        self.pointer_over = false;
-        self.hover.run(0., 0., Instant::now());
+        self.stage.reset_hover();
 
         if self.filtered.nodes.is_empty() {
             self.layout_generation += 1;
@@ -496,11 +475,9 @@ impl MutualGraphPage {
                     &page.layout,
                 )));
                 page.layout_keyed = Some(keyed);
-                page.hovered = None;
-                page.pointer_over = false;
-                page.hover.run(0., 0., Instant::now());
+                page.stage.reset_hover();
                 if let Some(scene) = &page.scene {
-                    page.camera = Camera::fitted(scene.bounds);
+                    page.stage.camera = Camera::fitted(scene.bounds);
                 }
                 cx.notify();
             });
@@ -909,37 +886,8 @@ impl MutualGraphPage {
 
     // ------------------------------------------------------------- Stage
 
-    fn stage_size(&self) -> (f64, f64) {
-        let b = self.stage_bounds.get();
-        (f64::from(css(b.size.width)), f64::from(css(b.size.height)))
-    }
-
-    /// A window position relative to the stage.
-    fn stage_point(&self, position: gpui::Point<Pixels>) -> (f64, f64) {
-        let b = self.stage_bounds.get();
-        (
-            f64::from(css(position.x - b.origin.x)),
-            f64::from(css(position.y - b.origin.y)),
-        )
-    }
-
-    fn hit(&self, point: (f64, f64)) -> Option<usize> {
-        let scene = self.scene.as_ref()?;
-        let (w, h) = self.stage_size();
-        let projection = self.camera.projection(scene.bounds, w, h);
-        hit_test(scene, &projection, point, |i| scene.sizes[i] + 1.)
-    }
-
     fn on_mouse_down(&mut self, e: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let point = self.stage_point(e.position);
-        let node = self.hit(point);
-        self.drag = Some(Drag {
-            last: point,
-            start: point,
-            moved: false,
-            node,
-            clicks: e.click_count,
-        });
+        let node = self.stage.press(self.scene.as_deref(), e);
         // `doubleClickNode`: opens the user.
         if e.click_count == 2 {
             if let Some(node) = node.and_then(|node| self.scene.as_ref()?.graph.nodes.get(node)) {
@@ -950,48 +898,25 @@ impl MutualGraphPage {
     }
 
     fn on_mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let point = self.stage_point(e.position);
-        if let Some(drag) = &mut self.drag {
-            if e.pressed_button == Some(MouseButton::Left) {
-                let delta = (point.0 - drag.last.0, point.1 - drag.last.1);
-                if !drag.moved
-                    && ((point.0 - drag.start.0).powi(2) + (point.1 - drag.start.1).powi(2)) < 16.
-                {
-                    return;
-                }
-                drag.moved = true;
-                drag.last = point;
-                if let Some(scene) = &self.scene {
-                    let (w, h) = self.stage_size();
-                    self.camera.pan_by(scene.bounds, w, h, delta);
-                }
-                cx.notify();
-                return;
-            }
-            self.drag = None;
+        if self.stage.pointer_move(self.scene.as_deref(), e) {
+            cx.notify();
         }
-        let hit = self.hit(point);
-        match hit {
-            Some(node) => {
-                if self.hovered != Some(node) || !self.pointer_over {
-                    self.hovered = Some(node);
-                    self.pointer_over = true;
-                    self.hover.run(1., HOVER_ENTER_MS, Instant::now());
-                    cx.notify();
-                }
-            }
-            None => {
-                if self.pointer_over {
-                    self.pointer_over = false;
-                    self.hover.run(0., HOVER_LEAVE_MS, Instant::now());
-                    cx.notify();
-                }
-            }
+    }
+
+    fn on_pointer_left(&mut self, cx: &mut Context<Self>) {
+        if self.stage.pointer_left() {
+            cx.notify();
+        }
+    }
+
+    fn on_scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
+        if self.stage.scroll(self.scene.as_deref(), e) {
+            cx.notify();
         }
     }
 
     fn on_mouse_up(&mut self, e: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(drag) = self.drag.take() else {
+        let Some(drag) = self.stage.drag.take() else {
             return;
         };
         let _ = e;
@@ -1008,38 +933,11 @@ impl MutualGraphPage {
         }
     }
 
-    fn on_pointer_left(&mut self, cx: &mut Context<Self>) {
-        self.drag = None;
-        if self.pointer_over {
-            self.pointer_over = false;
-            self.hover.run(0., HOVER_LEAVE_MS, Instant::now());
-            cx.notify();
-        }
-    }
-
-    fn on_scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
-        let Some(scene) = &self.scene else {
-            return;
-        };
-        let dy = f64::from(css(e.delta.pixel_delta(px(20.)).y));
-        if dy == 0. {
-            return;
-        }
-        let point = self.stage_point(e.position);
-        let (w, h) = self.stage_size();
-        self.camera
-            .zoom_at(scene.bounds, w, h, point, (dy * 0.0025).exp());
-        cx.notify();
-    }
-
     /// Advances the transitions; true while one is still moving.
     fn tick(&mut self) -> bool {
         let now = Instant::now();
-        let hover = self.hover.tick(now);
+        let hover = self.stage.tick(now);
         let selection = self.selection.tick(now);
-        if !self.pointer_over && self.hover.value == 0. && !hover {
-            self.hovered = None;
-        }
         hover || selection
     }
 
@@ -1050,7 +948,7 @@ impl MutualGraphPage {
             window.request_animation_frame();
         }
         let entity = cx.entity();
-        let bounds_cell = self.stage_bounds.clone();
+        let bounds_cell = self.stage.bounds.clone();
         let measure = canvas(
             {
                 move |bounds, _, cx| {
@@ -1083,7 +981,7 @@ impl MutualGraphPage {
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.stage.drag = None),
             )
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !*hovered {
@@ -1091,7 +989,7 @@ impl MutualGraphPage {
                 }
             }))
             .on_scroll(cx.listener(|this, e, _, cx| this.on_scroll(e, cx)));
-        if self.pointer_over && self.hovered.is_some() {
+        if self.stage.pointer_over && self.stage.hovered.is_some() {
             stage = stage.cursor_pointer();
         }
 
@@ -1101,18 +999,18 @@ impl MutualGraphPage {
         let dark = theme(cx).is_dark();
         let graph_theme = GraphTheme::new(dark);
         let frame = Frame {
-            camera: self.camera,
-            hovered: self.hovered.filter(|i| *i < scene.graph.nodes.len()),
+            camera: self.stage.camera,
+            hovered: self.stage.hovered.filter(|i| *i < scene.graph.nodes.len()),
             selected: self
                 .selected
                 .as_ref()
                 .and_then(|id| scene.index_of.get(id).copied()),
-            dim: self.hover.value,
+            dim: self.stage.hover.value,
             selection: self.selection.value,
             cross_only: self.cross_only,
             images_on_hover: true,
         };
-        let (w, h) = self.stage_size();
+        let (w, h) = self.stage.size();
         let projection = frame.camera.projection(scene.bounds, w, h);
         let lit = lit_set(&scene, frame.hovered);
 
@@ -1313,7 +1211,7 @@ impl MutualGraphPage {
             );
         }
         // The hover card.
-        if self.pointer_over {
+        if self.stage.pointer_over {
             if let Some(i) = frame.hovered {
                 let (x, y) = projection.project(scene.positions[i]);
                 let look = looks(i);

@@ -34,10 +34,7 @@ mod performance_tab;
 /// `findAvatarByImageUrl`'s provider search, for the feed's avatar lookup.
 pub(crate) use super::user::provider_search;
 
-use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, Pixels, SharedString, Size, Subscription,
-    Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, spinner};
 use vrcx_0_native_kit::entity_dialog::{
@@ -50,6 +47,7 @@ use vrcx_0_native_kit::theme::theme;
 
 use crate::entity::actions::AvatarTarget;
 use crate::entity::hover_card::AppSession;
+pub(super) use crate::entity::json::{s, strings};
 use crate::session::Session;
 
 /// What an editor calls with the avatar VRChat saved (`onSavedCurrentAvatar`).
@@ -96,21 +94,6 @@ pub(crate) fn change_image(
 /// replaces the open one (the web keeps a breadcrumb trail).
 const DIALOG_ID: &str = "avatar-dialog";
 
-/// `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)]`.
-fn dialog_width(viewport: Size<Pixels>) -> f32 {
-    let vw = f32::from(viewport.width);
-    if vw >= 640. {
-        (vw * 0.96).min(1152.)
-    } else {
-        vw - 32.
-    }
-}
-
-/// `max-h-[90vh]`, as a fixed height.
-fn dialog_height(viewport: Size<Pixels>) -> f32 {
-    (f32::from(viewport.height) * 0.9).max(200.)
-}
-
 /// `openAvatarDialog({ avatarId, title, seedData })`.
 pub fn open(target: AvatarTarget, window: &mut Window, cx: &mut App) {
     let avatar_id = target.avatar_id.trim().to_string();
@@ -126,7 +109,10 @@ pub fn open(target: AvatarTarget, window: &mut Window, cx: &mut App) {
     };
     let view = cx.new(|cx| AvatarDialog::new(target, session, cx));
     let id = avatar_id.clone();
-    let mut spec = super::host::DialogSpec::panel(dialog_width, dialog_height);
+    let mut spec = super::host::DialogSpec::panel(
+        super::host::entity_dialog_width,
+        super::host::entity_dialog_height,
+    );
     spec.on_close = Some(Box::new(move |_, cx| {
         // A replaced dialog's close must not clear the newer one's id.
         if cx.try_global::<ActiveAvatar>().is_some_and(|a| a.0 == id) {
@@ -207,25 +193,6 @@ pub struct AvatarDialog {
     /// `FavoriteActionMenu`.
     pub(super) favorite: Entity<crate::entity::favorite_menu::FavoriteMenu>,
     _session: Subscription,
-}
-
-pub(super) fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
-    v.and_then(|v| v.get(k))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-}
-
-pub(super) fn strings(v: Option<&Value>, k: &str) -> Vec<String> {
-    v.and_then(|v| v.get(k))
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 // ------------------------------------------------------------ Platforms

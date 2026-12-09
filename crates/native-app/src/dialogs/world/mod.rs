@@ -45,7 +45,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Mutex;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Pixels, Size, Subscription, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
 use serde_json::{json, Value};
 use vrcx_0_contracts::feed::WorldFriendVisitsOutput;
 use vrcx_0_contracts::game_log::GameLogPreviousInstanceWorldOutput;
@@ -61,6 +61,7 @@ use vrcx_0_runtime_host_desktop::local_data::WorldGetInput;
 
 use crate::entity::actions::WorldTarget;
 use crate::entity::hover_card::AppSession;
+pub(super) use crate::entity::json::{response_json, s, strings};
 use crate::session::Session;
 
 /// The world dialog's id on the dialog stack. A newer `openWorldDialog`
@@ -69,21 +70,6 @@ pub(super) const DIALOG_ID: &str = "world-dialog";
 
 /// `lastWorldDialogTab`: the tab a new dialog opens on.
 pub(crate) static LAST_TAB: Mutex<String> = Mutex::new(String::new());
-
-/// `w-[calc(100vw-2rem)] sm:w-[min(96vw,72rem)]`.
-fn dialog_width(viewport: Size<Pixels>) -> f32 {
-    let vw = f32::from(viewport.width);
-    if vw >= 640. {
-        (vw * 0.96).min(1152.)
-    } else {
-        vw - 32.
-    }
-}
-
-/// `max-h-[90vh]`, as a fixed height.
-fn dialog_height(viewport: Size<Pixels>) -> f32 {
-    (f32::from(viewport.height) * 0.9).max(200.)
-}
 
 /// `openWorldDialog({ worldId, title, initialAction, ... })`.
 pub fn open(target: WorldTarget, window: &mut Window, cx: &mut App) {
@@ -110,20 +96,16 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
     super::host::open(
         DIALOG_ID,
         view,
-        super::host::DialogSpec::panel(dialog_width, dialog_height),
+        super::host::DialogSpec::panel(
+            super::host::entity_dialog_width,
+            super::host::entity_dialog_height,
+        ),
         window,
         cx,
     );
 }
 
 // ------------------------------------------------------------ Helpers
-
-pub(super) fn s<'a>(v: Option<&'a Value>, k: &str) -> &'a str {
-    v.and_then(|v| v.get(k))
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-}
 
 pub(super) fn b(v: Option<&Value>, k: &str) -> bool {
     v.and_then(|v| v.get(k))
@@ -138,18 +120,6 @@ pub(super) fn num(v: Option<&Value>, k: &str) -> f64 {
         Some(Value::String(s)) => s.trim().parse().unwrap_or(0.),
         _ => 0.,
     }
-}
-
-pub(super) fn strings(v: Option<&Value>, k: &str) -> Vec<String> {
-    v.and_then(|v| v.get(k))
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
 }
 
 /// `Number.prototype.toLocaleString()` for a whole number (en).
@@ -167,31 +137,6 @@ pub(super) fn group_digits(n: i64) -> String {
     } else {
         out
     }
-}
-
-/// The body of a VRChat response, or the failure `unwrapVrchatResponse`
-/// throws (the API's own message when it sent one).
-pub(super) fn response_json(
-    response: &vrcx_0_contracts::vrchat_api::VrchatResponse,
-    fallback: &str,
-) -> Result<Value, String> {
-    let json = serde_json::from_str::<Value>(&response.data).ok();
-    let api_error = json
-        .as_ref()
-        .and_then(|j| j.get("error"))
-        .filter(|e| e.is_object() || e.as_str().is_some_and(|s| !s.trim().is_empty()));
-    if (200..300).contains(&response.status) && api_error.is_none() {
-        return Ok(json.unwrap_or(Value::Null));
-    }
-    let message = api_error
-        .and_then(|e| {
-            e.as_str()
-                .map(str::to_string)
-                .or_else(|| e.get("message").and_then(Value::as_str).map(str::to_string))
-        })
-        .filter(|m| !m.trim().is_empty())
-        .unwrap_or_else(|| fallback.to_string());
-    Err(message)
 }
 
 /// `getWorldProfile({ worldId, force, dialog: true })`.

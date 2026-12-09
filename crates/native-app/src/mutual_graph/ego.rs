@@ -5,20 +5,19 @@
 //! pictures, labels avoid each other, a click opens the person, and a
 //! popover holds the layout settings the page shares.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, prelude::*, AnyElement, App, Bounds, Context, Entity, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollEvent, SharedString, Subscription, Window,
+    canvas, div, prelude::*, AnyElement, App, Context, Entity, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ScrollEvent, SharedString, Subscription, Window,
 };
 use vrcx_0_native_kit::components::{spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::forms::Slider;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{Align, Popover};
-use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use super::community::{assign_communities_with, hsla, Assignment, GraphTheme};
@@ -26,12 +25,11 @@ use super::context::{build_hint, load_layout_settings, GraphContext};
 use super::label_placement::{place_node_labels, LabelPlacementNode, LabelSide, Viewport};
 use super::layout::{fallback_layout, node_sizes, run_layout, LayoutRequest};
 use super::model::{truncate_label, Graph, LayoutKey, LayoutSettings, Node, LAYOUT_DEFAULTS};
+use super::panels::snap;
+use super::stage::Stage;
 use super::strangers::mutual_friend_ids_of;
-use super::view::{
-    choose_labels, hit_test, lit_set, node_look, paint_stage, Camera, Frame, Scene, Transition,
-    HOVER_ENTER_MS, HOVER_LEAVE_MS,
-};
-use super::{measure_label, Drag, LayoutKeyed};
+use super::view::{choose_labels, lit_set, node_look, paint_stage, Camera, Frame, Scene};
+use super::{measure_label, LayoutKeyed};
 use crate::entity::actions::open_user;
 use crate::session::Session;
 
@@ -142,12 +140,7 @@ pub struct EgoGraph {
     layout_keyed: Option<LayoutKeyed>,
     layout_running: bool,
     layout_generation: u64,
-    camera: Camera,
-    hovered: Option<usize>,
-    pointer_over: bool,
-    hover: Transition,
-    drag: Option<Drag>,
-    stage_bounds: Rc<Cell<Bounds<Pixels>>>,
+    stage: Stage,
     label_sides: Option<(LabelKey, Rc<HashMap<usize, LabelSide>>)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -183,12 +176,7 @@ impl EgoGraph {
             layout_keyed: None,
             layout_running: false,
             layout_generation: 0,
-            camera: Camera::fitted((0., 0., 1., 1.)),
-            hovered: None,
-            pointer_over: false,
-            hover: Transition::new(0.),
-            drag: None,
-            stage_bounds: Rc::new(Cell::new(Bounds::default())),
+            stage: Stage::new(),
             label_sides: None,
             _subscriptions: subscriptions,
         };
@@ -293,9 +281,7 @@ impl EgoGraph {
         };
         self.assignment = assign_ego_communities(&graph);
         self.graph = graph;
-        self.hovered = None;
-        self.pointer_over = false;
-        self.hover.run(0., 0., Instant::now());
+        self.stage.reset_hover();
         self.label_sides = None;
 
         if self.graph.nodes.is_empty() {
@@ -369,12 +355,10 @@ impl EgoGraph {
                 }
                 graph.layout_running = false;
                 let scene = graph.build_scene(positions);
-                graph.camera = Camera::fitted(scene.bounds);
+                graph.stage.camera = Camera::fitted(scene.bounds);
                 graph.scene = Some(scene);
                 graph.layout_keyed = Some(keyed);
-                graph.hovered = None;
-                graph.pointer_over = false;
-                graph.hover.run(0., 0., Instant::now());
+                graph.stage.reset_hover();
                 graph.label_sides = None;
                 cx.notify();
             });
@@ -428,26 +412,6 @@ impl EgoGraph {
 
     // -------------------------------------------------------------- Stage
 
-    fn stage_size(&self) -> (f64, f64) {
-        let b = self.stage_bounds.get();
-        (f64::from(css(b.size.width)), f64::from(css(b.size.height)))
-    }
-
-    fn stage_point(&self, position: gpui::Point<Pixels>) -> (f64, f64) {
-        let b = self.stage_bounds.get();
-        (
-            f64::from(css(position.x - b.origin.x)),
-            f64::from(css(position.y - b.origin.y)),
-        )
-    }
-
-    fn hit(&self, point: (f64, f64)) -> Option<usize> {
-        let scene = self.scene.as_ref()?;
-        let (w, h) = self.stage_size();
-        let projection = self.camera.projection(scene.bounds, w, h);
-        hit_test(scene, &projection, point, |i| scene.sizes[i] + 1.)
-    }
-
     /// `openNode`.
     fn open_node(&self, index: usize, window: &mut Window, cx: &mut App) {
         let Some(node) = self
@@ -461,61 +425,31 @@ impl EgoGraph {
     }
 
     fn on_mouse_down(&mut self, e: &MouseDownEvent, _: &mut Window, _: &mut Context<Self>) {
-        let point = self.stage_point(e.position);
-        let node = self.hit(point);
-        self.drag = Some(Drag {
-            last: point,
-            start: point,
-            moved: false,
-            node,
-            clicks: e.click_count,
-        });
+        self.stage.press(self.scene.as_deref(), e);
     }
 
     fn on_mouse_move(&mut self, e: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let point = self.stage_point(e.position);
-        if let Some(drag) = &mut self.drag {
-            if e.pressed_button == Some(MouseButton::Left) {
-                let delta = (point.0 - drag.last.0, point.1 - drag.last.1);
-                if !drag.moved
-                    && ((point.0 - drag.start.0).powi(2) + (point.1 - drag.start.1).powi(2)) < 16.
-                {
-                    return;
-                }
-                drag.moved = true;
-                drag.last = point;
-                if let Some(scene) = &self.scene {
-                    let (w, h) = self.stage_size();
-                    self.camera.pan_by(scene.bounds, w, h, delta);
-                }
-                cx.notify();
-                return;
-            }
-            self.drag = None;
+        if self.stage.pointer_move(self.scene.as_deref(), e) {
+            cx.notify();
         }
-        match self.hit(point) {
-            Some(node) => {
-                if self.hovered != Some(node) || !self.pointer_over {
-                    self.hovered = Some(node);
-                    self.pointer_over = true;
-                    self.hover.run(1., HOVER_ENTER_MS, Instant::now());
-                    cx.notify();
-                }
-            }
-            None => {
-                if self.pointer_over {
-                    self.pointer_over = false;
-                    self.hover.run(0., HOVER_LEAVE_MS, Instant::now());
-                    cx.notify();
-                }
-            }
+    }
+
+    fn on_pointer_left(&mut self, cx: &mut Context<Self>) {
+        if self.stage.pointer_left() {
+            cx.notify();
+        }
+    }
+
+    fn on_scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
+        if self.stage.scroll(self.scene.as_deref(), e) {
+            cx.notify();
         }
     }
 
     /// `clickNode` (`onSelectNode` is `openNode` here): a click that did not
     /// drag, not the second click of a double click, opens the person.
     fn on_mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(drag) = self.drag.take() else {
+        let Some(drag) = self.stage.drag.take() else {
             return;
         };
         if !drag.moved && drag.clicks <= 1 {
@@ -525,37 +459,9 @@ impl EgoGraph {
         }
     }
 
-    fn on_pointer_left(&mut self, cx: &mut Context<Self>) {
-        self.drag = None;
-        if self.pointer_over {
-            self.pointer_over = false;
-            self.hover.run(0., HOVER_LEAVE_MS, Instant::now());
-            cx.notify();
-        }
-    }
-
-    fn on_scroll(&mut self, e: &ScrollEvent, cx: &mut Context<Self>) {
-        let Some(scene) = &self.scene else {
-            return;
-        };
-        let dy = f64::from(css(e.delta.pixel_delta(px(20.)).y));
-        if dy == 0. {
-            return;
-        }
-        let point = self.stage_point(e.position);
-        let (w, h) = self.stage_size();
-        self.camera
-            .zoom_at(scene.bounds, w, h, point, (dy * 0.0025).exp());
-        cx.notify();
-    }
-
     /// Advances the hover transition; true while it is still moving.
     fn tick(&mut self) -> bool {
-        let moving = self.hover.tick(Instant::now());
-        if !self.pointer_over && self.hover.value == 0. && !moving {
-            self.hovered = None;
-        }
-        moving
+        self.stage.tick(Instant::now())
     }
 
     /// `layoutLabels`: the side of each label, recomputed when the view or
@@ -567,10 +473,10 @@ impl EgoGraph {
         window: &Window,
     ) -> Rc<HashMap<usize, LabelSide>> {
         let key = LabelKey {
-            zoom: self.camera.zoom.to_bits(),
+            zoom: self.stage.camera.zoom.to_bits(),
             centre: (
-                self.camera.centre.0.to_bits(),
-                self.camera.centre.1.to_bits(),
+                self.stage.camera.centre.0.to_bits(),
+                self.stage.camera.centre.1.to_bits(),
             ),
             size: (projection.width as u32, projection.height as u32),
             scene: Rc::as_ptr(scene) as usize,
@@ -620,7 +526,7 @@ impl EgoGraph {
             window.request_animation_frame();
         }
         let entity = cx.entity();
-        let bounds_cell = self.stage_bounds.clone();
+        let bounds_cell = self.stage.bounds.clone();
         let measure = canvas(
             {
                 move |bounds, _, cx| {
@@ -656,7 +562,7 @@ impl EgoGraph {
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _: &MouseUpEvent, _, _| this.drag = None),
+                cx.listener(|this, _: &MouseUpEvent, _, _| this.stage.drag = None),
             )
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !*hovered {
@@ -664,7 +570,7 @@ impl EgoGraph {
                 }
             }))
             .on_scroll(cx.listener(|this, e, _, cx| this.on_scroll(e, cx)));
-        if self.pointer_over && self.hovered.is_some() {
+        if self.stage.pointer_over && self.stage.hovered.is_some() {
             stage = stage.cursor_pointer();
         }
 
@@ -673,15 +579,15 @@ impl EgoGraph {
         };
         let graph_theme = GraphTheme::new(theme(cx).is_dark());
         let frame = Frame {
-            camera: self.camera,
-            hovered: self.hovered.filter(|i| *i < scene.graph.nodes.len()),
+            camera: self.stage.camera,
+            hovered: self.stage.hovered.filter(|i| *i < scene.graph.nodes.len()),
             selected: None,
-            dim: self.hover.value,
+            dim: self.stage.hover.value,
             selection: 0.,
             cross_only: false,
             images_on_hover: false,
         };
-        let (w, h) = self.stage_size();
+        let (w, h) = self.stage.size();
         let projection = frame.camera.projection(scene.bounds, w, h);
         let lit = lit_set(&scene, frame.hovered);
         let curvature = self.layout.edge_curvature;
@@ -819,7 +725,7 @@ impl EgoGraph {
             );
         }
         // The hover card.
-        if self.pointer_over {
+        if self.stage.pointer_over {
             if let Some(i) = frame.hovered {
                 let (x, y) = projection.project(scene.positions[i]);
                 let look = looks(i);
@@ -1089,12 +995,6 @@ impl Render for EgoGraph {
                     }),
             )
     }
-}
-
-/// A slider's first value, unscaled and snapped to `step`.
-fn snap(values: &[f32], scale: f64, step: f64) -> f64 {
-    let raw = f64::from(values.first().copied().unwrap_or(0.)) / scale;
-    (raw / step).round() * step
 }
 
 #[cfg(test)]

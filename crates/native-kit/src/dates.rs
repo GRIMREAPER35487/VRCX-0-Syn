@@ -1747,6 +1747,14 @@ pub fn default_clock_offsets() -> [i32; 3] {
     [if local >= 0 { -5 } else { 9 }, local, 0]
 }
 
+/// `Date.now()`: the Unix time in milliseconds.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

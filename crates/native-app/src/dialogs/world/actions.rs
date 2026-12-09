@@ -12,6 +12,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 
 use super::{response_json, s, Cache, WorldDialog, DIALOG_ID};
+pub(super) use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::memo::SaveMemo;
@@ -39,15 +40,6 @@ pub(super) fn sync_favorite_menu(
     cx: &mut App,
 ) {
     FavoriteMenu::set_target(menu, id, world.cloned(), cx);
-}
-
-/// `error.message`, else the fallback key's text.
-pub(super) fn error_text(error: &str, fallback: &str, cx: &App) -> String {
-    if error.trim().is_empty() {
-        t(fallback, cx).to_string()
-    } else {
-        error.to_string()
-    }
 }
 
 /// Sets `actionStatus` when idle; false when something is running.
