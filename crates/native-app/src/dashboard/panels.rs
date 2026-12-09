@@ -63,8 +63,7 @@ pub fn metrics(session: &Entity<Session>, cx: &App) -> Metrics {
         favorite_friends: s.roster.favorites.len(),
         favorite_worlds: count("favoriteWorldIds"),
         favorite_avatars: count("favoriteAvatarIds"),
-        // The unseen count lives in the notifications page, not the session.
-        notifications: 0,
+        notifications: s.notifications_unseen,
     }
 }
 

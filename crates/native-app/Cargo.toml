@@ -28,6 +28,7 @@ vrcx-0-application-activity = { path = "../application-activity" }
 vrcx-0-application-core = { path = "../application-core" }
 vrcx-0-application-game = { path = "../application-game" }
 jiff = { version = "1", features = ["tzdb-bundle-always"] }
+regex = { workspace = true }
 minisign-verify = "0.3"
 reqwest = { workspace = true, features = ["socks"] }
 semver = { workspace = true }

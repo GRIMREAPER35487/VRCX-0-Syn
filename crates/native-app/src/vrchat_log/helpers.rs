@@ -164,41 +164,31 @@ pub struct Segment {
     pub matched: bool,
 }
 
-/// `buildLogHighlightMatcher`: the plain-text search as a literal match.
-/// Regular expressions are not highlighted (the host filters with them).
+/// `buildLogHighlightMatcher`: the search as a regular expression (the
+/// query escaped unless regex mode is on), case-insensitive unless asked.
+/// A pattern that does not compile highlights nothing, as in the TS.
 #[derive(Clone, Debug)]
-pub struct Matcher {
-    needle: Vec<char>,
-    case_sensitive: bool,
-}
-
-/// The case-insensitive form of a character (one character, like the
-/// regex engine's simple folding).
-fn fold(c: char) -> char {
-    let mut lower = c.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(l), None) => l,
-        _ => c,
-    }
-}
+pub struct Matcher(regex::Regex);
 
 /// `buildLogHighlightMatcher(query, { caseSensitive, useRegex })`.
 pub fn build_matcher(query: &str, case_sensitive: bool, use_regex: bool) -> Option<Matcher> {
     let pattern = query.trim();
-    if pattern.is_empty() || use_regex {
+    if pattern.is_empty() {
         return None;
     }
-    let needle = pattern
-        .chars()
-        .map(|c| if case_sensitive { c } else { fold(c) })
-        .collect();
-    Some(Matcher {
-        needle,
-        case_sensitive,
-    })
+    let source = if use_regex {
+        pattern.to_string()
+    } else {
+        regex::escape(pattern)
+    };
+    regex::RegexBuilder::new(&source)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .ok()
+        .map(Matcher)
 }
 
-/// `splitLogHighlight`.
+/// `splitLogHighlight`: empty matches are skipped.
 pub fn split_highlight(text: &str, matcher: Option<&Matcher>) -> Vec<Segment> {
     let whole = || {
         vec![Segment {
@@ -206,39 +196,27 @@ pub fn split_highlight(text: &str, matcher: Option<&Matcher>) -> Vec<Segment> {
             matched: false,
         }]
     };
-    let Some(matcher) = matcher.filter(|_| !text.is_empty()) else {
+    let Some(Matcher(re)) = matcher.filter(|_| !text.is_empty()) else {
         return whole();
     };
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let folded: Vec<char> = chars
-        .iter()
-        .map(|&(_, c)| if matcher.case_sensitive { c } else { fold(c) })
-        .collect();
-    let n = matcher.needle.len();
-    let byte_at = |i: usize| chars.get(i).map_or(text.len(), |&(b, _)| b);
     let mut segments = Vec::new();
-    let (mut cursor, mut i) = (0, 0);
-    while i + n <= folded.len() {
-        if folded[i..i + n] == matcher.needle[..] {
-            if i > cursor {
-                segments.push(Segment {
-                    text: text[byte_at(cursor)..byte_at(i)].to_string(),
-                    matched: false,
-                });
-            }
+    let mut cursor = 0;
+    for found in re.find_iter(text).filter(|m| !m.is_empty()) {
+        if found.start() > cursor {
             segments.push(Segment {
-                text: text[byte_at(i)..byte_at(i + n)].to_string(),
-                matched: true,
+                text: text[cursor..found.start()].to_string(),
+                matched: false,
             });
-            i += n;
-            cursor = i;
-        } else {
-            i += 1;
         }
-    }
-    if cursor < chars.len() {
         segments.push(Segment {
-            text: text[byte_at(cursor)..].to_string(),
+            text: found.as_str().to_string(),
+            matched: true,
+        });
+        cursor = found.end();
+    }
+    if cursor < text.len() {
+        segments.push(Segment {
+            text: text[cursor..].to_string(),
             matched: false,
         });
     }
@@ -519,10 +497,34 @@ mod tests {
     }
 
     #[test]
-    fn no_matcher_for_blank_queries_or_regexes() {
+    fn no_matcher_for_blank_queries_or_bad_patterns() {
         assert!(build_matcher("   ", false, false).is_none());
-        assert!(build_matcher("a.c", false, true).is_none());
+        assert!(build_matcher("a(", false, true).is_none());
         assert!(build_matcher(" a ", false, false).is_some());
+        assert!(build_matcher("a(", false, false).is_some());
+    }
+
+    #[test]
+    fn regex_mode_highlights_pattern_matches() {
+        let matcher = build_matcher(r"user\d+", false, true);
+        let shown: Vec<(String, bool)> = split_highlight("USER12 met user3.", matcher.as_ref())
+            .into_iter()
+            .map(|s| (s.text, s.matched))
+            .collect();
+        assert_eq!(
+            shown,
+            vec![
+                ("USER12".into(), true),
+                (" met ".into(), false),
+                ("user3".into(), true),
+                (".".into(), false),
+            ]
+        );
+        // A literal search escapes the pattern; empty matches are skipped.
+        let literal = build_matcher("a.c", false, false);
+        assert_eq!(split_highlight("abc a.c", literal.as_ref()).len(), 2);
+        let empty = build_matcher("x*", false, true);
+        assert_eq!(split_highlight("abc", empty.as_ref()).len(), 1);
     }
 
     #[test]

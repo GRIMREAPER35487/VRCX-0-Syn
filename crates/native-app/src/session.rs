@@ -108,6 +108,9 @@ pub struct Session {
     /// `realtimeEntryCorrection` and `realtimeProjectionSync`: the title
     /// bell and the Notifications page re-read their rows.
     pub notifications_revision: u64,
+    /// `useVrcNotificationStore.unseenCount`, kept by the notification
+    /// tracker (the dashboard's notification metric).
+    pub notifications_unseen: usize,
     /// A projection asked for `clearNotificationMenuIfNoUnseen`; the title
     /// bell takes it once it has counted the unseen rows.
     pub notification_menu_clear: bool,

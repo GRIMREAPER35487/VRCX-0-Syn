@@ -89,6 +89,7 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
         let mut unseen = 0usize;
         // The dots as last applied (`force` applies both once).
         let mut applied: Option<(bool, bool)> = None;
+        let mut published = 0usize;
         loop {
             cx.background_executor().timer(TICK).await;
             let snap = cx.update(|cx| {
@@ -156,6 +157,16 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
                         unseen = count;
                     }
                 }
+            }
+
+            if unseen != published {
+                published = unseen;
+                cx.update(|cx| {
+                    session.update(cx, |s, cx| {
+                        s.notifications_unseen = unseen;
+                        cx.notify();
+                    })
+                });
             }
 
             // `syncShellNotificationDot`.
