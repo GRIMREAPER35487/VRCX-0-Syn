@@ -343,7 +343,7 @@ impl RenderOnce for NumberField {
                                     let v = b.clamp(v0 + steps * b.step);
                                     set_number(&state, v, window, cx);
                                 });
-                                let (up, _) = paint.clone();
+                                let up = paint.0.clone();
                                 window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
                                     if up.read(cx).from.is_some() {
                                         up.update(cx, |s, _| s.from = None);
@@ -521,9 +521,9 @@ impl RenderOnce for Slider {
                     .left(px(-8.))
                     .right(px(-8.))
                     .on_mouse_down(MouseButton::Left, move |e: &MouseDownEvent, window, cx| {
-                        let bounds = down_state.read(cx).bounds.get();
-                        let v = value_at(bounds, e.position.x, (min, max));
-                        let values = down_state.read(cx).values.clone();
+                        let s = down_state.read(cx);
+                        let v = value_at(s.bounds.get(), e.position.x, (min, max));
+                        let values = s.values.clone();
                         let Some(index) = values
                             .iter()
                             .enumerate()
@@ -610,10 +610,9 @@ impl RenderOnce for Slider {
         let paint_state = state.clone();
         let on_change = self.on_change.clone();
         let on_commit = self.on_commit.clone();
-        let canvas_bounds = bounds;
         root = root.child(
             canvas(
-                move |b, _, _| canvas_bounds.set(b),
+                move |b, _, _| bounds.set(b),
                 move |_, _, window, _| {
                     let move_state = paint_state.clone();
                     let move_change = on_change.clone();

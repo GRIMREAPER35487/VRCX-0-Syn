@@ -509,16 +509,11 @@ impl RenderOnce for MediaAssetTile {
         let tile = self;
         let p = theme(cx).palette().clone();
         let group: SharedString = format!("media-tile-{}", tile.id_text()).into();
+        // Without content the media fills the card; else it keeps the aspect
+        // the grid measured: whatever the content below does not take.
         let media_height = if tile.hide_content {
             (tile.height - TILE_BORDER).max(0.)
         } else {
-            ((tile.width - TILE_BORDER) / 1.).min(tile.height)
-        };
-        let media_height = if tile.hide_content {
-            media_height
-        } else {
-            // The media box keeps the aspect the grid measured: whatever the
-            // content below does not take.
             (tile.height - TILE_BORDER - CONTENT_MIN_HEIGHT).max(0.)
         };
         let is_selection_active = tile.selectable && tile.selection_active;

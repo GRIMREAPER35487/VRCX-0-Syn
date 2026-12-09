@@ -98,9 +98,9 @@ impl FavoritesPage {
             String::new()
         };
 
-        let share = (self.kind == Kind::World)
-            .then(|| group.clone())
-            .flatten()
+        let share = group
+            .clone()
+            .filter(|_| self.kind == Kind::World)
             .map(|group| self.share_button(group, cx));
         let header = div()
             .flex()

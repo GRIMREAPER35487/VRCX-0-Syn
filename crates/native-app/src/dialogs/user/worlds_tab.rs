@@ -30,6 +30,7 @@ use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::{s, UserDialog};
 use crate::entity::actions::{open_world, WorldTarget};
+use crate::entity::json::first_text;
 use crate::entity::user::image_url;
 use crate::session::Session;
 
@@ -330,12 +331,11 @@ pub(super) fn row_image(row: &Value, endpoint: &str) -> String {
 
 /// `openRow`'s id: `id`, `userId`, `worldId`, `avatarId`, `groupId`.
 pub(super) fn row_id(row: &Value) -> String {
-    ["id", "userId", "worldId", "avatarId", "groupId"]
-        .iter()
-        .map(|k| s(Some(row), k))
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
-        .to_string()
+    first_text(
+        ["id", "userId", "worldId", "avatarId", "groupId"]
+            .iter()
+            .map(|k| s(Some(row), k)),
+    )
 }
 
 /// `summarizeEntityRow`: the first name field, `—` when none.
@@ -446,13 +446,7 @@ pub(super) fn world_list(
 ) -> AnyElement {
     if !error.is_empty() || rows.is_empty() {
         let title = t("dialog.user.empty.no_worlds", cx);
-        return entity_list_state(
-            id,
-            &title,
-            if error.is_empty() { loading } else { false },
-            error,
-            cx,
-        );
+        return entity_list_state(id, &title, loading && error.is_empty(), error, cx);
     }
     let cells = rows
         .iter()
@@ -605,8 +599,8 @@ impl Render for WorldsTab {
         let this = cx.entity();
         let running = self.status == Status::Running;
         let error = match &self.status {
-            Status::Error(e) => e.clone(),
-            _ => String::new(),
+            Status::Error(e) => e.as_str(),
+            _ => "",
         };
         let rows: &[Value] = if self.loaded || self.status == Status::Ready {
             &self.rows
@@ -673,7 +667,7 @@ impl Render for WorldsTab {
             "user-worlds-list",
             &filtered,
             running,
-            &error,
+            error,
             &endpoint,
             window,
             cx,

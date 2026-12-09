@@ -15,6 +15,7 @@ use super::{response_json, s, Cache, WorldDialog, DIALOG_ID};
 pub(super) use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
+use crate::entity::json::first_text;
 use crate::entity::memo::SaveMemo;
 use crate::entity::modal::{confirm, Confirm};
 
@@ -78,11 +79,7 @@ fn finish(d: &mut WorldDialog, cx: &mut Context<WorldDialog>) {
 /// The world's name, else its id.
 fn name_or_id(d: &WorldDialog) -> String {
     let w = d.world.as_ref();
-    [s(w, "name"), s(w, "id")]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
-        .to_string()
+    first_text([s(w, "name"), s(w, "id")])
 }
 
 /// `copyWorldText`: `dialog.world.dynamic.value_copied`.
@@ -285,8 +282,7 @@ pub(crate) fn asset_args(world: &Value) -> Option<(String, i32, String, i32)> {
     let packages = world
         .get("unityPackages")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .map_or(&[][..], Vec::as_slice);
     let selected = packages.iter().rev().find(|p| {
         s(Some(p), "platform") == "standalonewindows"
             && matches!(s(Some(p), "variant"), "" | "standard" | "security")

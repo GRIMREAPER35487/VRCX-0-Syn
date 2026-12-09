@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use vrcx_0_native_kit::dates::parse_date;
 
+use crate::entity::json::{first_text, s, strings};
 use crate::roster::{Friend, Place, Presence, Roster, Trust};
 
 // ------------------------------------------------------------ Snapshot
@@ -147,18 +148,12 @@ pub struct SourceInput<'a> {
     pub started_ms: f64,
 }
 
-fn text_of<'a>(value: &'a Value, key: &str) -> &'a str {
-    value.get(key).and_then(Value::as_str).unwrap_or("").trim()
-}
-
 /// The current user's name (`displayName`, else `username`).
 pub fn current_name(current_user: &Value) -> String {
-    let name = text_of(current_user, "displayName");
-    if name.is_empty() {
-        text_of(current_user, "username").to_string()
-    } else {
-        name.to_string()
-    }
+    first_text([
+        s(Some(current_user), "displayName"),
+        s(Some(current_user), "username"),
+    ])
 }
 
 pub fn build_source_rows(input: &SourceInput) -> Vec<Player> {
@@ -278,19 +273,6 @@ pub struct Profile {
     pub home_location: String,
 }
 
-fn strings(value: &Value, key: &str) -> Vec<String> {
-    value
-        .get(key)
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// `normalizeProfileLanguageRows`: `$languages`, `languages`, then the
 /// `language_*` tags, as key and display name.
 fn language_rows(profile: &Value) -> Vec<(String, String)> {
@@ -300,7 +282,7 @@ fn language_rows(profile: &Value) -> Vec<(String, String)> {
             Value::String(text) => text.as_str(),
             Value::Object(_) => ["key", "id", "value", "label", "name"]
                 .into_iter()
-                .map(|k| text_of(entry, k))
+                .map(|k| s(Some(entry), k))
                 .find(|v| !v.is_empty())
                 .unwrap_or(""),
             _ => "",
@@ -313,7 +295,7 @@ fn language_rows(profile: &Value) -> Vec<(String, String)> {
         let name = if entry.is_object() {
             ["value", "label", "name"]
                 .into_iter()
-                .map(|k| text_of(entry, k))
+                .map(|k| s(Some(entry), k))
                 .find(|v| !v.is_empty())
                 .unwrap_or("")
                 .to_string()
@@ -378,7 +360,7 @@ fn home_world_id(profile: &Value) -> String {
         }
         Some(record @ Value::Object(_)) => ["worldId", "id", "location"]
             .into_iter()
-            .map(|k| text_of(record, k))
+            .map(|k| s(Some(record), k))
             .find(|v| !v.is_empty())
             .unwrap_or("")
             .to_string(),
@@ -390,17 +372,17 @@ impl Profile {
     /// `normalizeUserRef` over an API user, a roster record or the
     /// current user's snapshot.
     pub fn from_value(value: &Value) -> Self {
-        let tags = strings(value, "tags");
-        let upstream = !text_of(value, "$trustClass").is_empty();
+        let tags = strings(Some(value), "tags");
+        let upstream = !s(Some(value), "$trustClass").is_empty();
         let (trust_level, trust_class, trust_sort) = if upstream {
             (
-                text_of(value, "$trustLevel").to_string(),
-                text_of(value, "$trustClass").to_string(),
+                s(Some(value), "$trustLevel").to_string(),
+                s(Some(value), "$trustClass").to_string(),
                 number(value.get("$trustSortNum")).unwrap_or(0.),
             )
         } else {
             let info =
-                vrcx_0_core::trust::compute_trust_level(&tags, text_of(value, "developerType"));
+                vrcx_0_core::trust::compute_trust_level(&tags, s(Some(value), "developerType"));
             (
                 info.trust_level().to_string(),
                 info.trust_class().to_string(),
@@ -413,29 +395,22 @@ impl Profile {
             .or_else(|| value.get("memo").and_then(Value::as_str))
             .unwrap_or("")
             .to_string();
-        let name = {
-            let n = text_of(value, "displayName");
-            if n.is_empty() {
-                text_of(value, "username")
-            } else {
-                n
-            }
-        };
+        let name = current_name(value);
         let timeout = number(value.get("timeoutTime"))
             .or_else(|| number(value.pointer("/$moderations/timeoutTime")))
             .or_else(|| number(value.pointer("/moderations/timeoutTime")))
             .unwrap_or(0.);
         Self {
-            display_name: name.to_string(),
+            display_name: name,
             trust_level,
             trust_class,
             trust_sort,
-            platform: text_of(value, "$platform").to_string(),
-            status: text_of(value, "status").to_string(),
-            status_description: text_of(value, "statusDescription").to_string(),
-            icon_url: text_of(value, "iconUrl").to_string(),
+            platform: s(Some(value), "$platform").to_string(),
+            status: s(Some(value), "status").to_string(),
+            status_description: s(Some(value), "statusDescription").to_string(),
+            icon_url: s(Some(value), "iconUrl").to_string(),
             languages: language_rows(value),
-            bio_links: strings(value, "bioLinks"),
+            bio_links: strings(Some(value), "bioLinks"),
             note,
             blocked: moderation_flag(value, "isBlocked"),
             muted: moderation_flag(value, "isMuted"),
@@ -446,7 +421,7 @@ impl Profile {
                 .unwrap_or(false)
                 || moderation_flag(value, "isChatBoxMuted"),
             timeout,
-            age_verified: text_of(value, "ageVerificationStatus") == "18+",
+            age_verified: s(Some(value), "ageVerificationStatus") == "18+",
             presence: None,
             home_location: home_world_id(value),
         }
@@ -620,15 +595,11 @@ pub fn enrich(rows: &[Player], input: &EnrichInput) -> Vec<Row> {
                 friend.map(Profile::from_friend)
             };
             let profile_ref = profile.as_ref();
-            let display_name = [
-                row.display_name.trim(),
+            let display_name = first_text([
+                row.display_name.as_str(),
                 profile_ref.map_or("", |p| p.display_name.as_str()),
                 user_id.as_str(),
-            ]
-            .into_iter()
-            .find(|s| !s.is_empty())
-            .unwrap_or("")
-            .to_string();
+            ]);
             let platform =
                 profile_ref.map_or_else(|| (String::new(), None), |p| platform_meta(&p.platform));
             let is_blocked = profile_ref.is_some_and(|p| p.blocked) || moderation.0;
@@ -800,7 +771,7 @@ pub fn group_roster(group: &Value) -> GroupRoster {
         })
         .unwrap_or_default();
     GroupRoster {
-        owner_id: text_of(group, "ownerId").to_string(),
+        owner_id: s(Some(group), "ownerId").to_string(),
         roles,
     }
 }

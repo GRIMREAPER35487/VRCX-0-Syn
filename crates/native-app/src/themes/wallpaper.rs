@@ -416,9 +416,8 @@ fn blur(px: &mut [u8], w: usize, h: usize, sigma: f32) {
 /// pixels one image pixel covers on screen (a blur of `N` CSS pixels is
 /// `N / css_per_px` image pixels).
 pub fn apply_filter(px: &mut [u8], w: usize, h: usize, spec: &FilterSpec, css_per_px: f32) {
-    let ops: Vec<FilterOp> = spec.pixel_ops().copied().collect();
     let mut run: Vec<FilterOp> = Vec::new();
-    for op in ops {
+    for op in spec.pixel_ops().copied() {
         match op {
             FilterOp::Blur(sigma) => {
                 color_pass(px, &run);
@@ -500,10 +499,13 @@ pub fn wallpaper_pixels(
     match store.slots.get(&key) {
         Some(Slot::Ready(image)) => {
             let image = image.clone();
-            if let Some(at) = store.order.iter().position(|k| *k == key) {
-                if let Some(k) = store.order.remove(at) {
-                    store.order.push_back(k);
-                }
+            let touched = store
+                .order
+                .iter()
+                .position(|k| *k == key)
+                .and_then(|at| store.order.remove(at));
+            if let Some(k) = touched {
+                store.order.push_back(k);
             }
             Some((image, fade))
         }
@@ -520,7 +522,7 @@ pub fn wallpaper_pixels(
                 let mut bytes = bytes?;
                 apply_filter(&mut bytes, w as usize, h as usize, &spec, css_per_px);
                 let buffer = image::RgbaImage::from_raw(w, h, bytes)?;
-                Some(image::Frame::new(buffer))
+                Some(Frame::new(buffer))
             });
             cx.spawn(async move |cx| {
                 let frame: Option<Frame> = task.await;

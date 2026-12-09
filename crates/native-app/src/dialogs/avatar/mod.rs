@@ -47,6 +47,7 @@ use vrcx_0_native_kit::theme::theme;
 
 use crate::entity::actions::AvatarTarget;
 use crate::entity::hover_card::AppSession;
+use crate::entity::json::first_text;
 pub(super) use crate::entity::json::{s, strings};
 use crate::session::Session;
 
@@ -360,11 +361,16 @@ impl AvatarDialog {
 
     /// The title while loading: the profile's name, else the one given.
     pub(super) fn avatar_title(&self) -> String {
-        let name = s(self.avatar.as_ref(), "name");
+        first_text([s(self.avatar.as_ref(), "name"), &self.title])
+    }
+
+    /// [`Self::avatar_title`], else the "no name" fallback.
+    pub(super) fn display_title(&self, cx: &App) -> String {
+        let name = self.avatar_title();
         if name.is_empty() {
-            self.title.trim().to_string()
+            t("view.favorites.empty.avatar_fallback", cx).to_string()
         } else {
-            name.to_string()
+            name
         }
     }
 

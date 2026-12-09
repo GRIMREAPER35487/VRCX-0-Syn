@@ -13,7 +13,7 @@ use super::model::{
     profile_media_file_url, profile_media_update, run_bulk_delete, sort_prints, ProfileField, Tab,
 };
 use super::{Favorites, GalleryPage};
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
 
@@ -280,12 +280,15 @@ impl GalleryPage {
                             );
                         }
                         Err(error) => {
-                            let title = if error.is_empty() {
-                                t("view.tools.toast.failed_to_delete_media_item", cx).to_string()
-                            } else {
-                                error
-                            };
-                            toast(ToastKind::Error, title, cx);
+                            toast(
+                                ToastKind::Error,
+                                error_text(
+                                    &error,
+                                    "view.tools.toast.failed_to_delete_media_item",
+                                    cx,
+                                ),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -369,12 +372,11 @@ impl GalleryPage {
                             );
                         }
                         Err(error) => {
-                            let title = if error.is_empty() {
-                                t("view.tools.toast.failed_to_delete_print", cx).to_string()
-                            } else {
-                                error
-                            };
-                            toast(ToastKind::Error, title, cx);
+                            toast(
+                                ToastKind::Error,
+                                error_text(&error, "view.tools.toast.failed_to_delete_print", cx),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -465,12 +467,15 @@ impl GalleryPage {
                             toast(ToastKind::Success, t(key, cx), cx);
                         }
                         Err(error) => {
-                            let title = if error.is_empty() {
-                                t("view.tools.toast.failed_to_update_profile_media", cx).to_string()
-                            } else {
-                                error
-                            };
-                            toast(ToastKind::Error, title, cx);
+                            toast(
+                                ToastKind::Error,
+                                error_text(
+                                    &error,
+                                    "view.tools.toast.failed_to_update_profile_media",
+                                    cx,
+                                ),
+                                cx,
+                            );
                         }
                     }
                 }
@@ -538,12 +543,15 @@ impl GalleryPage {
                         }
                     }
                     Err(error) => {
-                        let title = if error.is_empty() {
-                            t("view.tools.toast.failed_to_update_print_favorite", cx).to_string()
-                        } else {
-                            error
-                        };
-                        toast(ToastKind::Error, title, cx);
+                        toast(
+                            ToastKind::Error,
+                            error_text(
+                                &error,
+                                "view.tools.toast.failed_to_update_print_favorite",
+                                cx,
+                            ),
+                            cx,
+                        );
                     }
                 }
                 cx.notify();
@@ -615,12 +623,15 @@ impl GalleryPage {
                         }
                     }
                     Err(error) => {
-                        let title = if error.is_empty() {
-                            t("view.tools.toast.failed_to_update_print_favorite", cx).to_string()
-                        } else {
-                            error
-                        };
-                        toast(ToastKind::Error, title, cx);
+                        toast(
+                            ToastKind::Error,
+                            error_text(
+                                &error,
+                                "view.tools.toast.failed_to_update_print_favorite",
+                                cx,
+                            ),
+                            cx,
+                        );
                     }
                 }
                 cx.notify();

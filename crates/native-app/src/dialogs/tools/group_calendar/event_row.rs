@@ -55,10 +55,10 @@ pub(super) struct RowProps<'a> {
 
 /// The title, or the untitled label.
 fn title_of(event: &Value, cx: &App) -> String {
-    match event_title(event) {
-        Some(title) => title.to_string(),
-        None => t("dialog.group_calendar.event_card.untitled_event", cx).to_string(),
-    }
+    event_title(event).map_or_else(
+        || t("dialog.group_calendar.event_card.untitled_event", cx).to_string(),
+        str::to_string,
+    )
 }
 
 /// `GroupEventRow` (`surface="card"`).

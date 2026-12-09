@@ -273,14 +273,12 @@ impl WorldDialog {
             .unwrap_or(&target_id)
             .trim()
             .to_string();
-        let tab = {
-            let last = LAST_TAB.lock().map(|t| t.clone()).unwrap_or_default();
-            if last.is_empty() {
-                "instances".to_string()
-            } else {
-                last
-            }
-        };
+        let tab = LAST_TAB
+            .lock()
+            .map(|t| t.clone())
+            .ok()
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "instances".to_string());
         let mut this = Self {
             session,
             target: target_id,
@@ -360,9 +358,15 @@ impl WorldDialog {
 
     /// `isPublished`.
     pub(super) fn is_published(&self) -> bool {
-        let tags = strings(self.world.as_ref(), "tags");
-        tags.iter()
-            .any(|t| t == "system_approved" || t == "system_labs")
+        self.world
+            .as_ref()
+            .and_then(|w| w.get("tags"))
+            .and_then(Value::as_array)
+            .is_some_and(|tags| {
+                tags.iter()
+                    .filter_map(Value::as_str)
+                    .any(|t| t == "system_approved" || t == "system_labs")
+            })
     }
 
     /// Runs `f` on the backend, then `done` here (if the dialog is still
@@ -514,10 +518,7 @@ impl WorldDialog {
         self.has_persist = hint;
         self.run(
             cx,
-            {
-                let world = world;
-                move |_| async move { actions::read_cache(&world) }
-            },
+            move |_| async move { actions::read_cache(&world) },
             |d, cache, cx| {
                 d.cache = cache;
                 cx.notify();

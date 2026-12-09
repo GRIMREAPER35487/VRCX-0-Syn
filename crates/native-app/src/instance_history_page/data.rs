@@ -249,16 +249,9 @@ fn range_contains(row: &HistoryRow, range: Range) -> bool {
         return true;
     }
     let value = row.created_ms();
-    if value == 0. {
-        return false;
-    }
-    if range.from.is_some_and(|from| value < from) {
-        return false;
-    }
-    if range.to.is_some_and(|to| value > to) {
-        return false;
-    }
-    true
+    value != 0.
+        && !range.from.is_some_and(|from| value < from)
+        && !range.to.is_some_and(|to| value > to)
 }
 
 /// `filterAndSortInstanceHistoryRows`, with `sortPreviousInstanceRows`.

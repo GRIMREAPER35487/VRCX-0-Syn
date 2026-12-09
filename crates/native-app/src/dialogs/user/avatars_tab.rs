@@ -392,11 +392,7 @@ impl AvatarsTab {
         cx.notify();
         let user_id = self.user_id.clone();
         let (is_me, licensed) = (self.is_me, self.licensed_selected());
-        let cached = if licensed && !refetch {
-            self.licensed.clone()
-        } else {
-            None
-        };
+        let cached = self.licensed.clone().filter(|_| licensed && !refetch);
         let current_avatar = s(Some(&current_user), "currentAvatar").to_string();
         let swap_time = current_user
             .get("$previousAvatarSwapTime")
@@ -558,7 +554,7 @@ impl Render for AvatarsTab {
             entity_list_state(
                 "user-avatars-list",
                 &title,
-                if error.is_empty() { running } else { false },
+                error.is_empty() && running,
                 &error,
                 cx,
             )

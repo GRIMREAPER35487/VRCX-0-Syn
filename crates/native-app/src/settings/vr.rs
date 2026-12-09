@@ -114,10 +114,9 @@ fn seconds_to_ms(value: &str, min: i64, max: i64, fallback: i64) -> i64 {
         .char_indices()
         .find(|(ix, c)| !(c.is_ascii_digit() || (*ix == 0 && (*c == '-' || *c == '+'))))
         .map_or(value.len(), |(ix, _)| ix);
-    match value[..end].parse::<i64>() {
-        Ok(seconds) => (seconds.saturating_mul(1000)).clamp(min, max),
-        Err(_) => fallback,
-    }
+    value[..end].parse::<i64>().map_or(fallback, |seconds| {
+        seconds.saturating_mul(1000).clamp(min, max)
+    })
 }
 
 /// A select row over a string preference, with the field's reset.

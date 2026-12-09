@@ -42,6 +42,21 @@ const EXPORT_DIALOG: &str = "group-moderation-logs-export";
 /// `GroupModerationHistoryUser`.
 pub type HistoryUser = (String, String);
 
+/// A row's string field; empty when missing.
+fn field<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The readable name of a log type, the raw type when it has none.
+fn type_label(kind: &str) -> String {
+    let name = format_log_type_name(kind);
+    if name.is_empty() {
+        kind.to_string()
+    } else {
+        name
+    }
+}
+
 pub struct LogsPanel {
     session: Entity<Session>,
     group_id: String,
@@ -161,19 +176,12 @@ impl LogsPanel {
 
     fn columns(session: &Entity<Session>, cx: &App) -> Vec<Column<Value>> {
         let session = session.clone();
-        let text_of = |row: &Value, key: &str| -> String {
-            row.get(key)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_string()
-        };
-        let created = move |row: &Value| text_of(row, "created_at");
         vec![
             Column::new(
                 "created",
                 t("dialog.group_member_moderation.created_at", cx),
                 180.,
-                move |r: &Value| SharedString::from(created(r)),
+                |r: &Value| SharedString::from(field(r, "created_at").to_string()),
             )
             .min(140.)
             .compare(|a, b| {
@@ -189,11 +197,7 @@ impl LogsPanel {
                 }
             })
             .cell(|row, _, _, cx| {
-                let date = row
-                    .get("created_at")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
+                let date = field(row, "created_at").to_string();
                 let muted = theme(cx).palette().get("muted-foreground");
                 div()
                     .text_size(px(text::XS))
@@ -210,30 +214,15 @@ impl LogsPanel {
                 "type",
                 t("dialog.group_member_moderation.type", cx),
                 190.,
-                |r: &Value| {
-                    SharedString::from(
-                        r.get("eventType")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                    )
-                },
+                |r: &Value| SharedString::from(field(r, "eventType").to_string()),
             )
             .min(120.)
             .cell(|row, _, _, _| {
-                let kind = row
-                    .get("eventType")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+                let kind = field(row, "eventType");
                 let label = if kind.is_empty() {
                     "—".to_string()
                 } else {
-                    let name = format_log_type_name(kind);
-                    if name.is_empty() {
-                        kind.to_string()
-                    } else {
-                        name
-                    }
+                    type_label(kind)
                 };
                 div()
                     .text_size(px(text::XS))
@@ -256,12 +245,7 @@ impl LogsPanel {
             )
             .min(120.)
             .cell(|row, _, _, _| {
-                let id = row
-                    .get("actorId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string();
+                let id = field(row, "actorId").trim().to_string();
                 if id.is_empty() {
                     return div()
                         .font_weight(FontWeight::MEDIUM)
@@ -291,14 +275,7 @@ impl LogsPanel {
                 "description",
                 t("dialog.group_member_moderation.description", cx),
                 320.,
-                |r: &Value| {
-                    SharedString::from(
-                        r.get("description")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                    )
-                },
+                |r: &Value| SharedString::from(field(r, "description").to_string()),
             )
             .min(160.)
             .stretch()
@@ -306,15 +283,8 @@ impl LogsPanel {
             .always_shown()
             .cell(move |row, _, _, cx| {
                 let muted = theme(cx).palette().get("muted-foreground");
-                let target = row
-                    .get("targetId")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .trim()
-                    .to_string();
-                let description = row
-                    .get("description")
-                    .and_then(Value::as_str)
+                let target = field(row, "targetId").trim().to_string();
+                let description = Some(field(row, "description"))
                     .filter(|s| !s.is_empty())
                     .unwrap_or("—")
                     .to_string();
@@ -514,15 +484,9 @@ impl LogsPanel {
         .max_height(320.);
         for event_type in &self.types {
             let page = cx.weak_entity();
-            let name = format_log_type_name(event_type);
-            let shown = if name.is_empty() {
-                event_type.clone()
-            } else {
-                name
-            };
             let ty = event_type.clone();
             menu = menu.entry(
-                MenuItem::new(shown)
+                MenuItem::new(type_label(event_type))
                     .checked(self.selected_types.contains(event_type))
                     .keep_open()
                     .on_select(move |_, cx| {
@@ -554,8 +518,8 @@ impl LogsPanel {
 
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
-        let (reload_page, json_page, export_page, clear_page, range_page) =
-            (page.clone(), page.clone(), page.clone(), page.clone(), page);
+        let (reload_page, export_page, clear_page, range_page) =
+            (page.clone(), page.clone(), page.clone(), page);
         let no_rows = self.rows.is_empty();
         let file = format!("{}_logs.json", self.group_id);
         let rows_for_json = self.rows.clone();
@@ -585,7 +549,6 @@ impl LogsPanel {
                     .icon("download")
                     .disabled(no_rows)
                     .on_click(move |_, _, cx| {
-                        let _ = &json_page;
                         save_json(file.clone(), Value::Array(rows_for_json.clone()), cx);
                     }),
             )
@@ -678,12 +641,7 @@ impl LogsPanel {
             .empty_text(t("dialog.group.empty.no_rows", cx))
             .row_menu(move |row, cx| {
                 let user_id = log_target_user_id(row);
-                let kind = row
-                    .get("eventType")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let name = format_log_type_name(&kind);
+                let kind = field(row, "eventType").to_string();
                 let target = LogFilterTarget {
                     user_name: if user_id.is_empty() {
                         String::new()
@@ -691,7 +649,7 @@ impl LogsPanel {
                         log_user_name(&rows_for_menu, &user_id)
                     },
                     user_id,
-                    kind_label: if name.is_empty() { kind.clone() } else { name },
+                    kind_label: type_label(&kind),
                     kind,
                     ..Default::default()
                 };
@@ -720,8 +678,7 @@ impl Render for LogsPanel {
             )
             .into_any_element()
         } else if !self.error.is_empty() {
-            empty_state(title, Some(&self.error.clone()), EmptyVariant::Panel, cx)
-                .into_any_element()
+            empty_state(title, Some(&self.error), EmptyVariant::Panel, cx).into_any_element()
         } else {
             self.table_view(cx)
         };

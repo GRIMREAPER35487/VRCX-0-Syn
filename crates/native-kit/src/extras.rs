@@ -499,11 +499,14 @@ impl OtpState {
         &self.value
     }
     pub fn set_value(&mut self, value: &str) {
-        self.value = value
-            .chars()
+        self.value = self.accepted(value);
+    }
+    /// The leading characters of `text` the pattern accepts, up to the length.
+    fn accepted(&self, text: &str) -> String {
+        text.chars()
             .filter(|&c| self.pattern.accepts(c))
             .take(self.length)
-            .collect();
+            .collect()
     }
     pub fn on_change(&mut self, f: impl Fn(&str, &mut Window, &mut App) + 'static) {
         self.on_change = Some(Rc::new(f));
@@ -540,12 +543,7 @@ impl OtpState {
                 .read_from_clipboard()
                 .and_then(|c| c.text())
                 .unwrap_or_default();
-            value = pasted
-                .trim()
-                .chars()
-                .filter(|&c| self.pattern.accepts(c))
-                .take(self.length)
-                .collect();
+            value = self.accepted(pasted.trim());
         } else if let Some(c) = k
             .key_char
             .as_deref()
@@ -625,7 +623,7 @@ impl RenderOnce for InputOtp {
         let groups = if self.groups.is_empty() {
             vec![length]
         } else {
-            self.groups.clone()
+            self.groups
         };
         let size = if self.large { 40. } else { 32. };
         let r = radius_lg();
@@ -646,11 +644,11 @@ impl RenderOnce for InputOtp {
                 let last = k + 1 == *count;
                 let is_active = active == Some(index);
                 let ch = chars.get(index).map(|&c| {
-                    SharedString::from(if self.masked {
-                        "•".to_string()
+                    if self.masked {
+                        SharedString::from("•")
                     } else {
-                        c.to_string()
-                    })
+                        SharedString::from(c.to_string())
+                    }
                 });
                 let caret = (is_active && ch.is_none()).then(|| {
                     div()

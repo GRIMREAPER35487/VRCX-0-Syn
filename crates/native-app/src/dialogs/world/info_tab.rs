@@ -2,7 +2,6 @@
 //! Technical and Tags.
 
 use gpui::{div, prelude::*, AnyElement, App, Entity, SharedString, Window};
-use serde_json::Value;
 use vrcx_0_native_kit::components::{
     avatar_group_count, icon, AvatarGroup, AvatarSize, Badge, BadgeVariant,
 };
@@ -20,6 +19,7 @@ use vrcx_0_native_kit::theme::theme;
 
 use super::header::{favorite_rate_text, platform_name, visible_tags};
 use super::{actions, b, group_digits, num, s, strings, WorldDialog};
+use crate::entity::json::first_text;
 use crate::entity::memo::{entity_memo_textarea, SaveMemo};
 use crate::entity::text::date_prefs;
 use crate::entity::user::image_url;
@@ -343,13 +343,7 @@ pub(super) fn info_tab(
                 .value((version as i64).to_string()),
         );
     }
-    let first = |keys: [&str; 2]| {
-        keys.into_iter()
-            .map(|k| s(world, k))
-            .find(|v| !v.is_empty())
-            .unwrap_or("")
-            .to_string()
-    };
+    let first = |keys: [&str; 2]| first_text(keys.into_iter().map(|k| s(world, k)));
     release = release
         .block(
             EntityInfoBlock::new(
@@ -449,16 +443,7 @@ pub(super) fn info_tab(
     } else {
         format!("https://www.youtube.com/watch?v={preview}")
     };
-    let domains: Vec<String> = world
-        .and_then(|w| w.get("urlList"))
-        .and_then(Value::as_array)
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
+    let domains = strings(world, "urlList");
     if !author_tags.is_empty()
         || !restrictions.is_empty()
         || !attributes.is_empty()

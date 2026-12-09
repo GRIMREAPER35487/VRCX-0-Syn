@@ -137,19 +137,17 @@ pub fn world_id(row: &GameLogRowOutput) -> String {
 
 /// `getGameLogLocationTarget`.
 pub fn location_target(row: &GameLogRowOutput) -> String {
-    let location = opt(&row.location);
-    let instance = opt(&row.instance_id);
-    if kind_of(row) == "PortalSpawn" {
-        return if instance.is_empty() {
-            location
-        } else {
-            instance
-        };
-    }
-    if location.is_empty() {
-        instance
+    let (location, instance) = (opt(&row.location), opt(&row.instance_id));
+    // A portal prefers its instance id, anything else its location.
+    let (preferred, other) = if kind_of(row) == "PortalSpawn" {
+        (instance, location)
     } else {
-        location
+        (location, instance)
+    };
+    if preferred.is_empty() {
+        other
+    } else {
+        preferred
     }
 }
 
@@ -269,10 +267,6 @@ pub fn filter_target(row: &GameLogRowOutput, kind_label: String) -> LogFilterTar
 
 // ------------------------------------------------------------ Sessions
 
-fn d_false() -> bool {
-    false
-}
-
 /// `GameLogSessionMemberDto`.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
@@ -281,7 +275,6 @@ pub struct Member {
     pub user_id: String,
     #[serde(rename = "created_at")]
     pub created_at: String,
-    #[serde(default = "d_false")]
     pub is_favorite: bool,
 }
 
@@ -483,14 +476,15 @@ pub fn resolve_page_size(candidate: i64, sizes: &[usize], fallback: usize) -> us
             })
             .unwrap_or(first)
     };
-    if candidate > 0 {
-        let c = candidate as usize;
-        return if sizes.contains(&c) { c } else { nearest(c) };
-    }
-    if sizes.contains(&fallback) {
-        fallback
+    let wanted = if candidate > 0 {
+        candidate as usize
     } else {
-        nearest(fallback)
+        fallback
+    };
+    if sizes.contains(&wanted) {
+        wanted
+    } else {
+        nearest(wanted)
     }
 }
 

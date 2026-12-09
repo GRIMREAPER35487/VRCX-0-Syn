@@ -74,6 +74,19 @@ fn counter_level(length: usize) -> Counter {
     }
 }
 
+/// A name to show, or the id when the name is empty.
+fn name_or_id(name: &str, id: &str) -> String {
+    (if name.is_empty() { id } else { name }).to_string()
+}
+
+/// Whether a run is still going.
+fn is_active(state: &NoteExportState) -> bool {
+    matches!(
+        state,
+        NoteExportState::Running | NoteExportState::Cancelling
+    )
+}
+
 /// A `NoteExportRow`.
 #[derive(Clone)]
 struct Row {
@@ -157,12 +170,7 @@ impl NoteExportDialog {
         cx.spawn_in(window, async move |this, cx| {
             let status = backend.call(|h| h.note_export_status()).await;
             let _ = this.update_in(cx, |d, window, cx| match status {
-                Some(status)
-                    if matches!(
-                        status.status,
-                        NoteExportState::Running | NoteExportState::Cancelling
-                    ) =>
-                {
+                Some(status) if is_active(&status.status) => {
                     d.apply_status(status, window, cx);
                     d.start_polling(window, cx);
                 }
@@ -228,17 +236,12 @@ impl NoteExportDialog {
                     let Some((display_name, icon_url)) = friends.get(id) else {
                         continue;
                     };
-                    let memo =
-                        normalize_export_memo(memos.get(id).map(String::as_str).unwrap_or(""));
+                    let memo = normalize_export_memo(memos.get(id).map_or("", String::as_str));
                     let note = notes.get(id).cloned().unwrap_or_default();
                     if !memo.is_empty() && note != truncate_export_memo(&memo) {
                         rows.push(Row {
                             id: id.clone(),
-                            name: if display_name.is_empty() {
-                                id.clone()
-                            } else {
-                                display_name.clone()
-                            },
+                            name: name_or_id(display_name, id),
                             memo,
                             icon_url: icon_url.clone(),
                             remote_note: note.trim().to_string(),
@@ -274,10 +277,7 @@ impl NoteExportDialog {
                         return;
                     }
                     let raw = state.read(cx).value().to_string();
-                    let clean: String = normalize_export_memo(&raw)
-                        .chars()
-                        .take(NOTE_CHAR_LIMIT)
-                        .collect();
+                    let clean = truncate_export_memo(&raw);
                     if clean != raw {
                         let value = clean.clone();
                         state.update(cx, |s, cx| s.set_value(value, window, cx));
@@ -300,10 +300,7 @@ impl NoteExportDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let active = matches!(
-            status.status,
-            NoteExportState::Running | NoteExportState::Cancelling
-        );
+        let active = is_active(&status.status);
         if active && self.terminal_run_id == status.run_id {
             return;
         }
@@ -326,11 +323,7 @@ impl NoteExportDialog {
                 .filter(|i| i.state != NoteExportItemState::Succeeded)
                 .map(|i| Row {
                     id: i.user_id.clone(),
-                    name: if i.display_name.is_empty() {
-                        i.user_id.clone()
-                    } else {
-                        i.display_name.clone()
-                    },
+                    name: name_or_id(&i.display_name, &i.user_id),
                     memo: i.note.clone(),
                     icon_url: String::new(),
                     remote_note: String::new(),
@@ -348,11 +341,7 @@ impl NoteExportDialog {
             .iter()
             .find(|i| i.state == NoteExportItemState::Failed)
         {
-            let name = if failed.display_name.is_empty() {
-                &failed.user_id
-            } else {
-                &failed.display_name
-            };
+            let name = name_or_id(&failed.display_name, &failed.user_id);
             let reason = failed
                 .error
                 .clone()
@@ -663,21 +652,19 @@ impl NoteExportDialog {
         )
     }
 
-    fn row_card(&self, row: &Row, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row_card(&self, row: &Row, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let skipped = self.skipped.contains(&row.id);
         let loading = self.loading;
         let endpoint = self.session.read(cx).endpoint.clone();
-        let thumb = if row.icon_url.is_empty() {
-            String::new()
-        } else {
-            image_url(&row.icon_url, 64, &endpoint)
+        let sized = |size| {
+            if row.icon_url.is_empty() {
+                String::new()
+            } else {
+                image_url(&row.icon_url, size, &endpoint)
+            }
         };
-        let full = if row.icon_url.is_empty() {
-            String::new()
-        } else {
-            image_url(&row.icon_url, 512, &endpoint)
-        };
+        let (thumb, full) = (sized(64), sized(512));
         let circle = |inner: Option<AnyElement>| {
             div()
                 .flex_none()
@@ -838,7 +825,6 @@ impl NoteExportDialog {
                 .text_color(counter_color)
                 .child(format!("{length}/{NOTE_CHAR_LIMIT}")),
         );
-        let _ = window;
         div()
             .flex()
             .gap(px(12.))
@@ -862,7 +848,7 @@ impl Render for NoteExportDialog {
         // `max-h-[85vh]`.
         let list_height = (css(viewport.height) * 0.85 - 330.).max(160.);
 
-        let rows: Vec<Row> = self.rows.clone();
+        let rows = &self.rows;
         let body: AnyElement = if rows.is_empty() {
             let content = if self.loading {
                 div()
@@ -895,10 +881,7 @@ impl Render for NoteExportDialog {
                 .child(content)
                 .into_any_element()
         } else {
-            let cards: Vec<AnyElement> = rows
-                .iter()
-                .map(|row| self.row_card(row, window, cx))
-                .collect();
+            let cards: Vec<AnyElement> = rows.iter().map(|row| self.row_card(row, cx)).collect();
             ScrollArea::new("note-export-rows")
                 .max_h(px(list_height))
                 .child(

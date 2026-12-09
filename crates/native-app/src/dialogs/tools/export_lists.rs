@@ -26,6 +26,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::super::host;
 use crate::entity::actions::toast;
+use crate::entity::json::strings;
 use crate::session::Session;
 
 const DIALOG: &str = "tool-export-list";
@@ -49,16 +50,7 @@ pub(super) fn csv_escape(value: &str) -> String {
 /// `getFriendIds`: the signed-in user's own `friends` list when it has
 /// entries, else the roster order.
 pub(super) fn friend_ids(session: &Session) -> Vec<String> {
-    let direct: Vec<String> = session
-        .current_user
-        .get("friends")
-        .and_then(Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(|id| id.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
+    let direct = strings(Some(&session.current_user), "friends");
     if direct.is_empty() {
         session.roster.order().to_vec()
     } else {
@@ -350,8 +342,9 @@ impl ExportDialog {
                             memos.into_iter().collect();
                         let mut lines = vec!["UserID,DisplayName,LocalNote".to_string()];
                         for (id, display_name, _) in &names {
-                            let memo = memos.get(id).cloned().unwrap_or_default();
-                            let memo = memo.replace('\n', " ");
+                            let memo = memos
+                                .get(id)
+                                .map_or_else(String::new, |m| m.replace('\n', " "));
                             lines.push(format!(
                                 "{},{},{}",
                                 csv_escape(id),

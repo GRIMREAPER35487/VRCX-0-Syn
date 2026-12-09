@@ -32,6 +32,7 @@ use vrcx_0_native_kit::theme::{radius_lg, radius_md, text_features, theme};
 
 use super::{response_json, s, strings, GroupDialog};
 use crate::entity::actions::{image_preview, open_user};
+use crate::entity::json::first_text;
 use crate::entity::text::{date_prefs, translatable_text, Density};
 use crate::entity::user::image_url;
 
@@ -159,19 +160,12 @@ fn filter_posts(rows: &[Value], query: &str) -> Vec<Value> {
 /// `getGroupRowRawImage`: the latest version's file url, else the row's own
 /// image fields.
 fn raw_image(post: &Value) -> String {
-    let first = |values: Vec<&str>| {
-        values
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or("")
-            .to_string()
-    };
     let latest_file = post
         .get("versions")
         .and_then(Value::as_array)
         .and_then(|v| v.last())
         .and_then(|v| v.get("file"));
-    first(vec![
+    first_text([
         s(latest_file, "url"),
         s(Some(post), "imageUrl"),
         s(Some(post), "thumbnailImageUrl"),
@@ -209,11 +203,7 @@ fn role_names(group: Option<&Value>) -> HashMap<String, String> {
             if id.is_empty() {
                 return None;
             }
-            let name = s(Some(role), "name");
-            Some((
-                id.to_string(),
-                if name.is_empty() { "Role" } else { name }.to_string(),
-            ))
+            Some((id.to_string(), first_text([s(Some(role), "name"), "Role"])))
         })
         .collect()
 }
@@ -431,10 +421,7 @@ fn post_card(
     let endpoint = d.session.read(cx).endpoint.clone();
     let a = Some(post);
     let post_id = s(a, "id").to_string();
-    let title = {
-        let own = s(a, "title");
-        if own.is_empty() { "Post" } else { own }.to_string()
-    };
+    let title = first_text([s(a, "title"), "Post"]);
     let created = s(a, "createdAt");
     let updated = s(a, "updatedAt");
     let author_id = s(a, "authorId").to_string();

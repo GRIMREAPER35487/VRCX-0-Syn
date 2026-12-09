@@ -17,7 +17,7 @@ use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 use super::messages::InviteMessages;
 use super::model::{cooldown_label, js_length, InviteMessageRow, MESSAGE_MAX_LENGTH};
 use super::translator::{Translator, TranslatorProps};
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::session::Session;
 
 type SelectFn = Rc<dyn Fn(&InviteMessageRow, &mut Window, &mut App)>;
@@ -84,7 +84,7 @@ impl InviteList {
         let limit = cx.subscribe_in(
             &draft,
             window,
-            |this: &mut InviteList, draft, event: &InputEvent, window, cx| {
+            |_: &mut InviteList, draft, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = draft.read(cx).value().to_string();
                     if js_length(&value) > MESSAGE_MAX_LENGTH {
@@ -93,7 +93,6 @@ impl InviteList {
                     }
                     cx.notify();
                 }
-                let _ = this;
             },
         );
         let observe = cx.observe(messages, |_, _, cx| cx.notify());
@@ -153,7 +152,11 @@ impl InviteList {
                         match result {
                             Ok(()) => {
                                 this.editing = None;
-                                toast(ToastKind::Success, t("message.invite.message_updated", cx), cx);
+                                toast(
+                                    ToastKind::Success,
+                                    t("message.invite.message_updated", cx),
+                                    cx,
+                                );
                                 if let Some(on_saved) = on_saved {
                                     let mut row = row_for_done;
                                     row.message = saved;
@@ -161,15 +164,11 @@ impl InviteList {
                                 }
                             }
                             Err(message) => {
-                                this.edit_error = if message.trim().is_empty() {
-                                    t(
-                                        "dialog.edit_invite_messages.error.failed_to_update_template",
-                                        cx,
-                                    )
-                                    .to_string()
-                                } else {
-                                    message
-                                };
+                                this.edit_error = error_text(
+                                    &message,
+                                    "dialog.edit_invite_messages.error.failed_to_update_template",
+                                    cx,
+                                );
                             }
                         }
                         cx.notify();
@@ -423,15 +422,15 @@ impl InviteList {
             .items_start()
             .gap(px(12.))
             .py(px(2.))
-            .when(clickable, |el| el.cursor_pointer())
             .when(clickable, |el| {
-                el.on_click(move |_, window, cx| match &on_select {
-                    Some(on_select) => on_select(&click_row, window, cx),
-                    None => {
-                        let row = click_row.clone();
-                        click_list.update(cx, |this, cx| this.begin_edit(&row, window, cx));
-                    }
-                })
+                el.cursor_pointer()
+                    .on_click(move |_, window, cx| match &on_select {
+                        Some(on_select) => on_select(&click_row, window, cx),
+                        None => {
+                            let row = click_row.clone();
+                            click_list.update(cx, |this, cx| this.begin_edit(&row, window, cx));
+                        }
+                    })
             })
             .child(self.slot_label(slot, cx).pt(px(2.)))
             .child(

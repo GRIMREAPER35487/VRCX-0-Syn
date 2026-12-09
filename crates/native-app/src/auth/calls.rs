@@ -13,7 +13,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 
 use super::qr::QrView;
 use super::{auto_login, Account, Busy, LoginPage};
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::modal::{confirm, Confirm};
 
 /// How long the page waits for the runtime to start the session after the
@@ -72,11 +72,7 @@ pub(crate) fn offer_to_clear_saved_password(
                     cx,
                 ),
                 Err(message) => {
-                    let title = if message.trim().is_empty() {
-                        t("common.error.action_failed", cx).to_string()
-                    } else {
-                        message
-                    };
+                    let title = error_text(&message, "common.error.action_failed", cx);
                     toast(ToastKind::Error, title, cx);
                 }
             });
@@ -151,10 +147,7 @@ pub(super) fn failure_message(
 impl LoginPage {
     /// `validateLoginForm` then `executeManualLogin`.
     pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.database_pending(cx) {
-            return;
-        }
-        if self.auth_busy(cx) || self.challenge.is_some() {
+        if self.database_pending(cx) || self.auth_busy(cx) || self.challenge.is_some() {
             return;
         }
         let username = self.username.read(cx).value().trim().to_string();

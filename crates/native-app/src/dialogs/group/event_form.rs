@@ -171,10 +171,9 @@ fn local_input_from_ms(ms: i64) -> String {
 
 /// `toLocalDateTimeInput` for an ISO date string; empty when invalid.
 pub fn to_local_date_time_input(value: &str) -> String {
-    match parse_instant_ms(value) {
-        Some(ms) => local_input_from_ms(ms),
-        None => String::new(),
-    }
+    parse_instant_ms(value)
+        .map(local_input_from_ms)
+        .unwrap_or_default()
 }
 
 /// `Date.parse`: an ISO string with an offset (an instant), or a local
@@ -228,13 +227,13 @@ fn weekly_pattern_for(days: &[String]) -> WeeklyPattern {
     if days.is_empty() {
         return WeeklyPattern::EveryWeek;
     }
-    let mut sorted: Vec<&str> = days.iter().map(String::as_str).collect();
-    sorted.sort_unstable();
-    fn canon<'a>(list: &[&'a str]) -> Vec<&'a str> {
+    let canon = |list: &[&'static str]| {
         let mut list = list.to_vec();
         list.sort_unstable();
         list
-    }
+    };
+    let mut sorted: Vec<&str> = days.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
     if sorted == canon(&WEEKDAYS) {
         WeeklyPattern::Weekdays
     } else if sorted == canon(&WEEKEND) {
@@ -521,11 +520,7 @@ pub fn group_event_mutation(
             .collect(),
         platforms: form.platforms.clone(),
         role_ids: form.role_ids.clone(),
-        image_id: if form.image_id.is_empty() {
-            None
-        } else {
-            Some(form.image_id.clone())
-        },
+        image_id: (!form.image_id.is_empty()).then(|| form.image_id.clone()),
         send_creation_notification: form.mode == Mode::Create && form.send_creation_notification,
         host_early_join_minutes: minutes_u32(form.host_early_join_minutes),
         guest_early_join_minutes: minutes_u32(form.guest_early_join_minutes),

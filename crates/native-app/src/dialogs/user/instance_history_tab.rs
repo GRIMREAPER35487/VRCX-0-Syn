@@ -455,7 +455,6 @@ impl HistoryTab {
         let open_visit = visit.clone();
         let copy_location = location.clone();
         let delete_visit = visit.clone();
-        let delete_this = this;
         let more_label = t("dialog.previous_instances.action.more_actions", cx);
         let more = DropdownMenu::new(
             id("more"),
@@ -487,7 +486,7 @@ impl HistoryTab {
                 .destructive()
                 .disabled(location.is_empty())
                 .on_select(move |window, cx| {
-                    HistoryTab::delete_row(&delete_this, delete_visit.clone(), window, cx)
+                    HistoryTab::delete_row(&this, delete_visit.clone(), window, cx)
                 }),
         );
         let target = InstanceTarget {

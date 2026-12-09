@@ -70,6 +70,10 @@ fn opt(value: &Option<String>) -> &str {
     value.as_deref().unwrap_or("").trim()
 }
 
+fn show_detail(config: &Config) -> bool {
+    config.get("showDetail").and_then(|v| v.as_bool()) == Some(true)
+}
+
 fn first<'a>(values: &[&'a Option<String>]) -> &'a str {
     values
         .iter()
@@ -297,15 +301,13 @@ impl GameLogWidget {
             );
         }
         entries.push(MenuEntry::Separator);
-        let show_detail = config.get("showDetail").and_then(|v| v.as_bool()) == Some(true);
         entries.push(
             item(
                 t("dashboard.widget.config.detail", cx).to_string(),
-                show_detail,
+                show_detail(&config),
                 Box::new(|config| {
                     let mut next = config.clone();
-                    let on = config.get("showDetail").and_then(|v| v.as_bool()) == Some(true);
-                    next.insert("showDetail".into(), (!on).into());
+                    next.insert("showDetail".into(), (!show_detail(config)).into());
                     next
                 }),
             )
@@ -488,7 +490,7 @@ impl Render for GameLogWidget {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.id.to_string();
         let user_ready = !self.session.read(cx).user_id.is_empty();
-        let show_detail = self.config.get("showDetail").and_then(|v| v.as_bool()) == Some(true);
+        let show_detail = show_detail(&self.config);
         let header = widget::header(
             &id,
             t("dashboard.registry.game_log", cx),

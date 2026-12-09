@@ -279,15 +279,7 @@ impl MyAvatarsPage {
         if !ready {
             if self.auth_target(cx).is_none() && self.loaded_key.is_some() {
                 self.loaded_key = None;
-                self.avatars.clear();
-                self.load = Load::Idle;
-                self.detail = t(
-                    "view.my_avatars.empty.no_authenticated_user_is_available_for_the_avatar_inventory",
-                    cx,
-                )
-                .to_string();
-                self.sync_table(cx);
-                cx.notify();
+                self.clear_unauthenticated(cx);
             }
             return;
         }
@@ -525,17 +517,29 @@ impl MyAvatarsPage {
             .read(cx)
             .sorting()
             .map(|(id, sort)| (id.to_string(), sort == Sort::Desc));
-        let rows_len = self.table.read(cx).rows().len();
-        if self.grid_sorted_by == sorting && self.grid_rows.len() == rows_len {
+        let table = self.table.read(cx);
+        if self.grid_sorted_by == sorting && self.grid_rows.len() == table.rows().len() {
             return;
         }
-        let rows = self.table.read(cx).rows().to_vec();
         let sorted = model::sorted(
-            &rows,
+            table.rows(),
             sorting.as_ref().map(|(id, desc)| (id.as_str(), *desc)),
         );
         self.grid_rows = Rc::new(sorted);
         self.grid_sorted_by = sorting;
+    }
+
+    /// No signed-in user: the inventory is empty and says why.
+    fn clear_unauthenticated(&mut self, cx: &mut Context<Self>) {
+        self.avatars.clear();
+        self.load = Load::Idle;
+        self.detail = t(
+            "view.my_avatars.empty.no_authenticated_user_is_available_for_the_avatar_inventory",
+            cx,
+        )
+        .to_string();
+        self.sync_table(cx);
+        cx.notify();
     }
 
     /// `useMyAvatarsRows`' effect.
@@ -544,15 +548,7 @@ impl MyAvatarsPage {
         let request = self.request;
         self.loaded_key = key.clone();
         let (Some(key), Some(backend)) = (key, self.session.read(cx).backend.clone()) else {
-            self.avatars.clear();
-            self.load = Load::Idle;
-            self.detail = t(
-                "view.my_avatars.empty.no_authenticated_user_is_available_for_the_avatar_inventory",
-                cx,
-            )
-            .to_string();
-            self.sync_table(cx);
-            cx.notify();
+            self.clear_unauthenticated(cx);
             return;
         };
         self.load = Load::Running;

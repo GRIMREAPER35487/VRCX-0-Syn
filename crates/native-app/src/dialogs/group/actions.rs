@@ -15,6 +15,7 @@ use vrcx_0_application::social::{
     VrchatGroupIdInput, VrchatGroupMemberPropsInput, VrchatGroupRepresentationInput,
     VrchatGroupUpdateInput, VrchatGroupUserInput,
 };
+use vrcx_0_contracts::vrchat_api::VrchatResponse;
 use vrcx_0_contracts::vrchat_requests::{
     GroupMemberPatch, GroupMemberVisibility, GroupProfileUpdate,
 };
@@ -26,8 +27,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::{fetch_group, response_json, s, Collection, GroupDialog, DIALOG_ID};
-use crate::entity::actions::error_text;
-use crate::entity::actions::{copy_text, toast};
+use crate::entity::actions::{copy_text, error_text, toast};
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -81,6 +81,12 @@ fn run_here<T, F, Fut>(
     Fut: Future<Output = T> + Send + 'static,
 {
     this.update(cx, |d, cx| d.run(cx, f, done));
+}
+
+/// A group request's response body, or its failure.
+fn group_json<E: ToString>(response: Result<VrchatResponse, E>) -> Result<Value, String> {
+    let response = response.map_err(|e| e.to_string())?;
+    response_json(&response, "VRChat group request failed")
 }
 
 /// What follows a [`perform`] that succeeded.
@@ -258,14 +264,7 @@ pub(super) fn join(this: &Entity<GroupDialog>, cx: &mut App) {
                 t("message.group.joined", cx).to_string()
             }
         },
-        move |h| async move {
-            let response = h
-                .groups()
-                .join(VrchatGroupIdInput { group_id: id })
-                .await
-                .map_err(|e| e.to_string())?;
-            response_json(&response, "VRChat group request failed")
-        },
+        move |h| async move { group_json(h.groups().join(VrchatGroupIdInput { group_id: id }).await) },
         cx,
     );
 }
@@ -302,12 +301,7 @@ pub(super) fn leave(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut Ap
                 Then::bump(),
                 |_, cx| t("dialog.group.label.group_left", cx).to_string(),
                 move |h| async move {
-                    let response = h
-                        .groups()
-                        .leave(VrchatGroupIdInput { group_id: id })
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    response_json(&response, "VRChat group request failed")
+                    group_json(h.groups().leave(VrchatGroupIdInput { group_id: id }).await)
                 },
                 cx,
             );
@@ -346,12 +340,8 @@ pub(super) fn delete(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut A
             run_here(
                 &this,
                 move |h| async move {
-                    let response = h
-                        .groups()
-                        .delete(VrchatGroupIdInput { group_id: id })
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    response_json(&response, "VRChat group request failed").map(|_| ())
+                    group_json(h.groups().delete(VrchatGroupIdInput { group_id: id }).await)
+                        .map(|_| ())
                 },
                 move |d, result: Result<(), String>, cx| {
                     finish(d, cx);
@@ -399,12 +389,11 @@ pub(super) fn cancel_request(this: &Entity<GroupDialog>, cx: &mut App) {
         true,
         |_, cx| t("dialog.group.success.group_join_request_cancelled", cx).to_string(),
         move |h| async move {
-            let response = h
-                .groups()
-                .cancel_request(VrchatGroupIdInput { group_id: id })
-                .await
-                .map_err(|e| e.to_string())?;
-            response_json(&response, "VRChat group request failed")
+            group_json(
+                h.groups()
+                    .cancel_request(VrchatGroupIdInput { group_id: id })
+                    .await,
+            )
         },
         cx,
     );
@@ -436,15 +425,14 @@ pub(super) fn represent(this: &Entity<GroupDialog>, enabled: bool, cx: &mut App)
             .to_string()
         },
         move |h| async move {
-            let response = h
-                .groups()
-                .set_representation(VrchatGroupRepresentationInput {
-                    group_id: id,
-                    is_representing: enabled,
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-            response_json(&response, "VRChat group request failed")
+            group_json(
+                h.groups()
+                    .set_representation(VrchatGroupRepresentationInput {
+                        group_id: id,
+                        is_representing: enabled,
+                    })
+                    .await,
+            )
         },
         cx,
     );
@@ -475,16 +463,15 @@ fn member_props(
         Then::bump(),
         move |_, cx| t(label_key, cx).to_string(),
         move |h| async move {
-            let response = h
-                .groups()
-                .set_member_props(VrchatGroupMemberPropsInput {
-                    group_id: id,
-                    user_id,
-                    params,
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-            response_json(&response, "VRChat group request failed")
+            group_json(
+                h.groups()
+                    .set_member_props(VrchatGroupMemberPropsInput {
+                        group_id: id,
+                        user_id,
+                        params,
+                    })
+                    .await,
+            )
         },
         cx,
     );
@@ -580,7 +567,7 @@ pub(super) fn block(this: &Entity<GroupDialog>, enabled: bool, window: &mut Wind
                     .to_string()
                 },
                 move |h| async move {
-                    let response = if enabled {
+                    group_json(if enabled {
                         h.groups().block(VrchatGroupIdInput { group_id: id }).await
                     } else {
                         h.groups()
@@ -589,9 +576,7 @@ pub(super) fn block(this: &Entity<GroupDialog>, enabled: bool, window: &mut Wind
                                 user_id,
                             })
                             .await
-                    }
-                    .map_err(|e| e.to_string())?;
-                    response_json(&response, "VRChat group request failed")
+                    })
                 },
                 cx,
             );
@@ -627,15 +612,15 @@ pub(super) fn invite(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut A
                                 .to_string(),
                         );
                     }
-                    let response = h
-                        .groups()
-                        .send_invite(VrchatGroupUserInput {
-                            group_id: id,
-                            user_id,
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    response_json(&response, "VRChat group request failed").map(|_| ())
+                    group_json(
+                        h.groups()
+                            .send_invite(VrchatGroupUserInput {
+                                group_id: id,
+                                user_id,
+                            })
+                            .await,
+                    )
+                    .map(|_| ())
                 },
                 |_, result: Result<(), String>, cx| match result {
                     Ok(()) => toast(
@@ -699,15 +684,14 @@ pub(super) fn update_profile(
         },
         |_, cx| t("dialog.group.toast.group_profile_updated", cx).to_string(),
         move |h| async move {
-            let response = h
-                .groups()
-                .update(VrchatGroupUpdateInput {
-                    group_id: id,
-                    params,
-                })
-                .await
-                .map_err(|e| e.to_string())?;
-            response_json(&response, "VRChat group request failed")
+            group_json(
+                h.groups()
+                    .update(VrchatGroupUpdateInput {
+                        group_id: id,
+                        params,
+                    })
+                    .await,
+            )
         },
         cx,
     );

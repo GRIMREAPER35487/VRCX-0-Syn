@@ -82,11 +82,7 @@ impl ProfileEditDialog {
             cx,
         );
         cx.observe(&pronouns, |_, _, cx| cx.notify()).detach();
-        let mut links = Vec::new();
-        for i in 0..original.bio_links.len().max(1) {
-            let value = original.bio_links.get(i).map(String::as_str).unwrap_or("");
-            links.push(Self::link_state(i, value, window, cx));
-        }
+        let links = Self::link_states(&original, window, cx);
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let decorations = {
             let session = session.clone();
@@ -109,6 +105,20 @@ impl ProfileEditDialog {
         };
         this.load_config(cx);
         this
+    }
+
+    /// One input per saved link, and at least one empty input.
+    fn link_states(
+        details: &Details,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<Entity<InputState>> {
+        (0..details.bio_links.len().max(1))
+            .map(|i| {
+                let value = details.bio_links.get(i).map(String::as_str).unwrap_or("");
+                Self::link_state(i, value, window, cx)
+            })
+            .collect()
     }
 
     fn link_state(
@@ -135,10 +145,8 @@ impl ProfileEditDialog {
         cx.spawn(async move |this, cx| {
             let config = backend
                 .call_async(|h| async move {
-                    match h.vrchat_config().get().await {
-                        Ok(response) => serde_json::from_str::<Value>(&response.data).ok(),
-                        Err(_) => None,
-                    }
+                    let response = h.vrchat_config().get().await.ok()?;
+                    serde_json::from_str::<Value>(&response.data).ok()
                 })
                 .await
                 .flatten();
@@ -201,12 +209,7 @@ impl ProfileEditDialog {
         self.pronouns.update(cx, |s, cx| {
             s.set_value(original.pronouns.clone(), window, cx)
         });
-        let mut links = Vec::new();
-        for i in 0..original.bio_links.len().max(1) {
-            let value = original.bio_links.get(i).map(String::as_str).unwrap_or("");
-            links.push(Self::link_state(i, value, window, cx));
-        }
-        self.links = links;
+        self.links = Self::link_states(&original, window, cx);
         self.languages = original.languages.clone();
         self.original = original;
         cx.notify();
@@ -258,11 +261,8 @@ impl ProfileEditDialog {
         self.saving = true;
         cx.notify();
         let backend = self.session.read(cx).backend.clone();
+        let (has_profile, has_user) = (!profile_patch.is_empty(), !user_patch.is_empty());
         let (profile, user) = (Value::Object(profile_patch), Value::Object(user_patch));
-        let (has_profile, has_user) = (
-            profile.as_object().is_some_and(|m| !m.is_empty()),
-            user.as_object().is_some_and(|m| !m.is_empty()),
-        );
         let (add_tags, remove_tags): (Vec<String>, Vec<String>) = (
             add.iter().map(|k| format!("language_{k}")).collect(),
             remove.iter().map(|k| format!("language_{k}")).collect(),
@@ -390,7 +390,7 @@ impl ProfileEditDialog {
     /// `UserDialogProfileDetailsTab`'s social status row.
     fn status_row(&self, cx: &App) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let profile = self.session.read(cx).current_user.clone();
+        let profile = &self.session.read(cx).current_user;
         let text_of = |key: &str| {
             profile
                 .get(key)

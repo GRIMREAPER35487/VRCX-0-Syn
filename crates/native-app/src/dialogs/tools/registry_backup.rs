@@ -7,6 +7,7 @@
 //! presses.
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, PathPromptOptions, Window};
+use vrcx_0_application_game::RegistryBackupSnapshot;
 use vrcx_0_native_kit::components::{Button, ButtonVariant, Switch};
 use vrcx_0_native_kit::dates::{format_date_filter, DateFilter};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -78,6 +79,11 @@ fn snapshots<T>(list: Vec<T>, convert: impl Fn(T) -> (String, String, String)) -
         .collect()
 }
 
+/// [`snapshots`] of the runtime's list.
+fn runtime_snapshots(list: Vec<RegistryBackupSnapshot>) -> Vec<Backup> {
+    snapshots(list, |b| (b.key, b.name, b.date))
+}
+
 impl RegistryDialog {
     fn selected(&self) -> Option<&Backup> {
         self.backups.iter().find(|b| b.key == self.selected_key)
@@ -85,16 +91,20 @@ impl RegistryDialog {
 
     /// `formatBackupLabel`.
     fn label(&self, backup: &Backup, cx: &App) -> String {
-        let date = if backup.date.is_empty() {
-            t("common.no_data", cx).to_string()
-        } else {
-            self.long_date(&backup.date, cx)
-        };
         format!(
             "{} - {}",
             backup_name(backup, &t("dialog.registry_backup.backup", cx)),
-            date
+            self.date_text(backup, cx)
         )
+    }
+
+    /// The backup's long date, or "no data".
+    fn date_text(&self, backup: &Backup, cx: &App) -> String {
+        if backup.date.is_empty() {
+            t("common.no_data", cx).to_string()
+        } else {
+            self.long_date(&backup.date, cx)
+        }
     }
 
     fn long_date(&self, date: &str, cx: &App) -> String {
@@ -151,7 +161,7 @@ fn refresh(dialog: &Entity<RegistryDialog>, cx: &mut App) {
                 let list = h
                     .registry_backup()
                     .list()
-                    .map(|list| snapshots(list, |b| (b.key, b.name, b.date)))
+                    .map(runtime_snapshots)
                     .map_err(|e| e.to_string())?;
                 Ok::<_, String>((
                     list,
@@ -186,6 +196,26 @@ fn refresh(dialog: &Entity<RegistryDialog>, cx: &mut App) {
     .detach();
 }
 
+/// `setLoading(true)`, `setDetail(detail)`.
+fn begin(dialog: &Entity<RegistryDialog>, detail: String, cx: &mut App) {
+    dialog.update(cx, |d, cx| {
+        d.loading = true;
+        d.detail = detail;
+        cx.notify();
+    });
+}
+
+/// The selected backup and the detail "`label`: name" for acting on it.
+fn selected_with_detail(
+    dialog: &Entity<RegistryDialog>,
+    label_key: &str,
+    cx: &App,
+) -> Option<(Backup, String)> {
+    let selected = dialog.read(cx).selected().cloned()?;
+    let detail = format!("{}: {}", t(label_key, cx), selected.name);
+    Some((selected, detail))
+}
+
 /// The shared shape of the buttons: `setLoading(true)`, `setDetail(detail)`,
 /// the work on the runtime, then `apply` with its result (or the error as
 /// the detail), and `setLoading(false)`.
@@ -199,11 +229,7 @@ fn run<T: Send + 'static>(
     let Some(backend) = dialog.read(cx).session.read(cx).backend.clone() else {
         return;
     };
-    dialog.update(cx, |d, cx| {
-        d.loading = true;
-        d.detail = detail;
-        cx.notify();
-    });
+    begin(dialog, detail, cx);
     let dialog = dialog.clone();
     cx.spawn(async move |cx| {
         let result = backend
@@ -271,7 +297,7 @@ fn create(dialog: &Entity<RegistryDialog>, window: &mut Window, cx: &mut App) {
                 move |h| {
                     h.registry_backup()
                         .create(&name)
-                        .map(|list| snapshots(list, |b| (b.key, b.name, b.date)))
+                        .map(runtime_snapshots)
                         .map_err(|e| e.to_string())
                 },
                 |d, backups, cx| {
@@ -289,14 +315,11 @@ fn create(dialog: &Entity<RegistryDialog>, window: &mut Window, cx: &mut App) {
 
 /// `handleRestoreBackup`.
 fn restore(dialog: &Entity<RegistryDialog>, cx: &mut App) {
-    let Some(selected) = dialog.read(cx).selected().cloned() else {
+    let Some((selected, detail)) =
+        selected_with_detail(dialog, "dialog.registry_backup.restore", cx)
+    else {
         return;
     };
-    let detail = format!(
-        "{}: {}",
-        t("dialog.registry_backup.restore", cx),
-        selected.name
-    );
     run(
         dialog,
         detail,
@@ -313,21 +336,18 @@ fn restore(dialog: &Entity<RegistryDialog>, cx: &mut App) {
 
 /// `handleDeleteBackup`.
 fn delete(dialog: &Entity<RegistryDialog>, cx: &mut App) {
-    let Some(selected) = dialog.read(cx).selected().cloned() else {
+    let Some((selected, detail)) =
+        selected_with_detail(dialog, "dialog.registry_backup.delete", cx)
+    else {
         return;
     };
-    let detail = format!(
-        "{}: {}",
-        t("dialog.registry_backup.delete", cx),
-        selected.name
-    );
     run(
         dialog,
         detail,
         move |h| {
             h.registry_backup()
                 .delete(&selected.key)
-                .map(|list| snapshots(list, |b| (b.key, b.name, b.date)))
+                .map(runtime_snapshots)
                 .map_err(|e| e.to_string())
         },
         |d, backups, cx| {
@@ -342,22 +362,15 @@ fn delete(dialog: &Entity<RegistryDialog>, cx: &mut App) {
 /// `handleSaveBackupToFile`: the backup's JSON, then a save dialog and the
 /// file. The detail names the file, or says it was cancelled.
 fn save_to_file(dialog: &Entity<RegistryDialog>, cx: &mut App) {
-    let Some(selected) = dialog.read(cx).selected().cloned() else {
+    let Some((selected, detail)) =
+        selected_with_detail(dialog, "dialog.registry_backup.save_to_file", cx)
+    else {
         return;
     };
-    let detail = format!(
-        "{}: {}",
-        t("dialog.registry_backup.save_to_file", cx),
-        selected.name
-    );
     let Some(backend) = dialog.read(cx).session.read(cx).backend.clone() else {
         return;
     };
-    dialog.update(cx, |d, cx| {
-        d.loading = true;
-        d.detail = detail;
-        cx.notify();
-    });
+    begin(dialog, detail, cx);
     let dialog = dialog.clone();
     cx.spawn(async move |cx| {
         let export = backend
@@ -420,12 +433,11 @@ fn restore_from_file(dialog: &Entity<RegistryDialog>, cx: &mut App) {
     let Some(backend) = dialog.read(cx).session.read(cx).backend.clone() else {
         return;
     };
-    let detail = t("dialog.registry_backup.restore_from_file", cx).to_string();
-    dialog.update(cx, |d, cx| {
-        d.loading = true;
-        d.detail = detail;
-        cx.notify();
-    });
+    begin(
+        dialog,
+        t("dialog.registry_backup.restore_from_file", cx).to_string(),
+        cx,
+    );
     let receiver = cx.prompt_for_paths(PathPromptOptions {
         files: true,
         directories: false,
@@ -681,11 +693,7 @@ impl Render for RegistryDialog {
 
         // The selected backup's name and date (`bg-muted/30 ... text-sm`).
         let info = self.selected().map(|backup| {
-            let date = if backup.date.is_empty() {
-                t("common.no_data", cx).to_string()
-            } else {
-                self.long_date(&backup.date, cx)
-            };
+            let date = self.date_text(backup, cx);
             div()
                 .rounded(radius_md())
                 .border_1()

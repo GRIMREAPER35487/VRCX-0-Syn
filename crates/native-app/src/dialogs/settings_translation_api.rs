@@ -21,6 +21,7 @@ use super::host;
 use super::settings_integration_ui::{field, footer, header, read_config, width_2xl};
 use super::settings_llm_endpoints::{self, assistant_call};
 use crate::entity::actions::toast;
+use crate::entity::json::strings;
 use crate::session::Session;
 use crate::settings::state::Prefs;
 use vrcx_0_assistant::LlmTranslateInput;
@@ -75,6 +76,10 @@ struct Endpoint {
 }
 
 impl Endpoint {
+    fn is_openrouter(&self) -> bool {
+        self.base_url.trim().trim_end_matches('/') == OPENROUTER_BASE_URL
+    }
+
     /// `getModelReasoning`.
     fn reasoning(&self, model: &str) -> Option<&LlmModelReasoning> {
         (!model.is_empty())
@@ -171,8 +176,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
                     key.update(cx, |i, cx| i.set_value(stored_key, window, cx));
                 });
                 dialog.update(cx, |d, cx| {
-                    d.endpoints = parse_endpoints(&endpoints);
-                    d.default_model = Some(parse_selection(&selection));
+                    d.apply_config(&endpoints, &selection);
                     cx.notify();
                 });
             });
@@ -200,8 +204,7 @@ fn reload_endpoints(dialog: &Entity<TranslationDialog>, cx: &mut App) {
         let selection = read_config(&backend, "assistant.lastSelection", "{}").await;
         cx.update(|cx| {
             dialog.update(cx, |d, cx| {
-                d.endpoints = parse_endpoints(&endpoints);
-                d.default_model = Some(parse_selection(&selection));
+                d.apply_config(&endpoints, &selection);
                 cx.notify();
             });
         });
@@ -221,16 +224,7 @@ fn parse_endpoints(raw: &str) -> Vec<Endpoint> {
                 id: text("id")?,
                 name: text("name").unwrap_or_default(),
                 base_url: text("baseUrl").unwrap_or_default(),
-                models: item
-                    .get("models")
-                    .and_then(Value::as_array)
-                    .map(|m| {
-                        m.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
+                models: strings(Some(item), "models"),
                 model_reasoning: item
                     .get("modelReasoning")
                     .and_then(|r| serde_json::from_value(r.clone()).ok())
@@ -255,6 +249,12 @@ fn parse_selection(raw: &str) -> Option<(String, String)> {
 }
 
 impl TranslationDialog {
+    /// Takes the `llm.endpoints` and `assistant.lastSelection` config texts.
+    fn apply_config(&mut self, endpoints: &str, selection: &str) {
+        self.endpoints = parse_endpoints(endpoints);
+        self.default_model = Some(parse_selection(selection));
+    }
+
     fn assignment(&self) -> Option<(String, String)> {
         let (endpoint, model) = (self.endpoint_id.trim(), self.model.trim());
         (!endpoint.is_empty() && !model.is_empty())
@@ -286,7 +286,7 @@ impl TranslationDialog {
         };
         let openrouter = self
             .endpoint(endpoint_id)
-            .is_some_and(|e| e.base_url.trim().trim_end_matches('/') == OPENROUTER_BASE_URL);
+            .is_some_and(Endpoint::is_openrouter);
         if self.api_type == "openai" && openrouter {
             self.effort.clone()
         } else {
@@ -305,10 +305,7 @@ impl TranslationDialog {
     /// (`getValidReasoningEfforts`): OpenRouter models that offer any.
     fn reasoning_options(&self) -> Vec<String> {
         match self.selected_model() {
-            Some((endpoint, model))
-                if !model.is_empty()
-                    && endpoint.base_url.trim().trim_end_matches('/') == OPENROUTER_BASE_URL =>
-            {
+            Some((endpoint, model)) if !model.is_empty() && endpoint.is_openrouter() => {
                 valid_reasoning_efforts(endpoint.reasoning(&model))
             }
             _ => Vec::new(),
@@ -332,17 +329,21 @@ impl TranslationDialog {
     }
 }
 
+fn warn_no_default_model(cx: &mut App) {
+    toast(
+        ToastKind::Warning,
+        t("dialog.translation_api.msg_no_default_model", cx),
+        cx,
+    );
+}
+
 /// `saveTranslationApiConfig`.
 fn save(dialog: &Entity<TranslationDialog>, window: &mut Window, cx: &mut App) {
     let draft = dialog.update(cx, |d, cx| {
         let resolved = match d.resolve_model() {
             Ok(resolved) => resolved,
             Err(()) => {
-                toast(
-                    ToastKind::Warning,
-                    t("dialog.translation_api.msg_no_default_model", cx),
-                    cx,
-                );
+                warn_no_default_model(cx);
                 return None;
             }
         };
@@ -406,11 +407,7 @@ fn test(dialog: &Entity<TranslationDialog>, cx: &mut App) {
             return None;
         }
         let Ok(resolved) = d.resolve_model() else {
-            toast(
-                ToastKind::Warning,
-                t("dialog.translation_api.msg_no_default_model", cx),
-                cx,
-            );
+            warn_no_default_model(cx);
             return None;
         };
         let prompt = d.prompt.read(cx).value().to_string();

@@ -20,20 +20,27 @@ use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::{actions, available_platforms, owner_edit, platform_rows, s, strings, AvatarDialog};
 use crate::entity::actions::{image_preview, open_user};
+use crate::entity::json::first_text;
 use crate::entity::user::image_url;
 
 const RELAY_ORIGIN: &str = "https://open.vrcx-0.dev";
 const BADGE_LIMIT: usize = 5;
 
-/// `compactAvatarId`.
-fn compact_avatar_id(id: &str) -> String {
-    let chars: Vec<char> = id.chars().collect();
-    if chars.len() <= 22 {
-        return id.to_string();
+/// `text` cut to `head` characters, an ellipsis and its last four when it
+/// is longer than `max`.
+fn compact(text: &str, max: usize, head: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max {
+        return text.to_string();
     }
-    let head: String = chars[..16].iter().collect();
+    let head: String = chars[..head].iter().collect();
     let tail: String = chars[chars.len() - 4..].iter().collect();
     format!("{head}\u{2026}{tail}")
+}
+
+/// `compactAvatarId`.
+fn compact_avatar_id(id: &str) -> String {
+    compact(id, 22, 16)
 }
 
 /// `compactAvatarUrl`.
@@ -42,13 +49,7 @@ fn compact_avatar_url(url: &str) -> String {
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .unwrap_or(url);
-    let chars: Vec<char> = display.chars().collect();
-    if chars.len() <= 26 {
-        return display.to_string();
-    }
-    let head: String = chars[..20].iter().collect();
-    let tail: String = chars[chars.len() - 4..].iter().collect();
-    format!("{head}\u{2026}{tail}")
+    compact(display, 26, 20)
 }
 
 /// `vrchatAvatarUrl`.
@@ -105,23 +106,19 @@ pub(super) fn rank_label(rating: &str, cx: &App) -> String {
         return "\u{2713}".into();
     }
     let key = format!("dialog.avatar.performance.ranks.{rating}");
-    let text = t(&key, cx).to_string();
-    if text == key {
-        rating.to_string()
-    } else {
-        text
-    }
+    translated(&key, cx).unwrap_or_else(|| rating.to_string())
 }
 
 /// `contentTagLabel`.
 fn content_tag_label(tag: &str, cx: &App) -> String {
     let key = format!("dialog.world.tags.{tag}");
-    let text = t(&key, cx).to_string();
-    if text == key {
-        tag.strip_prefix("content_").unwrap_or(tag).to_string()
-    } else {
-        text
-    }
+    translated(&key, cx).unwrap_or_else(|| tag.strip_prefix("content_").unwrap_or(tag).to_string())
+}
+
+/// The translation of `key`, `None` when it has none.
+fn translated(key: &str, cx: &App) -> Option<String> {
+    let text = t(key, cx).to_string();
+    (text != key).then_some(text)
 }
 
 /// `AvatarPlatformDots`.
@@ -161,34 +158,21 @@ fn media(d: &AvatarDialog, cx: &App) -> AnyElement {
     let p = theme(cx).palette().clone();
     let endpoint = d.session.read(cx).endpoint.clone();
     let avatar = d.avatar.as_ref();
-    let raw = [s(avatar, "imageUrl"), s(avatar, "thumbnailImageUrl")]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("");
+    let raw = first_text([s(avatar, "imageUrl"), s(avatar, "thumbnailImageUrl")]);
     let shown = if raw.is_empty() {
         String::new()
     } else {
-        image_url(raw, 512, &endpoint)
+        image_url(&raw, 512, &endpoint)
     };
     let preview = {
-        let raw = [s(avatar, "imageUrl"), shown.as_str()]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or("");
+        let raw = first_text([s(avatar, "imageUrl"), shown.as_str()]);
         if raw.is_empty() {
             String::new()
         } else {
-            image_url(raw, 1024, &endpoint)
+            image_url(&raw, 1024, &endpoint)
         }
     };
-    let title = {
-        let name = d.avatar_title();
-        if name.is_empty() {
-            t("view.favorites.empty.avatar_fallback", cx).to_string()
-        } else {
-            name
-        }
-    };
+    let title = d.display_title(cx);
     let clickable = !preview.is_empty();
     let body = div()
         .id("avatar-dialog-image")
@@ -241,15 +225,11 @@ fn action_menu(d: &AvatarDialog, this: &Entity<AvatarDialog>, cx: &App) -> AnyEl
     let current = d.is_current_avatar(cx);
     let status = d.action_status.as_str();
     let public = s(avatar, "releaseStatus") == "public";
-    let package_url = ["unityPackageUrl"]
-        .into_iter()
-        .map(|k| s(avatar, k).to_string())
-        .chain(std::iter::once(
-            s(avatar.and_then(|a| a.get("unityPackage")), "url").to_string(),
-        ))
-        .find(|v| !v.is_empty())
-        .map(|u| u.replace("https://api.vrchat.cloud/", "https://vrchat.com/"))
-        .unwrap_or_default();
+    let package_url = first_text([
+        s(avatar, "unityPackageUrl"),
+        s(avatar.and_then(|a| a.get("unityPackage")), "url"),
+    ])
+    .replace("https://api.vrchat.cloud/", "https://vrchat.com/");
     let has_imposter = avatar
         .and_then(|a| a.get("unityPackages"))
         .and_then(|v| v.as_array())

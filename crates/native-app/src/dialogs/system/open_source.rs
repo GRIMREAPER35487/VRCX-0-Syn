@@ -20,6 +20,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use crate::dialogs::host;
+use crate::entity::json::strings;
 
 const DIALOG: &str = "open-source-notice";
 const MANIFEST_PATH: &str = "licenses/third-party-licenses.json";
@@ -95,13 +96,7 @@ pub fn normalize_manifest(value: &Value) -> Manifest {
                 version: text_of(entry, "version"),
                 license: text_of(entry, "license"),
                 source_label: text_of(entry, "sourceLabel"),
-                projects: entry
-                    .get("projects")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|p| p.as_str().map(str::to_string))
-                    .collect(),
+                projects: strings(Some(entry), "projects"),
                 project_url: text_of(entry, "projectUrl"),
                 license_url: text_of(entry, "licenseUrl"),
                 notice_text,

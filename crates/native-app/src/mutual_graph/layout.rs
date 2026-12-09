@@ -485,13 +485,11 @@ pub fn separate_communities(
     let mut buckets: Vec<(i64, Vec<usize>)> = Vec::new();
     let mut at: HashMap<i64, usize> = HashMap::new();
     for (i, c) in community.iter().enumerate() {
-        match at.get(c) {
-            Some(b) => buckets[*b].1.push(i),
-            None => {
-                at.insert(*c, buckets.len());
-                buckets.push((*c, vec![i]));
-            }
-        }
+        let b = *at.entry(*c).or_insert_with(|| {
+            buckets.push((*c, Vec::new()));
+            buckets.len() - 1
+        });
+        buckets[b].1.push(i);
     }
     let total = base.len().max(1) as f64;
     let centres: Vec<(f64, f64)> = buckets

@@ -19,8 +19,9 @@ use vrcx_0_native_kit::scale::{css_size, px};
 use super::Saved;
 use crate::dialogs::host;
 use crate::dialogs::settings_integration_ui::{field, footer, header};
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::hover_card::AppSession;
+use crate::entity::json::{first_text, s, strings};
 use crate::session::Session;
 
 const ID: &str = "avatar-details-dialog";
@@ -71,40 +72,7 @@ pub fn tags_key(tags: &[String]) -> String {
 
 /// `styleName`: `styleName`, else `name`, else `id`.
 pub fn style_name(style: &Value) -> String {
-    ["styleName", "name", "id"]
-        .into_iter()
-        .map(|key| {
-            style
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        })
-        .find(|v| !v.is_empty())
-        .unwrap_or_default()
-}
-
-/// `normalizeString`: a trimmed string, else empty.
-fn normalized(value: Option<&Value>) -> String {
-    value
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string()
-}
-
-fn string_tags(avatar: &Value) -> Vec<String> {
-    avatar
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|tags| {
-            tags.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    first_text(["styleName", "name", "id"].map(|key| s(Some(style), key)))
 }
 
 /// The values the form starts from (`initial*`).
@@ -128,12 +96,12 @@ impl Initial {
                 .to_string()
         };
         Self {
-            id: normalized(avatar.get("id")),
+            id: s(Some(avatar), "id").to_string(),
             name: raw("name"),
             description: raw("description"),
-            primary: normalized(avatar.get("styles").and_then(|s| s.get("primary"))),
-            secondary: normalized(avatar.get("styles").and_then(|s| s.get("secondary"))),
-            tags: string_tags(avatar),
+            primary: s(avatar.get("styles"), "primary").to_string(),
+            secondary: s(avatar.get("styles"), "secondary").to_string(),
+            tags: strings(Some(avatar), "tags"),
         }
     }
 }
@@ -345,11 +313,11 @@ impl DetailsDialog {
                     Err(error) => {
                         d.styles.clear();
                         d.styles_status = Styles::Error;
-                        let title = if error.trim().is_empty() {
-                            t("dialog.avatar.toast.failed_to_load_avatar_styles", cx).to_string()
-                        } else {
-                            error
-                        };
+                        let title = error_text(
+                            &error,
+                            "dialog.avatar.toast.failed_to_load_avatar_styles",
+                            cx,
+                        );
                         toast(ToastKind::Error, title, cx);
                     }
                 }
@@ -365,8 +333,8 @@ impl DetailsDialog {
             .iter()
             .filter_map(|style| {
                 let name = style_name(style);
-                let id = normalized(style.get("id"));
-                (!name.is_empty() && !id.is_empty()).then_some((name, id))
+                let id = s(Some(style), "id");
+                (!name.is_empty() && !id.is_empty()).then(|| (name, id.to_string()))
             })
             .collect()
     }
@@ -448,12 +416,11 @@ impl DetailsDialog {
                             host::close(ID, window, cx);
                         }
                         Err(error) => {
-                            let title = if error.trim().is_empty() {
-                                t("dialog.avatar.toast.failed_to_update_avatar_details", cx)
-                                    .to_string()
-                            } else {
-                                error
-                            };
+                            let title = error_text(
+                                &error,
+                                "dialog.avatar.toast.failed_to_update_avatar_details",
+                                cx,
+                            );
                             toast(ToastKind::Error, title, cx);
                         }
                     }

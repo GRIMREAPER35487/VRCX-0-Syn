@@ -19,7 +19,7 @@ use super::model::{
     Category, DecorationAction, Source,
 };
 use super::InventoryPage;
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
 use crate::gallery::model::file_id;
@@ -30,15 +30,6 @@ const PAGE_SIZE: i32 = 100;
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 /// `CHECK_INTERVAL_MS`.
 const CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60 * 60);
-
-/// An error message, or the localized fallback when there is none.
-fn error_title(error: String, fallback: &str, cx: &gpui::App) -> String {
-    if error.trim().is_empty() {
-        t(fallback, cx).to_string()
-    } else {
-        error
-    }
-}
 
 impl InventoryPage {
     /// A new sign-in: the lists start over and the active tab loads
@@ -123,7 +114,7 @@ impl InventoryPage {
                         page.rows.insert(key, Rc::new(rows));
                     }
                     Err(error) => {
-                        let title = error_title(error, "dialog.inventory.failed_to_load", cx);
+                        let title = error_text(&error, "dialog.inventory.failed_to_load", cx);
                         toast(ToastKind::Error, title, cx);
                     }
                 }
@@ -217,8 +208,8 @@ impl InventoryPage {
                             );
                         }
                         Err(error) => {
-                            let title = error_title(
-                                error,
+                            let title = error_text(
+                                &error,
                                 "view.tools.toast.failed_to_delete_media_item",
                                 cx,
                             );
@@ -291,7 +282,7 @@ impl InventoryPage {
                         }
                         Err(error) => {
                             let title =
-                                error_title(error, "dialog.inventory.failed_to_archive", cx);
+                                error_text(&error, "dialog.inventory.failed_to_archive", cx);
                             toast(ToastKind::Error, title, cx);
                         }
                     }
@@ -344,8 +335,8 @@ impl InventoryPage {
                             page.refresh_scope(category, tab, cx);
                         }
                         Err(error) => {
-                            let title = error_title(
-                                error,
+                            let title = error_text(
+                                &error,
                                 "view.tools.toast.failed_to_consume_inventory_bundle",
                                 cx,
                             );
@@ -419,8 +410,8 @@ impl InventoryPage {
                         page.refresh_scope(Category::Cosmetics, 0, cx);
                     }
                     Err(error) => {
-                        let title = error_title(
-                            error,
+                        let title = error_text(
+                            &error,
                             "dialog.inventory.failed_to_update_profile_decoration",
                             cx,
                         );
@@ -510,7 +501,7 @@ impl InventoryPage {
                         }
                         Err(error) => {
                             let title =
-                                error_title(error, "view.tools.toast.failed_to_redeem_reward", cx);
+                                error_text(&error, "view.tools.toast.failed_to_redeem_reward", cx);
                             toast(ToastKind::Error, title, cx);
                         }
                     }

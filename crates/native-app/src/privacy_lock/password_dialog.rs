@@ -154,22 +154,26 @@ impl PasswordDialog {
         }
     }
 
+    fn host_is(&self, cx: &App, check: impl FnOnce(&PrivacyLockHost) -> bool) -> bool {
+        self.host.upgrade().is_some_and(|h| check(h.read(cx)))
+    }
+
     fn has_password(&self, cx: &App) -> bool {
-        self.host
-            .upgrade()
-            .is_some_and(|h| h.read(cx).snapshot().has_password)
+        self.host_is(cx, |h| h.snapshot().has_password)
     }
 
     fn locked(&self, cx: &App) -> bool {
-        self.host
-            .upgrade()
-            .is_some_and(|h| h.read(cx).snapshot().locked)
+        self.host_is(cx, |h| h.snapshot().locked)
     }
 
     fn has_saved_account_password(&self, cx: &App) -> bool {
-        self.host
-            .upgrade()
-            .is_some_and(|h| h.read(cx).has_saved_password())
+        self.host_is(cx, PrivacyLockHost::has_saved_password)
+    }
+
+    fn apply(&self, snapshot: vrcx_0_runtime_host_desktop::PrivacyLockSnapshot, cx: &mut App) {
+        if let Some(host) = self.host.upgrade() {
+            host.update(cx, |h, cx| h.apply(snapshot, cx));
+        }
     }
 
     /// `activeView`.
@@ -340,9 +344,7 @@ impl PasswordDialog {
                 this.set_submitting(false, cx);
                 match outcome {
                     Outcome::Done(snapshot) => {
-                        if let Some(host) = this.host.upgrade() {
-                            host.update(cx, |h, cx| h.apply(snapshot, cx));
-                        }
+                        this.apply(snapshot, cx);
                         let key = match view {
                             DialogView::Clear => "privacy_lock.toast.cleared",
                             DialogView::Change => "privacy_lock.toast.changed",
@@ -354,25 +356,21 @@ impl PasswordDialog {
                     }
                     Outcome::Rejected(outcome) => {
                         let message = message_text(&outcome, cx);
-                        this.errors = if outcome
-                            == vrcx_0_runtime_host_desktop::PrivacyLockOutcome::WrongPassword
-                        {
-                            if view == DialogView::Clear {
-                                Errors {
-                                    account: message,
-                                    ..Errors::default()
-                                }
-                            } else {
-                                Errors {
-                                    current: message,
-                                    ..Errors::default()
-                                }
-                            }
-                        } else {
-                            Errors {
+                        let wrong = outcome
+                            == vrcx_0_runtime_host_desktop::PrivacyLockOutcome::WrongPassword;
+                        this.errors = match (wrong, view == DialogView::Clear) {
+                            (true, true) => Errors {
+                                account: message,
+                                ..Errors::default()
+                            },
+                            (true, false) => Errors {
+                                current: message,
+                                ..Errors::default()
+                            },
+                            (false, _) => Errors {
                                 form: message,
                                 ..Errors::default()
-                            }
+                            },
                         };
                     }
                     Outcome::Failed(error) => {
@@ -388,11 +386,7 @@ impl PasswordDialog {
             if done && engage {
                 let outcome = run(backend, Call::Engage).await;
                 if let Outcome::Done(snapshot) = outcome {
-                    let _ = this.update(cx, |this, cx| {
-                        if let Some(host) = this.host.upgrade() {
-                            host.update(cx, |h, cx| h.apply(snapshot, cx));
-                        }
-                    });
+                    let _ = this.update(cx, |this, cx| this.apply(snapshot, cx));
                 }
             }
         })
@@ -422,7 +416,7 @@ impl PasswordDialog {
 }
 
 impl Render for PasswordDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_qr(cx);
         let p = theme(cx).palette().clone();
         let view = self.active_view(cx);
@@ -512,7 +506,6 @@ impl Render for PasswordDialog {
                     cx,
                 ));
         }
-        let _ = window;
         let link = |id: &'static str,
                     key: &str,
                     target: Option<DialogView>,

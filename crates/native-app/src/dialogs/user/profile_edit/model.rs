@@ -7,6 +7,8 @@
 
 use serde_json::{json, Value};
 
+use crate::entity::json::s;
+
 /// `PROFILE_LIST_LIMIT`.
 pub(super) const LIST_LIMIT: usize = 3;
 pub(super) const BIO_MAX: usize = 512;
@@ -225,14 +227,7 @@ pub(super) fn normalize_color(value: &str) -> String {
 /// `resolveUserDialogBannerColor`: the banner colour when the banner is a
 /// colour.
 pub(super) fn banner_color(profile: &Value) -> String {
-    let text = |key: &str| {
-        profile
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
+    let text = |key: &str| s(Some(profile), key);
     let color = text("bannerColor");
     if text("bannerType") == "color"
         && color.len() == 6
@@ -376,11 +371,7 @@ pub(super) fn apply_decoration_override(
         .iter()
         .map(|item| {
             let mut item = item.clone();
-            let current = item
-                .get("equipSlot")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
+            let current = item.get("equipSlot").and_then(Value::as_str).unwrap_or("");
             let id = item.get("id").and_then(Value::as_str).unwrap_or("");
             let equip_slot = if !selected_id.is_empty() && id == selected_id {
                 Some(slot.to_string())

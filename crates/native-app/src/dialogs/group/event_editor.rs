@@ -14,7 +14,7 @@ use vrcx_0_native_kit::components::{
     Button, ButtonSize, ButtonVariant, Checkbox, ToggleGroup, ToggleGroupVariant,
 };
 use vrcx_0_native_kit::date_time_input::DateTimeInput;
-use vrcx_0_native_kit::dates::system_time_zone;
+use vrcx_0_native_kit::dates::{now_ms, system_time_zone};
 use vrcx_0_native_kit::forms::{field, field_description, field_error, field_row, label};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput};
@@ -31,7 +31,6 @@ use super::{response_json, s, GroupDialog};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
-use vrcx_0_native_kit::dates::now_ms;
 
 const DIALOG_ID: &str = "group-event-editor";
 const I18N: &str = "dialog.group_event_edit";
@@ -130,7 +129,7 @@ pub(super) fn delete_event(
     let group = group.clone();
     confirm(
         options,
-        move |ok, window, cx| {
+        move |ok, _, cx| {
             if !ok {
                 return;
             }
@@ -181,7 +180,6 @@ pub(super) fn delete_event(
                 });
             })
             .detach();
-            let _ = window;
         },
         window,
         cx,
@@ -487,7 +485,7 @@ impl Render for EventEditor {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let form = self.current(cx);
-        let errors = self.errors(cx);
+        let errors = group_event_form_errors(&form, now_ms());
         let saving = self.saving;
         let is_edit = form.mode == Mode::Edit;
         let tr = |key: &str, cx: &App| t(&format!("{I18N}.{key}"), cx);

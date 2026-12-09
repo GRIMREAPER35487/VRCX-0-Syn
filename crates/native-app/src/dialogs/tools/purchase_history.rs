@@ -132,12 +132,12 @@ fn listing_image(image_id: &str, endpoint: &str) -> String {
     }
 }
 
-/// `unwrapVrchatResponse`'s failure: a non-2xx status or an `error` in the
-/// body, as its message.
-fn response_error(status: i32, data: &str, fallback: &str) -> Option<String> {
-    crate::entity::json::parse_response(status, data)
-        .err()
-        .map(|message| message.unwrap_or_else(|| format!("{fallback} ({status})")))
+/// `unwrapVrchatResponse`: the body, or the failure (a non-2xx status or an
+/// `error` in the body) as its message.
+fn economy_json(status: i32, data: &str) -> Result<Value, String> {
+    crate::entity::json::parse_response(status, data).map_err(|message| {
+        message.unwrap_or_else(|| format!("VRChat economy request failed ({status})"))
+    })
 }
 
 /// `records`: the objects of an array.
@@ -215,16 +215,8 @@ impl PurchaseHistoryDialog {
                                     )
                                     .await
                                     .map_err(|e| e.to_string())?;
-                                if let Some(e) = response_error(
-                                    response.status,
-                                    &response.data,
-                                    "VRChat economy request failed",
-                                ) {
-                                    return Err(e);
-                                }
-                                let page_rows = records(
-                                    serde_json::from_str(&response.data).unwrap_or(Value::Null),
-                                );
+                                let page_rows =
+                                    records(economy_json(response.status, &response.data)?);
                                 let count = page_rows.len();
                                 rows.extend(page_rows);
                                 if count < PURCHASE_PAGE_SIZE {
@@ -238,16 +230,10 @@ impl PurchaseHistoryDialog {
                                 .economy_transactions(owner.clone(), TRANSACTION_LIMIT)
                                 .await
                                 .map_err(|e| e.to_string())?;
-                            if let Some(e) = response_error(
+                            Ok(transaction_records(economy_json(
                                 response.status,
                                 &response.data,
-                                "VRChat economy request failed",
-                            ) {
-                                return Err(e);
-                            }
-                            Ok(transaction_records(
-                                serde_json::from_str(&response.data).unwrap_or(Value::Null),
-                            ))
+                            )?))
                         }
                     }
                 })
@@ -375,7 +361,7 @@ impl Render for PurchaseHistoryDialog {
                 Load::Ready(rows) => {
                     let rows = filtered(rows, filter.as_deref());
                     if rows.is_empty() {
-                        empty(t("dialog.purchase_history.empty_purchases", cx), true, cx)
+                        empty(t("dialog.purchase_history.empty_purchases", cx), cx)
                     } else {
                         list(
                             rows.iter()
@@ -388,11 +374,9 @@ impl Render for PurchaseHistoryDialog {
                 other => state_body(other, cx),
             },
             Tab::Transactions => match &self.transactions.load {
-                Load::Ready(rows) if rows.is_empty() => empty(
-                    t("dialog.purchase_history.empty_transactions", cx),
-                    true,
-                    cx,
-                ),
+                Load::Ready(rows) if rows.is_empty() => {
+                    empty(t("dialog.purchase_history.empty_transactions", cx), cx)
+                }
                 Load::Ready(rows) => list(
                     rows.iter()
                         .enumerate()
@@ -415,9 +399,10 @@ impl Render for PurchaseHistoryDialog {
     }
 }
 
-fn empty(title: SharedString, with_icon: bool, cx: &App) -> AnyElement {
-    let el = empty_state(title, None, EmptyVariant::Panel, cx);
-    if with_icon { el.icon("receipt") } else { el }.into_any_element()
+fn empty(title: SharedString, cx: &App) -> AnyElement {
+    empty_state(title, None, EmptyVariant::Panel, cx)
+        .icon("receipt")
+        .into_any_element()
 }
 
 /// The loading and error states of a list.

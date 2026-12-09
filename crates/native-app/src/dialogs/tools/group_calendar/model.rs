@@ -23,10 +23,7 @@ const DATE_KEY_FORMAT: &str = "%Y-%m-%d";
 
 /// `selectedDateKey(new Date())`: today as `yyyy-MM-dd`.
 pub fn today_key() -> String {
-    Local::now()
-        .date_naive()
-        .format(DATE_KEY_FORMAT)
-        .to_string()
+    date_key(Local::now().date_naive())
 }
 
 /// `dateKeyToLocalDate`: a strict `yyyy-MM-dd` key, else today.
@@ -74,10 +71,7 @@ pub fn event_date_key(event: &Value, zone: &str) -> String {
     } else {
         parse_date(start)
     };
-    match ts {
-        Some(ts) => calendar_date_key(ts, zone),
-        None => today_key(),
-    }
+    ts.map_or_else(today_key, |ts| calendar_date_key(ts, zone))
 }
 
 /// `compareAsc(new Date(a.startsAt || 0), new Date(b.startsAt || 0))`.
@@ -170,6 +164,15 @@ fn locale_compare(a: &str, b: &str) -> Ordering {
         .then_with(|| b.cmp(a))
 }
 
+/// A group's display name: its known name, else its id.
+fn group_display_name(group_names: &HashMap<String, String>, group_id: &str) -> String {
+    group_names
+        .get(group_id)
+        .filter(|n| !n.is_empty())
+        .cloned()
+        .unwrap_or_else(|| group_id.to_string())
+}
+
 /// `buildTimelineData`.
 pub fn build_timeline_data(
     events: &[Value],
@@ -214,11 +217,7 @@ pub fn build_timeline_data(
                 groups.insert(
                     group_id.clone(),
                     Group {
-                        name: group_names
-                            .get(&group_id)
-                            .filter(|n| !n.is_empty())
-                            .cloned()
-                            .unwrap_or_else(|| group_id.clone()),
+                        name: group_display_name(group_names, &group_id),
                         has_followed: followed,
                         first_start: start,
                     },
@@ -298,13 +297,10 @@ pub fn events_by_group(
         if group_id.is_empty() {
             continue;
         }
-        let name = group_names
-            .get(&group_id)
-            .filter(|n| !n.is_empty())
-            .cloned()
-            .unwrap_or_else(|| group_id.clone());
         if !query.is_empty()
-            && !name.to_lowercase().contains(&query)
+            && !group_display_name(group_names, &group_id)
+                .to_lowercase()
+                .contains(&query)
             && !s(Some(event), "title").to_lowercase().contains(&query)
             && !s(Some(event), "description")
                 .to_lowercase()
@@ -322,11 +318,7 @@ pub fn events_by_group(
         .map(|group_id| {
             let mut rows = groups.remove(&group_id).unwrap_or_default();
             rows.sort_by(compare_start);
-            let name = group_names
-                .get(&group_id)
-                .filter(|n| !n.is_empty())
-                .cloned()
-                .unwrap_or_else(|| group_id.clone());
+            let name = group_display_name(group_names, &group_id);
             (group_id, name, build_event_series(&rows))
         })
         .collect();

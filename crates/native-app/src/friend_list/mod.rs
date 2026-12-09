@@ -25,7 +25,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
-use vrcx_0_native_kit::components::Checkbox;
+use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::data_table::{Column, DataTable, DataTableState, Sort};
 use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
@@ -192,7 +192,7 @@ impl FriendListPage {
                 .unsortable()
                 .fixed()
                 .always_shown()
-                .cell(move |row, _, _, cx| {
+                .cell(move |row, _, _, _| {
                     let id = row.key();
                     let (checked, disabled) = {
                         let s = sel_shared.borrow();
@@ -203,7 +203,6 @@ impl FriendListPage {
                     };
                     let page = sel_page.clone();
                     let target = id.clone();
-                    let _ = cx;
                     // `aria-label`: `common.actions.select <name>`.
                     div()
                         .id(SharedString::from(format!("fl-sel-cell-{id}")))
@@ -375,20 +374,17 @@ impl FriendListPage {
                 };
                 let destructive = theme(cx).palette().get("destructive");
                 let (page, row) = (un_page.clone(), row.clone());
-                let button = vrcx_0_native_kit::components::Button::new(
-                    SharedString::from(format!("fl-unfriend-{id}")),
-                    "",
-                )
-                .variant(vrcx_0_native_kit::components::ButtonVariant::Ghost)
-                .size(vrcx_0_native_kit::components::ButtonSize::IconSm)
-                .icon("user-minus")
-                .text_color(destructive)
-                .disabled(!can || deleting)
-                .on_click(move |_, window, cx| {
-                    cx.stop_propagation();
-                    let row = row.clone();
-                    let _ = page.update(cx, |p, cx| p.confirm_delete_friend(row, window, cx));
-                });
+                let button = Button::new(SharedString::from(format!("fl-unfriend-{id}")), "")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::IconSm)
+                    .icon("user-minus")
+                    .text_color(destructive)
+                    .disabled(!can || deleting)
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        let row = row.clone();
+                        let _ = page.update(cx, |p, cx| p.confirm_delete_friend(row, window, cx));
+                    });
                 hint_tooltip(
                     SharedString::from(format!("fl-unfriend-tip-{id}")),
                     button,
@@ -479,11 +475,13 @@ fn bold_runs(text: &str, p: &vrcx_0_native_kit::theme::Palette) -> Vec<AnyElemen
 impl Render for FriendListPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let toolbar = self.toolbar(cx);
-        let loaded = self.session.read(cx).roster.loaded;
+        let (loaded, roster_error) = {
+            let s = self.session.read(cx);
+            (s.roster.loaded, s.roster_error.clone())
+        };
         // `isLoading`: the roster is still loading and nothing is known.
         let is_loading = !loaded && self.roster_rows.is_empty();
         // `isError`: the roster failed to load and nothing is known.
-        let roster_error = self.session.read(cx).roster_error.clone();
         let is_error = roster_error.is_some() && self.roster_rows.is_empty();
         let body = if is_error {
             Empty::new(t("view.friend_list.error.friend_roster_failed_to_load", cx))

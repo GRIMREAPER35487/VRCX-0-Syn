@@ -188,8 +188,8 @@ impl OfflineRecordDialog {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let push = this.clone();
-        let username_empty = self.username.read(cx).value().trim().is_empty();
-        let empty = username_empty || self.vrchat_password.read(cx).value().is_empty();
+        let empty = self.username.read(cx).value().trim().is_empty()
+            || self.vrchat_password.read(cx).value().is_empty();
         let field = |text_label: SharedString, input: AnyElement, cx: &Context<Self>| {
             div()
                 .flex()

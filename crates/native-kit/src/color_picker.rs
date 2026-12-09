@@ -337,7 +337,7 @@ impl RenderOnce for ColorPicker {
             *inner.last_value.borrow_mut() = value.clone();
             let (r, g, b) = hex_to_rgb(&value).unwrap_or((0, 0, 0));
             let (h, s, v) = rgb_to_hsv(r, g, b);
-            let (old_h, _, _) = inner.hsv.get();
+            let old_h = inner.hsv.get().0;
             // A grey or black has no hue of its own: keep the one shown.
             inner
                 .hsv
@@ -448,11 +448,7 @@ impl RenderOnce for ColorPicker {
                             .absolute()
                             .size_full(),
                     )
-                    .child(thumb(
-                        hue / 360. * SQUARE_W,
-                        STRIP_H / 2.,
-                        color_of(&hsv_to_hex(hue, 1., 1.)),
-                    ));
+                    .child(thumb(hue / 360. * SQUARE_W, STRIP_H / 2., pure));
 
                 // Follows a drag past the edges and ends it.
                 let (move_inner, move_change) = (inner.clone(), on_change.clone());

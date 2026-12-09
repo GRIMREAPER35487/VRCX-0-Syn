@@ -76,16 +76,7 @@ pub fn content_tags_csv(tags: &[String]) -> String {
 }
 
 fn tags_of(avatar: &Value) -> Vec<String> {
-    avatar
-        .get("tags")
-        .and_then(Value::as_array)
-        .map(|tags| {
-            tags.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    crate::entity::json::strings(Some(avatar), "tags")
 }
 
 fn id_of(avatar: &Value) -> &str {

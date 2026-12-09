@@ -101,6 +101,21 @@ fn window_button(
         .into_any_element()
 }
 
+/// The first two characters of an account's name, uppercased (`?` when empty).
+fn initials(name: &str) -> String {
+    let initials = name
+        .trim()
+        .chars()
+        .take(2)
+        .collect::<String>()
+        .to_uppercase();
+    if initials.is_empty() {
+        "?".into()
+    } else {
+        initials
+    }
+}
+
 /// A text-only link button (`variant="link"`, `text-muted-foreground`).
 fn link(id: &'static str, text: impl Into<SharedString>, p: &Palette) -> Button {
     Button::new(id, text)
@@ -387,17 +402,7 @@ impl LoginPage {
         let p = theme(cx).palette().clone();
         let relogging = matches!(&self.busy, Busy::Saved(id) if *id == account.id);
         let name = account.name();
-        let initials: String = name
-            .trim()
-            .chars()
-            .take(2)
-            .collect::<String>()
-            .to_uppercase();
-        let initials = if initials.is_empty() {
-            "?".into()
-        } else {
-            initials
-        };
+        let initials = initials(&name);
         let subtitle = if account.username.is_empty() {
             account.id.clone()
         } else {
@@ -541,12 +546,8 @@ impl LoginPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let with_password: Vec<usize> = (0..self.accounts.len())
-            .filter(|&i| self.accounts[i].has_login_credentials)
-            .collect();
-        let without_password: Vec<usize> = (0..self.accounts.len())
-            .filter(|&i| !self.accounts[i].has_login_credentials)
-            .collect();
+        let (with_password, without_password): (Vec<usize>, Vec<usize>) =
+            (0..self.accounts.len()).partition(|&i| self.accounts[i].has_login_credentials);
         let mixed = !with_password.is_empty() && !without_password.is_empty();
         let mut list = div()
             .id("login-accounts")
@@ -623,12 +624,7 @@ impl LoginPage {
             .filter(|_| !self.expired_account)
             .map(|account| {
                 let name = account.name();
-                let initials: String = name
-                    .trim()
-                    .chars()
-                    .take(2)
-                    .collect::<String>()
-                    .to_uppercase();
+                let initials = initials(&name);
                 div()
                     .flex()
                     .items_center()
@@ -639,15 +635,7 @@ impl LoginPage {
                     .border_1()
                     .border_color(p.get("border"))
                     .bg(p.alpha("muted", 40.))
-                    .child(avatar_fallback(
-                        if initials.is_empty() {
-                            "?".to_string()
-                        } else {
-                            initials
-                        },
-                        AvatarSize::Default,
-                        cx,
-                    ))
+                    .child(avatar_fallback(initials, AvatarSize::Default, cx))
                     .child(
                         div()
                             .flex()

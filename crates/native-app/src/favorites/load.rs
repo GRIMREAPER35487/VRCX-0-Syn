@@ -14,7 +14,7 @@ use super::collections;
 use super::data::{has_displayable_detail, DetailsStatus};
 use super::model::{normalize_sort_value, Source};
 use super::{bulk, FavoritesPage, Kind, LoadStatus, COACHMARK_CONFIG_KEY};
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 
 /// The ids of a local favourite row for `kind`.
 fn row_entity_id(kind: Kind, row: &vrcx_0_contracts::FavoriteRow) -> String {
@@ -30,11 +30,7 @@ fn row_entity_id(kind: Kind, row: &vrcx_0_contracts::FavoriteRow) -> String {
 
 /// A message for an error, or the text of `fallback_key`.
 pub(crate) fn error_title(message: &str, fallback_key: &str, cx: &gpui::App) -> String {
-    if message.trim().is_empty() {
-        t(fallback_key, cx).to_string()
-    } else {
-        message.to_string()
-    }
+    error_text(message, fallback_key, cx)
 }
 
 impl FavoritesPage {
@@ -379,11 +375,12 @@ impl FavoritesPage {
             return;
         };
         let kind = self.kind;
-        let mut requested: Vec<String> = if kind == Kind::World {
+        let favorites = if kind == Kind::World {
             self.data.favorite_world_ids.clone()
         } else {
             self.data.favorite_avatar_ids.clone()
         };
+        let mut requested = favorites.clone();
         if kind == Kind::World {
             let mut group_keys: Vec<&String> = self.data.local_members.keys().collect();
             group_keys.sort();
@@ -409,11 +406,7 @@ impl FavoritesPage {
             self.rebuild(cx);
             return;
         }
-        let favorite_ids = normalize(if kind == Kind::World {
-            self.data.favorite_world_ids.clone()
-        } else {
-            self.data.favorite_avatar_ids.clone()
-        });
+        let favorite_ids = normalize(favorites);
         let avatar_tags = collections::avatar_tags(kind, &self.data.remote);
         let group_tags = collections::world_group_tags(kind, &self.data.remote, &self.group_key);
         let local_avatar_ids = collections::avatar_detail_ids(

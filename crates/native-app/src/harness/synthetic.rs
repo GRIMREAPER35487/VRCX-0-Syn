@@ -208,6 +208,11 @@ fn friends() -> Vec<Friend> {
     ]
 }
 
+/// The display name of the `n`th (1-based) friend, empty past the list.
+fn friend_name(n: u32) -> &'static str {
+    friends().get(n as usize - 1).map_or("", |f| f.name)
+}
+
 /// A `FriendRecord` for the `n`th (1-based) friend.
 fn friend_record(n: u32, f: &Friend) -> Value {
     let username = f.name.to_lowercase().replace(' ', "_");
@@ -369,15 +374,11 @@ fn current_user() -> Value {
 /// A `FeedLiveEntry`, `type` first; `fields` are merged over the common
 /// `created_at` / `userId` / `displayName` / `ownerUserId`.
 fn feed_entry(kind: &str, at: &str, friend: u32, fields: Value) -> Value {
-    let name = friends()
-        .get(friend as usize - 1)
-        .map_or("", |f| f.name)
-        .to_string();
     let mut entry = json!({
         "type": kind,
         "created_at": at,
         "userId": friend_id(friend),
-        "displayName": name,
+        "displayName": friend_name(friend),
         "ownerUserId": USER_ID,
     });
     if let (Some(map), Some(extra)) = (entry.as_object_mut(), fields.as_object()) {
@@ -553,16 +554,12 @@ fn notification(
     seen: bool,
     at: &str,
 ) -> Value {
-    let sender_name = friends()
-        .get(sender as usize - 1)
-        .map_or("", |f| f.name)
-        .to_string();
     json!({
         "id": note_id(n),
         "version": version,
         "type": kind,
         "senderUserId": friend_id(sender),
-        "senderUsername": sender_name,
+        "senderUsername": friend_name(sender),
         "receiverUserId": USER_ID,
         "message": message,
         "title": "",

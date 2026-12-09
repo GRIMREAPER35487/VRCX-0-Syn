@@ -455,22 +455,15 @@ impl LineEditor {
             ));
         }
         if used.contains("cpu") {
-            let target = target.clone();
             groups.push((
                 "cpu",
-                vec![format_select(
+                vec![decimals_select(
                     id("cpu"),
                     label("cpu_decimals", cx),
-                    decimals.iter().map(SharedString::from).collect(),
-                    usize::from(formats.cpu_decimals),
-                    64.,
-                    {
-                        let decimals = decimals.clone();
-                        move |index, cx| {
-                            let value = decimal_value(&decimals, index);
-                            target.formats(cx, |f| f.cpu_decimals = value)
-                        }
-                    },
+                    &decimals,
+                    formats.cpu_decimals,
+                    target.clone(),
+                    |f, v| f.cpu_decimals = v,
                     cx,
                 )],
             ));
@@ -494,22 +487,15 @@ impl LineEditor {
             ));
         }
         if used.contains("gpu") {
-            let target = target.clone();
             groups.push((
                 "gpu",
-                vec![format_select(
+                vec![decimals_select(
                     id("gpu"),
                     label("gpu_decimals", cx),
-                    decimals.iter().map(SharedString::from).collect(),
-                    usize::from(formats.gpu_decimals),
-                    64.,
-                    {
-                        let decimals = decimals.clone();
-                        move |index, cx| {
-                            let value = decimal_value(&decimals, index);
-                            target.formats(cx, |f| f.gpu_decimals = value)
-                        }
-                    },
+                    &decimals,
+                    formats.gpu_decimals,
+                    target.clone(),
+                    |f, v| f.gpu_decimals = v,
                     cx,
                 )],
             ));
@@ -684,6 +670,31 @@ fn format_select(
         .into_any_element()
 }
 
+/// A `FormatSelect` over the decimal counts `0..=maxDecimals`.
+fn decimals_select(
+    id: SharedString,
+    label: SharedString,
+    decimals: &[String],
+    selected: u8,
+    target: Target,
+    set: fn(&mut Formats, u8),
+    cx: &App,
+) -> AnyElement {
+    let options = decimals.to_vec();
+    format_select(
+        id,
+        label,
+        decimals.iter().map(SharedString::from).collect(),
+        usize::from(selected),
+        64.,
+        move |index, cx| {
+            let value = decimal_value(&options, index);
+            target.formats(cx, |f| set(f, value))
+        },
+        cx,
+    )
+}
+
 /// `memoryControls`: the format, its decimals and (unless a percentage)
 /// the unit.
 #[allow(clippy::too_many_arguments)]
@@ -723,22 +734,15 @@ fn memory_controls(
                 cx,
             )
         },
-        {
-            let target = target.clone();
-            let options = decimals.to_vec();
-            format_select(
-                id(&format!("{key}-decimals")),
-                label(&format!("{key}_decimals")),
-                decimals.iter().map(SharedString::from).collect(),
-                usize::from(decimals_value),
-                64.,
-                move |index, cx| {
-                    let value = decimal_value(&options, index);
-                    target.formats(cx, |f| set_decimals(f, value))
-                },
-                cx,
-            )
-        },
+        decimals_select(
+            id(&format!("{key}-decimals")),
+            label(&format!("{key}_decimals")),
+            decimals,
+            decimals_value,
+            target.clone(),
+            set_decimals,
+            cx,
+        ),
     ];
     if format != MemoryFormat::Percent {
         let target = target.clone();

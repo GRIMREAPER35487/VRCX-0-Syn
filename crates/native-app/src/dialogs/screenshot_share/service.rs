@@ -41,6 +41,10 @@ fn backend(session: &Entity<Session>, cx: &App) -> Option<Backend> {
 
 const NO_BACKEND: &str = "The runtime is not running.";
 
+fn no_backend<T>() -> Result<T, String> {
+    Err(NO_BACKEND.to_string())
+}
+
 // ------------------------------------------------------------- Toasts
 
 fn toaster(cx: &App) -> Option<Entity<Toaster>> {
@@ -117,7 +121,7 @@ pub fn save_target(
                     .map_err(|e| e.to_string())
             })
             .await
-            .unwrap_or_else(|| Err(NO_BACKEND.to_string()))?;
+            .unwrap_or_else(no_backend)?;
         cx.update(|cx| {
             store.update(cx, |store, cx| {
                 store.upsert_target(saved.clone());
@@ -146,7 +150,7 @@ pub fn delete_target(
                     .map_err(|e| e.to_string())
             })
             .await
-            .unwrap_or_else(|| Err(NO_BACKEND.to_string()))?;
+            .unwrap_or_else(no_backend)?;
         cx.update(|cx| {
             store.update(cx, |store, cx| {
                 store.remove_target(&id);
@@ -168,7 +172,7 @@ pub fn load_history(
         backend
             .call(|h| h.screenshots().share_history().map_err(|e| e.to_string()))
             .await
-            .unwrap_or_else(|| Err(NO_BACKEND.to_string()))
+            .unwrap_or_else(no_backend)
     })
 }
 
@@ -190,7 +194,7 @@ pub fn delete_record(
                     .map_err(|e| e.to_string())
             })
             .await
-            .unwrap_or_else(|| Err(NO_BACKEND.to_string()))
+            .unwrap_or_else(no_backend)
     })
 }
 
@@ -210,7 +214,7 @@ pub fn load_facts(
                     .map_err(|e| e.to_string())
             })
             .await
-            .unwrap_or_else(|| Err(NO_BACKEND.to_string()))
+            .unwrap_or_else(no_backend)
     })
 }
 
@@ -462,7 +466,7 @@ async fn send_one(
                 .map_err(|e| e.to_string())
         })
         .await
-        .unwrap_or_else(|| Err(NO_BACKEND.to_string()))
+        .unwrap_or_else(no_backend)
 }
 
 /// `undoShare`.
@@ -697,7 +701,7 @@ pub fn copy_print(
                         .map_err(|e| e.to_string())
                 })
                 .await
-                .unwrap_or_else(|| Err(NO_BACKEND.to_string()))?;
+                .unwrap_or_else(no_backend)?;
             Ok(true)
         }
         .await;
@@ -768,7 +772,7 @@ pub fn save_prints(
                                 .map_err(|e| e.to_string())
                         })
                         .await
-                        .unwrap_or_else(|| Err(NO_BACKEND.to_string()))?;
+                        .unwrap_or_else(no_backend)?;
                     Ok(vec![target])
                 }
                 _ => {
@@ -796,7 +800,7 @@ pub fn save_prints(
                                 .map_err(|e| e.to_string())
                         })
                         .await
-                        .unwrap_or_else(|| Err(NO_BACKEND.to_string()))
+                        .unwrap_or_else(no_backend)
                 }
             }
         }

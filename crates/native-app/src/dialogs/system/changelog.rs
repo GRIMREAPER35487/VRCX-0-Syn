@@ -22,13 +22,14 @@ use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions, ToastPosition};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_xl, text, theme};
 
 use super::changelog_model::{
     build_changelog_sections, changelog_channel, changelog_fetch_done, find_changelog_release,
     format_release_display_version, normalize_release_list, resolve_post_update_state,
     resolve_preferred_changelog_language, soft_breaks_to_hard, ChangelogSection, PostUpdateState,
-    Release, CHANGELOG_MAX_PAGES, GITHUB_RELEASES_PER_PAGE, GITHUB_RELEASES_URL,
+    Release, CHANGELOG_MAX_PAGES, CHANGELOG_RELEASE_LIMIT, GITHUB_RELEASES_PER_PAGE,
+    GITHUB_RELEASES_URL,
 };
 use super::{current_version, toaster};
 use crate::dialogs::host;
@@ -126,7 +127,7 @@ async fn fetch_releases(
             break;
         }
     }
-    releases.truncate(crate::dialogs::system::changelog_model::CHANGELOG_RELEASE_LIMIT);
+    releases.truncate(CHANGELOG_RELEASE_LIMIT);
     Ok(releases)
 }
 
@@ -278,7 +279,7 @@ fn section_view(
                         div()
                             .text_size(px(text::XS))
                             .text_color(p.get("muted-foreground"))
-                            .child(published.clone()),
+                            .child(published),
                     )
                 })
                 .when(is_current, |el| {
@@ -554,7 +555,7 @@ fn footer(_window: &mut Window, cx: &mut App) -> AnyElement {
         .border_t_1()
         .border_color(p.get("border"))
         .bg(p.alpha("muted", 50.))
-        .rounded_b(vrcx_0_native_kit::theme::radius_xl())
+        .rounded_b(radius_xl())
         .child(
             div()
                 .flex()

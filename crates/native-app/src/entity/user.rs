@@ -467,7 +467,6 @@ pub fn affinity_badge(
     if !is_friend && !is_favorite {
         return icon_only.then(|| div().flex_none().size(px(16.)).into_any_element());
     }
-    let p = theme(cx).palette();
     let label = t(
         if is_favorite {
             "common.affinity.favorite"
@@ -477,19 +476,13 @@ pub fn affinity_badge(
         cx,
     );
     // Tailwind's amber-300/400/500 and rose-300/500.
-    let amber_300 = gpui::rgb(0xfcd34d).into();
-    let amber_400 = gpui::rgb(0xfbbf24).into();
-    let amber_500: Hsla = gpui::rgb(0xf59e0b).into();
-    let rose_300 = gpui::rgb(0xfda4af).into();
-    let rose_500: Hsla = gpui::rgb(0xf43f5e).into();
-    let _ = p;
     let (name, filled) = if is_favorite {
         ("star", "star-filled")
     } else {
         ("heart", "heart-filled")
     };
     let el = if icon_only {
-        let color = if is_favorite { amber_400 } else { rose_300 };
+        let color: Hsla = gpui::rgb(if is_favorite { 0xfbbf24 } else { 0xfda4af }).into();
         div()
             .flex()
             .flex_none()
@@ -498,11 +491,12 @@ pub fn affinity_badge(
             .size(px(16.))
             .child(icon(name, 12., color))
     } else {
-        let (fg, bg) = if is_favorite {
-            (amber_300, amber_500.opacity(0.1))
+        let (fg, bg): (Hsla, Hsla) = if is_favorite {
+            (gpui::rgb(0xfcd34d).into(), gpui::rgb(0xf59e0b).into())
         } else {
-            (rose_300, rose_500.opacity(0.1))
+            (gpui::rgb(0xfda4af).into(), gpui::rgb(0xf43f5e).into())
         };
+        let bg = bg.opacity(0.1);
         div()
             .flex()
             .flex_none()

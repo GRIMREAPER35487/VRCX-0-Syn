@@ -38,14 +38,7 @@ enum Layout {
 
 /// `LayoutPreview`: the miniature of a layout, in `color`.
 fn layout_preview(layout: Layout, color: Hsla) -> AnyElement {
-    let bar = |radius: f32| {
-        div()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .rounded(px(radius))
-            .bg(color)
-    };
+    let bar = || div().flex_1().min_h_0().min_w_0().rounded(px(2.)).bg(color);
     match layout {
         Layout::Single => div()
             .w(px(24.))
@@ -58,7 +51,7 @@ fn layout_preview(layout: Layout, color: Hsla) -> AnyElement {
             if direction == Direction::Vertical {
                 el = el.flex_col();
             }
-            el.child(bar(2.)).child(bar(2.)).into_any_element()
+            el.child(bar()).child(bar()).into_any_element()
         }
     }
 }
@@ -438,11 +431,7 @@ impl DashboardPage {
             return div().into_any_element();
         };
         let panels: Vec<Option<Panel>> = row.panels.iter().take(2).cloned().collect();
-        let direction = if row.direction == Direction::Vertical {
-            Direction::Vertical
-        } else {
-            Direction::Horizontal
-        };
+        let direction = row.direction;
         let layout = if panels.len() == 1 {
             Layout::Single
         } else {

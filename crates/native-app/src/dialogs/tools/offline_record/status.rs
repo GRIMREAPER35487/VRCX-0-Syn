@@ -264,10 +264,9 @@ impl OfflineRecordDialog {
             "-".to_string()
         };
         let busy = self.busy;
-        let form = self.relogin.then(|| {
-            let session = status.session.clone();
-            self.login_form(&session, this, cx)
-        });
+        let form = self
+            .relogin
+            .then(|| self.login_form(&status.session, this, cx));
         div()
             .flex()
             .flex_col()

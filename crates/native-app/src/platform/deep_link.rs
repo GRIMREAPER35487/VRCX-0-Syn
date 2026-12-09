@@ -21,7 +21,7 @@ use vrcx_0_native_kit::panels::ToastKind;
 pub use vrcx_0_runtime_host_desktop::deep_link::{parse_deep_link, DeepLinkAction};
 
 use crate::backend::Backend;
-use crate::entity::actions::{self, AvatarTarget, LaunchDialogTarget, WorldTarget};
+use crate::entity::actions::{self, toast, AvatarTarget, LaunchDialogTarget, WorldTarget};
 use crate::entity::modal::{self, Prompt};
 use crate::session::Session;
 
@@ -202,7 +202,7 @@ pub fn dispatch(
                 tracing::warn!(%collection_id, "ignored deep link with invalid collection id");
                 return;
             }
-            enqueue_import(collection_id, session, backend, window, cx);
+            enqueue_import(collection_id, session, backend, cx);
         }
     }
 }
@@ -213,7 +213,6 @@ fn enqueue_import(
     collection_id: String,
     session: &Entity<Session>,
     backend: &Backend,
-    window: &mut Window,
     cx: &mut App,
 ) {
     let queue = cx.default_global::<ImportQueue>();
@@ -222,7 +221,7 @@ fn enqueue_import(
         return;
     }
     queue.running = true;
-    run_import(collection_id, session.clone(), backend.clone(), window, cx);
+    run_import(collection_id, session.clone(), backend.clone(), cx);
 }
 
 /// One import finished: starts the next waiting one.
@@ -234,14 +233,8 @@ fn import_finished(session: Entity<Session>, backend: Backend, cx: &mut App) {
         next
     };
     if let Some(next) = next {
-        with_window(cx, move |window, cx| {
-            run_import(next, session, backend, window, cx)
-        });
+        run_import(next, session, backend, cx);
     }
-}
-
-fn toast(kind: ToastKind, title: impl Into<gpui::SharedString>, cx: &mut App) {
-    actions::toast(kind, title, cx);
 }
 
 /// What the flow keeps between its steps.
@@ -251,13 +244,7 @@ struct Import {
     world_ids: Vec<String>,
 }
 
-fn run_import(
-    collection_id: String,
-    session: Entity<Session>,
-    backend: Backend,
-    _window: &mut Window,
-    cx: &mut App,
-) {
+fn run_import(collection_id: String, session: Entity<Session>, backend: Backend, cx: &mut App) {
     let fetch = {
         let id = collection_id.clone();
         backend.call_async(move |h| async move {

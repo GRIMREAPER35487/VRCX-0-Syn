@@ -398,16 +398,14 @@ pub fn configure(binding: Option<TrayShortcutBinding>, backend: &Backend) -> Tra
 /// `appSetTrayShortcutRecording`: starts or stops catching keys. Recording
 /// only starts while the main window is focused. Returns whether it is on.
 pub fn set_recording(requested: bool) -> Result<bool, String> {
-    let handle = window_control::raw_handle();
-    let recording = requested && window_control::is_focused() && handle.is_some();
+    let handle = window_control::raw_handle().filter(|_| requested && window_control::is_focused());
+    let recording = handle.is_some();
     if !recording {
         native::stop_recording();
     }
     RECORDING.store(false, Ordering::Release);
-    if recording {
-        if let Some(handle) = handle {
-            native::start_recording(handle)?;
-        }
+    if let Some(handle) = handle {
+        native::start_recording(handle)?;
     }
     RECORDING.store(recording, Ordering::Release);
     Ok(recording)

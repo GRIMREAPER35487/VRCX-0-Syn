@@ -49,13 +49,7 @@ impl FriendListPage {
             self.read_layout(cx);
         }
         let current = self.user_and_endpoint(cx);
-        let can = current.is_some();
-        {
-            let mut shared = self.shared.borrow_mut();
-            if shared.can_unfriend != can {
-                shared.can_unfriend = can;
-            }
-        }
+        self.shared.borrow_mut().can_unfriend = current.is_some();
         let user = current.map(|(user, _)| user).unwrap_or_default();
         if user != self.loaded_user {
             self.loaded_user = user.clone();
@@ -74,8 +68,8 @@ impl FriendListPage {
         }
         let extras_changed = self.refresh_extras(cx);
         let revision = {
-            let r = &self.session.read(cx).roster;
-            (self.session.read(cx).roster_revision, r.favorites.len())
+            let s = self.session.read(cx);
+            (s.roster_revision, s.roster.favorites.len())
         };
         if extras_changed || revision != self.built_for {
             self.built_for = revision;
@@ -344,16 +338,8 @@ impl FriendListPage {
                     return;
                 }
                 if let Some((memos, notes, bios)) = data {
-                    page.memos = memos
-                        .into_iter()
-                        .map(|(id, memo)| (normalize_id(&id), memo))
-                        .filter(|(id, _)| !id.is_empty())
-                        .collect();
-                    page.notes = notes
-                        .into_iter()
-                        .map(|(id, note)| (normalize_id(&id), note))
-                        .filter(|(id, _)| !id.is_empty())
-                        .collect();
+                    page.memos = by_normalized_id(memos);
+                    page.notes = by_normalized_id(notes);
                     page.sources.bios = bios.into_iter().collect();
                     page.rebuild_rows(cx);
                     cx.notify();
@@ -363,18 +349,21 @@ impl FriendListPage {
         .detach();
     }
 
+    /// The roster's friends in order as (id, display name).
+    fn roster_friends(&self, cx: &App) -> Vec<(String, String)> {
+        let roster = &self.session.read(cx).roster;
+        roster
+            .order()
+            .iter()
+            .filter_map(|id| roster.friends.get(id))
+            .map(|f| (f.id.clone(), f.display_name.clone()))
+            .collect()
+    }
+
     /// `useFriendStatsHydration`: the stats are read again when the set of
     /// friends or a name changes (debounced).
     fn refresh_stats(&mut self, cx: &mut Context<Self>) {
-        let mut friends: Vec<(String, String)> = {
-            let roster = &self.session.read(cx).roster;
-            roster
-                .order()
-                .iter()
-                .filter_map(|id| roster.friends.get(id))
-                .map(|f| (f.id.clone(), f.display_name.clone()))
-                .collect()
-        };
+        let mut friends = self.roster_friends(cx);
         let mut key_parts: Vec<String> = friends
             .iter()
             .map(|(id, name)| format!("{id}:{name}"))
@@ -427,24 +416,23 @@ impl FriendListPage {
                     return;
                 }
                 if let Some((rows, mutual)) = loaded {
-                    let mut by_id: HashMap<String, Stats> = HashMap::new();
                     let aggregated = aggregate_user_stats(&rows, &friends);
-                    for (id, _) in &friends {
-                        let user_stats = aggregated.get(id).cloned().unwrap_or_default();
-                        let (mutual_count, mutual_opted_out) =
-                            mutual.get(id).copied().unwrap_or((0, false));
-                        by_id.insert(
-                            id.clone(),
-                            Stats {
+                    page.sources.stats = friends
+                        .iter()
+                        .map(|(id, _)| {
+                            let user_stats = aggregated.get(id).cloned().unwrap_or_default();
+                            let (mutual_count, mutual_opted_out) =
+                                mutual.get(id).copied().unwrap_or((0, false));
+                            let stats = Stats {
                                 join_count: user_stats.join_count,
                                 last_seen: user_stats.last_seen,
                                 time_spent: user_stats.time_spent,
                                 mutual_count,
                                 mutual_opted_out,
-                            },
-                        );
-                    }
-                    page.sources.stats = by_id;
+                            };
+                            (id.clone(), stats)
+                        })
+                        .collect();
                     page.rebuild_rows(cx);
                     cx.notify();
                 }
@@ -470,15 +458,7 @@ impl FriendListPage {
         }
         if done {
             self.handled_mutual_run = run;
-            let friends: Vec<(String, String)> = {
-                let roster = &self.session.read(cx).roster;
-                roster
-                    .order()
-                    .iter()
-                    .filter_map(|id| roster.friends.get(id))
-                    .map(|f| (f.id.clone(), f.display_name.clone()))
-                    .collect()
-            };
+            let friends = self.roster_friends(cx);
             self.stats_request += 1;
             let request = self.stats_request;
             let user = self.loaded_user.clone();
@@ -574,6 +554,14 @@ impl FriendListPage {
         }
         cx.notify();
     }
+}
+
+/// The rows keyed by normalised user id, skipping the ones without an id.
+fn by_normalized_id(rows: Vec<(String, String)>) -> HashMap<String, String> {
+    rows.into_iter()
+        .map(|(id, value)| (normalize_id(&id), value))
+        .filter(|(id, _)| !id.is_empty())
+        .collect()
 }
 
 /// The status with the greater run id (and, on a tie, the runtime's).

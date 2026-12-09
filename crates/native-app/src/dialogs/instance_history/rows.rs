@@ -159,13 +159,14 @@ impl InstanceRow {
 
     /// `rowSearchText`, lowercased.
     pub fn search_text(&self) -> String {
+        let owner = self.owner_user_id();
         [
-            self.created_at.clone(),
-            self.location.clone(),
-            self.world_id.clone(),
-            self.world_name.clone(),
-            self.group_name.clone(),
-            self.owner_user_id(),
+            self.created_at.as_str(),
+            self.location.as_str(),
+            self.world_id.as_str(),
+            self.world_name.as_str(),
+            self.group_name.as_str(),
+            owner.as_str(),
         ]
         .into_iter()
         .filter(|s| !s.is_empty())

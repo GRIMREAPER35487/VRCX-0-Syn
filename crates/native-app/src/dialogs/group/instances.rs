@@ -7,6 +7,7 @@
 
 use serde_json::{json, Map, Value};
 
+use crate::entity::json;
 use crate::roster::{locale_compare, Place};
 
 /// A user the roster says is in a live instance: the record the row shows,
@@ -17,8 +18,13 @@ pub struct PresentUser {
     pub is_friend: bool,
 }
 
-fn obj(v: &Value) -> Option<&Map<String, Value>> {
-    v.as_object()
+/// `Object.assign(target, embedded, seed)`: copy the object sources' fields in.
+fn assign_objects(target: &mut Map<String, Value>, sources: [Option<&Value>; 2]) {
+    for map in sources.into_iter().flatten().filter_map(Value::as_object) {
+        for (k, v) in map {
+            target.insert(k.clone(), v.clone());
+        }
+    }
 }
 
 /// `String(value).trim()` for strings and numbers, else "".
@@ -44,13 +50,7 @@ fn path<'a>(v: &'a Value, pointer: &str) -> Option<&'a Value> {
 }
 
 fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        Some(Value::Bool(b)) => *b,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.),
-        Some(Value::Null) | None => false,
-        Some(_) => true,
-    }
+    v.is_some_and(json::truthy)
 }
 
 /// `groupInstanceLocation`.
@@ -158,11 +158,6 @@ fn entity_rows(v: Option<&Value>) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// The first non-blank string of the values, `normalizeString`d.
-fn first_string(values: &[Option<&Value>]) -> String {
-    first_text(values)
-}
-
 fn user_key(user: &Value) -> String {
     first_text(&[user.get("id"), user.get("userId")])
 }
@@ -193,7 +188,7 @@ pub fn merge_group_instances(
                 .filter(|v| v.is_object())
         });
         let world_id_of = |existing: &str| {
-            first_string(&[
+            first_text(&[
                 seed.get("worldId"),
                 world.and_then(|w| w.get("id")),
                 Some(&Value::String(parsed.world_id.clone())),
@@ -204,7 +199,7 @@ pub fn merge_group_instances(
         if let Some((_, existing)) = rows.iter_mut().find(|(k, _)| *k == location) {
             let existing_instance_id = text(existing.get("instanceId"));
             let world_id = world_id_of(&text(existing.get("worldId")));
-            let instance_id = first_string(&[
+            let instance_id = first_text(&[
                 seed.get("instanceId"),
                 seed.get("id"),
                 Some(&Value::String(parsed.instance_id.clone())),
@@ -220,13 +215,7 @@ pub fn merge_group_instances(
                 existing.get("friendCount").cloned(),
             );
             // `Object.assign(existing, embedded, seed, {...})`.
-            for source in [embedded, Some(seed)].into_iter().flatten() {
-                if let Some(map) = obj(source) {
-                    for (k, v) in map {
-                        existing.insert(k.clone(), v.clone());
-                    }
-                }
-            }
+            assign_objects(existing, [embedded, Some(seed)]);
             existing.insert("worldId".into(), Value::String(world_id));
             existing.insert("instanceId".into(), Value::String(instance_id));
             existing.insert("ref".into(), reference);
@@ -236,20 +225,14 @@ pub fn merge_group_instances(
             existing.insert("friendCount".into(), friend_count.unwrap_or(Value::Null));
             return;
         }
-        let instance_id = first_string(&[
+        let instance_id = first_text(&[
             seed.get("instanceId"),
             embedded.and_then(|e| e.get("instanceId")),
             seed.get("id"),
             Some(&Value::String(parsed.instance_id.clone())),
         ]);
         let mut row = Map::new();
-        for source in [embedded, Some(seed)].into_iter().flatten() {
-            if let Some(map) = obj(source) {
-                for (k, v) in map {
-                    row.insert(k.clone(), v.clone());
-                }
-            }
-        }
+        assign_objects(&mut row, [embedded, Some(seed)]);
         let count = ["friendCount", "userCount"]
             .iter()
             .filter_map(|k| seed.get(*k).and_then(Value::as_f64))
@@ -329,10 +312,7 @@ pub fn merge_group_instances(
                 .and_then(Value::as_array)
                 .cloned()
                 .unwrap_or_default();
-            let name = |u: &Value| {
-                let n = first_text(&[u.get("displayName"), u.get("id")]);
-                n
-            };
+            let name = |u: &Value| first_text(&[u.get("displayName"), u.get("id")]);
             users.sort_by(|a, b| locale_compare(&name(a), &name(b)));
             let friend_count = row
                 .get("friendCount")
@@ -536,11 +516,7 @@ pub fn normalize_group_instance(row: &Value, location: &str, users: &[Value]) ->
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    if let Some(map) = row.as_object() {
-        for (k, v) in map {
-            out.insert(k.clone(), v.clone());
-        }
-    }
+    assign_objects(&mut out, [Some(row), None]);
     let short_name = first_text(&[row.get("shortName")]);
     let short_name = if short_name.is_empty() {
         parsed.short_name.clone()

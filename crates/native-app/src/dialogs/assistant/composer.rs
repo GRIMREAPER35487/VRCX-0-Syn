@@ -421,11 +421,8 @@ impl AssistantDialog {
                             .variant(ButtonVariant::Ghost)
                             .size(ButtonSize::IconSm)
                             .disabled(disabled)
-                            .on_click({
-                                let this = this;
-                                move |_, window, cx| {
-                                    let _ = this.update(cx, |d, cx| d.start_mention(window, cx));
-                                }
+                            .on_click(move |_, window, cx| {
+                                let _ = this.update(cx, |d, cx| d.start_mention(window, cx));
                             }),
                         t("assistant.mention.add", cx),
                     ))

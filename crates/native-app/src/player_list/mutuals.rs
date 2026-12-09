@@ -86,6 +86,14 @@ impl Global for StrangerCache {}
 
 // ------------------------------------------------------------ Pure parts
 
+/// The first `CELL_AVATAR_LIMIT` mutual friends' pictures.
+fn cell_avatars(ids: &[String], avatar: &dyn Fn(&str) -> Avatar) -> Vec<Avatar> {
+    ids.iter()
+        .take(CELL_AVATAR_LIMIT)
+        .map(|id| avatar(id))
+        .collect()
+}
+
 /// A friend's cell (`row.isFriend` branch): nothing fetched is idle, an
 /// opted-out friend unavailable.
 pub fn friend_mutuals(
@@ -101,11 +109,7 @@ pub fn friend_mutuals(
             } else {
                 Mutuals::Ready {
                     count: node.mutual_count as usize,
-                    friends: ids
-                        .iter()
-                        .take(CELL_AVATAR_LIMIT)
-                        .map(|id| avatar(id))
-                        .collect(),
+                    friends: cell_avatars(ids, avatar),
                     community: community.cloned(),
                 }
             }
@@ -123,11 +127,7 @@ pub fn stranger_mutuals(
     let ids = mutual_friend_ids_of(rows.iter().map(|r| r.get("id").and_then(Value::as_str)));
     Mutuals::Ready {
         count: rows.len(),
-        friends: ids
-            .iter()
-            .take(CELL_AVATAR_LIMIT)
-            .map(|id| avatar(id))
-            .collect(),
+        friends: cell_avatars(&ids, avatar),
         community: dominant_mutual_friend_community(
             &ids,
             &assignment.community_of,
@@ -313,12 +313,20 @@ impl PlayerListPage {
                 continue;
             }
             // `toMutualFriendAvatar(id, friendsById[id] ?? source.get(id))`.
-            let source: HashMap<&str, &Value> = match cache.and_then(|c| c.0.get(&row.user_id)) {
+            let answer = cache.and_then(|c| c.0.get(&row.user_id));
+            let source: HashMap<&str, &Value> = match answer {
                 Some(Stranger::Rows(rows)) => rows
                     .iter()
                     .filter_map(|r| Some((r.get("id")?.as_str()?, r)))
                     .collect(),
                 _ => HashMap::new(),
+            };
+            let sized = |url: &str| {
+                if url.is_empty() {
+                    String::new()
+                } else {
+                    image_url(url, AVATAR_RESOLUTION, endpoint)
+                }
             };
             let avatar = |id: &str| -> Avatar {
                 if let Some(friend) = session.roster.friends.get(id) {
@@ -328,11 +336,7 @@ impl PlayerListPage {
                         } else {
                             friend.display_name.clone()
                         },
-                        image_url: if friend.icon_url.is_empty() {
-                            String::new()
-                        } else {
-                            image_url(&friend.icon_url, AVATAR_RESOLUTION, endpoint)
-                        },
+                        image_url: sized(&friend.icon_url),
                     };
                 }
                 let record = source.get(id);
@@ -344,11 +348,7 @@ impl PlayerListPage {
                 let picture = record.map_or("", |r| row_image(r));
                 Avatar {
                     name: name.to_string(),
-                    image_url: if picture.is_empty() {
-                        String::new()
-                    } else {
-                        image_url(picture, AVATAR_RESOLUTION, endpoint)
-                    },
+                    image_url: sized(picture),
                 }
             };
             row.mutuals = Some(if row.is_friend {
@@ -363,7 +363,7 @@ impl PlayerListPage {
                 );
                 friend_mutuals(node, ids, community, &avatar)
             } else {
-                match cache.and_then(|c| c.0.get(&row.user_id)) {
+                match answer {
                     Some(Stranger::Rows(answer)) => stranger_mutuals(answer, assignment, &avatar),
                     Some(Stranger::Failed) => Mutuals::Unavailable,
                     None if fetching.contains(row.user_id.as_str()) => Mutuals::Loading,

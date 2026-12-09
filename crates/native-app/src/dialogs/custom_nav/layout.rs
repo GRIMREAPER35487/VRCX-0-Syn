@@ -474,18 +474,27 @@ pub fn find_folder_item_index(folder: &Folder, node: &Node) -> Option<usize> {
     folder.items.iter().position(|item| item.key == node.id)
 }
 
+/// Is `active` above `target` in the visible rows (so it lands after it)?
+fn moving_down(nodes: &[Node], active: &Node, target: &Node) -> bool {
+    let index_of = |node: &Node| nodes.iter().position(|n| same_drag_node(n, node));
+    matches!((index_of(active), index_of(target)), (Some(source), Some(target)) if source < target)
+}
+
+/// The folder row a node inside a folder belongs to.
+fn parent_folder_node<'a>(nodes: &'a [Node], target: &Node) -> Option<&'a Node> {
+    let parent = target.parent_id.as_ref()?;
+    nodes
+        .iter()
+        .find(|n| n.kind == NodeKind::Folder && n.id == *parent)
+}
+
 /// `moveItemByDrag`: the new layout, or `None` when nothing moves.
 pub fn move_item_by_drag(current: &[LayoutEntry], active: &Node, target: &Node) -> Option<Layout> {
     if active.kind != NodeKind::Item {
         return None;
     }
     let nodes = build_visible_nodes(current);
-    let source_index = nodes.iter().position(|n| same_drag_node(n, active));
-    let target_index = nodes.iter().position(|n| same_drag_node(n, target));
-    let moving_down = match (source_index, target_index) {
-        (Some(source), Some(target)) => source < target,
-        _ => false,
-    };
+    let moving_down = moving_down(&nodes, active, target);
     let mut next = current.to_vec();
     let removed = remove_layout_item(&mut next, &active.id)?;
     let icon = if removed.icon.is_empty() {
@@ -532,27 +541,18 @@ pub fn move_folder_by_drag(
         return None;
     }
     let nodes = build_visible_nodes(current);
-    let source_index = nodes.iter().position(|n| same_drag_node(n, active));
-    let mut normalized = target.clone();
-    if let Some(parent) = &target.parent_id {
-        normalized = nodes
-            .iter()
-            .find(|n| n.kind == NodeKind::Folder && n.id == *parent)
-            .cloned()
-            .unwrap_or_else(|| target.clone());
-    }
+    let normalized = match &target.parent_id {
+        Some(_) => parent_folder_node(&nodes, target).unwrap_or(target),
+        None => target,
+    };
     if normalized.parent_id.is_some() {
         return None;
     }
-    let target_index = nodes.iter().position(|n| same_drag_node(n, &normalized));
-    let moving_down = match (source_index, target_index) {
-        (Some(source), Some(target)) => source < target,
-        _ => false,
-    };
+    let moving_down = moving_down(&nodes, active, normalized);
     let mut next = current.to_vec();
     let source_top = find_top_level_index(&next, active)?;
     let folder = next.remove(source_top);
-    let target_top = find_top_level_index(&next, &normalized)?;
+    let target_top = find_top_level_index(&next, normalized)?;
     let at = (target_top + usize::from(moving_down)).min(next.len());
     next.insert(at, folder);
     Some(next)
@@ -567,13 +567,8 @@ pub fn drag_end(layout: &[LayoutEntry], active_id: &str, over_id: Option<&str>) 
         return None;
     }
     if active.kind == NodeKind::Folder {
-        if let Some(parent) = &target.parent_id {
-            if let Some(folder) = nodes
-                .iter()
-                .find(|n| n.kind == NodeKind::Folder && n.id == *parent)
-            {
-                target = folder.clone();
-            }
+        if let Some(folder) = parent_folder_node(&nodes, &target) {
+            target = folder.clone();
         }
         return move_folder_by_drag(layout, &active, &target);
     }

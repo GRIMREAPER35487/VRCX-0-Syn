@@ -34,18 +34,21 @@ fn closed(location: &str, instances: &[Value]) -> bool {
         })
 }
 
-/// `checkCanInvite`: whether others can be invited into `location`.
-pub fn can_invite(location: &str, user_id: &str, last_location: &str, instances: &[Value]) -> bool {
+/// The parsed `location` when it is a concrete instance that is not closed.
+fn open_instance(location: &str, instances: &[Value]) -> Option<Place> {
     if location.is_empty() {
-        return false;
+        return None;
     }
     let l = Place::parse(location);
-    if !l.is_real_instance || l.world_id.is_empty() || l.instance_id.is_empty() {
+    let concrete = l.is_real_instance && !l.world_id.is_empty() && !l.instance_id.is_empty();
+    (concrete && !closed(location, instances)).then_some(l)
+}
+
+/// `checkCanInvite`: whether others can be invited into `location`.
+pub fn can_invite(location: &str, user_id: &str, last_location: &str, instances: &[Value]) -> bool {
+    let Some(l) = open_instance(location, instances) else {
         return false;
-    }
-    if closed(location, instances) {
-        return false;
-    }
+    };
     if l.access_type == "public"
         || l.access_type == "group"
         || (!user_id.is_empty() && l.user_id == user_id)
@@ -66,16 +69,9 @@ pub fn can_invite_self(
     friends: &HashSet<String>,
     instances: &[Value],
 ) -> bool {
-    if location.is_empty() {
+    let Some(l) = open_instance(location, instances) else {
         return false;
-    }
-    let l = Place::parse(location);
-    if !l.is_real_instance || l.world_id.is_empty() || l.instance_id.is_empty() {
-        return false;
-    }
-    if closed(location, instances) {
-        return false;
-    }
+    };
     if !user_id.is_empty() && l.user_id == user_id {
         return true;
     }
@@ -133,15 +129,6 @@ pub fn can_send_invite(session: &Session) -> bool {
 /// The friend ids (`friendsById`), for [`can_invite_self`].
 pub fn friend_ids(session: &Session) -> HashSet<String> {
     session.roster.friends.keys().cloned().collect()
-}
-
-fn error_text(error: impl ToString, fallback: &str, cx: &App) -> String {
-    let message = error.to_string();
-    if message.trim().is_empty() {
-        t(fallback, cx).to_string()
-    } else {
-        message
-    }
 }
 
 /// `useFeedFriendActions.sendFeedFriendInvite`: confirm, then invite
@@ -250,7 +237,7 @@ pub fn send_invite(
                     }
                     Some(Err(e)) => toast(
                         ToastKind::Error,
-                        error_text(e, "view.feed.toast.failed_to_send_invite", cx),
+                        actions::error_text(&e, "view.feed.toast.failed_to_send_invite", cx),
                         cx,
                     ),
                     None => toast(
@@ -327,7 +314,11 @@ pub fn request_invite(
                     }
                     Some(Err(e)) => toast(
                         ToastKind::Error,
-                        error_text(e, "common.friend_action.failed_to_request_invite", cx),
+                        actions::error_text(
+                            &e,
+                            "common.friend_action.failed_to_request_invite",
+                            cx,
+                        ),
                         cx,
                     ),
                     None => toast(
@@ -411,10 +402,7 @@ pub fn friend_menu(
     let s = session.read(cx);
     let place = Place::parse(location);
     // `canJoin` and `canUseFriendLocation`.
-    let can_use = place.is_real_instance
-        && !place.world_id.is_empty()
-        && !place.instance_id.is_empty()
-        && can_invite_self(location, &s.user_id, &friend_ids(s), &s.group_instances);
+    let can_use = can_invite_self(location, &s.user_id, &friend_ids(s), &s.group_instances);
     let can_invite = can_send_invite(s);
     let is_me = user_id == s.user_id.as_ref();
     // `isActionRecent(friend.id, 'Invite' | 'Request Invite')`.

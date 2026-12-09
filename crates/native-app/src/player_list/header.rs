@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use crate::entity::json::s;
+use crate::entity::json::{first_text, s};
 use gpui::{div, prelude::*, AnyElement, App, Entity, Hsla, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::components::icon;
@@ -45,14 +45,19 @@ pub struct HeaderInput<'a> {
 
 /// `getWorldImage`: the thumbnail (else the image) at 256.
 pub fn world_image(world: Option<&Value>, endpoint: &str) -> String {
-    let url = [s(world, "thumbnailImageUrl"), s(world, "imageUrl")]
-        .into_iter()
-        .find(|u| !u.is_empty())
-        .unwrap_or("");
+    sized_image(
+        &first_text([s(world, "thumbnailImageUrl"), s(world, "imageUrl")]),
+        256,
+        endpoint,
+    )
+}
+
+/// `image_url` at `resolution`, empty for an empty url.
+fn sized_image(url: &str, resolution: u32, endpoint: &str) -> String {
     if url.is_empty() {
         String::new()
     } else {
-        crate::entity::user::image_url(url, 256, endpoint)
+        crate::entity::user::image_url(url, resolution, endpoint)
     }
 }
 
@@ -78,25 +83,22 @@ pub fn world_header(input: HeaderInput, window: &mut Window, cx: &mut App) -> Op
     };
     let parsed = Place::parse(location);
     let world = input.world;
-    let world_id = [
+    let world_id = first_text([
         s(world, "id"),
-        input.context.world_id.trim(),
+        input.context.world_id.as_str(),
         parsed.world_id.as_str(),
-    ]
-    .into_iter()
-    .find(|v| !v.is_empty())
-    .unwrap_or("")
-    .to_string();
+    ]);
     if !input.game_running || world_id.is_empty() {
         return None;
     }
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
-    let world_name = [s(world, "name"), input.context.world_name.trim()]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("Current instance")
-        .to_string();
+    let world_name = Some(first_text([
+        s(world, "name"),
+        input.context.world_name.as_str(),
+    ]))
+    .filter(|n| !n.is_empty())
+    .unwrap_or_else(|| "Current instance".to_string());
     let author_name = s(world, "authorName").to_string();
     let author_id = s(world, "authorId").to_string();
     let description = s(world, "description").to_string();
@@ -150,17 +152,11 @@ pub fn world_header(input: HeaderInput, window: &mut Window, cx: &mut App) -> Op
     };
 
     // The picture: a button previewing the full image.
-    let preview_url = {
-        let full = [s(world, "imageUrl"), image_url.as_str()]
-            .into_iter()
-            .find(|u| !u.is_empty())
-            .unwrap_or("");
-        if full.is_empty() {
-            String::new()
-        } else {
-            crate::entity::user::image_url(full, 1024, &endpoint)
-        }
-    };
+    let preview_url = sized_image(
+        &first_text([s(world, "imageUrl"), image_url.as_str()]),
+        1024,
+        &endpoint,
+    );
     let users_icon = || icon("users", 16., muted);
     let picture = div()
         .id("player-list-world-image")

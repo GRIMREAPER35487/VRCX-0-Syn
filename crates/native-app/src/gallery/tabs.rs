@@ -51,14 +51,9 @@ impl GalleryPage {
         }
     }
 
-    /// The profile field a file tab sets.
-    fn field_of(tab: Tab) -> Option<ProfileField> {
-        tab.profile_field()
-    }
-
     /// The file the profile uses now on a file tab.
     fn active_file_id(&self, tab: Tab) -> String {
-        let Some(field) = Self::field_of(tab) else {
+        let Some(field) = tab.profile_field() else {
             return String::new();
         };
         extract_file_id(
@@ -172,7 +167,7 @@ impl GalleryPage {
     /// `GalleryFileTab`.
     fn file_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let index = tab.index();
-        let field = Self::field_of(tab).unwrap_or(ProfileField::Banner);
+        let field = tab.profile_field().unwrap_or(ProfileField::Banner);
         let supporter = self.is_supporter(cx);
         let files = self.assets[index].clone();
         let loading = self.loading[index] || self.profile_loading;
@@ -235,10 +230,7 @@ impl GalleryPage {
         });
 
         let body = if loading {
-            div()
-                .min_h(px(STATE_MIN_HEIGHT))
-                .child(loading_state("gallery-loading", "", EmptyVariant::Page, cx))
-                .into_any_element()
+            loading_body(cx)
         } else if !self.profile_error.is_empty() {
             Self::empty(self.profile_error.clone(), "image").into_any_element()
         } else if !files.is_empty() {
@@ -372,10 +364,7 @@ impl GalleryPage {
             Self::library_toolbar(Some(leading), self.upload_buttons(tab, upload_disabled, cx));
 
         let body = if loading {
-            div()
-                .min_h(px(STATE_MIN_HEIGHT))
-                .child(loading_state("gallery-loading", "", EmptyVariant::Page, cx))
-                .into_any_element()
+            loading_body(cx)
         } else if !prints.is_empty() {
             let endpoint = self.session.read(cx).endpoint.clone();
             let page = cx.weak_entity();
@@ -467,27 +456,19 @@ impl GalleryPage {
     /// The prints notice (`noticeMessage`).
     fn print_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = theme(cx).palette().clone();
-        let warning = self.favorites.warning.as_ref().map(|w| {
-            let key = favorite_warning_key(Some("too_many_favorites"));
-            t_with(
-                key,
-                &[
-                    ("favorites", w.favorites.to_string()),
-                    ("max", w.max.to_string()),
-                    ("over", w.over.to_string()),
-                ],
-                cx,
-            )
-        });
         // No session event reports an auto-cleanup yet (`lastCleanup`), so
         // only the favourite warning shows.
-        let is_warning = warning.is_some();
-        let message = warning?;
-        let color = if is_warning {
-            p.get("destructive")
-        } else {
-            p.get("card-foreground")
-        };
+        let w = self.favorites.warning.as_ref()?;
+        let message = t_with(
+            favorite_warning_key(Some("too_many_favorites")),
+            &[
+                ("favorites", w.favorites.to_string()),
+                ("max", w.max.to_string()),
+                ("over", w.over.to_string()),
+            ],
+            cx,
+        );
+        let color = p.get("destructive");
         Some(
             div()
                 .mb(px(8.))
@@ -502,13 +483,11 @@ impl GalleryPage {
                 .bg(p.get("card"))
                 .text_size(px(text::SM))
                 .text_color(color)
-                .when(is_warning, |el| {
-                    el.child(vrcx_0_native_kit::components::icon(
-                        "triangle-alert",
-                        16.,
-                        color,
-                    ))
-                })
+                .child(vrcx_0_native_kit::components::icon(
+                    "triangle-alert",
+                    16.,
+                    color,
+                ))
                 .child(message)
                 .into_any_element(),
         )
@@ -667,6 +646,30 @@ impl GalleryPage {
     }
 }
 
+/// The loading state of a tab.
+fn loading_body(cx: &mut gpui::App) -> AnyElement {
+    div()
+        .min_h(px(STATE_MIN_HEIGHT))
+        .child(loading_state("gallery-loading", "", EmptyVariant::Page, cx))
+        .into_any_element()
+}
+
+/// A tile's checkbox: selects the item, shift-click selects the range.
+fn select_toggle(
+    page: gpui::WeakEntity<GalleryPage>,
+    tab: Tab,
+    id: String,
+) -> impl Fn(bool, bool, &mut gpui::Window, &mut gpui::App) {
+    move |checked, shift, _, cx| {
+        let id = id.clone();
+        let _ = page.update(cx, |page, cx| {
+            let keys = page.visible_keys(tab);
+            page.selections[tab.index()].select_item(&keys, &id, checked, shift);
+            cx.notify();
+        });
+    }
+}
+
 // ------------------------------------------------------------ Tiles
 
 struct FileTile<'a> {
@@ -770,17 +773,7 @@ fn file_tile(tile: FileTile, width: f32, height: f32, cx: &mut gpui::App) -> Any
             }
         })
     };
-    let toggle = {
-        let (page, id) = (page, id.clone());
-        move |checked: bool, shift: bool, _: &mut gpui::Window, cx: &mut gpui::App| {
-            let id = id.clone();
-            let _ = page.update(cx, |page, cx| {
-                let keys = page.visible_keys(tab);
-                page.selections[tab.index()].select_item(&keys, &id, checked, shift);
-                cx.notify();
-            });
-        }
-    };
+    let toggle = select_toggle(page, tab, id.clone());
 
     MediaAssetTile::new(
         SharedString::from(format!("gallery-file-{id}")),
@@ -858,17 +851,7 @@ fn print_tile(tile: PrintTile, width: f32, height: f32, cx: &mut gpui::App) -> A
             image_preview((url.clone(), title.clone()), window, cx)
         }
     };
-    let toggle = {
-        let (page, id) = (page.clone(), id.clone());
-        move |checked: bool, shift: bool, _: &mut gpui::Window, cx: &mut gpui::App| {
-            let id = id.clone();
-            let _ = page.update(cx, |page, cx| {
-                let keys = page.visible_keys(Tab::Prints);
-                page.selections[Tab::Prints.index()].select_item(&keys, &id, checked, shift);
-                cx.notify();
-            });
-        }
-    };
+    let toggle = select_toggle(page.clone(), Tab::Prints, id.clone());
     let favorite_action = {
         let (page, id) = (page.clone(), id.clone());
         MediaAction::new(t(

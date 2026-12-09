@@ -60,6 +60,18 @@ where
     .detach();
 }
 
+/// The success toast for a translation key.
+fn toast_ok(key: &str, cx: &mut App) {
+    let text = t(key, cx);
+    toast(ToastKind::Success, text, cx);
+}
+
+/// The failure toast: the backend's message, else the translated fallback.
+fn toast_failed(error: &str, fallback_key: &str, cx: &mut App) {
+    let text = error_text(error, fallback_key, cx);
+    toast(ToastKind::Error, text, cx);
+}
+
 /// `avatar.name || avatar.id`.
 pub(super) fn label(d: &AvatarDialog) -> String {
     let name = s(d.avatar.as_ref(), "name");
@@ -154,12 +166,10 @@ pub(super) fn refresh(this: &Entity<AvatarDialog>, cx: &mut App) {
                     d.apply_update(avatar);
                     d.gallery = GalleryLoad::Idle;
                     d.load_analysis(cx);
-                    let text = t("dialog.avatar.success.avatar_refreshed", cx);
-                    toast(ToastKind::Success, text, cx);
+                    toast_ok("dialog.avatar.success.avatar_refreshed", cx);
                 }
                 Err(e) => {
-                    let text = error_text(&e, "dialog.avatar.toast.failed_to_refresh_avatar", cx);
-                    toast(ToastKind::Error, text, cx);
+                    toast_failed(&e, "dialog.avatar.toast.failed_to_refresh_avatar", cx);
                 }
             }
             finish(d, cx);
@@ -199,13 +209,11 @@ pub(super) fn select(this: &Entity<AvatarDialog>, cx: &mut App) {
         Box::new(|result, d, cx| {
             match result {
                 Ok(true) => {
-                    let text = t("dialog.avatar.success.avatar_selected", cx);
-                    toast(ToastKind::Success, text, cx);
+                    toast_ok("dialog.avatar.success.avatar_selected", cx);
                 }
                 Ok(false) => {}
                 Err(e) => {
-                    let text = error_text(&e, "dialog.avatar.toast.failed_to_select_avatar", cx);
-                    toast(ToastKind::Error, text, cx);
+                    toast_failed(&e, "dialog.avatar.toast.failed_to_select_avatar", cx);
                 }
             }
             finish(d, cx);
@@ -245,17 +253,15 @@ pub(super) fn select_fallback(this: &Entity<AvatarDialog>, window: &mut Window, 
                 Box::new(|result, d, cx| {
                     match result {
                         Ok(true) => {
-                            let text = t("dialog.avatar.empty.fallback_avatar_updated", cx);
-                            toast(ToastKind::Success, text, cx);
+                            toast_ok("dialog.avatar.empty.fallback_avatar_updated", cx);
                         }
                         Ok(false) => {}
                         Err(e) => {
-                            let text = error_text(
+                            toast_failed(
                                 &e,
                                 "dialog.avatar.toast.failed_to_select_fallback_avatar",
                                 cx,
                             );
-                            toast(ToastKind::Error, text, cx);
                         }
                     }
                     finish(d, cx);
@@ -346,12 +352,11 @@ pub(super) fn release_status(
                             toast(ToastKind::Success, text, cx);
                         }
                         Err(e) => {
-                            let text = error_text(
+                            toast_failed(
                                 &e,
                                 "dialog.avatar.toast.failed_to_update_avatar_release_status",
                                 cx,
                             );
-                            toast(ToastKind::Error, text, cx);
                         }
                     }
                     finish(d, cx);
@@ -435,12 +440,11 @@ pub(super) fn set_block(
                             toast(ToastKind::Success, text, cx);
                         }
                         Err(e) => {
-                            let text = error_text(
+                            toast_failed(
                                 &e,
                                 "dialog.avatar.toast.failed_to_update_avatar_moderation",
                                 cx,
                             );
-                            toast(ToastKind::Error, text, cx);
                         }
                     }
                     finish(d, cx);
@@ -549,8 +553,7 @@ pub(super) fn imposter(
                         .detach();
                     }
                     Err(e) => {
-                        let text = error_text(&e, failure, cx);
-                        toast(ToastKind::Error, text, cx);
+                        toast_failed(&e, failure, cx);
                         finish(d, cx);
                     }
                 }),
@@ -598,8 +601,7 @@ pub(super) fn delete(this: &Entity<AvatarDialog>, window: &mut Window, cx: &mut 
                 Box::new(move |result, d, cx| {
                     match result {
                         Ok(()) => {
-                            let text = t("message.avatar.deleted", cx);
-                            toast(ToastKind::Success, text, cx);
+                            toast_ok("message.avatar.deleted", cx);
                             cx.defer(move |cx| {
                                 let _ = handle.update(cx, |_, window, cx| {
                                     super::super::host::close(DIALOG_ID, window, cx)
@@ -607,9 +609,7 @@ pub(super) fn delete(this: &Entity<AvatarDialog>, window: &mut Window, cx: &mut 
                             });
                         }
                         Err(e) => {
-                            let text =
-                                error_text(&e, "dialog.avatar.toast.failed_to_delete_avatar", cx);
-                            toast(ToastKind::Error, text, cx);
+                            toast_failed(&e, "dialog.avatar.toast.failed_to_delete_avatar", cx);
                         }
                     }
                     finish(d, cx);
@@ -650,8 +650,7 @@ pub(super) fn save_memo(
                 // The failure toast is this dialog's own
                 // (`dialog.avatar.toast.failed_to_save_memo`).
                 let _ = weak.update(cx, |_, cx| {
-                    let text = error_text(&e, "dialog.avatar.toast.failed_to_save_memo", cx);
-                    toast(ToastKind::Error, text, cx);
+                    toast_failed(&e, "dialog.avatar.toast.failed_to_save_memo", cx);
                 });
                 return Ok(());
             }
@@ -724,12 +723,11 @@ pub(super) fn open_cache(this: &Entity<AvatarDialog>, cx: &mut App) {
         },
         Box::new(|result: Result<(), String>, _, cx| {
             if let Err(e) = result {
-                let text = error_text(
+                toast_failed(
                     &e,
                     "dialog.avatar.toast.failed_to_open_avatar_cache_folder",
                     cx,
                 );
-                toast(ToastKind::Error, text, cx);
             }
         }),
         cx,
@@ -779,9 +777,7 @@ pub(super) fn delete_cache(this: &Entity<AvatarDialog>, cx: &mut App) {
                     );
                 }
                 Err(e) => {
-                    let text =
-                        error_text(&e, "dialog.avatar.toast.failed_to_delete_avatar_cache", cx);
-                    toast(ToastKind::Error, text, cx);
+                    toast_failed(&e, "dialog.avatar.toast.failed_to_delete_avatar_cache", cx);
                 }
             }
         }),

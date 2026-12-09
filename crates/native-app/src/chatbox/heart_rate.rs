@@ -118,7 +118,6 @@ impl HeartRateCard {
         };
         self.pending = true;
         cx.notify();
-        let page = self.page.clone();
         cx.spawn(async move |this, cx| {
             let value = backend
                 .call(move |h| {
@@ -151,7 +150,6 @@ impl HeartRateCard {
                     ),
                 }
             });
-            drop(page);
         })
         .detach();
     }

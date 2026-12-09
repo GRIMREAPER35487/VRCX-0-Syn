@@ -224,16 +224,13 @@ fn friend_chip(
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .when(pending, |el| el.opacity(0.6))
-        .on_hover({
-            let hovered = hovered;
-            move |over, _, cx| {
-                hovered.update(cx, |h, cx| {
-                    if *h != *over {
-                        *h = *over;
-                        cx.notify();
-                    }
-                })
-            }
+        .on_hover(move |over, _, cx| {
+            hovered.update(cx, |h, cx| {
+                if *h != *over {
+                    *h = *over;
+                    cx.notify();
+                }
+            })
         })
         .on_click(move |_: &ClickEvent, window, cx| {
             actions::open_user((user_id.clone(), name.clone()), window, cx)
@@ -565,7 +562,7 @@ fn instance_row(
 
 /// The `(group name)` link.
 fn group_link(id: &SharedString, group_id: &str, name: String, muted: gpui::Hsla) -> AnyElement {
-    let (group_id, title) = (group_id.to_string(), name);
+    let group_id = group_id.to_string();
     div()
         .id(SharedString::from(format!("{id}-group-link")))
         .min_w(px(0.))
@@ -576,7 +573,7 @@ fn group_link(id: &SharedString, group_id: &str, name: String, muted: gpui::Hsla
         .on_click(move |_: &ClickEvent, window, cx| {
             actions::open_group((group_id.clone(), String::new()), window, cx)
         })
-        .child(format!("({title})"))
+        .child(format!("({name})"))
         .into_any_element()
 }
 
@@ -616,27 +613,21 @@ pub fn world_section(
             )
         }
     };
-    let globe = || icon("globe", 20., p.get("muted-foreground"));
-    let thumb_el: AnyElement = match thumbnail.filter(|u| !u.is_empty()) {
-        Some(url) => RemoteImage::new(image_url(&url, 256, &endpoint))
-            .size_hint(thumb_width)
-            .rounded(8.)
-            .fallback(
-                div()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(globe()),
-            )
-            .into_any_element(),
-        None => div()
+    let globe = || {
+        div()
             .size_full()
             .flex()
             .items_center()
             .justify_center()
-            .child(globe())
+            .child(icon("globe", 20., p.get("muted-foreground")))
+    };
+    let thumb_el: AnyElement = match thumbnail.filter(|u| !u.is_empty()) {
+        Some(url) => RemoteImage::new(image_url(&url, 256, &endpoint))
+            .size_hint(thumb_width)
+            .rounded(8.)
+            .fallback(globe())
             .into_any_element(),
+        None => globe().into_any_element(),
     };
     let two_line = ctx.density.world_chip_lines == 2;
     let content_width = (width - thumb_width - 16.).max(0.);

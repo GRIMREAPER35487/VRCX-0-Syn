@@ -221,9 +221,8 @@ impl ToolsPage {
         };
         self.loaded = true;
         // `useToolsQuickAccessState`.
-        let reader = backend;
         cx.spawn(async move |this, cx| {
-            let stored = reader
+            let stored = backend
                 .call(|h| h.config_string(defs::QUICK_ACCESS_CONFIG_KEY, "[]"))
                 .await;
             let keys = stored
@@ -349,12 +348,7 @@ impl ToolsPage {
             .into_iter()
             .filter(|k| k.as_str() != Some(nav_key.as_str()))
             .collect();
-        let value = layout_value(layout, hidden);
-        self.session
-            .update(cx, |s, cx| s.set_nav_config(Some(value), None, cx));
-        let title = t("nav_menu.custom_nav.pinned", cx);
-        toast(ToastKind::Success, title, cx);
-        cx.notify();
+        self.save_nav_layout(layout, hidden, "nav_menu.custom_nav.pinned", cx);
     }
 
     /// `unpinToolFromNav`.
@@ -365,10 +359,21 @@ impl ToolsPage {
         let stored = self.session.read(cx).nav_layout_raw.clone();
         let (layout, hidden) = stored_layout(&stored);
         let layout = defs::remove_tool_nav_items(&layout, &defs::equivalent_nav_keys(tool.key));
+        self.save_nav_layout(layout, hidden, "nav_menu.custom_nav.unpinned", cx);
+    }
+
+    /// Saves the nav layout and toasts `message_key`.
+    fn save_nav_layout(
+        &mut self,
+        layout: Vec<Value>,
+        hidden: Vec<Value>,
+        message_key: &str,
+        cx: &mut Context<Self>,
+    ) {
         let value = layout_value(layout, hidden);
         self.session
             .update(cx, |s, cx| s.set_nav_config(Some(value), None, cx));
-        let title = t("nav_menu.custom_nav.unpinned", cx);
+        let title = t(message_key, cx);
         toast(ToastKind::Success, title, cx);
         cx.notify();
     }

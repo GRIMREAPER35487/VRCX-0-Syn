@@ -117,14 +117,11 @@ fn new_draft(
     } else {
         "https://discord.com/api/webhooks/...".to_string()
     };
-    let url = {
-        let placeholder = url_placeholder;
-        cx.new(|cx| {
-            InputState::new(window, cx)
-                .masked(true)
-                .placeholder(placeholder)
-        })
-    };
+    let url = cx.new(|cx| {
+        InputState::new(window, cx)
+            .masked(true)
+            .placeholder(url_placeholder)
+    });
     let subscriptions = [&name, &url]
         .into_iter()
         .map(|input| {
@@ -240,6 +237,11 @@ fn submit(dialog: &Entity<TargetsDialog>, cx: &mut App) {
     .detach();
 }
 
+fn toast_error(error: &str, cx: &mut App) {
+    let text = error_text(error, cx);
+    toast(ToastKind::Error, text, cx);
+}
+
 /// `toggleQuick`.
 fn toggle_quick(dialog: &Entity<TargetsDialog>, target: &ScreenshotShareTarget, cx: &mut App) {
     let session = dialog.read(cx).session.clone();
@@ -253,10 +255,7 @@ fn toggle_quick(dialog: &Entity<TargetsDialog>, target: &ScreenshotShareTarget, 
     let task = service::save_target(&session, input, cx);
     cx.spawn(async move |cx| {
         if let Err(error) = task.await {
-            cx.update(|cx| {
-                let text = error_text(&error, cx);
-                toast(ToastKind::Error, text, cx);
-            });
+            cx.update(|cx| toast_error(&error, cx));
         }
     })
     .detach();
@@ -268,10 +267,7 @@ fn delete_target(dialog: &Entity<TargetsDialog>, target: &ScreenshotShareTarget,
     let task = service::delete_target(&session, target.id.clone(), cx);
     cx.spawn(async move |cx| {
         if let Err(error) = task.await {
-            cx.update(|cx| {
-                let text = error_text(&error, cx);
-                toast(ToastKind::Error, text, cx);
-            });
+            cx.update(|cx| toast_error(&error, cx));
         }
     })
     .detach();

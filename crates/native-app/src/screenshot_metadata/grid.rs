@@ -154,6 +154,13 @@ fn scroll_list_to(list: &ListState, rows: &[GridRow], top: f32) {
     });
 }
 
+/// The scroll top of `list` over `rows`.
+fn scroll_top_at(list: &ListState, rows: &[GridRow]) -> Option<f32> {
+    let offset = list.logical_scroll_top();
+    rows.get(offset.item_ix)
+        .map(|row| row.top + css(offset.offset_in_item))
+}
+
 /// `formatScreenshotDay` for a timeline section.
 fn day_label(time_ms: i64, iso: bool) -> String {
     use chrono::TimeZone;
@@ -246,16 +253,7 @@ impl ScreenshotMetadataPage {
         }
         if !view.rows.is_empty() {
             if let Some(top) = view.restore.take() {
-                // The row holding `top`, and how far into it.
-                let row = view
-                    .rows
-                    .iter()
-                    .rposition(|r| r.top <= top)
-                    .unwrap_or_default();
-                view.list.scroll_to(ListOffset {
-                    item_ix: row,
-                    offset_in_item: px((top - view.rows[row].top).max(0.)),
-                });
+                scroll_list_to(&view.list, &view.rows, top);
             }
         }
         if let Some(path) = view.reveal.take() {
@@ -277,11 +275,7 @@ impl ScreenshotMetadataPage {
             && view.restore.is_none()
             && !rows.is_empty()
             && !self.selected_folder.is_empty())
-        .then(|| {
-            let offset = state.logical_scroll_top();
-            rows.get(offset.item_ix)
-                .map(|row| row.top + css(offset.offset_in_item))
-        })
+        .then(|| scroll_top_at(&state, &rows))
         .flatten();
         if let Some(top) = scrolled {
             let folder = self.selected_folder.clone();
@@ -366,13 +360,7 @@ impl ScreenshotMetadataPage {
         let rail = (marks.len() >= 2)
             .then(|| {
                 let total_height = scrubber_total_height(&scrub_rows);
-                let scroll_top = {
-                    let offset = state.logical_scroll_top();
-                    scrub_rows
-                        .get(offset.item_ix)
-                        .map(|row| row.top + css(offset.offset_in_item))
-                        .unwrap_or(0.)
-                };
+                let scroll_top = scroll_top_at(&state, &scrub_rows).unwrap_or(0.);
                 let (list, rows) = (state.clone(), scrub_rows.clone());
                 let weak = cx.weak_entity();
                 let rail = Rail {
@@ -393,12 +381,7 @@ impl ScreenshotMetadataPage {
         // `stickySection`: the current day's header pinned over the top once
         // the grid has scrolled (`findCurrentSection`).
         let sticky = sections
-            .then(|| {
-                let offset = state.logical_scroll_top();
-                scrub_rows
-                    .get(offset.item_ix)
-                    .map(|row| row.top + css(offset.offset_in_item))
-            })
+            .then(|| scroll_top_at(&state, &scrub_rows))
             .flatten()
             .filter(|top| *top > 0.)
             .and_then(|top| {
@@ -645,7 +628,7 @@ fn thumbnail_card(
                 div()
                     .truncate()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(title.clone()),
+                    .child(title),
             )
         })
         .child(div().truncate().child(date));

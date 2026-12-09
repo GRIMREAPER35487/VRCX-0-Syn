@@ -8,7 +8,7 @@
 //! within one row of the top, where new rows push in from above. A new
 //! `reset_key` (another filter, another user) starts again at the top.
 
-use std::cell::Cell;
+use std::cell::{Cell, Ref, RefCell};
 use std::rc::Rc;
 
 use crate::scale::px;
@@ -31,14 +31,14 @@ const LOAD_OLDER_MARGIN: f32 = 320.;
 #[derive(Clone)]
 pub struct VirtualListState {
     pub(crate) list: ListState,
-    pub(crate) keys: Rc<std::cell::RefCell<Vec<SharedString>>>,
-    reset_key: Rc<std::cell::RefCell<SharedString>>,
+    pub(crate) keys: Rc<RefCell<Vec<SharedString>>>,
+    reset_key: Rc<RefCell<SharedString>>,
     estimated: f32,
     /// The row count older rows were last asked for at, so each length asks
     /// once (the observer fires once per new sentinel position).
     requested_at: Rc<Cell<Option<usize>>>,
     /// Rows' focus handles by key ([`Self::row_focus`]).
-    pub(crate) focus: Rc<std::cell::RefCell<std::collections::HashMap<SharedString, FocusHandle>>>,
+    pub(crate) focus: Rc<RefCell<std::collections::HashMap<SharedString, FocusHandle>>>,
 }
 
 impl VirtualListState {
@@ -54,7 +54,7 @@ impl VirtualListState {
         }
     }
 
-    pub fn keys(&self) -> std::cell::Ref<'_, Vec<SharedString>> {
+    pub fn keys(&self) -> Ref<'_, Vec<SharedString>> {
         self.keys.borrow()
     }
 

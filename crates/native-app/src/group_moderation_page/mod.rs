@@ -279,7 +279,7 @@ impl GroupModerationPage {
             .into_any_element(),
             Status::Error => empty_state(
                 String::new(),
-                Some(&self.list_error.clone()),
+                Some(&self.list_error),
                 EmptyVariant::Panel,
                 cx,
             )

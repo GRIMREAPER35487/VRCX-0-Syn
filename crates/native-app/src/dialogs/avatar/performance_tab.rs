@@ -370,6 +370,7 @@ fn platform_section(
         platform,
     );
     let text = |key: &str| s(analysis, key).to_string();
+    let texture_usage = text("_totalTextureUsage");
     let id =
         |name: &str| SharedString::from(format!("avatar-dialog-perf-{}-{name}", platform.key()));
     let mut head = vec![
@@ -385,10 +386,10 @@ fn platform_section(
         Fact {
             id: id("texture"),
             label: t("dialog.avatar.performance.texture_memory", cx).to_string(),
-            value: text("_totalTextureUsage")
+            value: texture_usage
                 .strip_suffix(" MB")
                 .map(str::to_string)
-                .unwrap_or_else(|| text("_totalTextureUsage")),
+                .unwrap_or(texture_usage),
             limit: match texture.maximum {
                 Some(super::performance_data::Max::Number(n)) => Some(n.to_string()),
                 _ => None,
@@ -541,9 +542,9 @@ pub(super) fn performance_tab(
         .find(|(platform, ..)| *platform == d.analysis.platform)
         .or(displayed.first())
     {
-        let rating = Some(s(analysis, "performanceRating"))
-            .filter(|r| !r.is_empty())
-            .or(Some(row_rating.as_str()).filter(|r| !r.is_empty()))
+        let rating = [s(analysis, "performanceRating"), row_rating.as_str()]
+            .into_iter()
+            .find(|r| !r.is_empty())
             .unwrap_or(EMPTY);
         let dark = theme(cx).is_dark();
         let color = rank_color(rating, dark, p.get("muted-foreground"));

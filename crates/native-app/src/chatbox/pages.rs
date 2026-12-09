@@ -19,7 +19,7 @@ use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::connection::parse_int;
 use super::line_editor::{preset_menu, render_preset, LineEditor, Samples};
-use super::model::{create_line, create_page, Limits, Page};
+use super::model::{create_line, create_page, Config, Formats, Limits, Page};
 use super::presets::all_presets;
 use super::ui::{settings_card, SettingsCardSpec, Synced};
 use super::PageHandle;
@@ -157,10 +157,18 @@ impl PagesCard {
 
     // ------------------------------------------------------------- Updates
 
-    fn update(&self, cx: &mut App, update: impl FnOnce(&mut super::model::Config)) {
+    fn update(&self, cx: &mut App, update: impl FnOnce(&mut Config)) {
         let _ = self
             .page
             .update(cx, |page, cx| page.update_config(update, cx));
+    }
+
+    /// `update`, then a redraw so the row state follows the config.
+    fn edit(this: &Entity<Self>, cx: &mut App, update: impl FnOnce(&mut Config)) {
+        this.update(cx, |this, cx| {
+            this.update(cx, update);
+            cx.notify();
+        });
     }
 
     fn commit_seconds(
@@ -263,7 +271,7 @@ impl PagesCard {
         page: &Page,
         active: bool,
         limits: &Limits,
-        defaults: super::model::Formats,
+        defaults: Formats,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -359,10 +367,9 @@ impl PagesCard {
                 .icon("trash-2")
                 .on_click(move |_, _, cx| {
                     let id = remove_id.clone();
-                    remove_page.update(cx, |this, cx| {
-                        this.update(cx, move |config| config.pages.retain(|p| p.id != id));
-                        // The row's state goes with it on the next render.
-                        cx.notify();
+                    // The row's state goes with it on the next render.
+                    Self::edit(&remove_page, cx, move |config| {
+                        config.pages.retain(|p| p.id != id)
                     });
                 }),
                 t("view.tools.chatbox.pages.remove_page", cx),
@@ -409,11 +416,8 @@ impl PagesCard {
                             .on_click(move |_, _, cx| {
                                 let (page_id, line_id) =
                                     (remove_page_id.clone(), remove_line_id.clone());
-                                remove.update(cx, |this, cx| {
-                                    this.update(cx, move |config| {
-                                        config.update_line(&page_id, &line_id, |_| None)
-                                    });
-                                    cx.notify();
+                                Self::edit(&remove, cx, move |config| {
+                                    config.update_line(&page_id, &line_id, |_| None)
                                 });
                             }),
                             t("view.tools.chatbox.pages.remove_line", cx),
@@ -437,12 +441,9 @@ impl PagesCard {
                 MenuItem::new(t("view.tools.chatbox.pages.blank_line", cx)).on_select(
                     move |_, cx| {
                         let page_id = page_id.clone();
-                        this.update(cx, |this, cx| {
-                            this.update(cx, move |config| {
-                                let line = create_line(&defaults, None, &|_| String::new());
-                                config.update_page(&page_id, |page| page.lines.push(line));
-                            });
-                            cx.notify();
+                        Self::edit(&this, cx, move |config| {
+                            let line = create_line(&defaults, None, &|_| String::new());
+                            config.update_page(&page_id, |page| page.lines.push(line));
                         });
                     },
                 )
@@ -469,12 +470,9 @@ impl PagesCard {
                 Rc::new(move |preset, _, cx| {
                     let page_id = page_id.clone();
                     let rendered = render_preset(preset, cx);
-                    this.update(cx, |this, cx| {
-                        this.update(cx, move |config| {
-                            let line = create_line(&defaults, Some(preset), &|_| rendered.clone());
-                            config.update_page(&page_id, |page| page.lines.push(line));
-                        });
-                        cx.notify();
+                    Self::edit(&this, cx, move |config| {
+                        let line = create_line(&defaults, Some(preset), &|_| rendered.clone());
+                        config.update_page(&page_id, |page| page.lines.push(line));
                     });
                 }),
                 cx,
@@ -604,10 +602,7 @@ impl Render for PagesCard {
                     .size(ButtonSize::Sm)
                     .icon("plus")
                     .on_click(move |_, _, cx| {
-                        add.update(cx, |this, cx| {
-                            this.update(cx, |config| config.pages.push(create_page()));
-                            cx.notify();
-                        });
+                        Self::edit(&add, cx, |config| config.pages.push(create_page()));
                     }),
                 ),
             );

@@ -646,7 +646,6 @@ impl Render for ShareDialog {
                 });
                 let (open_url, copy_url) = (url.clone(), url);
                 let manage_session = self.session.clone();
-                let this = this;
                 div()
                     .flex()
                     .flex_col()
@@ -731,10 +730,7 @@ impl Render for ShareDialog {
                                     t("view.favorite.share_collection.action.done", cx),
                                 )
                                 .variant(ButtonVariant::Outline)
-                                .on_click(move |_, window, cx| {
-                                    let _ = &this;
-                                    host::close(SHARE_ID, window, cx)
-                                }),
+                                .on_click(|_, window, cx| host::close(SHARE_ID, window, cx)),
                             ),
                     )
                     .into_any_element()

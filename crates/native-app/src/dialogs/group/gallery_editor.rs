@@ -13,7 +13,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Global, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Global, SharedString, Window};
 use gpui_component::input::{InputState, TextareaState};
 use serde_json::{json, Value};
 use vrcx_0_application::social::{
@@ -31,10 +31,11 @@ use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::gallery_field::GalleryField;
-use super::{response_json, s};
+use super::{response_json, s, strings};
 use crate::dialogs::host;
 use crate::entity::actions::toast;
 use crate::entity::instance::has_group_permission;
+use crate::entity::json::first_text;
 use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
 
@@ -72,18 +73,6 @@ pub(super) struct Access {
     pub user_id: String,
 }
 
-fn strings(value: Option<&Value>) -> Vec<String> {
-    value
-        .and_then(Value::as_array)
-        .map(|rows| {
-            rows.iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// `groupGalleryAccess`: the owner, or a member with the
 /// `group-galleries-manage` permission, manages every gallery.
 pub(super) fn access(group: &Value, current_user_id: &str) -> Access {
@@ -91,25 +80,25 @@ pub(super) fn access(group: &Value, current_user_id: &str) -> Access {
     Access {
         manage_all: (!current_user_id.is_empty() && owner == current_user_id)
             || has_group_permission(Some(group), "group-galleries-manage"),
-        role_ids: strings(group.pointer("/myMember/roleIds")),
+        role_ids: strings(group.get("myMember"), "roleIds"),
         user_id: current_user_id.to_string(),
     }
 }
 
-fn has_any_role(access: &Access, role_ids: Option<&Value>) -> bool {
-    strings(role_ids)
+fn has_any_role(access: &Access, gallery: &Value, key: &str) -> bool {
+    strings(Some(gallery), key)
         .iter()
         .any(|role| access.role_ids.contains(role))
 }
 
 /// `canManageGallery`.
 pub(super) fn can_manage(access: &Access, gallery: &Value) -> bool {
-    access.manage_all || has_any_role(access, gallery.get("roleIdsToManage"))
+    access.manage_all || has_any_role(access, gallery, "roleIdsToManage")
 }
 
 /// `canSubmitToGallery`.
 pub(super) fn can_submit(access: &Access, gallery: &Value) -> bool {
-    can_manage(access, gallery) || has_any_role(access, gallery.get("roleIdsToSubmit"))
+    can_manage(access, gallery) || has_any_role(access, gallery, "roleIdsToSubmit")
 }
 
 /// `canDeleteGalleryImage`: a manager, or the one who submitted it.
@@ -235,11 +224,7 @@ pub(super) fn remove_gallery(target: &Target, gallery: &Value, window: &mut Wind
     if target.group_id.is_empty() || gallery_id.is_empty() || saving(cx) {
         return;
     }
-    let name = [s(Some(gallery), "name"), s(Some(gallery), "id")]
-        .into_iter()
-        .find(|v| !v.is_empty())
-        .unwrap_or("")
-        .to_string();
+    let name = first_text([s(Some(gallery), "name"), s(Some(gallery), "id")]);
     let description = t_with(
         "dialog.group.gallery.delete_confirm_description",
         &[("name", name)],
@@ -292,15 +277,11 @@ pub(super) fn remove_image(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let gallery_id = [
+    let gallery_id = first_text([
         s(Some(row), "galleryId"),
         s(Some(row), "$galleryId"),
         fallback_gallery_id,
-    ]
-    .into_iter()
-    .find(|v| !v.is_empty())
-    .unwrap_or("")
-    .to_string();
+    ]);
     let image_id = s(Some(row), "id").to_string();
     if target.group_id.is_empty() || gallery_id.is_empty() || image_id.is_empty() || saving(cx) {
         return;
@@ -501,7 +482,6 @@ impl GalleryForm {
 
 impl Render for GalleryForm {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme(cx).palette().clone();
         let this = cx.entity();
         let saving = self.saving;
         let edit = !self.gallery_id.is_empty();
@@ -510,32 +490,18 @@ impl Render for GalleryForm {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(text::BASE))
-                            .line_height(px(16.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(t(
-                                if edit {
-                                    "dialog.group.gallery.edit"
-                                } else {
-                                    "dialog.group.gallery.create"
-                                },
-                                cx,
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(text::SM))
-                            .text_color(p.get("muted-foreground"))
-                            .child(self.target.group_name.clone()),
-                    ),
-            )
+            .child(dialog_header(
+                t(
+                    if edit {
+                        "dialog.group.gallery.edit"
+                    } else {
+                        "dialog.group.gallery.create"
+                    },
+                    cx,
+                ),
+                self.target.group_name.clone(),
+                cx,
+            ))
             .child(
                 field_group()
                     .gap(px(16.))
@@ -567,13 +533,31 @@ impl Render for GalleryForm {
     }
 }
 
-/// `DialogFooter`: Cancel (secondary) and Save.
-fn form_footer(state: &Entity<GalleryForm>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    let form = state.read(cx);
-    let saving = form.saving;
-    let blank = form.name_value(cx).trim().is_empty();
-    let submit = state.clone();
+/// `DialogHeader`: the title over the muted description.
+fn dialog_header(title: SharedString, description: String, cx: &App) -> AnyElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .text_size(px(text::BASE))
+                .line_height(px(16.))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(text::SM))
+                .text_color(theme(cx).palette().get("muted-foreground"))
+                .child(description),
+        )
+        .into_any_element()
+}
+
+/// `DialogFooter`: the cancel and confirm buttons.
+fn dialog_footer(cancel: Button, ok: Button, cx: &App) -> AnyElement {
+    let p = theme(cx).palette();
     div()
         .flex()
         .items_center()
@@ -586,20 +570,29 @@ fn form_footer(state: &Entity<GalleryForm>, cx: &App) -> AnyElement {
         .border_color(p.get("border"))
         .bg(p.alpha("muted", 50.))
         .rounded_b(radius_xl())
-        .child(
-            Button::new("group-gallery-cancel", t("common.actions.cancel", cx))
-                .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Sm)
-                .disabled(saving)
-                .on_click(|_, window, cx| host::close(FORM_DIALOG, window, cx)),
-        )
-        .child(
-            Button::new("group-gallery-save", t("common.actions.save", cx))
-                .size(ButtonSize::Sm)
-                .disabled(saving || blank)
-                .on_click(move |_, window, cx| submit.update(cx, |d, cx| d.submit(window, cx))),
-        )
+        .child(cancel)
+        .child(ok)
         .into_any_element()
+}
+
+/// `DialogFooter`: Cancel (secondary) and Save.
+fn form_footer(state: &Entity<GalleryForm>, cx: &App) -> AnyElement {
+    let form = state.read(cx);
+    let saving = form.saving;
+    let blank = form.name_value(cx).trim().is_empty();
+    let submit = state.clone();
+    dialog_footer(
+        Button::new("group-gallery-cancel", t("common.actions.cancel", cx))
+            .variant(ButtonVariant::Secondary)
+            .size(ButtonSize::Sm)
+            .disabled(saving)
+            .on_click(|_, window, cx| host::close(FORM_DIALOG, window, cx)),
+        Button::new("group-gallery-save", t("common.actions.save", cx))
+            .size(ButtonSize::Sm)
+            .disabled(saving || blank)
+            .on_click(move |_, window, cx| submit.update(cx, |d, cx| d.submit(window, cx))),
+        cx,
+    )
 }
 
 // ---------------------------------------------------------- Add image
@@ -638,11 +631,7 @@ impl AddImage {
         Self {
             target,
             gallery_id: s(g, "id").to_string(),
-            gallery_name: [s(g, "name"), s(g, "id")]
-                .into_iter()
-                .find(|v| !v.is_empty())
-                .unwrap_or("")
-                .to_string(),
+            gallery_name: first_text([s(g, "name"), s(g, "id")]),
             picker,
             saving: false,
         }
@@ -728,70 +717,40 @@ impl AddImage {
 
 impl Render for AddImage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = theme(cx).palette().clone();
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .text_size(px(text::BASE))
-                            .line_height(px(16.))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .child(t("dialog.group.gallery.add_image", cx)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(text::SM))
-                            .text_color(p.get("muted-foreground"))
-                            .child(self.gallery_name.clone()),
-                    ),
-            )
+            .child(dialog_header(
+                t("dialog.group.gallery.add_image", cx),
+                self.gallery_name.clone(),
+                cx,
+            ))
             .child(self.picker.clone())
     }
 }
 
 /// `DialogFooter`: Cancel (secondary) and Add image.
 fn image_footer(state: &Entity<AddImage>, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let d = state.read(cx);
     let saving = d.saving;
     let empty = d.file_id(cx).is_empty();
     let submit = state.clone();
-    div()
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap(px(8.))
-        .mx(px(-16.))
-        .mb(px(-16.))
-        .p(px(16.))
-        .border_t_1()
-        .border_color(p.get("border"))
-        .bg(p.alpha("muted", 50.))
-        .rounded_b(radius_xl())
-        .child(
-            Button::new("group-gallery-image-cancel", t("common.actions.cancel", cx))
-                .variant(ButtonVariant::Secondary)
-                .size(ButtonSize::Sm)
-                .disabled(saving)
-                .on_click(|_, window, cx| host::close(IMAGE_DIALOG, window, cx)),
-        )
-        .child(
-            Button::new(
-                "group-gallery-image-add",
-                t("dialog.group.gallery.add_image", cx),
-            )
+    dialog_footer(
+        Button::new("group-gallery-image-cancel", t("common.actions.cancel", cx))
+            .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Sm)
-            .disabled(saving || empty)
-            .on_click(move |_, window, cx| submit.update(cx, |d, cx| d.submit(window, cx))),
+            .disabled(saving)
+            .on_click(|_, window, cx| host::close(IMAGE_DIALOG, window, cx)),
+        Button::new(
+            "group-gallery-image-add",
+            t("dialog.group.gallery.add_image", cx),
         )
-        .into_any_element()
+        .size(ButtonSize::Sm)
+        .disabled(saving || empty)
+        .on_click(move |_, window, cx| submit.update(cx, |d, cx| d.submit(window, cx))),
+        cx,
+    )
 }
 
 #[cfg(test)]

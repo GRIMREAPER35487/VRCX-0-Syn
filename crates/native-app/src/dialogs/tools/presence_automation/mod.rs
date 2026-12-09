@@ -855,7 +855,7 @@ fn joined_group_options(rows: &[Value]) -> Vec<Choice> {
     rows.iter()
         .filter(|r| r.is_object())
         .filter_map(|row| {
-            let explicit = [
+            let id = [
                 "groupId",
                 "group_id",
                 "group.id",
@@ -864,18 +864,8 @@ fn joined_group_options(rows: &[Value]) -> Vec<Choice> {
             ]
             .iter()
             .map(|p| text_at(row, p))
-            .find(|v| !v.is_empty());
-            let id = explicit.unwrap_or_else(|| {
-                let direct = text_at(row, "id");
-                if direct.starts_with("grp_") {
-                    direct
-                } else {
-                    String::new()
-                }
-            });
-            if id.is_empty() {
-                return None;
-            }
+            .find(|v| !v.is_empty())
+            .or_else(|| Some(text_at(row, "id")).filter(|id| id.starts_with("grp_")))?;
             let name = [text_at(row, "name"), text_at(row, "group.name")]
                 .into_iter()
                 .find(|n| !n.is_empty())

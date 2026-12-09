@@ -66,6 +66,13 @@ fn text_of(group: &Value, key: &str) -> String {
         .to_string()
 }
 
+/// A string array field, cut to `PROFILE_LIST_LIMIT`.
+fn capped_strings(group: &Value, key: &str) -> Vec<String> {
+    let mut values = strings(Some(group), key);
+    values.truncate(LIST_LIMIT);
+    values
+}
+
 /// `groupProfileUpdateFromGroup`: `None` when the group's join state is
 /// not one the editor knows.
 pub(super) fn draft_from_group(group: &Value) -> Option<Draft> {
@@ -79,15 +86,9 @@ pub(super) fn draft_from_group(group: &Value) -> Option<Draft> {
         short_code: text_of(group, "shortCode"),
         description: text_of(group, "description"),
         join_state,
-        languages: strings(Some(group), "languages")
-            .into_iter()
-            .take(LIST_LIMIT)
-            .collect(),
+        languages: capped_strings(group, "languages"),
         rules: text_of(group, "rules"),
-        links: strings(Some(group), "links")
-            .into_iter()
-            .take(LIST_LIMIT)
-            .collect(),
+        links: capped_strings(group, "links"),
         icon_id: non_empty("iconId"),
         banner_id: non_empty("bannerId"),
         allow_group_join_prompt: group.get("allowGroupJoinPrompt") == Some(&Value::Bool(true)),

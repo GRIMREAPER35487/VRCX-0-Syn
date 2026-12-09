@@ -20,6 +20,7 @@ use super::results::loading_empty;
 use super::values::{filmstrip_window, format_bytes};
 use super::{ScreenshotMetadataPage, Thumb};
 use crate::entity::actions::{open_user, open_world, WorldTarget};
+use crate::entity::json::is_vrc_plus;
 use crate::entity::text::date_prefs;
 
 impl ScreenshotMetadataPage {
@@ -57,25 +58,7 @@ impl ScreenshotMetadataPage {
             Some(i) if paths.len() > 1 => format!("{}/{}", i + 1, paths.len()),
             _ => String::new(),
         };
-        let supporter = {
-            let user = &self.session.read(cx).current_user;
-            user.get("$isVRCPlus")
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false)
-                || user
-                    .get("tags")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|t| t.iter().any(|v| v.as_str() == Some("system_supporter")))
-        };
-
-        let btn = |id: &'static str,
-                   glyph: &'static str,
-                   label: SharedString,
-                   active: bool,
-                   disabled: bool| {
-            toolbar_icon_button(id, glyph, label, active, disabled, false, |_, _, _| {})
-        };
-        let _ = btn;
+        let supporter = is_vrc_plus(&self.session.read(cx).current_user);
         let page = cx.weak_entity();
         let icon_button = |id: &'static str,
                            glyph: &'static str,

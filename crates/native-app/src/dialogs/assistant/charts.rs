@@ -173,6 +173,19 @@ fn skin(cx: &App) -> Skin {
     }
 }
 
+fn indexed_id(id: &str, part: &str, index: usize) -> ElementId {
+    ElementId::NamedInteger(SharedString::from(format!("{id}-{part}")), index as u64)
+}
+
+/// The bar's share of the axis, `0..=1`.
+fn bar_fraction(value: f64, top: f64) -> f32 {
+    if top > 0. {
+        (value / top).clamp(0., 1.) as f32
+    } else {
+        0.
+    }
+}
+
 fn small_text(el: Div, color: Hsla) -> Div {
     el.text_size(px(10.))
         .line_height(px(AXIS_LABEL_HEIGHT))
@@ -244,18 +257,11 @@ fn column_chart(
         .h(px(AXIS_LABEL_HEIGHT))
         .flex();
     for (index, (label, value)) in labels.iter().zip(values).enumerate() {
-        let fraction = if top > 0. {
-            (*value / top).clamp(0., 1.) as f32
-        } else {
-            0.
-        };
+        let fraction = bar_fraction(*value, top);
         let track = skin.track;
         let mark = skin.mark;
         let slot = div()
-            .id(ElementId::NamedInteger(
-                SharedString::from(format!("{id}-bar")),
-                index as u64,
-            ))
+            .id(indexed_id(id, "bar", index))
             .flex_1()
             .min_w_0()
             .h_full()
@@ -274,7 +280,7 @@ fn column_chart(
             );
         let tip = format!("{label}\n{}{unit}", number_text(*value));
         slots = slots.child(div().flex_1().min_w_0().h_full().child(hint_tooltip(
-            ElementId::NamedInteger(SharedString::from(format!("{id}-tip")), index as u64),
+            indexed_id(id, "tip", index),
             slot,
             tip,
         )));
@@ -372,18 +378,11 @@ fn ranking_chart(
         .flex()
         .flex_col();
     for (index, (label, value)) in labels.iter().zip(values).enumerate() {
-        let fraction = if top > 0. {
-            (*value / top).clamp(0., 1.) as f32
-        } else {
-            0.
-        };
+        let fraction = bar_fraction(*value, top);
         let track = skin.track;
         let mark = skin.mark;
         let line = div()
-            .id(ElementId::NamedInteger(
-                SharedString::from(format!("{id}-row")),
-                index as u64,
-            ))
+            .id(indexed_id(id, "row", index))
             .flex()
             .items_center()
             .h(px(row))
@@ -412,11 +411,7 @@ fn ranking_chart(
                 ),
             );
         let tip = format!("{label}\n{}{unit}", number_text(*value));
-        rows = rows.child(hint_tooltip(
-            ElementId::NamedInteger(SharedString::from(format!("{id}-tip")), index as u64),
-            line,
-            tip,
-        ));
+        rows = rows.child(hint_tooltip(indexed_id(id, "tip", index), line, tip));
     }
     div()
         .relative()
@@ -506,7 +501,7 @@ pub fn assistant_charts(
                     div().flex().child(
                         Button::new(
                             SharedString::from(format!("{message_id}-chart-more")),
-                            vrcx_0_native_kit::i18n::t_with(
+                            t_with(
                                 "assistant.chart.show_more",
                                 &[("count", hidden.to_string())],
                                 cx,

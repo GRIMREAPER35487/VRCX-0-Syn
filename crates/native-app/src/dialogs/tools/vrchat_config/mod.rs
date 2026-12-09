@@ -33,6 +33,7 @@ use super::super::host;
 use super::super::settings_integration_ui::{footer, header};
 use crate::backend::Backend;
 use crate::entity::actions::toast;
+use crate::entity::json::truthy;
 use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
 
@@ -314,6 +315,15 @@ fn browse(dialog: &Entity<ConfigDialog>, key: &'static str, window: &mut Window,
     .detach();
 }
 
+/// The error toast of a cleanup attempted while VRChat runs.
+fn close_vrchat_first(cx: &mut App) {
+    toast(
+        ToastKind::Error,
+        t("dialog.config_json.close_vrchat_before_cleanup", cx),
+        cx,
+    );
+}
+
 /// `handleSweepCache`: trims the cache to `cache_size` GB (at least 30).
 fn sweep(dialog: &Entity<ConfigDialog>, cx: &mut App) {
     let (config, bytes, running, backend) = {
@@ -331,11 +341,7 @@ fn sweep(dialog: &Entity<ConfigDialog>, cx: &mut App) {
         .max(MIN_CACHE_SIZE_GB);
     let max_bytes = max_gb * 1024 * 1024 * 1024;
     if bytes > max_bytes && running {
-        return toast(
-            ToastKind::Error,
-            t("dialog.config_json.close_vrchat_before_cleanup", cx),
-            cx,
-        );
+        return close_vrchat_first(cx);
     }
     let Some(backend) = backend else {
         return;
@@ -372,11 +378,7 @@ fn sweep(dialog: &Entity<ConfigDialog>, cx: &mut App) {
 /// `handleDeleteAllCache`: after a confirm, deletes the whole cache.
 fn delete_all(dialog: &Entity<ConfigDialog>, window: &mut Window, cx: &mut App) {
     if dialog.read(cx).game_running(cx) {
-        return toast(
-            ToastKind::Error,
-            t("dialog.config_json.close_vrchat_before_cleanup", cx),
-            cx,
-        );
+        return close_vrchat_first(cx);
     }
     let dialog = dialog.clone();
     confirm(
@@ -505,11 +507,7 @@ fn ask_cleanup(
         move |ok, window, cx| {
             if ok {
                 if dialog.read(cx).game_running(cx) {
-                    toast(
-                        ToastKind::Error,
-                        t("dialog.config_json.close_vrchat_before_cleanup", cx),
-                        cx,
-                    );
+                    close_vrchat_first(cx);
                     dialog.update(cx, |d, cx| d.set_loading(false, cx));
                     return;
                 }
@@ -636,14 +634,7 @@ fn field_set() -> gpui::Div {
 
 /// A config flag the way `Boolean(config[key])` reads it.
 fn flag(config: &VrchatConfig, key: &str) -> bool {
-    use serde_json::Value;
-    match config.get(key) {
-        None | Some(Value::Null) => false,
-        Some(Value::Bool(b)) => *b,
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.),
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(_) => true,
-    }
+    config.get(key).is_some_and(truthy)
 }
 
 impl ConfigDialog {

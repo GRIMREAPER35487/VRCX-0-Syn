@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
-use vrcx_0_native_kit::components::{alert, AlertVariant, Button, ButtonVariant, Tabs};
+use vrcx_0_native_kit::components::{alert, AlertVariant, Button, ButtonSize, ButtonVariant, Tabs};
 use vrcx_0_native_kit::fonts::{self, FontPrefs};
 use vrcx_0_native_kit::forms::{field_description, label};
 use vrcx_0_native_kit::i18n::{current_locale, t};
@@ -135,10 +135,9 @@ impl FontDialog {
 
     /// `saveDisabled`.
     fn save_disabled(&self, cx: &App) -> bool {
-        let (primary, _, over) = self.effective(cx);
         match self.mode {
-            Mode::Installed => primary.is_empty(),
-            Mode::Css => over.is_empty(),
+            Mode::Installed => self.primary.trim().is_empty(),
+            Mode::Css => self.over_text(cx).is_empty(),
         }
     }
 
@@ -374,7 +373,7 @@ impl Render for FontDialog {
                     Button::new("settings-custom-font-clear", "")
                         .icon("x")
                         .variant(ButtonVariant::Ghost)
-                        .size(vrcx_0_native_kit::components::ButtonSize::IconSm)
+                        .size(ButtonSize::IconSm)
                         .on_click(move |_, window, cx| {
                             let _ = this.update(cx, |d, cx| {
                                 d.secondary.clear();
@@ -539,10 +538,11 @@ impl Render for FontDialog {
 /// (`createCustomFontDraftFromPrefs`), the installed list loads behind it.
 pub(super) fn open(prefs: &Prefs, window: &mut Window, cx: &mut App) {
     let prefs = prefs.clone();
-    let mut primary = prefs.string("customFontPrimary", cx).trim().to_string();
-    let mut secondary = prefs.string("customFontSecondary", cx).trim().to_string();
-    let mut over = prefs.string("customFontOverride", cx).trim().to_string();
-    let legacy = prefs.string("customFontFamily", cx).trim().to_string();
+    let stored = |key: &str| prefs.string(key, cx).trim().to_string();
+    let primary = stored("customFontPrimary");
+    let secondary = stored("customFontSecondary");
+    let mut over = stored("customFontOverride");
+    let legacy = stored("customFontFamily");
     if prefs.string("appFontFamily", cx) == "custom"
         && primary.is_empty()
         && secondary.is_empty()
@@ -551,8 +551,6 @@ pub(super) fn open(prefs: &Prefs, window: &mut Window, cx: &mut App) {
     {
         over = legacy;
     }
-    primary.shrink_to_fit();
-    secondary.shrink_to_fit();
     let cached = cached_fonts();
     let dialog = cx.new(|cx| {
         let over_state = fields::text_state(

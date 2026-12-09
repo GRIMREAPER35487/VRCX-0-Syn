@@ -14,6 +14,7 @@ use super::{current_avatar_id, tags_dialog, Host, MyAvatarsPage};
 use crate::dialogs::avatar::{self as avatar_dialog, Saved};
 use crate::entity::actions::error_text;
 use crate::entity::actions::toast;
+use crate::entity::json::s;
 use crate::entity::modal::{confirm, Confirm};
 
 /// `selectCurrentAvatar`: the VRChat call, which must answer with the
@@ -176,6 +177,12 @@ impl MyAvatarsPage {
         cx.notify();
     }
 
+    /// Shows `message` as the page's detail line and as a toast.
+    fn announce(&mut self, kind: ToastKind, message: String, cx: &mut Context<Self>) {
+        self.detail = message.clone();
+        toast(kind, message, cx);
+    }
+
     fn clear_updating(&mut self, id: &str, cx: &mut Context<Self>) {
         {
             let mut busy = self.busy.borrow_mut();
@@ -189,11 +196,7 @@ impl MyAvatarsPage {
     /// `applyAvatarUpdate`: the saved record over the row, keeping the
     /// local tags and time spent.
     pub(super) fn apply_avatar_update(&mut self, next: &Value, cx: &mut Context<Self>) {
-        let id = next
-            .get("id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .unwrap_or_default();
+        let id = s(Some(next), "id");
         if id.is_empty() {
             return;
         }
@@ -245,8 +248,7 @@ impl MyAvatarsPage {
                     Err(e) => {
                         let message =
                             error_text(&e, "view.my_avatars.toast.failed_to_select_avatar", cx);
-                        page.detail = message.clone();
-                        toast(ToastKind::Error, message, cx);
+                        page.announce(ToastKind::Error, message, cx);
                     }
                 }
                 cx.notify();
@@ -289,14 +291,12 @@ impl MyAvatarsPage {
                     Ok(saved) => {
                         page.apply_avatar_update(&saved, cx);
                         let message = t(success_key, cx).to_string();
-                        page.detail = message.clone();
-                        toast(ToastKind::Success, message, cx);
+                        page.announce(ToastKind::Success, message, cx);
                     }
                     Err(e) => {
                         let message =
                             error_text(&e, "view.my_avatars.toast.failed_to_update_avatar", cx);
-                        page.detail = message.clone();
-                        toast(ToastKind::Error, message, cx);
+                        page.announce(ToastKind::Error, message, cx);
                     }
                 }
                 cx.notify();
@@ -419,14 +419,12 @@ impl MyAvatarsPage {
                     Ok(()) => {
                         let message =
                             t("view.my_avatars.label.impostor_queued_for_creation", cx).to_string();
-                        page.detail = message.clone();
-                        toast(ToastKind::Success, message, cx);
+                        page.announce(ToastKind::Success, message, cx);
                     }
                     Err(e) => {
                         let message =
                             error_text(&e, "view.my_avatars.toast.failed_to_create_impostor", cx);
-                        page.detail = message.clone();
-                        toast(ToastKind::Error, message, cx);
+                        page.announce(ToastKind::Error, message, cx);
                     }
                 }
                 cx.notify();

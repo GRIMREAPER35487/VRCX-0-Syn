@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
-use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Checkbox};
+use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::forms::{field, label, NumberField};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::{image_state_hinted, ImageState};
@@ -103,12 +103,8 @@ pub fn build_emoji_upload_params(settings: &EmojiUploadSettings) -> Value {
         return json!({ "tag": "emoji", "animationStyle": style, "maskTag": "square" });
     }
     // `settings.frames || 4`: zero falls back, then the clamp.
-    let frames = if settings.frames == 0 {
-        4
-    } else {
-        settings.frames
-    };
-    let fps = if settings.fps == 0 { 15 } else { settings.fps };
+    let frames = nonzero_or(settings.frames, 4);
+    let fps = nonzero_or(settings.fps, 15);
     let mut params = json!({
         "tag": "emojianimated",
         "animationStyle": style,
@@ -120,6 +116,15 @@ pub fn build_emoji_upload_params(settings: &EmojiUploadSettings) -> Value {
         params["loopStyle"] = json!("pingpong");
     }
     params
+}
+
+/// JS `value || default` for a number.
+fn nonzero_or(value: i32, default: i32) -> i32 {
+    if value == 0 {
+        default
+    } else {
+        value
+    }
 }
 
 /// `parseInt`: the leading integer of the text.
@@ -147,12 +152,8 @@ pub fn parse_emoji_upload_settings(
         } else {
             current.animation_style
         },
-        fps: if current.fps == 0 { 15 } else { current.fps },
-        frames: if current.frames == 0 {
-            4
-        } else {
-            current.frames
-        },
+        fps: nonzero_or(current.fps, 15),
+        frames: nonzero_or(current.frames, 4),
         ..current
     };
     // `fileName.replace(/\.[^/.]+$/, '')`.
@@ -248,12 +249,7 @@ pub fn emoji_image(
     if url.is_empty() {
         return div().into_any_element();
     }
-    let state = image_state_hinted(&url, None, window, cx);
-    let image = match state {
-        ImageState::Ready(image, opacity) => Some((image, opacity)),
-        _ => None,
-    };
-    let Some((image, opacity)) = image else {
+    let ImageState::Ready(image, opacity) = image_state_hinted(&url, None, window, cx) else {
         return div().size_full().into_any_element();
     };
     if frames <= 1 {
@@ -483,7 +479,6 @@ impl Render for EmojiSettingsForm {
                 .into_any_element(),
             );
         }
-        let _ = icon;
         if self.compact {
             div().flex().flex_col().gap(px(12.)).children(children)
         } else {

@@ -490,18 +490,12 @@ impl MyGroupsPage {
 impl MyGroupsPage {
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
-        let back = {
-            let page = page.clone();
-            page_back_button(
-                "my-groups-back",
-                t("nav_tooltip.tools", cx),
-                move |_, window, cx| {
-                    let _ = &page;
-                    actions::navigate("tools".to_string(), window, cx);
-                },
-                cx,
-            )
-        };
+        let back = page_back_button(
+            "my-groups-back",
+            t("nav_tooltip.tools", cx),
+            |_, window, cx| actions::navigate("tools".to_string(), window, cx),
+            cx,
+        );
         let header = page_toolbar().child(
             page_toolbar_row()
                 .items_center()
@@ -656,38 +650,19 @@ impl MyGroupsPage {
         } else {
             let mut sections = div().flex().flex_col().gap(px(4.)).w_full();
             if !pending.is_empty() {
-                let cards: Vec<AnyElement> = pending
-                    .iter()
-                    .map(|row| self.membership_card(row, cx))
-                    .collect();
-                let grid = self.grid(cards, cols).into_any_element();
-                sections = sections.child(self.section(
-                    SectionKey::Pending,
-                    pending.len(),
-                    Some(grid),
-                    cx,
-                ));
+                let cards = pending.iter().map(|row| self.membership_card(row, cx));
+                let section = self.card_section(SectionKey::Pending, cards.collect(), cols, cx);
+                sections = sections.child(section);
             }
             for (key, groups) in split_sections(&visible, &self.loaded_for) {
-                let cards: Vec<AnyElement> = groups
-                    .iter()
-                    .map(|g| self.group_card(g, cell, 0, cx))
-                    .collect();
-                let grid = self.grid(cards, cols).into_any_element();
-                sections = sections.child(self.section(key, groups.len(), Some(grid), cx));
+                let cards = groups.iter().map(|g| self.group_card(g, cell, 0, cx));
+                let section = self.card_section(key, cards.collect(), cols, cx);
+                sections = sections.child(section);
             }
             if !blocked.is_empty() {
-                let cards: Vec<AnyElement> = blocked
-                    .iter()
-                    .map(|row| self.membership_card(row, cx))
-                    .collect();
-                let grid = self.grid(cards, cols).into_any_element();
-                sections = sections.child(self.section(
-                    SectionKey::Blocked,
-                    blocked.len(),
-                    Some(grid),
-                    cx,
-                ));
+                let cards = blocked.iter().map(|row| self.membership_card(row, cx));
+                let section = self.card_section(SectionKey::Blocked, cards.collect(), cols, cx);
+                sections = sections.child(section);
             }
             sections.into_any_element()
         };
@@ -716,6 +691,19 @@ impl MyGroupsPage {
             .p(px(2.))
             .child(div().relative().w_full().child(measure).child(body))
             .into_any_element()
+    }
+
+    /// A section whose content is a grid of `cards`.
+    fn card_section(
+        &self,
+        key: SectionKey,
+        cards: Vec<AnyElement>,
+        cols: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let count = cards.len();
+        let grid = self.grid(cards, cols).into_any_element();
+        self.section(key, count, Some(grid), cx)
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

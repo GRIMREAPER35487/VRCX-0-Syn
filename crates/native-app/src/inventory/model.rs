@@ -296,15 +296,11 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 /// The first non-empty string among the fields of the item, the nested
 /// `item` and `template` (`a || b || c`).
 fn first_text<'a>(candidates: &[(Option<&'a Value>, &str)]) -> &'a str {
-    for &(value, key) in candidates {
-        if let Some(value) = value {
-            let found = text(value, key);
-            if !found.is_empty() {
-                return found;
-            }
-        }
-    }
-    ""
+    candidates
+        .iter()
+        .filter_map(|&(value, key)| value.map(|v| text(v, key)))
+        .find(|found| !found.is_empty())
+        .unwrap_or("")
 }
 
 /// `resolveInventoryImageUrl`.

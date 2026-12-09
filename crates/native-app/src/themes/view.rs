@@ -6,13 +6,14 @@ use gpui::{
     Window,
 };
 use vrcx_0_native_kit::components::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, ToggleGroup, ToggleGroupVariant,
+    icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, ToggleGroup,
+    ToggleGroupVariant,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{text_area, TextInput};
 use vrcx_0_native_kit::page::{at_least, toolbar_segmented, SegmentOption};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_lg, text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::logic::{
     hex_value, normalize_custom_theme_color, ThemeSource, DEFAULT_CUSTOM_THEME_COLOR, THEME_COLORS,
@@ -189,10 +190,8 @@ impl ThemesPage {
         let page = cx.weak_entity();
 
         let name = self
-            .projection
-            .as_ref()
+            .installed_theme()
             .filter(|_| self.enabled())
-            .and_then(|p| p.installed_theme.as_ref())
             .map(|theme| theme.theme_name.clone())
             .unwrap_or_default();
         let note = controls.then(|| {
@@ -322,11 +321,7 @@ impl ThemesPage {
             .gap(px(8.))
             .text_size(px(text::SM))
             .font_weight(FontWeight::MEDIUM)
-            .child(vrcx_0_native_kit::components::icon(
-                "code",
-                16.,
-                theme(cx).palette().get("foreground"),
-            ))
+            .child(icon("code", 16., theme(cx).palette().get("foreground")))
             .child(t("view.themes.custom_css.header", cx))
             .child(
                 Badge::new(t(
@@ -485,7 +480,7 @@ fn accent_chip(
         .gap(px(6.))
         .h(px(28.))
         .px(px(10.))
-        .rounded(vrcx_0_native_kit::theme::radius_md())
+        .rounded(radius_md())
         .border_1()
         .border_color(border)
         .bg(bg)

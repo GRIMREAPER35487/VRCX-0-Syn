@@ -226,6 +226,12 @@ impl SettingsPage {
         cx.notify();
     }
 
+    fn clear_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.set_query(String::new(), cx);
+    }
+
     /// Shows tab `id` (a manifest tab id).
     pub fn show_tab(&mut self, id: &str, cx: &mut Context<Self>) {
         if let Some(ix) = manifest::TABS.iter().position(|(tab, _)| *tab == id) {
@@ -242,9 +248,7 @@ impl SettingsPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.search
-            .update(cx, |input, cx| input.set_value("", window, cx));
-        self.set_query(String::new(), cx);
+        self.clear_search(window, cx);
         self.show_tab(entry.tab, cx);
         let id = entry.id.to_string();
         state::set_highlight(Some(id.clone()), cx);
@@ -314,9 +318,7 @@ impl SettingsPage {
                     ))
                     .child(t(label_key, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.search
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        this.set_query(String::new(), cx);
+                        this.clear_search(window, cx);
                         this.active = ix;
                         cx.notify();
                     }))
@@ -486,11 +488,10 @@ impl Render for SettingsPage {
         } else {
             let active = self.active;
             let id = manifest::TABS[active].0;
-            if self.views[active].is_none() {
-                let view = build_tab(id, &self.env, window, cx);
-                self.views[active] = Some(view);
-            }
-            let view = self.views[active].clone().expect("tab view");
+            let env = &self.env;
+            let view = self.views[active]
+                .get_or_insert_with(|| build_tab(id, env, window, cx))
+                .clone();
             div()
                 .flex()
                 .flex_col()

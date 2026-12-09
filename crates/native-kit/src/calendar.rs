@@ -60,47 +60,20 @@ pub struct DateRange {
 /// starts, ends, moves an end of, or clears the range.
 pub fn add_to_range(date: NaiveDate, range: Option<DateRange>) -> Option<DateRange> {
     let DateRange { from, to } = range.unwrap_or_default();
+    let span = |from, to| {
+        Some(DateRange {
+            from: Some(from),
+            to: Some(to),
+        })
+    };
     match (from, to) {
-        (None, None) | (None, Some(_)) => Some(DateRange {
-            from: Some(date),
-            to: Some(date),
-        }),
-        (Some(from), None) => Some(if date < from {
-            DateRange {
-                from: Some(date),
-                to: Some(from),
-            }
-        } else {
-            DateRange {
-                from: Some(from),
-                to: Some(date),
-            }
-        }),
-        (Some(from), Some(to)) => {
-            if from == date && to == date {
-                None
-            } else if from == date {
-                Some(DateRange {
-                    from: Some(from),
-                    to: Some(date),
-                })
-            } else if to == date {
-                Some(DateRange {
-                    from: Some(date),
-                    to: Some(date),
-                })
-            } else if date < from {
-                Some(DateRange {
-                    from: Some(date),
-                    to: Some(to),
-                })
-            } else {
-                Some(DateRange {
-                    from: Some(from),
-                    to: Some(date),
-                })
-            }
-        }
+        (None, _) => span(date, date),
+        (Some(from), None) if date < from => span(date, from),
+        (Some(from), None) => span(from, date),
+        (Some(from), Some(to)) if from == date && to == date => None,
+        (Some(from), Some(to)) if from == date || to == date => span(date, date),
+        (Some(from), Some(to)) if date < from => span(date, to),
+        (Some(from), Some(_)) => span(from, date),
     }
 }
 
@@ -274,6 +247,8 @@ impl CalendarState {
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let current = self.focused.unwrap_or_else(|| self.focus_target());
         let k = &e.keystroke;
+        let week_start = self.week_start;
+        let row_start = || current - Days::new(current.weekday().days_since(week_start).into());
         let to = match k.key.as_str() {
             "left" => current - Days::new(1),
             "right" => current + Days::new(1),
@@ -283,14 +258,8 @@ impl CalendarState {
             "pagedown" if k.modifiers.shift => current + Months::new(12),
             "pageup" => current - Months::new(1),
             "pagedown" => current + Months::new(1),
-            "home" => {
-                let back = (current.weekday().days_since(self.week_start)) as u64;
-                current - Days::new(back)
-            }
-            "end" => {
-                let back = (current.weekday().days_since(self.week_start)) as u64;
-                current - Days::new(back) + Days::new(6)
-            }
+            "home" => row_start(),
+            "end" => row_start() + Days::new(6),
             "enter" | "space" => {
                 self.pick(current, window, cx);
                 return true;
@@ -360,7 +329,6 @@ impl RenderOnce for Calendar {
         let r = radius_md();
         let zero = px(0.);
         let muted_fg = p.get("muted-foreground");
-        let fg = p.get("foreground");
         let mut months = div().flex().gap(px(16.));
         for m in 0..s.months {
             let first = s.month + Months::new(m as u32);
@@ -474,7 +442,6 @@ impl RenderOnce for Calendar {
             );
         let state = self.state.clone();
         let click_focus = focus.clone();
-        let _ = fg;
         // The nav comes first in Tab order, then the day grid, as in the
         // web's DOM.
         text_sm(div())

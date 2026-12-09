@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 use vrcx_0_host_desktop::vrchat_log::{VrchatLogEntryOutput, VrchatLogFileOutput};
 
+use crate::entity::json::strings;
+
 /// `LOG_LEVELS`.
 pub const LOG_LEVELS: [&str; 3] = ["Debug", "Warning", "Error"];
 /// `ALL_CATEGORY_VALUE`.
@@ -51,29 +53,25 @@ fn all_levels() -> Vec<String> {
 pub fn normalize_prefs(value: Option<&Value>) -> Prefs {
     let object = value.filter(|v| v.is_object());
     let field = |name: &str| object.and_then(|o| o.get(name));
-    let strings = |v: &Value| -> Vec<String> {
-        v.as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let levels = match field("levels") {
-        Some(v) if v.is_array() => strings(v)
+    let is_array = |name: &str| field(name).is_some_and(Value::is_array);
+    let levels: Vec<String> = if is_array("levels") {
+        strings(object, "levels")
             .into_iter()
             .filter(|l| LOG_LEVELS.contains(&l.as_str()))
-            .collect(),
-        _ => all_levels(),
+            .collect()
+    } else {
+        all_levels()
     };
-    let categories = match field("categories") {
-        Some(v) if v.is_array() => strings(v).into_iter().filter(|c| !c.is_empty()).collect(),
-        _ => match field("category").and_then(Value::as_str) {
+    let categories = if is_array("categories") {
+        strings(object, "categories")
+            .into_iter()
+            .filter(|c| !c.is_empty())
+            .collect()
+    } else {
+        match field("category").and_then(Value::as_str) {
             Some(c) if !c.is_empty() && c != ALL_CATEGORY_VALUE => vec![c.to_string()],
             _ => Vec::new(),
-        },
+        }
     };
     let text = |name: &str| {
         field(name)
@@ -254,14 +252,19 @@ pub fn merge_entries(
 /// `mergeLogCategories`: the known categories and the incoming entries',
 /// sorted.
 pub fn merge_categories(current: &[String], incoming: &[VrchatLogEntryOutput]) -> Vec<String> {
-    let mut categories: Vec<String> = current.to_vec();
+    let mut categories = current.to_vec();
     for category in incoming.iter().filter_map(|e| e.category.as_deref()) {
         if !category.is_empty() && !categories.iter().any(|c| c == category) {
             categories.push(category.to_string());
         }
     }
-    categories.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b)));
+    sort_categories(&mut categories);
     categories
+}
+
+/// Case-insensitive order, ties by the exact text.
+fn sort_categories(categories: &mut [String]) {
+    categories.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b)));
 }
 
 /// The category filter's options: the known ones and any selected one the
@@ -362,7 +365,7 @@ pub fn toggle_category(current: &[String], category: &str, checked: bool) -> Vec
         }
         let mut next = current.to_vec();
         next.push(category.to_string());
-        next.sort_by(|a, b| a.to_lowercase().cmp(&b.to_lowercase()).then(a.cmp(b)));
+        sort_categories(&mut next);
         next
     } else {
         current

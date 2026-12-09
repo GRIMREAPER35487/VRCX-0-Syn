@@ -8,7 +8,7 @@
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
-    Window,
+    WeakEntity, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
@@ -171,6 +171,29 @@ fn selected_keys(groups: &Option<Groups>) -> Vec<String> {
     }
 }
 
+/// A none / all / selected-groups select over one of the column's group scopes.
+fn group_scope_select(
+    id: &'static str,
+    labels: [SharedString; 3],
+    index: usize,
+    (keys, first): (Vec<String>, Vec<String>),
+    this: WeakEntity<ColumnsManager>,
+    set: fn(&mut Column, Option<Groups>),
+) -> Select {
+    Select::new(id, labels, index, 330.).on_change(move |i, _, cx| {
+        let groups = match i {
+            0 => None,
+            1 => Some(Groups::All),
+            _ => Some(Groups::Keys(if keys.is_empty() {
+                first.clone()
+            } else {
+                keys.clone()
+            })),
+        };
+        let _ = this.update(cx, |d, cx| d.edit(|c| set(c, groups), cx));
+    })
+}
+
 impl Render for ColumnsManager {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
@@ -316,72 +339,30 @@ impl Render for ColumnsManager {
             let selected_groups = selected_keys(&column.scope.favorites);
             let selected_excluded = selected_keys(&column.scope.excluded);
 
-            let scope_select = {
-                let this = this.clone();
-                let (keys, first) = (selected_groups.clone(), first.clone());
-                Select::new(
-                    "feed-columns-scope",
-                    [
-                        t("view.feed.columns.all_friends", cx),
-                        t("view.feed.columns.all_favorites", cx),
-                        t("view.feed.columns.selected_favorites", cx),
-                    ],
-                    scope_index,
-                    330.,
-                )
-                .on_change(move |i, _, cx| {
-                    let (keys, first) = (keys.clone(), first.clone());
-                    let _ = this.update(cx, |d, cx| {
-                        d.edit(
-                            |c| {
-                                c.scope.favorites = match i {
-                                    0 => None,
-                                    1 => Some(Groups::All),
-                                    _ => Some(Groups::Keys(if keys.is_empty() {
-                                        first
-                                    } else {
-                                        keys
-                                    })),
-                                }
-                            },
-                            cx,
-                        )
-                    });
-                })
-            };
-            let exclude_select = {
-                let this = this.clone();
-                let (keys, first) = (selected_excluded.clone(), first);
-                Select::new(
-                    "feed-columns-exclude",
-                    [
-                        t("view.feed.columns.exclude_none", cx),
-                        t("view.feed.columns.exclude_all_favorites", cx),
-                        t("view.feed.columns.exclude_selected_favorites", cx),
-                    ],
-                    exclude_index,
-                    330.,
-                )
-                .on_change(move |i, _, cx| {
-                    let (keys, first) = (keys.clone(), first.clone());
-                    let _ = this.update(cx, |d, cx| {
-                        d.edit(
-                            |c| {
-                                c.scope.excluded = match i {
-                                    0 => None,
-                                    1 => Some(Groups::All),
-                                    _ => Some(Groups::Keys(if keys.is_empty() {
-                                        first
-                                    } else {
-                                        keys
-                                    })),
-                                }
-                            },
-                            cx,
-                        )
-                    });
-                })
-            };
+            let scope_select = group_scope_select(
+                "feed-columns-scope",
+                [
+                    t("view.feed.columns.all_friends", cx),
+                    t("view.feed.columns.all_favorites", cx),
+                    t("view.feed.columns.selected_favorites", cx),
+                ],
+                scope_index,
+                (selected_groups.clone(), first.clone()),
+                this.clone(),
+                |c, groups| c.scope.favorites = groups,
+            );
+            let exclude_select = group_scope_select(
+                "feed-columns-exclude",
+                [
+                    t("view.feed.columns.exclude_none", cx),
+                    t("view.feed.columns.exclude_all_favorites", cx),
+                    t("view.feed.columns.exclude_selected_favorites", cx),
+                ],
+                exclude_index,
+                (selected_excluded.clone(), first),
+                this.clone(),
+                |c, groups| c.scope.excluded = groups,
+            );
 
             let cx_ref: &App = cx;
             let check = |id: String, checked: bool, text_label: SharedString, on: Toggle| {

@@ -149,16 +149,20 @@ impl TabsDialog {
         cx.notify();
     }
 
+    /// How many of a favourite tab's `sources` are still existing groups.
+    fn selected_sources(&self, sources: &[String]) -> usize {
+        sources
+            .iter()
+            .filter(|k| self.groups.iter().any(|(g, _)| g == *k))
+            .count()
+    }
+
     /// Reset: the default layout.
     fn reset(&mut self, cx: &mut Context<Self>) {
         self.draft = tabs::default_layout();
         self.names.clear();
         cx.notify();
     }
-}
-
-fn tab_label(item: &TabItem, cx: &App) -> String {
-    item.label(cx)
 }
 
 /// `tabActionLabel`.
@@ -184,15 +188,12 @@ impl Render for TabsDialog {
             .iter()
             .enumerate()
             .map(|(index, item)| {
-                let label = tab_label(item, cx);
+                let label = item.label(cx);
                 let custom = !matches!(item.kind, TabKind::Friends | TabKind::Groups);
                 let is_friends = item.is_friends();
                 let id = item.id.clone();
                 let selected = match &item.kind {
-                    TabKind::Favorites { sources, .. } => sources
-                        .iter()
-                        .filter(|k| self.groups.iter().any(|(g, _)| g == *k))
-                        .count(),
+                    TabKind::Favorites { sources, .. } => self.selected_sources(sources),
                     _ => 0,
                 };
 
@@ -442,15 +443,7 @@ impl Render for TabsDialog {
                                             d.draft.iter().find(|i| i.id == toggle_id).is_some_and(
                                                 |i| match &i.kind {
                                                     TabKind::Favorites { sources, .. } => {
-                                                        sources
-                                                            .iter()
-                                                            .filter(|k| {
-                                                                d.groups
-                                                                    .iter()
-                                                                    .any(|(g, _)| g == *k)
-                                                            })
-                                                            .count()
-                                                            == 0
+                                                        d.selected_sources(sources) == 0
                                                     }
                                                     _ => false,
                                                 },

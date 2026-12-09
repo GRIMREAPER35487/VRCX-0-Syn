@@ -20,7 +20,7 @@ use crate::entity::text::language_name;
 use crate::entity::user::{status_dot, trust_color, user_status_dot, DotVariant, StatusDot};
 use crate::friend_list::cells::avatar_size;
 use crate::mutual_graph::community::{hsla as mutual_hsla, GraphTheme};
-use crate::roster::{Presence, Trust};
+use crate::roster::Trust;
 use crate::session::Session;
 
 /// `DATA_TABLE_EMPTY_VALUE`.
@@ -132,7 +132,6 @@ fn dot_of(row: &Row, cx: &App) -> Option<StatusDot> {
         "active" => p.get("status-online"),
         _ => return None,
     };
-    let _: Option<&Presence> = None;
     Some(StatusDot {
         color,
         hollow: false,

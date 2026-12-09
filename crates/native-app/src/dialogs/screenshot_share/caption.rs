@@ -201,6 +201,17 @@ fn text_piece(text: impl Into<String>, truncatable: bool) -> Piece {
     }
 }
 
+fn text_op(text: String, x: f64, y: f64, font: PrintFont, color: [u8; 3]) -> PrintOp {
+    PrintOp::Text {
+        text,
+        x,
+        y,
+        font,
+        color,
+        center: false,
+    }
+}
+
 type Measure<'a> = &'a dyn Fn(&str, PrintFont) -> f64;
 
 fn local(ms: i64) -> chrono::DateTime<Local> {
@@ -395,14 +406,7 @@ fn place_row(
     for piece in pieces {
         let width = piece_width(piece, measure, font);
         match piece {
-            Piece::Text { text, .. } => ops.push(PrintOp::Text {
-                text: text.clone(),
-                x,
-                y,
-                font,
-                color: TEXT_COLOR,
-                center: false,
-            }),
+            Piece::Text { text, .. } => ops.push(text_op(text.clone(), x, y, font, TEXT_COLOR)),
             Piece::Icon(icon) => ops.push(PrintOp::Icon {
                 icon: *icon,
                 x,
@@ -501,26 +505,25 @@ fn layout_classic(
         measure(&extra_right, PrintFont::Extra)
     };
     if !info.people.is_empty() {
-        ops.push(PrintOp::Text {
-            text: truncate_to_width(&info.people, budget - right_width, &|value| {
-                measure(value, PrintFont::Extra)
-            }),
-            x: LEFT,
-            y: extra_y,
-            font: PrintFont::Extra,
-            color: MUTED_COLOR,
-            center: false,
+        let people = truncate_to_width(&info.people, budget - right_width, &|value| {
+            measure(value, PrintFont::Extra)
         });
+        ops.push(text_op(
+            people,
+            LEFT,
+            extra_y,
+            PrintFont::Extra,
+            MUTED_COLOR,
+        ));
     }
     if !extra_right.is_empty() {
-        ops.push(PrintOp::Text {
-            text: extra_right,
-            x: RIGHT - right_width,
-            y: extra_y,
-            font: PrintFont::Extra,
-            color: MUTED_COLOR,
-            center: false,
-        });
+        ops.push(text_op(
+            extra_right,
+            RIGHT - right_width,
+            extra_y,
+            PrintFont::Extra,
+            MUTED_COLOR,
+        ));
     }
     ops
 }
@@ -571,24 +574,12 @@ fn layout_watermark(
     let divider_gap = if right_width > 0. { 40. } else { 0. };
     let left_budget = RIGHT - LEFT - right_width - divider_gap * 2.;
     if !title.is_empty() {
-        ops.push(PrintOp::Text {
-            text: truncate_to_width(&title, left_budget, &|v| measure(v, PrintFont::Title)),
-            x: LEFT,
-            y: title_y,
-            font: PrintFont::Title,
-            color: TEXT_COLOR,
-            center: false,
-        });
+        let title = truncate_to_width(&title, left_budget, &|v| measure(v, PrintFont::Title));
+        ops.push(text_op(title, LEFT, title_y, PrintFont::Title, TEXT_COLOR));
     }
     if !meta.is_empty() {
-        ops.push(PrintOp::Text {
-            text: truncate_to_width(&meta, left_budget, &|v| measure(v, PrintFont::Meta)),
-            x: LEFT,
-            y: meta_y,
-            font: PrintFont::Meta,
-            color: MUTED_COLOR,
-            center: false,
-        });
+        let meta = truncate_to_width(&meta, left_budget, &|v| measure(v, PrintFont::Meta));
+        ops.push(text_op(meta, LEFT, meta_y, PrintFont::Meta, MUTED_COLOR));
     }
     if right_width > 0. {
         ops.push(PrintOp::Line {
@@ -597,24 +588,12 @@ fn layout_watermark(
             y1: meta_y + 10.,
         });
         if !name.is_empty() {
-            ops.push(PrintOp::Text {
-                x: RIGHT - measure(&name, PrintFont::Name),
-                text: name,
-                y: title_y,
-                font: PrintFont::Name,
-                color: TEXT_COLOR,
-                center: false,
-            });
+            let x = RIGHT - measure(&name, PrintFont::Name);
+            ops.push(text_op(name, x, title_y, PrintFont::Name, TEXT_COLOR));
         }
         if !company.is_empty() {
-            ops.push(PrintOp::Text {
-                x: RIGHT - measure(&company, PrintFont::Meta),
-                text: company,
-                y: meta_y,
-                font: PrintFont::Meta,
-                color: MUTED_COLOR,
-                center: false,
-            });
+            let x = RIGHT - measure(&company, PrintFont::Meta);
+            ops.push(text_op(company, x, meta_y, PrintFont::Meta, MUTED_COLOR));
         }
     }
     ops

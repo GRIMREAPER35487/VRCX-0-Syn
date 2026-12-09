@@ -8,12 +8,12 @@ use gpui::{
     SharedString, Window,
 };
 use vrcx_0_native_kit::components::{icon, kbd, Button, ButtonVariant};
-use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Select, Tooltip};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_md, radius_sm, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, radius_sm, text, text_features, theme};
 use vrcx_0_native_kit::tile::TileShell;
 
 use super::Tab;
@@ -221,13 +221,13 @@ pub fn hot_world_subtitle(
         .gap(px(8.))
         .child(div().flex_1().min_w_0().truncate().child(left))
         .when(recent_friend_count > 0, |el| {
-            let long = vrcx_0_native_kit::i18n::t_count(
+            let long = t_count(
                 "view.search.hot.friends_visited",
                 recent_friend_count,
                 &[("count", recent_friend_count.to_string())],
                 cx,
             );
-            let short = vrcx_0_native_kit::i18n::t_count(
+            let short = t_count(
                 "view.search.hot.friends_visited_short",
                 recent_friend_count,
                 &[("count", recent_friend_count.to_string())],
@@ -239,7 +239,7 @@ pub fn hot_world_subtitle(
                     .flex_none()
                     .max_w(px(180.))
                     .truncate()
-                    .font_features(vrcx_0_native_kit::theme::text_features(&["tnum"]))
+                    .font_features(text_features(&["tnum"]))
                     .child(short),
                 long,
             ))
@@ -273,6 +273,28 @@ fn image_fallback(name: &str, size: f32, cx: &App) -> gpui::Div {
         ))
 }
 
+/// The remote image at `url`, or the fallback icon when there is none.
+fn card_image(
+    url: String,
+    size_hint: f32,
+    rounded: Option<f32>,
+    fallback_icon: &str,
+    icon_size: f32,
+    cx: &App,
+) -> AnyElement {
+    let fallback = image_fallback(fallback_icon, icon_size, cx);
+    if url.is_empty() {
+        return fallback.into_any_element();
+    }
+    let mut image = RemoteImage::new(url)
+        .size_hint(size_hint)
+        .fallback(fallback);
+    if let Some(radius) = rounded {
+        image = image.rounded(radius);
+    }
+    image.into_any_element()
+}
+
 /// `SearchMediaCard`: a 4:3 image with the user count bottom left and the
 /// overlay bottom right, then the name and a subtitle. `width` is the
 /// column's width.
@@ -285,14 +307,14 @@ pub fn media_card(
 ) -> AnyElement {
     let p = theme(cx).palette();
     let image_h = (width * 0.75).round();
-    let image = if card.image_url.is_empty() {
-        image_fallback(card.fallback_icon, 32., cx).into_any_element()
-    } else {
-        RemoteImage::new(card.image_url)
-            .size_hint(width.max(image_h))
-            .fallback(image_fallback(card.fallback_icon, 32., cx))
-            .into_any_element()
-    };
+    let image = card_image(
+        card.image_url,
+        width.max(image_h),
+        None,
+        card.fallback_icon,
+        32.,
+        cx,
+    );
     let tile =
         TileShell::new(id, false, cx)
             .flex()
@@ -370,14 +392,7 @@ pub struct Hero {
 pub fn hero(id: &str, width: f32, hero: Hero, on_click: Click, cx: &App) -> AnyElement {
     let p = theme(cx).palette();
     let height = (width * 9. / 21.).min(320.).round();
-    let image = if hero.image_url.is_empty() {
-        image_fallback("globe", 40., cx).into_any_element()
-    } else {
-        RemoteImage::new(hero.image_url)
-            .size_hint(width.max(height))
-            .fallback(image_fallback("globe", 40., cx))
-            .into_any_element()
-    };
+    let image = card_image(hero.image_url, width.max(height), None, "globe", 40., cx);
     let white = |alpha: f32| -> Hsla { gpui::white().opacity(alpha) };
     let tile = TileShell::new(id.to_string(), false, cx)
         .on_activate(move |window, cx| on_click(window, cx))
@@ -529,15 +544,14 @@ pub fn entity_card(id: String, card: EntityCard, on_click: Click, cx: &App) -> A
         .rounded(px(radius))
         .overflow_hidden()
         .bg(p.get("muted"))
-        .child(if card.image_url.is_empty() {
-            image_fallback(card.fallback_icon, 20., cx).into_any_element()
-        } else {
-            RemoteImage::new(card.image_url)
-                .size_hint(56.)
-                .rounded(radius)
-                .fallback(image_fallback(card.fallback_icon, 20., cx))
-                .into_any_element()
-        });
+        .child(card_image(
+            card.image_url,
+            56.,
+            Some(radius),
+            card.fallback_icon,
+            20.,
+            cx,
+        ));
     let tile = TileShell::new(id, false, cx)
         .flex()
         .items_start()
@@ -612,7 +626,7 @@ pub fn member_badge(count: i64, cx: &App) -> AnyElement {
         .text_size(px(text::XS))
         .font_weight(FontWeight::MEDIUM)
         .text_color(p.get("secondary-foreground"))
-        .font_features(vrcx_0_native_kit::theme::text_features(&["tnum"]))
+        .font_features(text_features(&["tnum"]))
         .child(icon("users", 12., p.get("secondary-foreground")))
         .child(count.to_string())
         .into_any_element()
@@ -760,7 +774,7 @@ pub fn pagination(
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(p.get("muted-foreground"))
                 .whitespace_nowrap()
-                .font_features(vrcx_0_native_kit::theme::text_features(&["tnum"]))
+                .font_features(text_features(&["tnum"]))
                 .child(t_with(
                     "table.pagination.page_number",
                     &[("page", pager.page.to_string())],

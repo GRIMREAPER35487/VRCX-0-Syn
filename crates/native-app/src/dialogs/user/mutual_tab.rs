@@ -11,24 +11,23 @@
 
 use std::collections::HashMap;
 
-use gpui::{
-    canvas, div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
-};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, spinner_sized};
-use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
-use vrcx_0_native_kit::entity_dialog::{auto_fill_columns, entity_dialog_tab_content};
+use vrcx_0_native_kit::dates::{now_ms, time_to_text, TimeUnitLabels};
+use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::{user_facing_error, Empty};
 use vrcx_0_native_kit::page::{
     toolbar_refresh_button, toolbar_search_state, toolbar_segmented, toolbar_status, SegmentOption,
     ToolbarSearch,
 };
-use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::activity_tab::select_control;
+use super::worlds_tab::auto_grid;
 use super::UserDialog;
 use crate::entity::actions::open_user;
 use crate::entity::user::{image_url, status_dot, trust_color, UserListItem};
@@ -585,11 +584,7 @@ fn row_subtitle(row: &Row, now_ms: f64, cx: &App) -> String {
 
 /// `FriendLocationTimer`'s timer for a traveling friend.
 fn timer(since_ms: f64, p: &vrcx_0_native_kit::theme::Palette) -> AnyElement {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as f64)
-        .unwrap_or(since_ms);
-    let elapsed = (now - since_ms).max(0.);
+    let elapsed = (now_ms() as f64 - since_ms).max(0.);
     let sub_minute = elapsed < 60_000.;
     let step = if sub_minute { 30_000. } else { 60_000. };
     let text = time_to_text(
@@ -611,57 +606,12 @@ fn timer(since_ms: f64, p: &vrcx_0_native_kit::theme::Palette) -> AnyElement {
         .into_any_element()
 }
 
-/// The grid's rows: `grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1`.
-fn grid(id: &'static str, items: Vec<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let width = window.use_keyed_state((gpui::ElementId::from(id), "width"), cx, |_, _| 0f32);
-    let columns = auto_fill_columns(*width.read(cx), 176., 4.);
-    let measure = canvas(
-        move |bounds, _, cx| {
-            let w = css(bounds.size.width);
-            if (w - *width.read(cx)).abs() > 0.5 {
-                width.update(cx, |v, cx| {
-                    *v = w;
-                    cx.notify();
-                });
-            }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full();
-    div()
-        .id(id)
-        .relative()
-        .min_w_0()
-        .child(
-            div()
-                .grid()
-                .grid_cols(columns)
-                .items_start()
-                .gap(px(4.))
-                .children(items.into_iter().map(|item| div().min_w_0().child(item))),
-        )
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top_0()
-                .bottom_0()
-                .child(measure),
-        )
-        .into_any_element()
-}
-
 impl Render for MutualTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let running = self.status == Status::Running;
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as f64)
-            .unwrap_or(0.);
+        let now_ms = now_ms() as f64;
 
         // `hydrateMutualFriendRows`, `filterRows`, `sortMutualFriendRows`.
         let (rows, endpoint, prefs) = {
@@ -859,7 +809,7 @@ impl Render for MutualTab {
                     user_item(index, row, &endpoint, &prefs, now_ms, &self.session, cx)
                 })
                 .collect();
-            grid("user-mutual-grid", items, window, cx)
+            auto_grid("user-mutual-grid", 176., 4., items, window, cx)
         };
 
         div()
@@ -886,10 +836,12 @@ fn user_item(
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
     let undisclosed = row.undisclosed();
+    // The open handler is only wired for disclosed rows.
+    let title = row.name();
     let label = if undisclosed {
         t("dialog.user.mutual_friends.undisclosed_friend", cx).to_string()
     } else {
-        row.name()
+        title.clone()
     };
     let image = if row.icon_url.is_empty() {
         String::new()
@@ -937,11 +889,6 @@ fn user_item(
         .as_ref()
         .and_then(|presence| status_dot(presence, &row.status, &p));
     let id = row.id.clone();
-    let title = if undisclosed {
-        String::new()
-    } else {
-        row.name()
-    };
     let mut item = UserListItem::new(
         ("user-mutual-item", index),
         if label.is_empty() {

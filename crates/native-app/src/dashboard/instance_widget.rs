@@ -18,6 +18,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::model::{active_columns, column_label, Config, INSTANCE_COLUMNS};
 use super::widget::{self, join_compact, Updater};
+use crate::entity::json::s;
 use crate::entity::location::{access_label, Location};
 use crate::entity::text::language_name;
 use crate::roster::{locale_compare, Place};
@@ -79,14 +80,7 @@ pub struct InstanceWidget {
 
 /// `normalizeString(displayName || username)` of the signed-in user.
 fn current_name(current_user: &Value) -> String {
-    let text = |key: &str| {
-        current_user
-            .get(key)
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_string()
-    };
+    let text = |key: &str| s(Some(current_user), key).to_string();
     let name = text("displayName");
     if name.is_empty() {
         text("username")
@@ -177,14 +171,7 @@ fn platform_meta(platform: &str) -> (String, Option<&'static str>) {
 fn language_entries(record: &Value) -> Vec<(String, String)> {
     let mut rows: Vec<(String, String)> = Vec::new();
     let mut add = |entry: &Value| {
-        let field = |key: &str| {
-            entry
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        };
+        let field = |key: &str| s(Some(entry), key).to_string();
         let raw = match entry {
             Value::String(text) => text.trim().to_string(),
             Value::Object(_) => ["key", "id", "value", "label", "name"]
@@ -299,15 +286,10 @@ impl InstanceWidget {
 
     /// The location the widget reads: the game's, else the user's own.
     fn location(&self, cx: &App) -> String {
-        let s = self.session.read(cx);
-        let current = s.current_location.trim();
+        let session = self.session.read(cx);
+        let current = session.current_location.trim();
         if current.is_empty() {
-            s.current_user
-                .get("location")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
+            s(Some(&session.current_user), "location").to_string()
         } else {
             current.to_string()
         }
@@ -445,8 +427,8 @@ impl InstanceWidget {
 
     /// The rows with the roster's friend data (`enrichedRows`).
     fn rows(&self, cx: &App) -> Vec<Row> {
-        let s = self.session.read(cx);
-        let records = s
+        let session = self.session.read(cx);
+        let records = session
             .phase_snapshot
             .pointer("/friendBaseline/snapshot/friendsById");
         self.players
@@ -454,19 +436,12 @@ impl InstanceWidget {
             .map(|player| {
                 let user = player.user_id.trim();
                 let friend = (!user.is_empty())
-                    .then(|| s.roster.friends.get(user))
+                    .then(|| session.roster.friends.get(user))
                     .flatten();
                 let record = (!user.is_empty())
                     .then(|| records.and_then(|r| r.get(user)))
                     .flatten();
-                let text_of = |key: &str| {
-                    record
-                        .and_then(|r| r.get(key))
-                        .and_then(Value::as_str)
-                        .unwrap_or("")
-                        .trim()
-                        .to_string()
-                };
+                let text_of = |key: &str| s(record, key).to_string();
                 let (platform_label, platform_icon) = platform_meta(&text_of("$platform"));
                 let trust_level = {
                     let own = text_of("$trustLevel");
@@ -483,7 +458,7 @@ impl InstanceWidget {
                         player.display_name.clone()
                     },
                     is_friend: friend.is_some(),
-                    is_favorite: !user.is_empty() && s.roster.favorites.contains(user),
+                    is_favorite: !user.is_empty() && session.roster.favorites.contains(user),
                     trust_level,
                     platform_label,
                     platform_icon,

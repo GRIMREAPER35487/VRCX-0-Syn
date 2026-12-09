@@ -196,13 +196,11 @@ fn interleaved(data: &[u8], version: usize) -> Vec<u8> {
     let ec = EC_PER_BLOCK[version];
     let mut blocks: Vec<&[u8]> = Vec::new();
     let mut at = 0;
-    for _ in 0..n1 {
-        blocks.push(&data[at..at + d1]);
-        at += d1;
-    }
-    for _ in 0..n2 {
-        blocks.push(&data[at..at + d2]);
-        at += d2;
+    for (count, len) in [(n1, d1), (n2, d2)] {
+        for _ in 0..count {
+            blocks.push(&data[at..at + len]);
+            at += len;
+        }
     }
     let checks: Vec<Vec<u8>> = blocks.iter().map(|b| reed_solomon(b, ec)).collect();
     let longest = blocks.iter().map(|b| b.len()).max().unwrap_or(0);
@@ -224,6 +222,7 @@ fn interleaved(data: &[u8], version: usize) -> Vec<u8> {
 
 // ------------------------------------------------------------ Matrix
 
+#[derive(Clone)]
 struct Matrix {
     size: usize,
     modules: Vec<bool>,
@@ -472,11 +471,7 @@ pub fn encode(text: &str) -> Option<QrCode> {
     matrix.place(&codewords);
     let mut best: Option<(usize, Vec<bool>)> = None;
     for mask in 0..8 {
-        let mut candidate = Matrix {
-            size: matrix.size,
-            modules: matrix.modules.clone(),
-            function: matrix.function.clone(),
-        };
+        let mut candidate = matrix.clone();
         candidate.apply_mask(mask);
         candidate.format_bits(mask);
         let penalty = candidate.penalty();

@@ -5,7 +5,9 @@ use serde_json::Value;
 use vrcx_0_native_kit::components::{
     icon, spinner, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
 };
-use vrcx_0_native_kit::dates::{format_date_filter, time_to_text, DateFilter, TimeUnitLabels};
+use vrcx_0_native_kit::dates::{
+    format_date_filter, now_ms, time_to_text, DateFilter, TimeUnitLabels,
+};
 use vrcx_0_native_kit::entity_dialog::{
     entity_dialog_tab_content, entity_info_section, entity_info_sections, EntityInfoBlock,
     EntityInfoGrid, GridSpan,
@@ -19,6 +21,7 @@ use vrcx_0_native_kit::theme::{radius_md, theme};
 use super::header::rank_label;
 use super::{actions, gallery, platform_rows, s, strings, AvatarDialog, GalleryLoad};
 use crate::entity::actions::{image_preview, open_user};
+use crate::entity::json::first_text;
 use crate::entity::memo::{entity_memo_textarea, SaveMemo};
 use crate::entity::text::date_prefs;
 
@@ -52,11 +55,7 @@ fn current_avatar_live_wear_time(
     now_ms: f64,
 ) -> f64 {
     let avatar_id = avatar_id.trim();
-    let worn = current_user
-        .get("currentAvatar")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
+    let worn = s(Some(current_user), "currentAvatar");
     if avatar_id.is_empty() || !game_running || worn != avatar_id {
         return base;
     }
@@ -151,7 +150,7 @@ pub(super) fn info_tab(
             base_time_spent,
             session.game_running,
             &session.current_user,
-            chrono::Utc::now().timestamp_millis() as f64,
+            now_ms() as f64,
         )
     };
     if time_spent > 0. {
@@ -220,13 +219,7 @@ pub(super) fn info_tab(
                 .value(version),
         );
     }
-    let first = |keys: [&str; 2]| {
-        keys.into_iter()
-            .map(|k| s(avatar, k))
-            .find(|v| !v.is_empty())
-            .unwrap_or("")
-            .to_string()
-    };
+    let first = |keys: [&str; 2]| first_text(keys.map(|k| s(avatar, k)));
     let updated = first(["updated_at", "updatedAt"]);
     if !updated.is_empty() {
         details = details.block(
@@ -401,14 +394,7 @@ pub(super) fn gallery_tab(
         _ => {
             let index = d.gallery_index.min(count - 1);
             let url = d.gallery_images[index].clone();
-            let title = {
-                let name = d.avatar_title();
-                if name.is_empty() {
-                    t("view.favorites.empty.avatar_fallback", cx).to_string()
-                } else {
-                    name
-                }
-            };
+            let title = d.display_title(cx);
             let page = |id: &'static str, label: SharedString, step: isize| {
                 let this = this.clone();
                 Button::new(id, label)

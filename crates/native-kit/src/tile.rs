@@ -310,10 +310,7 @@ impl RenderOnce for TileShell {
         if let Some(on_activate) = shell.on_activate {
             let key: ElementId = (shell.id.clone(), "focus").into();
             let inert = shell.inert;
-            let activate: Option<Activate> = (!inert).then(|| {
-                let f = on_activate.clone();
-                Rc::new(move |w: &mut Window, cx: &mut App| f(w, cx)) as Activate
-            });
+            let activate: Option<Activate> = (!inert).then(|| on_activate.clone());
             tile = if inert {
                 tile.cursor_not_allowed()
             } else {

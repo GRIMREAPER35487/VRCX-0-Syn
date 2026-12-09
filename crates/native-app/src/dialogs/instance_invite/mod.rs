@@ -39,7 +39,7 @@ use self::model::{
     selectable_user_ids,
 };
 use super::host;
-use crate::entity::actions::toast;
+use crate::entity::actions::{error_text, toast};
 use crate::entity::location::Location;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::user::{image_url, user_list_item_text, AvatarSize, UserStatusAvatar};
@@ -168,11 +168,11 @@ impl InviteDialog {
     fn load_world_name(this: &Entity<Self>, cx: &mut App) {
         let (session, wanted) = {
             let d = this.read(cx);
+            if !d.world_name.is_empty() {
+                return;
+            }
             (d.session.clone(), d.target.location.clone())
         };
-        if !this.read(cx).world_name.is_empty() {
-            return;
-        }
         let world_id = Place::parse(&wanted).world_id;
         if world_id.is_empty() {
             return;
@@ -443,11 +443,11 @@ impl InviteDialog {
         let batch = match result {
             Ok(batch) => batch,
             Err(message) => {
-                let text = if message.trim().is_empty() {
-                    t("dialog.instance_invite.toast.failed_to_send_invite", cx).to_string()
-                } else {
-                    message
-                };
+                let text = error_text(
+                    &message,
+                    "dialog.instance_invite.toast.failed_to_send_invite",
+                    cx,
+                );
                 toast(ToastKind::Error, text, cx);
                 return false;
             }
@@ -912,11 +912,10 @@ impl Render for InviteDialog {
                 .into()
         };
         let mut entries: Vec<MenuEntry> = Vec::new();
-        let both = !remote.is_empty() && !local.is_empty();
         for g in &remote {
             entries.push(group_item(g.label.clone(), g.user_ids.clone()));
         }
-        if both {
+        if !remote.is_empty() && !local.is_empty() {
             entries.push(MenuEntry::Separator);
         }
         for g in &local {

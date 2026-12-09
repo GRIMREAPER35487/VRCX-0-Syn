@@ -55,6 +55,30 @@ fn summary_badge(label: &str) -> Option<AnyElement> {
     )
 }
 
+/// A card heading: a truncated title over a muted description.
+fn heading_lines(
+    container: gpui::Div,
+    title: SharedString,
+    description: SharedString,
+    cx: &App,
+) -> gpui::Div {
+    container
+        .child(
+            div()
+                .truncate()
+                .text_size(px(text::SM))
+                .font_weight(FontWeight::MEDIUM)
+                .child(title),
+        )
+        .child(
+            div()
+                .text_size(px(text::XS))
+                .line_height(px(16.))
+                .text_color(muted(cx))
+                .child(description),
+        )
+}
+
 /// What `RuleList` shows besides its rows.
 pub struct ListProps {
     pub id: &'static str,
@@ -95,25 +119,12 @@ pub fn rule_list(
         .py(px(10.))
         .border_b_1()
         .border_color(p.get("border"))
-        .child(
-            div()
-                .min_w_0()
-                .flex_1()
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(text::SM))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(props.title.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(px(text::XS))
-                        .line_height(px(16.))
-                        .text_color(muted(cx))
-                        .child(props.description.clone()),
-                ),
-        )
+        .child(heading_lines(
+            div().min_w_0().flex_1(),
+            props.title.clone(),
+            props.description.clone(),
+            cx,
+        ))
         .child(div().flex_none().child(add_button(
             SharedString::from(format!("{}-add", props.id)),
             &props,
@@ -253,27 +264,16 @@ pub fn editor_panel(title: String, description: String, body: AnyElement, cx: &A
     let p = theme(cx).palette().clone();
     card(cx)
         .min_w_0()
-        .child(
+        .child(heading_lines(
             div()
                 .px(px(12.))
                 .py(px(10.))
                 .border_b_1()
-                .border_color(p.get("border"))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(text::SM))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(px(text::XS))
-                        .line_height(px(16.))
-                        .text_color(muted(cx))
-                        .child(description),
-                ),
-        )
+                .border_color(p.get("border")),
+            title.into(),
+            description.into(),
+            cx,
+        ))
         .child(div().p(px(12.)).child(body))
         .into_any_element()
 }
@@ -387,11 +387,13 @@ impl CheckList {
                     .when(!disabled, |el| {
                         el.cursor_pointer()
                             .when(!selected, |el| el.hover(move |s| s.text_color(hover_fg)))
-                    })
-                    .when(!disabled, |el| {
-                        el.on_click(move |_, window, cx| {
-                            on_change(update_array_value(&values, &value, !selected), window, cx)
-                        })
+                            .on_click(move |_, window, cx| {
+                                on_change(
+                                    update_array_value(&values, &value, !selected),
+                                    window,
+                                    cx,
+                                )
+                            })
                     })
                     .child(text_label)
                     .into_any_element()
@@ -519,7 +521,7 @@ pub fn action_fields(values: ActionValues, handlers: ActionHandlers, cx: &App) -
         .iter()
         .position(|s| *s == values.status)
         .map_or(0, |i| i + 1);
-    let on_status = handlers.on_status.clone();
+    let on_status = handlers.on_status;
     let status = choice_select(
         "presence-rule-status",
         status_labels,

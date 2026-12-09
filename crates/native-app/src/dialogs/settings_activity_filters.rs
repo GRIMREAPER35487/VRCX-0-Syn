@@ -25,6 +25,8 @@ use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::host;
 use crate::entity::actions::toast;
+use crate::entity::json::strings;
+use crate::session::Session;
 use crate::settings::state::Prefs;
 
 /// The surface whose filters a dialog edits (the wrist, VR and HMD ones are
@@ -140,16 +142,7 @@ fn definitions(surface: FilterSurface) -> Vec<Definition> {
                     Some(Definition {
                         key: text(item, "key")?,
                         category: text(item, "category")?,
-                        scopes: item
-                            .get("allowedScopes")
-                            .and_then(Value::as_array)
-                            .map(|a| {
-                                a.iter()
-                                    .filter_map(Value::as_str)
-                                    .map(str::to_string)
-                                    .collect()
-                            })
-                            .unwrap_or_default(),
+                        scopes: strings(Some(item), "allowedScopes"),
                         default_scope: surface
                             .default_field()
                             .and_then(|f| text(item, f))
@@ -188,6 +181,13 @@ fn stored_rules(prefs: &Prefs, surface: FilterSurface, cx: &App) -> HashMap<Stri
     rules
 }
 
+fn set_snapshot(session: &mut Session, key: &str, value: Value) {
+    if !session.preferences.is_object() {
+        session.preferences = json!({});
+    }
+    session.preferences[key] = value;
+}
+
 /// Writes a value the preferences table does not define: the snapshot key
 /// and the config row (`settings/state.rs` `Prefs` only knows its table).
 pub fn write_raw(
@@ -199,10 +199,7 @@ pub fn write_raw(
     cx: &mut App,
 ) {
     prefs.session().update(cx, |s, cx| {
-        if !s.preferences.is_object() {
-            s.preferences = json!({});
-        }
-        s.preferences[snapshot_key] = value;
+        set_snapshot(s, snapshot_key, value);
         s.set_config(vec![(config_key, config_text)], cx);
         cx.notify();
     });
@@ -331,12 +328,8 @@ impl FiltersDialog {
                 t("dialog.wrist_feed_notifications.favorite_groups.empty", cx)
             };
         }
-        match groups {
-            None => t(
-                "dialog.wrist_feed_notifications.favorite_groups.all_groups",
-                cx,
-            ),
-            Some(list) if list.is_empty() => t(
+        match groups.as_deref() {
+            None | Some([]) => t(
                 "dialog.wrist_feed_notifications.favorite_groups.all_groups",
                 cx,
             ),
@@ -410,10 +403,7 @@ impl FiltersDialog {
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Some(Ok(profile)) => {
                     this.prefs.session().update(cx, |s, cx| {
-                        if !s.preferences.is_object() {
-                            s.preferences = json!({});
-                        }
-                        s.preferences[surface.snapshot_key()] = profile;
+                        set_snapshot(s, surface.snapshot_key(), profile);
                         cx.notify();
                     });
                     host::close(surface.dialog_id(), window, cx);
@@ -546,9 +536,7 @@ impl Render for FiltersDialog {
                         }
                     });
 
-                let uses_groups = rule.scope == "selectedFavorites"
-                    && (!group_type || rule.scope == "selectedFavorites");
-                let group_menu = uses_groups.then(|| {
+                let group_menu = (rule.scope == "selectedFavorites").then(|| {
                     let options = self.options_for(&key);
                     let summary = self.summary(&key, &rule.groups, cx);
                     let mut menu = DropdownMenu::new(
@@ -692,17 +680,14 @@ pub fn open(surface: FilterSurface, prefs: &Prefs, window: &mut Window, cx: &mut
         }
     }
     let friend_groups = prefs.session().read(cx).favorite_group_items.clone();
-    let dialog = cx.new(|cx| {
-        let _ = cx;
-        FiltersDialog {
-            prefs: prefs.clone(),
-            surface,
-            definitions: defs,
-            categories,
-            selected: 0,
-            draft: stored_rules(prefs, surface, cx),
-            friend_groups,
-        }
+    let dialog = cx.new(|cx| FiltersDialog {
+        prefs: prefs.clone(),
+        surface,
+        definitions: defs,
+        categories,
+        selected: 0,
+        draft: stored_rules(prefs, surface, cx),
+        friend_groups,
     });
     let footer_dialog = dialog.clone();
     host::open(

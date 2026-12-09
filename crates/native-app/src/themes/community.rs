@@ -99,6 +99,19 @@ fn status_badge(entry: &ThemeEntry, cx: &App) -> Option<AnyElement> {
     Some(Badge::new(t(label, cx)).variant(variant).into_any_element())
 }
 
+/// Opens `theme_id`'s detail dialog from a card or the current theme bar.
+fn open_detail_of(
+    page: &WeakEntity<ThemesPage>,
+    theme_id: String,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if let Some(entity) = page.upgrade() {
+        let weak = page.clone();
+        entity.update(cx, |p, cx| p.open_detail(theme_id, window, cx, weak));
+    }
+}
+
 /// `ThemeActionsMenu`: for an installed theme, disable (when active) and
 /// delete.
 pub(super) fn actions_menu(
@@ -232,12 +245,7 @@ impl ThemesPage {
                 .child(theme_preview(entry, Some(112.), cx))
                 .on_click({
                     let page = page.clone();
-                    move |_, window, cx| {
-                        let (page2, id) = (page.clone(), open_id.clone());
-                        if let Some(entity) = page.upgrade() {
-                            entity.update(cx, |p, cx| p.open_detail(id, window, cx, page2));
-                        }
-                    }
+                    move |_, window, cx| open_detail_of(&page, open_id.clone(), window, cx)
                 });
             panel(40., cx)
                 .flex_row()
@@ -468,12 +476,7 @@ impl ThemesPage {
                 let border = p.get("border");
                 move |s| s.border_color(border)
             })
-            .on_click(move |_, window, cx| {
-                let (page2, id) = (page.clone(), open_id.clone());
-                if let Some(entity) = page.upgrade() {
-                    entity.update(cx, |p, cx| p.open_detail(id, window, cx, page2));
-                }
-            })
+            .on_click(move |_, window, cx| open_detail_of(&page, open_id.clone(), window, cx))
             .child(
                 div()
                     .relative()

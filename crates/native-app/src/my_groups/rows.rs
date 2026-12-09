@@ -147,9 +147,6 @@ pub fn is_own_group(group: &GroupRow, current_user_id: &str) -> bool {
 
 /// `matchesSearch`: the trimmed query in the name or the short code.
 pub fn matches_search(group: &GroupRow, query: &str) -> bool {
-    if query.is_empty() {
-        return true;
-    }
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
         return true;

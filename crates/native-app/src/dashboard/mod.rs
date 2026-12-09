@@ -633,11 +633,6 @@ impl DashboardPage {
     ) -> AnyElement {
         let key = row_key(row);
         let panels: Vec<Option<Panel>> = row.panels.iter().take(2).cloned().collect();
-        let direction = if row.direction == Direction::Vertical {
-            Direction::Vertical
-        } else {
-            Direction::Horizontal
-        };
         let mut views = Vec::new();
         for (index, panel) in panels.iter().enumerate() {
             let updater: Option<Updater> = panel
@@ -675,7 +670,7 @@ impl DashboardPage {
             let id = format!("dashboard-{}-row-{key}", self.id);
             let state = self.layout_state(&id, 2, PANEL_MIN, cx);
             let mut group = ResizablePanelGroup::new(SharedString::from(id), &state);
-            if direction == Direction::Vertical {
+            if row.direction == Direction::Vertical {
                 group = group.vertical();
             }
             let second = views.pop();

@@ -50,6 +50,20 @@ fn glyph(kind: Kind) -> &'static str {
     }
 }
 
+/// The seed handed to a dialog, if the item has one.
+fn seed_of(item: &Item) -> Option<Value> {
+    (!item.seed.is_null()).then(|| item.seed.clone())
+}
+
+/// The avatar the signed-in user wears.
+fn current_avatar(s: &Session) -> String {
+    s.current_user
+        .get("currentAvatar")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
 /// Opens the card's details (`openHandler`).
 fn open_details(item: &Item, window: &mut gpui::Window, cx: &mut App) {
     let title = item.title.clone();
@@ -62,7 +76,7 @@ fn open_details(item: &Item, window: &mut gpui::Window, cx: &mut App) {
                 title,
                 ..WorldTarget::default()
             },
-            (!item.seed.is_null()).then(|| item.seed.clone()),
+            seed_of(item),
             window,
             cx,
         ),
@@ -70,7 +84,7 @@ fn open_details(item: &Item, window: &mut gpui::Window, cx: &mut App) {
             AvatarTarget {
                 avatar_id: item.id.clone(),
                 title,
-                seed: (!item.seed.is_null()).then(|| item.seed.clone()),
+                seed: seed_of(item),
             },
             window,
             cx,
@@ -137,12 +151,7 @@ fn player_count(item: &Item, cx: &App) -> AnyElement {
 
 fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
     let s = env.session.read(cx);
-    let current_avatar = s
-        .current_user
-        .get("currentAvatar")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let current_avatar = current_avatar(s);
     let game_running = s.game_running;
     let me = s.user_id.to_string();
     let (can_invite, can_boop) = (
@@ -318,7 +327,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
             ),
         ] {
             let (id, title) = (item.id.clone(), item.title.clone());
-            let seed = (!item.seed.is_null()).then(|| item.seed.clone());
+            let seed = seed_of(item);
             entries.push(
                 MenuItem::new(t(key, cx))
                     .on_select(move |window, cx| {
@@ -410,16 +419,7 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
     let is_friend = item.kind == Kind::Friend;
     let prefs = env.session.read(cx).preferences.clone();
     let title_color = item.trust.map(|trust| trust_color(trust, &prefs));
-    let endpoint = env.session.read(cx).endpoint.clone();
-    let _ = endpoint;
-    let current_avatar = env
-        .session
-        .read(cx)
-        .current_user
-        .get("currentAvatar")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
+    let current_avatar = current_avatar(env.session.read(cx));
     let worn = item.kind == Kind::Avatar && !item.id.is_empty() && item.id == current_avatar;
     let show_players = item.kind == Kind::World && item.player_count > 0;
     let friend_shows_location =
@@ -808,12 +808,9 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
 
 /// The title text of a card, coloured for a friend's trust rank.
 fn title_el_base(item: &Item, color: Option<gpui::Hsla>) -> gpui::Div {
-    let mut el = div()
+    div()
         .truncate()
         .font_weight(FontWeight::MEDIUM)
-        .child(item.title.clone());
-    if let Some(color) = color {
-        el = el.text_color(color);
-    }
-    el
+        .child(item.title.clone())
+        .when_some(color, |el, color| el.text_color(color))
 }

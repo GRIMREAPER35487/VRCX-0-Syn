@@ -135,16 +135,12 @@ pub fn open(session: &Entity<Session>, paths: Vec<String>, window: &mut Window, 
         if let Err(error) = options.await {
             tracing::warn!("Print options unavailable: {error}");
         }
-        let _ = weak.update(cx, |d, cx| {
-            d.schedule_preview(cx);
-            cx.notify();
-        });
+        let _ = weak.update(cx, |d, cx| d.refresh(cx));
         match facts.await {
             Ok(facts) => {
                 let _ = weak.update(cx, |d, cx| {
                     d.facts = facts;
-                    d.schedule_preview(cx);
-                    cx.notify();
+                    d.refresh(cx);
                 });
             }
             Err(error) => cx.update(|cx| toast(ToastKind::Error, error, cx)),
@@ -190,8 +186,19 @@ impl PrintDialog {
         let mut next = self.current(cx);
         patch(&mut next);
         self.options = Some(next);
+        self.refresh(cx);
+    }
+
+    fn refresh(&mut self, cx: &mut Context<Self>) {
         self.schedule_preview(cx);
         cx.notify();
+    }
+
+    /// The chosen people (`None`: everyone, so all of `names`).
+    fn selected(&self, names: &[String]) -> Vec<String> {
+        self.selected_people
+            .clone()
+            .unwrap_or_else(|| names.to_vec())
     }
 
     /// `PrintPreview`'s effect: the first screenshot's caption, drawn
@@ -234,10 +241,7 @@ impl PrintDialog {
     /// `PeoplePicker`'s `toggle`.
     fn toggle_person(&mut self, name: &str, checked: bool, cx: &mut Context<Self>) {
         let names = self.names();
-        let selected = self
-            .selected_people
-            .clone()
-            .unwrap_or_else(|| names.clone());
+        let selected = self.selected(&names);
         self.selected_people = Some(if checked {
             names
                 .into_iter()
@@ -246,8 +250,7 @@ impl PrintDialog {
         } else {
             selected.into_iter().filter(|item| item != name).collect()
         });
-        self.schedule_preview(cx);
-        cx.notify();
+        self.refresh(cx);
     }
 }
 
@@ -418,8 +421,7 @@ impl PrintDialog {
                     let names = all_names.clone();
                     all.update(cx, |d, cx| {
                         d.selected_people = Some(names);
-                        d.schedule_preview(cx);
-                        cx.notify();
+                        d.refresh(cx);
                     })
                 }),
             )
@@ -433,8 +435,7 @@ impl PrintDialog {
                 .on_click(move |_, _, cx| {
                     none.update(cx, |d, cx| {
                         d.selected_people = Some(Vec::new());
-                        d.schedule_preview(cx);
-                        cx.notify();
+                        d.refresh(cx);
                     })
                 }),
             );
@@ -540,10 +541,7 @@ impl Render for PrintDialog {
             })
         };
         let picker = (current.people == PrintPeople::Names && !names.is_empty()).then(|| {
-            let selected = self
-                .selected_people
-                .clone()
-                .unwrap_or_else(|| names.clone());
+            let selected = self.selected(&names);
             self.people_picker(&this, &names, &selected, window, cx)
         });
         let player_count = {

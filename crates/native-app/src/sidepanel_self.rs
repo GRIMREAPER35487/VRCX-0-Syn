@@ -24,7 +24,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use crate::dialogs::social_status::{self, load_presets, save_user, Preset, STATUS_OPTIONS};
-use crate::entity::actions::{open_user, toast};
+use crate::entity::actions::{error_text, open_user, toast};
 use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
 use crate::entity::location::Location;
 use crate::entity::modal::{confirm, Confirm};
@@ -392,11 +392,7 @@ fn logout(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
                     }
                     Ok(()) => {}
                     Err(e) => {
-                        let title = if e.trim().is_empty() {
-                            t("app_menu.messages.logout_failed", cx).to_string()
-                        } else {
-                            e
-                        };
+                        let title = error_text(&e, "app_menu.messages.logout_failed", cx);
                         toast(ToastKind::Error, title, cx);
                     }
                 });
@@ -435,11 +431,11 @@ fn activate(session: &Entity<Session>, account: &Account, window: &mut Window, c
             .unwrap_or_else(|| Err(String::new()));
         if let Err(e) = result {
             cx.update(|cx| {
-                let title = if e.trim().is_empty() {
-                    t("view.auth.toast.failed_to_restore_the_saved_account", cx).to_string()
-                } else {
-                    e
-                };
+                let title = error_text(
+                    &e,
+                    "view.auth.toast.failed_to_restore_the_saved_account",
+                    cx,
+                );
                 toast(ToastKind::Error, title, cx);
             });
         }
@@ -468,11 +464,7 @@ fn lock(session: &Entity<Session>, cx: &mut App) {
             .unwrap_or_else(|| Err(String::new()));
         if let Err(e) = result {
             cx.update(|cx| {
-                let title = if e.trim().is_empty() {
-                    t("privacy_lock.error.failed", cx).to_string()
-                } else {
-                    e
-                };
+                let title = error_text(&e, "privacy_lock.error.failed", cx);
                 toast(ToastKind::Error, title, cx);
             });
         }
@@ -604,7 +596,7 @@ impl Render for SelfHeader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let session = self.session.clone();
-        let (user, endpoint, show_frame, show_nameplate, name_color, age_visible) = {
+        let (user, endpoint, show_frame, show_nameplate, name_color) = {
             let s = session.read(cx);
             (
                 s.current_user.clone(),
@@ -612,10 +604,8 @@ impl Render for SelfHeader {
                 s.pref_bool("showSidebarAvatarFrame", true),
                 s.pref_bool("showSidebarNameplate", true),
                 s.preferences.clone(),
-                s.pref_bool("isAgeGatedInstancesVisible", true),
             )
         };
-        let _ = age_visible;
         let presence_value = user.get("$presence").filter(|v| v.is_object());
         let Some(me) = Friend::from_record(&user, presence_value) else {
             return div().into_any_element();

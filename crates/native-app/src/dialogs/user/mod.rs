@@ -466,8 +466,7 @@ impl UserDialog {
                     return;
                 }
                 match result {
-                    Ok(profile) if profile.is_object() => {
-                        let mut profile = profile;
+                    Ok(mut profile) if profile.is_object() => {
                         if is_me {
                             // `currentUserSnapshot` fields the API's user lacks.
                             if let (Some(p), Some(c)) =
@@ -533,9 +532,8 @@ impl UserDialog {
                 let Some(appearance) = appearance else {
                     return;
                 };
-                if s(Some(&appearance), "id") != d.user_id.trim()
-                    && !s(Some(&appearance), "id").is_empty()
-                {
+                let id = s(Some(&appearance), "id");
+                if !id.is_empty() && id != d.user_id.trim() {
                     return;
                 }
                 if let Some(profile) = d.profile.as_mut() {

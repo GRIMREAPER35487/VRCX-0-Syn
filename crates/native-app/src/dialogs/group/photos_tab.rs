@@ -23,6 +23,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use super::gallery_editor::{self, Target};
 use super::{response_json, s, GroupDialog};
 use crate::entity::actions::image_preview;
+use crate::entity::json::first_text;
 use crate::entity::user::image_url;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -78,16 +79,20 @@ fn galleries(group: Option<&Value>) -> Vec<(String, String)> {
         .collect()
 }
 
+/// `gallerySignature`: the gallery ids, joined.
+fn gallery_signature(list: &[(String, String)]) -> String {
+    list.iter()
+        .map(|(id, _)| id.as_str())
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
 impl GroupDialog {
     /// `loadTab('photos')`: `getAllGroupGallery` for each gallery
     /// (`Promise.allSettled`: a gallery that fails has no rows).
     fn load_photos(&mut self, cx: &mut Context<Self>) {
         let list = galleries(self.group.as_ref());
-        self.photos.signature = list
-            .iter()
-            .map(|(id, _)| id.as_str())
-            .collect::<Vec<_>>()
-            .join("|");
+        self.photos.signature = gallery_signature(&list);
         self.photos.status = Status::Running;
         self.photos.generation += 1;
         let generation = self.photos.generation;
@@ -144,11 +149,6 @@ impl GroupDialog {
     }
 }
 
-/// `firstText`: the first non-empty string.
-fn first_text<'a>(values: impl IntoIterator<Item = &'a str>) -> &'a str {
-    values.into_iter().find(|v| !v.is_empty()).unwrap_or("")
-}
-
 /// `getGroupRowRawImage`.
 pub(super) fn raw_image(row: &Value) -> String {
     let latest = row
@@ -163,7 +163,7 @@ pub(super) fn raw_image(row: &Value) -> String {
         s(Some(row), "fileUrl"),
         s(Some(row), "url"),
     ]);
-    first_text([file_url, fallback]).to_string()
+    first_text([file_url, &fallback])
 }
 
 /// `getGroupRowLabel`.
@@ -177,7 +177,11 @@ fn row_label(photo: &Photo) -> String {
         s(row, "name"),
         s(row, "imageUrl"),
     ]);
-    let label = if label.is_empty() { "\u{2014}" } else { label };
+    let label = if label.is_empty() {
+        "\u{2014}".to_string()
+    } else {
+        label
+    };
     if photo.gallery_name.is_empty() {
         label.to_string()
     } else {
@@ -193,11 +197,7 @@ pub(super) fn photos_tab(
     cx: &mut Context<GroupDialog>,
 ) -> AnyElement {
     let list = galleries(d.group.as_ref());
-    let signature = list
-        .iter()
-        .map(|(id, _)| id.as_str())
-        .collect::<Vec<_>>()
-        .join("|");
+    let signature = gallery_signature(&list);
     if d.photos.status == Status::Idle
         || (d.photos.status == Status::Ready && d.photos.signature != signature)
     {
@@ -306,10 +306,9 @@ pub(super) fn photos_tab(
                 .p(px(4.))
                 .pt(px(8.))
                 .children(rows.iter().enumerate().map(|(index, photo)| {
-                    let image = image_url(&raw_image(&photo.row), 256, &endpoint);
-                    let label = row_label(photo);
                     let raw = raw_image(&photo.row);
-                    let preview_title = label;
+                    let image = image_url(&raw, 256, &endpoint);
+                    let preview_title = row_label(photo);
                     let preview_url = if raw.is_empty() {
                         String::new()
                     } else {
@@ -453,21 +452,25 @@ fn gallery_target(d: &GroupDialog, this: &Entity<GroupDialog>) -> Target {
     }
 }
 
-fn create_button(target: &Target, cx: &gpui::App) -> AnyElement {
+fn create_gallery_button(target: &Target, busy: bool, cx: &gpui::App) -> Button {
     let target = target.clone();
+    Button::new("group-gallery-create", t("dialog.group.gallery.create", cx))
+        .variant(ButtonVariant::Outline)
+        .size(ButtonSize::Sm)
+        .icon("plus")
+        .disabled(busy)
+        .on_click(move |_, window, cx| gallery_editor::open_form(&target, None, window, cx))
+}
+
+fn create_button(target: &Target, cx: &gpui::App) -> AnyElement {
     div()
         .flex()
         .justify_end()
-        .child(
-            Button::new("group-gallery-create", t("dialog.group.gallery.create", cx))
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .icon("plus")
-                .disabled(gallery_editor::saving(cx))
-                .on_click(move |_, window, cx| {
-                    gallery_editor::open_form(&target, None, window, cx)
-                }),
-        )
+        .child(create_gallery_button(
+            target,
+            gallery_editor::saving(cx),
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -485,17 +488,7 @@ fn gallery_toolbar(
     let mut any = false;
     if access.manage_all {
         any = true;
-        let target = target.clone();
-        row = row.child(
-            Button::new("group-gallery-create", t("dialog.group.gallery.create", cx))
-                .variant(ButtonVariant::Outline)
-                .size(ButtonSize::Sm)
-                .icon("plus")
-                .disabled(busy)
-                .on_click(move |_, window, cx| {
-                    gallery_editor::open_form(&target, None, window, cx)
-                }),
-        );
+        row = row.child(create_gallery_button(target, busy, cx));
     }
     if gallery_editor::can_submit(access, gallery) {
         any = true;

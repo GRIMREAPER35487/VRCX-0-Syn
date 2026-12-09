@@ -32,6 +32,16 @@ use crate::entity::actions::EntityActions;
 use crate::entity::AppSession;
 use crate::session::Session;
 
+/// `formatReleaseDisplayVersion(version) || version`.
+fn display_version_or_raw(version: String) -> String {
+    let formatted = format_release_display_version(&version);
+    if formatted.is_empty() {
+        version
+    } else {
+        formatted
+    }
+}
+
 /// `isUpdateCheckDisabledBuild`: `VRCX_0_DISABLE_UPDATE_CHECK=1` at build
 /// time. (The native build only ever installs a native release: see
 /// [`crate::platform::updater::native_target`].) The runtime's
@@ -110,10 +120,11 @@ impl Release {
         let canonical_version = s("canonicalVersion");
         let display_version = s("displayVersion");
         let version = crate::dialogs::system::current_version();
+        let formatted_canonical = format_release_display_version(&canonical_version);
         let latest_version = if !display_version.is_empty() {
             display_version.clone()
-        } else if !format_release_display_version(&canonical_version).is_empty() {
-            format_release_display_version(&canonical_version)
+        } else if !formatted_canonical.is_empty() {
+            formatted_canonical
         } else {
             tag_name.clone()
         };
@@ -123,14 +134,7 @@ impl Release {
             } else {
                 display_name.clone()
             },
-            current_version: {
-                let formatted = format_release_display_version(&version);
-                if formatted.is_empty() {
-                    version
-                } else {
-                    formatted
-                }
-            },
+            current_version: display_version_or_raw(version),
             latest_version,
             channel: if s("channel") == "beta" {
                 ReleaseChannel::Beta
@@ -643,14 +647,7 @@ fn on_installed(payload: &Value, cx: &mut App) {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let display = {
-        let formatted = format_release_display_version(&version);
-        if formatted.is_empty() {
-            version
-        } else {
-            formatted
-        }
-    };
+    let display = display_version_or_raw(version);
     show_toast(
         ToastOptions::new(
             ToastKind::Success,

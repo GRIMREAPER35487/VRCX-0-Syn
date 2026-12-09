@@ -179,8 +179,7 @@ impl ChatboxPage {
             return;
         };
         update(&mut next);
-        self.latest = Some(next.clone());
-        self.config = Some(next.clone());
+        self.show_config(next.clone());
         cx.notify();
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
@@ -207,8 +206,7 @@ impl ChatboxPage {
                     Ok(saved) => {
                         if sequence == page.save_sequence {
                             if let Ok(config) = serde_json::from_value::<Config>(saved) {
-                                page.latest = Some(config.clone());
-                                page.config = Some(config);
+                                page.show_config(config);
                             }
                         }
                     }
@@ -266,8 +264,7 @@ impl ChatboxPage {
         match editor {
             Some(editor) => {
                 if self.pending_saves == 0 || self.config.is_none() {
-                    self.latest = Some(editor.config.clone());
-                    self.config = Some(editor.config);
+                    self.show_config(editor.config);
                 }
                 self.meta = Some(editor.meta);
                 self.load = Load::Ready;
@@ -285,6 +282,12 @@ impl ChatboxPage {
             }
         }
         cx.notify();
+    }
+
+    /// Makes `config` both the newest edit and what the page shows.
+    fn show_config(&mut self, config: Config) {
+        self.latest = Some(config.clone());
+        self.config = Some(config);
     }
 
     fn set_status(&mut self, status: Status) {
@@ -321,8 +324,7 @@ impl ChatboxPage {
         if let Some(raw) = saved {
             if self.pending_saves == 0 && self.latest.is_some() {
                 if let Ok(config) = serde_json::from_value::<Config>(raw.clone()) {
-                    self.latest = Some(config.clone());
-                    self.config = Some(config);
+                    self.show_config(config);
                     changed = true;
                 }
             }

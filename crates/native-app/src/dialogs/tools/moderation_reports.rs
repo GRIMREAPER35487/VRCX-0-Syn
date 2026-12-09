@@ -482,10 +482,8 @@ fn row(ix: usize, report: &Report, cx: &App) -> AnyElement {
                 &prefs,
             ))
     });
-    let type_label = match type_label_key(kind) {
-        Some(key) => t(key, cx).to_string(),
-        None => kind.to_string(),
-    };
+    let type_label =
+        type_label_key(kind).map_or_else(|| kind.to_string(), |key| t(key, cx).to_string());
     let summary = [type_label, report.reason.clone()]
         .into_iter()
         .filter(|s| !s.is_empty())

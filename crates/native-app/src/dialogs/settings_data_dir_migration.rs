@@ -120,8 +120,17 @@ pub fn open(session: &Entity<Session>, plan: &Value, window: &mut Window, cx: &m
 }
 
 impl MigrationDialog {
+    fn cancelling(&self) -> bool {
+        self.state == "cancelling"
+    }
+
+    /// The runtime reports the move as in progress.
+    fn move_running(&self) -> bool {
+        self.state == "running" || self.cancelling()
+    }
+
     fn running(&self) -> bool {
-        self.submitting || self.state == "running" || self.state == "cancelling"
+        self.submitting || self.move_running()
     }
 
     fn completed(&self) -> bool {
@@ -152,6 +161,11 @@ impl MigrationDialog {
     }
 }
 
+/// The outcome's `accepted` flag.
+fn accepted(outcome: &Value) -> bool {
+    outcome.get("accepted").and_then(Value::as_bool) == Some(true)
+}
+
 /// `dataDirMigrationErrorKey` of an outcome's `error.code`.
 fn error_text(outcome: &Value, cx: &App) -> String {
     match outcome
@@ -177,7 +191,7 @@ fn poll(dialog: Entity<MigrationDialog>, cx: &mut App) {
                     d.apply_status(status);
                 }
                 cx.notify();
-                !d.closed && (d.state == "running" || d.state == "cancelling")
+                !d.closed && d.move_running()
             });
             if keep_polling {
                 cx.spawn(async move |cx| {
@@ -220,7 +234,7 @@ fn start(dialog: &Entity<MigrationDialog>, cx: &mut App) {
                     if let Some(status) = outcome.get("status") {
                         dialog.update(cx, |d, _| d.apply_status(status));
                     }
-                    if outcome.get("accepted").and_then(Value::as_bool) != Some(true) {
+                    if !accepted(&outcome) {
                         toast(ToastKind::Error, error_text(&outcome, cx), cx);
                     } else {
                         poll(dialog, cx);
@@ -248,9 +262,7 @@ fn cancel(dialog: &Entity<MigrationDialog>, cx: &mut App) {
                         cx.notify();
                     });
                 }
-                if outcome.get("accepted").and_then(Value::as_bool) != Some(true)
-                    && outcome.get("error").is_some()
-                {
+                if !accepted(&outcome) && outcome.get("error").is_some() {
                     toast(ToastKind::Error, error_text(&outcome, cx), cx);
                 }
             }
@@ -265,7 +277,7 @@ fn footer(dialog: &Entity<MigrationDialog>, cx: &App) -> AnyElement {
     let d = dialog.read(cx);
     let (running, completed, can_start) = (d.running(), d.completed(), d.can_start());
     let copying = d.phase.as_deref() == Some("copying");
-    let cancelling = d.state == "cancelling";
+    let cancelling = d.cancelling();
     let start_key = match d.mode {
         "adoptExisting" => "data_dir_migration.start_existing",
         "freshStart" => "data_dir_migration.start_fresh",
@@ -430,13 +442,15 @@ impl Render for MigrationDialog {
                     .justify_between()
                     .gap(px(12.))
                     .text_size(px(text::SM))
-                    .child(div().font_weight(FontWeight::MEDIUM).child(
-                        if self.state == "cancelling" {
-                            t("data_dir_migration.cancelling", cx)
-                        } else {
-                            t(&phase_key, cx)
-                        },
-                    ))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(if self.cancelling() {
+                                t("data_dir_migration.cancelling", cx)
+                            } else {
+                                t(&phase_key, cx)
+                            }),
+                    )
                     .children(percent.map(|v| {
                         div()
                             .text_color(p.get("muted-foreground"))

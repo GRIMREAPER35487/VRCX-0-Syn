@@ -316,11 +316,7 @@ pub fn hit_test(
         if d2 > r * r {
             continue;
         }
-        let better = match best {
-            None => true,
-            Some((_, current)) => d2 < current,
-        };
-        if better {
+        if best.is_none_or(|(_, current)| d2 < current) {
             best = Some((i, d2));
         }
     }
@@ -388,10 +384,10 @@ pub fn node_look(
         z = 1;
         lit = false;
     }
-    if frame.images_on_hover && (is_hovered || is_neighbor) && !scene.hollow[i] && has_image {
+    let hollow = scene.hollow[i];
+    if frame.images_on_hover && (is_hovered || is_neighbor) && !hollow && has_image {
         radius = radius.max(base_size + (HOVER_IMAGE_NODE_SIZE - base_size) * f64::from(dim));
     }
-    let hollow = scene.hollow[i];
     NodeLook {
         radius,
         fill: if hollow { theme.background } else { color },

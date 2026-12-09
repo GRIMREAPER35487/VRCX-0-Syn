@@ -250,9 +250,8 @@ impl FriendsLocationsPage {
     }
 
     fn store(&self, key: &str, value: String, cx: &mut Context<Self>) {
-        let key = key.to_string();
         self.session
-            .update(cx, |s, cx| s.set_config(vec![(key.as_str(), value)], cx));
+            .update(cx, |s, cx| s.set_config(vec![(key, value)], cx));
     }
 
     fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
@@ -533,7 +532,7 @@ impl FriendsLocationsPage {
                 s.current_user
                     .get("isBoopingEnabled")
                     .and_then(|v| v.as_bool())
-                    == Some(true),
+                    .unwrap_or(false),
                 s.pref_bool("showFriendsLocationsPeopleAvatarFrame", true),
                 s.pref_bool("showFriendsLocationsPeopleNameplate", false),
                 s.pref_bool("showFriendsLocationsWorldsAvatarFrame", true),

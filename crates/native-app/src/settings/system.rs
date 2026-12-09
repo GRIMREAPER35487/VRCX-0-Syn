@@ -131,12 +131,7 @@ impl SystemTab {
                 );
             }
         };
-        let mut controls = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .justify_end()
-            .gap(px(8.));
+        let mut controls = control_group();
         controls = controls.child(
             Button::new("system-tray-shortcut", label)
                 .variant(ButtonVariant::Outline)
@@ -155,7 +150,6 @@ impl SystemTab {
             );
         }
         if unavailable {
-            let this = this;
             let retry = binding;
             controls = controls.child(
                 Button::new("system-tray-shortcut-retry", t("common.action.retry", cx))
@@ -166,23 +160,17 @@ impl SystemTab {
             );
         }
         if unavailable || unsupported {
-            controls = controls.child(
-                div()
-                    .text_size(px(vrcx_0_native_kit::theme::text::XS))
-                    .text_color(
-                        vrcx_0_native_kit::theme::theme(cx)
-                            .palette()
-                            .get("muted-foreground"),
-                    )
-                    .child(t(
-                        if unsupported {
-                            "shortcuts.tray.unsupported"
-                        } else {
-                            "shortcuts.tray.inactive"
-                        },
-                        cx,
-                    )),
-            );
+            controls = controls.child(muted_hint(
+                t(
+                    if unsupported {
+                        "shortcuts.tray.unsupported"
+                    } else {
+                        "shortcuts.tray.inactive"
+                    },
+                    cx,
+                ),
+                cx,
+            ));
         }
         let mut row = Row::new(
             p,
@@ -280,6 +268,28 @@ impl SystemTab {
                 ),
         )
     }
+}
+
+/// A right-aligned, wrapping row of controls.
+fn control_group() -> gpui::Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_end()
+        .gap(px(8.))
+}
+
+/// Small muted status text beside a row's controls.
+fn muted_hint(text: impl Into<gpui::SharedString>, cx: &App) -> gpui::Div {
+    div()
+        .text_size(px(vrcx_0_native_kit::theme::text::XS))
+        .text_color(
+            vrcx_0_native_kit::theme::theme(cx)
+                .palette()
+                .get("muted-foreground"),
+        )
+        .child(text.into())
 }
 
 /// `promptAutoLoginDelaySeconds` / `promptBackgroundModeDelayMinutes`.
@@ -415,22 +425,8 @@ impl Render for SystemTab {
         )
         .description(t("privacy_lock.settings.description", cx))
         .control(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_end()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .text_size(px(vrcx_0_native_kit::theme::text::XS))
-                        .text_color(
-                            vrcx_0_native_kit::theme::theme(cx)
-                                .palette()
-                                .get("muted-foreground"),
-                        )
-                        .child(t(privacy_status, cx)),
-                )
+            control_group()
+                .child(muted_hint(t(privacy_status, cx), cx))
                 .child(
                     Button::new("system-privacy-lock", t(privacy_action, cx))
                         .variant(ButtonVariant::Outline)
@@ -710,12 +706,7 @@ impl Render for SystemTab {
                 t("view.settings.general.application.proxy", cx),
             )
             .control(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(8.))
+                control_group()
                     .child(
                         Switch::new("system-proxy-enabled", proxy_enabled).on_change(
                             move |value, _, cx| {

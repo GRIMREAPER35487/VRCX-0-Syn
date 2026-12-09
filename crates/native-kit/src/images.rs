@@ -524,9 +524,7 @@ fn whiten(image: &RenderImage) -> Option<RenderImage> {
             let size = image.size(i);
             let mut bytes = image.as_bytes(i)?.to_vec();
             for pixel in bytes.as_chunks_mut::<4>().0 {
-                pixel[0] = 255;
-                pixel[1] = 255;
-                pixel[2] = 255;
+                pixel[..3].fill(255);
             }
             let buffer =
                 image::RgbaImage::from_raw(size.width.0 as u32, size.height.0 as u32, bytes)?;
@@ -802,24 +800,24 @@ pub fn retry_failed(cx: &mut App) {
     cx.refresh_windows();
 }
 
-/// Whether `source` is in memory at any size, without starting a load.
-pub fn is_loaded(source: &str, cx: &App) -> bool {
+/// Whether any size of `source` is in an entry state `pred` accepts.
+fn any_entry(source: &str, cx: &App, pred: fn(&Entry) -> bool) -> bool {
     cx.try_global::<RemoteImages>().is_some_and(|images| {
         images
             .entries
             .iter()
-            .any(|(k, e)| k.source == source && matches!(e, Entry::Ready { .. }))
+            .any(|(k, e)| k.source == source && pred(e))
     })
+}
+
+/// Whether `source` is in memory at any size, without starting a load.
+pub fn is_loaded(source: &str, cx: &App) -> bool {
+    any_entry(source, cx, |e| matches!(e, Entry::Ready { .. }))
 }
 
 /// Whether `source` failed to load at any size, without starting a load.
 pub fn is_failed(source: &str, cx: &App) -> bool {
-    cx.try_global::<RemoteImages>().is_some_and(|images| {
-        images
-            .entries
-            .iter()
-            .any(|(k, e)| k.source == source && matches!(e, Entry::Failed))
-    })
+    any_entry(source, cx, |e| matches!(e, Entry::Failed))
 }
 
 #[cfg(test)]

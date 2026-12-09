@@ -53,6 +53,14 @@ fn playbook_value(mode: PlaybookMode) -> &'static str {
         .unwrap_or("auto")
 }
 
+fn playbook_mode(value: &str) -> PlaybookMode {
+    PLAYBOOK_MODES
+        .iter()
+        .find(|(v, _)| *v == value)
+        .map(|(_, m)| *m)
+        .unwrap_or(PlaybookMode::Auto)
+}
+
 /// What `updateSelection` changes.
 enum Patch {
     Runtime(String, String),
@@ -233,12 +241,14 @@ impl AiTab {
                 refs.push((endpoint.id.clone(), model.clone()));
             }
         }
-        let selected = match (&self.selection.endpoint_id, &self.selection.model) {
-            (Some(endpoint), Some(model)) => {
+        let selected = self
+            .selection
+            .endpoint_id
+            .as_ref()
+            .zip(self.selection.model.as_ref())
+            .and_then(|(endpoint, model)| {
                 refs.iter().position(|(e, m)| e == endpoint && m == model)
-            }
-            _ => None,
-        };
+            });
         let placeholder = t("view.settings.ai.default_model_unset", cx);
         let state = cx.new(|cx| ComboboxState::new(&placeholder, items, selected, window, cx));
         let tab: WeakEntity<Self> = cx.entity().downgrade();
@@ -531,13 +541,12 @@ impl Render for AiTab {
                         modes,
                         playbook_value(self.selection.playbook_mode),
                         move |value, window, cx| {
-                            let mode = PLAYBOOK_MODES
-                                .iter()
-                                .find(|(v, _)| *v == value)
-                                .map(|(_, m)| *m)
-                                .unwrap_or(PlaybookMode::Auto);
                             let _ = on_mode.update(cx, |t, cx| {
-                                t.update_selection(Patch::Playbook(mode), window, cx)
+                                t.update_selection(
+                                    Patch::Playbook(playbook_mode(value)),
+                                    window,
+                                    cx,
+                                )
                             });
                         },
                     )

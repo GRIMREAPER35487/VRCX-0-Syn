@@ -25,6 +25,7 @@ use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::profile::{info_hint, toggle_button};
 use super::LaunchDialog;
+use crate::entity::json::s;
 use crate::entity::user::image_url;
 use crate::session::Session;
 
@@ -102,15 +103,11 @@ impl CurrentAvatar {
 
 /// `avatarOptionOf`: an id (trimmed), the name or the id, the thumbnail.
 pub(super) fn avatar_option_of(value: &Value, endpoint: &str) -> Option<AvatarOption> {
-    let id = value.get("id")?.as_str()?.trim().to_string();
+    let id = s(Some(value), "id").to_string();
     if id.is_empty() {
         return None;
     }
-    let name = value
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .unwrap_or("");
+    let name = s(Some(value), "name");
     let thumbnail = value
         .get("thumbnailImageUrl")
         .and_then(Value::as_str)
@@ -132,21 +129,20 @@ pub(super) fn build_groups(
     own: &[AvatarOption],
     favorites: &[AvatarOption],
 ) -> (Vec<Group>, HashMap<String, AvatarOption>) {
+    // The ids of the options not seen yet, which are added to `by_id`.
+    fn add_new(options: &[AvatarOption], by_id: &mut HashMap<String, AvatarOption>) -> Vec<String> {
+        let mut ids = Vec::new();
+        for option in options {
+            if !by_id.contains_key(&option.id) {
+                by_id.insert(option.id.clone(), option.clone());
+                ids.push(option.id.clone());
+            }
+        }
+        ids
+    }
     let mut by_id: HashMap<String, AvatarOption> = HashMap::new();
-    let mut own_ids = Vec::new();
-    for option in own {
-        if !by_id.contains_key(&option.id) {
-            by_id.insert(option.id.clone(), option.clone());
-            own_ids.push(option.id.clone());
-        }
-    }
-    let mut favorite_ids = Vec::new();
-    for option in favorites {
-        if !by_id.contains_key(&option.id) {
-            by_id.insert(option.id.clone(), option.clone());
-            favorite_ids.push(option.id.clone());
-        }
-    }
+    let own_ids = add_new(own, &mut by_id);
+    let favorite_ids = add_new(favorites, &mut by_id);
     if !current.id.is_empty() {
         let known = by_id.get(&current.id).cloned().unwrap_or_default();
         let name = if current.name.is_empty() {
@@ -441,9 +437,7 @@ pub(super) fn render(
 
     // The combobox trigger (`ComboboxTrigger` as an outline `sm` button).
     let dark = theme(cx).is_dark();
-    let selected = (!value.is_empty())
-        .then(|| options.get(value).cloned())
-        .flatten();
+    let selected = options.get(value).cloned();
     let trigger_label: AnyElement = match &selected {
         Some(option) => div()
             .flex()
@@ -588,9 +582,9 @@ pub(super) fn render(
                                 });
                             }
                         })
-                        .on_click(move |_, window, cx| {
+                        .on_click(move |_, _, cx| {
                             let id = pick_id.clone();
-                            pick_dialog.update(cx, |d, cx| d.pick_avatar(&id, window, cx));
+                            pick_dialog.update(cx, |d, cx| d.pick_avatar(&id, cx));
                         })
                         .into_any_element(),
                 );
@@ -646,7 +640,7 @@ pub(super) fn render(
         .relative()
         .min_w_0()
         .flex_1()
-        .capture_key_down(move |event: &KeyDownEvent, window, cx| {
+        .capture_key_down(move |event: &KeyDownEvent, _, cx| {
             let picker_open = keys.read(cx).avatars.picker_open;
             if !picker_open {
                 return;
@@ -656,7 +650,7 @@ pub(super) fn render(
                     let down = event.keystroke.key == "down";
                     keys.update(cx, |d, cx| d.step_avatar(down, cx));
                 }
-                "enter" => keys.update(cx, |d, cx| d.pick_highlighted_avatar(window, cx)),
+                "enter" => keys.update(cx, |d, cx| d.pick_highlighted_avatar(cx)),
                 "escape" => keys.update(cx, |d, cx| d.close_picker(cx)),
                 _ => return,
             }

@@ -225,6 +225,11 @@ impl ChipsComboboxState {
         }
     }
 
+    fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.open = open;
+        cx.notify();
+    }
+
     fn remove(&mut self, value: &SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.selected.retain(|v| v != value);
         self.changed(window, cx);
@@ -511,14 +516,10 @@ impl RenderOnce for ChipsCombobox {
                     .map(|t| div().ml_auto().flex_none().flex().items_center().child(t)),
             )
             .on_click({
-                let focus = focus;
                 let state = self.state.clone();
                 move |_, window, cx| {
                     window.focus(&focus, cx);
-                    state.update(cx, |s, cx| {
-                        s.open = true;
-                        cx.notify();
-                    });
+                    state.update(cx, |s, cx| s.set_open(true, cx));
                 }
             });
         let measure = canvas(
@@ -680,10 +681,7 @@ impl RenderOnce for ChipsCombobox {
                                         .text_color(dp.get("popover-foreground"))
                                         .shadow(crate::overlay::ring_shadow_md(&dp, true))
                                         .on_mouse_down_out(move |_, _, cx| {
-                                            close.update(cx, |s, cx| {
-                                                s.open = false;
-                                                cx.notify();
-                                            })
+                                            close.update(cx, |s, cx| s.set_open(false, cx))
                                         })
                                         .child(list)
                                         .children(footer),
@@ -708,9 +706,8 @@ impl RenderOnce for ChipsCombobox {
                     "down" | "up" => {
                         let down = ev.keystroke.key == "down";
                         keys.update(cx, |s, cx| {
-                            s.open = true;
                             s.step(down, cx);
-                            cx.notify();
+                            s.set_open(true, cx);
                         });
                     }
                     "enter" => {
@@ -722,10 +719,7 @@ impl RenderOnce for ChipsCombobox {
                             Some(item) => keys.update(cx, |s, cx| s.toggle(item, window, cx)),
                             None => match keys.read(cx).on_commit.clone() {
                                 Some(f) => {
-                                    keys.update(cx, |s, cx| {
-                                        s.open = false;
-                                        cx.notify();
-                                    });
+                                    keys.update(cx, |s, cx| s.set_open(false, cx));
                                     f(window, cx);
                                 }
                                 None => return,
@@ -745,10 +739,7 @@ impl RenderOnce for ChipsCombobox {
                         }
                     }
                     "escape" if keys.read(cx).open => {
-                        keys.update(cx, |s, cx| {
-                            s.open = false;
-                            cx.notify();
-                        });
+                        keys.update(cx, |s, cx| s.set_open(false, cx));
                     }
                     _ => return,
                 }

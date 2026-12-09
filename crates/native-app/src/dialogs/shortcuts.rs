@@ -13,7 +13,7 @@ use vrcx_0_native_kit::overlay::{ring_shadow_md, DialogHandle};
 use vrcx_0_native_kit::panels::Sheet;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
-use vrcx_0_native_kit::theme::{radius_lg, text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_sm, text, text_features, theme};
 
 /// `SHORTCUT_DIGIT_RANGE_KEY`.
 const DIGIT_RANGE: &str = "1\u{2013}9";
@@ -220,7 +220,7 @@ fn keyboard_shortcut(keys: &[&str], cx: &App) -> AnyElement {
                 .h(px(20.))
                 .min_w(px(20.))
                 .px(px(4.))
-                .rounded(vrcx_0_native_kit::theme::radius_sm())
+                .rounded(radius_sm())
                 .bg(p.get("muted"))
                 .text_color(p.get("muted-foreground"))
                 .text_size(px(text::XS))
@@ -249,7 +249,7 @@ pub fn shortcut_key(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
         .text_size(px(11.))
         .line_height(px(20.))
         .font_weight(FontWeight::MEDIUM)
-        .font_features(vrcx_0_native_kit::theme::text_features(&["tnum"]))
+        .font_features(text_features(&["tnum"]))
         .child(label.into())
 }
 
@@ -303,7 +303,7 @@ pub fn hint_panel(
                             .min_h(px(28.))
                             .px(px(8.))
                             .py(px(4.))
-                            .rounded(vrcx_0_native_kit::theme::radius_md())
+                            .rounded(radius_md())
                             .child(
                                 div()
                                     .flex()
@@ -456,18 +456,14 @@ pub fn host(cx: &mut App) -> Option<AnyElement> {
         );
     }
     for group in GROUPS {
-        let rows: Vec<AnyElement> = group
-            .items
-            .iter()
-            .map(|item| {
-                let keys: Vec<&str> = item
-                    .keys
-                    .iter()
-                    .map(|key| if *key == "Mod" { modifier } else { *key })
-                    .collect();
-                row(t(item.label_key, cx), keyboard_shortcut(&keys, cx)).into_any_element()
-            })
-            .collect();
+        let rows = group.items.iter().map(|item| {
+            let keys: Vec<&str> = item
+                .keys
+                .iter()
+                .map(|key| if *key == "Mod" { modifier } else { *key })
+                .collect();
+            row(t(item.label_key, cx), keyboard_shortcut(&keys, cx))
+        });
         sections.push(
             div()
                 .child(heading(t(group.title_key, cx)))

@@ -20,8 +20,9 @@ use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::gallery_field::GalleryField;
-use super::{response_json, s, GroupDialog};
+use super::{response_json, s, strings, GroupDialog};
 use crate::entity::actions::toast;
+use crate::entity::json::first_text;
 use crate::entity::modal::{confirm, Confirm};
 
 const DIALOG_ID: &str = "group-post-editor";
@@ -75,15 +76,11 @@ pub(super) fn delete_post(
     cx: &mut App,
 ) {
     let post_id = s(Some(post), "id").to_string();
-    let title = {
-        let own = s(Some(post), "title");
-        if own.is_empty() {
-            let name = s(group.read(cx).group.as_ref(), "name");
-            if name.is_empty() { "Group" } else { name }.to_string()
-        } else {
-            own.to_string()
-        }
-    };
+    let title = first_text([
+        s(Some(post), "title"),
+        s(group.read(cx).group.as_ref(), "name"),
+        "Group",
+    ]);
     let options = Confirm {
         title: t("dialog.group.modal.delete_group_post", cx).to_string(),
         description: title,
@@ -181,27 +178,13 @@ impl PostEditor {
                 .map(|rows| {
                     rows.iter()
                         .map(|r| {
-                            (
-                                s(Some(r), "id").to_string(),
-                                {
-                                    let name = s(Some(r), "name");
-                                    if name.is_empty() {
-                                        s(Some(r), "id")
-                                    } else {
-                                        name
-                                    }
-                                }
-                                .to_string(),
-                            )
+                            let id = s(Some(r), "id");
+                            (id.to_string(), first_text([s(Some(r), "name"), id]))
                         })
                         .collect()
                 })
                 .unwrap_or_default();
-            let name = s(g, "name");
-            (
-                if name.is_empty() { "Group" } else { name }.to_string(),
-                roles,
-            )
+            (first_text([s(g, "name"), "Group"]), roles)
         };
         let p = Some(post);
         let title = input_state("", s(p, "title"), window, cx);
@@ -231,15 +214,7 @@ impl PostEditor {
             },
             public: edit && s(p, "visibility") == "public",
             role_ids: if edit {
-                post.get("roleIds")
-                    .and_then(Value::as_array)
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(Value::as_str)
-                            .map(str::to_string)
-                            .collect()
-                    })
-                    .unwrap_or_default()
+                strings(p, "roleIds")
             } else {
                 Vec::new()
             },

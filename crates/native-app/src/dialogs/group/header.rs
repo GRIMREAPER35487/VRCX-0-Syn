@@ -61,7 +61,7 @@ fn compact_id(id: &str) -> String {
 
 /// One of the rail's metrics: a muted label over a medium value.
 fn rail_metric(label: SharedString, value: String, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     div()
         .min_w_0()
         .child(
@@ -148,8 +148,7 @@ fn action_menu(
     url: &str,
     cx: &App,
 ) -> AnyElement {
-    let status = d.action_status.clone();
-    let is = |name: &str| status == name;
+    let is = |name: &str| d.action_status == name;
     let group = d.group.as_ref();
     let is_private = s(group, "privacy") == "private";
     let item = |label: SharedString, glyph: &str| entity_action_item(label).icon(glyph.to_string());
@@ -428,11 +427,7 @@ pub(super) fn header(
     } else {
         image_url(raw_icon, 256, &endpoint)
     };
-    let preview_url = if raw_icon.is_empty() {
-        String::new()
-    } else {
-        image_url(raw_icon, 256, &endpoint)
-    };
+    let preview_url = icon_src.clone();
     let media = {
         let preview_title = title.clone();
         let has_icon = !icon_src.is_empty();
@@ -521,10 +516,8 @@ pub(super) fn header(
             "You".to_string()
         } else if v.owner_display_name != owner_id && !v.owner_display_name.is_empty() {
             v.owner_display_name.clone()
-        } else if !owner_id.is_empty() {
-            owner_id.clone()
         } else {
-            "Owner".to_string()
+            owner_id.clone()
         };
         let this = this.clone();
         div()
@@ -640,12 +633,13 @@ pub(super) fn header(
 
     // The verified and join state badges.
     let notable_join = !v.join_state.is_empty() && v.join_state != "open";
-    let badges = (b_verified(group) || notable_join).then(|| {
+    let verified = b_verified(group);
+    let badges = (verified || notable_join).then(|| {
         div()
             .flex()
             .flex_wrap()
             .gap(px(6.))
-            .when(b_verified(group), |el| {
+            .when(verified, |el| {
                 el.child(
                     Badge::new(t("dialog.group.tags.verified", cx)).variant(BadgeVariant::Outline),
                 )

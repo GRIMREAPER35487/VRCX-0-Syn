@@ -423,7 +423,8 @@ impl ModerationPage {
     /// Loads once signed in (after reading the saved type filters) and
     /// again for a new user or endpoint.
     fn on_session(&mut self, cx: &mut Context<Self>) {
-        if !self.session.read(cx).ready() || self.session.read(cx).preferences.is_null() {
+        let session = self.session.read(cx);
+        if !session.ready() || session.preferences.is_null() {
             return;
         }
         if !self.filters_ready {
@@ -772,18 +773,15 @@ impl ModerationPage {
             );
         }
 
-        let refresh = {
-            let page = page;
-            toolbar_refresh_button(
-                "mod-refresh",
-                self.load == Load::Running,
-                self.user_and_endpoint(cx).is_none(),
-                move |_, cx| {
-                    let _ = page.update(cx, |p, cx| p.refresh(cx));
-                },
-                cx,
-            )
-        };
+        let refresh = toolbar_refresh_button(
+            "mod-refresh",
+            self.load == Load::Running,
+            self.user_and_endpoint(cx).is_none(),
+            move |_, cx| {
+                let _ = page.update(cx, |p, cx| p.refresh(cx));
+            },
+            cx,
+        );
         let columns = table_column_visibility_menu("mod-columns", &self.table, cx);
 
         page_toolbar()

@@ -34,6 +34,9 @@ const GUTTER_COLLAPSED: f32 = 4.;
 const CONTENT_RADIUS: f32 = 10.;
 /// `ShellSidePanel`'s resizer.
 const SIDE_PANEL_RESIZER: f32 = 8.;
+/// The side panel's default width (before the config loads, and on a
+/// double click of its resizer).
+const DEFAULT_SIDE_WIDTH: f32 = 320.;
 /// `links` (`shared/constants/link.ts`).
 const LINK_GITHUB: &str = "https://github.com/Map1en/VRCX-0";
 const LINK_ISSUES: &str = "https://github.com/Map1en/VRCX-0/issues";
@@ -587,7 +590,7 @@ impl Render for Shell {
             let width = if s.right_sidebar_width >= 240. {
                 s.right_sidebar_width
             } else {
-                320.
+                DEFAULT_SIDE_WIDTH
             };
             (s.nav_collapsed, width)
         };
@@ -742,7 +745,7 @@ impl Render for Shell {
                             move |ev, _, cx| {
                                 if ev.click_count() == 2 {
                                     let _ = shell.update(cx, |shell, cx| {
-                                        shell.set_side_width(320., true, cx)
+                                        shell.set_side_width(DEFAULT_SIDE_WIDTH, true, cx)
                                     });
                                 }
                             }

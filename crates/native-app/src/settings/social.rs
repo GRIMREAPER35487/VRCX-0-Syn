@@ -48,21 +48,20 @@ fn normalize_minutes(raw: &str) -> i64 {
         .map(|(i, c)| i + c.len_utf8())
         .last()
         .unwrap_or(0);
-    match raw[..end].parse::<i64>() {
-        Ok(v) => v.clamp(1, MINUTES_PER_DAY),
-        Err(_) => 60,
-    }
+    raw[..end]
+        .parse::<i64>()
+        .map_or(60, |v| v.clamp(1, MINUTES_PER_DAY))
 }
 
 /// `localFavoriteFriendsGroups`.
 fn selected_groups(prefs: &Prefs, cx: &App) -> Vec<String> {
-    match prefs.json("localFavoriteFriendsGroups", cx) {
-        Some(Value::Array(items)) => items
-            .iter()
-            .filter_map(|v| v.as_str().map(str::to_string))
-            .collect(),
-        _ => Vec::new(),
-    }
+    let Some(Value::Array(items)) = prefs.json("localFavoriteFriendsGroups", cx) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect()
 }
 
 struct SocialTab {
@@ -103,6 +102,13 @@ impl SocialTab {
     }
 
     /// `onRecentActionCooldownMinutesBlur`.
+    /// Closes the picker and clears its search box.
+    fn reset_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        cx.notify();
+    }
+
     fn save_minutes(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let value = normalize_minutes(text);
         self.prefs.set_int("recentActionCooldownMinutes", value, cx);
@@ -219,9 +225,7 @@ impl SocialTab {
         .icon_end("chevrons-up-down")
         .on_click(cx.listener(|this, _, window, cx| {
             this.picker_open = !this.picker_open;
-            this.search
-                .update(cx, |input, cx| input.set_value("", window, cx));
-            cx.notify();
+            this.reset_picker(window, cx);
         }));
 
         let picker = open.then(|| {
@@ -269,9 +273,7 @@ impl SocialTab {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         set_feed_hidden(&id, true, &session, cx);
                         this.picker_open = false;
-                        this.search
-                            .update(cx, |input, cx| input.set_value("", window, cx));
-                        cx.notify();
+                        this.reset_picker(window, cx);
                     }))
             });
             div()

@@ -72,10 +72,7 @@ impl RenderOnce for ScrollArea {
             .read(cx)
             .clone();
         let thumb = theme(cx).palette().get("border");
-        let mut root = div()
-            .id(self.id)
-            .relative()
-            .border_color(theme(cx).palette().get("border"));
+        let mut root = div().id(self.id).relative().border_color(thumb);
         root.style().refine(&self.style);
         root.child(
             div()

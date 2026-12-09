@@ -557,9 +557,10 @@ impl RenderOnce for ToolbarFilterChips {
                 leading.label,
             ));
         }
-        for i in visible.iter().copied() {
+        let value = Rc::new(self.value.clone());
+        for i in visible {
             let on_change = self.on_change.clone();
-            let value = self.value.clone();
+            let value = value.clone();
             row = row.child(
                 chip(
                     ElementId::NamedChild(
@@ -751,8 +752,7 @@ impl RenderOnce for FilterTrigger {
             .h(px(32.))
             .min_w(px(160.))
             .max_w(px(224.))
-            .pl(px(8.))
-            .pr(px(8.))
+            .px(px(8.))
             .rounded(radius_lg())
             .border_1()
             .border_color(gpui::transparent_black())

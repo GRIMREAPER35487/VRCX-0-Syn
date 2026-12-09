@@ -15,6 +15,7 @@ use vrcx_0_native_kit::theme::theme;
 
 use super::model::{filter_active, next_filter_config, Config};
 use super::widget::{self, filter_strings, Updater};
+use crate::entity::json::strings;
 use crate::entity::location::Location;
 use crate::entity::user::affinity_badge;
 use crate::entity::{actions, friend_actions};
@@ -113,23 +114,14 @@ impl FeedWidget {
     }
 
     fn favorites_only(&self) -> bool {
-        self.config.get("favoritesOnly").and_then(|v| v.as_bool()) == Some(true)
+        flag(&self.config, "favoritesOnly")
     }
 
     fn key(&self, cx: &App) -> LoadKey {
         let s = self.session.read(cx);
         let favorites_only = self.favorites_only();
         let favorites = if favorites_only {
-            let selected: Vec<String> = s
-                .preferences
-                .get("localFavoriteFriendsGroups")
-                .and_then(|v| v.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_str().map(str::to_string))
-                        .collect()
-                })
-                .unwrap_or_default();
+            let selected = strings(Some(&s.preferences), "localFavoriteFriendsGroups");
             s.roster.grouped_favorite_ids(&selected)
         } else {
             Vec::new()
@@ -254,8 +246,10 @@ impl FeedWidget {
             self.favorites_only(),
             Box::new(|config| {
                 let mut next = config.clone();
-                let on = config.get("favoritesOnly").and_then(|v| v.as_bool()) == Some(true);
-                next.insert("favoritesOnly".into(), (!on).into());
+                next.insert(
+                    "favoritesOnly".into(),
+                    (!flag(config, "favoritesOnly")).into(),
+                );
                 next
             }),
         )
@@ -272,15 +266,14 @@ impl FeedWidget {
             );
         }
         entries.push(MenuEntry::Separator);
-        let show_type = config.get("showType").and_then(|v| v.as_bool()) == Some(true);
+        let show_type = flag(&config, "showType");
         entries.push(
             item(
                 t("dashboard.widget.config.show_type", cx).to_string(),
                 show_type,
                 Box::new(|config| {
                     let mut next = config.clone();
-                    let on = config.get("showType").and_then(|v| v.as_bool()) == Some(true);
-                    next.insert("showType".into(), (!on).into());
+                    next.insert("showType".into(), (!flag(config, "showType")).into());
                     next
                 }),
             )
@@ -295,19 +288,18 @@ impl FeedWidget {
 fn status_colour(status: &str, cx: &App) -> Option<Hsla> {
     let p = theme(cx).palette();
     let status = status.trim().to_lowercase();
-    let status = match status.as_str() {
-        "online" | "active" => "active",
-        "joinme" | "join me" => "join me",
-        "askme" | "ask me" => "ask me",
-        "busy" => "busy",
-        _ => return None,
-    };
-    Some(p.get(match status {
-        "join me" => "status-joinme",
-        "ask me" => "status-askme",
+    Some(p.get(match status.as_str() {
+        "online" | "active" => "status-online",
+        "joinme" | "join me" => "status-joinme",
+        "askme" | "ask me" => "status-askme",
         "busy" => "status-busy",
-        _ => "status-online",
+        _ => return None,
     }))
+}
+
+/// A config switch that is on.
+fn flag(config: &Config, key: &str) -> bool {
+    config.get(key).and_then(|v| v.as_bool()) == Some(true)
 }
 
 fn text_of(value: &Option<String>) -> &str {
@@ -466,7 +458,7 @@ impl Render for FeedWidget {
         let persistence_off = s.pref_bool("feedPersistenceDisabled", false);
         let favorites: std::collections::HashSet<String> = s.roster.favorites.clone();
         let user_ready = !s.user_id.is_empty();
-        let show_type = self.config.get("showType").and_then(|v| v.as_bool()) == Some(true);
+        let show_type = flag(&self.config, "showType");
 
         let mut actions_row: Vec<AnyElement> = Vec::new();
         if persistence_off {

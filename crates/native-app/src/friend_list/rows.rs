@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+use crate::entity::json::first_text;
 use crate::roster::{Friend, Kind, Presence, Section, Trust};
 
 /// `FRIEND_LIST_DEFAULT_SEARCH_FILTER_IDS`.
@@ -191,14 +192,10 @@ impl Extra {
             .or_else(|| record.get("friendNumber"))
             .map(parse_list_number)
             .unwrap_or(0);
-        let memo = {
-            let memo = text_of(record, "memo");
-            if memo.is_empty() {
-                text_of(record, "$memo")
-            } else {
-                memo
-            }
-        };
+        let memo = first_text([
+            text_of(record, "memo").as_str(),
+            text_of(record, "$memo").as_str(),
+        ]);
         Self {
             friend_number: number,
             trust_level: text_of(record, "$trustLevel"),
@@ -372,8 +369,8 @@ pub fn build_row(friend: &Friend, sources: &Sources) -> FriendRow {
             .trust_sort
             .unwrap_or_else(|| trust_sort_of(friend.trust)),
         languages: record.languages,
-        bio: bio.map_or(record.bio.clone(), |b| b.bio.clone()),
-        bio_links: bio.map_or(record.bio_links.clone(), |b| b.bio_links.clone()),
+        bio: bio.map_or(record.bio, |b| b.bio.clone()),
+        bio_links: bio.map_or(record.bio_links, |b| b.bio_links.clone()),
         note: record.note,
         memo: record.memo,
         date_joined: record.date_joined,
@@ -402,9 +399,8 @@ pub fn status_sort_rank(row: &FriendRow) -> u8 {
         "ask me" => 2,
         "busy" => 3,
         _ => match kind {
-            Some(Kind::Active) => 4,
+            Some(Kind::Active) | None => 4,
             Some(_) => 1,
-            None => 4,
         },
     }
 }
@@ -438,9 +434,6 @@ pub fn matches_search(
     memos: &HashMap<String, String>,
     notes: &HashMap<String, String>,
 ) -> bool {
-    if query.is_empty() {
-        return true;
-    }
     let query = query.trim();
     if query.is_empty() {
         return true;

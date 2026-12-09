@@ -13,7 +13,7 @@ use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, RemoteImage};
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::panels::{Combobox, ComboboxState, ToastKind};
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_xl, text, theme};
 
 use super::parts::call;
 use crate::entity::actions::toast;
@@ -514,13 +514,18 @@ fn inline_confirm(
         .into_any_element()
 }
 
+/// The Retry button's handler: reloads the dialog.
+fn reload_handler(
+    this: &Entity<GroupModerationDialog>,
+) -> impl Fn(&mut Window, &mut App) + 'static {
+    let this = this.clone();
+    move |window: &mut Window, cx: &mut App| this.update(cx, |d, cx| d.reload(window, cx))
+}
+
 impl GroupModerationDialog {
     fn kick_list(&self, this: &Entity<Self>, window: &mut Window, cx: &mut App) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let retry = {
-            let this = this.clone();
-            move |window: &mut Window, cx: &mut App| this.update(cx, |d, cx| d.reload(window, cx))
-        };
+        let retry = reload_handler(this);
         let member = t("dialog.user.group_moderation.member", cx);
         let endpoint = self.session.read(cx).endpoint.clone();
         let body: AnyElement = match &self.status {
@@ -628,10 +633,7 @@ impl GroupModerationDialog {
     fn ban_section(&self, this: &Entity<Self>, cx: &App) -> AnyElement {
         let p = theme(cx).palette().clone();
         let can_use = self.status == Status::Ready;
-        let retry = {
-            let this = this.clone();
-            move |window: &mut Window, cx: &mut App| this.update(cx, |d, cx| d.reload(window, cx))
-        };
+        let retry = reload_handler(this);
         let selected = self.selected_ban(cx).cloned();
         let panel: AnyElement = match &self.status {
             Status::Running => loading_panel(self.loading_visible, 72., cx),
@@ -855,7 +857,7 @@ fn dialog_footer(state: &Entity<GroupModerationDialog>, cx: &App) -> AnyElement 
         .border_t_1()
         .border_color(p.get("border"))
         .bg(p.alpha("muted", 40.))
-        .rounded_b(radius_xl_())
+        .rounded_b(radius_xl())
         .child(
             Button::new(
                 "user-group-moderation-detailed",
@@ -877,10 +879,6 @@ fn dialog_footer(state: &Entity<GroupModerationDialog>, cx: &App) -> AnyElement 
             }),
         )
         .into_any_element()
-}
-
-fn radius_xl_() -> gpui::Pixels {
-    vrcx_0_native_kit::theme::radius_xl()
 }
 
 /// Opens the dialog for the dialog's user (`groupQuickModerationOpen`).

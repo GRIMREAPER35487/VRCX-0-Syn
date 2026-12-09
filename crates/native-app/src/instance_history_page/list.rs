@@ -28,8 +28,6 @@ use crate::entity::location::Location;
 use crate::entity::text::date_prefs;
 use crate::session::Session;
 
-/// `HEADER_ENTRY_HEIGHT`.
-const HEADER_HEIGHT: f32 = 28.;
 /// `DAY_GROUPING_MIN_ROWS_PER_DAY`.
 const DAY_GROUPING_MIN_ROWS_PER_DAY: f32 = 2.;
 const EMPTY_VALUE: &str = "\u{2014}";
@@ -182,14 +180,10 @@ impl InstanceHistoryPage {
         let mut keys: Vec<String> = Vec::new();
         let mut last_label = String::new();
         for (index, row) in rows.iter().enumerate() {
-            let label = if grouped {
-                if grouping == Grouping::Month {
-                    month_label(row, &prefs)
-                } else {
-                    day_label(row, &prefs)
-                }
-            } else {
-                String::new()
+            let label = match grouping {
+                Grouping::None => String::new(),
+                Grouping::Month => month_label(row, &prefs),
+                Grouping::Day => day_label(row, &prefs),
             };
             if grouped && label != last_label {
                 keys.push(format!("header:{label}:{index}"));
@@ -321,7 +315,6 @@ impl InstanceHistoryPage {
                     .text_color(muted)
                     .child(label.to_uppercase())
             }));
-        let _ = HEADER_HEIGHT;
         div()
             .flex()
             .flex_col()

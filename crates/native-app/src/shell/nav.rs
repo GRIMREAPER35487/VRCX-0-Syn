@@ -48,6 +48,33 @@ fn shortcut_entries(items: &[MenuItem]) -> Vec<&Entry> {
         .collect()
 }
 
+/// `row` with a shortcut hint badge laid over its right end.
+fn with_badge(
+    row: impl IntoElement,
+    top: f32,
+    keys: impl Into<SharedString>,
+    cx: &App,
+) -> AnyElement {
+    div()
+        .relative()
+        .w_full()
+        .child(row)
+        .child(
+            div()
+                .absolute()
+                .top(px(top))
+                .right(px(4.))
+                .child(crate::dialogs::shortcuts::shortcut_key(keys, cx)),
+        )
+        .into_any_element()
+}
+
+/// Whether a row reserves the right-end action slot (`(isDashboardEntry ||
+/// isToolEntry) && 'pr-8'`, `showShortcut && 'pr-8'`).
+fn has_action_slot(key: &str, hint: Option<usize>) -> bool {
+    dashboard_id(key).is_some() || is_tool_key(key) || hint.is_some()
+}
+
 /// The `…` trigger of a dashboard or tool row (`SidebarMenuAction`
 /// `showOnHover`, `size-5`).
 #[derive(IntoElement)]
@@ -249,21 +276,8 @@ impl Shell {
                   cx: &App| {
                 // `ShortcutKeyboardHint` takes the place of the `...` action.
                 if let Some(position) = hint {
-                    return div()
-                        .relative()
-                        .w_full()
-                        .child(button)
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(if compact { 4. } else { 6. }))
-                                .right(px(4.))
-                                .child(crate::dialogs::shortcuts::shortcut_key(
-                                    position.to_string(),
-                                    cx,
-                                )),
-                        )
-                        .into_any_element();
+                    let top = if compact { 4. } else { 6. };
+                    return with_badge(button, top, position.to_string(), cx);
                 }
                 if dashboard_id(key).is_none() && !is_tool_key(key) {
                     return button;
@@ -304,9 +318,7 @@ impl Shell {
                 MenuItem::Entry(entry) => {
                     let hint = hints.then(|| positions.get(&entry.key).copied()).flatten();
                     // `(isDashboardEntry || isToolEntry) && 'pr-8'`, `showShortcut && 'pr-8'`.
-                    let slot = dashboard_id(&entry.key).is_some()
-                        || is_tool_key(&entry.key)
-                        || hint.is_some();
+                    let slot = has_action_slot(&entry.key, hint);
                     let button =
                         SidebarMenuButton::new(("nav", i), entry.icon.clone(), label(entry, cx))
                             .active(route.as_ref() == entry.key)
@@ -387,9 +399,7 @@ impl Shell {
                         let subs = children.iter().enumerate().map(|(j, child)| {
                             let ix = i * 100 + j;
                             let hint = hints.then(|| positions.get(&child.key).copied()).flatten();
-                            let slot = dashboard_id(&child.key).is_some()
-                                || is_tool_key(&child.key)
-                                || hint.is_some();
+                            let slot = has_action_slot(&child.key, hint);
                             let sub_button = SidebarMenuSubButton::new(
                                 ("nav-sub", ix),
                                 child.icon.clone(),
@@ -423,18 +433,7 @@ impl Shell {
                         .flatten();
                     let folder = sidebar_folder(button, sub);
                     let folder = match range {
-                        Some(range) => div()
-                            .relative()
-                            .w_full()
-                            .child(folder)
-                            .child(
-                                div()
-                                    .absolute()
-                                    .top(px(6.))
-                                    .right(px(4.))
-                                    .child(crate::dialogs::shortcuts::shortcut_key(range, cx)),
-                            )
-                            .into_any_element(),
+                        Some(range) => with_badge(folder, 6., range, cx),
                         None => folder.into_any_element(),
                     };
                     let r = row.clone();
@@ -465,18 +464,7 @@ impl Shell {
             if !hints {
                 return button;
             }
-            div()
-                .relative()
-                .w_full()
-                .child(button)
-                .child(
-                    div()
-                        .absolute()
-                        .top(px(6.))
-                        .right(px(4.))
-                        .child(crate::dialogs::shortcuts::shortcut_key(keys, cx)),
-                )
-                .into_any_element()
+            with_badge(button, 6., keys, cx)
         };
         let settings_button =
             SidebarMenuButton::new("nav-settings", "settings", t("nav_tooltip.settings", cx))

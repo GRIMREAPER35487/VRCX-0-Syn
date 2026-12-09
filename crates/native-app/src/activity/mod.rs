@@ -398,20 +398,20 @@ impl ActivityPage {
                     move |_, _, cx| back_this.update(cx, |page, cx| page.previous_window(cx)),
                 ));
             }
-            let value = match (&self.window_override, &self.view) {
-                (Some(w), view) => {
-                    let (from, to) = window_date_range(
-                        w,
-                        view.as_ref()
-                            .map_or_else(utc_offset_minutes, |v| v.utc_offset_minutes),
-                    );
-                    DateTimeRangeValue {
-                        from: Some(from),
-                        to: Some(to),
-                    }
-                }
-                _ => DateTimeRangeValue::default(),
-            };
+            let value =
+                self.window_override
+                    .as_ref()
+                    .map_or_else(DateTimeRangeValue::default, |w| {
+                        let offset = self
+                            .view
+                            .as_ref()
+                            .map_or_else(utc_offset_minutes, |v| v.utc_offset_minutes);
+                        let (from, to) = window_date_range(w, offset);
+                        DateTimeRangeValue {
+                            from: Some(from),
+                            to: Some(to),
+                        }
+                    });
             views = views.child(self.picker(
                 "act-window-range",
                 value,

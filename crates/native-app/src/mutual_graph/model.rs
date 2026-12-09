@@ -469,10 +469,11 @@ pub fn apply_view_filters(
         links = keep_links_between(&links, &kept);
     }
 
-    let mut remap: HashMap<usize, usize> = HashMap::new();
-    for (new, old) in nodes.iter().enumerate() {
-        remap.insert(*old, new);
-    }
+    let remap: HashMap<usize, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(new, old)| (*old, new))
+        .collect();
     let graph = Graph {
         nodes: nodes.iter().map(|n| base.nodes[*n].clone()).collect(),
         links: links.iter().map(|(s, t)| (remap[s], remap[t])).collect(),

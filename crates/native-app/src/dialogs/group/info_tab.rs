@@ -20,6 +20,7 @@ use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::{s, strings, GroupDialog};
 use crate::entity::actions::{image_preview, open_user};
+use crate::entity::json::first_text;
 use crate::entity::text::{date_prefs, translatable_text, Density};
 use crate::entity::user::image_url;
 
@@ -30,7 +31,7 @@ fn section(
     body: impl IntoElement,
     cx: &App,
 ) -> Div {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     div()
         .flex()
         .flex_col()
@@ -74,7 +75,7 @@ fn expandable(
     size: f32,
     cx: &App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     let expanded = d.expanded.contains(key);
     let long = text.chars().count() > lines * 64 || text.lines().count() > lines;
     let this = this.clone();
@@ -153,20 +154,13 @@ fn text_section(
 /// `announcementUserId` / `announcementUserLabel` for `author` or `editor`.
 fn announcement_user(announcement: &Value, key: &str) -> (String, String) {
     let nested = announcement.get(key).filter(|n| n.is_object());
-    let first = |values: Vec<&str>| {
-        values
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or("")
-            .to_string()
-    };
-    let id = first(vec![
+    let id = first_text([
         s(Some(announcement), &format!("{key}Id")),
         s(Some(announcement), &format!("{key}UserId")),
         s(nested, "id"),
         s(nested, "userId"),
     ]);
-    let label = first(vec![
+    let label = first_text([
         s(Some(announcement), &format!("{key}DisplayName")),
         s(Some(announcement), &format!("{key}Name")),
         s(Some(announcement), &format!("{key}Username")),
@@ -184,7 +178,7 @@ fn user_button(
     label: SharedString,
     cx: &App,
 ) -> Option<AnyElement> {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     let name = if name.is_empty() {
         d.session
             .read(cx)
@@ -242,15 +236,7 @@ fn announcement_section(
             own.to_string()
         }
     };
-    let entity_id = {
-        let own = s(a, "id");
-        if own.is_empty() {
-            s(d.group.as_ref(), "id")
-        } else {
-            own
-        }
-        .to_string()
-    };
+    let entity_id = first_text([s(a, "id"), s(d.group.as_ref(), "id")]);
     let parts = translatable_text(
         "group-dialog-announcement-translation",
         s(a, "text"),
@@ -292,14 +278,13 @@ fn announcement_section(
         .group
         .as_ref()
         .and_then(|g| g.get("roles"))
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .and_then(Value::as_array);
     let role_names: Vec<String> = role_ids
         .iter()
         .map(|id| {
             roles
-                .iter()
+                .into_iter()
+                .flatten()
                 .find(|r| s(Some(r), "id") == id)
                 .map(|r| {
                     let name = s(Some(r), "name");
@@ -602,21 +587,14 @@ pub(super) fn info_tab(
 
     // The basics.
     let mut grid = EntityInfoGrid::new("group-dialog-basics");
-    let created = {
-        let own = s(group, "createdAt");
-        if own.is_empty() {
-            s(group, "created_at")
-        } else {
-            own
-        }
-    };
+    let created = first_text([s(group, "createdAt"), s(group, "created_at")]);
     if !created.is_empty() {
         grid = grid.block(
             EntityInfoBlock::new(
                 "group-dialog-created-at",
                 t("dialog.group.info.created_at", cx),
             )
-            .value(date(created)),
+            .value(date(&created)),
         );
     }
     if let Some(last) = d.previous.first().map(|r| date(&r.created_at)) {

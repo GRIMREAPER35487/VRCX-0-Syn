@@ -24,6 +24,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_xl, text, theme, Palette};
 
 use crate::entity::actions::toast;
+use crate::entity::json;
 use crate::entity::AppSession;
 use crate::session::Session;
 
@@ -73,8 +74,7 @@ pub fn parse_presets(raw: &str) -> Vec<Preset> {
         .iter()
         .take(MAX_PRESETS)
         .map(|item| Preset {
-            status: normalize_status(item.get("status").and_then(Value::as_str).unwrap_or(""))
-                .to_string(),
+            status: normalize_status(json::s(Some(item), "status")).to_string(),
             description: item
                 .get("statusDescription")
                 .map(|d| d.as_str().unwrap_or("").to_string()),
@@ -248,11 +248,10 @@ impl SocialStatusDialog {
     fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (status, description, history, moderator) = {
             let user = &session.read(cx).current_user;
-            let status =
-                match normalize_status(user.get("status").and_then(Value::as_str).unwrap_or("")) {
-                    "" => "active",
-                    s => s,
-                };
+            let status = match normalize_status(json::s(Some(user), "status")) {
+                "" => "active",
+                s => s,
+            };
             let description: String = user
                 .get("statusDescription")
                 .and_then(Value::as_str)
@@ -356,8 +355,8 @@ impl SocialStatusDialog {
         };
         if self.presets.iter().any(|p| {
             p.status == preset.status
-                && p.description.clone().unwrap_or_default()
-                    == preset.description.clone().unwrap_or_default()
+                && p.description.as_deref().unwrap_or_default()
+                    == preset.description.as_deref().unwrap_or_default()
         }) {
             toast(
                 ToastKind::Info,
@@ -593,7 +592,7 @@ impl Render for SocialStatusDialog {
             };
             let shown: String = preset
                 .description
-                .clone()
+                .as_deref()
                 .unwrap_or_default()
                 .chars()
                 .take(DESCRIPTION_MAX)

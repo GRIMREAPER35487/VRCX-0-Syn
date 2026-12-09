@@ -281,14 +281,12 @@ impl GroupDialog {
         cx: &mut Context<Self>,
     ) -> Self {
         let sub = cx.observe(&session, |_, _, cx| cx.notify());
-        let tab = {
-            let last = LAST_TAB.lock().map(|t| t.clone()).unwrap_or_default();
-            if last.is_empty() {
-                "overview".to_string()
-            } else {
-                last
-            }
-        };
+        let tab = LAST_TAB
+            .lock()
+            .map(|t| t.clone())
+            .ok()
+            .filter(|last| !last.is_empty())
+            .unwrap_or_else(|| "overview".to_string());
         let mut this = Self {
             session,
             group_id,
@@ -484,30 +482,24 @@ impl GroupDialog {
         let join_state = s(group, "joinState").to_lowercase();
         let visibility = s(my_member, "visibility");
         let owner_display_name = {
-            let nested = group
-                .and_then(|g| g.get("owner"))
-                .filter(|o| o.is_object())
-                .map(|o| s(Some(o), "displayName").to_string())
-                .unwrap_or_default();
-            let friend = self
-                .session
-                .read(cx)
+            let nested = s(
+                group.and_then(|g| g.get("owner")).filter(|o| o.is_object()),
+                "displayName",
+            );
+            let session = self.session.read(cx);
+            let friend = session
                 .roster
                 .friends
                 .get(owner_id)
-                .map(|f| f.display_name.trim().to_string())
-                .unwrap_or_default();
-            [
-                s(group, "ownerDisplayName").to_string(),
-                s(group, "ownerName").to_string(),
+                .map_or("", |f| f.display_name.as_str());
+            crate::entity::json::first_text([
+                s(group, "ownerDisplayName"),
+                s(group, "ownerName"),
                 nested,
-                self.owner_profile_name.clone(),
+                &self.owner_profile_name,
                 friend,
-                owner_id.to_string(),
-            ]
-            .into_iter()
-            .find(|v| !v.is_empty())
-            .unwrap_or_default()
+                owner_id,
+            ])
         };
         let member_count = num(group, "memberCount");
         let has =

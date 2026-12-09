@@ -18,6 +18,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::changelog_model::{format_release_display_version, ReleaseChannel};
 use super::current_version;
+use crate::backend::Backend;
 use crate::dialogs::host::{self, DialogSpec};
 use crate::dialogs::settings_integration_ui::footer;
 use crate::entity::AppSession;
@@ -56,6 +57,21 @@ pub fn open(window: &mut Window, cx: &mut App) {
         window,
         cx,
     );
+}
+
+/// The signed-in session's backend.
+fn session_backend(cx: &App) -> Option<Backend> {
+    cx.try_global::<AppSession>()
+        .and_then(|s| s.0.read(cx).backend.clone())
+}
+
+/// `text || '-'`.
+fn or_dash(text: String) -> String {
+    if text.is_empty() {
+        "-".into()
+    } else {
+        text
+    }
 }
 
 fn channel_key(channel: ReleaseChannel) -> &'static str {
@@ -193,16 +209,11 @@ impl UpdaterDialog {
         let Some(release) = &self.latest_release else {
             return "-".into();
         };
-        let text = if !release.display_version.is_empty() {
-            release.display_version.clone()
-        } else {
+        or_dash(if release.display_version.is_empty() {
             format_release_display_version(&release.canonical_version)
-        };
-        if text.is_empty() {
-            "-".into()
         } else {
-            text
-        }
+            release.display_version.clone()
+        })
     }
 
     fn show_download_progress(&self, cx: &App) -> bool {
@@ -248,10 +259,7 @@ impl UpdaterDialog {
             t("message.vrcx_updater.checking_update_state", cx).to_string()
         };
         cx.notify();
-        let backend = cx
-            .try_global::<AppSession>()
-            .and_then(|s| s.0.read(cx).backend.clone());
-        let Some(backend) = backend else {
+        let Some(backend) = session_backend(cx) else {
             self.loading = false;
             return;
         };
@@ -274,13 +282,13 @@ impl UpdaterDialog {
                 d.loading = false;
                 let failed = || t("message.vrcx_updater.failed_to_load_update_releases", cx);
                 match result {
-                    Ok((Some(error), _, _)) => {
+                    Ok((Some(error), _, _)) | Err(error) => {
                         if known.is_none() {
                             d.detail = user_facing_error(&error, &failed());
                         }
                     }
                     Ok((None, release, has_update)) => {
-                        d.has_newer_release = if changing { false } else { has_update };
+                        d.has_newer_release = !changing && has_update;
                         d.detail = if release.is_some() {
                             String::new()
                         } else if changing {
@@ -291,11 +299,6 @@ impl UpdaterDialog {
                             t("message.vrcx_updater.no_releases_found", cx).to_string()
                         };
                         d.latest_release = release;
-                    }
-                    Err(error) => {
-                        if known.is_none() {
-                            d.detail = user_facing_error(&error, &failed());
-                        }
                     }
                 }
                 cx.notify();
@@ -320,10 +323,7 @@ impl UpdaterDialog {
         if !release.tauri || !self.can_install(cx) {
             return;
         }
-        let backend = cx
-            .try_global::<AppSession>()
-            .and_then(|s| s.0.read(cx).backend.clone());
-        let Some(backend) = backend else {
+        let Some(backend) = session_backend(cx) else {
             return;
         };
         self.downloading = true;
@@ -363,14 +363,7 @@ impl Render for UpdaterDialog {
         let this = cx.entity();
         let changing = self.is_changing_channel();
         let up_to_date = self.is_up_to_date();
-        let current_text = {
-            let text = format_release_display_version(&current_version());
-            if text.is_empty() {
-                "-".to_string()
-            } else {
-                text
-            }
-        };
+        let current_text = or_dash(format_release_display_version(&current_version()));
         let latest_text = self.latest_version_text();
         let show_progress = self.show_download_progress(cx);
         let progress = if self.has_matching_download(cx) {

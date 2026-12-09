@@ -160,11 +160,8 @@ pub fn font_fallbacks() -> Option<gpui::FontFallbacks> {
 /// The UI font with its fallbacks and kerning, for `.font(app_font(cx))`
 /// on a root element (replaces `.font_family(FONT)` +
 /// `.font_features(text_features(&[]))`).
-pub fn app_font(cx: &App) -> gpui::Font {
-    let mut f = gpui::font(font_family(cx));
-    f.features = text_features(&[]);
-    f.fallbacks = font_fallbacks();
-    f
+pub fn app_font(_cx: &App) -> gpui::Font {
+    current_font()
 }
 
 /// [`app_font`] without an `App`, for text measuring (`shape_line`).

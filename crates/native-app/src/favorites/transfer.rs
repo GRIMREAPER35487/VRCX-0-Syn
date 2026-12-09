@@ -244,25 +244,20 @@ pub fn has_online_conflict(
     remote_by_entity: &HashMap<String, RemoteFavorite>,
 ) -> bool {
     selected.iter().any(|item| {
-        if !remote_by_entity.contains_key(&item.id) {
-            return false;
-        }
-        !(selected_source == Source::Remote && item.group_key == selected_group_key)
+        remote_by_entity.contains_key(&item.id)
+            && !(selected_source == Source::Remote && item.group_key == selected_group_key)
     })
 }
 
 /// `filterFavoriteTransferTargetsForOnlineUniqueness`.
 pub fn filter_for_online_uniqueness(
-    targets: Vec<GroupView>,
+    mut targets: Vec<GroupView>,
     has_online_conflict: bool,
 ) -> Vec<GroupView> {
-    if !has_online_conflict {
-        return targets;
+    if has_online_conflict {
+        targets.retain(|t| t.source != Source::Remote);
     }
     targets
-        .into_iter()
-        .filter(|t| t.source != Source::Remote)
-        .collect()
 }
 
 /// `buildFavoriteCopyTargets`.

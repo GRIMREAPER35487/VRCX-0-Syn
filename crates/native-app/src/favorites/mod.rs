@@ -287,8 +287,7 @@ impl FavoritesPage {
     /// selection and the list consistent with them.
     pub(crate) fn rebuild(&mut self, cx: &mut Context<Self>) {
         {
-            let session = self.session.clone();
-            let s = session.read(cx);
+            let s = self.session.read(cx);
             let tr = Self::translate(cx);
             let ctx = Ctx {
                 kind: self.kind,

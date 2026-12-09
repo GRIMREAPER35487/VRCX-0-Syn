@@ -17,6 +17,15 @@ fn first_text(values: &[Option<&Value>]) -> String {
         .to_string()
 }
 
+/// A blank text reads as a dash.
+fn or_dash(text: String) -> String {
+    if text.is_empty() {
+        "—".to_string()
+    } else {
+        text
+    }
+}
+
 fn record(value: &Value) -> Option<&Value> {
     value.is_object().then_some(value)
 }
@@ -40,7 +49,7 @@ pub fn row_label(row: &Value) -> String {
             other => other.to_string(),
         };
     }
-    let label = first_text(&[
+    or_dash(first_text(&[
         row.get("user").and_then(|u| u.get("displayName")),
         row.get("displayName"),
         row.get("targetDisplayName"),
@@ -49,12 +58,7 @@ pub fn row_label(row: &Value) -> String {
         row.get("targetUserId"),
         row.get("actorId"),
         row.get("id"),
-    ]);
-    if label.is_empty() {
-        "—".to_string()
-    } else {
-        label
-    }
+    ]))
 }
 
 /// `moderationRowRoleIds`.
@@ -92,18 +96,13 @@ pub fn row_roles(row: &Value, group: &Value) -> String {
 
 /// `moderationRowStatus`.
 pub fn row_status(row: &Value) -> String {
-    let status = first_text(&[
+    or_dash(first_text(&[
         row.get("action"),
         row.get("eventType"),
         row.get("type"),
         row.get("membershipStatus"),
         row.get("visibility"),
-    ]);
-    if status.is_empty() {
-        "—".to_string()
-    } else {
-        status
-    }
+    ]))
 }
 
 /// `GroupModerationStatusTone`.
@@ -550,14 +549,12 @@ pub fn filter_logs<'a>(rows: &'a [Value], search: &str) -> Vec<&'a Value> {
 /// `groupAuditLogUserName`.
 pub fn log_user_name(rows: &[Value], user_id: &str) -> String {
     rows.iter()
-        .find(|row| {
-            row.get("actorId").and_then(Value::as_str) == Some(user_id)
-                && row
-                    .get("actorDisplayName")
-                    .and_then(Value::as_str)
-                    .is_some_and(|n| !n.is_empty())
+        .filter(|row| row.get("actorId").and_then(Value::as_str) == Some(user_id))
+        .find_map(|row| {
+            row.get("actorDisplayName")
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())
         })
-        .and_then(|row| row.get("actorDisplayName").and_then(Value::as_str))
         .unwrap_or(user_id)
         .to_string()
 }

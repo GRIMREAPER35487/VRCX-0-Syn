@@ -157,10 +157,7 @@ impl NotificationsPage {
                         }
                     }
                     other => {
-                        let message = match other {
-                            Some(Err(m)) => m,
-                            _ => String::new(),
-                        };
+                        let message = other.and_then(Result::err).unwrap_or_default();
                         toast(
                             ToastKind::Error,
                             error_text(
@@ -225,10 +222,7 @@ impl NotificationsPage {
                     ),
                     Some(Ok(_)) => {}
                     other => {
-                        let message = match other {
-                            Some(Err(m)) => m,
-                            _ => String::new(),
-                        };
+                        let message = other.and_then(Result::err).unwrap_or_default();
                         toast(
                             ToastKind::Error,
                             error_text(
@@ -483,12 +477,19 @@ impl NotificationsPage {
     }
 }
 
+fn sender_or_this_user(row: &Row) -> String {
+    if row.sender_username.is_empty() {
+        "this user".to_string()
+    } else {
+        row.sender_username.clone()
+    }
+}
+
 fn confirm_options(
     title: String,
     description: String,
     confirm_text: String,
     destructive: bool,
-    _cx: &App,
 ) -> Confirm {
     Confirm {
         title,
@@ -533,7 +534,6 @@ pub(super) fn delete_notification(
         .to_string(),
         t("common.actions.delete", cx).to_string(),
         true,
-        cx,
     );
     confirm(
         options,
@@ -549,11 +549,7 @@ pub(super) fn delete_notification(
 
 /// `acceptFriendRequest`.
 pub(super) fn accept_friend_request(page: &Page, row: Rc<Row>, window: &mut Window, cx: &mut App) {
-    let name = if row.sender_username.is_empty() {
-        "this user".to_string()
-    } else {
-        row.sender_username.clone()
-    };
+    let name = sender_or_this_user(&row);
     let description = format!(
         "{} {}",
         t_with(
@@ -571,7 +567,6 @@ pub(super) fn accept_friend_request(page: &Page, row: Rc<Row>, window: &mut Wind
         description,
         String::new(),
         false,
-        cx,
     );
     let page = page.clone();
     confirm(
@@ -613,7 +608,6 @@ pub(super) fn hide_notification(
             .to_string(),
             t("view.notifications.modal.ignore", cx).to_string(),
             false,
-            cx,
         )
     } else {
         let value = type_label(&row.r#type, cx);
@@ -633,7 +627,6 @@ pub(super) fn hide_notification(
             ),
             t("view.notifications.modal.decline", cx).to_string(),
             true,
-            cx,
         )
     };
     confirm(
@@ -685,11 +678,7 @@ pub(super) fn accept_request_invite(page: &Page, row: Rc<Row>, window: &mut Wind
         );
         return toast(ToastKind::Error, text, cx);
     }
-    let name = if row.sender_username.is_empty() {
-        "this user".to_string()
-    } else {
-        row.sender_username.clone()
-    };
+    let name = sender_or_this_user(&row);
     let description = format!(
         "{} {}",
         t_with(
@@ -704,7 +693,6 @@ pub(super) fn accept_request_invite(page: &Page, row: Rc<Row>, window: &mut Wind
         description,
         String::new(),
         false,
-        cx,
     );
     let page = page.clone();
     confirm(

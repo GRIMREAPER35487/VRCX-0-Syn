@@ -84,12 +84,7 @@ impl GRow {
 
 /// JS truthiness of a record field.
 fn truthy(v: Option<&Value>) -> bool {
-    match v {
-        None | Some(Value::Null) | Some(Value::Bool(false)) => false,
-        Some(Value::String(s)) => !s.is_empty(),
-        Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.),
-        Some(_) => true,
-    }
+    v.is_some_and(crate::entity::json::truthy)
 }
 
 /// The first non-blank string at any of `pointers`.
@@ -130,25 +125,25 @@ pub(crate) fn instance_location(v: &Value) -> String {
 #[allow(clippy::let_and_return)]
 fn instance_group_id(v: &Value) -> String {
     let parsed = Place::parse(&instance_location(v)).group_id;
-    let candidates = [
-        first_text(v, &["/group/groupId"]),
-        first_text(v, &["/group/id"]),
-        first_text(v, &["/instance/group/groupId"]),
-        first_text(v, &["/instance/group/id"]),
-        first_text(v, &["/groupId"]),
-        first_text(v, &["/group_id"]),
-        first_text(v, &["/instance/groupId"]),
-        first_text(v, &["/instance/group_id"]),
-        first_text(v, &["/ownerId"]),
-        first_text(v, &["/owner_id"]),
-        first_text(v, &["/instance/ownerId"]),
-        first_text(v, &["/instance/owner_id"]),
-        Some(parsed.trim()),
+    const POINTERS: [&str; 12] = [
+        "/group/groupId",
+        "/group/id",
+        "/instance/group/groupId",
+        "/instance/group/id",
+        "/groupId",
+        "/group_id",
+        "/instance/groupId",
+        "/instance/group_id",
+        "/ownerId",
+        "/owner_id",
+        "/instance/ownerId",
+        "/instance/owner_id",
     ];
     // Bound first: the tail expression would outlive `parsed`.
-    let id = candidates
-        .into_iter()
-        .flatten()
+    let id = POINTERS
+        .iter()
+        .filter_map(|p| first_text(v, &[*p]))
+        .chain(Some(parsed.trim()))
         .find(|id| id.starts_with("grp_"))
         .unwrap_or("")
         .to_string();
@@ -187,28 +182,27 @@ fn group_name(v: Option<&Value>, group_id: &str) -> String {
 /// `resolveGroupIconUrl`.
 fn group_icon(v: &Value) -> String {
     let group = if truthy(v.pointer("/group")) {
-        "/group"
+        Some("/group")
     } else if truthy(v.pointer("/instance/group")) {
-        "/instance/group"
+        Some("/instance/group")
     } else {
-        ""
+        None
     };
-    let mut pointers: Vec<String> = [
-        "iconUrl",
-        "icon",
-        "thumbnailUrl",
-        "thumbnailImageUrl",
-        "imageUrl",
-        "image_url",
-        "bannerUrl",
-        "bannerImageUrl",
-    ]
-    .iter()
-    .map(|k| format!("{group}/{k}"))
-    .collect();
-    if group.is_empty() {
-        pointers.clear();
-    }
+    let mut pointers: Vec<String> = group.map_or_else(Vec::new, |group| {
+        [
+            "iconUrl",
+            "icon",
+            "thumbnailUrl",
+            "thumbnailImageUrl",
+            "imageUrl",
+            "image_url",
+            "bannerUrl",
+            "bannerImageUrl",
+        ]
+        .iter()
+        .map(|k| format!("{group}/{k}"))
+        .collect()
+    });
     for prefix in ["", "/instance"] {
         for k in [
             "groupIconUrl",

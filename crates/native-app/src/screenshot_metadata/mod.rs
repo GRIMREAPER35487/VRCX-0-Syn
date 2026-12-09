@@ -126,14 +126,7 @@ impl Selection {
     /// `toggleSelectAll`.
     pub fn toggle_all(&mut self, keys: &[String]) {
         if self.all_selected(keys) {
-            let open: HashSet<&String> = keys.iter().collect();
-            let kept = self
-                .paths
-                .iter()
-                .filter(|p| !open.contains(p))
-                .cloned()
-                .collect();
-            self.rebuild(kept);
+            self.remove(keys);
             self.last = None;
             return;
         }
@@ -644,11 +637,7 @@ impl ScreenshotMetadataPage {
         }
         if mods.control || mods.platform {
             if key == "c" && !mods.alt {
-                if mods.shift {
-                    self.copy_print(cx);
-                } else {
-                    self.copy_image(cx);
-                }
+                self.copy_shortcut(mods.shift, cx);
             }
             return;
         }
@@ -681,11 +670,7 @@ impl ScreenshotMetadataPage {
         let mods = event.keystroke.modifiers;
         if mods.control || mods.platform {
             if key == "c" && !mods.alt {
-                if mods.shift {
-                    self.copy_print(cx);
-                } else {
-                    self.copy_image(cx);
-                }
+                self.copy_shortcut(mods.shift, cx);
                 return true;
             }
             return false;
@@ -700,6 +685,15 @@ impl ScreenshotMetadataPage {
             _ => return false,
         }
         true
+    }
+
+    /// `Ctrl+C` copies the image, `Ctrl+Shift+C` the print.
+    fn copy_shortcut(&mut self, print: bool, cx: &mut Context<Self>) {
+        if print {
+            self.copy_print(cx);
+        } else {
+            self.copy_image(cx);
+        }
     }
 
     /// `useClearSelectionOnEscape`.

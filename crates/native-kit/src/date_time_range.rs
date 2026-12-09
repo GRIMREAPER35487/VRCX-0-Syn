@@ -309,7 +309,6 @@ impl<T: Expandable> RenderOnce for DateTimeRangePicker<T> {
         let value = self.value;
         let format: FormatFn = self
             .format
-            .clone()
             .unwrap_or_else(|| Rc::new(|d: NaiveDateTime| d.format("%Y-%m-%d %H:%M").to_string()));
         let trigger_label: SharedString = match value.from {
             None => self.labels.placeholder.clone(),
@@ -348,8 +347,8 @@ impl<T: Expandable> RenderOnce for DateTimeRangePicker<T> {
             open: state.read(cx).open.clone(),
         };
 
-        let labels = self.labels.clone();
-        let on_change = self.on_change.clone();
+        let labels = self.labels;
+        let on_change = self.on_change;
         Popover::new(self.id, trigger)
             .fit()
             .flush()

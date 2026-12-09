@@ -39,6 +39,8 @@ pub(super) enum BgOp {
 }
 
 const MODES: [&str; 3] = ["custom", "decoration", "daily"];
+const FAILED: &str = "view.background_image.toast.failed";
+const ENABLED: Option<&str> = Some("view.background_image.toast.enabled");
 
 impl ThemesPage {
     // ------------------------------------------------------------ Commands
@@ -139,13 +141,7 @@ impl ThemesPage {
             return;
         }
         if self.decoration_url.is_empty() {
-            self.run_background(
-                BgOp::Configure(BackgroundImageConfigureInput::Disable),
-                None,
-                "view.background_image.toast.failed",
-                window,
-                cx,
-            );
+            self.run_disable(window, cx);
         }
         self.write_config(CONFIG_DECORATION, url.clone(), cx);
         super::apply::set_decoration(&url, cx);
@@ -160,8 +156,6 @@ impl ThemesPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        const FAILED: &str = "view.background_image.toast.failed";
-        const ENABLED: Option<&str> = Some("view.background_image.toast.enabled");
         match mode {
             "off" => self.disable_background(window, cx),
             "daily" => {
@@ -184,12 +178,7 @@ impl ThemesPage {
                     .unwrap_or(&textures[0])
                     .image_url
                     .clone();
-                self.set_decoration(url, window, cx);
-                toast(
-                    ToastKind::Success,
-                    t("view.background_image.toast.enabled", cx),
-                    cx,
-                );
+                self.pick_decoration(url, window, cx);
             }
             _ => {
                 self.clear_decoration(cx);
@@ -211,11 +200,25 @@ impl ThemesPage {
             cx.notify();
             return;
         }
+        self.run_disable(window, cx);
+    }
+
+    fn run_disable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.run_background(
             BgOp::Configure(BackgroundImageConfigureInput::Disable),
             None,
-            "view.background_image.toast.failed",
+            FAILED,
             window,
+            cx,
+        );
+    }
+
+    /// A decoration picked from the list: set, then the enabled toast.
+    fn pick_decoration(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_decoration(url, window, cx);
+        toast(
+            ToastKind::Success,
+            t("view.background_image.toast.enabled", cx),
             cx,
         );
     }
@@ -243,7 +246,7 @@ impl ThemesPage {
                 rotation_interval_minutes: minutes,
             }),
             None,
-            "view.background_image.toast.failed",
+            FAILED,
             window,
             cx,
         );
@@ -383,9 +386,7 @@ impl ThemesPage {
             t("view.background_image.mode.decoration", cx).to_string()
         } else if !is_custom {
             provider_name
-        } else if folder_source
-            || custom.is_some_and(|c| c.kind == BackgroundImageCustomSourceKind::Folder)
-        {
+        } else if custom.is_some_and(|c| c.kind == BackgroundImageCustomSourceKind::Folder) {
             t("view.background_image.settings.source_type_folder", cx).to_string()
         } else if image_count > 1 {
             t("view.background_image.settings.source_type_files", cx).to_string()
@@ -531,7 +532,7 @@ impl ThemesPage {
                             p.run_background(
                                 BgOp::Refresh,
                                 (!quiet).then_some("view.background_image.toast.refreshed"),
-                                "view.background_image.toast.failed",
+                                FAILED,
                                 window,
                                 cx,
                             )
@@ -671,14 +672,7 @@ impl ThemesPage {
                 .small()
                 .on_change(move |i, window, cx| {
                     let url = textures[i].image_url.clone();
-                    let _ = page.update(cx, |p, cx| {
-                        p.set_decoration(url, window, cx);
-                        toast(
-                            ToastKind::Success,
-                            t("view.background_image.toast.enabled", cx),
-                            cx,
-                        );
-                    });
+                    let _ = page.update(cx, |p, cx| p.pick_decoration(url, window, cx));
                 })
         });
 

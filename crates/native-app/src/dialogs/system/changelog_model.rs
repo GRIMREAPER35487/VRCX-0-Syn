@@ -25,8 +25,6 @@ pub enum ReleaseChannel {
     Beta,
 }
 
-impl ReleaseChannel {}
-
 /// `ReleaseVersionInfo`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReleaseVersion {

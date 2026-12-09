@@ -59,6 +59,29 @@ fn meta_line(group: &GroupRow) -> String {
     }
 }
 
+/// The group's name over its `code · members` line.
+fn name_and_meta(group: &GroupRow, muted: gpui::Hsla) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(
+            div()
+                .truncate()
+                .text_size(px(text::SM))
+                .line_height(px(text::SM_LINE))
+                .font_weight(FontWeight::MEDIUM)
+                .child(SharedString::from(group.label().to_string())),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(px(text::XS))
+                .text_color(muted)
+                .font_features(text_features(&["tnum"]))
+                .child(SharedString::from(meta_line(group))),
+        )
+}
+
 impl MyGroupsPage {
     fn open_group_dialog(group: &GroupRow, window: &mut gpui::Window, cx: &mut gpui::App) {
         // `openGroupDialog({ groupId, title, seedData: group })`: the card's
@@ -155,7 +178,6 @@ impl MyGroupsPage {
                 ))
             });
 
-        let meta = meta_line(group);
         let body = div()
             .flex()
             .h(px(56.))
@@ -171,27 +193,7 @@ impl MyGroupsPage {
                     .flex_none()
                     .child(group_avatar(&icon_url, 48., 12., cx)),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(text::SM))
-                            .line_height(px(text::SM_LINE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(SharedString::from(group.label().to_string())),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(text::XS))
-                            .text_color(muted)
-                            .font_features(text_features(&["tnum"]))
-                            .child(SharedString::from(meta)),
-                    ),
-            )
+            .child(name_and_meta(group, muted))
             .child(flags);
 
         let (open_page, open_group, open_id) = (page.clone(), group.clone(), id.clone());
@@ -384,27 +386,7 @@ impl MyGroupsPage {
             .cursor_pointer()
             .on_click(move |_, window, cx| Self::open_group_dialog(&open_group, window, cx))
             .child(group_avatar(&icon_url, 40., 8., cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(text::SM))
-                            .line_height(px(text::SM_LINE))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(SharedString::from(group.label().to_string())),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(text::XS))
-                            .text_color(p.get("muted-foreground"))
-                            .font_features(text_features(&["tnum"]))
-                            .child(SharedString::from(meta_line(group))),
-                    ),
-            );
+            .child(name_and_meta(group, p.get("muted-foreground")));
         TileShell::new(format!("my-group-membership-tile-{key}"), false, cx)
             .inert(false)
             .flex()

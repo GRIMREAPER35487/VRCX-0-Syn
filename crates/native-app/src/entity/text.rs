@@ -32,31 +32,18 @@ pub fn date_prefs(session: &Session) -> DatePrefs {
 #[derive(IntoElement)]
 pub struct TimestampText {
     id: ElementId,
-    value: TimestampValue,
+    value: String,
     format: DateFilter,
     tooltip: bool,
     side: Side,
     empty_text: Option<SharedString>,
 }
 
-enum TimestampValue {
-    Text(String),
-}
-
-fn value(v: &TimestampValue) -> DateValue<'_> {
-    match v {
-        TimestampValue::Text(s) => DateValue::Text(s.as_str()),
-    }
-}
-
 impl TimestampText {
     pub fn new(id: impl Into<ElementId>, value: impl Into<String>) -> Self {
-        Self::with(id, TimestampValue::Text(value.into()))
-    }
-    fn with(id: impl Into<ElementId>, value: TimestampValue) -> Self {
         Self {
             id: id.into(),
-            value,
+            value: value.into(),
             format: DateFilter::Short,
             tooltip: true,
             side: Side::Top,
@@ -87,7 +74,7 @@ impl RenderOnce for TimestampText {
             .try_global::<super::AppSession>()
             .map(|s| date_prefs(s.0.read(cx)))
             .unwrap_or_else(|| DatePrefs::new("en"));
-        let formatted = format_date_filter(value(&self.value), self.format, &prefs);
+        let formatted = format_date_filter(DateValue::Text(&self.value), self.format, &prefs);
         let empty = formatted == "-";
         let shown: SharedString = match (&self.empty_text, empty) {
             (Some(text), true) => text.clone(),
@@ -96,7 +83,7 @@ impl RenderOnce for TimestampText {
         if !self.tooltip || empty {
             return div().child(shown).into_any_element();
         }
-        let long = format_date_filter(value(&self.value), DateFilter::Long, &prefs);
+        let long = format_date_filter(DateValue::Text(&self.value), DateFilter::Long, &prefs);
         Tooltip::new(self.id, div().child(shown), long)
             .side(self.side)
             .intent()
@@ -247,12 +234,10 @@ impl Translation {
             cx.notify();
             return;
         };
-        let target = session.read(cx).pref_str("bioLanguage").to_string();
-        let target = if target.is_empty() {
-            "en".to_string()
-        } else {
-            target
-        };
+        let mut target = session.read(cx).pref_str("bioLanguage").to_string();
+        if target.is_empty() {
+            target = "en".to_string();
+        }
         self.target_lang = target.clone();
         self.status = Status::Loading;
         self.error = None;

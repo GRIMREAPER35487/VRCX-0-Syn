@@ -40,7 +40,7 @@ use self::model::{
 use self::profile::ProfileOption;
 use super::host;
 use super::instance_invite::{self, InviteTarget};
-use crate::entity::actions::{copy_text, toast, LaunchDialogTarget};
+use crate::entity::actions::{copy_text, error_text, toast, LaunchDialogTarget};
 use crate::entity::friend_actions::can_invite;
 use crate::entity::hover_card::AppSession;
 use crate::entity::location::access_label;
@@ -221,8 +221,9 @@ fn derive(inputs: &Inputs, cx: &mut App) -> View {
     );
     let place = Place::parse(&tag);
     // `useLocationMetadata`: the hint, else the world's name once known.
-    let world_name = if !inputs.target.world_name.trim().is_empty() {
-        inputs.target.world_name.trim().to_string()
+    let hint = inputs.target.world_name.trim();
+    let world_name = if !hint.is_empty() {
+        hint.to_string()
     } else if place.world_id.is_empty() {
         String::new()
     } else {
@@ -485,7 +486,7 @@ impl LaunchDialog {
     }
 
     /// `onValueChange`: the avatar to switch to before joining.
-    fn pick_avatar(&mut self, id: &str, _window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_avatar(&mut self, id: &str, cx: &mut Context<Self>) {
         self.avatars.target = id.to_string();
         self.avatars.picker_open = false;
         self.avatars.highlighted = None;
@@ -509,14 +510,14 @@ impl LaunchDialog {
         cx.notify();
     }
 
-    fn pick_highlighted_avatar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_highlighted_avatar(&mut self, cx: &mut Context<Self>) {
         let ids = {
             let session = self.session.read(cx);
             avatar_switch::visible_ids_for(&self.avatars, session, cx)
         };
         if let Some(id) = self.avatars.highlighted.and_then(|i| ids.get(i)) {
             let id = id.clone();
-            self.pick_avatar(&id, window, cx);
+            self.pick_avatar(&id, cx);
         }
     }
 
@@ -562,11 +563,11 @@ impl LaunchDialog {
 
     /// The `catch` of `runAction`.
     fn fail(this: &Entity<Self>, message: String, cx: &mut App) {
-        let message = if message.trim().is_empty() {
-            t("host.launch_dialog.toast.launch_action_failed", cx).to_string()
-        } else {
-            message
-        };
+        let message = error_text(
+            &message,
+            "host.launch_dialog.toast.launch_action_failed",
+            cx,
+        );
         toast(ToastKind::Error, message, cx);
         Self::finish(this, cx);
     }
@@ -909,24 +910,21 @@ impl Render for LaunchDialog {
                     .child(SharedString::from(view.subtitle.clone())),
             );
 
-        let launch_tile = |id: &'static str,
-                           key: &'static str,
-                           icon_name: &'static str,
-                           label: String,
-                           desktop: bool,
-                           cx: &App| {
-            let dialog = this.clone();
-            tile(
-                id,
-                icon_name,
-                label,
-                None,
-                busy == key,
-                view.launch_disabled,
-                move |window, cx| LaunchDialog::launch(&dialog, key, desktop, window, cx),
-                cx,
-            )
-        };
+        // The tile's id is also its busy key.
+        let launch_tile =
+            |id: &'static str, icon_name: &'static str, label: String, desktop: bool, cx: &App| {
+                let dialog = this.clone();
+                tile(
+                    id,
+                    icon_name,
+                    label,
+                    None,
+                    busy == id,
+                    view.launch_disabled,
+                    move |window, cx| LaunchDialog::launch(&dialog, id, desktop, window, cx),
+                    cx,
+                )
+            };
         let attach_dialog = this.clone();
         let tiles = div()
             .grid()
@@ -936,14 +934,12 @@ impl Render for LaunchDialog {
             .when(loading, |el| el.opacity(0.6))
             .child(launch_tile(
                 "launch-vr",
-                "launch-vr",
                 "rectangle-goggles",
                 t("dialog.launch.tile.vr", cx).to_string(),
                 false,
                 cx,
             ))
             .child(launch_tile(
-                "launch-desktop",
                 "launch-desktop",
                 "monitor",
                 t("dialog.launch.tile.desktop", cx).to_string(),

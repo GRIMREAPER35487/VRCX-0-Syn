@@ -270,12 +270,11 @@ fn user_tiles(instance: &Value, index: usize, d: &GroupDialog, cx: &App) -> Opti
             status_description: String::new(),
         });
     }
-    let users: Vec<Value> = instance
+    let users = instance
         .get("users")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for user in &users {
+        .map_or(&[][..], Vec::as_slice);
+    for user in users {
         let Some(tile) = tile_of(user) else {
             continue;
         };
@@ -302,7 +301,7 @@ fn user_tiles(instance: &Value, index: usize, d: &GroupDialog, cx: &App) -> Opti
         let icon = friend
             .map(|f| f.icon_url.clone())
             .filter(|u| !u.is_empty())
-            .unwrap_or(tile.icon.clone());
+            .unwrap_or(tile.icon);
         let mut item = UserListItem::new(
             SharedString::from(format!("group-dialog-instance-user-{index}-{i}")),
             tile.name.clone(),
@@ -411,14 +410,15 @@ fn instance_row(
         world_name = row_title(row);
     }
     let owner_id = row_owner_id(row);
-    let (_, owner_name) = if owner_id.starts_with("usr_") {
+    let owner_name = if owner_id.starts_with("usr_") {
         let name = row_owner_name(row);
-        (
-            owner_id.clone(),
-            if name.is_empty() { owner_id } else { name },
-        )
+        if name.is_empty() {
+            owner_id
+        } else {
+            name
+        }
     } else {
-        (String::new(), String::new())
+        String::new()
     };
     let me = d.current_user_id(cx);
     let unlocked = (!launch_token.is_empty() && launch_token == place.short_name)

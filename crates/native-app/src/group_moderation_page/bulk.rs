@@ -489,33 +489,23 @@ impl Workspace {
                         {
                             let total = batch.get("total").and_then(Value::as_u64).unwrap_or(0);
                             w.bulk.progress = Some((total as u32, total as u32));
-                            let items = batch
-                                .get("items")
-                                .and_then(Value::as_array)
-                                .cloned()
-                                .unwrap_or_default();
-                            for item in &items {
-                                let state = item
-                                    .get("state")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default();
+                            let items = batch.get("items").and_then(Value::as_array);
+                            for item in items.into_iter().flatten() {
+                                let field = |key: &str| {
+                                    item.get(key).and_then(Value::as_str).unwrap_or_default()
+                                };
+                                let state = field("state");
                                 if !matches!(state, "failed" | "partiallyApplied" | "notAttempted")
                                 {
                                     continue;
                                 }
-                                let user_id = item
-                                    .get("userId")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default();
+                                let user_id = field("userId");
                                 let name = rows
                                     .iter()
                                     .find(|r| row_user_id(r) == user_id)
                                     .map(row_label)
                                     .unwrap_or_else(|| user_id.to_string());
-                                let message = item
-                                    .get("message")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or_default();
+                                let message = field("message");
                                 toast(
                                     ToastKind::Error,
                                     format!("{name}: {}", user_facing_error(message, &failed)),

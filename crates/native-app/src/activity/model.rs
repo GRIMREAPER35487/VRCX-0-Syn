@@ -1,7 +1,7 @@
 //! `activityPageModel.ts`: the page's pure rules (the range and window
 //! paging, the heatmap totals, the access shares), with no drawing.
 
-use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset};
 use vrcx_0_contracts::activity_page::{
     ActivityCompanionOrder, ActivityPageAccessSlice, ActivityPageSummary, ActivityPageView,
 };
@@ -362,11 +362,7 @@ pub fn late_night_share(raw: &[f64]) -> i64 {
 
 /// The local day's start in ms, for a local calendar day.
 pub fn local_day_start_ms(date: NaiveDate) -> i64 {
-    match Local.from_local_datetime(&date.and_time(NaiveTime::MIN)) {
-        chrono::LocalResult::Single(t) => t.timestamp_millis(),
-        chrono::LocalResult::Ambiguous(t, _) => t.timestamp_millis(),
-        chrono::LocalResult::None => date.and_time(NaiveTime::MIN).and_utc().timestamp_millis(),
-    }
+    super::naive_ms(date.and_time(NaiveTime::MIN))
 }
 
 #[cfg(test)]

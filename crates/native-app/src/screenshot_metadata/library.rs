@@ -22,6 +22,15 @@ use crate::entity::modal::{confirm, Confirm};
 /// `FACET_LIMIT`.
 const FACET_LIMIT: i64 = 5000;
 
+/// The backend error, or the generic gallery load failure text when empty.
+fn gallery_load_error(error: String, cx: &gpui::App) -> String {
+    if error.trim().is_empty() {
+        t("dialog.screenshot_metadata.gallery_load_failed", cx).to_string()
+    } else {
+        error
+    }
+}
+
 impl ScreenshotMetadataPage {
     // ------------------------------------------------------------ Scan
 
@@ -132,11 +141,7 @@ impl ScreenshotMetadataPage {
                         page.load_facets(cx);
                     }
                     Err(error) => {
-                        let message = if error.trim().is_empty() {
-                            t("dialog.screenshot_metadata.gallery_load_failed", cx).to_string()
-                        } else {
-                            error
-                        };
+                        let message = gallery_load_error(error, cx);
                         page.tree_error = message.clone();
                         Self::error_toast(message, cx);
                     }
@@ -221,11 +226,7 @@ impl ScreenshotMetadataPage {
                     }
                     Err(error) => {
                         page.images_key.clear();
-                        let message = if error.trim().is_empty() {
-                            t("dialog.screenshot_metadata.gallery_load_failed", cx).to_string()
-                        } else {
-                            error
-                        };
+                        let message = gallery_load_error(error, cx);
                         page.images_error = message.clone();
                         page.gallery_images.clear();
                         Self::error_toast(message, cx);
@@ -482,7 +483,7 @@ impl ScreenshotMetadataPage {
         if folder.is_empty() {
             return;
         }
-        let top = super::values::normalize_scroll_top(f64::from(scroll_top)) as f64;
+        let top = values::normalize_scroll_top(f64::from(scroll_top)) as f64;
         if let Some(last) = self.scroll_positions.last() {
             if last.0 == folder && last.1 == top {
                 return;
@@ -504,7 +505,7 @@ impl ScreenshotMetadataPage {
         if self.scroll_positions.is_empty() {
             return;
         }
-        let json = super::values::serialize_scroll_positions(&self.scroll_positions).to_string();
+        let json = values::serialize_scroll_positions(&self.scroll_positions).to_string();
         self.save_config(vec![(super::SCROLL_KEY, json)], cx);
     }
 }

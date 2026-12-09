@@ -176,6 +176,17 @@ impl OfflineRecordDialog {
         toast(ToastKind::Error, text, cx);
     }
 
+    fn report_action_failed(cx: &mut App) {
+        let text = t("offline_record.action_failed", cx).to_string();
+        Self::report_error(text, cx);
+    }
+
+    /// Whether a device login is waiting for the user to approve it.
+    fn device_login_waiting(&self) -> bool {
+        self.status()
+            .is_some_and(|s| matches!(s.device_login, Some(model::DeviceLogin::Waiting { .. })))
+    }
+
     fn set_probe(&mut self, value: Option<&Value>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(probe) = value.and_then(Probe::parse) {
             self.probe = Some(probe);
@@ -234,10 +245,7 @@ impl OfflineRecordDialog {
                         d.settings = Some(loaded.settings);
                         d.set_probe(loaded.probe.as_ref(), window, cx);
                     }
-                    _ => {
-                        let text = t("offline_record.action_failed", cx).to_string();
-                        Self::report_error(text, cx);
-                    }
+                    _ => Self::report_action_failed(cx),
                 }
                 cx.notify();
             });
@@ -274,10 +282,7 @@ impl OfflineRecordDialog {
                         let text = error.text(cx);
                         Self::report_error(text, cx);
                     }
-                    None => {
-                        let text = t("offline_record.action_failed", cx).to_string();
-                        Self::report_error(text, cx);
-                    }
+                    None => Self::report_action_failed(cx),
                 }
                 cx.notify();
             });
@@ -343,10 +348,7 @@ impl OfflineRecordDialog {
     /// While a device login waits, ticks every second (the countdown) and
     /// reads the status every three (`DEVICE_LOGIN_STATUS_POLL_MS`).
     fn sync_device_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let waiting = self
-            .status()
-            .is_some_and(|s| matches!(s.device_login, Some(model::DeviceLogin::Waiting { .. })));
-        if !waiting || self.device_poll {
+        if !self.device_login_waiting() || self.device_poll {
             return;
         }
         let Some(backend) = self.session.read(cx).backend.clone() else {
@@ -370,7 +372,7 @@ impl OfflineRecordDialog {
                 } else {
                     None
                 };
-                let Ok(keep) = this.update_in(cx, |d, window, cx| {
+                let Ok(keep) = this.update_in(cx, |d, _, cx| {
                     if d.generation != generation {
                         d.device_poll = false;
                         return false;
@@ -378,13 +380,10 @@ impl OfflineRecordDialog {
                     if let Some(probe) = probe.as_ref().and_then(Probe::parse) {
                         d.probe = Some(probe);
                     }
-                    let waiting = d.status().is_some_and(|s| {
-                        matches!(s.device_login, Some(model::DeviceLogin::Waiting { .. }))
-                    });
+                    let waiting = d.device_login_waiting();
                     if !waiting {
                         d.device_poll = false;
                     }
-                    let _ = window;
                     cx.notify();
                     waiting
                 }) else {
@@ -404,8 +403,7 @@ impl OfflineRecordDialog {
         let password = self.password.read(cx).value().to_string();
         self.connect_error.clear();
         let current_user_id = self.current_user_id(cx);
-        let backend = self.session.read(cx).backend.clone();
-        let Some(backend) = backend else {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
         self.busy = true;
@@ -434,10 +432,7 @@ impl OfflineRecordDialog {
                         Self::report_error(text, cx);
                         d.refresh(window, cx);
                     }
-                    None => {
-                        let text = t("offline_record.action_failed", cx).to_string();
-                        Self::report_error(text, cx);
-                    }
+                    None => Self::report_action_failed(cx),
                 }
                 cx.notify();
             });
@@ -526,9 +521,8 @@ fn section_title(text: impl Into<SharedString>) -> impl IntoElement {
 }
 
 impl Render for OfflineRecordDialog {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
-        let _ = window;
         let this = cx.entity();
         let guide = {
             let url = model::guide_url(current_locale(cx));
@@ -587,8 +581,6 @@ impl Render for OfflineRecordDialog {
             )
             .child(guide);
 
-        let current_user_id = self.current_user_id(cx);
-        let _ = current_user_id;
         let setup_step = self.settings.as_ref().and_then(|s| {
             model::resolve_setup_step(true, s.address.is_some(), self.backup_ready, self.status())
         });

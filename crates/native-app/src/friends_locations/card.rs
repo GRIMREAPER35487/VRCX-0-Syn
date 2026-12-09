@@ -218,9 +218,11 @@ fn menu_entries(a: &CardActions, context: bool, cx: &App) -> Vec<MenuEntry> {
     }
     entries.push(MenuEntry::Separator);
     {
-        let a2 = a.clone();
-        let (location, short) = (a.raw_location.clone(), a.short_name.clone());
-        let session = a2.session;
+        let (location, short, session) = (
+            a.raw_location.clone(),
+            a.short_name.clone(),
+            a.session.clone(),
+        );
         entries.push(item(
             t(
                 if context {
@@ -657,16 +659,13 @@ pub fn friend_card(
             move |s| s.bg(hover)
         })
         .when(pending_offline, |el| el.opacity(0.6))
-        .on_hover({
-            let hovered = hovered;
-            move |over, _, cx| {
-                hovered.update(cx, |h, cx| {
-                    if *h != *over {
-                        *h = *over;
-                        cx.notify();
-                    }
-                })
-            }
+        .on_hover(move |over, _, cx| {
+            hovered.update(cx, |h, cx| {
+                if *h != *over {
+                    *h = *over;
+                    cx.notify();
+                }
+            })
         })
         .on_click({
             let actions = actions.clone();

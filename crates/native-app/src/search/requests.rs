@@ -3,7 +3,7 @@
 //! (`aggregateHotWorlds`), the avatar provider's search
 //! (`avatarSearchProviderRepository.search`) and `avatarSearchQuery.ts`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Map, Value};
 use vrcx_0_contracts::vrchat_requests::{
@@ -11,6 +11,8 @@ use vrcx_0_contracts::vrchat_requests::{
     UserSearchSort, WorldSearchParams, WorldSearchSort,
 };
 use vrcx_0_core::entity_profile::replace_bio_symbols;
+
+use crate::entity::json;
 
 /// `DEFAULT_SEARCH_PAGE_SIZE`.
 pub const DEFAULT_PAGE_SIZE: usize = 10;
@@ -300,7 +302,7 @@ fn normalize_avatar_item(item: &Value) -> Value {
 /// `avatarSearchProviderRepository.search`'s items: normalized, the first
 /// of each id.
 pub fn normalize_avatar_items(items: &[Value]) -> Vec<Value> {
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = HashSet::new();
     items
         .iter()
         .map(normalize_avatar_item)
@@ -385,14 +387,7 @@ pub fn aggregate_hot_worlds(instances: &[Value]) -> Vec<HotWorld> {
         else {
             continue;
         };
-        let text = |key: &str| {
-            world
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_string()
-        };
+        let text = |key: &str| json::s(Some(world), key).to_string();
         let count = |key: &str| {
             instance
                 .get(key)

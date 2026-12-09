@@ -41,8 +41,8 @@ use gpui::{
 use gpui_component::input::{InputState, TextareaState};
 use vrcx_0_application::profile::{
     BackgroundImageMode, BackgroundImageProjection, CommunityThemeConfigureInput,
-    CommunityThemeManifest, CommunityThemeProjection, CommunityThemeStatsById,
-    CommunityThemeStatsEntry,
+    CommunityThemeInstallMetadata, CommunityThemeManifest, CommunityThemeProjection,
+    CommunityThemeStatsById, CommunityThemeStatsEntry,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::input_state;
@@ -58,6 +58,7 @@ use self::logic::{
     controls_accent, controls_theme_mode, normalize_custom_theme_color, normalize_theme_color,
     resolve_active_source, ThemeFilter, ThemeSource, DEFAULT_CUSTOM_THEME_COLOR,
 };
+use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
@@ -164,13 +165,21 @@ impl ThemesPage {
 
     // ------------------------------------------------------------ State
 
+    /// The backend, with the page marked loading and its error cleared; the
+    /// start of every host request that shows progress.
+    fn begin_request(&mut self, cx: &mut Context<Self>) -> Option<Backend> {
+        let backend = self.session.read(cx).backend.clone()?;
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        Some(backend)
+    }
+
     fn enabled(&self) -> bool {
         self.projection.as_ref().is_some_and(|p| p.enabled)
     }
 
-    fn installed_theme(
-        &self,
-    ) -> Option<&vrcx_0_application::profile::CommunityThemeInstallMetadata> {
+    fn installed_theme(&self) -> Option<&CommunityThemeInstallMetadata> {
         self.projection
             .as_ref()
             .and_then(|p| p.installed_theme.as_ref())
@@ -327,12 +336,9 @@ impl ThemesPage {
 
     /// `refreshCatalog`: `loadCatalog`, with the failure as a toast.
     fn refresh_catalog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(backend) = self.session.read(cx).backend.clone() else {
+        let Some(backend) = self.begin_request(cx) else {
             return;
         };
-        self.loading = true;
-        self.error = None;
-        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = backend
                 .call_async(|h| async move {
@@ -509,12 +515,9 @@ impl ThemesPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(backend) = self.session.read(cx).backend.clone() else {
+        let Some(backend) = self.begin_request(cx) else {
             return;
         };
-        self.loading = true;
-        self.error = None;
-        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
@@ -556,12 +559,9 @@ impl ThemesPage {
     /// and enables the theme, then reports the install (`reportCommunityThemeInstall`)
     /// and counts it in the shown downloads.
     fn install_theme(&mut self, theme_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(backend) = self.session.read(cx).backend.clone() else {
+        let Some(backend) = self.begin_request(cx) else {
             return;
         };
-        self.loading = true;
-        self.error = None;
-        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let id = theme_id.clone();
             let result = backend
@@ -629,12 +629,9 @@ impl ThemesPage {
 
     /// `updateTheme` / `updateCommunityTheme`: updates one installed theme.
     fn update_theme(&mut self, theme_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(backend) = self.session.read(cx).backend.clone() else {
+        let Some(backend) = self.begin_request(cx) else {
             return;
         };
-        self.loading = true;
-        self.error = None;
-        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = update::update_installed(&backend, theme_id).await;
             let _ = this.update_in(cx, |page, window, cx| {
@@ -667,15 +664,12 @@ impl ThemesPage {
     /// `updateAllThemes`: every theme with an update, one after the other,
     /// stopping at the first failure.
     fn update_all_themes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(backend) = self.session.read(cx).backend.clone() else {
-            return;
-        };
         let ids: Vec<String> = self.projection.as_ref().map_or_else(Vec::new, |p| {
             p.updates.iter().map(|u| u.theme_id.clone()).collect()
         });
-        self.loading = true;
-        self.error = None;
-        cx.notify();
+        let Some(backend) = self.begin_request(cx) else {
+            return;
+        };
         cx.spawn_in(window, async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
@@ -740,24 +734,26 @@ impl ThemesPage {
         }
         let revision = self.session.read(cx).ancillary["communityThemeState"]["revision"].as_u64();
         let shown = self.projection.as_ref().map(|p| p.revision);
-        if let (Some(revision), Some(shown)) = (revision, shown) {
-            if revision > shown {
-                let Some(backend) = self.session.read(cx).backend.clone() else {
-                    return;
-                };
-                cx.spawn_in(window, async move |this, cx| {
-                    let projection = backend
-                        .call_async(|h| async move { h.initialize_community_theme().await.ok() })
-                        .await
-                        .flatten();
-                    let _ = this.update_in(cx, |page, window, cx| {
-                        page.apply_projection(projection, window, cx);
-                        cx.notify();
-                    });
-                })
-                .detach();
-            }
+        let (Some(revision), Some(shown)) = (revision, shown) else {
+            return;
+        };
+        if revision <= shown {
+            return;
         }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let projection = backend
+                .call_async(|h| async move { h.initialize_community_theme().await.ok() })
+                .await
+                .flatten();
+            let _ = this.update_in(cx, |page, window, cx| {
+                page.apply_projection(projection, window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// `disableTheme`.

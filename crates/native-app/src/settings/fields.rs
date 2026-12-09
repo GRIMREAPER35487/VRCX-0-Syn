@@ -277,6 +277,11 @@ fn control_id(setting_id: &'static str) -> ElementId {
     (ElementId::from(setting_id), "control").into()
 }
 
+/// Splits (value, label) options into the values and the labels.
+fn split_options(options: Vec<(String, SharedString)>) -> (Vec<String>, Vec<SharedString>) {
+    options.into_iter().unzip()
+}
+
 /// A switch row bound to a bool preference. `setting_id` is the manifest
 /// id; the pref's default drives the modified mark.
 pub fn switch_row(
@@ -334,8 +339,7 @@ pub fn select_row(
     on_change: impl Fn(&str, &mut Window, &mut App) + 'static,
 ) -> Row {
     let selected = options.iter().position(|(v, _)| v == current).unwrap_or(0);
-    let labels: Vec<SharedString> = options.iter().map(|(_, l)| l.clone()).collect();
-    let values: Vec<String> = options.into_iter().map(|(v, _)| v).collect();
+    let (values, labels) = split_options(options);
     Row::new(prefs, Some(setting_id), label).control(
         Select::new(control_id(setting_id), labels, selected, 224.).on_change(
             move |index, window, cx| {
@@ -357,8 +361,7 @@ pub fn segmented_row(
     on_change: impl Fn(&str, &mut Window, &mut App) + 'static,
 ) -> Row {
     let selected = options.iter().position(|(v, _)| v == current);
-    let labels: Vec<SharedString> = options.iter().map(|(_, l)| l.clone()).collect();
-    let values: Vec<String> = options.into_iter().map(|(v, _)| v).collect();
+    let (values, labels) = split_options(options);
     Row::new(prefs, Some(setting_id), label).control(
         ToggleGroup::new(control_id(setting_id), labels)
             .selected(selected)

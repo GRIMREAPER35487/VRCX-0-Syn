@@ -235,8 +235,7 @@ impl Composer {
         cx.notify();
     }
 
-    fn set_text(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let value = value.to_string();
+    fn set_text(&mut self, value: String, window: &mut Window, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_value(value, window, cx));
         self.after_edit(cx);
@@ -250,7 +249,7 @@ impl Composer {
     ) -> bool {
         match self.history.recall(direction) {
             Some(entry) => {
-                self.set_text(&entry, window, cx);
+                self.set_text(entry, window, cx);
                 true
             }
             None => false,
@@ -314,9 +313,8 @@ impl Composer {
     fn change_translate_on(&mut self, on: bool, cx: &mut Context<Self>) {
         self.translate_on = on;
         self.translation = None;
-        let value = if on { "true" } else { "false" };
         self.session.update(cx, |s, cx| {
-            s.set_config(vec![(TRANSLATE_ON_CONFIG_KEY, value.to_string())], cx)
+            s.set_config(vec![(TRANSLATE_ON_CONFIG_KEY, on.to_string())], cx)
         });
         cx.notify();
     }
@@ -592,7 +590,7 @@ impl Render for Composer {
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::IconSm)
                         .icon("sliders-horizontal"),
-                    t("view.tools.chatbox.composer.options", cx),
+                    title.clone(),
                 )
                 .intent(),
             )
