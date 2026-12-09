@@ -62,6 +62,11 @@ use crate::session::Session;
 /// columns it sorts by (`DATE_AND_TYPE_SORT_COLUMN_IDS`).
 const TABLE_ID: &str = "gameLog";
 const SORT_IDS: [&str; 2] = ["created_at", "type"];
+/// The shell route this page is shown on.
+const ROUTE: &str = "game-log";
+/// How often the page checks whether it was left.
+const LEAVE_CHECK: Duration = Duration::from_secs(15);
+
 /// `GAME_LOG_SESSION_HEAD_QUERY_LIMIT`.
 const HEAD_QUERY_LIMIT: usize = 3;
 
@@ -208,7 +213,7 @@ pub struct GameLogPage {
     load: Load,
     detail: String,
     rows: Vec<GameLogRowOutput>,
-    sessions: Vec<rows::SessionDto>,
+    sessions: Vec<Rc<rows::SessionDto>>,
     views: Rc<RefCell<Vec<SessionView>>>,
     entries: Rc<RefCell<Vec<Entry>>>,
     open: Rc<RefCell<OpenState>>,
@@ -236,6 +241,18 @@ pub struct GameLogPage {
 impl GameLogPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = toolbar_search_state(None, window, cx);
+        // The web page's session list lives with the page: leaving it
+        // starts the next visit at one page of sessions again.
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(LEAVE_CHECK).await;
+            if this
+                .update(cx, |page, cx| page.drop_sessions_when_left(cx))
+                .is_err()
+            {
+                break;
+            }
+        })
+        .detach();
         let page = cx.entity().downgrade();
         let deleting: Rc<RefCell<String>> = Rc::default();
         let columns = table::columns(&session, page, deleting.clone(), cx);
@@ -692,7 +709,7 @@ impl GameLogPage {
                 match result {
                     Ok((rows, sessions)) => {
                         page.rows = rows;
-                        page.sessions = sessions;
+                        page.sessions = sessions.into_iter().map(Rc::new).collect();
                         page.live_query = (mode == Mode::Sessions).then_some(query);
                         page.sync_views(cx);
                         page.load = Load::Ready;
@@ -742,6 +759,24 @@ impl GameLogPage {
         let (entries, keys) = build_entries(&self.views.borrow(), &self.open.borrow());
         *self.entries.borrow_mut() = entries;
         self.list.set_rows(keys, format!("gl-{}", self.reset_key));
+    }
+
+    /// Off the game log page: keep only the first page of sessions
+    /// (`sessionLimit` back to its default, as the web page's unmount).
+    fn drop_sessions_when_left(&mut self, cx: &mut Context<Self>) {
+        if self.session_limit <= SESSION_PAGE_SIZE && self.sessions.len() <= SESSION_PAGE_SIZE {
+            return;
+        }
+        let route = cx
+            .try_global::<crate::platform::main_window::RouteReader>()
+            .map(|reader| reader.0.clone())
+            .and_then(|read| read(cx));
+        if route.as_deref() == Some(ROUTE) || self.load == Load::Running {
+            return;
+        }
+        self.session_limit = SESSION_PAGE_SIZE;
+        self.sessions.truncate(SESSION_PAGE_SIZE);
+        self.sync_views(cx);
     }
 
     /// `loadMoreSessions`: the limit grows by a page.
@@ -1109,17 +1144,19 @@ fn query_sessions(
         .local_data()
         .game_log_sessions_query(input)
         .map_err(|e| e.to_string())?;
-    let value = serde_json::to_value(&out).map_err(|e| e.to_string())?;
-    serde_json::from_value(value).map_err(|e| e.to_string())
+    // Through JSON text, not a `Value` tree: a thousand sessions' events as
+    // `Value`s take several times the memory of the text.
+    let bytes = serde_json::to_vec(&out).map_err(|e| e.to_string())?;
+    serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
 /// `mergeGameLogSessionHead`: the newest sessions, re-read, replace the
 /// ones they overlap; the older ones stay.
 fn merge_session_head(
-    current: &[rows::SessionDto],
+    current: &[Rc<rows::SessionDto>],
     head: &[rows::SessionDto],
     limit: usize,
-) -> Vec<rows::SessionDto> {
+) -> Vec<Rc<rows::SessionDto>> {
     let trusted: &[rows::SessionDto] = if head.len() >= HEAD_QUERY_LIMIT {
         &head[..HEAD_QUERY_LIMIT - 1]
     } else {
@@ -1136,7 +1173,7 @@ fn merge_session_head(
             s.id.unwrap_or(0),
         )
     };
-    let mut next: Vec<rows::SessionDto> = trusted.to_vec();
+    let mut next: Vec<Rc<rows::SessionDto>> = trusted.iter().cloned().map(Rc::new).collect();
     next.extend(
         current
             .iter()
@@ -1647,11 +1684,14 @@ mod tests {
 
     #[test]
     fn the_head_replaces_the_newest_sessions() {
-        let current = vec![
+        let current: Vec<Rc<rows::SessionDto>> = vec![
             session(3, "2026-12-03T00:00:00.000Z"),
             session(2, "2026-12-02T00:00:00.000Z"),
             session(1, "2026-12-01T00:00:00.000Z"),
-        ];
+        ]
+        .into_iter()
+        .map(Rc::new)
+        .collect();
         // A new session and the former newest, in the head of three.
         let head = vec![
             session(4, "2026-12-04T00:00:00.000Z"),

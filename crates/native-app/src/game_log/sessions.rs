@@ -52,13 +52,14 @@ const DAY_H: f32 = 28.;
 
 /// One session with what its header and rows read.
 pub struct SessionView {
-    pub dto: SessionDto,
+    /// Shared with the page's loaded sessions (one copy of the events).
+    pub dto: Rc<SessionDto>,
     pub key: String,
     pub durations: Durations,
 }
 
 impl SessionView {
-    pub fn new(dto: SessionDto, index: usize) -> Self {
+    pub fn new(dto: Rc<SessionDto>, index: usize) -> Self {
         let key = rows::session_key(&dto);
         Self {
             durations: rows::build_durations(&dto.player_duration_rows),
@@ -1514,13 +1515,13 @@ mod tests {
 
     fn view(key_id: i64, events: Vec<Event>) -> SessionView {
         SessionView::new(
-            SessionDto {
+            Rc::new(SessionDto {
                 id: Some(key_id),
                 created_at: "2026-12-01T10:00:00.000Z".into(),
                 location: "wrld_x:1".into(),
                 events,
                 ..Default::default()
-            },
+            }),
             0,
         )
     }
