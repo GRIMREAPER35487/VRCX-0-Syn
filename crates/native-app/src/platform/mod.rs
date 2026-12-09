@@ -97,8 +97,13 @@ static FOREGROUND_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// Queues `event` for the UI thread. Safe from any thread; does nothing
 /// before [`init`].
 pub fn post(event: PlatformEvent) {
-    if let Some(bus) = BUS.get() {
-        let _ = bus.send(event);
+    match BUS.get() {
+        Some(bus) => {
+            if bus.send(event).is_err() {
+                tracing::warn!("platform event dropped: the receiver is gone");
+            }
+        }
+        None => tracing::warn!(?event, "platform event before init"),
     }
 }
 

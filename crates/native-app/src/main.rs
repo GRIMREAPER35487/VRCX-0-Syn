@@ -63,6 +63,35 @@ use vrcx_0_native_kit::{Assets, Mode};
 use crate::backend::Backend;
 use crate::session::Session;
 
+/// `native.log` in the data folder: warnings and errors from everything,
+/// plus this app's info lines (`RUST_LOG` overrides). Started over past
+/// 5 MB.
+fn init_log() {
+    use tracing_subscriber::EnvFilter;
+    let Some(dir) = vrcx_0_platform::error_log::default_app_data_dir() else {
+        return;
+    };
+    let path = dir.join("native.log");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 5 << 20) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+    else {
+        return;
+    };
+    let _ = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(std::sync::Mutex::new(file))
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("warn,vrcx_0_native=info")),
+        )
+        .try_init();
+}
+
 fn main() {
     #[cfg(feature = "harness")]
     if let Some(code) = harness::main_if_requested() {
@@ -75,6 +104,7 @@ fn main() {
         eprintln!("--harness needs a build with `--features harness`");
         std::process::exit(2);
     }
+    init_log();
     // The launch arguments (`--autostart`, `vrcx-0://` links) and the single
     // instance: a second launch hands its arguments to the running copy.
     platform::launch::set(platform::launch::LaunchArgs::from_env());
@@ -93,6 +123,9 @@ fn main() {
     gpui_platform::application()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
+            // Quitting is ours (`on_window_closed` below): background mode
+            // closes the last window without quitting.
+            cx.set_quit_mode(gpui::QuitMode::Explicit);
             vrcx_0_native_kit::init(Mode::Dark, cx);
             vrcx_0_native_kit::images::RemoteImages::default()
                 .with_fetch(std::sync::Arc::new(backend.clone()))

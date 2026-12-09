@@ -2379,27 +2379,19 @@ impl Shell {
                     return;
                 };
                 let (toaster, failed) = (toaster.clone(), failed.clone());
-                cx.spawn(async move |cx| {
-                    let result = backend
-                        .call_async(|h| async move {
-                            h.start_gui_backend_runtime(
-                                vrcx_0_application_core::GuiRuntimeMode::Background,
-                            )
-                            .await
-                            .map(|_| ())
-                            .map_err(|e| e.to_string())
-                        })
-                        .await;
+                // The platform path, as the tray and the app menu: the
+                // runtime switches, then the window goes (Tauri destroys it).
+                let ctx = crate::platform::Ctx { backend };
+                crate::platform::tray::start_background_then(&ctx, cx, move |result, cx| {
                     let message = match result {
-                        Some(Ok(())) => return,
-                        Some(Err(message)) if !message.is_empty() => SharedString::from(message),
-                        _ => failed,
+                        Ok(()) => return,
+                        Err(message) if !message.is_empty() => SharedString::from(message),
+                        Err(_) => failed,
                     };
                     toaster.update(cx, |toaster, cx| {
                         toaster.show(ToastOptions::new(ToastKind::Error, message), cx);
                     });
-                })
-                .detach();
+                });
             },
         );
         status_card("sb-background-card", button, card, Self::card_labels(cx)).into_any_element()

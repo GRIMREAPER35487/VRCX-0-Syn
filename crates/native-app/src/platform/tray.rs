@@ -361,6 +361,7 @@ pub(super) fn start_background_reporting(
     let ctx = ctx.clone();
     cx.spawn(async move |cx| {
         let result = task.await.unwrap_or_else(|| Err(String::new()));
+        tracing::info!(?result, "background mode start returned");
         cx.update(|cx| {
             // Tauri destroys the window here (it rebuilds on the next show).
             if matches!(result, Ok(true)) {

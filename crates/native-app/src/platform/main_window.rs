@@ -68,8 +68,10 @@ pub fn take_resume_route(cx: &mut App) -> Option<SharedString> {
 /// `destroy_main_window_for_background_mode`.
 pub fn destroy_for_background(cx: &mut App) {
     let Some(handle) = current(cx) else {
+        tracing::info!("background mode: no main window to destroy");
         return;
     };
+    tracing::info!("background mode: destroying the main window");
     // `capture_background_resume_route`.
     let route = cx
         .try_global::<RouteReader>()
@@ -106,6 +108,7 @@ pub fn ensure(cx: &mut App) -> Option<AnyWindowHandle> {
         let main = cx.try_global::<MainWindow>()?;
         (main.build.clone(), main.bounds)
     };
+    tracing::info!("main window: building it again");
     let handle = build(bounds, cx)?;
     cx.global_mut::<MainWindow>().handle = Some(handle);
     DESTROYED.store(false, Ordering::Release);

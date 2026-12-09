@@ -758,6 +758,7 @@ impl Shell {
                         );
                         move |_, cx| {
                             let Some(backend) = session.read(cx).backend.clone() else {
+                                tracing::warn!("app menu: no backend yet");
                                 return;
                             };
                             let ctx = crate::platform::Ctx { backend };
