@@ -183,9 +183,12 @@ fn fact(f: Fact, cx: &App) -> AnyElement {
     let color = rank_color(rank, dark, muted);
     let rank_text = f.rank.map(|r| rating_text(r, cx));
     let text = fact_text(&f.value, f.limit.as_deref(), f.unit);
+    // `items-baseline` of the `text-sm` value and the `text-xs` rank.
+    let margins = vrcx_0_native_kit::theme::baseline_margins(&[(14., 20.), (12., 16.)], cx);
     let mut value = div()
         .min_w_0()
         .text_size(px(14.))
+        .line_height(px(20.))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .font_features(vrcx_0_native_kit::theme::text_features(&["tnum"]))
         .text_color(color)
@@ -204,7 +207,9 @@ fn fact(f: Fact, cx: &App) -> AnyElement {
         .flatten()
         .map(|text| {
             div()
+                .mt(px(margins[1]))
                 .text_size(px(12.))
+                .line_height(px(16.))
                 .text_color(color)
                 .child(text)
                 .into_any_element()
@@ -241,10 +246,10 @@ fn fact(f: Fact, cx: &App) -> AnyElement {
                 .mt(px(2.))
                 .flex()
                 .flex_wrap()
-                .items_baseline()
+                .items_start()
                 .gap_x(px(8.))
                 .gap_y(px(4.))
-                .child(value)
+                .child(div().min_w_0().mt(px(margins[0])).child(value))
                 .children(detail),
         )
         .children(bar)
@@ -548,6 +553,9 @@ pub(super) fn performance_tab(
             .unwrap_or(EMPTY);
         let dark = theme(cx).is_dark();
         let color = rank_color(rating, dark, p.get("muted-foreground"));
+        // `items-baseline` of the `text-xs` label and the `text-xl` rating.
+        let rating_margins =
+            vrcx_0_native_kit::theme::baseline_margins(&[(12., 16.), (20., 28.)], cx);
         let mut header = div()
             .flex()
             .flex_wrap()
@@ -580,17 +588,21 @@ pub(super) fn performance_tab(
             .child(
                 div()
                     .flex()
-                    .items_baseline()
+                    .items_start()
                     .gap(px(8.))
                     .child(
                         div()
+                            .mt(px(rating_margins[0]))
                             .text_size(px(12.))
+                            .line_height(px(16.))
                             .text_color(p.get("muted-foreground"))
                             .child(t("dialog.avatar.performance.rating", cx)),
                     )
                     .child(
                         div()
+                            .mt(px(rating_margins[1]))
                             .text_size(px(20.))
+                            .line_height(px(28.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(color)
                             .child(rating_text(rating, cx)),

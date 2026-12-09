@@ -6,8 +6,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, SharedString,
-    Window,
+    div, prelude::*, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, Hsla,
+    SharedString, Window,
 };
 use vrcx_0_native_kit::components::{
     tab_stop_with, Activate, Button, ButtonSize, ButtonVariant, Ring,
@@ -304,7 +304,8 @@ fn menu_entries(a: &CardActions, context: bool, cx: &App) -> Vec<MenuEntry> {
 
 /// What [`decorated_avatar`] needs besides the friend: the element id
 /// prefix, the page's decoration toggles, whether the decorations play, the
-/// avatar's size and the nameplate's corner radius.
+/// avatar's size, the nameplate's corner radius and the colour under the row
+/// (the nameplate's fade is painted in it, so it must follow the hover).
 pub(super) struct AvatarSpec<'a> {
     pub id: &'a str,
     pub show_frame: bool,
@@ -312,6 +313,7 @@ pub(super) struct AvatarSpec<'a> {
     pub active: bool,
     pub avatar_size: f32,
     pub nameplate_radius: f32,
+    pub backdrop: Hsla,
     pub session: &'a Entity<Session>,
     pub endpoint: &'a str,
 }
@@ -332,6 +334,7 @@ pub(super) fn decorated_avatar(
         active,
         avatar_size,
         nameplate_radius,
+        backdrop,
         session,
         endpoint,
     } = spec;
@@ -364,7 +367,7 @@ pub(super) fn decorated_avatar(
                 SharedString::from(format!("{id}-nameplate")),
                 nameplate_id,
                 active,
-                p.get("object-surface"),
+                backdrop,
                 nameplate_radius,
                 session,
                 window,
@@ -475,6 +478,11 @@ pub fn friend_card(
             active,
             avatar_size: density.avatar_size,
             nameplate_radius: 8.,
+            backdrop: p.get(if hover_now {
+                "object-surface-hover"
+            } else {
+                "object-surface"
+            }),
             session: &ctx.session,
             endpoint: &endpoint,
         },

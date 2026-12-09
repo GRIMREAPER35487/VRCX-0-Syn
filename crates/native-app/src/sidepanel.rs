@@ -706,7 +706,11 @@ fn friend_row(
                 SharedString::from(format!("{row_id}-nameplate")),
                 nameplate_id,
                 active,
-                p.get("vrcx-0-main-content-surface"),
+                if *hovered.read(cx) {
+                    p.get("vrcx-0-main-content-surface").blend(hover)
+                } else {
+                    p.get("vrcx-0-main-content-surface")
+                },
                 8.,
                 session,
                 window,

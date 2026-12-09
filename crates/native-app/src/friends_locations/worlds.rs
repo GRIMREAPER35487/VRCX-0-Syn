@@ -172,6 +172,11 @@ fn friend_chip(
             active,
             avatar_size: size,
             nameplate_radius: 6.,
+            backdrop: p.get("object-surface").blend(if *hovered.read(cx) {
+                p.get("state-hover-surface")
+            } else {
+                p.alpha("foreground", 4.)
+            }),
             session: &ctx.session,
             endpoint: &endpoint,
         },

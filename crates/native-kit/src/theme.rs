@@ -157,6 +157,22 @@ pub fn font_fallbacks() -> Option<gpui::FontFallbacks> {
     (!stack.fallbacks.is_empty()).then(|| gpui::FontFallbacks::from_fonts(stack.fallbacks))
 }
 
+/// Top margins that line up the baselines of text runs set side by side
+/// (CSS `items-baseline`), one per `(font size, line height)` run in logical
+/// px. GPUI's `items_baseline` has no text baselines to go on and lines up
+/// the boxes' bottoms instead, so a row puts its runs at `items_start` with
+/// these margins and each run's line height set explicitly.
+pub fn baseline_margins(runs: &[(f32, f32)], cx: &App) -> Vec<f32> {
+    let system = cx.text_system();
+    let id = system.resolve_font(&gpui::font(font_family(cx)));
+    let offsets: Vec<f32> = runs
+        .iter()
+        .map(|&(size, line)| f32::from(system.baseline_offset(id, gpui::px(size), gpui::px(line))))
+        .collect();
+    let lowest = offsets.iter().copied().fold(0., f32::max);
+    offsets.iter().map(|o| lowest - o).collect()
+}
+
 /// The UI font with its fallbacks and kerning, for `.font(app_font(cx))`
 /// on a root element (replaces `.font_family(FONT)` +
 /// `.font_features(text_features(&[]))`).
