@@ -1150,7 +1150,9 @@ pub fn restore(remember: bool, cx: &mut App) {
 
 fn restore_then(remember: bool, cx: &mut App, then: impl FnOnce(&mut App) + 'static) {
     if !active() {
-        then(cx);
+        // Deferred: the caller is often a click inside a window, and a
+        // `then` that updates that window would find it busy and do nothing.
+        cx.defer(then);
         return;
     }
     let Some(ctx) = cx.try_global::<ModeCtx>().cloned() else {
