@@ -43,8 +43,6 @@ vrcx-0-runtime-host-desktop = { path = "../runtime-host-desktop" }
 unicode-normalization = "0.1"
 base64 = { workspace = true }
 image = { workspace = true }
-# Returns freed memory to the OS far better than the Windows heap.
-mimalloc = "0.1"
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"

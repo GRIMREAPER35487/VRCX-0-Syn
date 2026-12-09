@@ -53,10 +53,6 @@ mod sidepanel_self;
 mod sidepanel_tabs;
 mod themes;
 
-/// mimalloc instead of the Windows heap: the app frees a lot in bursts
-/// (images, JSON pages) and the system heap keeps most of it reserved.
-#[global_allocator]
-static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 mod tools;
 mod vrchat_log;
 
