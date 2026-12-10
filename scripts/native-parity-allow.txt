@@ -760,3 +760,6 @@ appRestartApplication  # PORTED: cx.restart() (relaunches after this process exi
 app_menu.messages.restart_failed  # NA: cx.restart() has no failure result to surface (GPUI logs a missing PowerShell)
 component.app_status_bar.toast.failed_to_copy_media_link  # NA: native clipboard write is infallible (shell/status_bar.rs now playing copy)
 appAppUpdateDownloadStatusGet  # NA: getDownloadStatus has no TS caller; the snapshot arrives via hydrate (app_update::hydrate reads ancillary.appUpdateDownloadStatus)
+
+# --- triage 2026-12-10 ---
+src/shared/utils/entityTransforms.ts  # PORTED: application-realtime social_baseline/service/favorites.rs create_default_favorite_cached_ref ($groupKey = type:tags[0]); native reads it from the records, favorite_menu.rs builds it on add
