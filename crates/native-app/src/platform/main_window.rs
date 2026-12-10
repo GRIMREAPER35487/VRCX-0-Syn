@@ -91,7 +91,9 @@ pub fn destroy_for_background(cx: &mut App) {
         main.resume_route = route;
     }
     let removed = handle
-        .update(cx, |_, window, _| window.remove_window())
+        .update(cx, |_, window, cx| {
+            super::window_control::remove_after_hiding(window, cx)
+        })
         .is_ok();
     if !removed {
         // Already gone: build a new one next time all the same.

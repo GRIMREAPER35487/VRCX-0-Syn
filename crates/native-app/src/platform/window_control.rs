@@ -64,7 +64,7 @@ pub fn register(handle: AnyWindowHandle, tray_available: bool, cx: &mut App) -> 
             if let Some(hwnd) = hwnd_of(window) {
                 MAIN_HWND.store(hwnd, Ordering::Release);
             }
-            window.on_window_should_close(cx, move |_, _| {
+            window.on_window_should_close(cx, move |window, cx| {
                 match close_action(
                     QUITTING.load(Ordering::Acquire),
                     close_to_tray(),
@@ -72,7 +72,11 @@ pub fn register(handle: AnyWindowHandle, tray_available: bool, cx: &mut App) -> 
                 ) {
                     CloseAction::Close => {
                         QUITTING.store(true, Ordering::Release);
-                        true
+                        // GPUI removes it, as background mode does: letting
+                        // Windows destroy it first leaves GPUI's teardown
+                        // hiding, revoking and destroying a dead handle.
+                        remove_after_hiding(window, cx);
+                        false
                     }
                     CloseAction::HideToTray => {
                         hide();
@@ -108,6 +112,26 @@ fn hwnd_of(window: &Window) -> Option<isize> {
 #[cfg(not(windows))]
 fn hwnd_of(_: &Window) -> Option<isize> {
     None
+}
+
+/// Hides `window`, then has GPUI remove it once Windows has reported it
+/// inactive: removed while still shown, its deactivation arrives for a
+/// window GPUI no longer knows.
+pub fn remove_after_hiding(window: &mut Window, cx: &mut App) {
+    #[cfg(windows)]
+    if let Some(hwnd) = hwnd_of(window) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindowAsync, SW_HIDE};
+        // Async: a synchronous hide would dispatch into GPUI mid-update.
+        unsafe { ShowWindowAsync(hwnd as windows_sys::Win32::Foundation::HWND, SW_HIDE) };
+    }
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(100))
+            .await;
+        let _ = handle.update(cx, |_, window, _| window.remove_window());
+    })
+    .detach();
 }
 
 #[cfg(windows)]
@@ -209,6 +233,21 @@ pub fn minimize() {
 /// reveal of a window created hidden also lets GPUI place it. A window
 /// destroyed for background mode is built again first (`ensure_main_window`).
 pub fn reveal(cx: &mut App) {
+    if super::main_window::current(cx).is_none() {
+        // Built again after background mode: it shows once it has drawn,
+        // as at startup. Showing it in the update that opened it sends
+        // Windows messages while GPUI still holds the app.
+        if super::main_window::ensure(cx).is_some() {
+            cx.spawn(async move |cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(50))
+                    .await;
+                cx.update(reveal);
+            })
+            .detach();
+        }
+        return;
+    }
     let Some(handle) = super::main_window::ensure(cx) else {
         return;
     };
