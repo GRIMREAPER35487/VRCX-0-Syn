@@ -103,6 +103,10 @@ impl Overlay {
         self.runtime.stop_detached();
     }
 
+    pub(super) fn end_refresh_loop(&self) {
+        self.runtime.end_refresh_loop();
+    }
+
     pub(super) fn set_hmd_friend_membership_provider<F>(&self, provider: F)
     where
         F: Fn(&str) -> bool + Send + Sync + 'static,

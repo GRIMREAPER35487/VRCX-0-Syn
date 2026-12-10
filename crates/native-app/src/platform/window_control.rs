@@ -129,7 +129,15 @@ pub fn remove_after_hiding(window: &mut Window, cx: &mut App) {
         cx.background_executor()
             .timer(std::time::Duration::from_millis(100))
             .await;
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
+        let _ = handle.update(cx, |_, window, _| {
+            // GPUI's teardown hides it again; hiding a hidden window returns
+            // FALSE and GPUI logs whatever last error the thread holds.
+            #[cfg(windows)]
+            unsafe {
+                windows_sys::Win32::Foundation::SetLastError(0)
+            };
+            window.remove_window()
+        });
     })
     .detach();
 }

@@ -477,9 +477,11 @@ impl RuntimeHostProfileExtension for DesktopRuntimeProfileExtension {
             tracing::warn!(error = %error, "Discord presence cleanup failed while stopping desktop services");
         }
         self.desktop.vr_overlay_runtime.stop_detached();
+        // The reader before its writer: a last poll would find the writer
+        // stopped ("GameLog persistence remains pending").
+        self.game.log_watcher.stop();
         self.game.game_log_runtime.stop();
         self.game.process_monitor.stop();
-        self.game.log_watcher.stop();
         self.game.game_client_runtime.stop();
         self.desktop.integration_api_observer.on_game_running(false);
     }

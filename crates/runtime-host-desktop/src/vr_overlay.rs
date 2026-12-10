@@ -62,6 +62,11 @@ impl DesktopVrOverlayRuntime {
         self.imp.stop_detached();
     }
 
+    /// Application exit: the overlay's refresh thread ends at once.
+    pub fn end_refresh_loop(&self) {
+        self.imp.end_refresh_loop();
+    }
+
     pub fn set_hmd_friend_membership_provider<F>(&self, provider: F)
     where
         F: Fn(&str) -> bool + Send + Sync + 'static,
