@@ -279,6 +279,15 @@ export const commands = {
             'app__notification_mark_seen_batch',
             { input }
         ),
+    /**
+     *  Marks everything in the notification center as seen (see
+     *  `mark_all_notifications_seen`); progress arrives as events.
+     */
+    appNotificationMarkAllSeen: (limit: number) =>
+        __TAURI_INVOKE<NotificationMarkAllSeenResult>(
+            'app__notification_mark_all_seen',
+            { limit }
+        ),
     appInstanceInviteBatch: (input: InstanceInviteBatchInput) =>
         __TAURI_INVOKE<InstanceInviteBatchResult>(
             'app__instance_invite_batch',
@@ -724,6 +733,9 @@ export const commands = {
         __TAURI_INVOKE<null>('app__config_set_values', { entries }),
     appConfigListValues: () =>
         __TAURI_INVOKE<ConfigReadEntry[]>('app__config_list_values'),
+    /**  Every preference, with defaults and value ranges applied, in one call. */
+    appPreferencesLoad: () =>
+        __TAURI_INVOKE<PreferencesSnapshot>('app__preferences_load'),
     appConfigRemoveValue: (key: string) =>
         __TAURI_INVOKE<number>('app__config_remove_value', { key }),
     appBrowseHistoryRecord: (input: BrowseHistoryRecordInput) =>
@@ -1574,6 +1586,22 @@ export const commands = {
         __TAURI_INVOKE<InstanceLaunchOutcome>('app__vrchat_instance_join', {
             input
         }),
+    /**  What the launch dialog shows for an instance (links, short name, token). */
+    appVrchatInstanceLaunchDetails: (
+        tag: string,
+        shortName: string,
+        launchToken: string
+    ) =>
+        __TAURI_INVOKE<InstanceLaunchDetails>(
+            'app__vrchat_instance_launch_details',
+            { tag, shortName, launchToken }
+        ),
+    /**  The `vrchat://launch` URL to start the game into an instance. */
+    appVrchatInstanceLaunchUrl: (location: string, shortName: string) =>
+        __TAURI_INVOKE<string>('app__vrchat_instance_launch_url', {
+            location,
+            shortName
+        }),
     appVrchatInstanceSelfInvite: (input: VrchatInstanceSelfInviteInput) =>
         __TAURI_INVOKE<HttpApiExecuteResponse>(
             'app__vrchat_instance_self_invite',
@@ -1785,6 +1813,16 @@ export const commands = {
             'app__vrchat_request_invite_send',
             { input }
         ),
+    /**
+     *  Direct access ("open by ID or link"): what the pasted text opens. With
+     *  `lookup`, short names and group codes are resolved through the API;
+     *  without it nothing is fetched (paste detection).
+     */
+    appDirectAccessResolve: (input: string, lookup: boolean) =>
+        __TAURI_INVOKE<DirectAccessResolution>('app__direct_access_resolve', {
+            input,
+            lookup
+        }),
     appVrchatSearchGroupsGet: (input: VrchatSearchGroupsInput) =>
         __TAURI_INVOKE<HttpApiExecuteResponse>(
             'app__vrchat_search_groups_get',
@@ -2238,6 +2276,7 @@ export const commands = {
         }),
     appConfirmLinuxRendering: () =>
         __TAURI_INVOKE<LinuxRenderingSnapshot>('app__confirm_linux_rendering'),
+    /**  `None` where the setting does not apply (anything but Windows). */
     appGetSoftwareRendering: () =>
         __TAURI_INVOKE<boolean | null>('app__get_software_rendering'),
     appSetSoftwareRendering: (enabled: boolean) =>
@@ -3180,6 +3219,17 @@ export type AssistantTurnEntitiesEvent = {
     entities: Entity[];
 };
 
+export type AuthSessionExpiredPayload =
+    /**
+     *  The session is being ended. `requires_login` is true when the saved
+     *  account has no stored login, so it cannot be restored silently.
+     */
+    | { status: 'started'; userId: string; requiresLogin: boolean }
+    | { status: 'ended'; userId: string; snapshot: SavedAuthSnapshot }
+    /**  The session had already moved on, so nothing was ended. */
+    | { status: 'unchanged'; userId: string }
+    | { status: 'failed'; userId: string; message: string };
+
 export type AuthenticatedRuntimePhase =
     | 'idle'
     | 'starting'
@@ -3263,6 +3313,8 @@ export type AutoLoginTerminalOutcome =
     | { status: 'throttled'; snapshot: SavedAuthSnapshot }
     | { status: 'expired'; snapshot: SavedAuthSnapshot };
 
+export type AvatarAutoCleanup = 'Off' | '30' | '90' | '180' | '365';
+
 export type AvatarCacheOutput = {
     id: string;
     authorId: string;
@@ -3294,6 +3346,10 @@ export type AvatarGetInput = {
     avatarId: string;
     full?: boolean;
     fresh?: boolean;
+    /**  Merge the avatar's local tags, memo and the current user's time spent. */
+    withLocalData?: boolean;
+    /**  When the read fails, return the cached copy instead. */
+    allowCachedFallback?: boolean;
 };
 
 export type AvatarListSort =
@@ -3397,8 +3453,11 @@ export type BackendRuntimeEventPayloadMap = {
     gameClientEvent: GameClientEvent;
     runtimeWorkerError: RuntimeWorkerErrorPayload;
     runtimeVrchatAuthFailure: RuntimeVrchatAuthFailurePayload;
+    authSessionExpired: AuthSessionExpiredPayload;
     runtimeGroupInstancesProjection: RuntimeGroupInstancesProjection;
     printsAutoCleanup: PrintAutoCleanupEvent;
+    databaseUpgradeProgress: DatabaseUpgradeProgress;
+    notificationMarkAllSeenProgress: NotificationMarkAllSeenProgress;
     profileBackupStatus: ProfileBackupStatus;
     profileRestoreProgress: ProfileRestoreProgress;
     dataDirMigration: DataDirMigrationStatus;
@@ -4134,6 +4193,37 @@ export type DesktopWidgetSnapshot = {
     clickThrough: boolean;
 };
 
+export type DirectAccessResolution = {
+    /**
+     *  Whether the text looks openable without opening it (paste detection).
+     *  Bare short names and bare 10-character ids are not offered.
+     */
+    detected: boolean;
+    target: DirectAccessTarget | null;
+};
+
+export type DirectAccessTarget =
+    | { kind: 'user'; userId: string }
+    | { kind: 'avatar'; avatarId: string }
+    | {
+          kind: 'group';
+          groupId: string;
+          title: string;
+          /**  The group as found by a short code search, to seed the dialog. */
+          seed: JsonValue | null;
+      }
+    | {
+          kind: 'world';
+          /**  World id, or a full location for the world dialog. */
+          worldId: string;
+          title: string;
+          launch: InstanceLaunchTarget | null;
+      }
+    /**  An 8-character instance short name; needs a lookup. */
+    | { kind: 'instanceShortName'; shortName: string }
+    /**  A group code like `ABC.1234`; needs a lookup. */
+    | { kind: 'groupShortCode'; shortCode: string };
+
 export type EmojiLoopStyle = 'pingpong';
 
 export type EmojiUploadParams =
@@ -4810,6 +4900,8 @@ export type FeedSearchQueryInput = {
     maxRows: number;
 };
 
+export type FeedTimeDisplayMode = 'relative' | 'exact';
+
 export type FileMetadataOutput = {
     id: string;
     name: string;
@@ -4903,6 +4995,8 @@ export type FriendProjection = {
     removals?: string[];
     locationTimeSnapshot?: FriendLocationTime[] | null;
     friendLogChanged: boolean;
+    /**  Set only when the sidebar order changed since the last projection. */
+    ordering?: FriendRosterOrdering | null;
 };
 
 export type FriendProjectionPatch = {
@@ -4923,16 +5017,24 @@ export type FriendRecord = {
     last_login?: string | null;
     last_mobile?: string | null;
 } & ({
-    lastPlatform?: string;
-} & {
     last_platform?: string;
+} & {
+    lastPlatform?: string;
 }) & { [key in string]: JsonValue };
+
+/**  Friend ids per sidebar section, already sorted by the backend. */
+export type FriendRosterOrdering = {
+    onlineIds: string[];
+    activeIds: string[];
+    offlineIds: string[];
+};
 
 export type FriendRosterSnapshot = {
     currentUserId: string;
     friendsById: { [key in string]: FriendRecord };
     presenceById: { [key in string]: PresenceEntry };
     generation: number;
+    ordering: FriendRosterOrdering;
 };
 
 export type GameClientEvent =
@@ -4987,18 +5089,18 @@ export type GameLogInstanceJoinOutput = {
     location: string;
 };
 
-export type GameLogInstancePlayerEventOutput = {
+/**
+ *  One player's visits to an instance: first join, last leave, total time
+ *  and number of joins.
+ */
+export type GameLogInstancePlayerOutput = {
     rowId: number;
     created_at: string;
+    left_at: string;
     displayName: string;
     userId: string;
     time: number;
-    type: string;
-};
-
-export type GameLogInstanceTimeOutput = {
-    location: string;
-    time: number;
+    count: number;
 };
 
 export type GameLogJoinCountOutput = {
@@ -5189,7 +5291,7 @@ export type GameLogQuery =
       }
     | { kind: 'lastDate'; params: Record<string, never> }
     | {
-          kind: 'playersFromInstanceRows';
+          kind: 'playersFromInstance';
           params: {
               location?: string;
           };
@@ -5214,13 +5316,6 @@ export type GameLogQuery =
               location?: string;
           };
       }
-    | {
-          kind: 'previousDisplayNamesByUserId';
-          params: {
-              userId?: string;
-          };
-      }
-    | { kind: 'instanceTimes'; params: Record<string, never> }
     | {
           kind: 'onlineSessions';
           params: {
@@ -5282,18 +5377,10 @@ export type GameLogQueryOutput =
     | { kind: 'userStats'; value: GameLogUserStatsOutput }
     | { kind: 'allUserStats'; value: GameLogAllUserStatsOutput[] }
     | { kind: 'lastDate'; value: string }
-    | {
-          kind: 'playersFromInstanceRows';
-          value: GameLogInstancePlayerEventOutput[];
-      }
+    | { kind: 'playersFromInstance'; value: GameLogInstancePlayerOutput[] }
     | { kind: 'locationBeforeOrAt'; value?: GameLogLocationBeforeOutput | null }
     | { kind: 'joinLeaveRange'; value: GameLogJoinLeaveRangeOutput[] }
     | { kind: 'playerDetailFromInstance'; value: GameLogPlayerDetailOutput[] }
-    | {
-          kind: 'previousDisplayNamesByUserId';
-          value: GameLogPreviousDisplayNameOutput[];
-      }
-    | { kind: 'instanceTimes'; value: GameLogInstanceTimeOutput[] }
     | { kind: 'onlineSessions'; value: GameLogOnlineSessionOutput[] }
     | { kind: 'onlineSessionsAfter'; value: GameLogOnlineSessionOutput[] }
     | { kind: 'instanceJoinHistory'; value: GameLogInstanceJoinOutput[] }
@@ -5735,6 +5822,10 @@ export type HeartRateStatus = {
     sendParameters: boolean;
 };
 
+export type HmdNotificationPosition = 'top' | 'center' | 'bottom';
+
+export type HmdNotificationStyle = 'standard' | 'compact';
+
 export type HostArchitecture = 'x86_64' | 'aarch64' | 'unknown';
 
 export type HostCapabilities = {
@@ -5903,6 +5994,21 @@ export type InstanceInviteItemResult = {
 
 export type InstanceInviteItemState = 'succeeded' | 'failed';
 
+export type InstanceLaunchDetails = {
+    tag: string;
+    /**  `worldId:instanceId`, or the tag when it is not a concrete instance. */
+    location: string;
+    /**  vrchat.com launch page. */
+    url: string;
+    /**  `vrchat://launch?...` to start the game into the instance. */
+    vrcUrl: string;
+    shortName: string;
+    /**  Short name or secure name used to launch. */
+    launchToken: string;
+    /**  `https://vrch.at/<shortName>`, or empty. */
+    shortUrl: string;
+};
+
 export type InstanceLaunchInput = {
     location?: string;
     shortName?: string;
@@ -5915,6 +6021,14 @@ export type InstanceLaunchOutcome =
     | { status: 'opened' }
     | { status: 'selfInvited' }
     | { status: 'failed'; reason: string };
+
+/**  The launch dialog to show next to the world dialog. */
+export type InstanceLaunchTarget = {
+    /**  `worldId:instanceId` */
+    location: string;
+    shortName: string;
+    launchToken: string;
+};
 
 export type IntegrationApiFailure = {
     code: IntegrationApiFailureCode;
@@ -6534,6 +6648,8 @@ export type NotificationInviteResponseInput = {
     imageData?: string;
 };
 
+export type NotificationLayout = 'notification-center' | 'table';
+
 export type NotificationListCursor = {
     createdAt: string;
     id: string;
@@ -6572,6 +6688,20 @@ export type NotificationListQueryInput = {
     limit?: number;
     includeUnseen?: boolean;
     cursor?: NotificationListCursor | null;
+};
+
+/**  Progress of a running "mark all as seen", pushed as an event. */
+export type NotificationMarkAllSeenProgress = {
+    total: number;
+    done: number;
+    /**  The notification being dismissed right now, or empty. */
+    activeId: string;
+    /**  Dismisses still to run. */
+    queuedIds: string[];
+};
+
+export type NotificationMarkAllSeenResult = {
+    failedIds: string[];
 };
 
 export type NotificationMarkSeenBatchInput = {
@@ -6630,6 +6760,8 @@ export type NotificationTarget = {
     senderUserId?: string;
 };
 
+export type NotificationTtsNameMode = 'username' | 'note' | 'usernameAndNote';
+
 export type NotificationWebhookFormat = 'generic' | 'discord';
 
 export type NowPlayingPayload = {
@@ -6673,6 +6805,8 @@ export type NowPlayingSnapshot = {
     videoId?: string | null;
     updatedAt: string | null;
 };
+
+export type OverlayStartMode = 'vrchatVrMode' | 'steamvr';
 
 export type OwnerId = string;
 
@@ -6740,6 +6874,174 @@ export type PlayerState = {
     userId: string;
     displayName: string;
     joinTimeMs: number | null;
+};
+
+export type PreferencesSnapshot = {
+    notificationLayout: NotificationLayout;
+    dataTableStriped: boolean;
+    tableDensity: TableDensity;
+    reducedMotionAndBlur: boolean;
+    ctrlWheelZoom: boolean;
+    accessibleStatusIndicators: boolean;
+    showNewDashboardButton: boolean;
+    recentActionCooldownEnabled: boolean;
+    autoDeclineFriendRequests: boolean;
+    recentActionCooldownMinutes: number;
+    screenshotHelper: boolean;
+    screenshotHelperModifyFilename: boolean;
+    screenshotHelperCopyToClipboard: boolean;
+    saveInstancePrints: boolean;
+    cropInstancePrints: boolean;
+    autoDeleteOldPrints: boolean;
+    autoDeletePrintsLimit: number;
+    saveInstanceStickers: boolean;
+    saveInstanceEmoji: boolean;
+    userGeneratedContentPath: string;
+    showInstanceIdInLocation: boolean;
+    isAgeGatedInstancesVisible: boolean;
+    hideNicknames: boolean;
+    showUserDialogProfileBackground: boolean;
+    showUserDialogAvatarFrame: boolean;
+    showUserDialogProfileEffect: boolean;
+    showUserDialogNameplateEffect: boolean;
+    showSidebarAvatarFrame: boolean;
+    showSidebarNameplate: boolean;
+    showHoverCardAvatarFrame: boolean;
+    showHoverCardProfileEffect: boolean;
+    showHoverCardNameplate: boolean;
+    showFriendsLocationsPeopleAvatarFrame: boolean;
+    showFriendsLocationsPeopleNameplate: boolean;
+    showFriendsLocationsWorldsAvatarFrame: boolean;
+    showFriendsLocationsWorldsNameplate: boolean;
+    showActivityJourneyAvatarFrame: boolean;
+    showActivityJourneyNameplate: boolean;
+    /**  0 (Sunday), 1 (Monday) or 6 (Saturday). */
+    weekStartsOn: number;
+    dtIsoFormat: boolean;
+    dtHour12: boolean;
+    hideUserNotes: boolean;
+    hideUserMemos: boolean;
+    friendLogNotificationDot: boolean;
+    hideUnfriends: boolean;
+    profileBioScanEnabled: boolean;
+    randomUserColours: boolean;
+    randomUserColourStyle: UserNameColourStyle;
+    notificationIconDot: boolean;
+    taskbarIconDot: boolean;
+    showPostUpdateChangelogToast: boolean;
+    autoInstallUpdatesOnStartup: boolean;
+    desktopToast: string;
+    afkDesktopToast: boolean;
+    overlayToast: string;
+    desktopNotificationSound: boolean;
+    desktopNotificationAvatars: boolean;
+    notificationDoNotDisturbEndOnGameStart: boolean;
+    busyStatusDoNotDisturb: boolean;
+    hideVideoErrorNotifications: boolean;
+    notificationTTS: string;
+    notificationTTSNameMode: NotificationTtsNameMode;
+    notificationTTSNickName: boolean;
+    notificationTTSVoiceNative: string;
+    notificationTTSVolume: number;
+    xsNotifications: boolean;
+    ovrtHudNotifications: boolean;
+    ovrtWristNotifications: boolean;
+    imageNotifications: boolean;
+    notificationTimeout: number;
+    notificationOpacity: number;
+    hmdNotificationsEnabled: boolean;
+    hmdNotificationStartMode: OverlayStartMode;
+    hmdNotificationTimeout: number;
+    hmdNotificationOpacity: number;
+    hmdNotificationPosition: HmdNotificationPosition;
+    hmdNotificationStyle: HmdNotificationStyle;
+    hmdNotificationAvatars: boolean;
+    hmdNotificationTrackerDisconnect: boolean;
+    desktopWidgetOpacity: number;
+    desktopWidgetNewestOnTop: boolean;
+    webhookEnabled: boolean;
+    webhookAuthEventsEnabled: boolean;
+    webhookPauseWithDoNotDisturb: boolean;
+    webhookUrl: string;
+    webhookFormat: WebhookFormat;
+    webhookFields: string;
+    wristOverlayEnabled: boolean;
+    wristOverlayStartMode: OverlayStartMode;
+    wristOverlayButton: WristOverlayButton;
+    wristOverlayHand: WristOverlayHand;
+    wristOverlaySize: WristOverlaySize;
+    wristOverlayHidePrivateWorlds: boolean;
+    wristOverlayDarkBackground: boolean;
+    wristOverlayShowDevices: boolean;
+    wristOverlayShowBatteryPercent: boolean;
+    wristOverlayShowSeconds: boolean;
+    relaunchVRChatAfterCrash: boolean;
+    vrcQuitFix: boolean;
+    focusVrchatOnJoin: boolean;
+    autoSweepVRChatCache: boolean;
+    gameLogDisabled: boolean;
+    feedPersistenceDisabled: boolean;
+    avatarAutoCleanup: AvatarAutoCleanup;
+    anonymousUsageTelemetry: boolean;
+    udonExceptionLogging: boolean;
+    logResourceLoad: boolean;
+    autoLoginDelayEnabled: boolean;
+    autoLoginDelaySeconds: number;
+    backgroundModeEnabled: boolean;
+    backgroundModeDelayEnabled: boolean;
+    backgroundModeDelayMinutes: number;
+    isStartAtWindowsStartup: boolean;
+    isStartAsMinimizedState: boolean;
+    isCloseToTray: boolean;
+    systemWindowFrame: boolean;
+    navIsCollapsed: boolean;
+    proxyEnabled: boolean;
+    proxyServer: string;
+    tablePageSize: number;
+    tablePageSizes: number[];
+    tableLimits: TableLimits;
+    localFavoriteFriendsGroups: string[];
+    feedHiddenUsers: string[];
+    feedHiddenUsersHideNotifications: boolean;
+    feedHiddenUsersHideAll: boolean;
+    hidePrivateFromFeed: boolean;
+    overlayActivityFilters: ActivityFilterProfile;
+    vrNotificationActivityFilters: ActivityFilterProfile;
+    hmdNotificationActivityFilters: ActivityFilterProfile;
+    desktopNotificationActivityFilters: ActivityFilterProfile;
+    desktopWidgetActivityFilters: ActivityFilterProfile;
+    webhookActivityFilters: ActivityFilterProfile;
+    ttsNotificationActivityFilters: ActivityFilterProfile;
+    feedTimeDisplayMode: FeedTimeDisplayMode;
+    trustColor: TrustColors;
+    youtubeAPI: boolean;
+    translationAPI: boolean;
+    /**  As stored; the UI maps it onto its language list. */
+    bioLanguage: string;
+    translationAPIType: TranslationApiType;
+    translationEndpointId: string;
+    translationAPIModel: string;
+    translationAPIPrompt: string;
+    translationAPIReasoningEffort: string;
+    /**  As stored; the UI maps it onto its font list. */
+    appFontFamily: string;
+    /**  As stored; the UI maps it onto its font list. */
+    appCjkFontPack: string;
+    customFontFamily: string;
+    customFontPrimary: string;
+    customFontSecondary: string;
+    customFontOverride: string;
+    discordActive: boolean;
+    discordInstance: boolean;
+    discordHidePlayerCount: boolean;
+    discordListeningMode: boolean;
+    discordListeningText: string;
+    discordHideInvite: boolean;
+    discordJoinButton: boolean;
+    discordHideImage: boolean;
+    discordShowPlatform: boolean;
+    discordWorldIntegration: boolean;
+    discordWorldNameAsDiscordStatus: boolean;
 };
 
 export type PresenceAutomationRuleKind = 'time' | 'context';
@@ -7739,6 +8041,13 @@ export type StartupBootstrapSnapshot = {
     systemCulture: string;
 };
 
+export type TableDensity = 'standard' | 'compact';
+
+export type TableLimits = {
+    maxTableSize: number;
+    searchLimit: number;
+};
+
 export type ToolCallRecord = {
     id: string;
     name: string;
@@ -7757,6 +8066,8 @@ export type ToolResultRecord = {
     denied?: boolean;
     screenshots?: AssistantScreenshots | null;
 };
+
+export type TranslationApiType = 'google' | 'openai' | 'deepl';
 
 export type TranslationOverrides = {
     enabled: boolean | null;
@@ -7814,6 +8125,16 @@ export type TrayShortcutUpdate =
           error: TrayShortcutError;
           snapshot: TrayShortcutSnapshot;
       };
+
+export type TrustColors = {
+    untrusted: string;
+    basic: string;
+    known: string;
+    trusted: string;
+    veteran: string;
+    vip: string;
+    troll: string;
+};
 
 export type TtsVoice = {
     id: string;
@@ -7885,6 +8206,8 @@ export type UserMutualFriendsListOutput = {
     rows: RawJson[];
     persisted: boolean;
 };
+
+export type UserNameColourStyle = 'classic' | 'pastel' | 'warm' | 'cool';
 
 export type UserNoteOutput = {
     userId: string;
@@ -8585,6 +8908,8 @@ export type WebhookDeliverySnapshot = {
     auth: WebhookDeliveryChannelSnapshot;
 };
 
+export type WebhookFormat = 'generic' | 'discord';
+
 export type WorldDetail = {
     id?: string;
     name?: string | null;
@@ -8688,3 +9013,9 @@ export type WorldUpdateRequest = {
     urlList?: string[] | null;
     disabledPropAbilities?: string[] | null;
 };
+
+export type WristOverlayButton = 'grip' | 'menu';
+
+export type WristOverlayHand = 'left' | 'right' | 'both';
+
+export type WristOverlaySize = 'compact' | 'normal' | 'large';

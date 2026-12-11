@@ -1,0 +1,602 @@
+//! `OfflineRecordDialog` (`offline-record/`): the setup wizard while no
+//! recorder is connected and its status panel after. This module holds the
+//! dialog and its state; `wizard`, `login`, `status` and `webhook` draw the
+//! parts, `service` talks to the recorder and `model` is the pure logic.
+//!
+//! The `feedLoggerHealth` and `feedLoggerSync` events are not forwarded to
+//! the app session, so the probe is the one every action returns (the
+//! `runThenRefreshStatus` read), and a sync's toasts come from its report.
+//! The device login QR code is shown as its verification URL: the kit has
+//! no QR encoder.
+
+mod login;
+mod model;
+mod service;
+mod status;
+mod webhook;
+mod wizard;
+
+pub(crate) use service::toast_action_failed;
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use gpui::{div, prelude::*, App, Context, Entity, FontWeight, SharedString, Subscription, Window};
+use gpui_component::input::{InputEvent, InputState};
+use serde_json::Value;
+use vrcx_0_native_kit::forms::field_description;
+use vrcx_0_native_kit::i18n::{current_locale, t, t_count};
+use vrcx_0_native_kit::input::{input_state, secret_input_state};
+use vrcx_0_native_kit::panels::ToastKind;
+use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::theme::{text, theme};
+
+use super::super::chrome::width_2xl;
+use super::super::host;
+use crate::entity::actions::toast;
+use crate::entity::modal::Confirm;
+use crate::session::Session;
+use model::Probe;
+pub(super) use service::confirm_disabling_backup_with_recorder;
+use service::{Action, Outcome};
+
+const DIALOG: &str = "tool-offline-record";
+/// `DEVICE_LOGIN_STATUS_POLL_MS`.
+const DEVICE_LOGIN_POLL_TICKS: u32 = 3;
+
+/// `useOfflineRecordStore().riskAcknowledged`: kept for the whole run.
+static RISK_ACKNOWLEDGED: AtomicBool = AtomicBool::new(false);
+
+/// `FeedLoggerSettingsView`.
+struct Settings {
+    address: Option<String>,
+    saved_credentials_available: bool,
+}
+
+/// What `refresh` reads.
+struct Loaded {
+    settings: Settings,
+    backup_ready: bool,
+    probe: Option<Value>,
+    history: Option<(u64, Vec<(i64, u32)>)>,
+}
+
+pub struct OfflineRecordDialog {
+    session: Entity<Session>,
+    settings: Option<Settings>,
+    backup_ready: bool,
+    busy: bool,
+    connect_error: String,
+    probe: Option<Probe>,
+    history: Option<(u64, Vec<(i64, u32)>)>,
+    // The setup wizard.
+    address: Entity<InputState>,
+    password: Entity<InputState>,
+    entering_password: bool,
+    // The VRChat login form.
+    save_password: bool,
+    qr_method: Option<bool>,
+    username: Entity<InputState>,
+    vrchat_password: Entity<InputState>,
+    code: Entity<InputState>,
+    two_factor_method: Option<String>,
+    relogin: bool,
+    // The webhook section.
+    webhook_url: Entity<InputState>,
+    webhook_text: Option<bool>,
+    webhook_editing: bool,
+    /// Bumped when the dialog closes, which stops its tasks.
+    generation: u64,
+    device_poll: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+    let address = input_state("http://192.168.1.10:8787", "", window, cx);
+    let password = secret_input_state("", "", window, cx);
+    let username = input_state("", "", window, cx);
+    let vrchat_password = secret_input_state("", "", window, cx);
+    let code = input_state(&t("offline_record.two_factor_code", cx), "", window, cx);
+    let webhook_url = input_state("https://discord.com/api/webhooks/...", "", window, cx);
+    let dialog = cx.new(|cx| {
+        // Typed values drive the buttons' disabled states.
+        let subscriptions = [
+            &address,
+            &password,
+            &username,
+            &vrchat_password,
+            &code,
+            &webhook_url,
+        ]
+        .into_iter()
+        .map(|field| {
+            cx.subscribe_in(
+                field,
+                window,
+                |_: &mut OfflineRecordDialog, _, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            )
+        })
+        .collect();
+        OfflineRecordDialog {
+            session: session.clone(),
+            settings: None,
+            backup_ready: false,
+            busy: false,
+            connect_error: String::new(),
+            probe: None,
+            history: None,
+            address: address.clone(),
+            password: password.clone(),
+            entering_password: false,
+            save_password: true,
+            qr_method: None,
+            username: username.clone(),
+            vrchat_password: vrchat_password.clone(),
+            code: code.clone(),
+            two_factor_method: None,
+            relogin: false,
+            webhook_url: webhook_url.clone(),
+            webhook_text: None,
+            webhook_editing: false,
+            generation: 0,
+            device_poll: false,
+            _subscriptions: subscriptions,
+        }
+    });
+    let closing = dialog.clone();
+    let mut spec = host::DialogSpec::popover(width_2xl);
+    spec.on_close = Some(Box::new(move |_, cx| {
+        closing.update(cx, |d, _| d.generation += 1);
+    }));
+    host::open(DIALOG, dialog.clone(), spec, window, cx);
+    dialog.update(cx, |d, cx| d.refresh(window, cx));
+}
+
+impl OfflineRecordDialog {
+    fn status(&self) -> Option<&model::Status> {
+        self.probe.as_ref().and_then(Probe::status)
+    }
+
+    fn risk_acknowledged() -> bool {
+        RISK_ACKNOWLEDGED.load(Ordering::Relaxed)
+    }
+
+    fn current_user_id(&self, cx: &App) -> String {
+        self.session.read(cx).user_id.to_string()
+    }
+
+    fn report_error(text: String, cx: &mut App) {
+        toast(ToastKind::Error, text, cx);
+    }
+
+    fn report_action_failed(cx: &mut App) {
+        let text = t("offline_record.action_failed", cx).to_string();
+        Self::report_error(text, cx);
+    }
+
+    /// Whether a device login is waiting for the user to approve it.
+    fn device_login_waiting(&self) -> bool {
+        self.status()
+            .is_some_and(|s| matches!(s.device_login, Some(model::DeviceLogin::Waiting { .. })))
+    }
+
+    fn set_probe(&mut self, value: Option<&Value>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(probe) = value.and_then(Probe::parse) {
+            self.probe = Some(probe);
+        }
+        self.sync_device_poll(window, cx);
+    }
+
+    /// `refresh`: the settings, the backup settings and, with an address,
+    /// the status.
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.connect_error.clear();
+        let generation = self.generation;
+        cx.spawn_in(window, async move |this, cx| {
+            let loaded = backend
+                .call_async(|h| async move {
+                    let feed = h.feed_logger();
+                    let view = feed.settings_view().map_err(|e| e.to_string())?;
+                    let backup = h.profile_backup().settings();
+                    let settings = Settings {
+                        address: view.address,
+                        saved_credentials_available: view.saved_credentials_available,
+                    };
+                    let probe = if settings.address.is_some() {
+                        feed.probe()
+                            .await
+                            .ok()
+                            .and_then(|probe| serde_json::to_value(&probe).ok())
+                    } else {
+                        None
+                    };
+                    Ok::<_, String>(Loaded {
+                        settings,
+                        backup_ready: model::is_automatic_backup_ready(
+                            backup.auto_enabled,
+                            &backup.auto_target_dir,
+                        ),
+                        probe,
+                        history: service::backfill_history(&h),
+                    })
+                })
+                .await;
+            let _ = this.update_in(cx, |d, window, cx| {
+                if d.generation != generation {
+                    return;
+                }
+                match loaded {
+                    Some(Ok(loaded)) => {
+                        if loaded.settings.address.is_none() {
+                            d.probe = None;
+                        }
+                        d.backup_ready = loaded.backup_ready;
+                        d.history = loaded.history;
+                        d.settings = Some(loaded.settings);
+                        d.set_probe(loaded.probe.as_ref(), window, cx);
+                    }
+                    _ => Self::report_action_failed(cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The `run` of the dialog: `busy` while `action` runs, a toast on
+    /// failure and `after` on success.
+    fn run(
+        &mut self,
+        action: Action,
+        after: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.busy = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend
+                .call_async(move |h| service::perform(h, action))
+                .await;
+            let _ = this.update_in(cx, |d, window, cx| {
+                d.busy = false;
+                match result {
+                    Some(Ok(outcome)) => {
+                        d.apply_outcome(outcome, window, cx);
+                        after(d, window, cx);
+                    }
+                    Some(Err(error)) => {
+                        let text = error.text(cx);
+                        Self::report_error(text, cx);
+                    }
+                    None => Self::report_action_failed(cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The probe, and a sync's toasts (`handleFeedLoggerSyncEvent`).
+    fn apply_outcome(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_probe(outcome.probe.as_ref(), window, cx);
+        let Some(report) = outcome.sync else {
+            return;
+        };
+        match report.get("result").and_then(Value::as_str) {
+            Some("accountMismatch") => {
+                let title = t("offline_record.health.account_mismatch", cx).to_string();
+                toast(ToastKind::Error, title, cx);
+            }
+            Some("synced") => {
+                let count = |key: &str| report.get(key).and_then(Value::as_i64).unwrap_or(0);
+                let (inserted, skipped) = (count("inserted"), count("framesWithoutBaseline"));
+                if inserted > 0 {
+                    let title = t_count(
+                        "offline_record.toast.backfilled",
+                        inserted,
+                        &[("count", inserted.to_string())],
+                        cx,
+                    )
+                    .to_string();
+                    toast(ToastKind::Success, title, cx);
+                    self.reload_history(cx);
+                }
+                if skipped > 0 {
+                    let title = t_count(
+                        "offline_record.toast.skipped",
+                        skipped,
+                        &[("count", skipped.to_string())],
+                        cx,
+                    )
+                    .to_string();
+                    toast(ToastKind::Warning, title, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// `backfillRevision`: reads the backfill history again.
+    fn reload_history(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let history = backend.call(service::backfill_history).await.flatten();
+            let _ = this.update(cx, |d, cx| {
+                d.history = history;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// While a device login waits, ticks every second (the countdown) and
+    /// reads the status every three (`DEVICE_LOGIN_STATUS_POLL_MS`).
+    fn sync_device_poll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.device_login_waiting() || self.device_poll {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.device_poll = true;
+        let generation = self.generation;
+        cx.spawn_in(window, async move |this, cx| {
+            let mut tick = 0u32;
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                tick += 1;
+                let probe = if tick.is_multiple_of(DEVICE_LOGIN_POLL_TICKS) {
+                    backend
+                        .call_async(|h| async move {
+                            let probe = h.feed_logger().probe().await.ok()?;
+                            serde_json::to_value(&probe).ok()
+                        })
+                        .await
+                        .flatten()
+                } else {
+                    None
+                };
+                let Ok(keep) = this.update_in(cx, |d, _, cx| {
+                    if d.generation != generation {
+                        d.device_poll = false;
+                        return false;
+                    }
+                    if let Some(probe) = probe.as_ref().and_then(Probe::parse) {
+                        d.probe = Some(probe);
+                    }
+                    let waiting = d.device_login_waiting();
+                    if !waiting {
+                        d.device_poll = false;
+                    }
+                    cx.notify();
+                    waiting
+                }) else {
+                    break;
+                };
+                if !keep {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// `connect`.
+    fn connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let address = self.address.read(cx).value().trim().to_string();
+        let password = self.password.read(cx).value().to_string();
+        self.connect_error.clear();
+        let current_user_id = self.current_user_id(cx);
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.busy = true;
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend
+                .call_async(move |h| service::perform(h, Action::Connect { address, password }))
+                .await;
+            let _ = this.update_in(cx, |d, window, cx| {
+                d.busy = false;
+                match result {
+                    Some(Ok(outcome)) => {
+                        d.set_probe(outcome.probe.as_ref(), window, cx);
+                        let connected = matches!(d.probe, Some(Probe::Connected(_)));
+                        if !connected {
+                            let failure = model::resolve_health(d.probe.as_ref(), &current_user_id);
+                            d.connect_error = match failure {
+                                Some(f) => t(f.message_key, cx).to_string(),
+                                None => t("offline_record.action_failed", cx).to_string(),
+                            };
+                        }
+                        d.refresh(window, cx);
+                    }
+                    Some(Err(error)) => {
+                        let text = error.text(cx);
+                        Self::report_error(text, cx);
+                        d.refresh(window, cx);
+                    }
+                    None => Self::report_action_failed(cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `disconnect`: confirms, syncs, signs the recorder out and forgets it.
+    fn disconnect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let caught_up = self.status().is_some_and(|s| s.unsynced_frames == 0);
+        let handle = window.window_handle();
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let options = cx.update(|cx| Confirm {
+                title: t("offline_record.disconnect_confirm_title", cx).to_string(),
+                description: t("offline_record.disconnect_confirm_description", cx).to_string(),
+                confirm_text: t("offline_record.disconnect", cx).to_string(),
+                cancel_text: t("common.actions.cancel", cx).to_string(),
+                destructive: true,
+            });
+            let removed = service::ask(cx, handle, options).await
+                && service::sync_then_remove_recorder(&backend, caught_up, handle, cx).await;
+            let _ = cx.update_window(handle, |_, window, cx| {
+                this.update(cx, |d, cx| {
+                    d.busy = false;
+                    if removed {
+                        d.probe = None;
+                        d.refresh(window, cx);
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    /// The sign out of the login section: confirms, syncs and signs out.
+    fn sign_out(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let caught_up = self.status().is_some_and(|s| s.unsynced_frames == 0);
+        let handle = window.window_handle();
+        self.busy = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let options = cx.update(|cx| Confirm {
+                title: t("offline_record.sign_out_confirm_title", cx).to_string(),
+                description: t("offline_record.sign_out_confirm_description", cx).to_string(),
+                confirm_text: t("offline_record.sign_out", cx).to_string(),
+                cancel_text: t("common.actions.cancel", cx).to_string(),
+                destructive: true,
+            });
+            let go = service::ask(cx, handle, options).await
+                && service::sync_recorder_before_leaving(&backend, caught_up, handle, cx).await;
+            let _ = cx.update_window(handle, |_, window, cx| {
+                this.update(cx, |d, cx| {
+                    d.busy = false;
+                    if go {
+                        // `runThenRefreshStatus(run, unpair)`.
+                        d.run(Action::SignOut, |_, _, _| {}, window, cx);
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    fn open_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        host::close(DIALOG, window, cx);
+        super::profile_backup::open(&self.session, window, cx);
+    }
+}
+
+/// `SectionTitle`.
+fn section_title(text: impl Into<SharedString>) -> impl IntoElement {
+    div()
+        .text_size(px(text::SM))
+        .font_weight(FontWeight::MEDIUM)
+        .child(text.into())
+}
+
+impl Render for OfflineRecordDialog {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = theme(cx).palette().clone();
+        let this = cx.entity();
+        let guide = {
+            let url = model::guide_url(current_locale(cx));
+            div()
+                .id("offline-record-guide")
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .w_auto()
+                .cursor_pointer()
+                .text_size(px(text::XS))
+                .text_color(p.get("muted-foreground"))
+                .hover(|s| s.text_color(p.get("foreground")))
+                .child(vrcx_0_native_kit::components::icon(
+                    "book-open",
+                    14.,
+                    p.get("muted-foreground"),
+                ))
+                .child(t("offline_record.guide", cx))
+                .on_click(move |_, _, cx| cx.open_url(&url))
+        };
+        let note = |key: &str, cx: &App| {
+            div()
+                .flex()
+                .gap(px(6.))
+                .text_size(px(text::XS))
+                .line_height(px(text::XS * 1.625))
+                .text_color(p.get("muted-foreground"))
+                .child("\u{2022}")
+                .child(div().flex_1().child(t(key, cx)))
+        };
+        let header = div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .pb(px(16.))
+            .border_b_1()
+            .border_color(p.get("border"))
+            .child(
+                div()
+                    .text_size(px(text::BASE))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t("offline_record.header", cx)),
+            )
+            .child(field_description(
+                t("offline_record.dialog_description", cx),
+                cx,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(note("offline_record.scope_note", cx))
+                    .child(note("offline_record.shutdown_note", cx)),
+            )
+            .child(guide);
+
+        let setup_step = self.settings.as_ref().and_then(|s| {
+            model::resolve_setup_step(true, s.address.is_some(), self.backup_ready, self.status())
+        });
+        let mut body = div().flex().flex_col().gap(px(20.)).pt(px(4.));
+        if let (Some(_), Some(step)) = (self.settings.as_ref(), setup_step) {
+            body = body.child(self.wizard(step, &this, cx));
+        }
+        if self.settings.as_ref().is_some_and(|s| s.address.is_some()) && setup_step.is_none() {
+            body = body.child(self.status_panel(&this, cx));
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(header)
+            .child(body)
+    }
+}
+
+pub(super) fn acknowledge_risk(acknowledged: bool) {
+    RISK_ACKNOWLEDGED.store(acknowledged, Ordering::Relaxed);
+}

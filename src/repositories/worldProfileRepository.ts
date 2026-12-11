@@ -220,8 +220,15 @@ function normalizeWorldProfile(world: unknown): WorldProfileRecord {
     };
 }
 
+/** Shapes a world built locally (seeds, upload results). Worlds returned by
+ * the backend fetch, list and search commands are already shaped and pass
+ * through {@link asShapedProfile}. */
 function normalize(world: unknown): WorldProfileRecord {
     return normalizeWorldProfile(world);
+}
+
+function asShapedProfile(world: unknown): WorldProfileRecord {
+    return (isRecord(world) ? world : {}) as WorldProfileRecord;
 }
 
 async function getWorldProfile({
@@ -245,7 +252,7 @@ async function getWorldProfile({
         }),
         `worlds/${encodeURIComponent(normalizedWorldId)}`
     );
-    return normalize(response.json);
+    return asShapedProfile(response.json);
 }
 
 async function getWorldsByUser({
@@ -292,7 +299,7 @@ async function getWorldsByUser({
             return Array.isArray(response.json) ? response.json : [];
         }
     });
-    return rows.map((world) => normalize(world));
+    return rows.map(asShapedProfile);
 }
 
 async function saveWorld({ worldId, params }: WorldSaveInput) {
@@ -515,6 +522,7 @@ async function getAllWorldsByUser({
 
 const worldProfileRepository = Object.freeze({
     normalize,
+    asShapedProfile,
     getWorldProfile,
     getWorldsByUser,
     saveWorld,

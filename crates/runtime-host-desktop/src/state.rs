@@ -205,6 +205,7 @@ pub struct DesktopRuntimeHostState {
     world_names: vrcx_0_outbound_adapters::CachedWorldNameResolver,
     translation: vrcx_0_outbound_adapters::LocalTranslationAdapter,
     webhook_transport: vrcx_0_outbound_adapters::LocalNotificationWebhookTransport,
+    session_expiry: Arc<crate::session_expiry::SessionExpiryGuard>,
 }
 
 struct DesktopRuntimeProfileExtension {
@@ -343,6 +344,7 @@ impl DesktopRuntimeHostState {
             world_names: remote.world_names,
             translation: local.translation,
             webhook_transport: remote.webhook_transport,
+            session_expiry: Arc::default(),
         })
     }
 
@@ -384,6 +386,13 @@ impl DesktopRuntimeHostState {
 
     pub fn local_data(&self) -> &LocalDataRuntime {
         &self.local_data
+    }
+
+    /// Downloads an image through the VRChat web client (its cookies, user
+    /// agent and proxy), as the WebView's `<img>` loads would. For hosts
+    /// that draw images themselves.
+    pub async fn fetch_image(&self, url: &str) -> vrcx_0_application_core::Result<Vec<u8>> {
+        self.runtime.web_client().fetch_image(url).await
     }
 
     pub fn data_dir(&self) -> &DesktopDataDirRuntime {
@@ -468,9 +477,11 @@ impl RuntimeHostProfileExtension for DesktopRuntimeProfileExtension {
             tracing::warn!(error = %error, "Discord presence cleanup failed while stopping desktop services");
         }
         self.desktop.vr_overlay_runtime.stop_detached();
+        // The reader before its writer: a last poll would find the writer
+        // stopped ("GameLog persistence remains pending").
+        self.game.log_watcher.stop();
         self.game.game_log_runtime.stop();
         self.game.process_monitor.stop();
-        self.game.log_watcher.stop();
         self.game.game_client_runtime.stop();
         self.desktop.integration_api_observer.on_game_running(false);
     }

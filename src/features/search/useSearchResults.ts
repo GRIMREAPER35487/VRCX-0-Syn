@@ -97,8 +97,8 @@ export function useSearchResults({
                     return;
                 }
                 setUserResults(
-                    dedupeById(response.json).map((user) =>
-                        userProfileRepository.normalize(user)
+                    dedupeById(response.json).map(
+                        userProfileRepository.asShapedProfile
                     )
                 );
             } catch (error) {
@@ -137,8 +137,8 @@ export function useSearchResults({
                     return;
                 }
                 setWorldResults(
-                    dedupeById(response.json).map((world) =>
-                        worldProfileRepository.normalize(world)
+                    dedupeById(response.json).map(
+                        worldProfileRepository.asShapedProfile
                     )
                 );
             } catch (error) {

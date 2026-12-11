@@ -104,8 +104,14 @@ function normalizeGroupProfile(
     };
 }
 
+/** Shapes a group built locally (seeds, membership rows). Groups returned
+ * by the backend group and user-groups commands are already shaped. */
 export function normalize(group: GroupRecord): GroupProfileRecord {
     return normalizeGroupProfile(group);
+}
+
+function asShapedProfile(group: unknown): GroupProfileRecord {
+    return (isRecord(group) ? group : {}) as GroupProfileRecord;
 }
 
 export async function getGroupProfile({
@@ -157,7 +163,7 @@ export async function fetchGroupProfile({
         }),
         `groups/${encodeURIComponent(normalizedGroupId)}`
     );
-    return normalize(isRecord(response.json) ? response.json : {});
+    return asShapedProfile(response.json);
 }
 
 export async function getUserGroups({
@@ -188,7 +194,7 @@ export async function getUserGroups({
             return Array.isArray(response.json) ? response.json : [];
         }
     });
-    return rows.map((group) => normalize(isRecord(group) ? group : {}));
+    return rows.map(asShapedProfile);
 }
 
 export async function getUserGroupsOverview({

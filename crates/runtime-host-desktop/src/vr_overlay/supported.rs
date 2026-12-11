@@ -83,6 +83,10 @@ impl Overlay {
         Ok(snapshot)
     }
 
+    pub(super) fn is_running(&self) -> bool {
+        self.runtime.snapshot().running
+    }
+
     pub(super) fn mark_config_dirty(&self) {
         self.runtime.mark_config_dirty();
     }
@@ -97,6 +101,10 @@ impl Overlay {
 
     pub(super) fn stop_detached(&self) {
         self.runtime.stop_detached();
+    }
+
+    pub(super) fn end_refresh_loop(&self) {
+        self.runtime.end_refresh_loop();
     }
 
     pub(super) fn set_hmd_friend_membership_provider<F>(&self, provider: F)

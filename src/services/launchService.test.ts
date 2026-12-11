@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
-    getInstanceShortName: vi.fn(),
+    launchDetails: vi.fn(),
     resolveVrcLaunchUrl: vi.fn(),
     joinInstanceWithFallback: vi.fn(),
     sendSelfInviteToInstance: vi.fn(),
@@ -18,7 +18,9 @@ vi.mock('@/services/toastService', () => ({
 vi.mock('@/platform/tauri/bindings', () => ({
     commands: {
         appCheckGameLaunchProfile: mocks.checkLaunchProfile,
-        appStartGame: mocks.startGame
+        appStartGame: mocks.startGame,
+        appVrchatInstanceLaunchDetails: mocks.launchDetails,
+        appVrchatInstanceLaunchUrl: mocks.resolveVrcLaunchUrl
     }
 }));
 
@@ -28,16 +30,6 @@ vi.mock('@/state/modalStore', () => ({
 
 vi.mock('@/repositories/configRepository', () => ({
     default: { getString: mocks.getConfigString }
-}));
-
-vi.mock('@/repositories/vrchatInstanceRepository', () => ({
-    default: {
-        getInstanceShortName: mocks.getInstanceShortName
-    }
-}));
-
-vi.mock('@/services/directAccessService', () => ({
-    resolveVrcLaunchUrl: mocks.resolveVrcLaunchUrl
 }));
 
 vi.mock('@/services/hostCapabilityService', () => ({
@@ -67,19 +59,6 @@ const INSTANCE_ID = '12345~hidden(usr_owner)~region(jp)';
 const LOCATION = `${WORLD_ID}:${INSTANCE_ID}`;
 
 describe('launchService', () => {
-    it('does not fabricate a short URL for a secure-only launch token', async () => {
-        const details = await resolveLaunchDialogDetails(
-            LOCATION,
-            '',
-            'secureToken'
-        );
-        expect(details).toMatchObject({
-            shortName: '',
-            shortUrl: '',
-            launchToken: 'secureToken'
-        });
-        expect(mocks.getInstanceShortName).not.toHaveBeenCalled();
-    });
     beforeEach(() => {
         vi.clearAllMocks();
         mocks.joinInstanceWithFallback.mockResolvedValue({ status: 'opened' });
@@ -110,35 +89,34 @@ describe('launchService', () => {
         );
     });
 
-    it('keeps location-only launch details when short-name resolution fails', async () => {
-        mocks.getInstanceShortName.mockRejectedValue(
-            new Error('short-name service unavailable')
-        );
-
-        await expect(
-            resolveLaunchDialogDetails(LOCATION)
-        ).resolves.toMatchObject({
+    it('takes launch details from Rust and parses the tag for the labels', async () => {
+        // Lookups and links are tested in Rust (instance_launch/tests.rs).
+        mocks.launchDetails.mockResolvedValue({
             tag: LOCATION,
             location: LOCATION,
-            shortName: '',
-            launchToken: '',
-            vrcUrl: `vrchat://launch?id=${LOCATION}`
+            url: 'https://vrchat.com/home/launch',
+            vrcUrl: `vrchat://launch?id=${LOCATION}&shortName=tok`,
+            shortName: 'tok',
+            launchToken: 'tok',
+            shortUrl: 'https://vrch.at/tok'
         });
-    });
 
-    it('resolves details for a web launch URL instead of treating the URL as an instance tag', async () => {
-        const launchUrl = `https://vrchat.com/home/launch?worldId=${WORLD_ID}&instanceId=${encodeURIComponent(INSTANCE_ID)}&shortName=freshTok`;
-        mocks.resolveVrcLaunchUrl.mockResolvedValue(
-            `vrchat://launch?id=${LOCATION}&shortName=freshTok`
+        const details = await resolveLaunchDialogDetails(
+            ` ${LOCATION} `,
+            '',
+            'tok'
         );
 
-        await expect(
-            resolveLaunchDialogDetails(launchUrl)
-        ).resolves.toMatchObject({
-            tag: launchUrl,
+        expect(mocks.launchDetails).toHaveBeenCalledWith(LOCATION, '', 'tok');
+        expect(details).toMatchObject({
             location: LOCATION,
-            shortName: 'freshTok',
-            launchToken: 'freshTok'
+            shortUrl: 'https://vrch.at/tok',
+            worldName: ''
+        });
+        expect(details.parsed).toMatchObject({
+            worldId: WORLD_ID,
+            accessType: 'friends+',
+            shortName: 'tok'
         });
     });
 });

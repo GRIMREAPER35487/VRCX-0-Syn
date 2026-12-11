@@ -26,7 +26,10 @@ pub(super) enum FriendOutputApplyOutcome {
 }
 
 impl RealtimeHostRuntime {
-    pub fn emit_friend_projection(&self, projection: FriendProjection) {
+    pub fn emit_friend_projection(&self, mut projection: FriendProjection) {
+        if projection.ordering.is_none() {
+            projection.ordering = self.friends.take_ordering_change();
+        }
         self.deps.friend_projection_sink.emit(projection);
     }
 

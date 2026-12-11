@@ -218,6 +218,9 @@ describe('prepare-release-version', () => {
 describe('create-tauri-updater-manifest', () => {
     it('validates supported targets and encodes release asset URLs', () => {
         expect(() => validateTarget('windows-x86_64-stable')).not.toThrow();
+        expect(() =>
+            validateTarget('windows-x86_64-native-stable')
+        ).not.toThrow();
         expect(() => validateTarget('linux-x86_64-deb-stable')).not.toThrow();
         expect(() => validateTarget('macos-aarch64-stable')).not.toThrow();
         expect(() => validateTarget('windows-aarch64-stable')).toThrow(

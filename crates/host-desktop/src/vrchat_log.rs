@@ -5,7 +5,8 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use vrcx_0_core::vrchat_log_reader::{
-    parse_log_document, LogEntry, LogEntryFilter, LogQuery, ParsedLogDocument, LOG_LEVELS,
+    for_each_log_entry, parse_log_document, LogEntry, LogEntryFilter, LogQuery, ParsedLogDocument,
+    LOG_LEVELS,
 };
 use vrcx_0_platform::Error;
 
@@ -227,10 +228,6 @@ fn read_log_tail(
         });
     }
 
-    let ParsedLogDocument {
-        entries,
-        total_lines: _,
-    } = read_log_document(base_dir, &file_name)?;
     let filter = LogEntryFilter::from_parts(
         LogQuery {
             text: input.query,
@@ -241,10 +238,29 @@ fn read_log_tail(
         input.categories,
     )
     .map_err(|message| Error::Custom(format!("Invalid search pattern: {message}")))?;
-    let (mut filtered_entries, level_counts) = filter_entries(entries, &filter);
-    filtered_entries.retain(|entry| entry.end_line_number > after_line_number);
-    let total_entries = filtered_entries.len();
-    let tail_entries = filtered_entries.into_iter().take(limit).collect::<Vec<_>>();
+    // Streamed one entry at a time (this runs every couple of seconds while
+    // the page follows the log): only the entries returned are kept, never
+    // the whole file or every parsed entry. Same results as `filter_entries`
+    // over the whole document, level counts included.
+    let mut counts = [0u32; LOG_LEVELS.len()];
+    let mut total_entries = 0usize;
+    let mut tail_entries = Vec::new();
+    stream_log_entries(base_dir, &file_name, |entry| {
+        if !filter.matches_ignoring_level(&entry) {
+            return;
+        }
+        if let Some(index) = LOG_LEVELS.iter().position(|level| *level == entry.level) {
+            counts[index] = counts[index].saturating_add(1);
+        }
+        if !filter.matches_level(&entry) || entry.end_line_number <= after_line_number {
+            return;
+        }
+        total_entries += 1;
+        if tail_entries.len() < limit {
+            tail_entries.push(entry);
+        }
+    })?;
+    let level_counts = level_count_output(counts);
     let last_line_number = if tail_entries.len() >= limit {
         tail_entries
             .last()
@@ -288,15 +304,18 @@ fn filter_entries(
         filter.matches_level(entry)
     });
 
-    let level_counts = LOG_LEVELS
+    (entries, level_count_output(counts))
+}
+
+fn level_count_output(counts: [u32; LOG_LEVELS.len()]) -> Vec<VrchatLogLevelCountOutput> {
+    LOG_LEVELS
         .iter()
         .zip(counts)
         .map(|(level, count)| VrchatLogLevelCountOutput {
             level: (*level).to_string(),
             count,
         })
-        .collect();
-    (entries, level_counts)
+        .collect()
 }
 
 fn normalize_limit(limit: Option<u32>) -> usize {
@@ -391,6 +410,43 @@ fn read_log_document(base_dir: &Path, file_name: &str) -> Result<ParsedLogDocume
     let bytes = fs::read(path)?;
     let content = String::from_utf8_lossy(&bytes);
     Ok(parse_log_document(file_name, &content))
+}
+
+/// Each entry of the log, parsed as `read_log_document` would, reading the
+/// file line by line (lossy UTF-8 per line, `\n` / `\r\n` stripped).
+fn stream_log_entries(
+    base_dir: &Path,
+    file_name: &str,
+    each: impl FnMut(LogEntry),
+) -> Result<(), Error> {
+    let path = resolve_log_file_path(base_dir, file_name)?;
+    let mut reader = BufReader::new(fs::File::open(path)?);
+    let mut buffer = Vec::new();
+    let mut failed = None;
+    let lines = std::iter::from_fn(|| {
+        buffer.clear();
+        match reader.read_until(b'\n', &mut buffer) {
+            Ok(0) => None,
+            Ok(_) => {
+                if buffer.last() == Some(&b'\n') {
+                    buffer.pop();
+                    if buffer.last() == Some(&b'\r') {
+                        buffer.pop();
+                    }
+                }
+                Some(String::from_utf8_lossy(&buffer).into_owned())
+            }
+            Err(error) => {
+                failed = Some(error);
+                None
+            }
+        }
+    });
+    for_each_log_entry(file_name, lines, each);
+    match failed {
+        Some(error) => Err(error.into()),
+        None => Ok(()),
+    }
 }
 
 fn log_file_state(base_dir: &Path, file_name: &str) -> Result<LogFileState, Error> {

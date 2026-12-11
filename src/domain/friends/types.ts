@@ -88,11 +88,18 @@ type FriendRosterSnapshot = FriendRosterOrdering & {
 
 export type FriendPresenceById = Record<string, PresenceEntry>;
 
+/** Sidebar order as computed by the backend (no combined list). */
+export type FriendRosterSections = Omit<
+    FriendRosterOrdering,
+    'orderedFriendIds'
+>;
+
 export type FriendRosterSnapshotInput = {
     currentUserId?: string | null;
     friendsById?: FriendRosterInputById | null;
     presenceById?: FriendPresenceById | null;
     generation?: number | null;
+    ordering?: FriendRosterSections | null;
     detail?: string;
 };
 
@@ -117,7 +124,11 @@ export type FriendRosterStore = FriendRosterState & {
     setRosterSnapshot(snapshot: FriendRosterSnapshotInput): void;
     setRosterError(detail: string): void;
     applyFriendPatch(entry: FriendPatchEntry & { detail?: string }): void;
-    applyFriendPatches(patches?: FriendPatchEntry[], detail?: string): void;
+    applyFriendPatches(
+        patches?: FriendPatchEntry[],
+        detail?: string,
+        ordering?: FriendRosterSections | null
+    ): void;
     removeFriend(userId: string, detail?: string): void;
     resetRoster(): void;
 };

@@ -42,6 +42,10 @@ impl DesktopVrOverlayRuntime {
         self.imp.set_test_mode(test_mode)
     }
 
+    pub fn is_running(&self) -> bool {
+        self.imp.is_running()
+    }
+
     pub fn mark_config_dirty(&self) {
         self.imp.mark_config_dirty();
     }
@@ -56,6 +60,11 @@ impl DesktopVrOverlayRuntime {
 
     pub fn stop_detached(&self) {
         self.imp.stop_detached();
+    }
+
+    /// Application exit: the overlay's refresh thread ends at once.
+    pub fn end_refresh_loop(&self) {
+        self.imp.end_refresh_loop();
     }
 
     pub fn set_hmd_friend_membership_provider<F>(&self, provider: F)

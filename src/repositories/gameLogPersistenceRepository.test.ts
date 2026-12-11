@@ -133,59 +133,34 @@ describe('gameLogPersistenceRepository', () => {
         ]);
     });
 
-    it('keeps the first join time and tracks the last leave time for instance players', async () => {
+    it('returns the backend per-player totals for an instance', async () => {
+        // Aggregation (first join, last leave, summed time) runs in Rust;
+        // see game_log/local_queries/players.rs tests.
+        const totals = [
+            {
+                rowId: 4,
+                created_at: '2026-01-01T12:00:00.000Z',
+                left_at: '2026-01-01T12:12:00.000Z',
+                displayName: 'Ava',
+                userId: 'usr_ava',
+                time: 540_000,
+                count: 2
+            }
+        ];
         tauriMock.commands.appGameLogQuery.mockResolvedValueOnce({
-            kind: 'playersFromInstanceRows',
-            value: [
-                {
-                    rowId: 1,
-                    created_at: '2026-01-01T12:00:00.000Z',
-                    displayName: 'Ava',
-                    userId: 'usr_ava',
-                    time: 0,
-                    type: 'OnPlayerJoined'
-                },
-                {
-                    rowId: 2,
-                    created_at: '2026-01-01T12:07:00.000Z',
-                    displayName: 'Ava',
-                    userId: 'usr_ava',
-                    time: 420_000,
-                    type: 'OnPlayerLeft'
-                },
-                {
-                    rowId: 3,
-                    created_at: '2026-01-01T12:10:00.000Z',
-                    displayName: 'Ava',
-                    userId: 'usr_ava',
-                    time: 0,
-                    type: 'OnPlayerJoined'
-                },
-                {
-                    rowId: 4,
-                    created_at: '2026-01-01T12:12:00.000Z',
-                    displayName: 'Ava',
-                    userId: 'usr_ava',
-                    time: 120_000,
-                    type: 'OnPlayerLeft'
-                }
-            ]
+            kind: 'playersFromInstance',
+            value: totals
         });
 
         const players =
             await gameLogRepository.getPlayersFromInstance('wrld_test:12345');
 
         expect(tauriMock.commands.appGameLogQuery).toHaveBeenCalledWith({
-            kind: 'playersFromInstanceRows',
+            kind: 'playersFromInstance',
             params: {
                 location: 'wrld_test:12345'
             }
         });
-        expect(players.get('usr_ava')).toMatchObject({
-            created_at: '2026-01-01T12:00:00.000Z',
-            left_at: '2026-01-01T12:12:00.000Z',
-            time: 540_000,
-            count: 2
-        });
+        expect(players).toEqual(totals);
     });
 });

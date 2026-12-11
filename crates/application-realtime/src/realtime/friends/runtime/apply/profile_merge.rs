@@ -39,7 +39,7 @@ const NAMED_FIELDS: &[NamedField] = &[
         set: |record, value| record.username = value.into(),
     },
     NamedField {
-        keys: &["lastPlatform", "last_platform"],
+        keys: &["last_platform", "lastPlatform"],
         get: |record| &record.last_platform,
         set: |record, value| record.last_platform = value.into(),
     },

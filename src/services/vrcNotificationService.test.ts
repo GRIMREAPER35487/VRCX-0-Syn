@@ -25,7 +25,9 @@ const notificationRepositoryMock = vi.hoisted(() => ({
 
 const commandMocks = vi.hoisted(() => ({
     markSeenBatch: vi.fn(),
-    sync: vi.fn()
+    markAllSeen: vi.fn(),
+    sync: vi.fn(),
+    subscribe: vi.fn()
 }));
 
 const notificationActionMocks = vi.hoisted(() => ({
@@ -35,8 +37,13 @@ const notificationActionMocks = vi.hoisted(() => ({
 vi.mock('@/platform/tauri/bindings', () => ({
     commands: {
         appNotificationMarkSeenBatch: commandMocks.markSeenBatch,
+        appNotificationMarkAllSeen: commandMocks.markAllSeen,
         appNotificationSync: commandMocks.sync
     }
+}));
+
+vi.mock('@/platform/tauri/events', () => ({
+    tauriEvents: { subscribe: commandMocks.subscribe }
 }));
 
 vi.mock(
@@ -87,6 +94,9 @@ describe('vrcNotificationStore', () => {
         notificationRepositoryMock.queryNotifications.mockReset();
         commandMocks.markSeenBatch.mockReset();
         commandMocks.sync.mockReset();
+        commandMocks.markAllSeen.mockReset();
+        commandMocks.subscribe.mockReset();
+        commandMocks.subscribe.mockResolvedValue(() => {});
         notificationActionMocks.sendNotificationButtonResponse.mockReset();
         notificationActionMocks.sendNotificationButtonResponse.mockResolvedValue(
             undefined
@@ -428,37 +438,6 @@ describe('vrcNotificationStore', () => {
         ).not.toHaveBeenCalled();
     });
 
-    it('marks old v1 friend requests seen after mark-all-seen', async () => {
-        const friendRequest = {
-            id: 'notif_friend_request',
-            type: 'friendRequest',
-            version: 1,
-            seen: false,
-            created_at: '2020-01-01T00:00:00.000Z'
-        };
-        upsertVrcNotification(friendRequest);
-
-        await markAllVrcNotificationsSeen();
-
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
-        expect(useVrcNotificationStore.getState().rows[0]).toMatchObject({
-            id: 'notif_friend_request',
-            seen: true
-        });
-        expect(useShellStore.getState().vrcUnseenNotificationCount).toBe(0);
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
-            items: [
-                {
-                    id: 'notif_friend_request',
-                    version: 1
-                }
-            ]
-        });
-        expect(
-            notificationRepositoryMock.queryNotifications
-        ).not.toHaveBeenCalled();
-    });
-
     it('marks a v1 friend request seen', async () => {
         const friendRequest = {
             id: 'notif_friend_request',
@@ -490,56 +469,6 @@ describe('vrcNotificationStore', () => {
         expect(
             notificationRepositoryMock.queryNotifications
         ).not.toHaveBeenCalled();
-    });
-
-    it('keeps a v1 friend request read locally when VRChat rejects mark-all-seen', async () => {
-        const friendRequest = {
-            id: 'notif_friend_request',
-            type: 'friendRequest',
-            version: 1,
-            seen: false,
-            created_at: '2020-01-01T00:00:00.000Z'
-        };
-        commandMocks.markSeenBatch.mockResolvedValue({
-            total: 1,
-            succeeded: 0,
-            failed: 1,
-            items: [
-                {
-                    id: friendRequest.id,
-                    state: 'remoteFailed',
-                    attempts: 4,
-                    message: 'Too many requests'
-                }
-            ],
-            lastError: 'Too many requests'
-        });
-        upsertVrcNotification(friendRequest);
-
-        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
-            failedCount: 1
-        });
-
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
-            items: [
-                {
-                    id: friendRequest.id,
-                    version: 1
-                }
-            ]
-        });
-        expect(useVrcNotificationStore.getState().rows[0]).toMatchObject({
-            id: friendRequest.id,
-            seen: true
-        });
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
-        expect(useShellStore.getState().vrcUnseenNotificationCount).toBe(0);
-        expect(
-            selectMarkAllSeenRowState(
-                useVrcNotificationStore.getState(),
-                friendRequest.id
-            )
-        ).toBe('failed');
     });
 
     it('keeps a single read local and flags the row when VRChat rejects it', async () => {
@@ -601,61 +530,6 @@ describe('vrcNotificationStore', () => {
         expect(state.rows[0]).toMatchObject({ id: 'notif_invite', seen: true });
         expect(state.rows[0].expired).toBeUndefined();
         expect(state.categories.friend.recent).toEqual([]);
-    });
-
-    it('keeps every row read locally when part of mark-all-seen fails remotely', async () => {
-        const friendRequest = {
-            id: 'notif_friend_request',
-            type: 'friendRequest',
-            version: 1,
-            seen: false,
-            created_at: '2020-01-01T00:00:00.000Z'
-        };
-        const failedNotification = {
-            id: 'notif_failed',
-            type: 'inviteResponse',
-            version: 2,
-            seen: false,
-            created_at: '2020-01-01T00:00:01.000Z'
-        };
-        commandMocks.markSeenBatch.mockResolvedValue({
-            total: 2,
-            succeeded: 1,
-            failed: 1,
-            items: [
-                {
-                    id: friendRequest.id,
-                    state: 'succeeded',
-                    attempts: 1,
-                    message: ''
-                },
-                {
-                    id: failedNotification.id,
-                    state: 'remoteFailed',
-                    attempts: 4,
-                    message: 'Too many requests'
-                }
-            ],
-            lastError: 'Too many requests'
-        });
-        upsertVrcNotification(friendRequest);
-        upsertVrcNotification(failedNotification);
-
-        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
-            failedCount: 1
-        });
-
-        expect(
-            useVrcNotificationStore
-                .getState()
-                .rows.find((row) => row.id === friendRequest.id)
-        ).toMatchObject({ seen: true });
-        expect(
-            useVrcNotificationStore
-                .getState()
-                .rows.find((row) => row.id === failedNotification.id)
-        ).toMatchObject({ seen: true });
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
     });
 
     it('excludes expired friend requests from the notification center', () => {
@@ -724,127 +598,6 @@ describe('vrcNotificationStore', () => {
         });
     });
 
-    it('marks system v2 notifications read after mark-all-seen', async () => {
-        const systemNotification = {
-            id: 'notif_system',
-            type: 'event.announcement',
-            version: 2,
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(systemNotification);
-
-        await markAllVrcNotificationsSeen();
-
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
-        expect(useVrcNotificationStore.getState().rows[0]).toMatchObject({
-            id: 'notif_system',
-            seen: true
-        });
-        expect(useShellStore.getState().vrcUnseenNotificationCount).toBe(0);
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
-            items: [
-                {
-                    id: 'notif_system',
-                    version: 2
-                }
-            ]
-        });
-    });
-
-    it('dismisses notifications that offer a dismiss response on mark-all-seen', async () => {
-        const dismissResponse = {
-            type: 'delete',
-            icon: 'check',
-            text: 'Acknowledge and dismiss this notification'
-        };
-        const announcement = {
-            id: 'notif_announcement',
-            type: 'group.announcement',
-            version: 2,
-            seen: false,
-            responses: [dismissResponse],
-            created_at: new Date().toISOString()
-        };
-        const plain = {
-            id: 'notif_plain',
-            type: 'event.announcement',
-            version: 2,
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(announcement);
-        upsertVrcNotification(plain);
-        notificationRepositoryMock.queryNotifications.mockResolvedValue([]);
-
-        await markAllVrcNotificationsSeen();
-
-        expect(
-            notificationActionMocks.sendNotificationButtonResponse
-        ).toHaveBeenCalledTimes(1);
-        expect(
-            notificationActionMocks.sendNotificationButtonResponse
-        ).toHaveBeenCalledWith({
-            currentUserId: 'usr_me',
-            notification: expect.objectContaining({
-                id: 'notif_announcement'
-            }),
-            response: dismissResponse
-        });
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
-            items: [
-                {
-                    id: 'notif_plain',
-                    version: 2
-                }
-            ]
-        });
-    });
-
-    it('marks pending invites read on VRChat during mark-all-seen', async () => {
-        const invite = {
-            id: 'notif_invite',
-            type: 'invite',
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        const requestInvite = {
-            id: 'notif_request_invite',
-            type: 'requestInvite',
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        const expiredInvite = {
-            id: 'notif_expired_invite',
-            type: 'invite',
-            seen: true,
-            expired: true,
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(invite);
-        upsertVrcNotification(requestInvite);
-        upsertVrcNotification(expiredInvite);
-        expect(useVrcNotificationStore.getState()).toMatchObject({
-            unseenCount: 0,
-            unreadInviteCount: 2
-        });
-
-        await markAllVrcNotificationsSeen();
-
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(1);
-        expect(
-            commandMocks.markSeenBatch.mock.calls[0][0].items
-                .map((item: { id: string }) => item.id)
-                .sort()
-        ).toEqual(['notif_invite', 'notif_request_invite']);
-        expect(useVrcNotificationStore.getState()).toMatchObject({
-            unreadInviteCount: 0
-        });
-        expect(selectCanMarkAllSeen(useVrcNotificationStore.getState())).toBe(
-            false
-        );
-    });
-
     it('keeps mark-all enabled for a read dismissible boop hidden from the drawer', () => {
         upsertVrcNotification({
             id: 'notif_read_dismissible_boop',
@@ -858,399 +611,6 @@ describe('vrcNotificationStore', () => {
         const state = useVrcNotificationStore.getState();
         expect(state.categories.friend.recent).toEqual([]);
         expect(selectCanMarkAllSeen(state)).toBe(true);
-    });
-
-    it('keeps read pending actions in the list but out of the drawer', async () => {
-        const readBoop = {
-            id: 'notif_read_boop',
-            type: 'boop',
-            version: 2,
-            seen: true,
-            responses: [],
-            created_at: new Date().toISOString()
-        };
-        const groupInvite = {
-            id: 'notif_group_invite',
-            type: 'group.invite',
-            version: 2,
-            seen: false,
-            responses: [
-                { type: 'accept', data: 'grp_a' },
-                { type: 'decline', data: 'grp_a' },
-                { type: 'block', data: 'grp_a' }
-            ],
-            created_at: new Date().toISOString()
-        };
-        const friendRequest = {
-            id: 'notif_friend_request_recent',
-            type: 'friendRequest',
-            version: 1,
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(groupInvite);
-        upsertVrcNotification(friendRequest);
-        upsertVrcNotification(readBoop);
-
-        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
-            failedCount: 0
-        });
-
-        expect(
-            notificationActionMocks.sendNotificationButtonResponse
-        ).not.toHaveBeenCalled();
-        const state = useVrcNotificationStore.getState();
-        for (const id of [groupInvite.id, friendRequest.id]) {
-            const row = state.rows.find((entry) => entry.id === id);
-            expect(row).toMatchObject({ seen: true });
-            expect(row?.expired).toBeUndefined();
-        }
-        expect(state.unseenCount).toBe(0);
-        expect(state.categories.group).toEqual({ unseen: [], recent: [] });
-        expect(state.categories.friend).toEqual({ unseen: [], recent: [] });
-    });
-
-    it('marks non-system v2 notifications read after mark-all-seen', async () => {
-        const activityNotification = {
-            id: 'notif_activity',
-            type: 'inviteResponse',
-            version: 2,
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(activityNotification);
-
-        await markAllVrcNotificationsSeen();
-
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
-        expect(useVrcNotificationStore.getState().rows[0]).toMatchObject({
-            id: 'notif_activity',
-            seen: true
-        });
-        expect(useShellStore.getState().vrcUnseenNotificationCount).toBe(0);
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
-            items: [
-                {
-                    id: 'notif_activity',
-                    version: 2
-                }
-            ]
-        });
-    });
-
-    it('marks system and activity notifications on VRChat in one batch', async () => {
-        const systemNotification = {
-            id: 'notif_group_announcement',
-            type: 'group.announcement',
-            version: 2,
-            seen: false,
-            created_at: '2020-01-01T00:00:00.000Z'
-        };
-        const activityNotification = {
-            id: 'notif_activity',
-            type: 'inviteResponse',
-            version: 2,
-            seen: false,
-            created_at: '2020-01-01T00:00:00.000Z'
-        };
-        upsertVrcNotification(systemNotification);
-        upsertVrcNotification(activityNotification);
-
-        await markAllVrcNotificationsSeen();
-
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
-        expect(useShellStore.getState().vrcUnseenNotificationCount).toBe(0);
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
-            items: [
-                {
-                    id: 'notif_group_announcement',
-                    version: 2
-                },
-                {
-                    id: 'notif_activity',
-                    version: 2
-                }
-            ]
-        });
-    });
-
-    it('keeps notifications read locally and reports the failure when the server call fails', async () => {
-        const activityNotification = {
-            id: 'notif_failing',
-            type: 'inviteResponse',
-            version: 2,
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        commandMocks.markSeenBatch.mockResolvedValue({
-            total: 1,
-            succeeded: 0,
-            failed: 1,
-            items: [
-                {
-                    id: 'notif_failing',
-                    state: 'remoteFailed',
-                    attempts: 4,
-                    message: 'Too many requests'
-                }
-            ],
-            lastError: 'Too many requests'
-        });
-
-        upsertVrcNotification(activityNotification);
-
-        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
-            failedCount: 1
-        });
-
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(1);
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
-        expect(
-            selectMarkAllSeenRowState(
-                useVrcNotificationStore.getState(),
-                'notif_failing'
-            )
-        ).toBe('failed');
-        expect(useVrcNotificationStore.getState().rows[0]).toMatchObject({
-            id: 'notif_failing',
-            seen: true
-        });
-        expect(useShellStore.getState().vrcUnseenNotificationCount).toBe(0);
-    });
-
-    it('reloads the persisted unread state when the batch command rejects', async () => {
-        const notification = {
-            id: 'notif_transport_failure',
-            type: 'inviteResponse',
-            version: 2,
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        commandMocks.markSeenBatch.mockRejectedValue(new Error('IPC failed'));
-        notificationRepositoryMock.queryNotifications.mockResolvedValue([
-            notification
-        ]);
-        upsertVrcNotification(notification);
-
-        await expect(markAllVrcNotificationsSeen()).rejects.toThrow(
-            'IPC failed'
-        );
-
-        expect(
-            notificationRepositoryMock.queryNotifications
-        ).toHaveBeenCalled();
-        expect(useVrcNotificationStore.getState().rows[0]).toMatchObject({
-            id: notification.id,
-            seen: false
-        });
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(1);
-    });
-
-    it('marks plain notifications seen before dismissing the rest one by one', async () => {
-        const dismissResponse = {
-            type: 'delete',
-            icon: 'check',
-            text: 'Acknowledge and dismiss this notification'
-        };
-        const first = {
-            id: 'notif_dismiss_first',
-            type: 'group.announcement',
-            version: 2,
-            seen: false,
-            responses: [dismissResponse],
-            created_at: new Date().toISOString()
-        };
-        const second = {
-            id: 'notif_dismiss_second',
-            type: 'group.announcement',
-            version: 2,
-            seen: false,
-            responses: [dismissResponse],
-            created_at: new Date().toISOString()
-        };
-        const plain = {
-            id: 'notif_plain',
-            type: 'event.announcement',
-            version: 2,
-            seen: false,
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(first);
-        upsertVrcNotification(second);
-        upsertVrcNotification(plain);
-        notificationRepositoryMock.queryNotifications.mockResolvedValue([]);
-        const dismissCalls: Deferred<void>[] = [];
-        notificationActionMocks.sendNotificationButtonResponse.mockImplementation(
-            () => {
-                const deferred = createDeferred<void>();
-                dismissCalls.push(deferred);
-                return deferred.promise;
-            }
-        );
-
-        const marking = markAllVrcNotificationsSeen();
-        await vi.waitFor(() => expect(dismissCalls).toHaveLength(1));
-
-        const activeId =
-            notificationActionMocks.sendNotificationButtonResponse.mock
-                .calls[0][0].notification.id;
-        const queuedId = activeId === first.id ? second.id : first.id;
-        let state = useVrcNotificationStore.getState();
-        expect(state.markAllSeenProgress).toEqual({
-            total: 3,
-            done: 1,
-            activeId,
-            queuedIds: [queuedId]
-        });
-        expect(state.rows.find((row) => row.id === plain.id)).toMatchObject({
-            seen: true
-        });
-        expect(selectMarkAllSeenRowState(state, activeId)).toBe('active');
-        expect(selectMarkAllSeenRowState(state, queuedId)).toBe('queued');
-        expect(selectCanMarkAllSeen(state)).toBe(false);
-
-        dismissCalls[0].resolve();
-        await vi.waitFor(() => expect(dismissCalls).toHaveLength(2));
-        state = useVrcNotificationStore.getState();
-        expect(state.markAllSeenProgress).toMatchObject({
-            done: 2,
-            activeId: queuedId,
-            queuedIds: []
-        });
-        expect(state.unseenCount).toBe(1);
-
-        dismissCalls[1].resolve();
-        await expect(marking).resolves.toEqual({ failedCount: 0 });
-        expect(useVrcNotificationStore.getState().markAllSeenProgress).toBe(
-            null
-        );
-    });
-
-    it('dismisses recent seen notifications that still offer a dismiss response', async () => {
-        const dismissResponse = {
-            type: 'delete',
-            icon: 'check',
-            text: 'Acknowledge and dismiss this notification'
-        };
-        const recentSeen = {
-            id: 'notif_recent_seen',
-            type: 'group.announcement',
-            version: 2,
-            seen: true,
-            responses: [dismissResponse],
-            created_at: new Date().toISOString()
-        };
-        const oldSeen = {
-            ...recentSeen,
-            id: 'notif_old_seen',
-            created_at: '2020-01-01T00:00:00.000Z'
-        };
-        const recentWithoutDismiss = {
-            id: 'notif_recent_plain',
-            type: 'group.announcement',
-            version: 2,
-            seen: true,
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(recentSeen);
-        upsertVrcNotification(oldSeen);
-        upsertVrcNotification(recentWithoutDismiss);
-        notificationRepositoryMock.queryNotifications.mockResolvedValue([]);
-        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
-        expect(selectCanMarkAllSeen(useVrcNotificationStore.getState())).toBe(
-            true
-        );
-
-        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
-            failedCount: 0
-        });
-
-        expect(
-            notificationActionMocks.sendNotificationButtonResponse
-        ).toHaveBeenCalledTimes(1);
-        expect(
-            notificationActionMocks.sendNotificationButtonResponse
-        ).toHaveBeenCalledWith(
-            expect.objectContaining({
-                notification: expect.objectContaining({ id: recentSeen.id }),
-                response: dismissResponse
-            })
-        );
-        expect(commandMocks.markSeenBatch).not.toHaveBeenCalled();
-    });
-
-    it('reports a failed dismissal of a seen notification without marking it read', async () => {
-        const recentSeen = {
-            id: 'notif_recent_seen',
-            type: 'group.announcement',
-            version: 2,
-            seen: true,
-            responses: [{ type: 'delete', icon: 'check', text: 'Dismiss' }],
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(recentSeen);
-        notificationRepositoryMock.queryNotifications.mockResolvedValue([
-            recentSeen
-        ]);
-        notificationActionMocks.sendNotificationButtonResponse.mockRejectedValue(
-            new Error('Too many requests')
-        );
-
-        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
-            failedCount: 1
-        });
-
-        expect(commandMocks.markSeenBatch).not.toHaveBeenCalled();
-        expect(
-            selectMarkAllSeenRowState(
-                useVrcNotificationStore.getState(),
-                recentSeen.id
-            )
-        ).toBe('failed');
-    });
-
-    it('keeps mark-all-seen running once and marks failed dismissals read instead', async () => {
-        const announcement = {
-            id: 'notif_announcement',
-            type: 'group.announcement',
-            version: 2,
-            seen: false,
-            responses: [{ type: 'delete', icon: 'check', text: 'Dismiss' }],
-            created_at: new Date().toISOString()
-        };
-        upsertVrcNotification(announcement);
-        notificationRepositoryMock.queryNotifications.mockResolvedValue([
-            { ...announcement, seen: true }
-        ]);
-        const dismissal = createDeferred<void>();
-        notificationActionMocks.sendNotificationButtonResponse.mockReturnValue(
-            dismissal.promise
-        );
-
-        const marking = markAllVrcNotificationsSeen();
-        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
-            failedCount: 0
-        });
-        dismissal.reject(new Error('Too many requests'));
-
-        await expect(marking).resolves.toEqual({ failedCount: 0 });
-        expect(
-            notificationActionMocks.sendNotificationButtonResponse
-        ).toHaveBeenCalledTimes(1);
-        expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
-            items: [
-                {
-                    id: announcement.id,
-                    version: 2
-                }
-            ]
-        });
-        const state = useVrcNotificationStore.getState();
-        expect(state.markAllSeenProgress).toBe(null);
-        expect(
-            state.rows.find((row) => row.id === announcement.id)
-        ).toMatchObject({ seen: true });
-        expect(selectMarkAllSeenRowState(state, announcement.id)).toBe(null);
     });
 
     it('drops a same-account load that finishes after a direct reset', async () => {
@@ -1550,50 +910,88 @@ describe('vrcNotificationStore', () => {
         });
     });
 
-    it('stops dismissing and leaves progress alone after a reset mid mark-all-seen', async () => {
-        const responses = [{ type: 'delete', icon: 'check', text: 'Dismiss' }];
-        const now = new Date().toISOString();
+    it('runs mark-all-seen in the backend, shows its progress and reloads', async () => {
         upsertVrcNotification({
-            id: 'notif_one',
+            id: 'notif_unseen',
             type: 'group.announcement',
             version: 2,
             seen: false,
-            responses,
-            created_at: now
+            created_at: new Date().toISOString()
         });
+        let pushProgress: ((progress: unknown) => void) | undefined;
+        const stop = vi.fn();
+        commandMocks.subscribe.mockImplementation(
+            async (name: string, handler: (progress: unknown) => void) => {
+                expect(name).toBe('notificationMarkAllSeenProgress');
+                pushProgress = handler;
+                return stop;
+            }
+        );
+        const finish = createDeferred<{ failedIds: string[] }>();
+        commandMocks.markAllSeen.mockReturnValue(finish.promise);
+        notificationRepositoryMock.queryNotifications.mockResolvedValue([
+            {
+                id: 'notif_unseen',
+                type: 'group.announcement',
+                version: 2,
+                seen: true,
+                created_at: new Date().toISOString()
+            }
+        ]);
+
+        const run = markAllVrcNotificationsSeen();
+        await vi.waitFor(() => expect(pushProgress).toBeDefined());
+        pushProgress?.({
+            total: 2,
+            done: 1,
+            activeId: 'notif_b',
+            queuedIds: []
+        });
+        expect(useVrcNotificationStore.getState().markAllSeenProgress).toEqual({
+            total: 2,
+            done: 1,
+            activeId: 'notif_b',
+            queuedIds: []
+        });
+        finish.resolve({ failedIds: ['notif_b'] });
+
+        await expect(run).resolves.toEqual({ failedCount: 1 });
+        expect(commandMocks.markAllSeen).toHaveBeenCalledWith(500);
+        expect(stop).toHaveBeenCalled();
+        expect(
+            useVrcNotificationStore.getState().markAllSeenProgress
+        ).toBeNull();
+        expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
+    });
+
+    it('does not call the backend when nothing needs marking', async () => {
         upsertVrcNotification({
-            id: 'notif_two',
+            id: 'notif_seen',
+            type: 'message',
+            version: 2,
+            seen: true,
+            created_at: '2020-01-01T00:00:00Z'
+        });
+
+        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
+            failedCount: 0
+        });
+        expect(commandMocks.markAllSeen).not.toHaveBeenCalled();
+    });
+
+    it('ends progress when the backend run fails', async () => {
+        upsertVrcNotification({
+            id: 'notif_unseen',
             type: 'group.announcement',
             version: 2,
             seen: false,
-            responses,
-            created_at: now
+            created_at: new Date().toISOString()
         });
-        const dismissal = createDeferred<void>();
-        notificationActionMocks.sendNotificationButtonResponse.mockReturnValueOnce(
-            dismissal.promise
-        );
+        commandMocks.markAllSeen.mockRejectedValue(new Error('offline'));
 
-        const marking = markAllVrcNotificationsSeen();
-        await vi.waitFor(() =>
-            expect(
-                notificationActionMocks.sendNotificationButtonResponse
-            ).toHaveBeenCalledOnce()
-        );
-        resetVrcNotificationState();
-        dismissal.resolve();
-
-        await expect(marking).resolves.toEqual({ failedCount: 0 });
+        await expect(markAllVrcNotificationsSeen()).rejects.toThrow('offline');
         expect(
-            notificationActionMocks.sendNotificationButtonResponse
-        ).toHaveBeenCalledOnce();
-        expect(
-            notificationRepositoryMock.queryNotifications
-        ).not.toHaveBeenCalled();
-        expect(useVrcNotificationStore.getState()).toMatchObject({
-            rows: [],
-            markAllSeenProgress: null,
-            markAllSeenFailedIds: []
-        });
+            useVrcNotificationStore.getState().markAllSeenProgress
+        ).toBeNull();
     });
 });

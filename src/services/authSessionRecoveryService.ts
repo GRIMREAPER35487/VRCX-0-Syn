@@ -1,8 +1,6 @@
-import type { RuntimeVrchatAuthFailurePayload } from '@/platform/tauri/bindings';
-import authRepository from '@/repositories/authRepository';
+import type { AuthSessionExpiredPayload } from '@/platform/tauri/bindings';
 import { toast } from '@/services/toastService';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import { useSessionStore } from '@/state/sessionStore';
 
 import {
     beginAuthAttempt,
@@ -13,83 +11,30 @@ import {
     resetCurrentUserRuntimeAuth,
     setSignedOutSessionState
 } from './authExecutionService';
-import {
-    applySavedAuthSnapshot,
-    getCachedAuthSnapshot
-} from './authSnapshotService';
+import { applySavedAuthSnapshot } from './authSnapshotService';
 import i18n from './i18nService';
 
-let recoveryRun: {
+type StartupTaskState = ReturnType<
+    typeof useRuntimeStore.getState
+>['startup'][string];
+
+// The backend decides when a rejected session expires and ends it (see
+// `session_expiry.rs`); this only reflects that in the UI.
+let pending: {
     attempt: AuthAttempt;
-    key: string;
-    promise: Promise<void>;
+    userId: string;
+    previousTask: StartupTaskState;
+    ready: Promise<void>;
 } | null = null;
 
-type AuthSessionEndInput = Parameters<typeof authRepository.endSession>[0];
-
-function recoveryKey(input: AuthSessionEndInput): string {
-    if (input.kind !== 'invalidated') {
-        return input.kind;
-    }
-    const scopeKey = `${input.expectedUserId}:${input.expectedAuthScopeGeneration}`;
-    const transport = input.expectedRealtimeTransport;
-    return transport
-        ? `${scopeKey}:${transport.clientRunId}:${transport.generation}:${transport.sessionGeneration}`
-        : `${scopeKey}:session`;
-}
-
-function currentRecoveryInput(
-    failure: RuntimeVrchatAuthFailurePayload
-): AuthSessionEndInput | null {
-    const realtimeTransport = failure.realtimeTransport ?? null;
-    if (
-        failure.statusCode !== 401 &&
-        !(failure.statusCode === 403 && realtimeTransport)
-    ) {
-        return null;
-    }
-
-    const sessionState = useSessionStore.getState();
-    const runtimeState = useRuntimeStore.getState();
-    const userId = runtimeState.auth.currentUserId;
-    if (
-        sessionState.sessionPhase !== 'ready' ||
-        !sessionState.isLoggedIn ||
-        !userId ||
-        failure.ownerUserId !== userId
-    ) {
-        return null;
-    }
-    return {
-        kind: 'invalidated',
-        expectedUserId: userId,
-        expectedAuthScopeGeneration: failure.authScopeGeneration,
-        expectedRealtimeTransport: realtimeTransport
-    };
-}
-
-async function runRuntimeAuthRecovery(
-    endInput: AuthSessionEndInput,
+async function announceExpiry(
+    payload: Extract<AuthSessionExpiredPayload, { status: 'started' }>,
     attempt: AuthAttempt
 ): Promise<void> {
-    if (endInput.kind !== 'invalidated') {
-        return;
-    }
-
-    const runtimeStore = useRuntimeStore.getState();
-    if (
-        runtimeStore.auth.currentUserId !== endInput.expectedUserId ||
-        !isCurrentAuthAttempt(attempt)
-    ) {
-        return;
-    }
-    const expiredAccount = getCachedAuthSnapshot()?.savedCredentialsList.find(
-        (credential) => credential.user.id === endInput.expectedUserId
-    );
     const [title, description] = await Promise.all([
         i18n.t('message.auth.session_expired'),
         i18n.t(
-            expiredAccount && !expiredAccount.hasLoginCredentials
+            payload.requiresLogin
                 ? 'message.auth.session_requires_login'
                 : 'message.auth.session_restore_available'
         )
@@ -97,62 +42,53 @@ async function runRuntimeAuthRecovery(
     if (!isCurrentAuthAttempt(attempt)) {
         return;
     }
-
-    const previousTask = runtimeStore.startup.auth;
-    runtimeStore.setStartupTask('auth', 'running', title);
-    toast.add({ type: 'warning', title: title, description });
-
-    let snapshot: Awaited<ReturnType<typeof authRepository.endSession>>;
-    try {
-        snapshot = await authRepository.endSession(endInput);
-    } catch (endError) {
-        console.warn('Failed to end the invalid VRChat session:', endError);
-        if (isCurrentAuthAttempt(attempt)) {
-            resetCurrentUserRuntimeAuth();
-            setSignedOutSessionState();
-            runtimeStore.setStartupTask(
-                'auth',
-                'error',
-                endError instanceof Error ? endError.message : String(endError)
-            );
-        }
-        return;
-    }
-    if (!isCurrentAuthAttempt(attempt)) {
-        return;
-    }
-    if (!snapshot) {
-        runtimeStore.setStartupTask(
-            'auth',
-            previousTask.status,
-            previousTask.detail
-        );
-        return;
-    }
-    resetCurrentUserRuntimeAuth();
-    setSignedOutSessionState();
-    applySavedAuthSnapshot(snapshot);
+    useRuntimeStore.getState().setStartupTask('auth', 'running', title);
+    toast.add({ type: 'warning', title, description });
 }
 
-export function handleRuntimeAuthFailure(
-    failure: RuntimeVrchatAuthFailurePayload
-): Promise<void> | undefined {
-    const endInput = currentRecoveryInput(failure);
-    if (!endInput) {
-        return;
+export function handleAuthSessionExpired(
+    payload: AuthSessionExpiredPayload
+): Promise<void> {
+    if (payload.status === 'started') {
+        const attempt = beginAuthAttempt();
+        pending = {
+            attempt,
+            userId: payload.userId,
+            previousTask: { ...useRuntimeStore.getState().startup.auth },
+            ready: Promise.resolve()
+        };
+        pending.ready = announceExpiry(payload, attempt);
+        return pending.ready;
     }
 
-    const key = recoveryKey(endInput);
-    if (recoveryRun?.key === key && isCurrentAuthAttempt(recoveryRun.attempt)) {
-        return recoveryRun.promise;
+    const run = pending;
+    if (!run || run.userId !== payload.userId) {
+        return Promise.resolve();
     }
-
-    const attempt = beginAuthAttempt();
-    const promise = runRuntimeAuthRecovery(endInput, attempt).finally(() => {
-        if (recoveryRun?.promise === promise) {
-            recoveryRun = null;
+    pending = null;
+    return run.ready.then(() => {
+        if (!isCurrentAuthAttempt(run.attempt)) {
+            return;
+        }
+        const runtimeStore = useRuntimeStore.getState();
+        switch (payload.status) {
+            case 'unchanged':
+                runtimeStore.setStartupTask(
+                    'auth',
+                    run.previousTask.status,
+                    run.previousTask.detail
+                );
+                return;
+            case 'failed':
+                resetCurrentUserRuntimeAuth();
+                setSignedOutSessionState();
+                runtimeStore.setStartupTask('auth', 'error', payload.message);
+                return;
+            case 'ended':
+                resetCurrentUserRuntimeAuth();
+                setSignedOutSessionState();
+                applySavedAuthSnapshot(payload.snapshot);
+                return;
         }
     });
-    recoveryRun = { attempt, key, promise };
-    return promise;
 }

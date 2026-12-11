@@ -176,6 +176,8 @@ impl DesktopRuntimeHostState {
         self.desktop.desktop_widget.shutdown();
         self.runtime.stop_backend_runtime(reason);
         flush_telemetry();
+        // It sleeps between refreshes; woken, it ends within the grace period.
+        self.desktop.vr_overlay_runtime.end_refresh_loop();
         self.runtime.desktop_assembly().tasks().stop_all();
     }
 

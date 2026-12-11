@@ -164,8 +164,14 @@ function normalizeUserProfile(user: unknown): UserProfileRecord {
     };
 }
 
+/** Shapes a user built locally (snapshots, seeds). Users returned by the
+ * backend commands are already shaped and pass through {@link asShapedProfile}. */
 function normalize(user: unknown): UserProfileRecord {
     return normalizeUserProfile(user);
+}
+
+function asShapedProfile(user: unknown): UserProfileRecord {
+    return (isRecord(user) ? user : {}) as UserProfileRecord;
 }
 
 function hasOwnField(source: unknown, field: PropertyKey) {
@@ -188,6 +194,8 @@ function unwrapVrchatUserResponse<TJson = unknown>(
     return unwrapVrchatResponse<TJson>(response, path, { fallbackMessage });
 }
 
+/** The backend fills sent fields into the response; badges come from the
+ * cached user because the update response may omit them. */
 function mergeCurrentUserUpdateResponse(
     responseJson: unknown,
     cachedUser: unknown,
@@ -195,31 +203,15 @@ function mergeCurrentUserUpdateResponse(
 ): UserRecord {
     const responseUser: UserRecord = isRecord(responseJson) ? responseJson : {};
     const cachedUserRecord = isRecord(cachedUser) ? cachedUser : {};
-    const paramsRecord = params;
-    let nextUser: UserRecord = responseUser;
-
     if (
         Array.isArray(cachedUserRecord.badges) &&
         cachedUserRecord.badges.length > 0 &&
         !hasOwnField(responseUser, 'badges') &&
-        !hasOwnField(paramsRecord, 'badges')
+        !hasOwnField(params, 'badges')
     ) {
-        nextUser = {
-            ...nextUser,
-            badges: cachedUserRecord.badges
-        };
+        return { ...responseUser, badges: cachedUserRecord.badges };
     }
-
-    for (const [field, value] of Object.entries(paramsRecord)) {
-        if (!hasOwnField(nextUser, field)) {
-            if (nextUser === responseUser) {
-                nextUser = { ...nextUser };
-            }
-            nextUser[field] = value;
-        }
-    }
-
-    return nextUser;
+    return responseUser;
 }
 
 async function getUserProfile({
@@ -245,7 +237,7 @@ async function getUserProfile({
         response,
         `users/${encodeURIComponent(normalizedUserId)}`
     ).json;
-    return normalize(json);
+    return asShapedProfile(json);
 }
 
 async function getCachedUserProfiles(
@@ -255,7 +247,7 @@ async function getCachedUserProfiles(
     const profiles: Record<string, UserProfileRecord> = {};
     for (const [userId, user] of Object.entries(users)) {
         if (isRecord(user)) {
-            profiles[userId] = normalize(user);
+            profiles[userId] = asShapedProfile(user);
         }
     }
     return profiles;
@@ -405,7 +397,7 @@ async function updateCurrentUser({
         `users/${encodeURIComponent(normalizedUserId)}`
     ).json;
     const mergedJson = mergeCurrentUserUpdateResponse(json, cachedUser, params);
-    const nextUser = normalize(mergedJson);
+    const nextUser = asShapedProfile(mergedJson);
     setCachedQueryData(queryKey, nextUser);
     return nextUser;
 }
@@ -478,7 +470,7 @@ async function addCurrentUserTags({ userId, tags = [] }: CurrentUserTagsInput) {
         response,
         `users/${encodeURIComponent(normalizedUserId)}/addTags`
     ).json;
-    return normalize(json);
+    return asShapedProfile(json);
 }
 
 async function removeCurrentUserTags({
@@ -499,11 +491,12 @@ async function removeCurrentUserTags({
         response,
         `users/${encodeURIComponent(normalizedUserId)}/removeTags`
     ).json;
-    return normalize(json);
+    return asShapedProfile(json);
 }
 
 const userProfileRepository = Object.freeze({
     normalize,
+    asShapedProfile,
     getUserProfile,
     getCachedUserProfiles,
     getFriendStatus,

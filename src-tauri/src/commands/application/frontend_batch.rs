@@ -151,3 +151,17 @@ pub async fn app__notification_sync(
 ) -> Result<NotificationSyncOutcome, AppError> {
     Ok(state.runtime_host().sync_notifications().await?)
 }
+
+/// Marks everything in the notification center as seen (see
+/// `mark_all_notifications_seen`); progress arrives as events.
+#[tauri::command]
+#[specta::specta]
+pub async fn app__notification_mark_all_seen(
+    state: State<'_, AppState>,
+    limit: i64,
+) -> Result<vrcx_0_application::social::NotificationMarkAllSeenResult, AppError> {
+    Ok(state
+        .runtime_host()
+        .mark_all_notifications_seen(limit)
+        .await?)
+}

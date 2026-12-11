@@ -135,6 +135,10 @@ pub use notification_chains::{
     NotificationInviteResponseInput, NotificationRequestInviteAcceptInput,
     NotificationRespondInput, NotificationTarget,
 };
+pub use notification_mark_all::{
+    plan_mark_all_seen, NotificationDismiss, NotificationMarkAllSeenPlan,
+    NotificationMarkAllSeenProgress, NotificationMarkAllSeenResult,
+};
 pub use notification_sync::{
     sync_notifications, NotificationSyncDeps, NotificationSyncFuture, NotificationSyncOutcome,
     NotificationSyncPort, NotificationSyncSource, NotificationSyncWrite,
@@ -191,4 +195,5 @@ mod batch_mutation;
 mod instance_invite_batch;
 mod notification_actions;
 mod notification_chains;
+mod notification_mark_all;
 mod notification_sync;

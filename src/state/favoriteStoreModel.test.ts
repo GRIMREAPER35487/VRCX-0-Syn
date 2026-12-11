@@ -1,45 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-    buildRemoteFavoriteCollections,
-    cloneFavoriteLimits,
-    normalizeFavoriteGroupMap,
-    normalizeFavoriteRecordMap,
-    recomputeGroupCountsFromMap
-} from './favoriteStoreModel';
+import { buildRemoteFavoriteCollections } from './favoriteStoreModel';
 
 describe('favoriteStoreModel', () => {
-    it('normalizes dirty group and favorite maps without leaking invalid entries', () => {
-        expect(
-            normalizeFavoriteGroupMap({
-                Friends: ['usr_1', 123, '', null],
-                '  ': ['usr_blank'],
-                Broken: 'usr_not_array'
-            })
-        ).toEqual({
-            Friends: ['usr_1', '123'],
-            Broken: []
-        });
-
-        expect(
-            normalizeFavoriteRecordMap({
-                fvrt_1: {
-                    id: 'fvrt_1',
-                    favoriteId: 'usr_1'
-                },
-                empty: null,
-                ' ': {
-                    id: 'fvrt_blank'
-                }
-            })
-        ).toEqual({
-            fvrt_1: {
-                id: 'fvrt_1',
-                favoriteId: 'usr_1'
-            }
-        });
-    });
-
     it('builds remote indexes and preserves previous sort order for live ids', () => {
         const collections = buildRemoteFavoriteCollections(
             {
@@ -77,35 +40,5 @@ describe('favoriteStoreModel', () => {
         expect(collections.remoteFavoritesByObjectId.usr_friend).toMatchObject({
             id: 'fvrt_friend'
         });
-    });
-
-    it('merges favorite limits and recomputes group counts from backend groups', () => {
-        expect(
-            cloneFavoriteLimits({
-                maxFavoriteGroups: { friend: 10 },
-                maxFavoritesPerGroup: { avatar: 99 }
-            })
-        ).toMatchObject({
-            maxFavoriteGroups: {
-                friend: 10,
-                world: 4
-            },
-            maxFavoritesPerGroup: {
-                avatar: 99,
-                friend: 150
-            }
-        });
-
-        expect(
-            recomputeGroupCountsFromMap(
-                [{ key: 'friend:group_0' }, { key: 'friend:group_1' }],
-                {
-                    'friend:group_0': ['usr_a', 'usr_b']
-                }
-            )
-        ).toEqual([
-            { key: 'friend:group_0', count: 2 },
-            { key: 'friend:group_1', count: 0 }
-        ]);
     });
 });

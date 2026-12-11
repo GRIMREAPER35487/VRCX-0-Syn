@@ -204,7 +204,8 @@ function handleRealtimeFriendProjection(
     queueRealtimeFriendRosterUpdate(
         patchEntries,
         payload.friendLogChanged,
-        payload.locationTimeSnapshot ?? undefined
+        payload.locationTimeSnapshot ?? undefined,
+        payload.ordering ?? undefined
     );
 }
 

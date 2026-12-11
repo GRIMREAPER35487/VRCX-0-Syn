@@ -220,8 +220,7 @@ export function useAvatarDialogState({
         avatarProfileRepository
             .getAvatarProfile({
                 avatarId: normalizedAvatarId,
-                dialog: true,
-                currentUserId
+                dialog: true
             })
             .then((nextAvatar) => {
                 if (!active) {

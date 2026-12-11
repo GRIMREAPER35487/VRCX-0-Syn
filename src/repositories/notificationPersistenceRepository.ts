@@ -9,7 +9,6 @@ import {
     type VrchatRequestInvitePhotoSendInput,
     type VrchatRequestInviteSendInput
 } from '@/platform/tauri/bindings';
-import { isRecord } from '@/shared/utils/record';
 
 import configRepository from './configRepository';
 import { unwrapVrchatResponse } from './vrchatRequest';
@@ -136,27 +135,12 @@ function normalizeNotificationLimit(value: number, fallback: number): number {
     return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
 }
 
-function normalizeNotificationObject(value: unknown): Record<string, unknown> {
-    return isRecord(value) ? value : {};
-}
-
-function normalizeNotificationResponses(
-    value: unknown
-): NotificationResponse[] {
-    return Array.isArray(value)
-        ? value.filter(isRecord).map((response) => ({ ...response }))
-        : [];
-}
-
-function normalizeNotificationListRow(
+/** Rust guarantees `data`/`details` are objects and `responses` holds only
+ * objects (notifications/query.rs); this only narrows the JSON types. */
+function asNotificationListRow(
     row: NotificationListItemOutput
 ): NotificationListRow {
-    return {
-        ...row,
-        details: normalizeNotificationObject(row.details),
-        data: normalizeNotificationObject(row.data),
-        responses: normalizeNotificationResponses(row.responses)
-    };
+    return row as NotificationListRow;
 }
 
 function unwrapVrchatNotificationResponse<TJson = NotificationRecord>(
@@ -215,7 +199,7 @@ async function queryNotifications({
         cursor
     } satisfies NotificationListQueryInput;
     const rows = await commands.appNotificationListQuery(query);
-    return rows.map(normalizeNotificationListRow);
+    return rows.map(asNotificationListRow);
 }
 
 async function expireNotificationV2({

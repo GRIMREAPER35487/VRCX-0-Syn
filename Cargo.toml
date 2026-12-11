@@ -32,7 +32,9 @@ members = [
     "crates/logger",
     "crates/mcp",
     "crates/integration-api",
-    "crates/assistant"
+    "crates/assistant",
+    "crates/native-kit",
+    "crates/native-app"
 ]
 default-members = [
     "src-tauri",
@@ -88,6 +90,7 @@ image = { version = "0.25", default-features = false, features = [
     "gif",
     "jpeg",
     "png",
+    "ico",
     "webp"
 ] }
 machine-uid = "0.6"
@@ -142,3 +145,13 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# Release-like builds for local testing and memory measurements: same
+# optimisation level, but thin LTO across 16 codegen units uses every core
+# and rebuilds incrementally. Ship with `release`, not this.
+# cargo build --profile release-fast -p vrcx-0-native-app
+[profile.release-fast]
+inherits = "release"
+codegen-units = 16
+lto = "thin"
+incremental = true

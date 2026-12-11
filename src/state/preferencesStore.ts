@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 import type {
-    NotificationWebhookFormat,
+    PreferencesSnapshot as LoadedPreferencesSnapshot,
     ActivityFilterProfile,
     TranslationProvider
 } from '@/platform/tauri/bindings';
@@ -13,7 +13,6 @@ import {
     PRINT_AUTO_DELETE_LIMIT_MAX
 } from '@/shared/constants/settings';
 import {
-    normalizeAvatarAutoCleanupPreference,
     DEFAULT_MAX_TABLE_SIZE,
     DEFAULT_SEARCH_LIMIT,
     SEARCH_LIMIT_MAX,
@@ -21,16 +20,12 @@ import {
     TABLE_MAX_SIZE_MAX,
     TABLE_MAX_SIZE_MIN
 } from '@/shared/constants/settings';
-import { MINUTES_PER_DAY } from '@/shared/constants/time';
 import { TRUST_COLOR_DEFAULTS } from '@/shared/constants/trustColors';
 import { DEFAULT_GENERIC_WEBHOOK_FIELDS } from '@/shared/constants/webhook';
 import {
     USER_NAME_COLOUR_STYLES,
     type UserNameColourStyle
 } from '@/shared/utils/entityMedia';
-import { normalizeTrustColors } from '@/shared/utils/trustColors';
-
-import { normalizeNavWidth, normalizeTableDensity } from './shellStore';
 
 export type FeedTimeDisplayModePreference = 'exact' | 'relative';
 export type TranslationApiType = TranslationProvider;
@@ -62,7 +57,6 @@ type BoundedIntOptions = {
     max?: number;
     fallback?: number;
 };
-type PreferenceInputSnapshot = Record<string, unknown>;
 
 const EMPTY_ACTIVITY_FILTER_PROFILE: ActivityFilterProfile = Object.freeze({
     version: 1,
@@ -74,16 +68,6 @@ function asRecord(value: unknown): Record<string, unknown> {
     return value && typeof value === 'object'
         ? Object.fromEntries(Object.entries(value))
         : {};
-}
-
-function normalizeActivityFilterProfile(value: unknown): ActivityFilterProfile {
-    const types = asRecord(value).types;
-    return types && typeof types === 'object'
-        ? {
-              version: 1,
-              types: types as ActivityFilterProfile['types']
-          }
-        : EMPTY_ACTIVITY_FILTER_PROFILE;
 }
 
 function normalizeBool(value: unknown): boolean {
@@ -154,57 +138,6 @@ export function normalizeTranslationApiType(
     value: unknown
 ): TranslationApiType {
     return value === 'openai' || value === 'deepl' ? value : 'google';
-}
-
-function normalizeNotificationWebhookFormat(
-    value: unknown
-): NotificationWebhookFormat {
-    return value === 'discord' ? 'discord' : 'generic';
-}
-
-export function normalizeWristOverlayHand(
-    value: unknown
-): WristOverlayHandPreference {
-    return value === 'right' || value === 'both' ? value : 'left';
-}
-
-export function normalizeWristOverlaySize(
-    value: unknown
-): WristOverlaySizePreference {
-    return value === 'compact' || value === 'large' ? value : 'normal';
-}
-
-export function normalizeOverlayStartMode(
-    value: unknown
-): OverlayStartModePreference {
-    return value === 'steamvr' ? 'steamvr' : 'vrchatVrMode';
-}
-
-export function normalizeWristOverlayStartMode(
-    value: unknown
-): WristOverlayStartModePreference {
-    return normalizeOverlayStartMode(value);
-}
-
-export function normalizeWristOverlayButton(
-    value: unknown
-): WristOverlayButtonPreference {
-    return value === 'menu' ? 'menu' : 'grip';
-}
-
-export function normalizeHmdNotificationStyle(
-    value: unknown
-): HmdNotificationStylePreference {
-    return value === 'compact' ? 'compact' : 'standard';
-}
-
-export function normalizeHmdNotificationPosition(
-    value: unknown
-): HmdNotificationPositionPreference {
-    return (
-        HMD_NOTIFICATION_POSITIONS.find((position) => position === value) ??
-        'bottom'
-    );
 }
 
 export function normalizeTablePageSizes(value: unknown): number[] {
@@ -296,7 +229,7 @@ export function normalizeFeedHiddenUsers(value: unknown): string[] {
     return userIds;
 }
 
-export const DEFAULT_PREFERENCES = Object.freeze({
+export const DEFAULT_PREFERENCES: PreferencesSnapshot = Object.freeze({
     notificationLayout: 'notification-center',
     dataTableStriped: false,
     tableDensity: 'standard',
@@ -418,7 +351,7 @@ export const DEFAULT_PREFERENCES = Object.freeze({
     proxyEnabled: false,
     proxyServer: '',
     tablePageSize: DEFAULT_TABLE_PAGE_SIZE,
-    tablePageSizes: DEFAULT_TABLE_PAGE_SIZES,
+    tablePageSizes: [...DEFAULT_TABLE_PAGE_SIZES],
     tableLimits: {
         maxTableSize: DEFAULT_MAX_TABLE_SIZE,
         searchLimit: DEFAULT_SEARCH_LIMIT
@@ -462,336 +395,43 @@ export const DEFAULT_PREFERENCES = Object.freeze({
     discordShowPlatform: true,
     discordWorldIntegration: true,
     discordWorldNameAsDiscordStatus: false
-} satisfies PreferenceInputSnapshot);
+});
 
-export function normalizePreferenceSnapshot(snapshot: unknown = {}) {
-    const snapshotRecord = asRecord(snapshot);
-    const next: PreferenceInputSnapshot = {
-        ...DEFAULT_PREFERENCES,
-        ...snapshotRecord
-    };
+/**
+ * The Rust preferences snapshot (`app__preferences_load`, normalised there)
+ * plus the nav panel width, which lives in the webview's storage.
+ */
+export type PreferencesSnapshot = Omit<
+    LoadedPreferencesSnapshot,
+    'weekStartsOn'
+> & {
+    /** Rust only returns 0, 1 or 6. */
+    weekStartsOn: WeekStartsOnPreference;
+    navPanelWidth: number;
+};
 
-    return {
-        notificationLayout:
-            next.notificationLayout === 'table'
-                ? 'table'
-                : 'notification-center',
-        dataTableStriped: normalizeBool(next.dataTableStriped),
-        tableDensity: normalizeTableDensity(next.tableDensity),
-        reducedMotionAndBlur: normalizeBool(next.reducedMotionAndBlur),
-        ctrlWheelZoom: normalizeBool(next.ctrlWheelZoom),
-        accessibleStatusIndicators: normalizeBool(
-            next.accessibleStatusIndicators
-        ),
-        showNewDashboardButton: normalizeBool(next.showNewDashboardButton),
-        recentActionCooldownEnabled: normalizeBool(
-            next.recentActionCooldownEnabled
-        ),
-        autoDeclineFriendRequests: normalizeBool(
-            next.autoDeclineFriendRequests
-        ),
-        recentActionCooldownMinutes: normalizeBoundedInt(
-            next.recentActionCooldownMinutes,
-            { min: 1, max: MINUTES_PER_DAY, fallback: 60 }
-        ),
-        screenshotHelper: normalizeBool(next.screenshotHelper),
-        screenshotHelperModifyFilename: normalizeBool(
-            next.screenshotHelperModifyFilename
-        ),
-        screenshotHelperCopyToClipboard: normalizeBool(
-            next.screenshotHelperCopyToClipboard
-        ),
-        saveInstancePrints: normalizeBool(next.saveInstancePrints),
-        cropInstancePrints: normalizeBool(next.cropInstancePrints),
-        autoDeleteOldPrints: normalizeBool(next.autoDeleteOldPrints),
-        autoDeletePrintsLimit: normalizeAutoDeletePrintsLimit(
-            next.autoDeletePrintsLimit
-        ),
-        saveInstanceStickers: normalizeBool(next.saveInstanceStickers),
-        saveInstanceEmoji: normalizeBool(next.saveInstanceEmoji),
-        userGeneratedContentPath: String(next.userGeneratedContentPath || ''),
-        showInstanceIdInLocation: normalizeBool(next.showInstanceIdInLocation),
-        isAgeGatedInstancesVisible: normalizeBool(
-            next.isAgeGatedInstancesVisible
-        ),
-        hideNicknames: normalizeBool(next.hideNicknames),
-        showUserDialogProfileBackground: normalizeBool(
-            next.showUserDialogProfileBackground
-        ),
-        showUserDialogAvatarFrame: normalizeBool(
-            next.showUserDialogAvatarFrame
-        ),
-        showUserDialogProfileEffect: normalizeBool(
-            next.showUserDialogProfileEffect
-        ),
-        showUserDialogNameplateEffect: normalizeBool(
-            next.showUserDialogNameplateEffect
-        ),
-        showSidebarAvatarFrame: normalizeBool(next.showSidebarAvatarFrame),
-        showSidebarNameplate: normalizeBool(next.showSidebarNameplate),
-        showHoverCardAvatarFrame: normalizeBool(next.showHoverCardAvatarFrame),
-        showHoverCardProfileEffect: normalizeBool(
-            next.showHoverCardProfileEffect
-        ),
-        showHoverCardNameplate: normalizeBool(next.showHoverCardNameplate),
-        showFriendsLocationsPeopleAvatarFrame: normalizeBool(
-            next.showFriendsLocationsPeopleAvatarFrame
-        ),
-        showFriendsLocationsPeopleNameplate: normalizeBool(
-            next.showFriendsLocationsPeopleNameplate
-        ),
-        showFriendsLocationsWorldsAvatarFrame: normalizeBool(
-            next.showFriendsLocationsWorldsAvatarFrame
-        ),
-        showFriendsLocationsWorldsNameplate: normalizeBool(
-            next.showFriendsLocationsWorldsNameplate
-        ),
-        showActivityJourneyAvatarFrame: normalizeBool(
-            next.showActivityJourneyAvatarFrame
-        ),
-        showActivityJourneyNameplate: normalizeBool(
-            next.showActivityJourneyNameplate
-        ),
-        weekStartsOn: normalizeWeekStartsOn(next.weekStartsOn),
-        dtIsoFormat: normalizeBool(next.dtIsoFormat),
-        dtHour12: normalizeBool(next.dtHour12),
-        hideUserNotes: normalizeBool(next.hideUserNotes),
-        hideUserMemos: normalizeBool(next.hideUserMemos),
-        friendLogNotificationDot: normalizeBool(next.friendLogNotificationDot),
-        hideUnfriends: normalizeBool(next.hideUnfriends),
-        profileBioScanEnabled: normalizeBool(next.profileBioScanEnabled),
-        randomUserColours: normalizeBool(next.randomUserColours),
-        randomUserColourStyle: normalizeUserNameColourStyle(
-            next.randomUserColourStyle
-        ),
-        notificationIconDot: normalizeBool(next.notificationIconDot),
-        taskbarIconDot: normalizeBool(next.taskbarIconDot),
-        showPostUpdateChangelogToast: normalizeBool(
-            next.showPostUpdateChangelogToast
-        ),
-        autoInstallUpdatesOnStartup: normalizeBool(
-            next.autoInstallUpdatesOnStartup
-        ),
-        desktopToast: String(next.desktopToast || 'Never'),
-        afkDesktopToast: normalizeBool(next.afkDesktopToast),
-        overlayToast: String(next.overlayToast || 'Game Running'),
-        desktopNotificationSound: normalizeBool(next.desktopNotificationSound),
-        desktopNotificationAvatars: normalizeBool(
-            next.desktopNotificationAvatars
-        ),
-        notificationDoNotDisturbEndOnGameStart: normalizeBool(
-            next.notificationDoNotDisturbEndOnGameStart
-        ),
-        busyStatusDoNotDisturb: normalizeBool(next.busyStatusDoNotDisturb),
-        hideVideoErrorNotifications: normalizeBool(
-            next.hideVideoErrorNotifications
-        ),
-        notificationTTS: String(next.notificationTTS || 'Never'),
-        notificationTTSNameMode: normalizeNotificationTtsNameMode(
-            next.notificationTTSNameMode,
-            next.notificationTTSNickName
-        ),
-        notificationTTSNickName: normalizeBool(next.notificationTTSNickName),
-        notificationTTSVoiceNative: String(
-            next.notificationTTSVoiceNative ?? ''
-        ),
-        notificationTTSVolume: normalizeBoundedInt(next.notificationTTSVolume, {
-            min: 0,
-            max: 100,
-            fallback: 100
-        }),
-        xsNotifications: normalizeBool(next.xsNotifications),
-        ovrtHudNotifications: normalizeBool(next.ovrtHudNotifications),
-        ovrtWristNotifications: normalizeBool(next.ovrtWristNotifications),
-        imageNotifications: normalizeBool(next.imageNotifications),
-        notificationTimeout: normalizeBoundedInt(next.notificationTimeout, {
-            min: 0,
-            max: 600000,
-            fallback: 3000
-        }),
-        notificationOpacity: normalizeBoundedInt(next.notificationOpacity, {
-            min: 0,
-            max: 100,
-            fallback: 100
-        }),
-        hmdNotificationsEnabled: normalizeBool(next.hmdNotificationsEnabled),
-        hmdNotificationStartMode: normalizeOverlayStartMode(
-            next.hmdNotificationStartMode
-        ),
-        hmdNotificationTimeout: normalizeBoundedInt(
-            next.hmdNotificationTimeout,
-            {
-                min: 1000,
-                max: 30000,
-                fallback: 5000
-            }
-        ),
-        hmdNotificationOpacity: normalizeBoundedInt(
-            next.hmdNotificationOpacity,
-            {
-                min: 0,
-                max: 100,
-                fallback: 90
-            }
-        ),
-        hmdNotificationPosition: normalizeHmdNotificationPosition(
-            next.hmdNotificationPosition
-        ),
-        hmdNotificationStyle: normalizeHmdNotificationStyle(
-            next.hmdNotificationStyle
-        ),
-        hmdNotificationAvatars: normalizeBool(next.hmdNotificationAvatars),
-        hmdNotificationTrackerDisconnect: normalizeBool(
-            next.hmdNotificationTrackerDisconnect
-        ),
-        desktopWidgetOpacity: normalizeBoundedInt(next.desktopWidgetOpacity, {
-            min: 0,
-            max: 100,
-            fallback: 55
-        }),
-        desktopWidgetNewestOnTop: normalizeBool(next.desktopWidgetNewestOnTop),
-        webhookEnabled: normalizeBool(next.webhookEnabled),
-        webhookAuthEventsEnabled: normalizeBool(next.webhookAuthEventsEnabled),
-        webhookPauseWithDoNotDisturb: normalizeBool(
-            next.webhookPauseWithDoNotDisturb
-        ),
-        webhookUrl: String(next.webhookUrl || ''),
-        webhookFormat: normalizeNotificationWebhookFormat(next.webhookFormat),
-        webhookFields: String(
-            next.webhookFields || DEFAULT_GENERIC_WEBHOOK_FIELDS
-        ),
-        wristOverlayEnabled: normalizeBool(next.wristOverlayEnabled),
-        wristOverlayStartMode: normalizeWristOverlayStartMode(
-            next.wristOverlayStartMode
-        ),
-        wristOverlayButton: normalizeWristOverlayButton(
-            next.wristOverlayButton
-        ),
-        wristOverlayHand: normalizeWristOverlayHand(next.wristOverlayHand),
-        wristOverlaySize: normalizeWristOverlaySize(next.wristOverlaySize),
-        wristOverlayHidePrivateWorlds: normalizeBool(
-            next.wristOverlayHidePrivateWorlds
-        ),
-        wristOverlayDarkBackground: normalizeBool(
-            next.wristOverlayDarkBackground
-        ),
-        wristOverlayShowDevices: normalizeBool(next.wristOverlayShowDevices),
-        wristOverlayShowBatteryPercent: normalizeBool(
-            next.wristOverlayShowBatteryPercent
-        ),
-        wristOverlayShowSeconds: normalizeBool(next.wristOverlayShowSeconds),
-        relaunchVRChatAfterCrash: normalizeBool(next.relaunchVRChatAfterCrash),
-        vrcQuitFix: normalizeBool(next.vrcQuitFix),
-        focusVrchatOnJoin: normalizeBool(next.focusVrchatOnJoin),
-        autoSweepVRChatCache: normalizeBool(next.autoSweepVRChatCache),
-        gameLogDisabled: normalizeBool(next.gameLogDisabled),
-        feedPersistenceDisabled: normalizeBool(next.feedPersistenceDisabled),
-        avatarAutoCleanup: normalizeAvatarAutoCleanupPreference(
-            next.avatarAutoCleanup
-        ),
-        anonymousUsageTelemetry: normalizeBool(next.anonymousUsageTelemetry),
-        udonExceptionLogging: normalizeBool(next.udonExceptionLogging),
-        logResourceLoad: normalizeBool(next.logResourceLoad),
-        autoLoginDelayEnabled: normalizeBool(next.autoLoginDelayEnabled),
-        autoLoginDelaySeconds: normalizeBoundedInt(next.autoLoginDelaySeconds, {
-            min: 0,
-            max: 10,
-            fallback: 0
-        }),
-        backgroundModeEnabled: normalizeBool(next.backgroundModeEnabled),
-        backgroundModeDelayEnabled: normalizeBool(
-            next.backgroundModeDelayEnabled
-        ),
-        backgroundModeDelayMinutes: normalizeBackgroundModeDelayMinutes(
-            next.backgroundModeDelayMinutes
-        ),
-        isStartAtWindowsStartup: normalizeBool(next.isStartAtWindowsStartup),
-        isStartAsMinimizedState: normalizeBool(next.isStartAsMinimizedState),
-        isCloseToTray: normalizeBool(next.isCloseToTray),
-        systemWindowFrame: normalizeBool(next.systemWindowFrame),
-        navPanelWidth: normalizeNavWidth(next.navPanelWidth),
-        navIsCollapsed: normalizeBool(next.navIsCollapsed),
-        proxyEnabled: normalizeBool(next.proxyEnabled),
-        proxyServer: String(next.proxyServer || ''),
-        tablePageSize: normalizeTablePageSize(next.tablePageSize),
-        tablePageSizes: normalizeTablePageSizes(next.tablePageSizes),
-        tableLimits: normalizeTableLimits(next.tableLimits),
-        localFavoriteFriendsGroups: Array.isArray(
-            next.localFavoriteFriendsGroups
-        )
-            ? next.localFavoriteFriendsGroups.filter(
-                  (groupKey): groupKey is string =>
-                      typeof groupKey === 'string' && Boolean(groupKey)
-              )
-            : [],
-        feedHiddenUsers: normalizeFeedHiddenUsers(next.feedHiddenUsers),
-        feedHiddenUsersHideNotifications: normalizeBool(
-            next.feedHiddenUsersHideNotifications
-        ),
-        feedHiddenUsersHideAll: normalizeBool(next.feedHiddenUsersHideAll),
-        hidePrivateFromFeed: normalizeBool(next.hidePrivateFromFeed),
-        overlayActivityFilters: normalizeActivityFilterProfile(
-            next.overlayActivityFilters
-        ),
-        vrNotificationActivityFilters: normalizeActivityFilterProfile(
-            next.vrNotificationActivityFilters
-        ),
-        hmdNotificationActivityFilters: normalizeActivityFilterProfile(
-            next.hmdNotificationActivityFilters
-        ),
-        desktopNotificationActivityFilters: normalizeActivityFilterProfile(
-            next.desktopNotificationActivityFilters
-        ),
-        desktopWidgetActivityFilters: normalizeActivityFilterProfile(
-            next.desktopWidgetActivityFilters
-        ),
-        webhookActivityFilters: normalizeActivityFilterProfile(
-            next.webhookActivityFilters
-        ),
-        ttsNotificationActivityFilters: normalizeActivityFilterProfile(
-            next.ttsNotificationActivityFilters
-        ),
-        feedTimeDisplayMode: normalizeFeedTimeDisplayMode(
-            next.feedTimeDisplayMode
-        ),
-        trustColor: normalizeTrustColors(next.trustColor),
-        youtubeAPI: normalizeBool(next.youtubeAPI),
-        translationAPI: normalizeBool(next.translationAPI),
-        bioLanguage: String(next.bioLanguage || 'en'),
-        translationAPIType: normalizeTranslationApiType(
-            next.translationAPIType
-        ),
-        translationEndpointId: String(next.translationEndpointId || ''),
-        translationAPIModel: String(next.translationAPIModel || ''),
-        translationAPIPrompt: String(next.translationAPIPrompt || ''),
-        translationAPIReasoningEffort: String(
-            next.translationAPIReasoningEffort || ''
-        ),
-        appFontFamily: String(next.appFontFamily || 'geist'),
-        appCjkFontPack: String(next.appCjkFontPack || 'noto'),
-        customFontFamily: String(next.customFontFamily || ''),
-        customFontPrimary: String(next.customFontPrimary || ''),
-        customFontSecondary: String(next.customFontSecondary || ''),
-        customFontOverride: String(next.customFontOverride || ''),
-        discordActive: normalizeBool(next.discordActive),
-        discordInstance: normalizeBool(next.discordInstance),
-        discordHidePlayerCount: normalizeBool(next.discordHidePlayerCount),
-        discordListeningMode: normalizeBool(next.discordListeningMode),
-        discordListeningText: String(next.discordListeningText || ''),
-        discordHideInvite: normalizeBool(next.discordHideInvite),
-        discordJoinButton: normalizeBool(next.discordJoinButton),
-        discordHideImage: normalizeBool(next.discordHideImage),
-        discordShowPlatform: normalizeBool(next.discordShowPlatform),
-        discordWorldIntegration: normalizeBool(next.discordWorldIntegration),
-        discordWorldNameAsDiscordStatus: normalizeBool(
-            next.discordWorldNameAsDiscordStatus
-        )
-    };
-}
-
-export type PreferencesSnapshot = ReturnType<
-    typeof normalizePreferenceSnapshot
+const PREFERENCE_KEYS = Object.keys(DEFAULT_PREFERENCES) as Array<
+    keyof PreferencesSnapshot
 >;
+
+/**
+ * Takes the known preference keys from `source` over `base`. Values are not
+ * coerced: the loaded snapshot comes normalised from Rust and setters pass
+ * typed values.
+ */
+export function pickPreferenceSnapshot(
+    source: unknown,
+    base: PreferencesSnapshot = DEFAULT_PREFERENCES
+): PreferencesSnapshot {
+    const record = asRecord(source);
+    const next: Record<string, unknown> = { ...base };
+    for (const key of PREFERENCE_KEYS) {
+        if (record[key] !== undefined) {
+            next[key] = record[key];
+        }
+    }
+    return next as PreferencesSnapshot;
+}
 
 export type PreferencesStoreState = PreferencesSnapshot & {
     preferencesHydrated: boolean;
@@ -804,28 +444,18 @@ export type PreferencesStoreState = PreferencesSnapshot & {
 };
 
 export const usePreferencesStore = create<PreferencesStoreState>((set) => ({
-    ...normalizePreferenceSnapshot(DEFAULT_PREFERENCES),
+    ...DEFAULT_PREFERENCES,
     preferencesHydrated: false,
     hydratePreferences(snapshot: unknown) {
         set({
-            ...normalizePreferenceSnapshot(snapshot),
+            ...pickPreferenceSnapshot(snapshot),
             preferencesHydrated: true
         });
     },
     patchPreferences(patch: Partial<PreferencesSnapshot>) {
-        set((state) =>
-            normalizePreferenceSnapshot({
-                ...state,
-                ...patch
-            })
-        );
+        set(patch);
     },
     setPreferenceValue(key, value) {
-        set((state) =>
-            normalizePreferenceSnapshot({
-                ...state,
-                [key]: value
-            })
-        );
+        set({ [key]: value } as Partial<PreferencesSnapshot>);
     }
 }));

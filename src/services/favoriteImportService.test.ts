@@ -4,6 +4,7 @@ import type {
     FavoriteImportStartInput,
     FavoriteImportStatus
 } from '@/platform/tauri/bindings';
+import { favoriteBaseline, favoriteGroupOutput } from '@/test/favoriteFixtures';
 
 const AVATAR_ID = 'avtr_00000000-0000-0000-0000-000000000001';
 
@@ -229,15 +230,17 @@ describe('favoriteImportService typed worker adapter', () => {
         const { useFavoriteStore } = await import('@/state/favoriteStore');
         const { importFavoriteImportRows } =
             await import('./favoriteImportService');
-        useFavoriteStore.getState().setFavoritesSnapshot({
-            favoriteAvatarGroups: [
-                {
-                    name: 'avatars1',
-                    type: 'avatar',
-                    displayName: 'Avatars'
-                }
-            ]
-        });
+        useFavoriteStore.getState().setFavoritesSnapshot(
+            favoriteBaseline({
+                favoriteAvatarGroups: [
+                    favoriteGroupOutput({
+                        name: 'avatars1',
+                        type: 'avatar',
+                        displayName: 'Avatars'
+                    })
+                ]
+            })
+        );
         useFavoriteImportStore.getState().openDialog({ type: 'avatar' });
         useFavoriteImportStore
             .getState()

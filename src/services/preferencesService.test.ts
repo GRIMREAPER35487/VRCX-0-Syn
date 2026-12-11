@@ -122,7 +122,6 @@ import {
 import { useShellStore } from '@/state/shellStore';
 
 import {
-    loadPreferenceSnapshot,
     setAccessibleStatusIndicatorsPreference,
     setAppLanguagePreference,
     setBoolConfigPreference,
@@ -304,46 +303,6 @@ describe('preferencesService characterization', () => {
             maxTableSize: 100,
             searchLimit: 100_000
         });
-    });
-
-    it('loads preference snapshots and syncs shell state', async () => {
-        mocks.getBool.mockImplementation((key: string, fallback = false) =>
-            Promise.resolve(
-                key === 'xsNotifications' || key === 'compactTableMode'
-                    ? true
-                    : Boolean(fallback)
-            )
-        );
-        mocks.getInt.mockImplementation((key: string, fallback = 0) =>
-            Promise.resolve(
-                key === 'notificationTimeout' ? 9000 : Number(fallback)
-            )
-        );
-        mocks.appSystemCulture.mockResolvedValue('ja-JP');
-
-        const snapshot = await loadPreferenceSnapshot();
-
-        expect(snapshot).toMatchObject({
-            xsNotifications: true,
-            notificationTimeout: 9000,
-            tableDensity: 'compact',
-            dtIsoFormat: false,
-            dtHour12: false
-        });
-        expect(usePreferencesStore.getState()).toMatchObject({
-            preferencesHydrated: true,
-            xsNotifications: true,
-            notificationTimeout: 9000,
-            tableDensity: 'compact'
-        });
-        expect(useShellStore.getState()).toMatchObject({
-            tableDensity: 'compact',
-            dateCulture: 'ja-JP'
-        });
-        expect(document.documentElement.setAttribute).toHaveBeenCalledWith(
-            'lang',
-            'en'
-        );
     });
 
     it('stores notification layout and syncs shell/store state', async () => {
@@ -623,25 +582,6 @@ describe('preferencesService characterization', () => {
             0
         );
         expect(usePreferencesStore.getState().discordActive).toBe(false);
-    });
-
-    it('honors explicit disabled proxy state even with a configured address', async () => {
-        mocks.storageGetString.mockImplementation(
-            (key: string, fallback = '') => {
-                if (key === 'VRCX_ProxyEnabled') {
-                    return Promise.resolve('false');
-                }
-                if (key === 'VRCX_ProxyServer') {
-                    return Promise.resolve('127.0.0.1:7890');
-                }
-                return Promise.resolve(String(fallback ?? ''));
-            }
-        );
-
-        const snapshot = await loadPreferenceSnapshot();
-
-        expect(snapshot.proxyEnabled).toBe(false);
-        expect(snapshot.proxyServer).toBe('127.0.0.1:7890');
     });
 
     it('persists proxy enabled separately without restarting by default', async () => {

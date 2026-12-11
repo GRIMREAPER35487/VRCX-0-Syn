@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 
 import type {
+    FavoriteCachedGroup,
     FavoriteGroupMap,
+    FavoriteLimits,
     FavoriteRecord,
     FavoriteStore,
     FavoriteStoreState,
@@ -12,20 +14,12 @@ import { createDefaultFavoriteCachedRef } from '@/shared/utils/entityTransforms'
 
 import {
     buildRemoteFavoriteCollections,
-    cloneFavoriteLimits,
     flattenFavoriteGroups,
     hasFavoriteStoreData,
     initialFavoriteStoreState,
     isObjectRecord,
-    normalizeFavoriteGroupMap,
-    normalizeFavoriteGroups,
-    normalizeFavoriteRecordMap,
     normalizeFavoriteStoreId,
-    normalizeLocalFavoriteGroups,
-    normalizeRecord,
-    normalizeStringArray,
     recomputeGroupCounts,
-    recomputeGroupCountsFromMap,
     withLocalFavoriteGroupKeys
 } from './favoriteStoreModel';
 
@@ -120,94 +114,51 @@ export const useFavoriteStore = create<FavoriteStore>((set, get) => ({
             };
         });
     },
-    setFavoritesSnapshot(snapshot = {}) {
-        const remoteFavoritesById = normalizeFavoriteRecordMap(
-            snapshot.remoteFavoritesById
-        );
-        const remoteCollections = buildRemoteFavoriteCollections(
-            remoteFavoritesById,
-            snapshot.favoritesSortOrder
-        );
-        const hasSnapshotFavoriteFriendIds = Array.isArray(
-            snapshot.favoriteFriendIds
-        );
-        const hasSnapshotGroupedFavoriteFriendIds = isObjectRecord(
-            snapshot.groupedFavoriteFriendIdsByGroupKey
-        );
-        const favoriteFriendIds = hasSnapshotFavoriteFriendIds
-            ? normalizeStringArray(snapshot.favoriteFriendIds)
-            : remoteCollections.favoriteFriendIds;
-        const groupedFavoriteFriendIdsByGroupKey =
-            hasSnapshotGroupedFavoriteFriendIds
-                ? normalizeFavoriteGroupMap(
-                      snapshot.groupedFavoriteFriendIdsByGroupKey
-                  )
-                : remoteCollections.groupedFavoriteFriendIdsByGroupKey;
-        const favoriteFriendGroups = normalizeFavoriteGroups(
-            snapshot.favoriteFriendGroups
-        );
-        const favoriteWorldGroups = normalizeFavoriteGroups(
-            snapshot.favoriteWorldGroups
-        );
-        const favoriteAvatarGroups = normalizeFavoriteGroups(
-            snapshot.favoriteAvatarGroups
-        );
-        const localAvatarFavoriteGroups = normalizeLocalFavoriteGroups(
-            snapshot.localAvatarFavoriteGroups
-        );
-        const localFriendFavoriteGroups = normalizeLocalFavoriteGroups(
-            snapshot.localFriendFavoriteGroups
-        );
-
-        const nextState: Partial<FavoriteStore> = {
-            currentUserId:
-                normalizeFavoriteStoreId(snapshot.currentUserId) || null,
+    /**
+     * Takes the backend favorites baseline as it is: Rust already builds the
+     * id lists, groups, counts, sort order and local favorites. Only an index
+     * by favorite object id is added here for lookups.
+     */
+    setFavoritesSnapshot(snapshot) {
+        const remoteFavoritesById = snapshot.remoteFavoritesById as Record<
+            string,
+            FavoriteRecord
+        >;
+        const remoteFavoritesByObjectId: Record<string, FavoriteRecord> = {};
+        for (const favorite of Object.values(remoteFavoritesById)) {
+            if (favorite.favoriteId) {
+                remoteFavoritesByObjectId[favorite.favoriteId] = favorite;
+            }
+        }
+        set({
+            currentUserId: snapshot.currentUserId || null,
             loadStatus: 'ready',
-            detail: typeof snapshot.detail === 'string' ? snapshot.detail : '',
+            detail: snapshot.detail,
             lastLoadedAt: new Date().toISOString(),
-            favoriteLimits: cloneFavoriteLimits(snapshot.favoriteLimits),
+            favoriteLimits: snapshot.favoriteLimits as FavoriteLimits,
+            favoritesSortOrder: snapshot.favoritesSortOrder,
             remoteFavoritesById,
-            ...remoteCollections,
-            favoriteFriendIds,
-            groupedFavoriteFriendIdsByGroupKey,
-            cachedFavoriteGroupsById: normalizeRecord(
-                snapshot.cachedFavoriteGroupsById
-            ),
-            favoriteFriendGroups: hasSnapshotGroupedFavoriteFriendIds
-                ? recomputeGroupCountsFromMap(
-                      favoriteFriendGroups,
-                      groupedFavoriteFriendIdsByGroupKey
-                  )
-                : recomputeGroupCounts(
-                      favoriteFriendGroups,
-                      remoteFavoritesById
-                  ),
-            favoriteWorldGroups: recomputeGroupCounts(
-                favoriteWorldGroups,
-                remoteFavoritesById
-            ),
-            favoriteAvatarGroups: recomputeGroupCounts(
-                favoriteAvatarGroups,
-                remoteFavoritesById
-            ),
-            localAvatarFavorites: withLocalFavoriteGroupKeys(
-                localAvatarFavoriteGroups,
-                normalizeFavoriteGroupMap(snapshot.localAvatarFavorites)
-            ),
-            localFriendFavorites: withLocalFavoriteGroupKeys(
-                localFriendFavoriteGroups,
-                normalizeFavoriteGroupMap(snapshot.localFriendFavorites)
-            ),
-            localAvatarFavoriteGroups,
-            localFriendFavoriteGroups,
-            localAvatarFavoritesList: normalizeStringArray(
-                snapshot.localAvatarFavoritesList
-            ),
-            localFriendFavoritesList: normalizeStringArray(
-                snapshot.localFriendFavoritesList
-            )
-        };
-        set(nextState);
+            remoteFavoritesByObjectId,
+            favoriteFriendIds: snapshot.favoriteFriendIds,
+            groupedFavoriteFriendIdsByGroupKey:
+                snapshot.groupedFavoriteFriendIdsByGroupKey,
+            favoriteWorldIds: snapshot.favoriteWorldIds,
+            favoriteAvatarIds: snapshot.favoriteAvatarIds,
+            cachedFavoriteGroupsById:
+                snapshot.cachedFavoriteGroupsById as Record<
+                    string,
+                    FavoriteCachedGroup
+                >,
+            favoriteFriendGroups: snapshot.favoriteFriendGroups,
+            favoriteWorldGroups: snapshot.favoriteWorldGroups,
+            favoriteAvatarGroups: snapshot.favoriteAvatarGroups,
+            localAvatarFavorites: snapshot.localAvatarFavorites,
+            localFriendFavorites: snapshot.localFriendFavorites,
+            localAvatarFavoriteGroups: snapshot.localAvatarFavoriteGroups,
+            localFriendFavoriteGroups: snapshot.localFriendFavoriteGroups,
+            localAvatarFavoritesList: snapshot.localAvatarFavoritesList,
+            localFriendFavoritesList: snapshot.localFriendFavoritesList
+        });
     },
     setFavoritesError(detail) {
         set((state) => ({

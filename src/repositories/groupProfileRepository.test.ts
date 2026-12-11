@@ -130,16 +130,14 @@ describe('GroupProfileRepository', () => {
         ).resolves.toMatchObject({ json: { instances: wrappedRows } });
     });
 
-    it('resolves the real group id from users/{id}/groups rows, not the gmem_ membership id', async () => {
-        // VRChat's users/{id}/groups endpoint returns each row's `id` as the
-        // gmem_ membership record id, not the group id — the real group id is
-        // in `groupId`. getUserGroups must prefer groupId, or every group
-        // shown from this endpoint would carry the wrong id.
+    it('passes backend-shaped users/{id}/groups rows through', async () => {
+        // VRChat returns each row's `id` as the gmem_ membership id; the Rust
+        // command replaces it with `groupId` (see entity_profile tests).
         tauriMock.commands.appVrchatGroupUserGroupsGet.mockResolvedValue({
             status: 200,
             data: JSON.stringify([
                 {
-                    id: 'gmem_membership_1',
+                    id: 'grp_real_1',
                     groupId: 'grp_real_1',
                     name: 'Real Group'
                 }

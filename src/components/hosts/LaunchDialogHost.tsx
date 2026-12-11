@@ -74,7 +74,6 @@ const emptyDetails: LaunchDialogDetails = {
     shortName: '',
     launchToken: '',
     shortUrl: '',
-    secureOrShortName: '',
     worldName: '',
     parsed: parseLocation('')
 };

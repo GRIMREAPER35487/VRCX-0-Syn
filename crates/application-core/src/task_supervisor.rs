@@ -470,7 +470,10 @@ impl TaskSupervisor {
                 }
                 completed += 1;
             } else {
-                tracing::warn!("runtime fallback thread did not stop before timeout");
+                tracing::warn!(
+                    thread = handle.thread().name().unwrap_or("unnamed"),
+                    "runtime fallback thread did not stop before timeout"
+                );
                 pending.push(handle);
             }
         }

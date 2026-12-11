@@ -11,7 +11,7 @@ static DEFAULT_WEBHOOK_FIELDS: LazyLock<Vec<String>> = LazyLock::new(|| {
         .expect("webhook-generic-fields.json must contain a string array")
 });
 
-pub(crate) fn default_webhook_fields() -> Vec<String> {
+pub fn default_webhook_fields() -> Vec<String> {
     DEFAULT_WEBHOOK_FIELDS.clone()
 }
 

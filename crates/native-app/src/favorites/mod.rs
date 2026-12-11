@@ -1,0 +1,543 @@
+//! The `favorite-friends`, `favorite-worlds` and `favorite-avatars` pages
+//! (`FavoritesPage.tsx`): a rail of the VRChat, local and (for avatars)
+//! history groups beside a grid of the chosen group's cards, with search,
+//! sorting, density, selection with bulk actions, move and copy between
+//! groups, the local custom order, CSV export and world collection sharing.
+//!
+//! The session does not follow the favourites events, so the page keeps its
+//! own copy of what it shows ([`data::FavData`]) and reads it again from the
+//! runtime after every change it makes.
+
+mod bulk;
+mod card;
+mod collections;
+mod content;
+mod data;
+mod density;
+mod dialogs;
+mod export;
+mod load;
+mod model;
+mod ops;
+mod rail;
+mod toolbar;
+mod transfer;
+
+use std::collections::HashSet;
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, Context, Entity, FocusHandle, Focusable, ListState, Subscription, Window,
+};
+use gpui_component::input::{InputEvent, InputState};
+use vrcx_0_core::FavoriteEntityKind;
+use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::input::input_state;
+use vrcx_0_native_kit::page::{page_scaffold, toolbar_search_state};
+use vrcx_0_native_kit::panels::{ResizablePanelGroup, ResizableState};
+use vrcx_0_native_kit::sortable::{Axis, SortableState, Strategy};
+
+use crate::session::Session;
+use data::{Ctx, FavData, View};
+use density::Density;
+use model::{GroupView, Item, SortValue, Source};
+
+/// Which favorites the page shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Friend,
+    World,
+    Avatar,
+}
+
+impl Kind {
+    /// The kind's name in the backend's payloads.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Friend => "friend",
+            Self::World => "world",
+            Self::Avatar => "avatar",
+        }
+    }
+
+    fn entity_kind(self) -> FavoriteEntityKind {
+        match self {
+            Self::Friend => FavoriteEntityKind::Friend,
+            Self::World => FavoriteEntityKind::World,
+            Self::Avatar => FavoriteEntityKind::Avatar,
+        }
+    }
+
+    /// `FAVORITES_LAYOUT_CONFIG_KEYS.sort`.
+    fn sort_config_key(self) -> &'static str {
+        match self {
+            Self::Friend => "VRCX_FavoritesFriendSort",
+            Self::World => "VRCX_FavoritesWorldSort",
+            Self::Avatar => "VRCX_FavoritesAvatarSort",
+        }
+    }
+
+    /// `FAVORITES_LAYOUT_CONFIG_KEYS.selectedGroup`.
+    fn group_config_key(self) -> &'static str {
+        match self {
+            Self::Friend => "VRCX_FavoritesFriendSelectedGroup",
+            Self::World => "VRCX_FavoritesWorldSelectedGroup",
+            Self::Avatar => "VRCX_FavoritesAvatarSelectedGroup",
+        }
+    }
+}
+
+/// `WORLD_COLLECTION_SHARE_COACHMARK_SEEN_CONFIG_KEY`.
+const COACHMARK_CONFIG_KEY: &str = "worldCollectionShareCoachmarkSeen";
+
+/// The density each kind last used this run (the web keeps it in local
+/// storage).
+static DENSITY: std::sync::Mutex<[Option<Density>; 3]> = std::sync::Mutex::new([None; 3]);
+
+fn kind_slot(kind: Kind) -> usize {
+    match kind {
+        Kind::Friend => 0,
+        Kind::World => 1,
+        Kind::Avatar => 2,
+    }
+}
+
+/// How far the page has read what it shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum LoadStatus {
+    #[default]
+    Running,
+    Ready,
+    Error(String),
+}
+
+pub struct FavoritesPage {
+    pub(crate) session: Entity<Session>,
+    pub(crate) kind: Kind,
+    pub(crate) data: FavData,
+    pub(crate) view: View,
+    /// `contentItems`: the search results, or the chosen group's items.
+    pub(crate) content: Rc<Vec<Item>>,
+    pub(crate) status: LoadStatus,
+    pub(crate) sort: SortValue,
+    pub(crate) density: Density,
+    pub(crate) search: Entity<InputState>,
+    pub(crate) query: String,
+    /// The world search mode: author tags instead of text.
+    pub(crate) tag_mode: bool,
+    pub(crate) source: Source,
+    pub(crate) group_key: String,
+    /// The stored group still to be selected once it exists.
+    pub(crate) restore: Option<(Source, String)>,
+    pub(crate) restore_pending: bool,
+    pub(crate) selected: HashSet<String>,
+    pub(crate) last_selected: Option<String>,
+    pub(crate) editing_order: bool,
+    pub(crate) refreshing: bool,
+    pub(crate) history_loading: bool,
+    /// The card being removed.
+    pub(crate) removing: Option<String>,
+    pub(crate) busy: bool,
+    /// The favourite users whose profile was asked for.
+    pub(crate) requested_users: HashSet<String>,
+    pub(crate) creating_group: bool,
+    pub(crate) new_group: Entity<InputState>,
+    pub(crate) list: ListState,
+    pub(crate) list_keys: Vec<String>,
+    pub(crate) content_width: f32,
+    pub(crate) split: Entity<ResizableState>,
+    pub(crate) sortable: Entity<SortableState>,
+    pub(crate) rail_sortable: Entity<SortableState>,
+    pub(crate) coachmark_open: bool,
+    /// `?export=1`: open the export dialog once the favorites are loaded.
+    pub(crate) export_requested: bool,
+    pub(crate) focus: FocusHandle,
+    roster_revision: u64,
+    /// `Session::favorites_revision` last seen.
+    favorites_revision: u64,
+    /// Guards the details request against a newer one.
+    pub(crate) details_seq: u64,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl FavoritesPage {
+    pub fn new(
+        session: Entity<Session>,
+        kind: Kind,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let placeholder = data::page_config(kind, &|key| t(key, cx).to_string()).search_placeholder;
+        let search = toolbar_search_state(Some(&placeholder), window, cx);
+        let new_group = input_state(&t("view.favorite.worlds.new_group", cx), "", window, cx);
+        let density = DENSITY.lock().ok().and_then(|d| d[kind_slot(kind)]);
+        let this = cx.weak_entity();
+        let drag_this = this.clone();
+        let sortable = cx.new(|_| {
+            SortableState::new(Strategy::Rect)
+                .distance(6.)
+                .on_drag_end(move |end, _, cx| {
+                    let _ = drag_this.update(cx, |page: &mut FavoritesPage, cx| {
+                        page.on_card_drag_end(end, cx);
+                    });
+                })
+        });
+        let rail_sortable = cx.new(|_| {
+            SortableState::new(Strategy::VerticalList)
+                .axis(Axis::Vertical)
+                .distance(6.)
+                .within_parent()
+                .on_drag_end(move |end, _, cx| {
+                    let _ = this.update(cx, |page: &mut FavoritesPage, cx| {
+                        page.on_rail_drag_end(end, cx);
+                    });
+                })
+        });
+        let roster_revision = session.read(cx).roster_revision;
+        let favorites_revision = session.read(cx).favorites_revision;
+        let subscriptions = vec![
+            cx.subscribe_in(
+                &search,
+                window,
+                |page, input, event: &InputEvent, _window, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        page.query = input.read(cx).value().to_string();
+                        page.rebuild(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &new_group,
+                window,
+                |page, _input, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => page.confirm_create_group(window, cx),
+                    InputEvent::Blur => page.blur_create_group(window, cx),
+                    _ => {}
+                },
+            ),
+            cx.observe(&session, |page, session, cx| {
+                // `handleFavoritesChangedEvent`: another surface changed them.
+                let favorites = session.read(cx).favorites_revision;
+                if favorites != page.favorites_revision {
+                    page.favorites_revision = favorites;
+                    page.reload(cx);
+                }
+                let revision = session.read(cx).roster_revision;
+                if revision != page.roster_revision {
+                    page.roster_revision = revision;
+                    if page.kind == Kind::Friend {
+                        page.rebuild(cx);
+                    }
+                }
+                cx.notify();
+            }),
+        ];
+        let mut page = Self {
+            session,
+            kind,
+            data: FavData::default(),
+            view: View::default(),
+            content: Rc::new(Vec::new()),
+            status: LoadStatus::Running,
+            sort: SortValue::Date,
+            density: density.unwrap_or_else(|| Density::default_for(kind)),
+            search,
+            query: String::new(),
+            tag_mode: false,
+            source: Source::Remote,
+            group_key: String::new(),
+            restore: None,
+            restore_pending: true,
+            selected: HashSet::new(),
+            last_selected: None,
+            editing_order: false,
+            refreshing: false,
+            history_loading: false,
+            removing: None,
+            busy: false,
+            requested_users: HashSet::new(),
+            creating_group: false,
+            new_group,
+            list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(360.)),
+            list_keys: Vec::new(),
+            content_width: 0.,
+            split: cx.new(|_| ResizableState::new([22., 78.])),
+            sortable,
+            rail_sortable,
+            coachmark_open: false,
+            export_requested: false,
+            focus: cx.focus_handle(),
+            roster_revision,
+            favorites_revision,
+            details_seq: 0,
+            _subscriptions: subscriptions,
+        };
+        page.load_preferences(cx);
+        page.load_all(cx);
+        page
+    }
+
+    /// The text `t(key)` as the data builders take it.
+    fn translate(cx: &gpui::App) -> impl Fn(&str) -> String + '_ {
+        move |key| t(key, cx).to_string()
+    }
+
+    /// Builds the groups and items again from what is loaded
+    /// (`useFavoritesViewData`), then keeps the selected group, the
+    /// selection and the list consistent with them.
+    pub(crate) fn rebuild(&mut self, cx: &mut Context<Self>) {
+        {
+            let s = self.session.read(cx);
+            let tr = Self::translate(cx);
+            let ctx = Ctx {
+                kind: self.kind,
+                friends: &s.roster.friends,
+                endpoint: &s.endpoint,
+                users: &self.data.fetched_users,
+                tr: &tr,
+            };
+            self.view = data::build_view(&ctx, &self.data, self.sort);
+        }
+        self.sync_group(cx);
+        let items = if self.search_active() {
+            data::search_items(&self.view.all_items, self.kind, self.tag_mode, &self.query)
+        } else {
+            self.view
+                .selected_items(self.source, &self.group_key)
+                .to_vec()
+        };
+        self.content = Rc::new(items);
+        let keys: HashSet<&str> = self.content.iter().map(|i| i.key.as_str()).collect();
+        self.selected.retain(|k| keys.contains(k.as_str()));
+        if !self.can_save_order() {
+            self.editing_order = false;
+        }
+        cx.notify();
+    }
+
+    /// `useFavoritesSelectedGroupSync`.
+    fn sync_group(&mut self, cx: &mut Context<Self>) {
+        if let Some((source, key)) = self.restore.clone() {
+            if self.view.groups(source).iter().any(|g| g.key == key) {
+                self.restore = None;
+                self.restore_pending = false;
+                self.source = source;
+                self.group_key = key;
+                return;
+            }
+        }
+        if self
+            .view
+            .groups(self.source)
+            .iter()
+            .any(|g| g.key == self.group_key)
+        {
+            return;
+        }
+        // Nothing to pick from before the groups have loaded.
+        if self.status == LoadStatus::Running && self.view.groups(self.source).is_empty() {
+            return;
+        }
+        match data::auto_select_group(&self.view) {
+            Some((source, key)) => {
+                self.source = source;
+                self.group_key = key;
+                self.persist_group(cx);
+            }
+            None => self.group_key.clear(),
+        }
+    }
+
+    /// `hasSearchInput`.
+    pub(crate) fn has_search_input(&self) -> bool {
+        !model::normalize_search_value(&self.query).is_empty()
+    }
+
+    /// `isSearchActive`: at least three characters.
+    pub(crate) fn search_active(&self) -> bool {
+        model::normalize_search_value(&self.query).chars().count() >= 3
+    }
+
+    pub(crate) fn selected_group(&self) -> Option<&GroupView> {
+        self.view.selected_group(self.source, &self.group_key)
+    }
+
+    /// The items of the selection, in the grid's order
+    /// (`selectedContentItems`).
+    pub(crate) fn selected_items(&self) -> Vec<Item> {
+        self.content
+            .iter()
+            .filter(|i| self.selected.contains(&i.key))
+            .cloned()
+            .collect()
+    }
+
+    /// `avatarSelectionActionsDisabled`.
+    pub(crate) fn avatar_actions_disabled(&self) -> bool {
+        self.kind == Kind::Avatar
+            && self
+                .content
+                .iter()
+                .any(|i| self.selected.contains(&i.key) && i.source != Source::Remote)
+    }
+
+    /// `isAllSelected`.
+    pub(crate) fn all_selected(&self) -> bool {
+        !self.content.is_empty() && self.content.iter().all(|i| self.selected.contains(&i.key))
+    }
+
+    /// `selectItem`: toggles one card, or the range from the last one with
+    /// shift held.
+    pub(crate) fn select_item(
+        &mut self,
+        key: &str,
+        checked: bool,
+        shift: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let keys: Vec<&str> = self.content.iter().map(|i| i.key.as_str()).collect();
+        let Some(index) = keys.iter().position(|k| *k == key) else {
+            return;
+        };
+        let last = self
+            .last_selected
+            .as_deref()
+            .filter(|_| shift)
+            .and_then(|last| keys.iter().position(|k| *k == last));
+        let range: Vec<String> = match last {
+            Some(from) => {
+                let (start, end) = (from.min(index), from.max(index));
+                keys[start..=end].iter().map(|k| k.to_string()).collect()
+            }
+            None => vec![key.to_string()],
+        };
+        for k in range {
+            if checked {
+                self.selected.insert(k);
+            } else {
+                self.selected.remove(&k);
+            }
+        }
+        self.last_selected = Some(key.to_string());
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_select_all(&mut self, cx: &mut Context<Self>) {
+        if self.all_selected() {
+            self.clear_selection(cx);
+            return;
+        }
+        self.selected = self.content.iter().map(|i| i.key.clone()).collect();
+        self.last_selected = self.content.last().map(|i| i.key.clone());
+        cx.notify();
+    }
+
+    pub(crate) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selected.clear();
+        self.last_selected = None;
+        cx.notify();
+    }
+
+    /// `canEditOrder`.
+    pub(crate) fn can_edit_order(&self) -> bool {
+        self.source == Source::Local && self.selected_group().is_some() && !self.has_search_input()
+    }
+
+    /// `canSaveOrder`.
+    pub(crate) fn can_save_order(&self) -> bool {
+        self.can_edit_order() && self.sort == SortValue::Custom
+    }
+
+    /// `orderEditingActive`.
+    pub(crate) fn order_editing(&self) -> bool {
+        self.editing_order && self.can_save_order()
+    }
+
+    /// Chooses a group (`selectGroup`): clears the search.
+    pub(crate) fn select_group(
+        &mut self,
+        source: Source,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.restore = None;
+        self.restore_pending = false;
+        if self.has_search_input() {
+            self.search.update(cx, |s, cx| s.set_value("", window, cx));
+            self.query.clear();
+        }
+        self.source = source;
+        self.group_key = key;
+        self.persist_group(cx);
+        self.rebuild(cx);
+    }
+
+    pub(crate) fn set_density(&mut self, density: Density, cx: &mut Context<Self>) {
+        self.density = density;
+        if let Ok(mut slots) = DENSITY.lock() {
+            slots[kind_slot(self.kind)] = Some(density);
+        }
+        cx.notify();
+    }
+}
+
+impl Render for FavoritesPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `?export=1` (`useFavoriteExportDeepLink`), read once. The dialog
+        // opens once the favorites have loaded, like the toolbar's Export.
+        let route = format!("favorite-{}s", self.kind.key());
+        if let Some(params) = crate::route_params::take(&route, cx) {
+            self.export_requested |= params.get("export").map(String::as_str) == Some("1");
+        }
+        if self.export_requested
+            && (!self.view.all_items.is_empty() || matches!(self.status, LoadStatus::Ready))
+        {
+            self.export_requested = false;
+            self.open_export(window, cx);
+        }
+        let toolbar = self.toolbar(cx);
+        let rail = self.rail(window, cx);
+        let content = self.content(window, cx);
+        page_scaffold(false)
+            .pb_0()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, window, cx| {
+                // `handleEscapeKeyDown`: Escape clears the selection unless a
+                // text field has the keys.
+                if event.keystroke.key == "escape"
+                    && !page.selected.is_empty()
+                    && !page.search.read(cx).focus_handle(cx).is_focused(window)
+                {
+                    page.clear_selection(cx);
+                }
+            }))
+            .child(toolbar)
+            .child(
+                div().flex().flex_1().min_h_0().min_w_0().child(
+                    ResizablePanelGroup::new(
+                        format!("favorites-{}-splitter", self.kind.key()),
+                        &self.split,
+                    )
+                    .panel(rail)
+                    .handle(true)
+                    .panel(content)
+                    .size_full(),
+                ),
+            )
+    }
+}
+
+/// A handler that updates the page (`Fn(&mut Window, &mut App)`).
+pub(crate) fn act<F>(
+    cx: &Context<FavoritesPage>,
+    f: F,
+) -> impl Fn(&mut Window, &mut gpui::App) + 'static
+where
+    F: Fn(&mut FavoritesPage, &mut Window, &mut Context<FavoritesPage>) + 'static,
+{
+    let page = cx.weak_entity();
+    move |window, cx| {
+        let _ = page.update(cx, |page, cx| f(page, window, cx));
+    }
+}

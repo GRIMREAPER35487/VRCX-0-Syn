@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { favoriteBaseline } from '@/test/favoriteFixtures';
+
 const mocks = vi.hoisted(() => ({
     refreshLocalFavoritesForKinds: vi.fn<(kinds: string[]) => Promise<void>>()
 }));
@@ -50,10 +52,13 @@ describe('handleFavoritesChangedEvent', () => {
         mocks.refreshLocalFavoritesForKinds.mockResolvedValue(undefined);
         resetFavoritesChangedEventDelivery();
         useFavoriteStore.getState().resetFavorites();
-        useFavoriteStore.getState().setFavoritesSnapshot({
-            currentUserId: scope.ownerUserId,
-            localFriendFavoriteGroups: [CLOSE_GROUP]
-        });
+        useFavoriteStore.getState().setFavoritesSnapshot(
+            favoriteBaseline({
+                currentUserId: scope.ownerUserId,
+                localFriendFavorites: { [CLOSE_GROUP.id]: [] },
+                localFriendFavoriteGroups: [CLOSE_GROUP]
+            })
+        );
         useFavoriteRevisionStore.setState({
             revision: 0,
             localWorldRevision: 0,
@@ -144,11 +149,13 @@ describe('handleFavoritesChangedEvent', () => {
         expect(useFavoriteStore.getState().localFriendFavorites).toEqual({});
         expect(useFavoriteRevisionStore.getState().revision).toBe(0);
 
-        useFavoriteStore.getState().setFavoritesSnapshot({
-            currentUserId: scope.ownerUserId,
-            localFriendFavorites: {},
-            localFriendFavoriteGroups: [CLOSE_GROUP]
-        });
+        useFavoriteStore.getState().setFavoritesSnapshot(
+            favoriteBaseline({
+                currentUserId: scope.ownerUserId,
+                localFriendFavorites: { [CLOSE_GROUP.id]: [] },
+                localFriendFavoriteGroups: [CLOSE_GROUP]
+            })
+        );
 
         expect(useFavoriteStore.getState().localFriendFavorites).toEqual({
             5: ['usr_friend']
@@ -191,11 +198,13 @@ describe('handleFavoritesChangedEvent', () => {
             }
         });
 
-        useFavoriteStore.getState().setFavoritesSnapshot({
-            currentUserId: scope.ownerUserId,
-            localFriendFavorites: {},
-            localFriendFavoriteGroups: [CLOSE_GROUP]
-        });
+        useFavoriteStore.getState().setFavoritesSnapshot(
+            favoriteBaseline({
+                currentUserId: scope.ownerUserId,
+                localFriendFavorites: { [CLOSE_GROUP.id]: [] },
+                localFriendFavoriteGroups: [CLOSE_GROUP]
+            })
+        );
         unsubscribe();
 
         expect(useFavoriteStore.getState().localFriendFavorites).toEqual({
@@ -221,9 +230,11 @@ describe('handleFavoritesChangedEvent', () => {
             );
         }
 
-        useFavoriteStore.getState().setFavoritesSnapshot({
-            currentUserId: scope.ownerUserId
-        });
+        useFavoriteStore.getState().setFavoritesSnapshot(
+            favoriteBaseline({
+                currentUserId: scope.ownerUserId
+            })
+        );
 
         expect(useFavoriteRevisionStore.getState()).toMatchObject({
             revision: 1,

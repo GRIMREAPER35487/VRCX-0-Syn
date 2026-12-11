@@ -1,0 +1,2 @@
+// The window class and Explorer take icon 1 (GPUI loads resource 1).
+1 ICON "../../src-tauri/icons/icon.ico"

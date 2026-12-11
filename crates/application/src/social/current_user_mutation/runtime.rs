@@ -17,6 +17,31 @@ use vrcx_0_contracts::vrchat_requests::{
     CurrentUserProfileUpdateRequest, CurrentUserUpdateRequest,
 };
 
+/// Shapes a successful user response; `sent` fields fill keys the response omits.
+pub(crate) fn shape_user_response(
+    mut response: VrchatResponse,
+    sent: Option<&serde_json::Value>,
+) -> VrchatResponse {
+    if !(200..300).contains(&response.status) {
+        return response;
+    }
+    let Ok(serde_json::Value::Object(mut user)) =
+        serde_json::from_str::<serde_json::Value>(&response.data)
+    else {
+        return response;
+    };
+    if let Some(serde_json::Value::Object(sent)) = sent {
+        for (key, value) in sent {
+            user.entry(key.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    vrcx_0_core::user_profile::shape_user_profile(&mut user);
+    if let Ok(data) = serde_json::to_string(&user) {
+        response.data = data;
+    }
+    response
+}
+
 const CURRENT_USER_REMOTE_MUTATION_INTERVAL: Duration = Duration::from_millis(250);
 
 pub type CurrentUserMutationFuture<'a> = BoxFuture<'a, Result<VrchatResponse>>;
@@ -80,13 +105,18 @@ impl CurrentUserMutationRuntime {
         .await
     }
 
+    /// The returned user is shaped for the UI, with the sent fields filled in
+    /// where VRChat's response leaves them out.
     pub async fn update_user(&self, input: VrchatCurrentUserUpdateInput) -> Result<VrchatResponse> {
-        self.execute(
-            "Current-user mutation",
-            CurrentUserMutationRequest::User(input.params),
-            true,
-        )
-        .await
+        let sent = serde_json::to_value(&input.params).ok();
+        let response = self
+            .execute(
+                "Current-user mutation",
+                CurrentUserMutationRequest::User(input.params),
+                true,
+            )
+            .await?;
+        Ok(shape_user_response(response, sent.as_ref()))
     }
 
     pub async fn update_badge(&self, input: VrchatCurrentUserBadgeInput) -> Result<VrchatResponse> {
@@ -103,21 +133,25 @@ impl CurrentUserMutationRuntime {
     }
 
     pub async fn add_tags(&self, input: VrchatCurrentUserTagsInput) -> Result<VrchatResponse> {
-        self.execute(
-            "Current-user tags mutation",
-            CurrentUserMutationRequest::AddTags(input.tags),
-            true,
-        )
-        .await
+        let response = self
+            .execute(
+                "Current-user tags mutation",
+                CurrentUserMutationRequest::AddTags(input.tags),
+                true,
+            )
+            .await?;
+        Ok(shape_user_response(response, None))
     }
 
     pub async fn remove_tags(&self, input: VrchatCurrentUserTagsInput) -> Result<VrchatResponse> {
-        self.execute(
-            "Current-user tags mutation",
-            CurrentUserMutationRequest::RemoveTags(input.tags),
-            true,
-        )
-        .await
+        let response = self
+            .execute(
+                "Current-user tags mutation",
+                CurrentUserMutationRequest::RemoveTags(input.tags),
+                true,
+            )
+            .await?;
+        Ok(shape_user_response(response, None))
     }
 
     async fn execute(

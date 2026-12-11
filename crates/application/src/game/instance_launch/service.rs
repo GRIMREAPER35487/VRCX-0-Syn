@@ -181,7 +181,7 @@ async fn self_invite_join_target(
     }
 }
 
-fn build_vrc_launch_url(location: &str, short_name: &str) -> String {
+pub(super) fn build_vrc_launch_url(location: &str, short_name: &str) -> String {
     let mut launch_url = format!("vrchat://launch?id={location}");
     if !short_name.is_empty() {
         launch_url.push_str("&shortName=");
@@ -190,7 +190,7 @@ fn build_vrc_launch_url(location: &str, short_name: &str) -> String {
     launch_url
 }
 
-fn should_use_provided_launch_token(parsed: &ParsedLocation, short_name: &str) -> bool {
+pub(super) fn should_use_provided_launch_token(parsed: &ParsedLocation, short_name: &str) -> bool {
     !short_name.is_empty()
         && parsed.access_type != "public"
         && !matches!(
@@ -199,7 +199,10 @@ fn should_use_provided_launch_token(parsed: &ParsedLocation, short_name: &str) -
         )
 }
 
-fn require_api_success(response: VrchatResponse, fallback_message: &str) -> Result<Value> {
+pub(super) fn require_api_success(
+    response: VrchatResponse,
+    fallback_message: &str,
+) -> Result<Value> {
     let json = parse_launch_api_json(&response.data);
     if response.status >= 400 || json.get("error").is_some() {
         return Err(Error::Custom(unwrap_api_error_message(

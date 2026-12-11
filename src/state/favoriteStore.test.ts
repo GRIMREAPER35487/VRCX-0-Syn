@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import type { LocalFavoriteGroup } from '@/domain/favorites/types';
+import { favoriteBaseline, favoriteGroupOutput } from '@/test/favoriteFixtures';
 
 import { useFavoriteStore } from './favoriteStore';
 
@@ -73,44 +74,45 @@ describe('favoriteStore', () => {
         });
     });
 
-    it('indexes remote favorites by favorite object id and updates group counts', () => {
+    it('takes the backend baseline as is and indexes remote favorites by object id', () => {
         const store = useFavoriteStore.getState();
-
-        store.setFavoritesSnapshot({
-            remoteFavoritesById: {
-                fvrt_record_1: {
-                    id: 'fvrt_record_1',
-                    type: 'friend',
-                    favoriteId: 'usr_a',
-                    tags: ['group_0'],
-                    $groupKey: 'friend:group_0'
-                }
-            },
-            favoriteFriendGroups: [
-                {
-                    key: 'friend:group_0',
-                    count: 0
-                }
-            ]
+        const friendGroup = favoriteGroupOutput({
+            key: 'friend:group_0',
+            type: 'friend',
+            count: 1
         });
 
+        store.setFavoritesSnapshot(
+            favoriteBaseline({
+                currentUserId: 'usr_me',
+                remoteFavoritesById: {
+                    fvrt_record_1: {
+                        id: 'fvrt_record_1',
+                        type: 'friend',
+                        favoriteId: 'usr_a',
+                        tags: ['group_0'],
+                        $groupKey: 'friend:group_0'
+                    }
+                },
+                favoritesSortOrder: ['usr_a'],
+                favoriteFriendIds: ['usr_a'],
+                groupedFavoriteFriendIdsByGroupKey: {
+                    'friend:group_0': ['usr_a']
+                },
+                favoriteFriendGroups: [friendGroup]
+            })
+        );
+
         expect(useFavoriteStore.getState()).toMatchObject({
+            currentUserId: 'usr_me',
+            loadStatus: 'ready',
             favoriteFriendIds: ['usr_a'],
-            groupedFavoriteFriendIdsByGroupKey: {
-                'friend:group_0': ['usr_a']
-            },
-            favoriteFriendGroups: [
-                {
-                    key: 'friend:group_0',
-                    count: 1
-                }
-            ]
+            favoritesSortOrder: ['usr_a'],
+            favoriteFriendGroups: [friendGroup]
         });
         expect(
             useFavoriteStore.getState().remoteFavoritesByObjectId.usr_a
-        ).toMatchObject({
-            id: 'fvrt_record_1'
-        });
+        ).toMatchObject({ id: 'fvrt_record_1' });
 
         store.removeRemoteFavorite('usr_a');
 
@@ -120,97 +122,26 @@ describe('favoriteStore', () => {
         );
         expect(useFavoriteStore.getState()).toMatchObject({
             favoriteFriendIds: [],
-            favoriteFriendGroups: [
-                {
-                    key: 'friend:group_0',
-                    count: 0
-                }
-            ]
-        });
-    });
-
-    it('prefers backend-normalized friend ids and groups from favorite snapshots', () => {
-        const store = useFavoriteStore.getState();
-
-        store.setFavoritesSnapshot({
-            remoteFavoritesById: {
-                fvrt_record_1: {
-                    id: 'fvrt_record_1',
-                    type: 'friend',
-                    favoriteId: 'fvrt_shadow_id',
-                    tags: ['group_0'],
-                    $groupKey: 'friend:group_0'
-                }
-            },
-            favoriteFriendIds: ['usr_sender'],
-            groupedFavoriteFriendIdsByGroupKey: {
-                'friend:group_0': ['usr_sender']
-            },
-            favoriteFriendGroups: [
-                {
-                    key: 'friend:group_0',
-                    count: 0
-                }
-            ]
-        });
-
-        expect(useFavoriteStore.getState()).toMatchObject({
-            favoriteFriendIds: ['usr_sender'],
-            groupedFavoriteFriendIdsByGroupKey: {
-                'friend:group_0': ['usr_sender']
-            },
-            favoriteFriendGroups: [
-                {
-                    key: 'friend:group_0',
-                    count: 1
-                }
-            ]
-        });
-    });
-
-    it('normalizes dirty local favorite snapshot maps, groups and lists', () => {
-        const store = useFavoriteStore.getState();
-
-        store.setFavoritesSnapshot({
-            localAvatarFavorites: {
-                3: ['avtr_1', false, undefined]
-            },
-            localAvatarFavoriteGroups: [
-                group(3, 'Avatars', 'avatar'),
-                null,
-                'Bad'
-            ],
-            localAvatarFavoritesList: ['avtr_1', false, undefined],
-            localFriendFavorites: {
-                4: ['usr_1', 123, '']
-            },
-            localFriendFavoriteGroups: [group(4, 'Friends'), undefined],
-            localFriendFavoritesList: ['usr_1', 123, '']
-        });
-
-        expect(useFavoriteStore.getState()).toMatchObject({
-            localAvatarFavorites: { 3: ['avtr_1', 'false'] },
-            localAvatarFavoriteGroups: [group(3, 'Avatars', 'avatar')],
-            localAvatarFavoritesList: ['avtr_1', 'false'],
-            localFriendFavorites: { 4: ['usr_1', '123'] },
-            localFriendFavoriteGroups: [group(4, 'Friends')],
-            localFriendFavoritesList: ['usr_1', '123']
+            favoriteFriendGroups: [{ key: 'friend:group_0', count: 0 }]
         });
     });
 
     it('setLocalFavoritesForKind only replaces the targeted kind local slice', () => {
         const store = useFavoriteStore.getState();
-        store.setFavoritesSnapshot({
-            remoteFavoritesById: {
-                fvrt_record_1: {
-                    id: 'fvrt_record_1',
-                    type: 'world',
-                    favoriteId: 'wrld_remote',
-                    tags: ['group_0'],
-                    $groupKey: 'world:group_0'
-                }
-            }
-        });
+        store.setFavoritesSnapshot(
+            favoriteBaseline({
+                remoteFavoritesById: {
+                    fvrt_record_1: {
+                        id: 'fvrt_record_1',
+                        type: 'world',
+                        favoriteId: 'wrld_remote',
+                        tags: ['group_0'],
+                        $groupKey: 'world:group_0'
+                    }
+                },
+                favoriteWorldIds: ['wrld_remote']
+            })
+        );
         store.createLocalFavoriteGroup(group(1, 'Friends'));
         store.addLocalFavorite({
             kind: 'friend',

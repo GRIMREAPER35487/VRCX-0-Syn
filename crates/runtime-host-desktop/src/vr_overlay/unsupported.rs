@@ -21,6 +21,10 @@ impl Overlay {
         Err(unsupported_error())
     }
 
+    pub(super) fn is_running(&self) -> bool {
+        false
+    }
+
     pub(super) fn mark_config_dirty(&self) {}
 
     pub(super) fn reconcile_current(&self) {}
@@ -28,6 +32,8 @@ impl Overlay {
     pub(super) fn clear_hmd_notifications(&self) {}
 
     pub(super) fn stop_detached(&self) {}
+
+    pub(super) fn end_refresh_loop(&self) {}
 
     pub(super) fn set_hmd_friend_membership_provider<F>(&self, _provider: F)
     where

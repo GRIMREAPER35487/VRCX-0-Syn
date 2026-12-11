@@ -1,7 +1,8 @@
-import { commands } from '@/platform/tauri/bindings';
+import {
+    commands,
+    type InstanceLaunchDetails
+} from '@/platform/tauri/bindings';
 import configRepository from '@/repositories/configRepository';
-import vrchatInstanceRepository from '@/repositories/vrchatInstanceRepository';
-import { resolveVrcLaunchUrl } from '@/services/directAccessService';
 import { requireHostCapabilitySupported } from '@/services/hostCapabilityService';
 import i18n from '@/services/i18nService';
 import {
@@ -9,20 +10,11 @@ import {
     sendSelfInviteToInstance
 } from '@/services/instanceActionService';
 import { toast } from '@/services/toastService';
-import { getLaunchURL } from '@/shared/utils/instance';
-import { isRealInstance, parseLocation } from '@/shared/utils/location';
+import { parseLocation } from '@/shared/utils/location';
 import { normalizeString } from '@/shared/utils/string';
 import { useModalStore } from '@/state/modalStore';
 
-export type LaunchDialogDetails = {
-    tag: string;
-    location: string;
-    url: string;
-    vrcUrl: string;
-    shortName: string;
-    launchToken: string;
-    shortUrl: string;
-    secureOrShortName: string;
+export type LaunchDialogDetails = InstanceLaunchDetails & {
     worldName: string;
     parsed: ReturnType<typeof parseLocation>;
 };
@@ -38,69 +30,28 @@ function resolveLaunchLocation(location: string): string {
     return parsed.worldId;
 }
 
+/**
+ * Links, short name and launch token come from Rust
+ * (`app__vrchat_instance_launch_details`, one short-name lookup at most);
+ * the parsed location is for the dialog's labels.
+ */
 export async function resolveLaunchDialogDetails(
     tag: string,
     shortName: string = '',
     launchToken: string = ''
 ): Promise<LaunchDialogDetails> {
-    const normalizedTag = normalizeString(tag);
-    const parsed = parseLocation(normalizedTag);
-    if (
-        !isRealInstance(normalizedTag) ||
-        !parsed.worldId ||
-        !parsed.instanceId
-    ) {
-        return {
-            tag: normalizedTag,
-            location: normalizedTag,
-            url: '',
-            vrcUrl: '',
-            shortName: '',
-            launchToken: '',
-            shortUrl: '',
-            secureOrShortName: '',
-            worldName: '',
-            parsed
-        };
-    }
-
-    let nextShortName = normalizeString(shortName || parsed.shortName);
-    let secureOrShortName = normalizeString(launchToken) || nextShortName;
-    let worldName = '';
-    if (!secureOrShortName) {
-        try {
-            const response =
-                await vrchatInstanceRepository.getInstanceShortName({
-                    worldId: parsed.worldId,
-                    instanceId: parsed.instanceId
-                });
-            nextShortName = normalizeString(response.json?.shortName);
-            secureOrShortName =
-                nextShortName || normalizeString(response.json?.secureName);
-        } catch (error) {
-            console.warn(
-                'Failed to resolve launch dialog shortName, continuing with the instance location:',
-                error
-            );
-        }
-    }
-
-    const launchParsed = {
-        ...parsed,
-        shortName: nextShortName
-    };
-
+    const details = await commands.appVrchatInstanceLaunchDetails(
+        normalizeString(tag),
+        normalizeString(shortName),
+        normalizeString(launchToken)
+    );
     return {
-        tag: normalizedTag,
-        location: resolveLaunchLocation(normalizedTag),
-        url: getLaunchURL(launchParsed),
-        vrcUrl: await resolveVrcLaunchUrl(normalizedTag, secureOrShortName),
-        shortName: nextShortName,
-        launchToken: secureOrShortName,
-        shortUrl: nextShortName ? `https://vrch.at/${nextShortName}` : '',
-        secureOrShortName,
-        worldName,
-        parsed: launchParsed
+        ...details,
+        worldName: '',
+        parsed: {
+            ...parseLocation(details.tag),
+            shortName: details.shortName
+        }
     };
 }
 
@@ -196,7 +147,7 @@ export async function launchVrchat(
     requireHostCapabilitySupported('gameLaunch');
     const launchLocation = normalizeString(location);
     const launchShortName = normalizeString(shortName);
-    const launchUrl = await resolveVrcLaunchUrl(
+    const launchUrl = await commands.appVrchatInstanceLaunchUrl(
         launchLocation,
         launchShortName
     );

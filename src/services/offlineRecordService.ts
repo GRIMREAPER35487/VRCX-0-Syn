@@ -14,7 +14,8 @@ import { toast } from './toastService';
 
 export type OfflineRecordHealthLevel = 'ok' | 'warning' | 'error';
 
-const GUIDE_BASE_URL = 'https://github.com/Map1en/VRCX-0/blob/master/guides/';
+const GUIDE_BASE_URL =
+    'https://github.com/GRIMREAPER35487/VRCX-0-Syn/blob/master/guides/';
 const GUIDE_FILES: Record<string, string> = {
     'zh-CN': 'recorder.zh-CN.md',
     'zh-TW': 'recorder.zh-Hant.md',

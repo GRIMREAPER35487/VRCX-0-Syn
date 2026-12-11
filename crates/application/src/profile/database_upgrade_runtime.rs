@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use vrcx_0_application_core::RuntimeOperationStatus;
+use std::time::{Duration, Instant};
+use vrcx_0_application_core::{RuntimeEventBus, RuntimeOperationStatus};
 
 use vrcx_0_contracts::{LegacyMigrationPaths, LegacyMigrationProgress, LegacyVrcxSource};
 
@@ -13,6 +14,8 @@ use vrcx_0_application_core::{Error, RuntimeBackgroundJobs, RuntimeDiagnostics};
 
 const COMMAND: &str = "app__database_upgrade_run";
 const JOB: &str = "databaseUpgrade";
+/// Shortest gap between progress events within one stage.
+const PROGRESS_EVENT_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Clone)]
 pub struct DatabaseUpgradeRuntime {
@@ -20,11 +23,13 @@ pub struct DatabaseUpgradeRuntime {
     shared: Arc<DatabaseUpgradeRuntimeShared>,
     diagnostics: RuntimeDiagnostics,
     background_jobs: RuntimeBackgroundJobs,
+    event_bus: Option<RuntimeEventBus>,
 }
 
 struct DatabaseUpgradeRuntimeShared {
     state: Mutex<DatabaseUpgradeRuntimeState>,
     progress: Mutex<DatabaseUpgradeProgress>,
+    last_progress_event: Mutex<Option<(DatabaseUpgradeStage, Instant)>>,
     legacy_prepare: Mutex<()>,
     changed: Condvar,
 }
@@ -50,10 +55,19 @@ impl DatabaseUpgradeRuntime {
                 )),
                 legacy_prepare: Mutex::new(()),
                 changed: Condvar::new(),
+                last_progress_event: Mutex::new(None),
             }),
             diagnostics,
             background_jobs,
+            event_bus: None,
         }
+    }
+
+    /// Pushes `databaseUpgradeProgress` events so the upgrade screen does not
+    /// have to poll.
+    pub fn with_event_bus(mut self, event_bus: RuntimeEventBus) -> Self {
+        self.event_bus = Some(event_bus);
+        self
     }
 
     pub fn preflight(&self) -> Result<DatabaseUpgradePreflight, Error> {
@@ -252,7 +266,30 @@ impl DatabaseUpgradeRuntime {
             .shared
             .progress
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = progress;
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = progress.clone();
+        let Some(event_bus) = &self.event_bus else {
+            return;
+        };
+        let now = Instant::now();
+        let mut last = self
+            .shared
+            .last_progress_event
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let due = match *last {
+            Some((stage, at)) => {
+                stage != progress.stage
+                    || now.duration_since(at) >= PROGRESS_EVENT_INTERVAL
+                    || progress.completed_units.is_some()
+                        && progress.completed_units == progress.total_units
+            }
+            None => true,
+        };
+        if due {
+            *last = Some((progress.stage, now));
+            drop(last);
+            event_bus.emit(progress);
+        }
     }
 
     fn record_running(&self) {
@@ -409,6 +446,50 @@ mod tests {
             failed_upgrade: None,
             repair_warning: None,
         }
+    }
+
+    #[test]
+    fn progress_events_are_throttled_but_keep_stage_changes_and_completion() {
+        let dir = TestDir::new();
+        let event_bus = RuntimeEventBus::new();
+        let runtime = DatabaseUpgradeRuntime::new(
+            test_store(&dir),
+            RuntimeDiagnostics::new(),
+            RuntimeBackgroundJobs::new(),
+        )
+        .with_event_bus(event_bus.clone());
+        runtime.run_with(|_, on_progress| {
+            on_progress(DatabaseUpgradeProgress::indeterminate(
+                DatabaseUpgradeStage::Optimize,
+            ));
+            for done in 1..=50 {
+                on_progress(DatabaseUpgradeProgress::determinate(
+                    DatabaseUpgradeStage::CreateWorkCopy,
+                    done,
+                    50,
+                ));
+            }
+            success_result()
+        });
+
+        let units: Vec<_> = event_bus
+            .take_events_for_test()
+            .into_iter()
+            .filter(|event| event.name == "databaseUpgradeProgress")
+            .map(|event| {
+                let value = event.payload.0;
+                (
+                    value["stage"].as_str().unwrap().to_string(),
+                    value["completedUnits"].as_u64(),
+                )
+            })
+            .collect();
+        // Preflight/optimize start, first work-copy step, and the final step;
+        // the 48 steps in between fall inside the 100 ms window.
+        assert!(units.len() < 10, "too many events: {units:?}");
+        assert!(units.contains(&("optimize".into(), None)));
+        assert!(units.contains(&("createWorkCopy".into(), Some(1))));
+        assert_eq!(units.last(), Some(&("createWorkCopy".into(), Some(50))));
     }
 
     #[test]

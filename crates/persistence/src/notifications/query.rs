@@ -235,11 +235,11 @@ fn notification_v2_list_item(
         sender_username: row.sender_username,
         receiver_user_id: String::new(),
         data: if data.is_object() { data } else { json!({}) },
-        responses: if responses.is_array() {
-            responses
-        } else {
-            json!([])
-        },
+        // Only object entries are usable responses.
+        responses: Value::Array(match responses {
+            Value::Array(items) => items.into_iter().filter(Value::is_object).collect(),
+            _ => Vec::new(),
+        }),
         details: if details.is_object() {
             details
         } else {
@@ -761,5 +761,35 @@ mod tests {
             notification_value_text(&json!("not-object"), "worldName"),
             ""
         );
+    }
+
+    #[test]
+    fn v2_rows_keep_only_object_responses() {
+        let row = NotificationV2RowOutput {
+            id: "notif_v2".into(),
+            created_at: "2026-06-22T10:30:00Z".into(),
+            updated_at: String::new(),
+            expires_at: String::new(),
+            r#type: "group.invite".into(),
+            link: String::new(),
+            link_text: String::new(),
+            message: String::new(),
+            title: String::new(),
+            image_url: String::new(),
+            seen: 0,
+            sender_user_id: String::new(),
+            sender_username: String::new(),
+            data: "[1]".into(),
+            responses: r#"[{"type":"accept"},"junk",null,{"type":"decline"}]"#.into(),
+            details: "not json".into(),
+        };
+        let item =
+            notification_v2_list_item(row, Utc.with_ymd_and_hms(2026, 6, 22, 11, 0, 0).unwrap());
+        assert_eq!(
+            item.responses,
+            json!([{ "type": "accept" }, { "type": "decline" }])
+        );
+        assert_eq!(item.data, json!({}));
+        assert_eq!(item.details, json!({}));
     }
 }

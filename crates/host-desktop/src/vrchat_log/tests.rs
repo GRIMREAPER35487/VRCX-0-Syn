@@ -230,3 +230,22 @@ fn rejects_paths_and_non_log_file_names() {
         "output_log_2026-08-11.txt"
     );
 }
+
+#[test]
+fn streamed_entries_match_the_whole_document_parse() {
+    let dir = TestDir::new("stream-parity");
+    let file_name = "output_log_2026-08-12.txt";
+    // CRLF and LF endings, a continuation line, invalid UTF-8, a blank line
+    // and a last line with no newline.
+    let mut bytes = b"2026.08.12 10:00:01 Debug - [Behaviour] first\r\ncontinued\r\n".to_vec();
+    bytes.extend_from_slice(b"2026.08.12 10:00:02 Warning - bad \xff\xfe bytes\n\n");
+    bytes.extend_from_slice(b"2026.08.12 10:00:03 Error - [Network] last");
+    std::fs::write(dir.path().join(file_name), &bytes).unwrap();
+
+    let whole = read_log_document(dir.path(), file_name).unwrap().entries;
+    let mut streamed = Vec::new();
+    stream_log_entries(dir.path(), file_name, |entry| streamed.push(entry)).unwrap();
+
+    assert_eq!(whole.len(), 3);
+    assert_eq!(format!("{streamed:?}"), format!("{whole:?}"));
+}

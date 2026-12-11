@@ -2,12 +2,14 @@ use std::collections::HashMap;
 
 use serde::Serialize;
 use vrcx_0_core::friends::FriendRecord;
-use vrcx_0_core::presence::PresenceEntry;
+use vrcx_0_core::presence::{PresenceEntry, PresenceView};
 pub use vrcx_0_core::realtime::{
     RealtimeSessionContext, RealtimeWsMessagePayload, RealtimeWsStatus, RealtimeWsStatusPayload,
 };
+use vrcx_0_core::roster_entry::finish_roster_record;
 
 use super::output::RealtimeFriendOutput;
+use super::FriendRosterOrdering;
 
 pub const PENDING_OFFLINE_DELAY_MS: i64 = 170_000;
 
@@ -27,15 +29,31 @@ pub struct RealtimeFriendSnapshot {
     pub baseline_revision: u64,
     pub friends_by_id: HashMap<String, FriendRecord>,
     pub presence_by_id: HashMap<String, PresenceEntry>,
+    pub ordering: FriendRosterOrdering,
 }
 
 impl RealtimeFriendSnapshot {
     pub(crate) fn to_roster_snapshot(&self) -> FriendRosterSnapshot {
+        let offline = PresenceView::Offline;
+        let friends_by_id = self
+            .friends_by_id
+            .iter()
+            .map(|(user_id, record)| {
+                let mut record = record.clone();
+                let view = self
+                    .presence_by_id
+                    .get(user_id)
+                    .map_or(&offline, |entry| &entry.view);
+                finish_roster_record(&mut record, user_id, view);
+                (user_id.clone(), record)
+            })
+            .collect();
         FriendRosterSnapshot {
             current_user_id: self.current_user_id.clone(),
-            friends_by_id: self.friends_by_id.clone(),
+            friends_by_id,
             presence_by_id: self.presence_by_id.clone(),
             generation: self.generation,
+            ordering: self.ordering.clone(),
         }
     }
 }
@@ -47,6 +65,7 @@ pub struct FriendRosterSnapshot {
     pub friends_by_id: HashMap<String, FriendRecord>,
     pub presence_by_id: HashMap<String, PresenceEntry>,
     pub generation: u64,
+    pub ordering: FriendRosterOrdering,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -113,6 +113,8 @@ pub struct VrOverlayRuntime {
     game_running: AtomicBool,
     steamvr_running: AtomicBool,
     refresh_loop_started: AtomicBool,
+    /// The application is exiting: the refresh loop ends.
+    refresh_loop_ending: AtomicBool,
     wrist_frame_release_requested: AtomicBool,
     hmd_frame_release_requested: AtomicBool,
     device_refresh_requested: AtomicBool,
@@ -223,6 +225,7 @@ impl VrOverlayRuntime {
             game_running: AtomicBool::new(false),
             steamvr_running: AtomicBool::new(false),
             refresh_loop_started: AtomicBool::new(false),
+            refresh_loop_ending: AtomicBool::new(false),
             wrist_frame_release_requested: AtomicBool::new(false),
             hmd_frame_release_requested: AtomicBool::new(false),
             device_refresh_requested: AtomicBool::new(false),
@@ -284,11 +287,15 @@ impl VrOverlayRuntime {
             runtime.set_refresh_thread_id(thread::current().id());
             let mut next_device_refresh = Instant::now();
             let mut refresh_wake_sequence = 0;
-            while !stop_token.is_stop_requested() {
+            let ending = |runtime: &Self| {
+                stop_token.is_stop_requested()
+                    || runtime.refresh_loop_ending.load(Ordering::Acquire)
+            };
+            while !ending(&runtime) {
                 runtime
                     .refresh_wake
                     .wait_timeout(runtime.refresh_interval(), &mut refresh_wake_sequence);
-                if stop_token.is_stop_requested() {
+                if ending(&runtime) {
                     break;
                 }
                 runtime.consume_slint_renderer_release_requests();
@@ -333,6 +340,13 @@ impl VrOverlayRuntime {
 }
 
 impl VrOverlayRuntime {
+    /// Application exit: ends the refresh loop now rather than at its next
+    /// tick (the task supervisor only sets a flag the loop reads on waking).
+    pub fn end_refresh_loop(&self) {
+        self.refresh_loop_ending.store(true, Ordering::Release);
+        self.refresh_wake.notify();
+    }
+
     pub fn stop_detached(&self) {
         if let Ok(mut manager) = self.manager.lock() {
             manager.stop_detached();

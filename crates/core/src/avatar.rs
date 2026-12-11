@@ -11,7 +11,7 @@ open_string_enum! {
     }
 }
 
-const FILE_NAME_SYMBOLS: [(char, char); 27] = [
+pub(crate) const FILE_NAME_SYMBOLS: [(char, char); 27] = [
     ('＠', '@'),
     ('＃', '#'),
     ('＄', '$'),
@@ -41,7 +41,7 @@ const FILE_NAME_SYMBOLS: [(char, char); 27] = [
     ('∗', '*'),
 ];
 
-fn restore_file_name_symbols(text: &str) -> String {
+pub(crate) fn restore_file_name_symbols(text: &str) -> String {
     text.chars()
         .map(|ch| {
             FILE_NAME_SYMBOLS

@@ -29,15 +29,33 @@ describe('AvatarProfileRepository', () => {
     it.each([
         {
             options: {},
-            expected: { avatarId: 'avtr_policy', full: false, fresh: false }
+            expected: {
+                avatarId: 'avtr_policy',
+                full: false,
+                fresh: false,
+                withLocalData: false,
+                allowCachedFallback: true
+            }
         },
         {
             options: { dialog: true },
-            expected: { avatarId: 'avtr_policy', full: true, fresh: false }
+            expected: {
+                avatarId: 'avtr_policy',
+                full: true,
+                fresh: false,
+                withLocalData: true,
+                allowCachedFallback: true
+            }
         },
         {
-            options: { force: true },
-            expected: { avatarId: 'avtr_policy', full: true, fresh: true }
+            options: { force: true, allowLocalFallback: false },
+            expected: {
+                avatarId: 'avtr_policy',
+                full: true,
+                fresh: true,
+                withLocalData: false,
+                allowCachedFallback: false
+            }
         }
     ])(
         'delegates avatar freshness policy to Rust: $expected',

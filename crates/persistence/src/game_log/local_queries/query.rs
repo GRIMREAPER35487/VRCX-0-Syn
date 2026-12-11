@@ -687,23 +687,22 @@ pub fn game_log_query(
                 dates.pop().unwrap_or_default(),
             ))
         }
-        GameLogQuery::PlayersFromInstanceRows { location } => {
-            Ok(GameLogQueryOutput::PlayersFromInstanceRows(
-                db
-                    .execute(
-                        "SELECT id, created_at, display_name, user_id, time, type FROM gamelog_join_leave WHERE owner_id IN (0, @owner_id) AND location = @location ORDER BY id ASC",
-                        &scoped_params(owner_id).set("location", location.trim()).build(),
-                    )?
-                    .into_iter()
-                    .map(|row| GameLogInstancePlayerEventOutput {
-                        row_id: row_i64(&row, 0),
-                        created_at: row_string(&row, 1),
-                        display_name: row_string(&row, 2),
-                        user_id: row_string(&row, 3),
-                        time: row_i64(&row, 4),
-                        r#type: row_string(&row, 5),
-                    })
-                    .collect(),
+        GameLogQuery::PlayersFromInstance { location } => {
+            let events = db.execute(
+                "SELECT id, created_at, display_name, user_id, time, type FROM gamelog_join_leave WHERE owner_id IN (0, @owner_id) AND location = @location ORDER BY id ASC",
+                &scoped_params(owner_id).set("location", location.trim()).build(),
+            )?;
+            Ok(GameLogQueryOutput::PlayersFromInstance(
+                super::players::aggregate_instance_players(events.iter().map(|row| {
+                    super::players::JoinLeaveEvent {
+                        row_id: row_i64(row, 0),
+                        created_at: row_string(row, 1),
+                        display_name: row_string(row, 2),
+                        user_id: row_string(row, 3),
+                        time: row_i64(row, 4),
+                        kind: row_string(row, 5),
+                    }
+                })),
             ))
         }
         GameLogQuery::LocationBeforeOrAt { created_at } => {
@@ -786,37 +785,6 @@ pub fn game_log_query(
                 .collect(),
             ))
         }
-        GameLogQuery::PreviousDisplayNamesByUserId { user_id } => {
-            let user_id = user_id.trim().to_string();
-            Ok(GameLogQueryOutput::PreviousDisplayNamesByUserId(
-                db.execute(
-                    "SELECT created_at, display_name
-                         FROM gamelog_join_leave
-                         WHERE owner_id IN (0, @owner_id)
-                           AND user_id = @user_id
-                         ORDER BY id DESC",
-                    &scoped_params(owner_id).set("user_id", user_id).build(),
-                )?
-                .into_iter()
-                .map(|row| GameLogPreviousDisplayNameOutput {
-                    created_at: row_string(&row, 0),
-                    display_name: row_string(&row, 1),
-                })
-                .collect(),
-            ))
-        }
-        GameLogQuery::InstanceTimes {} => Ok(GameLogQueryOutput::InstanceTimes(
-            db.execute(
-                "SELECT location, time FROM gamelog_location WHERE owner_id IN (0, @owner_id)",
-                &scoped_params(owner_id).build(),
-            )?
-            .into_iter()
-            .map(|row| GameLogInstanceTimeOutput {
-                location: row_string(&row, 0),
-                time: row_i64(&row, 1),
-            })
-            .collect(),
-        )),
         GameLogQuery::OnlineSessions { from_date, to_date } => {
             let from_date = from_date.trim().to_string();
             let to_date = to_date.trim().to_string();
@@ -885,7 +853,7 @@ pub fn game_log_query(
             Ok(GameLogQueryOutput::InstanceJoinHistory(
                 db
                     .execute(
-                        "SELECT created_at, location FROM gamelog_join_leave WHERE owner_id IN (0, @owner_id) AND user_id = @user_id AND created_at > @created_at ORDER BY created_at DESC",
+                        "SELECT MAX(created_at), location FROM gamelog_join_leave WHERE owner_id IN (0, @owner_id) AND user_id = @user_id AND created_at > @created_at GROUP BY location ORDER BY MAX(created_at) DESC",
                         &scoped_params(owner_id)
                             .set("user_id", user_id.trim())
                             .set("created_at", created_at.trim())

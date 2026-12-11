@@ -90,7 +90,8 @@ pub(crate) fn build_local_runtimes(
             )),
             context.diagnostics().clone(),
             context.background_jobs().clone(),
-        ),
+        )
+        .with_event_bus(context.event_bus().clone()),
         context.config_store(),
         desktop.telemetry.clone(),
         runtime.paths().app_data.join("error-log.txt"),

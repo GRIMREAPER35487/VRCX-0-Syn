@@ -19,7 +19,8 @@ const mocks = vi.hoisted(() => ({
     confirmLegacyVrcxProcessState: vi.fn(),
     confirm: vi.fn(),
     t: vi.fn(),
-    showSQLiteErrorDialog: vi.fn()
+    showSQLiteErrorDialog: vi.fn(),
+    subscribe: vi.fn()
 }));
 
 vi.mock('@/platform/tauri/bindings', () => ({
@@ -36,6 +37,10 @@ vi.mock('@/platform/tauri/bindings', () => ({
         appAppUpdateReleaseGet: mocks.appAppUpdateReleaseGet,
         appAppUpdateInstallConfirm: mocks.appAppUpdateInstallConfirm
     }
+}));
+
+vi.mock('@/platform/tauri/events', () => ({
+    tauriEvents: { subscribe: mocks.subscribe }
 }));
 
 vi.mock('@/services/shellIntegrationService', () => ({
@@ -125,6 +130,7 @@ describe('databaseUpgradeService', () => {
         mocks.appDatabaseUpgradeProgress.mockResolvedValue({
             stage: 'preflight'
         });
+        mocks.subscribe.mockResolvedValue(() => {});
         mocks.appDatabaseUpgradeRun.mockResolvedValue({
             status: 'current',
             fromVersion: 18,
@@ -395,6 +401,48 @@ describe('databaseUpgradeService', () => {
         });
 
         await expect(upgrade).resolves.toBe(true);
+    });
+
+    it('applies progress pushed by backend events and unsubscribes when done', async () => {
+        mocks.appDatabaseUpgradePreflight.mockResolvedValueOnce(
+            preflight('upgradeRequired', 16, 18)
+        );
+        let pushProgress: ((progress: unknown) => void) | undefined;
+        const unsubscribe = vi.fn();
+        mocks.subscribe.mockImplementation(
+            async (name: string, handler: (progress: unknown) => void) => {
+                expect(name).toBe('databaseUpgradeProgress');
+                pushProgress = handler;
+                return unsubscribe;
+            }
+        );
+        let finishUpgrade: ((value: unknown) => void) | undefined;
+        mocks.appDatabaseUpgradeRun.mockReturnValueOnce(
+            new Promise((resolve) => {
+                finishUpgrade = resolve;
+            })
+        );
+
+        const upgrade = initializeDatabaseUpgradeFlow();
+        await vi.waitFor(() => expect(pushProgress).toBeDefined());
+        pushProgress?.({
+            stage: 'schemaMigrations',
+            completedUnits: 3,
+            totalUnits: 10
+        });
+        expect(useRuntimeStore.getState().databaseUpgrade).toMatchObject({
+            stage: 'schemaMigrations',
+            progressCompleted: 3,
+            progressTotal: 10
+        });
+        finishUpgrade?.({
+            status: 'upgraded',
+            fromVersion: 16,
+            toVersion: 18
+        });
+
+        await expect(upgrade).resolves.toBe(true);
+        expect(unsubscribe).toHaveBeenCalled();
     });
 
     it('never opens the dialog for an upgrade that finishes before the open delay', async () => {

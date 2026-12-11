@@ -3,6 +3,7 @@ use vrcx_0_contracts::RuntimeEventPayload;
 use vrcx_0_core::friends::FriendRecord;
 use vrcx_0_core::json::{RawJson, RawJsonObject};
 use vrcx_0_core::presence::PresenceEntry;
+use vrcx_0_core::roster_entry::finish_roster_record;
 
 use crate::FriendLocationTime;
 
@@ -20,6 +21,15 @@ pub struct FriendProjectionPatch {
     pub presence: PresenceEntry,
 }
 
+/// Friend ids per sidebar section, already sorted by the backend.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendRosterOrdering {
+    pub online_ids: Vec<String>,
+    pub active_ids: Vec<String>,
+    pub offline_ids: Vec<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FriendProjection {
@@ -32,9 +42,20 @@ pub struct FriendProjection {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub location_time_snapshot: Option<Vec<FriendLocationTime>>,
     pub friend_log_changed: bool,
+    /// Set only when the sidebar order changed since the last projection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub ordering: Option<FriendRosterOrdering>,
 }
 
 impl FriendProjection {
+    /// Fills the derived roster fields the UI reads (`finish_roster_record`).
+    pub fn finish_records(&mut self) {
+        for patch in &mut self.patches {
+            finish_roster_record(&mut patch.record, &patch.user_id, &patch.presence.view);
+        }
+    }
+
     pub fn new(generation: u64, baseline_revision: u64) -> Self {
         Self {
             generation,
@@ -43,6 +64,7 @@ impl FriendProjection {
             removals: Vec::new(),
             location_time_snapshot: None,
             friend_log_changed: false,
+            ordering: None,
         }
     }
 }

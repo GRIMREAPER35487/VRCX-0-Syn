@@ -1,0 +1,190 @@
+name: Release (Windows)
+
+# The native app's Windows release, built from master: the per-user NSIS
+# installer (crates/native-app/installer), its updater signature and
+# latest_windows.json, published as a draft release. The native updater
+# reads the `windows-x86_64-native-stable` entry of latest_windows.json and
+# verifies the installer against the key in tauri.conf.json.
+#
+# Needs the TAURI_UPDATER_PRIVATE_KEY secret (and _PASSWORD, if the key has
+# one): the private half of plugins.updater.pubkey.
+
+on:
+    workflow_dispatch:
+        inputs:
+            expected_channel:
+                description: Release channel expected from the committed version
+                required: true
+                type: choice
+                default: stable
+                options:
+                    - stable
+                    - beta
+
+concurrency:
+    group: release-windows
+    cancel-in-progress: false
+
+permissions:
+    contents: read
+
+jobs:
+    prepare:
+        name: Prepare Release Metadata
+        runs-on: ubuntu-24.04
+        outputs:
+            build_version: ${{ steps.version.outputs.build_version }}
+            channel: ${{ steps.version.outputs.channel }}
+            prerelease: ${{ steps.version.outputs.prerelease }}
+            display_version: ${{ steps.version.outputs.display_version }}
+            tag: ${{ steps.version.outputs.tag }}
+        steps:
+            - name: Release from master only
+              if: github.ref != 'refs/heads/master'
+              run: |
+                  echo "Run this workflow from master, not ${GITHUB_REF}." >&2
+                  exit 1
+
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@v6
+              with:
+                  node-version: 24.x
+
+            - id: version
+              name: Read release version
+              run: |
+                  version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+                  if [[ -z "$version" ]]; then
+                      echo "Missing Tauri config version." >&2
+                      exit 1
+                  fi
+                  node scripts/prepare-release-version.ts \
+                      --version "$version" \
+                      --dry-run
+
+            - name: Validate selected release channel
+              env:
+                  CHANNEL: ${{ steps.version.outputs.channel }}
+                  EXPECTED: ${{ inputs.expected_channel }}
+              run: |
+                  if [[ "$CHANNEL" != "$EXPECTED" ]]; then
+                      echo "Committed version belongs to $CHANNEL, not $EXPECTED." >&2
+                      exit 1
+                  fi
+
+    build:
+        name: Windows Installer
+        needs: prepare
+        runs-on: windows-latest
+        timeout-minutes: 120
+        defaults:
+            run:
+                shell: bash
+        env:
+            VERSION: ${{ needs.prepare.outputs.build_version }}
+            TAG: ${{ needs.prepare.outputs.tag }}
+            INSTALLER: VRCX-0-Syn_${{ needs.prepare.outputs.build_version }}_windows_x86_64-setup.exe
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: ./.github/actions/setup-rust
+              with:
+                  cache-key: release-windows-native
+                  save-cache: 'true'
+
+            # npm ci: the Tauri CLI signs the installer; node runs the scripts.
+            - uses: ./.github/actions/setup-node
+
+            - name: Check the updater key is set
+              env:
+                  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY }}
+              run: |
+                  if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+                      echo "The TAURI_UPDATER_PRIVATE_KEY secret is required to sign updates." >&2
+                      exit 1
+                  fi
+
+            - name: Build the native app
+              run: cargo build --locked --release -p vrcx-0-native-app
+
+            - name: Install NSIS
+              run: |
+                  if ! command -v makensis >/dev/null; then
+                      if [[ ! -x "/c/Program Files (x86)/NSIS/makensis.exe" ]]; then
+                          choco install nsis --no-progress -y
+                      fi
+                      echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
+                  fi
+
+            - name: Build the installer
+              run: |
+                  mkdir -p target/installer
+                  makensis -V2 \
+                      "-DVERSION=$VERSION" \
+                      "-DEXE=$(cygpath -aw target/release/vrcx-0-native.exe)" \
+                      "-DOUTFILE=$(cygpath -aw target/installer)\\$INSTALLER" \
+                      crates/native-app/installer/vrcx-0-syn.nsi
+
+            - name: Sign the installer for the updater
+              env:
+                  TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY }}
+                  TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY_PASSWORD }}
+              run: |
+                  node node_modules/@tauri-apps/cli/tauri.js signer sign "target/installer/$INSTALLER"
+                  node scripts/verify-updater-signature.ts \
+                      --file "target/installer/$INSTALLER" \
+                      --signature-file "target/installer/$INSTALLER.sig" \
+                      --config src-tauri/tauri.conf.json \
+                      --also-in crates/native-app/src/platform/updater.rs
+
+            - name: Write latest_windows.json
+              run: |
+                  node scripts/create-tauri-updater-manifest.ts \
+                      --version "$VERSION" \
+                      --tag "$TAG" \
+                      --target windows-x86_64-native-stable \
+                      --asset-name "$INSTALLER" \
+                      --signature-file "target/installer/$INSTALLER.sig" \
+                      --out target/installer/latest_windows.json
+                  cat target/installer/latest_windows.json
+
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: release-windows-native
+                  path: |
+                      target/installer/*.exe
+                      target/installer/latest_windows.json
+                  if-no-files-found: error
+
+    publish-draft:
+        name: Publish Draft Release
+        needs:
+            - prepare
+            - build
+        runs-on: ubuntu-24.04
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/download-artifact@v8
+              with:
+                  name: release-windows-native
+                  path: release-assets
+
+            - name: List release assets
+              run: find release-assets -type f | sort
+
+            - uses: softprops/action-gh-release@v3
+              with:
+                  tag_name: ${{ needs.prepare.outputs.tag }}
+                  target_commitish: ${{ github.sha }}
+                  name: ${{ needs.prepare.outputs.display_version }}
+                  body: |
+                      Draft release for ${{ needs.prepare.outputs.display_version }} (Windows).
+
+                      Install with `VRCX-0-Syn_${{ needs.prepare.outputs.build_version }}_windows_x86_64-setup.exe`. Installed copies update themselves once this release is published.
+                  draft: true
+                  prerelease: ${{ needs.prepare.outputs.prerelease }}
+                  files: release-assets/*
+                  fail_on_unmatched_files: true
+                  overwrite_files: true

@@ -1,5 +1,4 @@
-import vrchatInstanceRepository from '@/repositories/vrchatInstanceRepository';
-import vrchatSearchRepository from '@/repositories/vrchatSearchRepository';
+import { commands, type DirectAccessTarget } from '@/platform/tauri/bindings';
 import {
     openAvatarDialog,
     openGroupDialog,
@@ -7,117 +6,12 @@ import {
     openWorldDialog
 } from '@/services/dialogService';
 import { openInstanceInGame } from '@/services/instanceActionService';
-import {
-    hasAvatarIdPrefix,
-    hasGroupIdPrefix,
-    hasUserIdPrefix,
-    hasWorldIdPrefix,
-    isAvatarId,
-    isWorldId
-} from '@/shared/constants/vrchatIds';
-import { VRCHAT_WEB_BASE } from '@/shared/constants/vrchatWebUrls';
-import {
-    VRCX_OPEN_RELAY_ORIGIN,
-    parseVrcxInstanceLink
-} from '@/shared/constants/vrcxDeepLinks';
 import { parseLocation } from '@/shared/utils/location';
 import { isRecord } from '@/shared/utils/record';
 import { normalizeString } from '@/shared/utils/string';
 import { useLaunchStore } from '@/state/launchStore';
 
 export type DirectAccessMode = 'open' | 'detect';
-
-type LooseRecord = Record<string, unknown>;
-type ParsedLocation = ReturnType<typeof parseLocation>;
-
-function parseUrlOrNull(value: string) {
-    try {
-        return new URL(value);
-    } catch {
-        return null;
-    }
-}
-
-function parseVrcxShareLink(
-    input: string
-): { type: 'avatar' | 'world'; id: string } | null {
-    const url = parseUrlOrNull(input);
-    if (!url || url.origin !== VRCX_OPEN_RELAY_ORIGIN) {
-        return null;
-    }
-
-    const pathParts = url.pathname.split('/');
-    if (pathParts.length !== 3) {
-        return null;
-    }
-
-    const [, type, id] = pathParts;
-    if (type === 'world' && isWorldId(id)) {
-        return { type, id };
-    }
-    if (type === 'avatar' && isAvatarId(id)) {
-        return { type, id };
-    }
-    return null;
-}
-
-function emptyRecordArray(value: unknown): LooseRecord[] {
-    return Array.isArray(value) ? value : [];
-}
-
-function openWorldLocation(location: unknown, title: unknown = '') {
-    const parsedLocation = parseLocation(location);
-    const worldDialogTarget =
-        parsedLocation.isRealInstance && parsedLocation.tag
-            ? parsedLocation.tag
-            : parsedLocation.worldId || location;
-    openWorldDialog({
-        worldId: normalizeString(worldDialogTarget),
-        title: normalizeString(title) || undefined
-    });
-}
-
-function accessInstanceLocation(
-    location: unknown,
-    mode: DirectAccessMode,
-    shortName = '',
-    title: unknown = '',
-    launchToken = ''
-) {
-    const parsed = parseLocation(location);
-    if (!isWorldId(parsed.worldId)) {
-        return false;
-    }
-    if (mode === 'detect') {
-        return true;
-    }
-    openWorldLocation(parsed.worldId, title);
-    if (
-        parsed.isRealInstance &&
-        parsed.instanceName &&
-        !/[\s:/?#&]/.test(parsed.instanceId)
-    ) {
-        useLaunchStore
-            .getState()
-            .showLaunchDialog(
-                `${parsed.worldId}:${parsed.instanceId}`,
-                shortName || parsed.shortName,
-                launchToken
-            );
-    }
-    return true;
-}
-
-function buildVrcLaunchUrl(location: string, shortName = '') {
-    const normalizedLocation = normalizeString(location);
-    const normalizedShortName = normalizeString(shortName);
-    let launchUrl = `vrchat://launch?id=${normalizedLocation}`;
-    if (normalizedShortName) {
-        launchUrl += `&shortName=${normalizedShortName}`;
-    }
-    return launchUrl;
-}
-
 function normalizeLaunchLocation(location: string) {
     const normalizedLocation = normalizeString(location);
     const parsed = parseLocation(normalizedLocation);
@@ -133,56 +27,6 @@ function normalizeLaunchLocation(location: string) {
     };
 }
 
-function shouldUseProvidedLaunchToken(
-    parsed: ParsedLocation,
-    shortName: string
-) {
-    return Boolean(
-        shortName &&
-        parsed.accessType !== 'public' &&
-        parsed.groupAccessType !== 'public'
-    );
-}
-
-async function resolveInstanceLaunchToken(location: string, shortName = '') {
-    const { parsed } = normalizeLaunchLocation(location);
-    let launchToken = normalizeString(shortName || parsed.shortName);
-
-    if (shouldUseProvidedLaunchToken(parsed, launchToken)) {
-        return launchToken;
-    }
-
-    if (parsed.worldId && parsed.instanceId) {
-        try {
-            const response =
-                await vrchatInstanceRepository.getInstanceShortName({
-                    worldId: parsed.worldId,
-                    instanceId: parsed.instanceId
-                });
-            launchToken = normalizeString(
-                response.json?.shortName || response.json?.secureName
-            );
-        } catch (error) {
-            console.warn(
-                'Failed to resolve VRChat launch shortName, falling back to worldId and instanceId:',
-                error
-            );
-        }
-    }
-
-    return launchToken;
-}
-
-export async function resolveVrcLaunchUrl(location: string, shortName = '') {
-    const { location: normalizedLocation, parsed } =
-        normalizeLaunchLocation(location);
-    const launchToken = await resolveInstanceLaunchToken(
-        normalizedLocation,
-        shortName || parsed.shortName
-    );
-    return buildVrcLaunchUrl(normalizedLocation, launchToken);
-}
-
 export async function tryOpenLaunchLocation(location: string, shortName = '') {
     const { location: normalizedLocation, parsed } =
         normalizeLaunchLocation(location);
@@ -196,121 +40,47 @@ export async function tryOpenLaunchLocation(location: string, shortName = '') {
     );
 }
 
-async function verifyShortName(shortName: string) {
-    const response =
-        await vrchatSearchRepository.getInstanceFromShortName(shortName);
-    const json = response.json;
-    const world = isRecord(json?.world) ? json.world : {};
-    const nextLocation = isWorldId(parseLocation(json?.location).worldId)
-        ? json.location
-        : world.id;
-    return accessInstanceLocation(
-        nextLocation,
-        'open',
-        normalizeString(json?.shortName || shortName),
-        world.name || json?.worldName || nextLocation
-    );
-}
-
-async function openGroupByShortCode(shortCode: string) {
-    const response = await vrchatSearchRepository.getGroupsStrictSearch({
-        query: shortCode
-    });
-    const group = emptyRecordArray(response.json).find(
-        (entry) =>
-            `${normalizeString(entry.shortCode)}.${normalizeString(entry.discriminator)}` ===
-            shortCode
-    );
-    if (!group?.id) {
-        return false;
-    }
-
-    openGroupDialog({
-        groupId: normalizeString(group.id),
-        title: normalizeString(group.name) || undefined,
-        seedData: group
-    });
-    return true;
-}
-
-async function directAccessWorld(rawInput: unknown, mode: DirectAccessMode) {
-    let input = normalizeString(rawInput);
-    if (!input) {
-        return false;
-    }
-
-    if (input.startsWith('/home/')) {
-        input = `${VRCHAT_WEB_BASE}${input}`;
-    }
-
-    if (input.startsWith('vrchat://launch')) {
-        return accessInstanceLocation(input, mode);
-    }
-
-    if (/^[A-Za-z0-9]{8}$/.test(input)) {
-        return mode === 'detect' ? false : verifyShortName(input);
-    }
-
-    if (input.startsWith('https://vrch.at/')) {
-        const url = parseUrlOrNull(input);
-        const shortName = url ? url.pathname.replace(/^\//, '') : '';
-        if (!/^[A-Za-z0-9]{8}$/.test(shortName)) {
-            return false;
-        }
-        return mode === 'detect' ? true : verifyShortName(shortName);
-    }
-
-    if (input.startsWith('https://vrchat.')) {
-        const url = parseUrlOrNull(input);
-        if (!url) {
-            return false;
-        }
-        const pathParts = url.pathname.split('/');
-        if (pathParts.length >= 4 && pathParts[2] === 'world') {
-            if (mode === 'detect') {
-                return true;
+function openDirectAccessTarget(target: DirectAccessTarget): boolean {
+    switch (target.kind) {
+        case 'user':
+            openUserDialog({ userId: target.userId });
+            return true;
+        case 'avatar':
+            openAvatarDialog({ avatarId: target.avatarId });
+            return true;
+        case 'group':
+            openGroupDialog({
+                groupId: target.groupId,
+                title: target.title || undefined,
+                ...(isRecord(target.seed) ? { seedData: target.seed } : {})
+            });
+            return true;
+        case 'world':
+            openWorldDialog({
+                worldId: target.worldId,
+                title: target.title || undefined
+            });
+            if (target.launch) {
+                useLaunchStore
+                    .getState()
+                    .showLaunchDialog(
+                        target.launch.location,
+                        target.launch.shortName,
+                        target.launch.launchToken
+                    );
             }
-            openWorldLocation(decodeURIComponent(pathParts[3]));
             return true;
-        }
-
-        if (url.pathname === '/home/launch') {
-            const worldId = url.searchParams.get('worldId');
-            const instanceId = url.searchParams.get('instanceId');
-            const shortName = url.searchParams.get('shortName');
-            return accessInstanceLocation(
-                instanceId ? `${worldId}:${instanceId}` : worldId,
-                mode,
-                shortName || ''
-            );
-        }
+        default:
+            // short names and group codes the lookup could not resolve
+            return false;
     }
-
-    if (
-        hasWorldIdPrefix(input) ||
-        input.startsWith('wld_') ||
-        input.startsWith('o_')
-    ) {
-        if (input.includes('&instanceId=')) {
-            return directAccessWorld(
-                `${VRCHAT_WEB_BASE}/home/launch?worldId=${input}`,
-                mode
-            );
-        }
-
-        if (hasWorldIdPrefix(input)) {
-            return accessInstanceLocation(input, mode);
-        }
-        if (mode === 'detect') {
-            return true;
-        }
-        openWorldLocation(input.trim());
-        return true;
-    }
-
-    return false;
 }
 
+/**
+ * Opens what pasted text points at (ids, VRChat / VRCX-0 links, short names,
+ * group codes). Parsing and lookups run in Rust (`app__direct_access_resolve`);
+ * `detect` only reports whether the text is openable, without lookups.
+ */
 export async function directAccessParse(
     input: unknown,
     mode: DirectAccessMode = 'open'
@@ -319,107 +89,14 @@ export async function directAccessParse(
     if (!value) {
         return false;
     }
-
-    const instanceLink = parseVrcxInstanceLink(value);
-    if (instanceLink) {
-        return accessInstanceLocation(
-            `${instanceLink.worldId}:${instanceLink.instanceId}`,
-            mode,
-            instanceLink.shortName,
-            undefined,
-            instanceLink.launchToken
-        );
+    const resolution = await commands.appDirectAccessResolve(
+        value,
+        mode === 'open'
+    );
+    if (mode === 'detect') {
+        return resolution.detected;
     }
-
-    const vrcxShareLink = parseVrcxShareLink(value);
-    if (vrcxShareLink) {
-        if (mode === 'detect') {
-            return true;
-        }
-        if (vrcxShareLink.type === 'world') {
-            openWorldDialog({ worldId: vrcxShareLink.id });
-        } else {
-            openAvatarDialog({ avatarId: vrcxShareLink.id });
-        }
-        return true;
-    }
-
-    if (await directAccessWorld(value, mode)) {
-        return true;
-    }
-
-    if (value.startsWith('https://vrchat.')) {
-        const url = parseUrlOrNull(value);
-        if (!url) {
-            return false;
-        }
-        const pathParts = url.pathname.split('/');
-        if (pathParts.length < 4) {
-            return false;
-        }
-
-        const type = pathParts[2];
-        if (type === 'user' || type === 'avatar' || type === 'group') {
-            if (mode === 'detect') {
-                return true;
-            }
-            const id = decodeURIComponent(pathParts[3]);
-            if (type === 'user') {
-                openUserDialog({ userId: id });
-                return true;
-            }
-            if (type === 'avatar') {
-                openAvatarDialog({ avatarId: id });
-                return true;
-            }
-            openGroupDialog({ groupId: id });
-            return true;
-        }
-    }
-
-    if (value.startsWith('https://vrc.group/')) {
-        const shortCode = value.substring('https://vrc.group/'.length);
-        if (mode === 'detect') {
-            return Boolean(shortCode);
-        }
-        return openGroupByShortCode(shortCode);
-    }
-
-    if (/^[A-Za-z0-9]{3,6}\.[0-9]{4}$/.test(value)) {
-        return mode === 'detect' ? true : openGroupByShortCode(value);
-    }
-
-    if (hasUserIdPrefix(value)) {
-        if (mode === 'detect') {
-            return true;
-        }
-        openUserDialog({ userId: value });
-        return true;
-    }
-
-    if (/^[A-Za-z0-9]{10}$/.test(value)) {
-        if (mode === 'detect') {
-            return false;
-        }
-        openUserDialog({ userId: value });
-        return true;
-    }
-
-    if (hasAvatarIdPrefix(value) || value.startsWith('b_')) {
-        if (mode === 'detect') {
-            return true;
-        }
-        openAvatarDialog({ avatarId: value });
-        return true;
-    }
-
-    if (hasGroupIdPrefix(value)) {
-        if (mode === 'detect') {
-            return true;
-        }
-        openGroupDialog({ groupId: value });
-        return true;
-    }
-
-    return false;
+    return resolution.target
+        ? openDirectAccessTarget(resolution.target)
+        : false;
 }

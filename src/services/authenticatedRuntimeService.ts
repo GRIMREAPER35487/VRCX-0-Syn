@@ -1,7 +1,6 @@
 import type {
     AuthenticatedRuntimePhaseSnapshot,
-    RealtimeWsStatusPayload,
-    RuntimeVrchatAuthFailurePayload
+    RealtimeWsStatusPayload
 } from '@/platform/tauri/bindings';
 import { normalizeVrchatEndpointKey } from '@/shared/vrchatEndpoint';
 import { useFavoriteStore } from '@/state/favoriteStore';
@@ -225,33 +224,6 @@ function positiveNumber(value: number | null | undefined): number | null {
     return typeof value === 'number' && Number.isFinite(value) && value > 0
         ? value
         : null;
-}
-
-export function matchesAuthenticatedRuntimeAuthFailure(
-    failure: RuntimeVrchatAuthFailurePayload
-): boolean {
-    const snapshot = latestSnapshot;
-    if (
-        !snapshot ||
-        (snapshot.phase !== 'starting' && snapshot.phase !== 'ready') ||
-        snapshot.userId !== failure.ownerUserId.trim() ||
-        normalizeVrchatEndpointKey(snapshot.endpoint) !==
-            normalizeVrchatEndpointKey(failure.endpoint) ||
-        snapshot.authScopeGeneration !== failure.authScopeGeneration
-    ) {
-        return false;
-    }
-    const expected = failure.realtimeTransport;
-    const current = snapshot.realtimeTransport;
-    return (
-        !expected ||
-        Boolean(
-            current &&
-            current.clientRunId === expected.clientRunId &&
-            current.generation === expected.generation &&
-            current.sessionGeneration === expected.sessionGeneration
-        )
-    );
 }
 
 function applyRealtimeStatus(

@@ -35,12 +35,14 @@ mod log_watcher;
 mod mcp_adapters;
 mod media;
 pub mod notification;
+mod preferences;
 mod privacy_lock;
 mod process_monitor;
 mod profile_backup;
 mod proxy_connectivity;
 mod registry_backup;
 mod screenshot;
+pub mod session_expiry;
 pub mod sidebar_auto_hide;
 pub mod single_instance;
 mod social;
@@ -76,6 +78,7 @@ pub use log_watcher::{
     HostLogLocationSnapshotScanner, LogLocationSnapshot, LogWatcher,
 };
 pub use media::DesktopMediaRuntime;
+pub use preferences::PreferencesSnapshot;
 pub use privacy_lock::{
     PrivacyLockDeviceStart, PrivacyLockOutcome, PrivacyLockRuntime, PrivacyLockSnapshot,
 };

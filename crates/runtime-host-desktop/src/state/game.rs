@@ -83,6 +83,11 @@ impl DesktopRuntimeHostState {
         self.desktop.vr_overlay_runtime.set_enabled(enabled)
     }
 
+    /// The VR overlay is up (drawing to SteamVR / OpenXR).
+    pub fn vr_overlay_running(&self) -> bool {
+        self.desktop.vr_overlay_runtime.is_running()
+    }
+
     pub fn set_vr_overlay_test_mode(&self, test_mode: bool) -> Result<VrOverlayRuntimeSnapshot> {
         self.desktop.vr_overlay_runtime.set_test_mode(test_mode)
     }

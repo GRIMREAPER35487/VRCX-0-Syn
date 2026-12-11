@@ -1,18 +1,17 @@
 import { replaceEqualDeep } from '@tanstack/react-query';
 import { create } from 'zustand';
 
-import { presencePlatform, presenceSection } from '@/domain/friends/presence';
+import { presenceSection } from '@/domain/friends/presence';
 import {
-    FRIEND_PROFILE_BOOLEAN_FIELDS,
-    FRIEND_PROFILE_STRING_FIELDS,
     type FriendPatchEntry,
-    type FriendProfileFields,
+    type FriendPresenceById,
     type FriendRecord,
     type FriendRecordInput,
     type FriendRosterBucket,
     type FriendRosterById,
     type FriendRosterInputById,
     type FriendRosterOrdering,
+    type FriendRosterSections,
     type FriendRosterSnapshotInput,
     type FriendRosterState,
     type FriendRosterStore
@@ -26,285 +25,99 @@ function normalizeUserId(value: unknown): string {
         : String(value ?? '').trim();
 }
 
-function normalizeOptionalString(value: unknown): string | null | undefined {
-    if (typeof value === 'string') {
-        return value;
-    }
-    return value === null ? null : undefined;
-}
-
-function normalizeOptionalBoolean(value: unknown): boolean | undefined {
-    return typeof value === 'boolean' ? value : undefined;
-}
-
-function normalizeOptionalStringArray(
-    value: unknown,
-    previous?: string[]
-): string[] | undefined {
-    if (value === previous) {
-        return previous;
-    }
-    return Array.isArray(value) ? value.map(String) : undefined;
-}
-
-function normalizeOptionalArray(
-    value: unknown,
-    previous?: unknown[]
-): unknown[] | undefined {
-    if (value === previous) {
-        return previous;
-    }
-    return Array.isArray(value) ? [...value] : undefined;
-}
-
-function normalizeFriendProfileFields(
-    source: FriendRecordInput,
-    previous?: FriendRecord | null
-): FriendProfileFields {
-    const profile: FriendProfileFields = {};
-
-    for (const field of FRIEND_PROFILE_STRING_FIELDS) {
-        const value = normalizeOptionalString(source[field]);
-        if (value !== undefined) {
-            profile[field] = value;
-        }
-    }
-    for (const field of FRIEND_PROFILE_BOOLEAN_FIELDS) {
-        const value = normalizeOptionalBoolean(source[field]);
-        if (value !== undefined) {
-            profile[field] = value;
-        }
-    }
-
-    const badges = normalizeOptionalArray(source.badges, previous?.badges);
-    if (badges !== undefined) {
-        profile.badges = badges;
-    }
-
-    return profile;
-}
-
-function normalizeFriendRecordMap(
-    value: FriendRosterInputById | null | undefined
-): FriendRosterInputById {
-    const friendsById: FriendRosterInputById = {};
-    if (!isRecord(value)) {
-        return friendsById;
-    }
-    for (const [userId, friend] of Object.entries(value)) {
-        if (isRecord(friend)) {
-            friendsById[userId] = { ...friend };
-        }
-    }
-    return friendsById;
-}
-
-function getDisplayName(user: FriendRecordInput | null | undefined): string {
-    return (
-        normalizeUserId(user?.displayName) ||
-        normalizeUserId(user?.username) ||
-        normalizeUserId(user?.id)
-    );
-}
-
-function createFallbackFriendUser(
-    userId: string,
-    existingRow?: FriendRecord | null
-): FriendRecordInput {
+/**
+ * Entry for an id the store does not hold yet. Roster entries come finished
+ * from the backend (`finish_roster_record`); this only covers patches that
+ * arrive before them.
+ */
+function placeholderEntry(userId: string): FriendRecord {
+    const trust = computeTrustLevel([], '');
     return {
         id: userId,
-        displayName: existingRow?.displayName || userId,
-        username: '',
+        displayName: userId,
         tags: [],
-        developerType: '',
-        last_platform: ''
-    };
-}
-
-function normalizePlatformAliases(
-    friend: FriendRecordInput
-): FriendRecordInput {
-    if (!Object.hasOwn(friend, 'lastPlatform')) {
-        return friend;
-    }
-    const normalizedFriend = { ...friend };
-    const lastPlatform = normalizeUserId(normalizedFriend.lastPlatform);
-    if (lastPlatform) {
-        normalizedFriend.last_platform = lastPlatform;
-    }
-    delete normalizedFriend.lastPlatform;
-    return normalizedFriend;
-}
-
-function normalizeFriendEntry(
-    friend: FriendRecordInput | null | undefined,
-    existingRow?: FriendRecord | null
-): FriendRecord {
-    const fallbackUserId = normalizeUserId(
-        existingRow?.id || existingRow?.userId
-    );
-    const source = normalizePlatformAliases(
-        friend ?? createFallbackFriendUser(fallbackUserId, existingRow)
-    );
-    const tags =
-        normalizeOptionalStringArray(source.tags, existingRow?.tags) ?? [];
-    const trust = computeTrustLevel(tags, String(source.developerType || ''));
-    const explicitTrustLevel = String(
-        source.$trustLevel || source.trustLevel || ''
-    );
-    const hasTrustMetadata =
-        Boolean(friend) &&
-        (tags.length > 0 ||
-            Boolean(source.developerType) ||
-            Boolean(explicitTrustLevel));
-    const trustLevel =
-        explicitTrustLevel ||
-        (hasTrustMetadata
-            ? trust.trustLevel
-            : String(
-                  existingRow?.trustLevel || existingRow?.$trustLevel || ''
-              )) ||
-        trust.trustLevel;
-    const friendNumberSource =
-        source?.$friendNumber ??
-        source?.friendNumber ??
-        existingRow?.$friendNumber ??
-        existingRow?.friendNumber ??
-        0;
-    const friendNumber = Number.parseInt(String(friendNumberSource), 10) || 0;
-    const presence = source.$presence ?? { kind: 'offline' };
-    const displayName =
-        getDisplayName(source) ||
-        normalizeUserId(existingRow?.displayName) ||
-        normalizeUserId(source.id);
-
-    return replaceEqualDeep(existingRow, {
-        ...source,
-        ...normalizeFriendProfileFields(source, existingRow),
-        id: normalizeUserId(source.id),
-        displayName,
-        tags,
-        $presence: presence,
-        friendNumber,
-        trustLevel,
-        $friendNumber: friendNumber,
-        $trustLevel: trustLevel,
+        $presence: { kind: 'offline' },
+        $friendNumber: 0,
+        $trustLevel: trust.trustLevel,
         $trustClass: trust.trustClass,
         $trustSortNum: trust.trustSortNum,
         $isModerator: trust.isModerator,
         $isTroll: trust.isTroll,
         $isProbableTroll: trust.isProbableTroll,
-        $platform: presencePlatform(
-            presence,
-            typeof source.last_platform === 'string' ? source.last_platform : ''
-        )
-    });
-}
-
-function compareFriendEntries(
-    left: FriendRecord | null | undefined,
-    right: FriendRecord | null | undefined
-): number {
-    const leftNumber =
-        Number.parseInt(
-            String(left?.friendNumber ?? left?.$friendNumber ?? 0),
-            10
-        ) || 0;
-    const rightNumber =
-        Number.parseInt(
-            String(right?.friendNumber ?? right?.$friendNumber ?? 0),
-            10
-        ) || 0;
-    const leftHasNumber = leftNumber > 0;
-    const rightHasNumber = rightNumber > 0;
-
-    if (leftHasNumber !== rightHasNumber) {
-        return leftHasNumber ? -1 : 1;
-    }
-
-    if (leftHasNumber && rightHasNumber && leftNumber !== rightNumber) {
-        return leftNumber - rightNumber;
-    }
-
-    const leftName = String(left?.displayName || left?.id || '').toLowerCase();
-    const rightName = String(
-        right?.displayName || right?.id || ''
-    ).toLowerCase();
-    const nameComparison = leftName.localeCompare(rightName);
-    if (nameComparison !== 0) {
-        return nameComparison;
-    }
-
-    return String(left?.id || '').localeCompare(String(right?.id || ''));
-}
-
-function buildBucketIds(
-    friendIds: string[],
-    friendsById: FriendRosterById,
-    stateBucket: FriendRosterBucket
-): string[] {
-    return friendIds
-        .filter(
-            (friendId) =>
-                presenceSection(friendsById[friendId].$presence) === stateBucket
-        )
-        .sort((leftId, rightId) =>
-            compareFriendEntries(friendsById[leftId], friendsById[rightId])
-        );
-}
-
-function buildRosterOrdering(
-    friendsById: FriendRosterById
-): FriendRosterOrdering {
-    const friendIds = Object.keys(friendsById);
-    const onlineIds = buildBucketIds(friendIds, friendsById, 'online');
-    const activeIds = buildBucketIds(friendIds, friendsById, 'active');
-    const offlineIds = buildBucketIds(friendIds, friendsById, 'offline');
-
-    return {
-        onlineIds,
-        activeIds,
-        offlineIds,
-        orderedFriendIds: [...onlineIds, ...activeIds, ...offlineIds]
+        $platform: ''
     };
 }
 
-function normalizeRosterSnapshotFriends(
-    friendsById: FriendRosterInputById | null | undefined
-): FriendRosterById {
-    const normalizedFriendsById: FriendRosterById = {};
-    for (const [rawUserId, friend] of Object.entries(
-        normalizeFriendRecordMap(friendsById)
-    )) {
-        const normalizedUserId =
-            normalizeUserId(friend?.id || friend?.userId) ||
-            normalizeUserId(rawUserId);
-        if (!normalizedUserId) {
-            continue;
+/**
+ * The backend sorts the roster (friend number, then name, then id) and sends
+ * the sections; this only drops ids the store does not hold. Without a backend
+ * order (tests, local-only patches) friends keep their insertion order.
+ */
+function rosterOrdering(
+    friendsById: FriendRosterById,
+    sections?: FriendRosterSections | null
+): FriendRosterOrdering {
+    const buckets: Record<FriendRosterBucket, string[]> = {
+        online: [],
+        active: [],
+        offline: []
+    };
+    const placed = new Set<string>();
+    const place = (id: string) => {
+        const friend = friendsById[id];
+        if (friend && !placed.has(id)) {
+            placed.add(id);
+            buckets[presenceSection(friend.$presence)].push(id);
         }
-        normalizedFriendsById[normalizedUserId] = normalizeFriendEntry({
-            ...friend,
-            id: normalizedUserId
-        });
+    };
+    if (sections) {
+        // Backend order; a friend whose presence moved since then goes to the
+        // end of its new section until the next backend order arrives.
+        sections.onlineIds.forEach(place);
+        sections.activeIds.forEach(place);
+        sections.offlineIds.forEach(place);
     }
-    return normalizedFriendsById;
+    Object.keys(friendsById).forEach(place);
+    const { online, active, offline } = buckets;
+    return {
+        onlineIds: online,
+        activeIds: active,
+        offlineIds: offline,
+        orderedFriendIds: [...online, ...active, ...offline]
+    };
 }
 
-function friendEntryNeedsOrderingUpdate(
-    existingEntry: FriendRecord | null | undefined,
-    nextEntry: FriendRecord
-): boolean {
-    if (!existingEntry) {
-        return true;
-    }
-    if (
-        presenceSection(existingEntry.$presence) !==
-        presenceSection(nextEntry.$presence)
-    ) {
-        return true;
-    }
+function withoutId(ids: string[], userId: string): string[] {
+    return ids.includes(userId) ? ids.filter((id) => id !== userId) : ids;
+}
 
-    return compareFriendEntries(existingEntry, nextEntry) !== 0;
+function snapshotFriends(
+    friendsById: FriendRosterInputById | null | undefined,
+    presenceById: FriendPresenceById | null | undefined,
+    presenceRevById: Record<string, number>
+): FriendRosterById {
+    const entries: FriendRosterById = {};
+    if (!isRecord(friendsById)) {
+        return entries;
+    }
+    for (const [rawUserId, friend] of Object.entries(friendsById)) {
+        const userId =
+            normalizeUserId(friend?.id) || normalizeUserId(rawUserId);
+        if (!userId || !isRecord(friend)) {
+            continue;
+        }
+        const presence = presenceById?.[rawUserId];
+        if (presence) {
+            presenceRevById[userId] = presence.rev;
+        }
+        entries[userId] = {
+            ...placeholderEntry(userId),
+            ...friend,
+            id: userId,
+            $presence: presence?.view ?? { kind: 'offline' }
+        };
+    }
+    return entries;
 }
 
 const initialState: FriendRosterState = {
@@ -390,6 +203,7 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
         friendsById,
         presenceById,
         generation,
+        ordering,
         detail = ''
     }: FriendRosterSnapshotInput) {
         set((state) => {
@@ -401,19 +215,11 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
                 return state;
             }
             const nextPresenceRevById: Record<string, number> = {};
-            const sourceFriendsById = normalizeFriendRecordMap(friendsById);
-            for (const [userId, friend] of Object.entries(sourceFriendsById)) {
-                const presence = presenceById?.[userId];
-                if (presence) {
-                    nextPresenceRevById[userId] = presence.rev;
-                    sourceFriendsById[userId] = {
-                        ...friend,
-                        $presence: presence.view
-                    };
-                }
-            }
-            const nextFriendsById =
-                normalizeRosterSnapshotFriends(sourceFriendsById);
+            const nextFriendsById = snapshotFriends(
+                friendsById,
+                presenceById,
+                nextPresenceRevById
+            );
             if (
                 generation !== undefined &&
                 generation !== null &&
@@ -442,7 +248,7 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
                 friendsById: nextFriendsById,
                 presenceRevById: nextPresenceRevById,
                 presenceGeneration: generation ?? state.presenceGeneration,
-                ...buildRosterOrdering(nextFriendsById)
+                ...rosterOrdering(nextFriendsById, ordering)
             };
         });
     },
@@ -460,14 +266,21 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
     }: FriendPatchEntry & { detail?: string }) {
         useFriendRosterStore.getState().applyFriendPatches([entry], detail);
     },
-    applyFriendPatches(patches: FriendPatchEntry[] = [], detail = '') {
+    applyFriendPatches(
+        patches: FriendPatchEntry[] = [],
+        detail = '',
+        ordering?: FriendRosterSections | null
+    ) {
         set((state) => {
-            if (!Array.isArray(patches) || patches.length === 0) {
+            if (
+                (!Array.isArray(patches) || patches.length === 0) &&
+                !ordering
+            ) {
                 return state;
             }
 
-            let changed = false;
-            let orderingDirty = false;
+            let changed = Boolean(ordering);
+            let sectionsDirty = false;
             let friendsById = state.friendsById;
             let presenceRevById = state.presenceRevById;
             let presenceGeneration = state.presenceGeneration;
@@ -509,33 +322,27 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
                 }
 
                 const existingEntry = friendsById[normalizedUserId] ?? null;
-                const mergedUser: FriendRecordInput = {
-                    ...(existingEntry ??
-                        createFallbackFriendUser(normalizedUserId)),
-                    ...patch,
-                    id: normalizedUserId
-                };
-                const normalizedEntry = normalizeFriendEntry(
-                    mergedUser,
-                    existingEntry ?? {
-                        id: normalizedUserId,
-                        userId: normalizedUserId,
-                        displayName: normalizedUserId,
-                        friendNumber: 0
+                const normalizedEntry: FriendRecord = replaceEqualDeep(
+                    existingEntry,
+                    {
+                        ...(existingEntry ??
+                            placeholderEntry(normalizedUserId)),
+                        ...patch,
+                        id: normalizedUserId
                     }
                 );
-                const entryOrderingDirty = friendEntryNeedsOrderingUpdate(
-                    existingEntry,
-                    normalizedEntry
-                );
-                if (!entryOrderingDirty && existingEntry === normalizedEntry) {
+                if (existingEntry === normalizedEntry) {
                     continue;
                 }
                 if (friendsById === state.friendsById) {
                     friendsById = { ...friendsById };
                 }
-                if (entryOrderingDirty) {
-                    orderingDirty = true;
+                if (
+                    !existingEntry ||
+                    presenceSection(existingEntry.$presence) !==
+                        presenceSection(normalizedEntry.$presence)
+                ) {
+                    sectionsDirty = true;
                 }
                 friendsById[normalizedUserId] = normalizedEntry;
                 changed = true;
@@ -545,9 +352,20 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
                 return state;
             }
 
+            const nextOrdering =
+                ordering || sectionsDirty
+                    ? rosterOrdering(
+                          friendsById,
+                          ordering ?? {
+                              onlineIds: state.onlineIds,
+                              activeIds: state.activeIds,
+                              offlineIds: state.offlineIds
+                          }
+                      )
+                    : {};
             const nextState = {
                 ...state,
-                ...(orderingDirty ? buildRosterOrdering(friendsById) : {}),
+                ...nextOrdering,
                 friendsById,
                 presenceRevById,
                 presenceGeneration,
@@ -573,7 +391,13 @@ export const useFriendRosterStore = create<FriendRosterStore>((set) => ({
 
             const nextState = {
                 ...state,
-                ...buildRosterOrdering(friendsById),
+                onlineIds: withoutId(state.onlineIds, normalizedUserId),
+                activeIds: withoutId(state.activeIds, normalizedUserId),
+                offlineIds: withoutId(state.offlineIds, normalizedUserId),
+                orderedFriendIds: withoutId(
+                    state.orderedFriendIds,
+                    normalizedUserId
+                ),
                 friendsById,
                 presenceRevById,
                 detail: detail || state.detail,

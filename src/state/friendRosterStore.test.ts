@@ -82,7 +82,7 @@ describe('friendRosterStore', () => {
         );
     });
 
-    it('moves from loading to ready and orders friends within state buckets', () => {
+    it('moves from loading to ready and uses the backend order within buckets', () => {
         const store = useFriendRosterStore.getState();
 
         store.setRosterLoading('usr_current', 'loading friends');
@@ -104,8 +104,11 @@ describe('friendRosterStore', () => {
                     patch: {
                         id: 'usr_b',
                         displayName: 'Bravo',
-                        friendNumber: 2,
-                        tags: ['system_trust_basic']
+                        $friendNumber: 2,
+                        tags: ['system_trust_basic'],
+                        // derived in Rust (finish_roster_record)
+                        $trustClass: 'x-tag-basic',
+                        $platform: 'android'
                     }
                 },
                 {
@@ -137,7 +140,13 @@ describe('friendRosterStore', () => {
                     }
                 }
             ],
-            'patch applied'
+            'patch applied',
+            // Sorting happens in Rust (friends/runtime/ordering.rs).
+            {
+                onlineIds: ['usr_a', 'usr_b'],
+                activeIds: ['usr_c'],
+                offlineIds: ['usr_d']
+            }
         );
 
         const state = useFriendRosterStore.getState();
@@ -156,10 +165,23 @@ describe('friendRosterStore', () => {
         expect(state.friendsById.usr_b).toMatchObject({
             id: 'usr_b',
             displayName: 'Bravo',
-            friendNumber: 2,
+            $friendNumber: 2,
             $trustClass: 'x-tag-basic',
             $platform: 'android'
         });
+    });
+
+    it('places friends by presence until the backend order arrives', () => {
+        const store = useFriendRosterStore.getState();
+        store.applyFriendPatches([
+            { userId: 'usr_z', presence: offline(1), patch: { id: 'usr_z' } },
+            { userId: 'usr_y', presence: online(1), patch: { id: 'usr_y' } }
+        ]);
+        store.applyFriendPatch({ userId: 'usr_z', presence: online(2) });
+
+        const state = useFriendRosterStore.getState();
+        expect(state.onlineIds).toEqual(['usr_y', 'usr_z']);
+        expect(state.offlineIds).toEqual([]);
     });
 
     it('takes the backend friend number from a later patch', () => {
@@ -177,7 +199,7 @@ describe('friendRosterStore', () => {
 
         expect(
             useFriendRosterStore.getState().friendsById.usr_new
-        ).toMatchObject({ friendNumber: 42, $friendNumber: 42 });
+        ).toMatchObject({ $friendNumber: 42 });
     });
 
     it('creates a ready fallback entry when a patch arrives before bootstrap', () => {

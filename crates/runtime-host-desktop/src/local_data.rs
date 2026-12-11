@@ -63,6 +63,7 @@ use vrcx_0_contracts::{
     SavedGroupFavoriteAddInput, SavedGroupFavoriteRemoveInput, SavedGroupFavoritesSnapshot,
     WorldSummaryOutput,
 };
+use vrcx_0_core::entity_profile::{shape_avatar_profile, AvatarExtras};
 use vrcx_0_core::files::extract_file_id;
 use vrcx_0_core::json::RawJson;
 use vrcx_0_core::vrchat_endpoints::VRCHAT_API_DEFAULT_ENDPOINT;
@@ -78,6 +79,12 @@ pub struct AvatarGetInput {
     pub full: bool,
     #[serde(default)]
     pub fresh: bool,
+    /// Merge the avatar's local tags, memo and the current user's time spent.
+    #[serde(default)]
+    pub with_local_data: bool,
+    /// When the read fails, return the cached copy instead.
+    #[serde(default)]
+    pub allow_cached_fallback: bool,
 }
 
 #[derive(Debug, serde::Deserialize, specta::Type)]
@@ -118,7 +125,79 @@ impl LocalDataRuntime {
         crate::game_state_store::PersistenceGameStateStore::new(Arc::clone(&self.db))
     }
 
+    /// One avatar shaped for the UI, local data merged when asked: the dialog
+    /// gets everything in one call.
     pub async fn avatar_get(&self, input: AvatarGetInput) -> Result<Option<RawJson>> {
+        let avatar_id = input.avatar_id.trim().to_string();
+        let extras = if input.with_local_data {
+            self.avatar_local_extras(&avatar_id)
+        } else {
+            AvatarExtras::empty(true)
+        };
+        let primary = self.avatar_read(&avatar_id, input.full, input.fresh).await;
+        let avatar = match primary {
+            Ok(Some(avatar)) => avatar,
+            primary => {
+                let cached = if input.allow_cached_fallback {
+                    self.avatar_read(&avatar_id, false, false)
+                        .await
+                        .ok()
+                        .flatten()
+                } else {
+                    None
+                };
+                match cached {
+                    Some(avatar) => avatar,
+                    None => return primary,
+                }
+            }
+        };
+        let mut value = avatar.into_value();
+        if let Some(object) = value.as_object_mut() {
+            shape_avatar_profile(object, &extras);
+        }
+        Ok(Some(RawJson::from(value)))
+    }
+
+    fn avatar_local_extras(&self, avatar_id: &str) -> AvatarExtras {
+        let tags = self
+            .store
+            .avatar_tags_get(avatar_id.to_string())
+            .unwrap_or_default();
+        let current_user_id = self.auth_scope.snapshot().current_user_id;
+        let time_spent = if current_user_id.trim().is_empty() || avatar_id.is_empty() {
+            0
+        } else {
+            self.store
+                .avatar_time_spent_get(current_user_id, avatar_id.to_string())
+                .map(|row| row.time_spent)
+                .unwrap_or(0)
+        };
+        let memo = self
+            .store
+            .memo_get_avatar(avatar_id.to_string())
+            .ok()
+            .flatten()
+            .map(|row| row.memo.trim().to_string())
+            .unwrap_or_default();
+        AvatarExtras {
+            local_tags: Some(Value::Array(
+                tags.into_iter()
+                    .map(|row| serde_json::json!({ "tag": row.tag, "color": row.color }))
+                    .collect(),
+            )),
+            time_spent: Some(time_spent),
+            memo: Some(memo),
+            cached: true,
+        }
+    }
+
+    async fn avatar_read(
+        &self,
+        avatar_id: &str,
+        full: bool,
+        fresh: bool,
+    ) -> Result<Option<RawJson>> {
         let auth_scope = self.auth_scope.snapshot();
         let endpoint = if auth_scope.endpoint.is_empty() {
             VRCHAT_API_DEFAULT_ENDPOINT
@@ -129,9 +208,9 @@ impl LocalDataRuntime {
             .resolve(
                 &auth_scope.current_user_id,
                 endpoint,
-                &input.avatar_id,
-                input.full,
-                input.fresh,
+                avatar_id,
+                full,
+                fresh,
             )
             .await
             .map(|avatar| avatar.map(|value| RawJson::from(value.as_ref().clone())))
@@ -151,7 +230,7 @@ impl LocalDataRuntime {
             .resolve_summaries(&auth_scope.current_user_id, endpoint, &avatar_ids)
             .await
             .into_iter()
-            .map(|(id, value)| (id, RawJson::from(value.as_ref().clone())))
+            .map(|(id, value)| (id, shaped_avatar(value.as_ref().clone(), true)))
             .collect()
     }
 
@@ -164,7 +243,7 @@ impl LocalDataRuntime {
         };
         self.avatar_cache
             .find_by_image_url(&auth_scope.current_user_id, endpoint, &image_url)
-            .map(|avatar| avatar.map(|value| RawJson::from(value.as_ref().clone())))
+            .map(|avatar| avatar.map(|value| shaped_avatar(value.as_ref().clone(), false)))
     }
 
     pub async fn world_get(&self, input: WorldGetInput) -> Result<VrchatResponse> {
@@ -174,9 +253,11 @@ impl LocalDataRuntime {
         } else {
             auth_scope.endpoint.as_str()
         };
-        self.world_cache
+        let response = self
+            .world_cache
             .get(endpoint, &input.world_id, input.force, input.full)
-            .await
+            .await?;
+        Ok(vrcx_0_application::remote::shape_worlds(response))
     }
 
     pub async fn file_metadata_get(&self, file_url_or_id: String) -> Option<FileMetadataOutput> {
@@ -754,4 +835,18 @@ impl LocalDataRuntime {
         self.store
             .world_summaries_get(&self.current_owner(), world_ids)
     }
+}
+
+/// A cached avatar shaped for the UI, keeping any local data it carries.
+fn shaped_avatar(mut value: Value, cached: bool) -> RawJson {
+    if let Some(object) = value.as_object_mut() {
+        shape_avatar_profile(
+            object,
+            &AvatarExtras {
+                cached,
+                ..AvatarExtras::default()
+            },
+        );
+    }
+    RawJson::from(value)
 }

@@ -1,0 +1,765 @@
+# Deliberate skips for scripts/native-parity-audit.py: one TS path
+# (src/...), i18n key (a trailing "." allows a whole prefix), command
+# (appXxx) or event name per line. Say why in a comment.
+
+# --- triage 2026-12-08: backend ---
+appAvatarTagAdd  # PORTED: native-app/src/my_avatars/actions.rs (avatar_tags_patch) + tags_dialog.rs
+appAvatarTagRemove  # PORTED: my_avatars/actions.rs avatar_tags_patch
+appAvatarTagUpdateColor  # PORTED: my_avatars/actions.rs avatar_tags_patch
+appAvatarTagsDistinct  # PORTED: my_avatars/tags_dialog.rs
+appAvatarTagsGet  # PORTED: my_avatars (avatar_tags_patch / list)
+appAvatarTagsList  # PORTED: my_avatars/model.rs
+appAvatarTagsRemoveAll  # PORTED: my_avatars/actions.rs avatar_tags_patch
+appAvatarTagsReplace  # PORTED: my_avatars/actions.rs avatar_tags_patch
+appAvatarTimeSpentGet  # PORTED: dialogs/avatar/info_tab.rs ($timeSpent from avatar_get)
+appAvatarTimeSpentList  # PORTED: dialogs/avatar/info_tab.rs / my_avatars
+appCheckGameLaunchProfile  # PORTED: dialogs/launch/launcher.rs (process_status::check_launch_profile)
+appConfigRemoveValue  # NA: TS-only legacy localStorage/density-key migration callers
+appConfirmLinuxRendering  # NA: WebView rendering trial (Linux), no WebView in native
+appCopyImageToClipboard  # PORTED: screenshot_metadata/actions.rs (host_desktop::clipboard); viewer side is a separate GAP
+appDisableVrchatRichPresence  # PORTED: settings/integrations.rs (shell_actions::disable_vrchat_rich_presence)
+appExitApplication  # PORTED: platform/tray.rs exit item + main.rs cx.quit
+appFavoriteList  # BACKEND: native reads favorite_snapshot / remote favorites through local_data
+appFriendLogCurrentList  # NA: TS only seeds feed/game-log row display names from it; native rows carry stored names (low impact)
+appGameLogEntriesAdd  # BACKEND: game log persistence runs in application-game, not UI
+appGetClipboard  # PORTED: gpui cx.read_from_clipboard (quick_search.rs, inputs)
+appGetHostCapabilities  # PORTED: host_desktop::host_capabilities::current_host_capabilities used in native-app
+appGetVrchatUserModeration  # PORTED: dialogs/user/mod.rs, entity/hover_card.rs (local_player_moderations::get_vrchat_user_moderation)
+appSetVrchatUserModeration  # PORTED: dialogs/user/actions.rs (local_player_moderations::set_vrchat_user_moderation)
+appIngestUserFacts  # BACKEND: runtime realtime feeds its own facts; TS feeds profile fetches into the roster, native reads backend caches
+appLanguageChanged  # NA: only rebuilds the macOS app menu
+appLocalFavoriteAdd  # PORTED: entity/favorite_menu.rs favorite_add_local
+appLocalFavoriteRemove  # PORTED: entity/favorite_menu.rs favorite_remove_local
+appLocalTestAvatarDelete  # PORTED: my_avatars/local_test.rs
+appMemoGetAvatar  # PORTED: dialogs/avatar/mod.rs ($memo from avatar_get), memo_save_avatar in actions.rs
+appNotificationExpire  # PORTED: notifications/actions.rs (hide_and_expire / respond_and_expire)
+appNotificationUpdateExpired  # PORTED: notifications/actions.rs
+appNotificationV2Expire  # PORTED: notifications/actions.rs
+appNotificationV2MarkSeen  # PORTED: notifications/actions.rs (mark_notifications_seen_batch / mark_all_notifications_seen)
+appOpenCalendarFile  # PORTED: tools/group_calendar (host_desktop::calendar::open_calendar_file)
+appOpenCrashVrcCrashDumps  # PORTED: tools/mod.rs (shell_actions::open_crash_dumps_folder)
+appOpenDevtools  # NA: WebView devtools
+appOpenDiscordProfile  # PORTED: dialogs/user/actions.rs
+appOpenLink  # PORTED: cx.open_url / shell_actions::open_link (screenshot_share/service.rs)
+appOpenVrcAppDataFolder  # PORTED: tools/mod.rs
+appOpenVrcPhotosFolder  # PORTED: tools/mod.rs, settings/media.rs
+appOpenVrcScreenshotsFolder  # PORTED: tools/mod.rs
+appPresenceAutomationRuleEnabledSet  # PORTED: dialogs/tools/presence_automation (same presenceAutomation*Rules config keys; backend fn only writes config)
+appPresenceAutomationRulesGet  # PORTED: dialogs/tools/presence_automation/mod.rs
+appPresenceAutomationRulesSet  # PORTED: dialogs/tools/presence_automation/mod.rs
+appPrivacyLockEngage  # PORTED: privacy_lock/actions.rs (Call::Engage)
+appProxySettingsTest  # PORTED: dialogs/settings_proxy.rs (test_proxy_connectivity)
+appReadClipboardImage  # PORTED: gallery/upload.rs, inventory/upload.rs (ClipboardEntry::Image)
+appReadConfigFileSafe  # PORTED: dialogs/tools/vrchat_config/mod.rs
+appWriteConfigFile  # PORTED: dialogs/tools/vrchat_config/mod.rs
+appWriteConfigFileWithCacheCleanup  # PORTED: dialogs/tools/vrchat_config/mod.rs
+appVrchatCacheLocationWouldChange  # PORTED: dialogs/tools/vrchat_config/mod.rs
+appRefreshTrayMenu  # BACKEND: host action refresh_tray_menu -> platform::request_tray_refresh (backend.rs)
+appSetLinuxRendering  # NA: WebView rendering
+appSetSoftwareRendering  # NA: WebView rendering
+appStartBackgroundMode  # PORTED: platform/tray.rs start_background
+appStartGame  # PORTED: dialogs/launch/launcher.rs (game_launch::start_game / start_game_from_path)
+appUserTablesEnsure  # BACKEND: authenticated_session_storage runs user_tables_ensure on login
+appVrchatAvatarListByUserGet  # NA: no TS caller of getAvatarsByUser/getAllAvatarsByUser outside the repository (dead code)
+appVrchatGroupOrderGet  # PORTED: my_groups/mod.rs (vrchat_registry::get_group_order)
+appVrchatGroupOrderSet  # PORTED: my_groups/mod.rs (vrchat_registry::set_group_order)
+appVrchatInstanceSelfInvite  # PORTED: dialogs/launch/launcher.rs self_invite
+appVrchatLogEntriesRead  # PORTED: native-app/src/vrchat_log/
+appVrchatLogFilesList  # PORTED: native-app/src/vrchat_log/
+appVrchatLogTailRead  # PORTED: native-app/src/vrchat_log/
+appVrchatMediaAvatarImageUploadLegacy  # PORTED: dialogs/avatar/image_upload.rs (upload_legacy_entity_image)
+appVrchatMediaWorldImageUploadLegacy  # PORTED: upload_legacy_entity_image
+appVrchatMediaEmojiUpload  # PORTED: inventory/upload.rs, gallery/upload.rs
+appVrchatMediaStickerUpload  # PORTED: inventory/upload.rs
+appVrchatMediaVrcPlusIconUpload  # PORTED: gallery/upload.rs
+appVrchatMediaPrintUpload  # PORTED: gallery/upload.rs
+appVrchatMediaPrintGet  # PORTED: gallery (print_file_name / open_print)
+addGameLogEvent  # PORTED: session.rs gameLogProjection -> status.last_game_log_ms; game_log/mod.rs schedule_live + dashboard/game_log_widget.rs on_session
+backendRuntimeTelemetry  # NA: no TS handler at all (bindings type only)
+browserFocus  # NA: no emitter in any Rust crate, WebView focus only
+dataDirMigration  # PORTED: dialogs/settings_data_dir_migration.rs
+gameLogPersistenceFallback  # NA: TS only console.warn
+privacyLockState  # PORTED: privacy_lock/mod.rs
+realtimeUserProjection  # BACKEND: fills TS user cache; native reads backend/DB caches directly
+runtimeWorkerError  # NA: TS only console.warn
+
+# --- triage 2026-12-08: files_components ---
+src/components/data-table/appTable.ts  # NA: TanStack Table feature wiring; native uses native-kit DataTableState
+src/components/data-table/dataTableColumnDndContext.ts  # NA: dnd-kit React context; PORTED as native-kit/src/data_table.rs column drag + sortable.rs
+src/components/data-table/ResizableTableParts.tsx  # PORTED: native-kit/src/data_table.rs (resize handles, column drag, resize line fade)
+src/components/data-table/sortRowsByDateAndType.ts  # PORTED: native-app/src/friend_log/mod.rs (compare_dates) + game_log/mod.rs (sort_by created_at)
+src/components/DeferredDropdownMenu.tsx  # NA: React mount-perf wrapper (lazy-mounts a dropdown); native menus are cheap
+src/components/dialogs/avatar-dialog/avatarDialogTypes.ts  # NA: types only
+src/components/dialogs/avatar-dialog/useAvatarDialogClipboard.ts  # PORTED: native-app/src/dialogs/avatar/actions.rs (copy_avatar_text)
+src/components/dialogs/avatar-dialog/useAvatarDialogPreview.ts  # NA: modal-store accessor (the preview viewer itself is a GAP, see below)
+src/components/dialogs/group-dialog/groupDialogTypes.ts  # NA: types only
+src/components/dialogs/group-dialog/GroupDialogViewParts.tsx  # PORTED: native-app/src/dialogs/group/header.rs (language row with language_name)
+src/components/dialogs/group-dialog/useGroupDialogLanguageRows.ts  # PORTED: native-app/src/dialogs/group/mod.rs language_keys + header.rs
+src/components/dialogs/group-dialog/useGroupDialogTabbedRuntimeState.ts  # NA: React store selectors
+src/components/dialogs/user-dialog/components/UserDialogContentDialogs.tsx  # PORTED: native-app/src/dialogs/user (vrchat_account.rs, group_invite.rs, group_moderation.rs, report.rs), social_status.rs, boop.rs, invite_messages; note/memo 
+src/components/dialogs/user-dialog/components/UserDialogEntityListParts.tsx  # NA: re-export barrel
+src/components/dialogs/user-dialog/components/UserDialogProfileBackgroundPicker.tsx  # PORTED: native-app/src/dialogs/user/profile_edit/background.rs
+src/components/dialogs/user-dialog/components/UserDialogProfileDecorationImage.tsx  # PORTED: native-app/src/entity/decorations.rs
+src/components/dialogs/user-dialog/userDialogProfileSnapshot.ts  # BACKEND: seed/snapshot merge is done by UserDialog::load in native-app/src/dialogs/user/mod.rs + runtime local_data
+src/components/dialogs/user-dialog/userDialogProfileTypes.ts  # NA: types only
+src/components/dialogs/user-dialog/userDialogTabs.ts  # NA: resolveTabValue helper; native tabs() builds the list directly
+src/components/dialogs/user-dialog/UserDialogViewParts.tsx  # NA: re-export barrel
+src/components/dialogs/user-dialog/useUserDialogAvatarAuthorAction.ts  # PORTED: native-app/src/dialogs/user/actions.rs (show_avatar_author)
+src/components/dialogs/user-dialog/useUserDialogFriendsById.ts  # PORTED: native-app/src/session.rs roster (friends looked up from roster; friend count in info_tab.rs)
+src/components/dialogs/user-dialog/useUserDialogModerationState.ts  # PORTED: native-app/src/dialogs/user/mod.rs (Moderation, local_moderation_get) + header.rs
+src/components/dialogs/user-dialog/useUserDialogProfileAppearance.ts  # PORTED: native-app/src/entity/decorations.rs (decoration templates by slot)
+src/components/dialogs/user-dialog/useUserDialogProfileResource.ts  # PORTED: native-app/src/dialogs/user/mod.rs (load, load_location); current-avatar hydration is a GAP
+src/components/dialogs/user-dialog/useUserDialogRuntimeState.ts  # NA: React store selectors
+src/components/dialogs/world-dialog/useWorldDialogRuntimeState.ts  # NA: React store selectors
+src/components/dialogs/world-dialog/worldDialogRequestContext.ts  # NA: stale-request guard for async React effects; native uses location_key/epoch checks
+src/components/dialogs/WorldDialogContentController.tsx  # NA: pass-through wrapper
+src/components/economy/useEconomyBalance.ts  # PORTED: native-app/src/dialogs/user/info_tab.rs (user-dialog-credits stat)
+src/components/feed/feedLiveTestEntries.ts  # NA: test fixtures only
+src/components/feed/FeedPersistenceDisabledIndicator.tsx  # PORTED: native-app/src/feed/mod.rs, feed/columns.rs, dashboard/feed_widget.rs
+src/components/FreezeWhenHidden.tsx  # NA: React memo perf wrapper
+src/components/friends/friendStatusModel.ts  # PORTED: native-app/src/roster.rs + sidepanel.rs (status dot, hide non-friend)
+src/components/language/useLanguageNames.ts  # PORTED: native-app/src/entity/instance.rs language_name + entity/text.rs
+src/components/location/location-metadata/locationMetadataTypes.ts  # NA: types only
+src/components/LocationWorld.tsx  # NA: pass-through wrapper over InstanceLocationSummary (native entity/location.rs)
+src/components/media/screenshotThumbnailUrlCache.ts  # NA: webview thumbnail blob-URL cache; native loads files via RemoteImages
+src/components/media/imageDecodeCache.ts  # PORTED: native-kit/src/images.rs (decode-size steps, memory budget, LRU)
+src/components/media/useProgressiveImageSource.ts  # PORTED: native-kit/src/images.rs (size-hinted decode, fade-in RemoteImage)
+src/components/media/VrcPlusLockedNotice.tsx  # PORTED: native-app/src/gallery/tabs.rs, dialogs/user/profile_edit/media.rs
+src/components/mutual-friends/MutualFriendAvatars.tsx  # PORTED: native-app/src/entity/hover_card.rs (mutuals_section avatar stack)
+src/components/search/AvatarProviderSettingsDialog.tsx  # PORTED: native-app/src/dialogs/settings_avatar_provider.rs
+src/components/search/UserPickerRow.tsx  # PORTED: native-app/src/entity/user.rs UserListItem + dialogs/instance_invite (friend multi-select)
+src/components/translation/TranslationLanguageSelect.tsx  # PORTED: native-app/src/chatbox/composer.rs + dialogs/invite_messages/translator.rs
+src/components/user-hover-card/userHoverCardSuppression.ts  # PORTED: native-kit/src/overlay.rs (HoverCard suppressed flag)
+
+# --- triage 2026-12-08: files_features ---
+src/features/assistant/AssistantDialogHost.tsx  # PORTED: crates/native-app/src/dialogs/assistant/mod.rs (dialog host; events via store.rs)
+src/features/assistant/components/AssistantApprovalCard.tsx  # PORTED: dialogs/assistant/message.rs approval_card, favorite_move_list, backup_notice
+src/features/assistant/components/AssistantChoiceCard.tsx  # PORTED: dialogs/assistant/message.rs choice card (picked/skipped/required/confirm)
+src/features/assistant/components/AssistantTrace.tsx  # PORTED: dialogs/assistant/message.rs trace/trace_line
+src/features/assistant/components/EntityChip.tsx  # PORTED: dialogs/assistant/mentions.rs + entity_panel.rs
+src/features/assistant/useNearViewport.ts  # NA: IntersectionObserver lazy chart render; GPUI virtualises
+src/features/activity/resolveMissingEntities.ts  # PORTED: native activity/data.rs fetches missing entities; generic helper
+src/features/auth/components/DeleteSavedAccountDialog.tsx  # PORTED: native-app/src/auth/calls.rs ask_remove
+src/features/auth/components/LoginProxySettingsDialog.tsx  # PORTED: native-app/src/dialogs/settings_proxy.rs (opened from auth/view.rs header)
+src/features/auth/useLoginAutoLogin.ts  # PORTED: native-app/src/auth/mod.rs (wait_database_ready + session.auto_login) and view.rs auto-login body
+src/features/charts/mutual-friends/useMutualFriendsRuntime.ts  # PORTED: native-app/src/mutual_graph/mod.rs (reads roster/theme directly)
+src/features/charts/mutual-friends/useMutualFriendsViewFilters.ts  # PORTED: native-app/src/mutual_graph/mod.rs set_search_query/set_min_degree/toggle_focused_community + panels.rs cross_edges_only
+src/features/dashboard/components/DashboardResizeHandle.tsx  # PORTED: native-kit panels::ResizablePanelGroup used in dashboard/mod.rs
+src/features/dashboard/useDashboardActions.ts  # PORTED: native-app/src/dashboard/mod.rs (create/delete/update panel)
+src/features/dashboard/useDashboardPageController.ts  # PORTED: native-app/src/dashboard/mod.rs (layouts HashMap<ResizableState>)
+src/features/favorites/components/FavoritesStateParts.tsx  # PORTED: native-app/src/favorites/content.rs virtual_grid + loading/empty states
+src/features/favorites/remoteEntityCacheFallbacks.ts  # PORTED: native-app/src/favorites/data.rs avatar_fallbacks/fallback lookup
+src/features/favorites/useAvatarDetailFallbacks.ts  # PORTED: native-app/src/favorites/data.rs avatar_fallbacks
+src/features/favorites/useFavoritesActions.ts  # PORTED: native-app/src/favorites/ops.rs, bulk.rs, transfer.rs
+src/features/favorites/useFavoritesCollectionsState.ts  # PORTED: native-app/src/favorites/collections.rs, load.rs
+src/features/favorites/useFavoritesLayoutPreferences.ts  # PORTED: native-app/src/favorites/density.rs + mod.rs (sort/group config keys, splitter in rail)
+src/features/favorites/useFavoritesPageController.ts  # PORTED: native-app/src/favorites/mod.rs
+src/features/favorites/useFavoritesRuntime.ts  # PORTED: native-app/src/favorites/mod.rs
+src/features/favorites/useFavoritesSelectionState.ts  # PORTED: native-app/src/favorites/mod.rs (selected set retain)
+src/features/favorites/useFavoritesVirtualGrid.ts  # PORTED: native-app/src/favorites/content.rs virtual_grid
+src/features/favorites/useStableEvent.ts  # NA: React stable-callback plumbing
+src/features/feed/components/FeedToolbar.tsx  # PORTED: native-app/src/feed/mod.rs (type summary, grouped friends only, date range)
+src/features/feed/feedRowInteraction.ts  # PORTED: native-app/src/feed/cells.rs
+src/features/feed/feedTableRows.ts  # PORTED: native-app/src/feed/mod.rs + cells.rs
+src/features/feed/feedTimeDisplay.ts  # PORTED: native-app/src/feed/columns.rs FeedColumnTime (relative/exact)
+src/features/feed/useFeedFilters.ts  # PORTED: native-app/src/feed/mod.rs
+src/features/feed/useFeedPageController.ts  # PORTED: native-app/src/feed/mod.rs
+src/features/feed/useFeedPreviousInstancesDialog.ts  # PORTED: native-app/src/feed/cells.rs previous_instances_disabled + dialogs/instance_history
+src/features/feed/useFeedRows.ts  # PORTED: native-app/src/feed/mod.rs + diff.rs
+src/features/feed/useFeedTableMeta.ts  # NA: TanStack table meta plumbing
+src/features/feed/useFeedTableState.ts  # PORTED: native-app/src/feed/columns_manager.rs + native-kit data_table layout persistence
+src/features/feed/useFeedTimeDisplayMode.ts  # PORTED: native-app/src/feed/columns.rs (feedTimeDisplayMode pref)
+src/features/friends/components/FriendsLocationsToolbar.tsx  # PORTED: native-app/src/friends_locations/mod.rs
+src/features/friends/components/FriendsLocationsVirtualList.tsx  # PORTED: native-app/src/friends_locations/mod.rs + parts.rs
+src/features/friends/friendListSelectionContext.ts  # NA: React context
+src/features/friends/useFriendListPageController.ts  # PORTED: native-app/src/friend_list/mod.rs
+src/features/friends/useFriendLogPageController.ts  # PORTED: native-app/src/friend_log/mod.rs
+src/features/friends/useFriendLogRowActions.ts  # PORTED: native-app/src/friend_log/mod.rs (confirm.delete_log)
+src/features/friends/useFriendLogTableState.ts  # PORTED: native-kit data_table layout persistence in friend_log/mod.rs
+src/features/friends/useFriendsLocationsActions.ts  # PORTED: native-app/src/friends_locations/card.rs + actions via entity/friend_actions.rs
+src/features/friends/useFriendsLocationsPageController.ts  # PORTED: native-app/src/friends_locations/mod.rs
+src/features/friends/useFriendsLocationsRosterState.ts  # PORTED: native-app/src/roster.rs
+src/features/friends/useFriendsLocationsRuntime.ts  # PORTED: native-app/src/friends_locations/mod.rs (session/roster)
+src/features/game-log/components/GameLogTableParts.tsx  # PORTED: native-app/src/game_log/table.rs + rows.rs
+src/features/game-log/gameLogSessionAffinity.ts  # PORTED: native-app/src/game_log/sessions.rs (is_friend/is_favorite)
+src/features/game-log/useGameLogAnnotations.ts  # PORTED: native-app/src/game_log/rows.rs is_favorite + sessions.rs is_friend
+src/features/game-log/useGameLogPreviousInstancesDialog.ts  # PORTED: native-app/src/game_log/table.rs actions::previous_instances
+src/features/game-log/useGameLogRowActions.ts  # PORTED: native-app/src/game_log/mod.rs delete row + rows.rs copy_target
+src/features/game-log/useGameLogTableState.ts  # PORTED: native-kit data_table + game_log/table.rs
+src/features/instance-history/instance-activity/useInstanceActivityRuntime.ts  # PORTED: native-app/src/instance_history_page + activity (reads roster/favorites/theme directly)
+src/features/moderation/useModerationPageController.ts  # PORTED: native-app/src/moderation/mod.rs
+src/features/moderation/useModerationTableState.ts  # PORTED: native-kit data_table layout persistence in moderation/mod.rs
+src/features/my-avatars/components/MyAvatarsDialogs.tsx  # PORTED: native-app/src/my_avatars/tags_dialog.rs, dialogs/avatar/*, dialogs/avatar/crop_dialog.rs
+src/features/my-avatars/useMyAvatarsDialogState.ts  # PORTED: native-app/src/my_avatars/mod.rs
+src/features/my-avatars/useMyAvatarsFilters.ts  # PORTED: native-app/src/my_avatars/toolbar.rs + model.rs (release/platform/tags)
+src/features/my-avatars/useMyAvatarsGridVirtualization.ts  # PORTED: native-app/src/my_avatars/grid.rs
+src/features/my-avatars/useMyAvatarsPageController.ts  # PORTED: native-app/src/my_avatars/mod.rs
+src/features/my-avatars/useMyAvatarsTableMeta.ts  # NA: TanStack table meta plumbing
+src/features/my-avatars/useMyAvatarsTableState.ts  # PORTED: native-app/src/my_avatars/table.rs + kit data_table persistence
+src/features/notifications/components/NotificationActionScope.tsx  # PORTED: native-app/src/notifications/rows.rs (action_scope.vrchat/local)
+src/features/notifications/notificationActionPending.ts  # PORTED: native-app/src/notifications/actions.rs pending sets
+src/features/notifications/useVrcNotificationPageController.ts  # PORTED: native-app/src/notifications/mod.rs
+src/features/player-list/usePlayerListPageController.ts  # PORTED: native-app/src/player_list/mod.rs
+src/features/player-list/usePlayerListTableState.ts  # PORTED: native-kit data_table persistence in player_list/mod.rs
+src/features/privacy-lock/PrivacyLockDialogHost.tsx  # PORTED: native-app/src/privacy_lock/mod.rs (take_setup_request, open_setup)
+src/features/search/useSearchFilters.ts  # PORTED: native-app/src/search/mod.rs
+src/features/search/useSearchPageController.ts  # PORTED: native-app/src/search/mod.rs
+src/features/search/useSearchResults.ts  # PORTED: native-app/src/search/requests.rs + mod.rs (users/worlds/groups/avatar providers, min chars + no provider toasts)
+src/features/themes/components/DeveloperThemesSection.tsx  # NA: developer-tools build only (isDevToolsBuild); native themes/logic.rs documents it as out of scope
+src/features/themes/useThemesRuntimeState.ts  # PORTED: native-app/src/themes/mod.rs
+src/features/tools/components/GalleryDialogs.tsx  # PORTED: native-app/src/gallery/upload.rs (note, crop_print_border, upload title)
+src/features/tools/components/GalleryTabsSection.tsx  # PORTED: native-app/src/gallery/tabs.rs
+src/features/tools/galleryBulkProgressToast.tsx  # PORTED: native-app/src/gallery/actions.rs bulk_progress in the selection bar
+src/features/tools/galleryTypes.ts  # NA: TS types only
+src/features/tools/useGalleryActions.ts  # PORTED: native-app/src/gallery/actions.rs
+src/features/tools/useGalleryPageController.ts  # PORTED: native-app/src/gallery/mod.rs
+src/features/tools/useScreenshotZipExport.ts  # PORTED: native-app/src/screenshot_metadata/actions.rs export (show_export_progress, cancel)
+
+# --- triage 2026-12-08: files_infra ---
+src/app/bootstrap/AppBootstrap.tsx  # NA: React/webview plumbing
+src/app/devPerformanceTimelineGuard.ts  # NA: React/webview plumbing
+src/app/GlobalHosts.tsx  # NA: React/webview plumbing
+src/app/navigationRoute.ts  # NA: React/webview plumbing
+src/app/providers/AppProviders.tsx  # NA: React/webview plumbing
+src/app/RouteErrorBoundary.tsx  # NA: React/webview plumbing
+src/components/reui/gantt/gantt-bar.tsx  # PORTED: native-app/src/dialogs/tools/group_calendar/timeline.rs (only the day-scale read-only subset the calendar uses; rest of gantt unused)
+src/components/reui/gantt/gantt-dnd.tsx  # PORTED: native-app/src/dialogs/tools/group_calendar/timeline.rs (only the day-scale read-only subset the calendar uses; rest of gantt unused)
+src/components/reui/gantt/gantt-i18n.tsx  # PORTED: native-app/src/dialogs/tools/group_calendar/timeline.rs (only the day-scale read-only subset the calendar uses; rest of gantt unused)
+src/components/reui/gantt/gantt-lib.tsx  # PORTED: native-app/src/dialogs/tools/group_calendar/timeline.rs (only the day-scale read-only subset the calendar uses; rest of gantt unused)
+src/components/reui/gantt/gantt-nav.tsx  # PORTED: native-app/src/dialogs/tools/group_calendar/timeline.rs (only the day-scale read-only subset the calendar uses; rest of gantt unused)
+src/components/reui/gantt/gantt-recurrence.tsx  # PORTED: native-app/src/dialogs/tools/group_calendar/timeline.rs (only the day-scale read-only subset the calendar uses; rest of gantt unused)
+src/components/reui/gantt/gantt-types.tsx  # PORTED: native-app/src/dialogs/tools/group_calendar/timeline.rs (only the day-scale read-only subset the calendar uses; rest of gantt unused)
+src/components/reui/gantt/gantt-view.tsx  # PORTED: native-app/src/dialogs/tools/group_calendar/timeline.rs (only the day-scale read-only subset the calendar uses; rest of gantt unused)
+src/domain/feed/readModel.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/domain/friends/friendRosterFacts.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/domain/presence/instancePresence.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/domain/users/userFacts.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/lib/densityPreset.ts  # NA: React/webview plumbing
+src/lib/echarts.ts  # NA: React/webview plumbing
+src/lib/entityQueryCache.ts  # NA: React/webview plumbing
+src/lib/highlighter.tsx  # PORTED: crates/native-kit/src/code.rs (tokenize)
+src/lib/mutual-friends/graphLayoutTypes.ts  # PORTED: native-app/src/mutual_graph/layout.rs
+src/lib/mutual-friends/graphLayoutWorkerClient.ts  # PORTED: native-app/src/mutual_graph/layout.rs
+src/lib/mutual-friends/useMutualFriendGraphContext.ts  # PORTED: native-app/src/mutual_graph/model.rs
+src/lib/mutual-friends/useMutualFriendsExclusionStore.ts  # PORTED: native-app/src/mutual_graph/panels.rs (toggle_excluded)
+src/lib/mutual-friends/useMutualFriendsLayoutSettings.ts  # PORTED: native-app/src/mutual_graph/panels.rs (LayoutKey)
+src/lib/mutual-friends/useMutualFriendsSigmaLifecycle.ts  # NA: sigma.js WebGL lifecycle; native draws its own graph
+src/lib/overlayTitlebar.ts  # NA: React/webview plumbing
+src/lib/queryClient.ts  # NA: React/webview plumbing
+src/lib/segmented-control.ts  # NA: React/webview plumbing
+src/lib/use-highlighted-code.ts  # PORTED: crates/native-kit/src/code.rs
+src/lib/use-mobile.ts  # NA: React/webview plumbing
+src/lib/useActivityPalette.ts  # NA: reads CSS vars in webview; native uses theme palette
+src/lib/useCriticalTask.ts  # NA: React/webview plumbing
+src/lib/useCurrentInstancePresence.ts  # NA: React/webview plumbing
+src/lib/useKnownUser.ts  # NA: React/webview plumbing
+src/lib/useKnownUserOptions.ts  # NA: React/webview plumbing
+src/lib/useNowMs.ts  # NA: React/webview plumbing
+src/lib/useRouteScrollMemory.ts  # NA: React/webview plumbing
+src/lib/useScrollViewportMetrics.ts  # NA: React/webview plumbing
+src/lib/useStableCommands.ts  # NA: React/webview plumbing
+src/lib/useVisitedTabs.ts  # NA: React/webview plumbing
+src/platform/tauri/fileDrop.ts  # PORTED: gpui ExternalPaths drops in native-app/src/gallery/mod.rs, inventory/mod.rs
+src/platform/tauri/generatedInvoke.ts  # NA: React/webview plumbing
+src/platform/tauri/invoke.ts  # NA: React/webview plumbing
+src/repositories/baseRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/favoritePersistenceRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/feedPersistenceRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/friendLogHistoryRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/friendLogRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/gameLogPersistenceRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/mediaFileRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/memoPersistenceRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/userSessionRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/vrchatFavoriteRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/vrchatMediaRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/repositories/vrchatModerationRepository.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/appearanceConflictCoordinator.ts  # PORTED: native-app/src/themes/background.rs + community.rs
+src/services/appLauncherSnapshotService.ts  # PORTED: native-app/src/dialogs/tools/app_launcher.rs
+src/services/authAttempt.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/authenticatedRuntimeService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/backendRuntimeSessionResumeService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/backgroundMaintenanceService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/backgroundMaintenanceTiming.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/backgroundMaintenanceUpdateService.ts  # PORTED: native-app/src/dialogs/system/updater.rs
+src/services/backgroundRouteResumeService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/browserStorageMigrationService.ts  # NA: localStorage migration
+src/services/community-theme/localPreview.ts  # NA: dev-tools-only local theme preview (isDevToolsBuild)
+src/services/communityThemeService.ts  # PORTED: native-app/src/themes/community.rs
+src/services/currentUserProfileService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/domainIngestionService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/errorLogService.ts  # NA: console.error to log file; native logs via the Rust logger crate
+src/services/favoriteBootstrapService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/favoriteCachePayload.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/favoriteLocalRefreshService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/favoriteRevisionReconciliationService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/friendBootstrapModel.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/friendBootstrapService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/friendLogMutationService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/friendProfileLoadService.ts  # PORTED: native-app/src/friend_list/actions.rs (appFriendProfileLoadStart)
+src/services/friendRelationshipService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/friendRosterBootstrapService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/gameIsolationService.ts  # PORTED: native-app/src/shell/status_bar.rs + platform/tray.rs
+src/services/i18nDevService.ts  # NA: i18n dev tooling
+src/services/integrationApiService.ts  # PORTED: native-app/src/settings/integrations_api.rs
+src/services/preferences/preferenceNotificationSetters.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/preferences/preferencesConstants.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/preferences/preferenceSnapshotLoader.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/preferences/preferencesTypes.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/preferencesService.ts  # BACKEND: crates/application preferences
+src/services/realtimePresenceService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/realtimeRosterUpdateQueue.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/runtime-event-bridge/backendRealtimeProjection.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/runtime-event-bridge/realtimeProjectionTypes.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/runtimeBootstrapService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/runtimeEventBridgeService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/runtimeJobTelemetryService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/sessionBootstrapService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/sidebarAutoHideService.ts  # NA: webview window auto-hide-to-edge; native tray.rs documents it as deliberately absent (backend crates/runtime-host-desktop/src/sidebar_auto_hide.rs exists)
+src/services/startupBootstrapSnapshot.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/startupService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/startupServicesStatus.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/trustColorService.ts  # PORTED: native-app/src/settings/interface.rs + entity/hover_card.rs (trust colours applied natively)
+src/services/update-service/downloadInstall.ts  # PORTED: native-app/src/dialogs/system/updater.rs
+src/services/updateLoopService.ts  # BACKEND: runtime update loop + dialogs/system/updater.rs
+src/services/updateService.ts  # PORTED: native-app/src/dialogs/system/updater.rs
+src/services/userFactAccessService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/userIdentityService.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/services/vrcx0CssLayerService.ts  # NA: CSS layer ordering for the webview
+src/services/zoomPreferenceService.ts  # PORTED: native-app/src/platform/zoom.rs
+src/shared/constants/feedback.ts  # NA: only used by the dead feedbackDraftStore
+src/shared/utils/concurrency.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/shared/utils/fileUtils.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/shared/utils/friendStatus.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/shared/utils/groupTransforms.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/shared/utils/notificationCategory.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/shared/utils/structuralEqual.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/shared/utils/urlUtils.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/shared/utils/userStatus.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/state/backgroundImageStore.ts  # PORTED: native-app/src/themes/background.rs
+src/state/criticalTaskStore.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/state/deviceLoginStore.ts  # PORTED: native-app/src/dialogs/tools/offline_record/login.rs
+src/state/dialogStore.ts  # NA: React dialog stack; native dialogs/host.rs
+src/state/favoriteRevisionStore.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/state/feedbackDraftStore.ts  # NA: store has no consumer in the TS app (no feedback UI)
+src/state/feedLiveStore.ts  # PORTED: native-app/src/feed/
+src/state/feedLiveTypes.ts  # PORTED: native-app/src/feed/
+src/state/friendStatsStore.ts  # PORTED: native-app/src/friend_list/data.rs
+src/state/hoverCardStore.ts  # NA: webview hover-card coordination; native-kit HoverCard
+src/state/instancePresenceStore.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/state/locationHintStore.ts  # PORTED: native-app/src/dialogs/world/current_instance.rs
+src/state/mutualGraphRevisionStore.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/state/pendingLoginAccountStore.ts  # PORTED: native-app/src/auth/
+src/state/previousInstancesDialogStore.ts  # PORTED: native-app/src/dialogs/instance_history/
+src/state/profileBackupStore.ts  # PORTED: native-app/src/dialogs/tools/profile_backup.rs
+src/state/roomMutualScanStore.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/state/sidebarAutoHideStore.ts  # NA: same as sidebarAutoHideService
+src/state/storeEviction.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/state/userFactsStore.ts  # BACKEND: shared Rust crates (application/persistence/runtime) own this; native reads runtime state directly
+src/ui/text-input-context-menu.tsx  # PORTED: crates/native-kit/src/input.rs (Cut/Copy/Paste/Select all menu)
+
+# --- triage 2026-12-08: files_shell ---
+src/components/hosts/AppToaster.tsx  # PORTED: native-kit panels::Toasts, shell/mod.rs
+src/components/hosts/BackgroundRouteResumeHost.tsx  # NA: webview is torn down in background mode and restores its route; the native process/UI is never destroyed
+src/components/hosts/CommunityThemeSafetyHost.tsx  # PORTED: platform/tray.rs (tray-disable-theme -> disable_community_theme), themes/mod.rs disable_theme
+src/components/hosts/FriendProfileLoadHost.tsx  # PORTED: friend_list/actions.rs (appFriendProfileLoadStart, progress + cancel toast). Status-bar segment is a separate GAP
+src/components/hosts/LinuxRenderingTrialHost.tsx  # NA: Linux webview rendering trial (settings/system.rs shows the disabled switch)
+src/components/hosts/MountOnFirstOpen.tsx  # NA: React lazy-mount helper
+src/components/hosts/ToolsDialogsHost.tsx  # PORTED: dialogs/tools/* (app_launcher, presence_automation, group_calendar, export_lists, note_export, moderation_reports, purchase_history, profile_backup, off
+src/components/keyboard/trayShortcutKeys.ts  # NA: helper only; goes with the tray-shortcut GAP
+src/components/layout/app-nav-menu/AppNavItemContextMenu.tsx  # PORTED: shell/nav.rs RowCx::context_entries/entry_actions (Customize item has no handler, see GAP custom nav)
+src/components/layout/app-nav-menu/AppNavMenuIcons.tsx  # PORTED: nav.rs ICON_NAMES, native-kit sidebar icons
+src/components/layout/app-nav-menu/AppNavMenuUtils.ts  # PORTED: nav.rs (load_nav_menu model, folders, dashboards)
+src/components/layout/AppNavMenuParts.tsx  # NA: barrel re-export
+src/components/layout/MacNativeMenuActionHost.tsx  # NA: macOS native menu bridge
+src/components/layout/MacOverlayTitleBar.tsx  # NA: macOS overlay title bar
+src/components/layout/navIconRegistry.ts  # PORTED: nav.rs (ICON_NAMES, normalize_icon)
+src/components/layout/navMenuCollapse.ts  # NA: CSS transition delay / prefers-reduced-motion hook
+src/components/layout/useQuickSearchActions.ts  # PORTED: shell/mod.rs quick_search_navigate, dialogs/quick_search.rs
+src/components/layout/useWindowChromeState.ts  # PORTED: shell/title_bar.rs (window.is_maximized, window_control_area buttons)
+src/components/layout/WindowResizeHandles.tsx  # NA: frameless-window resize edges for webview; native window frame handles resizing (unverified in GPUI but no TS-visible feature)
+src/components/layout/WorkspaceResizeHandle.tsx  # PORTED: shell/mod.rs nav_resizing / side-panel resizing
+src/components/sidebar/friends-sidebar/AccountSwitcherPopover.tsx  # PORTED: sidepanel_self.rs (saved accounts menu)
+src/components/sidebar/friends-sidebar/FriendsSidebarRows.tsx  # NA: barrel re-export
+src/components/sidebar/friends-sidebar/FriendsSidebarVirtualRows.tsx  # PORTED: sidepanel.rs friend_row + virtual list rows
+src/components/sidebar/friends-sidebar/useSidebarMenuDoubleClick.ts  # NA: Base UI menu workaround; goes with location-menu GAP
+src/components/sidebar/quick-search/useDirectAccessCandidate.ts  # PORTED: dialogs/quick_search.rs (parse_direct_access detected)
+src/components/sidebar/QuickSearchResults.tsx  # PORTED: dialogs/quick_search.rs
+src/components/sidebar/side-panel/sidePanelTypes.ts  # NA: types only
+src/components/sidebar/useFriendsSidebarDisplayPreferences.ts  # PORTED: sidepanel.rs load_prefs
+src/components/sidebar/useFriendsSidebarFavoriteState.ts  # PORTED: sidepanel.rs ordered_groups/toggle_favorite_group
+src/components/sidebar/useFriendsSidebarRosterState.ts  # PORTED: sidepanel.rs sync_rows, roster.rs
+src/components/sidebar/useFriendsSidebarRuntimeSnapshot.ts  # PORTED: sidepanel.rs refresh_friends (session snapshot)
+src/features/settings/components/settings-tabs/settingsAdvancedTypes.ts  # NA: types only
+src/features/settings/components/settings-tabs/SettingsInterfaceDisplayCards.tsx  # PORTED: settings/interface.rs
+src/features/settings/components/settings-tabs/SettingsInterfaceProfileAppearanceCard.tsx  # PORTED: settings/interface.rs
+src/features/settings/components/settings-tabs/SettingsInterfaceThemesCard.tsx  # PORTED: settings/interface.rs (view.themes.settings.*)
+src/features/settings/components/settings-tabs/SettingsInterfaceUserColorsCard.tsx  # PORTED: settings/interface.rs (trust colours, reset)
+src/features/settings/components/settings-tabs/SettingsInterfaceUserDialogCard.tsx  # PORTED: settings/interface.rs
+src/features/settings/components/SettingsDialogs.tsx  # PORTED: settings/interface.rs (font, table limits/page sizes), dialogs/settings_*.rs, settings_activity_filters.rs (wrist/VR/HMD/desktop/widget/webhook/TTS)
+src/features/settings/components/useSettingsNotificationsTabState.ts  # PORTED: settings/notifications.rs
+src/features/settings/settings-page-state-sections/dialogsSection.ts  # NA: React state slice; behaviour in settings/* dialogs
+src/features/settings/settings-page-state-sections/integrationsSection.ts  # NA: React state slice; behaviour in settings/integrations.rs
+src/features/settings/settings-page-state-sections/interfaceSection.ts  # NA: React state slice; behaviour in settings/interface.rs
+src/features/settings/settings-page-state-sections/notificationsVrAdvancedSections.ts  # NA: React state slice; settings/notifications.rs, vr.rs, advanced.rs
+src/features/settings/settings-page-state-sections/shellSystemSections.ts  # NA: React state slice; settings/system.rs
+src/features/settings/settingsFavoriteGroupOptions.ts  # PORTED: sidepanel.rs ordered_groups, settings/social.rs
+src/features/settings/SettingsPageStateContext.tsx  # NA: React context
+src/features/settings/settingsPageStateSections.ts  # NA: React state plumbing
+src/features/settings/settingsPageStateSectionTypes.ts  # NA: types only
+src/features/settings/useSettingsActions.ts  # PORTED: settings/social.rs, feed_hidden_users (entity/friend_actions.rs), table limit prompts in interface.rs
+src/features/settings/useSettingsCommit.ts  # NA: React commit helper; Prefs in settings/fields.rs
+src/features/settings/useSettingsEffects.ts  # NA: React effects; settings/state.rs
+src/features/settings/useSettingsPageState.ts  # NA: React aggregation hook; settings/state.rs
+src/features/settings/useSettingsPreferenceActions.ts  # PORTED: settings/interface.rs, advanced.rs (table sizes, online visits), vr.rs (wrist overlay), notifications.rs (TTS test)
+src/components/layout/status-bar/statusBarTypes.ts  # NA: types only
+
+# --- triage 2026-12-08: keys_a ---
+accessibility.  # NA: aria-label / screen-reader text; GPUI has no accessibility tree
+app.routes.  # NA: route titleKey/descriptionKey are metadata never rendered (no consumer in src/app); native nav uses nav_menu.* labels
+browse_history.description  # NA: route titleKey/descriptionKey are metadata never rendered (no consumer in src/app); native nav uses nav_menu.* labels
+app_menu.action.close_window  # NA: window controls are native caption buttons with no label/tooltip text
+app_menu.label.maximize_window  # NA: window controls are native caption buttons with no label/tooltip text
+app_menu.label.minimize_window  # NA: window controls are native caption buttons with no label/tooltip text
+app_menu.label.restore_window  # NA: window controls are native caption buttons with no label/tooltip text
+app_menu.devkit_build_badge  # NA: Tauri/webview only (DevTools, preview/devkit build badge)
+app_menu.preview_build_badge  # NA: Tauri/webview only (DevTools, preview/devkit build badge)
+app_menu.open_devtools  # NA: Tauri/webview only (DevTools, preview/devkit build badge)
+app_menu.messages.open_devtools_failed  # NA: Tauri/webview only (DevTools, preview/devkit build badge)
+app_menu.messages.zoom_failed  # NA: zoom is a pref write that cannot fail natively; +/- buttons are icon-only (aria)
+app_menu.zoom_in  # NA: zoom is a pref write that cannot fail natively; +/- buttons are icon-only (aria)
+app_menu.zoom_out  # NA: zoom is a pref write that cannot fail natively; +/- buttons are icon-only (aria)
+assistant.mention.list  # NA: aria label of the assistant mention list
+common.error.page_crashed  # NA: React error boundary / i18n sync / runtime event bridge plumbing (native has no webview boundary, loads catalogs in-process, projections done by backend)
+common.error.language_sync_failed  # NA: React error boundary / i18n sync / runtime event bridge plumbing (native has no webview boundary, loads catalogs in-process, projections done by backend)
+common.error.realtime_event_failed  # NA: React error boundary / i18n sync / runtime event bridge plumbing (native has no webview boundary, loads catalogs in-process, projections done by backend)
+common.label.terminal  # PORTED: native-kit/src/code.rs (code block header, hardcoded 'Terminal')
+component.app_nav_menu.toast.failed_to_mark_notifications_as_seen  # PORTED: native-app/src/shell/title_bar.rs mark_all_notifications_read (sibling key component.app_title_bar.toast.failed_to_mark_notifications_as_seen)
+component.app_status_bar.toast.failed_to_open_vrchat_status  # NA: cx.open_url / clipboard writes are infallible in GPUI
+host.tools_dialogs.toast.failed_to_copy_event_link  # NA: cx.open_url / clipboard writes are infallible in GPUI
+dialog.launch.copy.failed  # NA: cx.open_url / clipboard writes are infallible in GPUI
+dialog.previous_instances.error.failed_to_copy_instance_id  # NA: cx.open_url / clipboard writes are infallible in GPUI
+message.external_link.copied  # NA: cx.open_url / clipboard writes are infallible in GPUI
+message.external_link.copy_link  # NA: cx.open_url / clipboard writes are infallible in GPUI
+message.external_link.open_failed  # NA: cx.open_url / clipboard writes are infallible in GPUI
+component.avatar_provider_settings.toast.failed_to_save_avatar_providers  # PORTED: native-app/src/dialogs/settings_avatar_provider.rs (error toast carries the message)
+component.friend_location_card.label.friend_avatar  # NA: aria label
+component.friends_sidebar.modal.edit_status_description  # NA: aria label
+component.friends_sidebar.modal.invite  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.friends_sidebar.modal.send_invite  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.friends_sidebar.toast.failed_to_launch_instance  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.friends_sidebar.toast.failed_to_send_invite  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.friends_sidebar.toast.failed_to_send_self_invite  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.groups_sidebar.toast.failed_to_launch_instance  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.groups_sidebar.toast.failed_to_send_self_invite  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.instance_action_bar.toast.failed_to_launch_instance  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.instance_action_bar.toast.failed_to_send_self_invite  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.world_rooms_sidebar.toast.failed_to_launch_instance  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+component.world_rooms_sidebar.toast.failed_to_send_self_invite  # PORTED: native-app/src/dialogs/instance_invite + entity/actions.rs (shared invite / self-invite / launch toasts: dialog.instance_invite.*, component.location.to
+linux_rendering.  # NA: Linux-only WebKit rendering workaround; no webview in native
+dialog.app_launcher.enabled  # NA: aria label / sr-only label
+dialog.avatar.label.raw_content_tags  # NA: aria label / sr-only label
+dialog.world.label.raw_content_tags  # NA: aria label / sr-only label
+dialog.world.label.allowed_domain  # NA: aria label / sr-only label
+dialog.change_log.language  # NA: aria label / sr-only label
+dialog.change_log.versions  # NA: aria label / sr-only label
+dialog.group.overview.preview_banner  # NA: aria label / sr-only label
+dialog.image_crop.crop_area  # NA: aria label / sr-only label
+dialog.image_crop.toolbar_label  # NA: aria label / sr-only label
+dialog.image_crop.zoom_level  # NA: aria label / sr-only label
+dialog.launch.profile.input  # NA: aria label / sr-only label
+dialog.screenshot_metadata.search_label  # NA: aria label / sr-only label
+dialog.screenshot_metadata.filmstrip  # NA: aria label / sr-only label
+dialog.user.badges.visibility  # NA: aria label / sr-only label
+privacy_lock.field.password  # NA: aria label / sr-only label
+dialog.group_calendar.following_count_short  # NA: aria label / sr-only label
+dialog.group_calendar.series.show_all_dates  # NA: aria label / sr-only label
+device_login.qr_label  # NA: aria label / sr-only label
+dialog.previous_instances.description.open_instance_details  # NA: aria label / sr-only label
+profile_backup.enable_automatic  # NA: aria label / sr-only label
+dialog.avatar.action.select_style  # NA: aria label / sr-only label
+dialog.group.empty.no_group_id_was_provided_for_this_dialog  # NA: native always opens dialogs with a concrete id / selection (no 'no id' or empty-detail state reachable)
+dialog.world.empty.no_world_id_was_provided_for_this_dialog  # NA: native always opens dialogs with a concrete id / selection (no 'no id' or empty-detail state reachable)
+dialog.previous_instances.empty.no_instance_selected  # NA: native always opens dialogs with a concrete id / selection (no 'no id' or empty-detail state reachable)
+dialog.previous_instances.description.select_an_instance_row_to_view_its_details  # NA: native always opens dialogs with a concrete id / selection (no 'no id' or empty-detail state reachable)
+dialog.group.error.failed_to_load_details  # NA: native always opens dialogs with a concrete id / selection (no 'no id' or empty-detail state reachable)
+dialog.avatar.modal.edit_local_memo  # PORTED: native-app/src/dialogs/avatar/actions.rs, world/actions.rs, entity/memo.rs (memo editors; failures via common.error.failed_to_save_memo, same text)
+dialog.avatar.toast.failed_to_save_memo  # PORTED: native-app/src/dialogs/avatar/actions.rs, world/actions.rs, entity/memo.rs (memo editors; failures via common.error.failed_to_save_memo, same text)
+dialog.world.modal.edit_local_memo  # PORTED: native-app/src/dialogs/avatar/actions.rs, world/actions.rs, entity/memo.rs (memo editors; failures via common.error.failed_to_save_memo, same text)
+dialog.world.toast.failed_to_save_memo  # PORTED: native-app/src/dialogs/avatar/actions.rs, world/actions.rs, entity/memo.rs (memo editors; failures via common.error.failed_to_save_memo, same text)
+dialog.user.toast.failed_to_save_memo  # PORTED: native-app/src/dialogs/avatar/actions.rs, world/actions.rs, entity/memo.rs (memo editors; failures via common.error.failed_to_save_memo, same text)
+dialog.avatar.toast.avatar_deleted_but_current_user_snapshot_refresh  # NA: avatar delete is a backend call; native has no separate current-user snapshot refresh step to fail
+dialog.group_event_edit.  # PORTED: native-app/src/dialogs/group/event_editor.rs (keys built as format!("{I18N}.key") with const I18N = dialog.group_event_edit)
+dialog.inventory.background_default  # PORTED: native-app/src/dialogs/user/profile_edit/background.rs (default tile uses dialog.gallery_select.none)
+dialog.user.actions.edit_status  # PORTED: native-app/src/dialogs/social_status.rs, sidepanel_self.rs, dialogs/user/header.rs (self status edit; sibling success/failure keys component.friends_sid
+dialog.user.success.status_updated  # PORTED: native-app/src/dialogs/social_status.rs, sidepanel_self.rs, dialogs/user/header.rs (self status edit; sibling success/failure keys component.friends_sid
+dialog.user.toast.failed_to_update_social_status  # PORTED: native-app/src/dialogs/social_status.rs, sidepanel_self.rs, dialogs/user/header.rs (self status edit; sibling success/failure keys component.friends_sid
+dialog.user.action.invite_message_slot_must_be_a_number  # NA: TS-only fallbacks (invite slot is numeric natively; unfriend is a backend call bound to the account; all moderation types have fixed labels; React Suspense 
+dialog.user.action.unfriend_was_not_sent_because_the_active_account_changed  # NA: TS-only fallbacks (invite slot is numeric natively; unfriend is a backend call bound to the account; all moderation types have fixed labels; React Suspense 
+dialog.user.dynamic.disable_value  # NA: TS-only fallbacks (invite slot is numeric natively; unfriend is a backend call bound to the account; all moderation types have fixed labels; React Suspense 
+dialog.user.dynamic.enable_value  # NA: TS-only fallbacks (invite slot is numeric natively; unfriend is a backend call bound to the account; all moderation types have fixed labels; React Suspense 
+dialog.user.loading.loading_activity  # NA: TS-only fallbacks (invite slot is numeric natively; unfriend is a backend call bound to the account; all moderation types have fixed labels; React Suspense 
+dialog.user.loading.loading_languages  # NA: TS-only fallbacks (invite slot is numeric natively; unfriend is a backend call bound to the account; all moderation types have fixed labels; React Suspense 
+dialog.user.toast.failed_to_open_discord_profile  # PORTED: native-app/src/dialogs/user/actions.rs open_discord (error toast with the host message)
+dialog.world.dynamic.  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.modal.change_world_description  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.modal.change_youtube_preview  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.modal.rename_world  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.success.world_description_updated  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.success.youtube_preview_updated  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.toast.failed_to_rename_world  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.toast.failed_to_update_world_description  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.toast.failed_to_update_youtube_preview  # NA: dead TS code, rename/description/YouTube/capacity prompts in useWorldDialogOwnerActions are never called by a component; native covers the fields in dialogs
+dialog.world.error.unable_to_open_this_instance_in_vrchat  # PORTED: native-app/src/dialogs/world/actions.rs, new_instance.rs (launch / open-in-VRChat / new-instance failure toasts under sibling keys)
+dialog.world.toast.failed_to_launch_vrchat_instance  # PORTED: native-app/src/dialogs/world/actions.rs, new_instance.rs (launch / open-in-VRChat / new-instance failure toasts under sibling keys)
+dialog.world.toast.failed_to_load_new_instance_settings  # PORTED: native-app/src/dialogs/world/actions.rs, new_instance.rs (launch / open-in-VRChat / new-instance failure toasts under sibling keys)
+dialog.wrist_feed_notifications.favorite_groups.menu_label  # PORTED: native-app/src/dialogs/settings_activity_filters.rs (favorite groups picker)
+empty_state.game_log_unsupported_description  # NA: no 'log ingest unsupported' state; the native app only runs on supported desktops
+message.gamelog.game_state_update_failed  # NA: backend (application-game) handles the game-running update; no UI path that can fail
+dialog.screenshot_metadata.loading_gallery  # PORTED: native-app/src/dialogs/screenshot_metadata (scan error shown inline via scan_error / gallery_load_failed; loading state via loading_gallery_description)
+dialog.screenshot_metadata.scan_failed  # PORTED: native-app/src/dialogs/screenshot_metadata (scan error shown inline via scan_error / gallery_load_failed; loading state via loading_gallery_description)
+profile_backup.file_filter  # PORTED: native-app/src/dialogs/tools/profile_backup.rs (automatic switch uses profile_backup.automatic; file picker has no filter name)
+
+# --- triage 2026-12-08: keys_b ---
+prompt.email_otp.description  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.email_otp.header  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.email_otp.input_error  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.email_otp.verify  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.otp.description  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.otp.header  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.otp.input_error  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.otp.verify  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.rename_world.message.success  # NA: TS renameWorld() is never wired to any UI; native edits the name in dialogs/world/owner_edit.rs
+prompt.totp.description  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.totp.header  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.totp.input_error  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+prompt.totp.verify  # PORTED: native-app/src/auth/two_factor.rs (prompt_key prefix + format)
+service.background_maintenance.label.vrcx_update_available  # NA: updates are disabled in the native build (dialogs/system/updater.rs, dialogs/system/mod.rs)
+service.background_maintenance_service.dynamic.version_value_is_available_on_the_value_branch  # NA: updates are disabled in the native build (dialogs/system/updater.rs, dialogs/system/mod.rs)
+service.database_upgrade_service.action.refresh_config_failed_after_upgrade  # BACKEND: native loads prefs after the upgrade, no config reload step (dialogs/system/database_upgrade.rs)
+side_panel.error.cannot_invite_current_location_is_not_a_concrete_instance  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+side_panel.error.cannot_invite_from_the_current_instance_type  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+side_panel.error.cannot_invite_no_current_vrchat_location_is_available  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+side_panel.notification_center.title_with_count  # NA: aria-label of the title bar bell; native shows count badge + hover card (shell/title_bar.rs)
+side_panel.search_placeholder  # NA: sr-only dialog title / aria-label
+side_panel.self_menu  # NA: sr-only dialog title / aria-label
+side_panel.settings.auto_hide.description  # NA: docked-edge auto-hide of the detachable sidebar window; native has no sidebar window (platform/tray.rs)
+side_panel.settings.auto_hide.label  # NA: docked-edge auto-hide of the detachable sidebar window; native has no sidebar window (platform/tray.rs)
+side_panel.settings.auto_hide.paused  # NA: docked-edge auto-hide of the detachable sidebar window; native has no sidebar window (platform/tray.rs)
+side_panel.settings.auto_hide.save_failed  # NA: docked-edge auto-hide of the detachable sidebar window; native has no sidebar window (platform/tray.rs)
+software_rendering.failed  # NA: WebView2 rendering switch, native GPUI has no WebView
+software_rendering.restart_now  # NA: WebView2 rendering switch, native GPUI has no WebView
+software_rendering.saved  # NA: WebView2 rendering switch, native GPUI has no WebView
+status_bar.desktop_widget_click_through  # NA: button tooltip text; native shows the same state in the hover card (shell/status_bar.rs status_bar.card.*)
+status_bar.desktop_widget_off  # NA: button tooltip text; native shows the same state in the hover card (shell/status_bar.rs status_bar.card.*)
+status_bar.desktop_widget_on  # NA: button tooltip text; native shows the same state in the hover card (shell/status_bar.rs status_bar.card.*)
+status_bar.do_not_disturb_active  # NA: button tooltip text; native shows the same state in the hover card (shell/status_bar.rs status_bar.card.*)
+status_bar.game_isolation_active  # NA: button tooltip text; native shows the same state in the hover card (shell/status_bar.rs status_bar.card.*)
+user_hover_card.open_world  # NA: aria-label of the banner button; native opens the world from the banner (entity/hover_card.rs)
+view.activity.chart.heatmap_summary  # NA: aria/route metadata text
+view.activity.chart.series_summary  # NA: aria/route metadata text
+view.activity.description  # NA: aria/route metadata text
+view.activity.empty.unsupported  # NA: platform ingest unsupported state (game-log ingest is Windows-only in both)
+view.auth.toast.automatic_login_failed_unexpectedly  # NA: fallback text; native shows the backend error via view.auth.toast.failed_to_authenticate (auth/calls.rs)
+view.background_image.settings.current_image  # NA: image alt text
+view.charts.loading.loading_graph  # PORTED: native-app/src/mutual_graph/view.rs (view.charts.loading.loading_mutual_graph_snapshot)
+view.community_themes.developer.css_size  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.description  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.header  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.load_failed  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.loaded  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.no_folder  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.reload  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.select_folder  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.start_watch  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.stop_preview  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.stop_watch  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.developer.stopped  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.field.accent_mode  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.community_themes.field.name  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.dashboard.error.changes_not_saved_after_reset  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.dashboard.error.create_produced_invalid_config  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.dashboard.error.update_produced_invalid_config  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.dashboard.loading.loading_dashboard_panel  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.dashboard.toast.failed_to_create_dashboard  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.dashboard.toast.failed_to_delete_dashboard  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.dashboard.toast.failed_to_load_dashboard_configuration  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.dashboard.toast.failed_to_save_dashboard  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.dashboard.toast.failed_to_update_dashboard_panel  # NA: native dashboard config is a synchronous local store (dashboard/model.rs, dashboard/mod.rs), no async failure path; embedded panel Suspense fallback
+view.favorite.error.cannot_invite_current_location_is_not_a_concrete_instance  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+view.favorite.error.cannot_invite_from_the_current_instance_type  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+view.favorite.error.cannot_invite_no_current_vrchat_location_is_available  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+view.favorite.error.cannot_self_invite_to_this_instance  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.favorite.error.unable_to_open_this_instance_in_vrchat  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.favorite.label.local_group  # NA: select placeholder / fallback native never reaches (favorites/dialogs.rs always has a selection)
+view.favorite.label.sort_favorites  # NA: select placeholder / fallback native never reaches (favorites/dialogs.rs always has a selection)
+view.favorite.label.vrchat_group  # NA: select placeholder / fallback native never reaches (favorites/dialogs.rs always has a selection)
+view.favorite.share_collection.subtitle_empty  # NA: select placeholder / fallback native never reaches (favorites/dialogs.rs always has a selection)
+view.favorite.share_collection.toast.copy_failed  # NA: native clipboard write is infallible (entity/actions.rs copy_text)
+view.favorite.success.vrchat_launch_request_sent  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.favorites.description.this_user  # NA: select placeholder / fallback native never reaches (favorites/dialogs.rs always has a selection)
+view.favorites.modal.invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.favorites.modal.send_invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.favorites.toast.failed_to_copy_favorite_export_data  # NA: native clipboard write is infallible (entity/actions.rs copy_text)
+view.favorites.toast.failed_to_copy_selected_favorites  # NA: native clipboard write is infallible (entity/actions.rs copy_text)
+view.favorites.toast.failed_to_launch_instance  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.favorites.toast.failed_to_send_invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.favorites.toast.failed_to_send_self_invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.favorites.toast.favorites_refresh_unavailable  # NA: native favorites page requires a signed-in session
+view.feed.actions.collapse_entry  # NA: aria-label
+view.feed.actions.expand_entry  # NA: aria-label
+view.feed.search_scope.aria_label  # NA: aria-label
+view.feed.toast.failed_to_launch_instance  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.feed.toast.failed_to_load_instance_history  # PORTED: native-app/src/dialogs/instance_history/mod.rs (component.location.toast.failed_to_load_instance_history, same text)
+view.feed.toast.failed_to_send_self_invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.friend_list.dynamic.open_value  # NA: aria-label / select placeholder (my_avatars/toolbar.rs has the sort select)
+view.friend_list.error.cannot_invite_current_location_is_not_a_concrete_instance  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+view.friend_list.error.cannot_invite_from_the_current_instance_type  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+view.friend_list.error.cannot_invite_no_current_vrchat_location_is_available  # PORTED: native-app/src/entity/friend_actions.rs send_invite (same messages under view.feed.error.*)
+view.friend_list.error.unable_to_open_this_instance_in_vrchat  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.friend_list.label.friend  # NA: fallback noun for a dynamic string
+view.friend_list.success.vrchat_launch_request_sent  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.friends.modal.invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.friends.modal.send_invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.friends.toast.failed_to_launch_instance  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.friends.toast.failed_to_send_invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.friends.toast.failed_to_send_self_invite  # PORTED: native-app/src/entity/friend_actions.rs + entity/actions.rs (shared invite/launch/self-invite flows, same English text)
+view.game_log.toast.failed_to_load_instance_history  # PORTED: native-app/src/dialogs/instance_history/mod.rs (component.location.toast.failed_to_load_instance_history, same text)
+view.game_log.toast.failed_to_look_up_value  # NA: native opens the user from the row id (entity/actions.rs open_user), no lookup call to fail
+view.login.more_options  # NA: aria-label of the login utilities menu; native shows the proxy button directly (auth/view.rs)
+view.login.proxy_description  # PORTED: native-app/src/dialogs/settings_proxy.rs (prompt.proxy_settings.description)
+view.login.saved_account_remove.removing  # NA: busy label; native shows a busy confirm button (auth/calls.rs)
+view.my_avatars.action.open_avatar_actions  # NA: aria-label / select placeholder (my_avatars/toolbar.rs has the sort select)
+view.my_avatars.action.refresh_avatar_inventory  # NA: aria-label / select placeholder (my_avatars/toolbar.rs has the sort select)
+view.my_avatars.dynamic.open_value  # NA: aria-label / select placeholder (my_avatars/toolbar.rs has the sort select)
+view.my_avatars.label.avatar  # NA: aria-label / select placeholder (my_avatars/toolbar.rs has the sort select)
+view.my_avatars.label.sort_by  # NA: aria-label / select placeholder (my_avatars/toolbar.rs has the sort select)
+view.notification.feed.new_this_session  # NA: sr-only label; native tracks session_unread (notifications/mod.rs)
+view.notification.success.boop_sent  # PORTED: native-app/src/dialogs/boop.rs (deliverFriendBoop toasts its outcome; notifications/actions.rs reply_boop opens it)
+view.player_list.group_roles.group  # PORTED: native-app/src/player_list/mod.rs group selector
+view.player_list.group_roles.placeholder  # PORTED: native-app/src/player_list/mod.rs group selector
+view.player_list.label.instance_master  # NA: TS isMaster is never populated by any producer
+view.player_list.toast.failed_to_look_up_this_player  # NA: native opens the user from the row id (entity/actions.rs open_user), no lookup call to fail
+view.settings.advanced.advanced.data_directory.cli_override  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.data_directory.description  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.data_directory.failed_to_load  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.data_directory.source_cli  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.auto_cleanup_off  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_complete  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_confirm_alert  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_confirm_button  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_confirm_description_1  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_confirm_description_2  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_confirm_description_3  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_confirm_title  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_failed  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_older_than  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_optimization_failed  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_option_180  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_option_365  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_option_730  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.database_cleanup.purge_option_all  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.delete_all_screenshot_metadata.ask  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.delete_all_screenshot_metadata.confirm_no  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.delete_all_screenshot_metadata.confirm_yes  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.save_instance_prints_to_file.header_tooltip  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.screenshot_helper.description  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.avatar  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.bio  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.event  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.friend_log_history  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.gps  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.join_leave  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.location  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.notification  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.online_offline  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.portal_spawn  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.status  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.sqlite_table_size.video_play  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.user_content.description  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.user_content.folder  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.user_content.header  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.user_content.reset_override  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced.user_content.set_folder  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.behavior.deep_link_not_registered  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.behavior.deep_link_registered  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.behavior.deep_link_repair  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.behavior.deep_link_repair_failed  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.behavior.deep_link_repair_success  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.danger.delete  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.import_recovery.review  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.storage.change_folder  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.storage.more  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.storage.restore_default  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.troubleshooting.description  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.troubleshooting.hide_config  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.troubleshooting.refresh_database_usage  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.troubleshooting.refresh_online_users  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.troubleshooting.tools  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.advanced.advanced_ui.troubleshooting.view_config  # PORTED: native-app/src/settings/advanced.rs, dialogs/settings_purge.rs, settings/media.rs (keys built from ADV/UI/PREFIX constants)
+view.settings.empty.no_text_to_speech_voices_are_available  # NA: native voice select always offers system default (settings/notifications.rs)
+view.settings.field.modified  # NA: sr-only label; native shows a modified mark and reset (settings/fields.rs)
+view.settings.general.application.system_window_frame_restart_now  # NA: system window frame switch does not exist in the native shell (settings/system.rs header)
+view.settings.integrations.mcp_server.connect_client_action  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.connect_dialog_description  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.description  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.install_in_client  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.install_requires_client  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.lan_placeholder_note  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.port_active_connections  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.port_apply  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.port_invalid  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.status.loading  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.integrations.mcp_server.token_rotated  # PORTED: native-app/src/settings/ai.rs, dialogs/settings_mcp_connect.rs (MCP prefix constant)
+view.settings.search.results  # NA: aria-label
+view.settings.toast.failed_to_refresh_config_json  # PORTED: native-app/src/settings/advanced.rs (refresh_config / refresh_table_sizes toast the error)
+view.settings.toast.failed_to_refresh_sqlite_table_sizes  # PORTED: native-app/src/settings/advanced.rs (refresh_config / refresh_table_sizes toast the error)
+view.themes.accent.hex_label  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.themes.developer.hide  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.themes.developer.preview_active  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.themes.developer.show  # NA: developer-tools-build-only local theme preview (isDevToolsBuild) / aria label; themes/logic.rs notes the developer tools are not part of this build
+view.tools.chatbox.composer.send_phrase  # NA: tooltip / aria-label text (chatbox/composer.rs has the controls)
+view.tools.chatbox.composer.translation  # NA: tooltip / aria-label text (chatbox/composer.rs has the controls)
+view.tools.chatbox.heart_rate.connect  # NA: tooltip / aria-label text (chatbox/composer.rs has the controls)
+view.tools.chatbox.pages.page_enabled  # NA: tooltip / aria-label text (chatbox/composer.rs has the controls)
+view.tools.llm_endpoints.key_preserve_placeholder  # NA: native edit form prefills the stored key (dialogs/settings_llm_endpoints.rs)
+view.tools.llm_endpoints.models_remove  # NA: aria-label
+view.tools.sections  # NA: aria-label
+view.tools.toast.failed_to_load_inventory  # PORTED: native-app/src/inventory/mod.rs (load errors toast the backend error)
+view.tools.toast.failed_to_pin_tool_to_navigation  # NA: native pin/unpin is a synchronous local store write (tools/mod.rs pin_tool/unpin_tool)
+view.tools.toast.failed_to_unpin_tool_from_navigation  # NA: native pin/unpin is a synchronous local store write (tools/mod.rs pin_tool/unpin_tool)
+view.tools.vrchat_log.copy_failed  # NA: native clipboard write is infallible (vrchat_log/mod.rs copy_text)
+
+# --- gap wave 2026-12-08: called through host functions the audit can't trace ---
+appSystemLanguage  # PORTED: session.rs first-run language via runtime_host_desktop::system_language
+appSetTaskbarOverlayNotification  # PORTED: platform/taskbar.rs via host_desktop::taskbar_overlay
+appStartupBootstrapSnapshotGet  # NA: web-only startup prefetch; native reads config, language and capabilities directly
+
+# --- follow-up pass 2026-12-08: verified false alarms ---
+src/components/layout/custom-nav-dialog/CustomNavDialogLayoutEditor.tsx  # PORTED: dialogs/custom_nav/layout.rs
+src/components/layout/status-bar/StatusBarFooter.tsx  # PORTED: shell/status_bar.rs (segment layout lives on Shell)
+src/components/sidebar/friends-sidebar/SidebarLocationMenu.tsx  # PORTED: sidepanel_groups.rs (launch modes + self invite menu)
+src/components/sidebar/quick-search/useQuickSearchHistory.ts  # PORTED: dialogs/quick_search.rs (quick-search-history.json)
+src/features/auth/useLoginPageController.ts  # PORTED: auth/ (state hook; native view holds the same state)
+src/features/notifications/useNotificationRuntime.ts  # PORTED: notifications/ (session state read directly)
+src/features/notifications/useNotificationDialogs.ts  # PORTED: notifications/actions.rs (invite response + boop reply dialogs)
+src/state/trayShortcutStore.ts  # PORTED: platform/tray_shortcut.rs
+appCheckTrayShortcut  # PORTED: platform/tray_shortcut.rs via runtime_host_desktop::tray_shortcut
+appSetTrayShortcut  # PORTED: platform/tray_shortcut.rs via runtime_host_desktop::tray_shortcut
+appSetTrayShortcutRecording  # PORTED: platform/tray_shortcut.rs via host_desktop::shortcut_recorder
+appTakeTrayShortcutStartupFailure  # PORTED: platform/tray_shortcut.rs via runtime_host_desktop::tray_shortcut
+appGetSidebarAutoHide  # PORTED: platform/sidebar_mode.rs via runtime_host_desktop::sidebar_auto_hide
+appSetSidebarAutoHide  # PORTED: platform/sidebar_mode.rs via runtime_host_desktop::sidebar_auto_hide
+appSetSidebarAutoHideContext  # PORTED: platform/sidebar_mode.rs via runtime_host_desktop::sidebar_auto_hide
+screenshotLibraryScanStatus  # PORTED: polled via screenshots().scan_status() (activity/journey.rs, world/screenshots_tab.rs)
+dialog.group_calendar.timeline.continues  # NA: gantt aria-label text
+dialog.group_calendar.timeline.jump_to_event  # NA: gantt aria-label text
+dialog.screenshot_metadata.timeline_scrubber  # NA: aria-label
+message.image.preview_title  # NA: screen-reader DialogTitle / img alt only (FullscreenImageViewer.tsx:97); native viewer shows no title
+appRestartApplication  # PORTED: cx.restart() (relaunches after this process exits, like Tauri's restart, so the profile lock is free)
+app_menu.messages.restart_failed  # NA: cx.restart() has no failure result to surface (GPUI logs a missing PowerShell)
+component.app_status_bar.toast.failed_to_copy_media_link  # NA: native clipboard write is infallible (shell/status_bar.rs now playing copy)
+appAppUpdateDownloadStatusGet  # NA: getDownloadStatus has no TS caller; the snapshot arrives via hydrate (app_update::hydrate reads ancillary.appUpdateDownloadStatus)
+
+# --- triage 2026-12-10 ---
+src/shared/utils/entityTransforms.ts  # PORTED: application-realtime social_baseline/service/favorites.rs create_default_favorite_cached_ref ($groupKey = type:tags[0]); native reads it from the records, favorite_menu.rs builds it on add

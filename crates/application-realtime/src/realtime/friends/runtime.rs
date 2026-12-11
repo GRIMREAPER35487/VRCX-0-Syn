@@ -11,6 +11,7 @@ use vrcx_0_core::realtime::RealtimeWsMessagePayload;
 use super::super::{RealtimeFriendApplyResult, RealtimeFriendOutput};
 
 mod apply;
+mod ordering;
 mod social_feed;
 mod state;
 
@@ -31,6 +32,7 @@ mod profile_tests;
 #[cfg(test)]
 mod ws_trace_replay_test;
 
+pub(crate) use ordering::snapshot_ordering;
 pub(crate) use social_feed::{display_name_feed_entry, trust_level_feed_entry};
 pub use state::RealtimeFriendsRuntime;
 pub(crate) use state::SyntheticFriendEvent;

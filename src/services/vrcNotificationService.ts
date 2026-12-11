@@ -1,24 +1,19 @@
 import {
     commands,
-    type NotificationMarkSeenBatchItem,
-    type NotificationMarkSeenItemResult
+    type NotificationMarkSeenBatchItem
 } from '@/platform/tauri/bindings';
+import { tauriEvents } from '@/platform/tauri/events';
 import notificationPersistenceRepository, {
     NOTIFICATION_LIST_LOAD_LIMIT,
     NOTIFICATION_OLDER_PAGE_SIZE,
     notificationListCursorOf
 } from '@/repositories/notificationPersistenceRepository';
-import type {
-    NotificationResponse,
-    NotificationRow
-} from '@/repositories/notificationPersistenceRepository';
+import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import i18n from '@/services/i18nService';
-import { sendNotificationButtonResponse } from '@/services/notificationActionService';
 import {
     setShellVrcUnseenNotificationCount,
     syncShellNotificationDot
 } from '@/services/shellNotificationDotService';
-import { getDismissResponse } from '@/shared/utils/notificationResponse';
 import {
     isUnreadInvite,
     isUnseenNotification,
@@ -103,17 +98,6 @@ function notificationMarkSeenBatchItem(
         id,
         version: Number(notification.version) || 1
     };
-}
-
-function toMarkReadItems(rows: NotificationRow[]) {
-    const items: NotificationMarkSeenBatchItem[] = [];
-    for (const notification of rows) {
-        const item = notificationMarkSeenBatchItem(notification);
-        if (item) {
-            items.push(item);
-        }
-    }
-    return items;
 }
 
 function syncShellUnseenCount(unseenCount: number, force = false) {
@@ -381,128 +365,46 @@ export async function markVrcNotificationRead(
     };
 }
 
+/**
+ * Runs "mark all as seen" in the backend over the rows the center has loaded:
+ * it picks what to dismiss and what to mark seen, makes the VRChat calls and
+ * pushes progress events; the list is reloaded afterwards.
+ */
 export async function markAllVrcNotificationsSeen(): Promise<MarkAllSeenResult> {
     const store = useVrcNotificationStore.getState();
     const scope = captureNotificationScope();
     const recentCutoff = Date.now() - RECENT_WINDOW_MS;
-    const targetRows = store.rows.filter(
+    const hasTargets = store.rows.some(
         (notification) =>
             canMarkNotificationRead(notification) ||
             isRecentDismissible(notification, recentCutoff)
     );
-    if (!scope || store.markAllSeenProgress || !targetRows.length) {
+    if (!scope || store.markAllSeenProgress || !hasTargets) {
         return { failedCount: 0 };
     }
 
-    const dismissTargets: {
-        notification: NotificationRow;
-        response: NotificationResponse;
-    }[] = [];
-    const readRows: NotificationRow[] = [];
-    for (const notification of targetRows) {
-        const response =
-            isUnseenNotification(notification) ||
-            isRecentDismissible(notification, recentCutoff)
-                ? getDismissResponse(notification.responses)
-                : null;
-        if (response) {
-            dismissTargets.push({ notification, response });
-        } else {
-            readRows.push(notification);
-        }
-    }
-
-    const readItems = toMarkReadItems(readRows);
-    const dismissIds = dismissTargets.map((target) =>
-        normalizeNotificationId(target.notification.id)
-    );
-    const updateProgress = (
-        update: (progress: MarkAllSeenProgress) => MarkAllSeenProgress
-    ) => {
-        if (!isCurrentNotificationScope(scope)) {
-            return;
-        }
-        store.updateMarkAllSeenProgress(update);
-    };
-    store.startMarkAllSeen({
-        total: readItems.length + dismissIds.length,
-        done: 0,
-        activeId: '',
-        queuedIds: dismissIds
-    });
-
-    const failedIds: string[] = [];
-    const collectRemoteFailures = (
-        results: NotificationMarkSeenItemResult[]
-    ) => {
-        for (const result of results) {
-            if (result.state === 'remoteFailed') {
-                failedIds.push(result.id);
-                console.warn(
-                    'Failed to mark VRChat notification as seen:',
-                    result.message
-                );
-            }
-        }
-    };
-
-    try {
-        if (readItems.length) {
-            const result = await runMarkReadBatch(scope, readItems);
-            collectRemoteFailures(result.items);
-            updateProgress((progress) => ({
-                ...progress,
-                done: progress.done + readItems.length
-            }));
-        }
-
-        const failedDismissRows: NotificationRow[] = [];
-        for (const target of dismissTargets) {
-            if (!isCurrentNotificationScope(scope)) {
-                break;
-            }
-            const id = normalizeNotificationId(target.notification.id);
-            updateProgress((progress) => ({
-                ...progress,
-                activeId: id,
-                queuedIds: progress.queuedIds.filter(
-                    (queuedId) => queuedId !== id
-                )
-            }));
-            try {
-                await sendNotificationButtonResponse({
-                    currentUserId: scope.currentUserId,
-                    notification: target.notification,
-                    response: target.response
-                });
+    store.startMarkAllSeen({ total: 0, done: 0, activeId: '', queuedIds: [] });
+    const stopProgress = await tauriEvents
+        .subscribe<MarkAllSeenProgress>(
+            'notificationMarkAllSeenProgress',
+            (progress) => {
                 if (isCurrentNotificationScope(scope)) {
-                    expireVrcNotifications(id);
+                    store.updateMarkAllSeenProgress(() => progress);
                 }
-            } catch (error) {
-                if (isUnseenNotification(target.notification)) {
-                    failedDismissRows.push(target.notification);
-                } else {
-                    failedIds.push(id);
-                }
-                console.warn('Failed to dismiss VRChat notification:', error);
             }
-            updateProgress((progress) => ({
-                ...progress,
-                activeId: '',
-                done: progress.done + 1
-            }));
-        }
-
-        const fallbackItems = toMarkReadItems(failedDismissRows);
-        if (fallbackItems.length && isCurrentNotificationScope(scope)) {
-            const result = await runMarkReadBatch(scope, fallbackItems);
-            collectRemoteFailures(result.items);
-        }
-
-        if (isCurrentNotificationScope(scope) && dismissIds.length) {
-            await loadVrcNotificationsForCurrentUser();
+        )
+        .catch(() => () => {});
+    let failedIds: string[] = [];
+    try {
+        const result = await commands.appNotificationMarkAllSeen(
+            Math.max(NOTIFICATION_LIST_LOAD_LIMIT, store.rows.length)
+        );
+        failedIds = result.failedIds;
+        if (isCurrentNotificationScope(scope)) {
+            await loadVrcNotificationsForCurrentUser().catch(() => {});
         }
     } finally {
+        stopProgress();
         if (isCurrentNotificationScope(scope)) {
             store.finishMarkAllSeen(failedIds);
         }
