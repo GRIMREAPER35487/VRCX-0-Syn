@@ -1,5 +1,7 @@
 // Release builds are a GUI program: no console window beside the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// The app targets Windows: off it, the Win32-only helpers go unused.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 //! VRCX-0 with a native (GPUI) UI: the desktop runtime from `src-tauri`
 //! without the WebView, and the screens rebuilt from `native-kit`.
 //!

@@ -172,14 +172,17 @@ pub fn hide() {
 
 /// `window.is_visible()` (a destroyed window is not).
 pub fn is_visible() -> bool {
-    if super::main_window::is_destroyed() {
-        return false;
-    }
-    #[cfg(windows)]
-    if let Some(hwnd) = hwnd() {
-        use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
-        return unsafe { IsWindowVisible(hwnd) } != 0;
-    }
+    !super::main_window::is_destroyed() && native_visible()
+}
+
+#[cfg(windows)]
+fn native_visible() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::IsWindowVisible;
+    hwnd().is_none_or(|hwnd| unsafe { IsWindowVisible(hwnd) } != 0)
+}
+
+#[cfg(not(windows))]
+fn native_visible() -> bool {
     true
 }
 
