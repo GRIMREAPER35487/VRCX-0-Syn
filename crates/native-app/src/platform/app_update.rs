@@ -70,7 +70,7 @@ pub fn preview_stable_release_update_mode() -> bool {
 }
 
 /// `links.releases`.
-const LINK_RELEASES: &str = "https://github.com/Map1en/VRCX-0/releases";
+const LINK_RELEASES: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn/releases";
 /// `UPDATE_AVAILABLE_TOAST_ID`.
 pub const UPDATE_AVAILABLE_TOAST_ID: &str = "vrcx-update-available";
 /// `UPDATE_READY_TOAST_DURATION_MS`.

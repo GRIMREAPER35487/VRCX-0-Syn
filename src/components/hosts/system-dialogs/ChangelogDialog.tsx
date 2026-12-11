@@ -1,4 +1,4 @@
-import { HeartIcon, LanguagesIcon, StarIcon } from 'lucide-react';
+import { LanguagesIcon, StarIcon } from 'lucide-react';
 import {
     type ComponentPropsWithoutRef,
     useEffect,
@@ -426,16 +426,6 @@ export function ChangelogDialog({
                         </div>
                     </div>
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-end">
-                        <Button
-                            type="button"
-                            variant="secondary"
-                            onClick={() => {
-                                openExternalLink(links.githubSponsors);
-                            }}
-                        >
-                            <HeartIcon data-icon="inline-start" />
-                            {t('dialog.change_log.support_development')}
-                        </Button>
                         <Button
                             type="button"
                             onClick={() => {

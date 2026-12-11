@@ -42,7 +42,7 @@ const LEGACY_MIGRATION_KEY: &str =
     "view.settings.advanced.advanced.database_cleanup.legacy_migration";
 
 /// `links` (`shared/constants/link.ts`).
-const LINK_GITHUB: &str = "https://github.com/Map1en/VRCX-0";
+const LINK_GITHUB: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn";
 const LINK_DISCORD: &str = "https://discord.gg/fehKP3SVPN";
 const LINK_STATUS: &str = "https://status.vrchat.com/";
 const LINK_PASSWORD: &str = "https://vrchat.com/home/password";

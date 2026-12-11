@@ -14,7 +14,7 @@ const WINDOWS_RECORDER_FILES: [&str; 1] = ["vrcx-0-logger_windows_x86_64.exe"];
 const LINUX_RECORDER_FILES: [&str; 2] =
     ["vrcx-0-logger_linux_x86_64", "vrcx-0-logger_linux_aarch64"];
 
-const GUIDE_BASE_URL: &str = "https://github.com/Map1en/VRCX-0/blob/master/guides/";
+const GUIDE_BASE_URL: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn/blob/master/guides/";
 
 /// `offlineRecordGuideUrl`.
 pub fn guide_url(language: &str) -> String {

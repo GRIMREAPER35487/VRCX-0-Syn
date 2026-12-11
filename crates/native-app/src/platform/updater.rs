@@ -34,7 +34,7 @@ use vrcx_0_application_core::{
 use vrcx_0_core::proxy::with_remote_dns;
 
 /// `plugins.updater.pubkey` of `src-tauri/tauri.conf.json` (a public key).
-const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIwQTA3NTFDOTAxM0E3MjYKUldRbXB4T1FISFdnc0dXNWJhUEVNUVNNcm5ubytmR3lEdTBCUzJPUFY0dHpLcW1UdldwUFB4OWEK";
+const UPDATER_PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyNjAwNjE4NjE5MUU1RkQKUldUOTVaRmhHQVpnc3E1eTVRL0VMaE5Rb0NsTnZYS0FiWGllenZ0MEFVd3MvQXhGTmdEWlBEVGMK";
 
 const UPDATER_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const UPDATER_READ_TIMEOUT: Duration = Duration::from_secs(30);

@@ -6,15 +6,14 @@ export const OPENROUTER_API_BASE_URL = 'https://openrouter.ai/api/v1';
 
 const links: Record<string, string> = {
     wiki: 'https://github.com/Map1en/VRCX-0/wiki',
-    github: 'https://github.com/Map1en/VRCX-0',
-    githubSponsors: 'https://github.com/sponsors/Map1en',
-    afdian: 'https://ifdian.net/a/map1en_',
-    kofi: 'https://ko-fi.com/map1en_',
-    issues: 'https://github.com/Map1en/VRCX-0/issues',
-    releases: 'https://github.com/Map1en/VRCX-0/releases',
+    // This project (VRCX-0-Syn); the wiki stays upstream's.
+    github: 'https://github.com/GRIMREAPER35487/VRCX-0-Syn',
+    issues: 'https://github.com/GRIMREAPER35487/VRCX-0-Syn/issues',
+    releases: 'https://github.com/GRIMREAPER35487/VRCX-0-Syn/releases',
     contributorsApi:
-        'https://api.github.com/repos/Map1en/VRCX-0/contributors?per_page=100',
-    license: 'https://github.com/Map1en/VRCX-0/blob/master/LICENSE',
+        'https://api.github.com/repos/GRIMREAPER35487/VRCX-0-Syn/contributors?per_page=100',
+    license:
+        'https://github.com/GRIMREAPER35487/VRCX-0-Syn/blob/master/LICENSE',
     discord: 'https://discord.gg/fehKP3SVPN',
     vrchatStatus: 'https://status.vrchat.com/',
     vrchatDocsConfigurationFile:

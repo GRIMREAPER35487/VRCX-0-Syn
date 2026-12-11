@@ -27,20 +27,9 @@ const DIALOG: &str = "about";
 
 /// `links.contributorsApi`.
 const CONTRIBUTORS_API: &str =
-    "https://api.github.com/repos/Map1en/VRCX-0/contributors?per_page=100";
+    "https://api.github.com/repos/GRIMREAPER35487/VRCX-0-Syn/contributors?per_page=100";
 /// `links.license`.
-const LINK_LICENSE: &str = "https://github.com/Map1en/VRCX-0/blob/master/LICENSE";
-/// `SUPPORT_LINKS`: key, label, href, icon.
-const SUPPORT_LINKS: [(&str, &str, &str, &str); 3] = [
-    (
-        "github-sponsors",
-        "GitHub Sponsors",
-        "https://github.com/sponsors/Map1en",
-        "heart",
-    ),
-    ("kofi", "Ko-fi", "https://ko-fi.com/map1en_", "coffee"),
-    ("afdian", "爱发电", "https://ifdian.net/a/map1en_", "heart"),
-];
+const LINK_LICENSE: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn/blob/master/LICENSE";
 
 /// `sm:max-w-[560px]`.
 fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
@@ -355,39 +344,6 @@ impl Render for AboutDialog {
                             .text_size(px(text::XS))
                             .text_color(p.alpha("muted-foreground", 70.))
                             .child(t("view.about.thanks", cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(px(24.))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .text_size(px(10.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.alpha("muted-foreground", 60.))
-                            .child(t("support_vrcx.title", cx).to_uppercase()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .justify_center()
-                            .gap(px(8.))
-                            .children(SUPPORT_LINKS.iter().map(|(key, label, href, icon)| {
-                                Button::new(
-                                    SharedString::from(format!("about-support-{key}")),
-                                    *label,
-                                )
-                                .variant(ButtonVariant::Outline)
-                                .size(ButtonSize::Sm)
-                                .icon(*icon)
-                                .text_color(p.get("muted-foreground"))
-                                .on_click(move |_, _, cx| cx.open_url(href))
-                            })),
                     ),
             )
             .child(

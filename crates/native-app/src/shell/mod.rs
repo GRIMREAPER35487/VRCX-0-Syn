@@ -38,8 +38,8 @@ const SIDE_PANEL_RESIZER: f32 = 8.;
 /// double click of its resizer).
 const DEFAULT_SIDE_WIDTH: f32 = 320.;
 /// `links` (`shared/constants/link.ts`).
-const LINK_GITHUB: &str = "https://github.com/Map1en/VRCX-0";
-const LINK_ISSUES: &str = "https://github.com/Map1en/VRCX-0/issues";
+const LINK_GITHUB: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn";
+const LINK_ISSUES: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn/issues";
 const LINK_DISCORD: &str = "https://discord.gg/fehKP3SVPN";
 
 /// `zoomPreferenceService` and `applyAppFontPreferences`, from the root

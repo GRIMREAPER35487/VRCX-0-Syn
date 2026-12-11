@@ -13,7 +13,8 @@ pub const CHANGELOG_MAX_PAGES: usize = 3;
 /// `GITHUB_RELEASES_PER_PAGE`.
 pub const GITHUB_RELEASES_PER_PAGE: usize = 30;
 /// `GITHUB_RELEASES_URL`.
-pub const GITHUB_RELEASES_URL: &str = "https://api.github.com/repos/Map1en/VRCX-0/releases";
+pub const GITHUB_RELEASES_URL: &str =
+    "https://api.github.com/repos/GRIMREAPER35487/VRCX-0-Syn/releases";
 const DEFAULT_CHANGELOG_LANG: &str = "en";
 const DEFAULT_CHANGELOG_LABEL: &str = "English";
 

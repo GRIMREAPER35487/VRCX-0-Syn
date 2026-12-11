@@ -38,9 +38,8 @@ use crate::entity::text::date_prefs;
 use crate::session::Session;
 
 const DIALOG: &str = "changelog";
-pub const LINK_RELEASES: &str = "https://github.com/Map1en/VRCX-0/releases";
-pub const LINK_GITHUB: &str = "https://github.com/Map1en/VRCX-0";
-pub const LINK_SPONSORS: &str = "https://github.com/sponsors/Map1en";
+pub const LINK_RELEASES: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn/releases";
+pub const LINK_GITHUB: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn";
 
 /// `POST_UPDATE_CHANGELOG_TOAST_CONFIG_KEY` and the two version keys.
 const TOAST_CONFIG_KEY: &str = "VRCX_showPostUpdateChangelogToast";
@@ -574,16 +573,6 @@ fn footer(_window: &mut Window, cx: &mut App) -> AnyElement {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(
-                    Button::new(
-                        "changelog-support",
-                        t("dialog.change_log.support_development", cx),
-                    )
-                    .variant(ButtonVariant::Secondary)
-                    .size(ButtonSize::Sm)
-                    .icon("heart")
-                    .on_click(|_, _, cx| cx.open_url(LINK_SPONSORS)),
-                )
                 .child(
                     Button::new("changelog-star", t("dialog.change_log.star_on_github", cx))
                         .size(ButtonSize::Sm)

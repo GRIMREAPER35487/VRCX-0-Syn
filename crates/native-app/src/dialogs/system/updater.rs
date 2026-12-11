@@ -28,7 +28,7 @@ use crate::platform::app_update::{self, Phase, Release};
 const DIALOG: &str = "updater";
 
 /// `links.releases`.
-const LINK_RELEASES: &str = "https://github.com/Map1en/VRCX-0/releases";
+const LINK_RELEASES: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn/releases";
 
 /// Opens the dialog (`setSystemHostOpen('updaterOpen', true)`).
 pub fn open(window: &mut Window, cx: &mut App) {

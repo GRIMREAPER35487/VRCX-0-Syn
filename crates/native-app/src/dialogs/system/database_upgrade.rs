@@ -41,9 +41,10 @@ const STAGE_DETAIL_REVEAL: Duration = Duration::from_millis(8000);
 const OPEN_DELAY: Duration = Duration::from_millis(400);
 /// `DATABASE_UPGRADE_DIALOG_MIN_VISIBLE_MS`.
 const MIN_VISIBLE: Duration = Duration::from_millis(600);
-const ISSUE_URL: &str = "https://github.com/Map1en/VRCX-0/issues/new?template=bug_report.yml";
+const ISSUE_URL: &str =
+    "https://github.com/GRIMREAPER35487/VRCX-0-Syn/issues/new?template=bug_report.yml";
 const DISCORD_URL: &str = "https://discord.gg/fehKP3SVPN";
-const RELEASES_URL: &str = "https://github.com/Map1en/VRCX-0/releases";
+const RELEASES_URL: &str = "https://github.com/GRIMREAPER35487/VRCX-0-Syn/releases";
 
 // ------------------------------------------------------------------- Model
 

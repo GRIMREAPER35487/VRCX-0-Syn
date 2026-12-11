@@ -1,4 +1,3 @@
-import { CoffeeIcon, HeartIcon, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -32,34 +31,6 @@ const PLATFORM_LABELS: Record<string, string> = {
     macos: 'macOS',
     linux: 'Linux'
 };
-
-type AboutActionLink = {
-    key: string;
-    label: string;
-    href: string;
-    icon: LucideIcon;
-};
-
-const SUPPORT_LINKS: AboutActionLink[] = [
-    {
-        key: 'github-sponsors',
-        label: 'GitHub Sponsors',
-        href: links.githubSponsors,
-        icon: HeartIcon
-    },
-    {
-        key: 'kofi',
-        label: 'Ko-fi',
-        href: links.kofi,
-        icon: CoffeeIcon
-    },
-    {
-        key: 'afdian',
-        label: '爱发电',
-        href: links.afdian,
-        icon: HeartIcon
-    }
-];
 
 function ensureWordmarkFontLoaded() {
     if (document.getElementById(WORDMARK_FONT_LINK_ID)) {
@@ -250,38 +221,6 @@ export function AboutVrcxDialog({
                         {t('view.about.thanks')}
                     </p>
                 </section>
-
-                <div className="mt-6 flex flex-col items-center gap-3">
-                    <span
-                        id="about-support-title"
-                        className="text-muted-foreground/60 text-[10px] font-medium tracking-[0.16em] uppercase"
-                    >
-                        {t('support_vrcx.title')}
-                    </span>
-                    <div
-                        className="flex flex-wrap justify-center gap-2"
-                        role="group"
-                        aria-labelledby="about-support-title"
-                    >
-                        {SUPPORT_LINKS.map(
-                            ({ key, label, href, icon: Icon }) => (
-                                <Button
-                                    key={key}
-                                    type="button"
-                                    variant="outline"
-                                    size="sm"
-                                    className="text-muted-foreground hover:text-foreground"
-                                    onClick={() => {
-                                        openExternalLink(href);
-                                    }}
-                                >
-                                    <Icon data-icon="inline-start" />
-                                    {label}
-                                </Button>
-                            )
-                        )}
-                    </div>
-                </div>
 
                 <div className="mt-6 flex flex-wrap items-center justify-between gap-2 border-t pt-4">
                     <Button
