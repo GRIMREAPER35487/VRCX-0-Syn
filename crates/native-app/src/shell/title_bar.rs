@@ -734,66 +734,67 @@ impl Shell {
         };
         let link = |url: &'static str| move |_: &mut Window, cx: &mut App| cx.open_url(url);
         let menus = ready.then(|| {
-            let app = DropdownMenu::new("menu-app", MenubarTrigger::new("menu-app-t", "VRCX-0"))
-                .menubar()
-                .entry(Item::new(t("app_menu.settings", cx)).on_select(go("settings")))
-                .entry(Item::new(t("app.routes.themes", cx)).on_select(go("themes")))
-                .entry(Item::new(t("app_menu.check_updates", cx)).on_select(
-                    |window: &mut Window, cx: &mut App| {
-                        crate::dialogs::system::open_updater(window, cx)
-                    },
-                ))
-                // `runRestartApplication`: like Tauri's `restart`, GPUI's
-                // relaunches once this process has exited, so the profile
-                // and single-instance locks are free for the new copy.
-                .entry(Item::new(t("app_menu.restart", cx)).on_select(|_, cx| cx.restart()))
-                // `runStartBackgroundMode`: `startBackgroundModeForCurrentSession`.
-                .entry(
-                    Item::new(t("app_menu.start_background_mode", cx)).on_select({
-                        let session = self.session.clone();
-                        let toaster = self.toaster.clone();
-                        let failed = t(
-                            "component.app_status_bar.toast.failed_to_start_background_mode",
-                            cx,
-                        );
-                        move |_, cx| {
-                            let Some(backend) = session.read(cx).backend.clone() else {
-                                tracing::warn!("app menu: no backend yet");
-                                return;
-                            };
-                            let ctx = crate::platform::Ctx { backend };
-                            let (toaster, failed) = (toaster.clone(), failed.clone());
-                            crate::platform::tray::start_background_then(
-                                &ctx,
-                                cx,
-                                move |result, cx| {
-                                    if result.is_err() {
-                                        toaster.update(cx, |toaster, cx| {
-                                            toaster.show(
-                                                ToastOptions::new(ToastKind::Error, failed),
-                                                cx,
-                                            );
-                                        });
-                                    }
-                                },
-                            );
-                        }
-                    }),
-                )
-                .separator()
-                // `runLogout`: `logoutFromReactShell`.
-                .entry(
-                    Item::new(t("app_menu.logout", cx))
-                        .destructive()
-                        .on_select({
+            let app =
+                DropdownMenu::new("menu-app", MenubarTrigger::new("menu-app-t", "VRCX-0-Syn"))
+                    .menubar()
+                    .entry(Item::new(t("app_menu.settings", cx)).on_select(go("settings")))
+                    .entry(Item::new(t("app.routes.themes", cx)).on_select(go("themes")))
+                    .entry(Item::new(t("app_menu.check_updates", cx)).on_select(
+                        |window: &mut Window, cx: &mut App| {
+                            crate::dialogs::system::open_updater(window, cx)
+                        },
+                    ))
+                    // `runRestartApplication`: like Tauri's `restart`, GPUI's
+                    // relaunches once this process has exited, so the profile
+                    // and single-instance locks are free for the new copy.
+                    .entry(Item::new(t("app_menu.restart", cx)).on_select(|_, cx| cx.restart()))
+                    // `runStartBackgroundMode`: `startBackgroundModeForCurrentSession`.
+                    .entry(
+                        Item::new(t("app_menu.start_background_mode", cx)).on_select({
                             let session = self.session.clone();
-                            move |window, cx| logout(&session, window, cx)
+                            let toaster = self.toaster.clone();
+                            let failed = t(
+                                "component.app_status_bar.toast.failed_to_start_background_mode",
+                                cx,
+                            );
+                            move |_, cx| {
+                                let Some(backend) = session.read(cx).backend.clone() else {
+                                    tracing::warn!("app menu: no backend yet");
+                                    return;
+                                };
+                                let ctx = crate::platform::Ctx { backend };
+                                let (toaster, failed) = (toaster.clone(), failed.clone());
+                                crate::platform::tray::start_background_then(
+                                    &ctx,
+                                    cx,
+                                    move |result, cx| {
+                                        if result.is_err() {
+                                            toaster.update(cx, |toaster, cx| {
+                                                toaster.show(
+                                                    ToastOptions::new(ToastKind::Error, failed),
+                                                    cx,
+                                                );
+                                            });
+                                        }
+                                    },
+                                );
+                            }
                         }),
-                )
-                .entry(Item::new(t("app_menu.quit", cx)).on_select(|_, cx| {
-                    // `exitApplication`.
-                    crate::platform::tray::quit(cx)
-                }));
+                    )
+                    .separator()
+                    // `runLogout`: `logoutFromReactShell`.
+                    .entry(
+                        Item::new(t("app_menu.logout", cx))
+                            .destructive()
+                            .on_select({
+                                let session = self.session.clone();
+                                move |window, cx| logout(&session, window, cx)
+                            }),
+                    )
+                    .entry(Item::new(t("app_menu.quit", cx)).on_select(|_, cx| {
+                        // `exitApplication`.
+                        crate::platform::tray::quit(cx)
+                    }));
             let help = DropdownMenu::new(
                 "menu-help",
                 MenubarTrigger::new("menu-help-t", t("app_menu.help", cx)).narrow(),

@@ -105,8 +105,11 @@ jobs:
                       exit 1
                   fi
 
+            # release-fast: release optimisation with thin LTO over 16 codegen
+            # units, several times faster to build than `release` for a
+            # slightly larger exe.
             - name: Build the native app
-              run: cargo build --locked --release -p vrcx-0-native-app
+              run: cargo build --locked --profile release-fast -p vrcx-0-native-app
 
             - name: Install NSIS
               run: |
@@ -122,7 +125,7 @@ jobs:
                   mkdir -p target/installer
                   makensis -V2 \
                       "-DVERSION=$VERSION" \
-                      "-DEXE=$(cygpath -aw target/release/vrcx-0-native.exe)" \
+                      "-DEXE=$(cygpath -aw target/release-fast/vrcx-0-native.exe)" \
                       "-DOUTFILE=$(cygpath -aw target/installer)\\$INSTALLER" \
                       crates/native-app/installer/vrcx-0-syn.nsi
 

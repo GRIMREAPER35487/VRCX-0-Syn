@@ -286,7 +286,7 @@ impl Render for AboutDialog {
                             .text_size(px(36.))
                             .line_height(px(36.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child("VRCX-0"),
+                            .child("VRCX-0-Syn"),
                     )
                     .child(
                         div()
