@@ -1851,11 +1851,11 @@ function subMenu(ctx: Ctx, el: B.JSXElement): string {
     ctx.stats.elementsMapped += 3;
     const trigger = meaningful(el.children).find(
         (c): c is B.JSXElement =>
-            c.type === 'JSXElement' && /SubTrigger$/.test(elementName(c))
+            c.type === 'JSXElement' && elementName(c).endsWith('SubTrigger')
     );
     const content = meaningful(el.children).find(
         (c): c is B.JSXElement =>
-            c.type === 'JSXElement' && /SubContent$/.test(elementName(c))
+            c.type === 'JSXElement' && elementName(c).endsWith('SubContent')
     );
     const { label, icon } = trigger
         ? labelAndIcons(ctx, trigger)

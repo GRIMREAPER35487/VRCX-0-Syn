@@ -162,8 +162,10 @@ fn strip_dry_run(parameters: &mut Value) -> bool {
     removed
 }
 
+/// Sorted by name, so the order doesn't depend on whether serde_json keeps
+/// insertion order (`preserve_order` is on in some builds).
 pub(crate) fn approval_fields(arguments: &Map<String, Value>) -> Vec<AssistantApprovalField> {
-    arguments
+    let mut fields: Vec<AssistantApprovalField> = arguments
         .iter()
         .filter(|(name, value)| name.as_str() != DRY_RUN_ARGUMENT && !value.is_null())
         .map(|(name, value)| AssistantApprovalField {
@@ -173,7 +175,9 @@ pub(crate) fn approval_fields(arguments: &Map<String, Value>) -> Vec<AssistantAp
                 other => serde_json::to_string_pretty(other).unwrap_or_default(),
             },
         })
-        .collect()
+        .collect();
+    fields.sort_by(|left, right| left.name.cmp(&right.name));
+    fields
 }
 
 #[cfg(test)]

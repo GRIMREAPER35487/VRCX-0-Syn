@@ -678,10 +678,12 @@ fn blocking_tauri_commands_are_limited_to_the_main_thread_allowlist() {
         "app__get_clipboard",
         "app__get_linux_rendering",
         "app__get_sidebar_auto_hide",
+        "app__get_software_rendering",
         "app__language_changed",
         "app__open_devtools",
         "app__refresh_tray_menu",
         "app__set_linux_rendering",
+        "app__set_software_rendering",
         "app__set_taskbar_overlay_notification",
         "app__set_tray_icon_notification",
     ];
