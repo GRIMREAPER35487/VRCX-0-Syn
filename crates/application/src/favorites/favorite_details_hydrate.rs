@@ -246,6 +246,9 @@ impl FavoriteDetailsRuntime {
             .tasks
             .spawn_cancellable(move |stop_token| async move {
                 let _guard = runtime.inner.world_sync_gate.lock().await;
+                // A hydrate holding the gate first may have synced some of
+                // these tags while this task waited.
+                let group_tags = runtime.inner.world_cards.unsynced_tags(group_tags);
                 let deps = FavoriteDetailsHydrateDeps {
                     remote: runtime.inner.remote.as_ref(),
                     auth_scope: &runtime.inner.auth_scope,
