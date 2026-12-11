@@ -77,8 +77,8 @@ pub fn acquire() -> Option<()> {
     }
     #[cfg(not(windows))]
     {
-        let guard = single_instance()?;
-        GUARD.with(|slot| *slot.borrow_mut() = Some(Box::new(guard) as Box<dyn Any>));
+        single_instance()?;
+        GUARD.with(|slot| *slot.borrow_mut() = Some(Box::new(()) as Box<dyn Any>));
         Some(())
     }
 }
