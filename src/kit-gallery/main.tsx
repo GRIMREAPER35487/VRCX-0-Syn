@@ -202,6 +202,9 @@ function SideBySide() {
     return (
         <div className="flex h-full">
             {['light', 'dark'].map((mode) => (
+                // Dev-only gallery that embeds itself (same origin, needs its
+                // scripts and storage), so no sandbox.
+                // oxlint-disable-next-line react/iframe-missing-sandbox
                 <iframe
                     key={mode}
                     title={mode}

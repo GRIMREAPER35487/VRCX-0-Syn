@@ -81,7 +81,7 @@ pub(super) fn aggregate_instance_players(
             }
         }
     }
-    players.sort_by(|left, right| right.time.cmp(&left.time));
+    players.sort_by_key(|row| std::cmp::Reverse(row.time));
     players
 }
 

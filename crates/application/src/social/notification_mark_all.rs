@@ -6,6 +6,7 @@ use chrono::DateTime;
 use serde::Serialize;
 use serde_json::Value;
 use vrcx_0_contracts::notifications::NotificationListItemOutput;
+use vrcx_0_core::json::RawJson;
 
 use super::{NotificationMarkSeenBatchItem, NotificationTarget};
 
@@ -34,7 +35,7 @@ pub struct NotificationMarkAllSeenResult {
 #[derive(Clone, Debug)]
 pub struct NotificationDismiss {
     pub target: NotificationTarget,
-    pub response_data: Value,
+    pub response_data: RawJson,
     /// Unseen notifications fall back to "mark seen" if dismissing fails.
     pub unseen: bool,
 }
@@ -104,7 +105,7 @@ pub fn plan_mark_all_seen(
                     notification_type: row.r#type.clone(),
                     sender_user_id: row.sender_user_id.clone(),
                 },
-                response_data: response.get("data").cloned().unwrap_or(Value::Null),
+                response_data: RawJson(response.get("data").cloned().unwrap_or(Value::Null)),
                 unseen,
             }),
             None => plan.read.push(item),
@@ -181,7 +182,7 @@ mod tests {
             ["n1"]
         );
         assert!(plan.dismiss[0].unseen);
-        assert_eq!(plan.dismiss[0].response_data, json!("x"));
+        assert_eq!(plan.dismiss[0].response_data.0, json!("x"));
         assert_eq!(
             plan.read
                 .iter()

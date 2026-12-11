@@ -138,7 +138,7 @@ describe('recorder setup guide', () => {
         'opens the guide for the %s interface language as %s',
         (language, file) => {
             expect(offlineRecordGuideUrl(language)).toBe(
-                `https://github.com/Map1en/VRCX-0/blob/master/guides/${file}`
+                `https://github.com/GRIMREAPER35487/VRCX-0-Syn/blob/master/guides/${file}`
             );
         }
     );

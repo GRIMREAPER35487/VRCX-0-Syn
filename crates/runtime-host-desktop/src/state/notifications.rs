@@ -115,7 +115,7 @@ impl DesktopRuntimeHostState {
                     endpoint: String::new(),
                     target: dismiss.target.clone(),
                     response_type: "delete".to_string(),
-                    response_data: vrcx_0_core::json::RawJson(dismiss.response_data),
+                    response_data: dismiss.response_data,
                 })
                 .await;
             let failed = match outcome {

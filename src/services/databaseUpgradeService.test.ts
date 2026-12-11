@@ -592,7 +592,7 @@ describe('databaseUpgradeService', () => {
 
         expect(mocks.appAppUpdateInstallConfirm).not.toHaveBeenCalled();
         expect(mocks.openExternalLink).toHaveBeenCalledWith(
-            'https://github.com/Map1en/VRCX-0/releases'
+            'https://github.com/GRIMREAPER35487/VRCX-0-Syn/releases'
         );
         vi.unstubAllGlobals();
     });
@@ -615,7 +615,7 @@ describe('databaseUpgradeService', () => {
 
         expect(mocks.restartApplication).not.toHaveBeenCalled();
         expect(mocks.openExternalLink).toHaveBeenCalledWith(
-            'https://github.com/Map1en/VRCX-0/releases'
+            'https://github.com/GRIMREAPER35487/VRCX-0-Syn/releases'
         );
         vi.unstubAllGlobals();
     });
