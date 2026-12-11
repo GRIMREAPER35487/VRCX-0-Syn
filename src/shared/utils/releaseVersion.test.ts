@@ -13,6 +13,7 @@ describe('releaseVersion utilities', () => {
             minor: 0,
             patchNumber: 0,
             betaNumber: null,
+            synNumber: null,
             channel: 'stable',
             buildVersion: '1.0.0',
             canonicalVersion: '1.0.0',
@@ -43,6 +44,28 @@ describe('releaseVersion utilities', () => {
         expect(formatReleaseDisplayVersion('1.1.0-beta.12')).toBe(
             '1.1.0-beta.12'
         );
+    });
+
+    it('parses VRCX-0-Syn releases as stable, between beta and plain', () => {
+        expect(parseReleaseVersion('v2.36.0-syn.3')).toMatchObject({
+            betaNumber: null,
+            synNumber: 3,
+            channel: 'stable',
+            canonicalVersion: '2.36.0-syn.3'
+        });
+        expect(parseReleaseVersion('2.36.0-syn.0')).toBeNull();
+        expect(
+            compareReleaseVersions('2.36.0-syn.2', '2.36.0-syn.1')
+        ).toBeGreaterThan(0);
+        expect(
+            compareReleaseVersions('2.36.0-syn.1', '2.36.0-beta.9')
+        ).toBeGreaterThan(0);
+        expect(
+            compareReleaseVersions('2.36.0', '2.36.0-syn.9')
+        ).toBeGreaterThan(0);
+        expect(
+            compareReleaseVersions('2.37.0-syn.1', '2.36.0-syn.9')
+        ).toBeGreaterThan(0);
     });
 
     it('rejects unsupported prereleases, old date versions, and malformed values', () => {

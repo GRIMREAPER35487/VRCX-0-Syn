@@ -33,6 +33,8 @@ pub struct ReleaseVersion {
     pub minor: u32,
     pub patch: u32,
     pub beta: Option<u32>,
+    /// `-syn.N`: a VRCX-0-Syn release, stable channel.
+    pub syn: Option<u32>,
     pub channel: ReleaseChannel,
     pub canonical: String,
 }
@@ -53,13 +55,16 @@ fn plain_number(text: &str) -> Option<u32> {
     text.parse().ok()
 }
 
-/// `parseReleaseVersion`: `v?M.m.p` or `v?M.m.p-beta.N`.
+/// `parseReleaseVersion`: `v?M.m.p`, `v?M.m.p-beta.N` or `v?M.m.p-syn.N`.
 pub fn parse_release_version(version: &str) -> Option<ReleaseVersion> {
     let text = version.trim();
     let text = text.strip_prefix('v').unwrap_or(text);
-    let (core, beta) = match text.split_once("-beta.") {
-        Some((core, beta)) => (core, Some(beta)),
-        None => (text, None),
+    let (core, beta, syn) = if let Some((core, beta)) = text.split_once("-beta.") {
+        (core, Some(beta), None)
+    } else if let Some((core, syn)) = text.split_once("-syn.") {
+        (core, None, Some(syn))
+    } else {
+        (text, None, None)
     };
     let mut parts = core.split('.');
     let (major, minor, patch) = (parts.next()?, parts.next()?, parts.next()?);
@@ -75,22 +80,29 @@ pub fn parse_release_version(version: &str) -> Option<ReleaseVersion> {
         Some(text) => Some(plain_number(text)?),
         None => None,
     };
+    let syn = match syn {
+        Some(text) => Some(plain_number(text)?),
+        None => None,
+    };
     if !(1..=MAX_MAJOR_VERSION).contains(&major)
         || minor > MAX_MINOR_VERSION
         || patch > MAX_PATCH_VERSION
         || beta.is_some_and(|b| !(1..=MAX_BETA_VERSION).contains(&b))
+        || syn.is_some_and(|n| !(1..=MAX_BETA_VERSION).contains(&n))
     {
         return None;
     }
-    let canonical = match beta {
-        None => format!("{major}.{minor}.{patch}"),
-        Some(beta) => format!("{major}.{minor}.{patch}-beta.{beta}"),
+    let canonical = match (beta, syn) {
+        (Some(beta), _) => format!("{major}.{minor}.{patch}-beta.{beta}"),
+        (None, Some(syn)) => format!("{major}.{minor}.{patch}-syn.{syn}"),
+        (None, None) => format!("{major}.{minor}.{patch}"),
     };
     Some(ReleaseVersion {
         major,
         minor,
         patch,
         beta,
+        syn,
         channel: if beta.is_none() {
             ReleaseChannel::Stable
         } else {
@@ -118,14 +130,21 @@ pub fn compare_release_versions(left: &str, right: &str) -> Ordering {
         (None, None) => Ordering::Equal,
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
-        (Some(l), Some(r)) => (l.major, l.minor, l.patch)
-            .cmp(&(r.major, r.minor, r.patch))
-            .then_with(|| match (l.beta, r.beta) {
-                (None, None) => Ordering::Equal,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(_), None) => Ordering::Less,
-                (Some(l), Some(r)) => l.cmp(&r),
-            }),
+        (Some(l), Some(r)) => (l.major, l.minor, l.patch, pre_rank(&l)).cmp(&(
+            r.major,
+            r.minor,
+            r.patch,
+            pre_rank(&r),
+        )),
+    }
+}
+
+/// Semver order within one `M.m.p`: `-beta.N` < `-syn.N` < plain.
+fn pre_rank(version: &ReleaseVersion) -> (u8, u32) {
+    match (version.beta, version.syn) {
+        (Some(beta), _) => (0, beta),
+        (None, Some(syn)) => (1, syn),
+        (None, None) => (2, 0),
     }
 }
 
@@ -820,6 +839,19 @@ mod tests {
             release_channel_for_version("2.1.0"),
             Some(ReleaseChannel::Stable)
         );
+        let syn = parse_release_version("v2.36.0-syn.3").unwrap();
+        assert_eq!((syn.beta, syn.syn), (None, Some(3)));
+        assert_eq!(syn.channel, ReleaseChannel::Stable);
+        assert_eq!(syn.canonical, "2.36.0-syn.3");
+        assert!(parse_release_version("2.36.0-syn.0").is_none());
+        for (left, right) in [
+            ("2.36.0-syn.2", "2.36.0-syn.1"),
+            ("2.36.0-syn.1", "2.36.0-beta.9"),
+            ("2.36.0", "2.36.0-syn.9"),
+            ("2.37.0-syn.1", "2.36.0-syn.9"),
+        ] {
+            assert_eq!(compare_release_versions(left, right), Ordering::Greater);
+        }
     }
 
     #[test]

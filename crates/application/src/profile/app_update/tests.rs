@@ -379,6 +379,20 @@ fn parses_valid_release_versions() {
     let parsed = parse_release_version("v2.1.0-beta.12").expect("valid beta parses");
     assert_eq!(parsed.channel, AppUpdateChannel::Beta);
     assert_eq!(parsed.canonical_version, "2.1.0-beta.12");
+
+    let parsed = parse_release_version("v2.36.0-syn.1").expect("valid syn parses");
+    assert_eq!(parsed.channel, AppUpdateChannel::Stable);
+    assert_eq!(parsed.canonical_version, "2.36.0-syn.1");
+    assert!(parse_release_version("2.36.0-syn.0").is_none());
+    assert!(parse_release_version("2.36.0-syn").is_none());
+    assert_eq!(
+        compare_release_versions("2.36.0-syn.2", "2.36.0-syn.1"),
+        std::cmp::Ordering::Greater
+    );
+    assert_eq!(
+        compare_release_versions("2.37.0-syn.1", "2.36.0-syn.9"),
+        std::cmp::Ordering::Greater
+    );
 }
 
 #[test]

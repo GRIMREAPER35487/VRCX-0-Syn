@@ -23,8 +23,18 @@ pub(super) struct ParsedReleaseVersion {
 }
 
 fn has_supported_beta_prerelease(version: &Version) -> bool {
+    has_numbered_prerelease(version, "beta")
+}
+
+/// `-syn.N`: a VRCX-0-Syn release of upstream `M.m.p`, on the stable
+/// channel. Semver orders it after `-beta.N` and before plain `M.m.p`.
+fn has_supported_syn_prerelease(version: &Version) -> bool {
+    has_numbered_prerelease(version, "syn")
+}
+
+fn has_numbered_prerelease(version: &Version, tag: &str) -> bool {
     let mut identifiers = version.pre.as_str().split('.');
-    if identifiers.next() != Some("beta") {
+    if identifiers.next() != Some(tag) {
         return false;
     }
     let Some(number) = identifiers.next().and_then(|value| value.parse().ok()) else {
@@ -48,7 +58,7 @@ pub(super) fn parse_release_version(version: &str) -> Option<ParsedReleaseVersio
     {
         return None;
     }
-    let channel = if version.pre.is_empty() {
+    let channel = if version.pre.is_empty() || has_supported_syn_prerelease(&version) {
         AppUpdateChannel::Stable
     } else if has_supported_beta_prerelease(&version) {
         AppUpdateChannel::Beta
