@@ -181,6 +181,15 @@ describe('prepare-release-version', () => {
             prerelease: 'false',
             beta_number: ''
         });
+        expect(buildReleaseMeta('2.36.0-syn.1')).toEqual({
+            base_version: '2.36.0',
+            build_version: '2.36.0-syn.1',
+            channel: 'stable',
+            prerelease: 'false',
+            beta_number: '',
+            display_version: '2.36.0-syn.1',
+            tag: 'v2.36.0-syn.1'
+        });
         expect(() => buildReleaseMeta('2.31.4-preview.2')).toThrow(
             'Invalid release version: 2.31.4-preview.2'
         );

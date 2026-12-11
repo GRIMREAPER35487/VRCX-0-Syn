@@ -8,7 +8,7 @@ const VERSIONED_CRATES = [
     { manifest: 'crates/logger/Cargo.toml', lockName: 'vrcx-0-logger' }
 ];
 const RELEASE_VERSION_PATTERN =
-    /^v?(?<major>[1-9][0-9]{0,1})\.(?<minor>0|[1-9][0-9]{0,2})\.(?<patch>0|[1-9][0-9]{0,2})(?:-beta\.(?<beta>[1-9][0-9]{0,5}))?$/;
+    /^v?(?<major>[1-9][0-9]{0,1})\.(?<minor>0|[1-9][0-9]{0,2})\.(?<patch>0|[1-9][0-9]{0,2})(?:-beta\.(?<beta>[1-9][0-9]{0,5})|-syn\.(?<syn>[1-9][0-9]{0,5}))?$/;
 
 type ReleaseMeta = {
     base_version: string;

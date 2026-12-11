@@ -5,6 +5,8 @@ export interface ReleaseVersionInfo {
     minor: number;
     patchNumber: number;
     betaNumber: number | null;
+    /** `-syn.N`: a VRCX-0-Syn release, stable channel. */
+    synNumber: number | null;
     channel: ReleaseChannel;
     buildVersion: string;
     canonicalVersion: string;
@@ -16,7 +18,7 @@ const MAX_MINOR_VERSION = 999;
 const MAX_PATCH_VERSION = 999;
 const MAX_BETA_VERSION = 999999;
 const RELEASE_VERSION_PATTERN =
-    /^v?(?<major>[1-9][0-9]*)\.(?<minor>0|[1-9][0-9]*)\.(?<patch>0|[1-9][0-9]*)(?:-beta\.(?<beta>[1-9][0-9]*))?$/;
+    /^v?(?<major>[1-9][0-9]*)\.(?<minor>0|[1-9][0-9]*)\.(?<patch>0|[1-9][0-9]*)(?:-beta\.(?<beta>[1-9][0-9]*)|-syn\.(?<syn>[1-9][0-9]*))?$/;
 
 function isBoundedInteger(value: number, max: number): boolean {
     return Number.isInteger(value) && value >= 1 && value <= max;
@@ -26,17 +28,23 @@ function buildVersionInfo(
     major: number,
     minor: number,
     patch: number,
-    betaNumber: number | null
+    betaNumber: number | null,
+    synNumber: number | null = null
 ): ReleaseVersionInfo {
     const baseVersion = `${major}.${minor}.${patch}`;
     const canonicalVersion =
-        betaNumber === null ? baseVersion : `${baseVersion}-beta.${betaNumber}`;
+        betaNumber !== null
+            ? `${baseVersion}-beta.${betaNumber}`
+            : synNumber !== null
+              ? `${baseVersion}-syn.${synNumber}`
+              : baseVersion;
 
     return {
         major,
         minor,
         patchNumber: patch,
         betaNumber,
+        synNumber,
         channel: betaNumber === null ? 'stable' : 'beta',
         buildVersion: canonicalVersion,
         canonicalVersion,
@@ -59,6 +67,9 @@ export function parseReleaseVersion(
     const betaNumber = match.groups.beta
         ? Number.parseInt(match.groups.beta, 10)
         : null;
+    const synNumber = match.groups.syn
+        ? Number.parseInt(match.groups.syn, 10)
+        : null;
     if (
         !isBoundedInteger(major, MAX_MAJOR_VERSION) ||
         !Number.isInteger(minor) ||
@@ -67,12 +78,14 @@ export function parseReleaseVersion(
         !Number.isInteger(patch) ||
         patch < 0 ||
         patch > MAX_PATCH_VERSION ||
-        (betaNumber !== null && !isBoundedInteger(betaNumber, MAX_BETA_VERSION))
+        (betaNumber !== null &&
+            !isBoundedInteger(betaNumber, MAX_BETA_VERSION)) ||
+        (synNumber !== null && !isBoundedInteger(synNumber, MAX_BETA_VERSION))
     ) {
         return null;
     }
 
-    return buildVersionInfo(major, minor, patch, betaNumber);
+    return buildVersionInfo(major, minor, patch, betaNumber, synNumber);
 }
 
 export function formatReleaseDisplayVersion(version: string): string {
@@ -111,11 +124,18 @@ export function compareReleaseVersions(
     if (coreComparison !== 0) {
         return coreComparison;
     }
-    if (parsedLeft.betaNumber === null) {
-        return parsedRight.betaNumber === null ? 0 : 1;
+    const [leftRank, leftNumber] = preRank(parsedLeft);
+    const [rightRank, rightNumber] = preRank(parsedRight);
+    return leftRank - rightRank || leftNumber - rightNumber;
+}
+
+/** Semver order within one `M.m.p`: `-beta.N` < `-syn.N` < plain. */
+function preRank(version: ReleaseVersionInfo): [number, number] {
+    if (version.betaNumber !== null) {
+        return [0, version.betaNumber];
     }
-    if (parsedRight.betaNumber === null) {
-        return -1;
+    if ((version.synNumber ?? null) !== null) {
+        return [1, version.synNumber as number];
     }
-    return parsedLeft.betaNumber - parsedRight.betaNumber;
+    return [2, 0];
 }
