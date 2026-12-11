@@ -187,7 +187,7 @@ function ToastPage() {
             actionProps: { children: 'View' },
             data: { closeButton: true }
         });
-        return () => toasts.closeAll?.();
+        return () => toasts.close();
     }, []);
     return <ToastProvider position="bottom-right" toastManager={toasts} />;
 }
