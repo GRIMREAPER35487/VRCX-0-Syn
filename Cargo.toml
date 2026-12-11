@@ -148,7 +148,8 @@ strip = true
 
 # Release-like builds for local testing and memory measurements: same
 # optimisation level, but thin LTO across 16 codegen units uses every core
-# and rebuilds incrementally. Ship with `release`, not this.
+# and rebuilds incrementally. The Windows release workflow
+# (release-windows.yml) ships this profile too, for build time.
 # cargo build --profile release-fast -p vrcx-0-native-app
 [profile.release-fast]
 inherits = "release"

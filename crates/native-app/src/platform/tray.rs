@@ -21,8 +21,8 @@ use vrcx_0_runtime_host_desktop::{DesktopRuntimeHostState, PrivacyLockOutcome};
 use super::{window_control, Ctx};
 
 /// The tray's tooltip (`apply_tray_tooltip`).
-pub const TOOLTIP: &str = "VRCX-0";
-pub const TOOLTIP_NOTIFY: &str = "VRCX-0 (new notification)";
+pub const TOOLTIP: &str = "VRCX-0-Syn";
+pub const TOOLTIP_NOTIFY: &str = "VRCX-0-Syn (new notification)";
 
 /// `apply_tray_tooltip`: the base tooltip, with `" — {label}"` appended while
 /// the realtime connection is interrupted (`reconnecting` is the localized
@@ -854,15 +854,15 @@ mod tests {
 
     #[test]
     fn tooltip_appends_the_reconnecting_label() {
-        assert_eq!(tooltip_text(false, None), "VRCX-0");
-        assert_eq!(tooltip_text(true, None), "VRCX-0 (new notification)");
+        assert_eq!(tooltip_text(false, None), "VRCX-0-Syn");
+        assert_eq!(tooltip_text(true, None), "VRCX-0-Syn (new notification)");
         assert_eq!(
             tooltip_text(false, Some("Reconnecting")),
-            "VRCX-0 — Reconnecting"
+            "VRCX-0-Syn — Reconnecting"
         );
         assert_eq!(
             tooltip_text(true, Some("Reconnecting")),
-            "VRCX-0 (new notification) — Reconnecting"
+            "VRCX-0-Syn (new notification) — Reconnecting"
         );
         assert!(!realtime_reconnecting_label("en").is_empty());
     }

@@ -1,3 +1,5 @@
+// Release builds are a GUI program: no console window beside the app.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! VRCX-0 with a native (GPUI) UI: the desktop runtime from `src-tauri`
 //! without the WebView, and the screens rebuilt from `native-kit`.
 //!
@@ -159,7 +161,7 @@ fn main() {
                             show: false,
                             window_bounds: Some(restore.unwrap_or(WindowBounds::Windowed(bounds))),
                             titlebar: Some(TitlebarOptions {
-                                title: Some("VRCX-0".into()),
+                                title: Some("VRCX-0-Syn".into()),
                                 appears_transparent: true,
                                 ..Default::default()
                             }),
