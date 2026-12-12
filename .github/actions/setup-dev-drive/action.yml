@@ -1,0 +1,49 @@
+name: Setup Dev Drive
+description: >-
+    Create a ReFS Dev Drive (R:), copy the checkout onto it and export
+    DEV_DRIVE_WORKSPACE. Cargo is much faster there than on NTFS. Windows only.
+    Done with diskpart instead of a marketplace action: the repository only
+    allows listed actions.
+
+inputs:
+    size-mb:
+        description: Maximum size of the (expandable) virtual disk, in MB.
+        required: false
+        default: '40960'
+
+runs:
+    using: composite
+    steps:
+        - name: Create the Dev Drive
+          shell: pwsh
+          env:
+              SIZE_MB: ${{ inputs.size-mb }}
+          run: |
+              $ErrorActionPreference = 'Stop'
+              $vhd = Join-Path $env:RUNNER_TEMP 'dev_drive.vhdx'
+              $commands = @(
+                  "create vdisk file=`"$vhd`" maximum=$env:SIZE_MB type=expandable",
+                  "select vdisk file=`"$vhd`"",
+                  'attach vdisk',
+                  'create partition primary',
+                  'assign letter=R'
+              )
+              $script = Join-Path $env:RUNNER_TEMP 'dev_drive.txt'
+              Set-Content -Path $script -Value $commands -Encoding ascii
+              diskpart /s $script
+              if ($LASTEXITCODE -ne 0) { throw "diskpart failed ($LASTEXITCODE)" }
+              try {
+                  Format-Volume -DriveLetter R -FileSystem ReFS -DevDrive -NewFileSystemLabel DevDrive -Confirm:$false -Force | Out-Null
+              } catch {
+                  Write-Host "Dev Drive formatting unavailable ($_); using plain ReFS."
+                  Format-Volume -DriveLetter R -FileSystem ReFS -NewFileSystemLabel DevDrive -Confirm:$false -Force | Out-Null
+              }
+              Get-Volume -DriveLetter R | Format-List DriveLetter, FileSystem, Size
+
+        - name: Copy the checkout onto it
+          shell: pwsh
+          run: |
+              robocopy $env:GITHUB_WORKSPACE 'R:\w' /E /MT:16 /NFL /NDL /NJH /NJS /NP
+              if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+              "DEV_DRIVE_WORKSPACE=R:\w" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+              exit 0
