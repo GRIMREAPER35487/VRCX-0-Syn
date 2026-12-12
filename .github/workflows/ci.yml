@@ -172,10 +172,6 @@ jobs:
                       os: macos-latest
                       rust_target: aarch64-apple-darwin
                       cache_key: ci-macos-aarch64
-                    - label: macOS Intel
-                      os: macos-latest
-                      rust_target: x86_64-apple-darwin
-                      cache_key: ci-macos-x86_64
         steps:
             - uses: actions/checkout@v7
             - uses: ./.github/actions/setup-linux-tauri
