@@ -19,6 +19,11 @@ use vrcx_0_runtime_host_desktop::{
 /// A runtime event: its name and JSON payload, as the WebView receives it.
 pub type Event = (String, Value);
 
+/// Boxed work for the runtime's blocking pool (see `Backend::spawn_blocking_job`).
+type HostJob = Box<dyn FnOnce(&DesktopRuntimeHostState) + Send>;
+/// A boxed task for the runtime (see `Backend::spawn_task`).
+type HostTask = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
 /// The running backend. Cheap to clone.
 #[derive(Clone)]
 pub struct Backend {
@@ -113,15 +118,17 @@ impl Backend {
     }
 
     /// Runs `f` on the runtime (blocking calls go to its blocking pool) and
-    /// resolves with its result; await it from GPUI.
+    /// resolves with its result; await it from GPUI. `None` if `f` panicked.
     pub fn call<T, F>(&self, f: F) -> impl Future<Output = Option<T>>
     where
         T: Send + 'static,
         F: FnOnce(&DesktopRuntimeHostState) -> T + Send + 'static,
     {
-        let host = self.host.clone();
-        let task = self.runtime.spawn_blocking(move || f(&host));
-        async move { task.await.ok() }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.spawn_blocking_job(Box::new(move |host| {
+            let _ = tx.send(f(host));
+        }));
+        async move { rx.await.ok() }
     }
 
     /// Runs `f` on the runtime without waiting for it (a write whose result
@@ -131,22 +138,39 @@ impl Backend {
         T: Send + 'static,
         F: FnOnce(&DesktopRuntimeHostState) -> T + Send + 'static,
     {
-        let host = self.host.clone();
-        drop(self.runtime.spawn_blocking(move || {
-            f(&host);
+        self.spawn_blocking_job(Box::new(move |host| {
+            f(host);
         }));
     }
 
-    /// Runs an async call on the runtime; await it from GPUI.
+    /// Runs an async call on the runtime; await it from GPUI. `None` if it
+    /// panicked.
     pub fn call_async<T, F, Fut>(&self, f: F) -> impl Future<Output = Option<T>>
     where
         T: Send + 'static,
         F: FnOnce(Arc<DesktopRuntimeHostState>) -> Fut + Send + 'static,
         Fut: Future<Output = T> + Send + 'static,
     {
+        let (tx, rx) = tokio::sync::oneshot::channel();
         let host = self.host.clone();
-        let task = self.runtime.spawn(async move { f(host).await });
-        async move { task.await.ok() }
+        self.spawn_task(Box::pin(async move {
+            let _ = tx.send(f(host).await);
+        }));
+        async move { rx.await.ok() }
+    }
+
+    // `call`, `fire` and `call_async` hand tokio boxed work through these two
+    // non-generic functions, so tokio's task machinery (harness, waker,
+    // unwinding, per scheduler) is compiled once instead of once per call
+    // site (~1,200 sites). The result comes back on a oneshot channel; a
+    // panic drops the sender, which resolves the caller with `None`.
+    fn spawn_blocking_job(&self, job: HostJob) {
+        let host = self.host.clone();
+        drop(self.runtime.spawn_blocking(move || job(&host)));
+    }
+
+    fn spawn_task(&self, task: HostTask) {
+        drop(self.runtime.spawn(task));
     }
 }
 
