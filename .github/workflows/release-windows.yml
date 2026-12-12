@@ -88,12 +88,30 @@ jobs:
         steps:
             - uses: actions/checkout@v7
 
+            # Build speed. Hosted runners have 4 cores and NTFS is slow with
+            # cargo's many small files, so the build runs on a copy of the
+            # checkout on a ReFS Dev Drive. CI's "Warm Release Cache" job does
+            # the same on every master push, so this build starts warm; keep
+            # the two in step (same drive, cache key and build command).
+            - uses: samypr100/setup-dev-drive@v4
+              with:
+                  drive-size: 40GB
+                  workspace-copy: true
+
+            # Real-time scanning re-reads every file cargo writes. The runner is
+            # thrown away after the job; usually already off on hosted images.
+            - name: Turn off Defender real-time scanning
+              shell: pwsh
+              run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+
             - uses: ./.github/actions/setup-rust
               with:
                   cache-key: release-windows-native
                   save-cache: 'true'
+                  workspace: ${{ env.DEV_DRIVE_WORKSPACE }}
 
             # npm ci: the Tauri CLI signs the installer; node runs the scripts.
+            # Runs in the original checkout; only cargo and NSIS use the copy.
             - uses: ./.github/actions/setup-node
 
             - name: Check the updater key is set
@@ -105,11 +123,23 @@ jobs:
                       exit 1
                   fi
 
+            - name: Locate the build output
+              run: echo "OUT=$(cygpath -u "$DEV_DRIVE_WORKSPACE")/target" >> "$GITHUB_ENV"
+
             # release-fast: release optimisation with thin LTO over 16 codegen
             # units, several times faster to build than `release` for a
-            # slightly larger exe.
+            # slightly larger exe. --timings writes the per-crate build chart
+            # (uploaded below as cargo-timings).
             - name: Build the native app
-              run: cargo build --locked --profile release-fast -p vrcx-0-native-app
+              working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+              run: cargo build --locked --profile release-fast -p vrcx-0-native-app --timings
+
+            - uses: actions/upload-artifact@v7
+              if: always()
+              with:
+                  name: cargo-timings
+                  path: ${{ env.DEV_DRIVE_WORKSPACE }}/target/cargo-timings/cargo-timing.html
+                  if-no-files-found: ignore
 
             - name: Install NSIS
               run: |
@@ -122,11 +152,11 @@ jobs:
 
             - name: Build the installer
               run: |
-                  mkdir -p target/installer
+                  mkdir -p "$OUT/installer"
                   makensis -V2 \
                       "-DVERSION=$VERSION" \
-                      "-DEXE=$(cygpath -aw target/release-fast/vrcx-0-native.exe)" \
-                      "-DOUTFILE=$(cygpath -aw target/installer)\\$INSTALLER" \
+                      "-DEXE=$(cygpath -aw "$OUT/release-fast/vrcx-0-native.exe")" \
+                      "-DOUTFILE=$(cygpath -aw "$OUT/installer")\\$INSTALLER" \
                       crates/native-app/installer/vrcx-0-syn.nsi
 
             - name: Sign the installer for the updater
@@ -134,10 +164,10 @@ jobs:
                   TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY }}
                   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY_PASSWORD }}
               run: |
-                  node node_modules/@tauri-apps/cli/tauri.js signer sign "target/installer/$INSTALLER"
+                  node node_modules/@tauri-apps/cli/tauri.js signer sign "$OUT/installer/$INSTALLER"
                   node scripts/verify-updater-signature.ts \
-                      --file "target/installer/$INSTALLER" \
-                      --signature-file "target/installer/$INSTALLER.sig" \
+                      --file "$OUT/installer/$INSTALLER" \
+                      --signature-file "$OUT/installer/$INSTALLER.sig" \
                       --config src-tauri/tauri.conf.json \
                       --also-in crates/native-app/src/platform/updater.rs
 
@@ -148,16 +178,16 @@ jobs:
                       --tag "$TAG" \
                       --target windows-x86_64-native-stable \
                       --asset-name "$INSTALLER" \
-                      --signature-file "target/installer/$INSTALLER.sig" \
-                      --out target/installer/latest_windows.json
-                  cat target/installer/latest_windows.json
+                      --signature-file "$OUT/installer/$INSTALLER.sig" \
+                      --out "$OUT/installer/latest_windows.json"
+                  cat "$OUT/installer/latest_windows.json"
 
             - uses: actions/upload-artifact@v7
               with:
                   name: release-windows-native
                   path: |
-                      target/installer/*.exe
-                      target/installer/latest_windows.json
+                      ${{ env.DEV_DRIVE_WORKSPACE }}/target/installer/*.exe
+                      ${{ env.DEV_DRIVE_WORKSPACE }}/target/installer/latest_windows.json
                   if-no-files-found: error
 
     publish-draft:

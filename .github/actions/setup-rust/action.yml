@@ -17,6 +17,10 @@ inputs:
         description: Whether this job owns saving the cache.
         required: false
         default: 'false'
+    workspace:
+        description: Cargo workspace to cache (its `target` folder), when not the checkout.
+        required: false
+        default: '.'
 
 runs:
     using: composite
@@ -34,6 +38,6 @@ runs:
           shell: bash
         - uses: Swatinem/rust-cache@v2
           with:
-              workspaces: . -> target
+              workspaces: ${{ inputs.workspace }} -> target
               shared-key: ${{ inputs.cache-key }}
               save-if: ${{ inputs.save-cache == 'true' }}
