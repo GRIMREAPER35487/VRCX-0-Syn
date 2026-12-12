@@ -347,6 +347,37 @@ jobs:
                   git commit -q -m "chore(badge): coverage"
                   git push -q -f "$repo_url" badge-data
 
+    release-cache:
+        # Builds what Release (Windows) builds, the same way, so a release
+        # starts from a warm dependency cache instead of compiling ~880 crates
+        # from scratch. Master pushes only; not part of CI Success. Keep the
+        # drive, cache key and build command in step with release-windows.yml.
+        name: Warm Release Cache
+        runs-on: windows-latest
+        timeout-minutes: 90
+        needs: changes
+        if: github.ref == 'refs/heads/master' && github.event_name == 'push' && needs.changes.outputs.rust == 'true'
+        defaults:
+            run:
+                shell: bash
+        steps:
+            - uses: actions/checkout@v7
+            - uses: samypr100/setup-dev-drive@v4
+              with:
+                  drive-size: 40GB
+                  workspace-copy: true
+            - name: Turn off Defender real-time scanning
+              shell: pwsh
+              run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue
+            - uses: ./.github/actions/setup-rust
+              with:
+                  cache-key: release-windows-native
+                  save-cache: 'true'
+                  workspace: ${{ env.DEV_DRIVE_WORKSPACE }}
+            - name: Build the native app
+              working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+              run: cargo build --locked --profile release-fast -p vrcx-0-native-app
+
     ci-success:
         name: CI Success
         runs-on: ubuntu-latest
