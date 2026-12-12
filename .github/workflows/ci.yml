@@ -54,6 +54,7 @@ jobs:
                       rust:
                         - '.cargo/**'
                         - '.github/actions/setup-linux-tauri/**'
+                        - '.github/actions/setup-dev-drive/**'
                         - '.github/actions/setup-rust/**'
                         - '.github/workflows/ci.yml'
                         - 'Cargo.lock'
@@ -362,10 +363,7 @@ jobs:
                 shell: bash
         steps:
             - uses: actions/checkout@v7
-            - uses: samypr100/setup-dev-drive@v4
-              with:
-                  drive-size: 40GB
-                  workspace-copy: true
+            - uses: ./.github/actions/setup-dev-drive
             - name: Turn off Defender real-time scanning
               shell: pwsh
               run: Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction SilentlyContinue

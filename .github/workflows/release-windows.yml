@@ -93,10 +93,7 @@ jobs:
             # checkout on a ReFS Dev Drive. CI's "Warm Release Cache" job does
             # the same on every master push, so this build starts warm; keep
             # the two in step (same drive, cache key and build command).
-            - uses: samypr100/setup-dev-drive@v4
-              with:
-                  drive-size: 40GB
-                  workspace-copy: true
+            - uses: ./.github/actions/setup-dev-drive
 
             # Real-time scanning re-reads every file cargo writes. The runner is
             # thrown away after the job; usually already off on hosted images.
