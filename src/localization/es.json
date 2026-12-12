@@ -1002,6 +1002,8 @@
         "settings": "Ajustes",
         "expand_nav": "Expandir navegación",
         "collapse_nav": "Contraer navegación",
+        "pin_nav": "Fijar navegación",
+        "unpin_nav": "Desfijar navegación",
         "toggle_theme": "Alternar tema"
     },
     "nav_menu": {
@@ -1010,6 +1012,7 @@
         "update_downloading": "Descargando",
         "update_downloaded": "Reiniciar",
         "mark_all_read": "Marcar todo como leído",
+        "peek_on_hover": "Expandir al pasar el cursor cuando está contraída",
         "edit_dashboard": "Editar panel",
         "delete_dashboard": "Eliminar panel",
         "custom_nav": {
@@ -1408,6 +1411,7 @@
             "marking_all_read": "Marcando como leídas…",
             "mark_read_failed": "No se sincronizó con VRChat",
             "mark_as_read": "Marcar como leído",
+            "clear": "Quitar",
             "more_actions": "Más acciones",
             "join_now": "Unirse ahora",
             "group_action": "Requiere acción",
@@ -3169,7 +3173,12 @@
                 "interaction": {
                     "header": "Interacción",
                     "auto_decline_friend_requests": "Rechazar automáticamente solicitudes de amistad de personas que no conoces",
-                    "auto_decline_friend_requests_description": "Rechaza una solicitud de amistad cuando el registro del juego de VRCX-0 no tiene constancia de que hayas coincidido en una instancia con quien la envía. Los encuentros anteriores a usar VRCX-0 o con el registro del juego desactivado no quedan guardados, así que alguien a quien sí conoces podría ser rechazado."
+                    "auto_decline_friend_requests_description": "Rechaza una solicitud de amistad cuando el registro del juego de VRCX-0 no tiene constancia de que hayas coincidido en una instancia con quien la envía. Los encuentros anteriores a usar VRCX-0 o con el registro del juego desactivado no quedan guardados, así que alguien a quien sí conoces podría ser rechazado.",
+                    "auto_decline_group_invites": "Rechazar automáticamente invitaciones a grupos",
+                    "auto_decline_group_invites_description": "Rechaza las invitaciones a grupos en cuanto llegan, igual que pulsar Rechazar en VRChat. Las invitaciones recibidas mientras VRCX-0 no está abierto no se tocan.",
+                    "auto_decline_group_invites_off": "Desactivado",
+                    "auto_decline_group_invites_non_friends": "De quienes no son amigos",
+                    "auto_decline_group_invites_everyone": "De todos"
                 },
                 "favorites": {
                     "header": "Favoritos"
@@ -3249,7 +3258,11 @@
             "interface": {
                 "navigation": {
                     "header": "Navegación",
-                    "show_new_dashboard_button": "Mostrar el botón de nuevo panel"
+                    "show_new_dashboard_button": "Mostrar el botón de nuevo panel",
+                    "collapse_mode": "Navegación contraída",
+                    "collapse_mode_hover": "Expandir al pasar el cursor",
+                    "collapse_mode_icons": "Solo iconos",
+                    "collapse_mode_description": "Expandir al pasar el cursor: al dejar el cursor sobre la barra de iconos se muestra la navegación completa, y el botón inferior la fija o la desfija. Solo iconos: solo se muestran los iconos, y el botón inferior expande o contrae la navegación."
                 },
                 "lists_tables": {
                     "header": "Listas y tablas"
@@ -4648,16 +4661,28 @@
             "title": "Mis grupos",
             "description": "Gestiona los grupos a los que te has unido: su orden en el juego, quién los ve en tu perfil y cuáles abandonar.",
             "group_count": "{count} grupo(s)",
-            "edit_mode": "Editar",
-            "exit_edit_mode": "Listo",
+            "group_by": "Agrupar por",
+            "group_by_ownership": "Propios / unidos",
+            "group_by_visibility": "Por visibilidad",
+            "reorder_mode": "Ordenar",
+            "reorder_done": "Listo",
+            "reorder_title": "Orden en el juego",
             "section_own": "Grupos propios",
             "section_joined": "Grupos a los que te uniste",
+            "section_visible": "Visibles para todos",
+            "section_friends": "Visibles para amigos",
+            "section_hidden": "Ocultos",
             "section_pending": "Invitaciones y solicitudes",
             "section_blocked": "Grupos bloqueados",
-            "order_hint": "Arrastra los grupos para definir el orden en que aparecen en VRChat.",
+            "order_hint": "Arrastra los grupos o muévelos al principio o al final. Los cambios se guardan al pulsar Listo.",
+            "order_search_hint": "Mientras buscas, solo puedes mover grupos al principio o al final.",
+            "move_to_top": "Mover al principio",
+            "move_to_bottom": "Mover al final",
+            "drag_handle": "Arrastra para mover {name}",
             "order_game_running": "VRChat está en ejecución. Los cambios de orden pueden sobrescribirse al cerrar el juego.",
             "order_unavailable": "No se puede cambiar el orden de los grupos: {reason}",
             "order_unavailable_reason_fallback": "No se pueden leer las preferencias de VRChat en este sistema.",
+            "order_load_failed": "No se pudo leer el orden de los grupos en el juego.",
             "order_save_failed": "No se pudo guardar el orden de los grupos en el juego.",
             "row_actions": "Acciones del grupo",
             "leave": "Abandonar",
@@ -4690,7 +4715,8 @@
         "alertdialog": {
             "ok": "Aceptar",
             "cancel": "Cancelar",
-            "confirm": "Confirmar"
+            "confirm": "Confirmar",
+            "details": "Detalles"
         },
         "app_launcher": {
             "header": "Lanzador de apps",
@@ -6376,6 +6402,21 @@
             "loading_gallery_description": "Leyendo la lista de capturas indexadas.",
             "gallery_load_failed": "No se pudo cargar la galería de capturas",
             "scan_failed": "No se pudo escanear la biblioteca de capturas",
+            "external_directories": {
+                "title": "Carpetas externas",
+                "on_demand_hint": "Si la carpeta se sincroniza con OneDrive u otro servicio en la nube, el escaneo descargará todas sus fotos a este equipo.",
+                "overlaps_primary": "Se superpone con la carpeta de fotos de VRChat; no se usa",
+                "offline": "Sin conexión",
+                "remove_directory": "Quitar {{path}} de la biblioteca de capturas",
+                "remove": "Quitar",
+                "scan_running": "Espera a que termine el escaneo de capturas.",
+                "add": "Añadir carpeta",
+                "overlaps": "Elige una carpeta que no esté dentro de una carpeta de capturas existente ni la contenga.",
+                "unavailable": "No se puede acceder a la carpeta seleccionada.",
+                "failed": "No se pudieron actualizar las carpetas externas.",
+                "original_unavailable": "La carpeta está sin conexión. La foto original no está disponible.",
+                "badge": "Externa"
+            },
             "thumbnail_failed": "Miniatura no disponible",
             "hide_details": "Ocultar información",
             "show_details": "Mostrar información",
@@ -7985,8 +8026,10 @@
     "repository": {
         "sqlite_repository": {
             "modal": {
-                "please_repair_or_delete_your_database_file_by_fo": "Repara o elimina el archivo de tu base de datos siguiendo las instrucciones de reparación de la base de datos de VRCX-0",
-                "your_database_is_corrupted": "Tu base de datos está dañada",
+                "database_corrupted_title": "Error al leer la base de datos",
+                "database_corrupted_description": "VRCX-0 no pudo leer parte de su base de datos. Si todo parece normal, puedes seguir usándolo, pero haz una copia de seguridad ahora. Si vuelve a ocurrir, envíanos los detalles de abajo.",
+                "open_backup_tools": "Abrir copias de seguridad",
+                "not_now": "Ahora no",
                 "disk_full_description": "El disco que contiene la base de datos está lleno",
                 "disk_full_title": "El disco que contiene la base de datos está lleno",
                 "database_locked_description": "Cierra otras aplicaciones que puedan estar usando el archivo de la base de datos",

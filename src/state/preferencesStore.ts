@@ -39,6 +39,10 @@ const HMD_NOTIFICATION_POSITIONS = ['top', 'center', 'bottom'] as const;
 export type HmdNotificationPositionPreference =
     (typeof HMD_NOTIFICATION_POSITIONS)[number];
 export type HmdNotificationStylePreference = 'standard' | 'compact';
+export type GroupInviteAutoDeclinePreference =
+    | 'Off'
+    | 'NonFriends'
+    | 'Everyone';
 export type TrustColorKey = keyof typeof TRUST_COLOR_DEFAULTS;
 export type DiscordPreferenceKey =
     | 'discordActive'
@@ -140,6 +144,12 @@ export function normalizeTranslationApiType(
     return value === 'openai' || value === 'deepl' ? value : 'google';
 }
 
+export function normalizeGroupInviteAutoDecline(
+    value: unknown
+): GroupInviteAutoDeclinePreference {
+    return value === 'NonFriends' || value === 'Everyone' ? value : 'Off';
+}
+
 export function normalizeTablePageSizes(value: unknown): number[] {
     const source: readonly unknown[] = Array.isArray(value)
         ? value
@@ -237,8 +247,10 @@ export const DEFAULT_PREFERENCES: PreferencesSnapshot = Object.freeze({
     ctrlWheelZoom: false,
     accessibleStatusIndicators: false,
     showNewDashboardButton: true,
+    navPeekOnHover: true,
     recentActionCooldownEnabled: false,
     autoDeclineFriendRequests: false,
+    autoDeclineGroupInvites: 'Off',
     recentActionCooldownMinutes: 60,
     screenshotHelper: true,
     screenshotHelperModifyFilename: false,
@@ -286,6 +298,7 @@ export const DEFAULT_PREFERENCES: PreferencesSnapshot = Object.freeze({
     afkDesktopToast: false,
     overlayToast: 'Game Running',
     desktopNotificationSound: false,
+    queueReadySoundFollowsNotificationSound: true,
     desktopNotificationAvatars: true,
     notificationDoNotDisturbEndOnGameStart: true,
     busyStatusDoNotDisturb: true,

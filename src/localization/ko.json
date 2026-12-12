@@ -1001,6 +1001,8 @@
         "settings": "설정",
         "expand_nav": "내비게이션 펼치기",
         "collapse_nav": "내비게이션 접기",
+        "pin_nav": "내비게이션 고정",
+        "unpin_nav": "내비게이션 고정 해제",
         "toggle_theme": "테마 전환"
     },
     "nav_menu": {
@@ -1009,6 +1011,7 @@
         "update_downloading": "다운로드 중",
         "update_downloaded": "다시 시작",
         "mark_all_read": "모두 읽음으로 표시",
+        "peek_on_hover": "접혀 있을 때 마우스를 올리면 펼치기",
         "edit_dashboard": "대시보드 편집",
         "delete_dashboard": "대시보드 삭제",
         "custom_nav": {
@@ -1342,6 +1345,7 @@
             "marking_all_read": "읽음으로 표시하는 중…",
             "mark_read_failed": "VRChat에 동기화하지 못함",
             "mark_as_read": "읽음으로 표시",
+            "clear": "지우기",
             "more_actions": "추가 작업",
             "join_now": "지금 참가",
             "group_action": "처리 필요",
@@ -3095,7 +3099,12 @@
                 "interaction": {
                     "header": "상호작용",
                     "auto_decline_friend_requests": "만난 적 없는 사람의 친구 요청 자동 거절",
-                    "auto_decline_friend_requests_description": "VRCX-0 게임 로그에 상대와 같은 인스턴스에 있었던 기록이 없으면 친구 요청을 자동으로 거절합니다. VRCX-0을 쓰기 전이나 게임 로그를 꺼 둔 동안의 만남은 기록되지 않으므로, 만난 적이 있는 사람도 거절될 수 있습니다."
+                    "auto_decline_friend_requests_description": "VRCX-0 게임 로그에 상대와 같은 인스턴스에 있었던 기록이 없으면 친구 요청을 자동으로 거절합니다. VRCX-0을 쓰기 전이나 게임 로그를 꺼 둔 동안의 만남은 기록되지 않으므로, 만난 적이 있는 사람도 거절될 수 있습니다.",
+                    "auto_decline_group_invites": "그룹 초대 자동 거절",
+                    "auto_decline_group_invites_description": "그룹 초대가 오면 자동으로 거절합니다. VRChat에서 거절을 누른 것과 같습니다. VRCX-0이 실행 중이 아닐 때 받은 초대는 그대로 둡니다.",
+                    "auto_decline_group_invites_off": "끄기",
+                    "auto_decline_group_invites_non_friends": "친구가 아닌 사람의 초대",
+                    "auto_decline_group_invites_everyone": "모든 사람의 초대"
                 },
                 "favorites": {
                     "header": "즐겨찾기"
@@ -3175,7 +3184,11 @@
             "interface": {
                 "navigation": {
                     "header": "내비게이션",
-                    "show_new_dashboard_button": "새 대시보드 버튼 표시"
+                    "show_new_dashboard_button": "새 대시보드 버튼 표시",
+                    "collapse_mode": "내비게이션 접기 방식",
+                    "collapse_mode_hover": "마우스를 올리면 펼치기",
+                    "collapse_mode_icons": "아이콘만",
+                    "collapse_mode_description": "마우스를 올리면 펼치기: 아이콘 바에 마우스를 올려 두면 전체 내비게이션이 나타나고, 아래 버튼으로 고정하거나 고정을 해제합니다. 아이콘만: 아이콘만 표시하고, 아래 버튼으로 내비게이션을 펼치거나 접습니다."
                 },
                 "lists_tables": {
                     "header": "목록 및 테이블"
@@ -4570,16 +4583,28 @@
             "title": "내 그룹",
             "description": "가입한 그룹을 정리합니다. 게임 내 순서, 프로필 공개 범위, 탈퇴를 여기에서 변경할 수 있습니다.",
             "group_count": "그룹 {count}개",
-            "edit_mode": "편집",
-            "exit_edit_mode": "완료",
+            "group_by": "분류 기준",
+            "group_by_ownership": "소유·가입별",
+            "group_by_visibility": "공개 범위별",
+            "reorder_mode": "순서 변경",
+            "reorder_done": "완료",
+            "reorder_title": "게임 내 순서 설정",
             "section_own": "소유한 그룹",
             "section_joined": "가입한 그룹",
+            "section_visible": "모두에게 표시",
+            "section_friends": "친구에게 표시",
+            "section_hidden": "숨김",
             "section_pending": "초대 및 가입 요청",
             "section_blocked": "차단한 그룹",
-            "order_hint": "그룹을 드래그하여 VRChat에 표시되는 순서를 변경하세요.",
+            "order_hint": "그룹을 드래그하거나 맨 위, 맨 아래로 옮기세요. 완료를 누르면 저장됩니다.",
+            "order_search_hint": "검색 중에는 맨 위나 맨 아래로만 옮길 수 있습니다.",
+            "move_to_top": "맨 위로 이동",
+            "move_to_bottom": "맨 아래로 이동",
+            "drag_handle": "드래그해서 {name} 순서 변경",
             "order_game_running": "VRChat이 실행 중입니다. 순서 변경이 게임 종료 시 덮어써질 수 있습니다.",
             "order_unavailable": "그룹 순서를 변경할 수 없습니다: {reason}",
             "order_unavailable_reason_fallback": "이 환경에서는 VRChat 설정을 읽을 수 없습니다.",
+            "order_load_failed": "게임 내 그룹 순서를 불러오지 못했습니다.",
             "order_save_failed": "게임 내 그룹 순서를 저장하지 못했습니다.",
             "row_actions": "그룹 작업",
             "leave": "탈퇴",
@@ -4612,7 +4637,8 @@
         "alertdialog": {
             "ok": "확인",
             "cancel": "취소",
-            "confirm": "확인"
+            "confirm": "확인",
+            "details": "세부 정보"
         },
         "app_launcher": {
             "header": "앱 런처",
@@ -6285,6 +6311,21 @@
             "loading_gallery_description": "색인이 생성된 스크린샷 목록을 읽는 중입니다.",
             "gallery_load_failed": "스크린샷 갤러리를 불러오지 못했습니다.",
             "scan_failed": "스크린샷 라이브러리를 스캔하지 못했습니다.",
+            "external_directories": {
+                "title": "외부 폴더",
+                "on_demand_hint": "OneDrive 등 클라우드 드라이브와 동기화되는 폴더는 스캔할 때 사진이 모두 이 컴퓨터로 다운로드됩니다.",
+                "overlaps_primary": "VRChat 사진 폴더와 겹쳐 사용하지 않음",
+                "offline": "오프라인",
+                "remove_directory": "스크린샷 라이브러리에서 {{path}} 제거",
+                "remove": "제거",
+                "scan_running": "스크린샷 스캔이 끝날 때까지 기다려 주세요.",
+                "add": "폴더 추가",
+                "overlaps": "기존 스크린샷 폴더의 상위 또는 하위 폴더가 아닌 폴더를 선택하세요.",
+                "unavailable": "선택한 폴더에 접근할 수 없습니다.",
+                "failed": "외부 폴더를 업데이트하지 못했습니다.",
+                "original_unavailable": "폴더가 오프라인 상태라 원본 사진을 열 수 없습니다.",
+                "badge": "외부"
+            },
             "thumbnail_failed": "미리보기를 표시할 수 없습니다.",
             "hide_details": "이미지 정보 숨기기",
             "show_details": "이미지 정보 표시",
@@ -7915,8 +7956,10 @@
     "repository": {
         "sqlite_repository": {
             "modal": {
-                "please_repair_or_delete_your_database_file_by_fo": "VRCX-0 데이터베이스 복구 지침에 따라 데이터베이스 파일을 복구하거나 삭제하십시오.",
-                "your_database_is_corrupted": "데이터베이스가 손상되었습니다",
+                "database_corrupted_title": "데이터베이스 읽기 오류",
+                "database_corrupted_description": "VRCX-0이 데이터베이스 일부를 읽지 못했습니다. 문제없이 동작한다면 계속 사용해도 되지만, 지금 데이터를 백업해 두세요. 계속 나타나면 아래 세부 정보를 함께 보내 주세요.",
+                "open_backup_tools": "백업 도구 열기",
+                "not_now": "나중에",
                 "disk_full_description": "데이터베이스가 포함된 디스크가 가득 찼습니다.",
                 "disk_full_title": "데이터베이스가 포함된 디스크가 가득 찼습니다.",
                 "database_locked_description": "데이터베이스 파일을 사용하고 있는 다른 응용 프로그램을 닫으세요.",

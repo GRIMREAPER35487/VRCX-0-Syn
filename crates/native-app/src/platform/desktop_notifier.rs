@@ -20,15 +20,19 @@ impl DesktopNotifier for NativeDesktopNotifier {
         body: Option<&str>,
         image: Option<&str>,
         play_sound: bool,
+        attention: bool,
         action: Option<&DesktopNotificationAction>,
     ) -> Result<(), String> {
         #[cfg(windows)]
         {
-            show_windows_toast(title, body, image, play_sound, action.cloned())
+            if attention {
+                super::window_control::flash_taskbar();
+            }
+            show_windows_toast(title, body, image, play_sound, attention, action.cloned())
         }
         #[cfg(not(windows))]
         {
-            let _ = (title, body, image, play_sound, action);
+            let _ = (title, body, image, play_sound, attention, action);
             Ok(())
         }
     }
@@ -40,14 +44,21 @@ fn show_windows_toast(
     body: Option<&str>,
     image: Option<&str>,
     play_sound: bool,
+    attention: bool,
     action: Option<DesktopNotificationAction>,
 ) -> Result<(), String> {
     use tauri_winrt_notification::{IconCrop, Sound, Toast};
 
     let app_id = windows_notification_app_id()?;
+    // Attention toasts (instance queue ready) get their own sound.
+    let sound = if attention {
+        Sound::Reminder
+    } else {
+        Sound::Default
+    };
     let mut notification = Toast::new(&app_id)
         .title(title)
-        .sound(play_sound.then_some(Sound::Default));
+        .sound(play_sound.then_some(sound));
     if let Some(action) = action {
         notification = notification.on_activated(move |_| {
             crate::platform::notification_activation::queue(action.clone());

@@ -150,6 +150,27 @@ fn hwnd() -> Option<windows_sys::Win32::Foundation::HWND> {
     }
 }
 
+/// Flashes the main window's taskbar button until it is focused
+/// (`request_user_attention(Informational)` in the Tauri app).
+#[cfg(windows)]
+pub fn flash_taskbar() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FlashWindowEx, FLASHWINFO, FLASHW_TIMERNOFG, FLASHW_TRAY,
+    };
+    let Some(hwnd) = hwnd() else {
+        return;
+    };
+    let info = FLASHWINFO {
+        cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
+        hwnd,
+        dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+        uCount: 0,
+        dwTimeout: 0,
+    };
+    // SAFETY: `info` is a valid FLASHWINFO for the call's duration.
+    unsafe { FlashWindowEx(&info) };
+}
+
 /// The main window's raw `HWND`, once it is registered.
 pub fn raw_handle() -> Option<isize> {
     match MAIN_HWND.load(Ordering::Acquire) {

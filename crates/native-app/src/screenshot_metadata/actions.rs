@@ -666,8 +666,7 @@ impl ScreenshotMetadataPage {
             cx,
             move |h| {
                 h.screenshots()
-                    .ensure_write_allowed(&target)
-                    .map(|_| h.screenshots().delete_metadata(&target))
+                    .delete_metadata(&target)
                     .map_err(|e| e.to_string())
             },
             move |page, result, cx| {
