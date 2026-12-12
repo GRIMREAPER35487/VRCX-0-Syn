@@ -72,7 +72,7 @@ pub struct ScreenshotFolderTree {
     pub folders: Vec<ScreenshotFolderInfo>,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenshotExternalDirectory {
     pub path: String,

@@ -765,6 +765,7 @@ impl MutualGraphPage {
         let this = cx.entity();
         confirm(
             Confirm {
+                details: String::new(),
                 title: t("view.charts.modal.refresh_non_friend_mutuals", cx).to_string(),
                 description: t(
                     "view.charts.modal.this_node_is_not_currently_in_the_friend_roster_continue_refreshing_its_mutual_friends_cache",

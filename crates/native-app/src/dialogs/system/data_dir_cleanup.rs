@@ -122,6 +122,7 @@ fn confirm_and_cleanup(
     cx: &mut App,
 ) {
     let options = Confirm {
+        details: String::new(),
         title: t("data_dir_migration.cleanup.confirm_title", cx).to_string(),
         description: t_with(
             "data_dir_migration.cleanup.confirm_description",

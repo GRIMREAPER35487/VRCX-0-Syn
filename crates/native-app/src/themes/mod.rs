@@ -785,6 +785,7 @@ impl ThemesPage {
         let page = cx.weak_entity();
         confirm(
             Confirm {
+                details: String::new(),
                 title: t("view.community_themes.confirm.delete_theme_title", cx).to_string(),
                 description: t("view.community_themes.confirm.delete_theme_description", cx)
                     .to_string(),
@@ -841,6 +842,7 @@ impl ThemesPage {
         let page = cx.weak_entity();
         confirm(
             Confirm {
+                details: String::new(),
                 title: t("view.community_themes.confirm.clear_override_title", cx).to_string(),
                 description: t(
                     "view.community_themes.confirm.clear_override_description",

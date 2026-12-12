@@ -378,6 +378,7 @@ fn delete_all(dialog: &Entity<ConfigDialog>, window: &mut Window, cx: &mut App) 
     let dialog = dialog.clone();
     confirm(
         Confirm {
+            details: String::new(),
             title: t("confirm.title", cx).to_string(),
             description: t("confirm.clear_cache", cx).to_string(),
             confirm_text: t("dialog.config_json.delete_cache", cx).to_string(),
@@ -483,6 +484,7 @@ fn ask_cleanup(
     )
     .to_string();
     let keep = Confirm {
+        details: String::new(),
         title: title.clone(),
         description: description.clone(),
         confirm_text: t("dialog.config_json.keep_old_cache", cx).to_string(),
@@ -490,6 +492,7 @@ fn ask_cleanup(
         destructive: false,
     };
     let clean = Confirm {
+        details: String::new(),
         title,
         description,
         confirm_text: t("dialog.config_json.clean_old_cache", cx).to_string(),

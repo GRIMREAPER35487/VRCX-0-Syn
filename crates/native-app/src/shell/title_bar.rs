@@ -184,6 +184,7 @@ fn status_card(id: &'static str, trigger: impl IntoElement, spec: CardSpec) -> H
 /// Only runs from the menu item's own click.
 fn logout(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let options = Confirm {
+        details: String::new(),
         title: t("common.actions.confirm", cx).to_string(),
         description: t("confirm.logout", cx).to_string(),
         confirm_text: t("dialog.alertdialog.confirm", cx).to_string(),
@@ -643,6 +644,8 @@ impl Shell {
         if self.marking_all {
             return;
         }
+        // `markAllVrcNotificationsSeen`: group changes leave the drawer first.
+        crate::notifications::hide_drawer_group_changes(cx);
         self.marking_all = true;
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -917,6 +920,9 @@ impl Shell {
             // The bell (`notificationButton` in a `StatusBarHoverCard`, and a
             // `ContextMenu` when there is something to mark).
             let unseen = self.unseen;
+            // `selectCanMarkAllSeen` also counts group changes in the drawer.
+            let can_mark_all =
+                self.can_mark_all || crate::notifications::drawer_recent_local_count(cx) > 0;
             let bell_button = {
                 title_button(
                     "t-bell",
@@ -946,7 +952,7 @@ impl Shell {
                         });
                     }
                 })
-                .when(unseen == 0 && !self.can_mark_all, |el| {
+                .when(unseen == 0 && !can_mark_all, |el| {
                     let shell = entity.downgrade();
                     let title = t("side_panel.notification_center.no_unseen_notifications", cx);
                     el.on_mouse_down(MouseButton::Right, move |_, _, cx| {
@@ -982,7 +988,7 @@ impl Shell {
                     )
                 })
             };
-            let menu_available = self.can_mark_all || self.marking_all;
+            let menu_available = can_mark_all || self.marking_all;
             let bell_trigger = if menu_available {
                 let shell = entity.downgrade();
                 let marking = self.marking_all;

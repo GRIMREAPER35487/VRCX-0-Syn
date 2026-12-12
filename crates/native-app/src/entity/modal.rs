@@ -2,12 +2,14 @@
 //! one alert dialog and one prompt dialog at a time. A newer request
 //! replaces the open one, which resolves as not ok.
 
-use gpui::{div, prelude::*, AnyElement, App, Entity, Global, SharedString, Window};
+use gpui::{div, prelude::*, px, AnyElement, App, Entity, Global, SharedString, Window};
 use gpui_component::input::InputState;
-use vrcx_0_native_kit::components::{Button, ButtonVariant};
+use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Dialog, DialogHandle};
+use vrcx_0_native_kit::panels::Collapsible;
+use vrcx_0_native_kit::theme::theme;
 
 type ConfirmDone = Box<dyn FnOnce(ConfirmChoice, &mut Window, &mut App)>;
 type PromptDone = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
@@ -17,6 +19,8 @@ type PromptDone = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
 pub struct Confirm {
     pub title: String,
     pub description: String,
+    /// `details`: technical text under a collapsed "Details" toggle.
+    pub details: String,
     pub confirm_text: String,
     pub cancel_text: String,
     pub destructive: bool,
@@ -57,6 +61,8 @@ struct ConfirmRequest {
     alternative: Option<SharedString>,
     handle: DialogHandle,
     done: Option<ConfirmDone>,
+    /// Whether the details block is expanded.
+    details_open: bool,
 }
 
 struct PromptRequest {
@@ -119,6 +125,7 @@ pub fn confirm_with_alternative(
                 alternative,
                 handle: DialogHandle::new(true),
                 done: Some(Box::new(done)),
+                details_open: false,
             })
             .and_then(|mut old| old.done.take())
     });
@@ -273,6 +280,9 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
                 })
         });
         let mut dialog = Dialog::new(&r.handle, o.title.clone()).description(o.description.clone());
+        if !o.details.is_empty() {
+            dialog = dialog.body(details_block(&host, &o.details, r.details_open, cx));
+        }
         dialog = dialog.footer(
             Button::new("modal-confirm-cancel", cancel)
                 .variant(ButtonVariant::Outline)
@@ -330,4 +340,45 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         );
     }
     (!children.is_empty()).then(|| div().children(children).into_any_element())
+}
+
+/// ModalHost's `details` block: a ghost "Details" toggle over a scrolling,
+/// selectable `<pre>` (`max-h-40`, muted, `text-xs`).
+fn details_block(host: &Entity<Modals>, details: &str, open: bool, cx: &App) -> AnyElement {
+    let p = theme(cx).palette().clone();
+    let toggle_host = host.clone();
+    let trigger = div().flex().ml(px(-8.)).child(
+        Button::new("modal-confirm-details", t("dialog.alertdialog.details", cx))
+            .icon(if open {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            })
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .text_color(p.get("muted-foreground"))
+            .on_click(move |_, _, cx| {
+                toggle_host.update(cx, |m, cx| {
+                    if let Some(r) = m.confirm.as_mut() {
+                        r.details_open = !r.details_open;
+                    }
+                    cx.notify();
+                });
+            }),
+    );
+    let content = div()
+        .id("modal-confirm-details-text")
+        .mt(px(8.))
+        .max_h(px(160.))
+        .overflow_y_scroll()
+        .rounded(px(6.))
+        .p(px(8.))
+        .bg(p.get("muted"))
+        .text_color(p.get("muted-foreground"))
+        .text_xs()
+        .child(details.to_string());
+    Collapsible::new("modal-confirm-details-panel", open)
+        .trigger(trigger)
+        .content(content)
+        .into_any_element()
 }

@@ -264,6 +264,7 @@ impl HistoryTab {
             return;
         }
         let options = crate::entity::modal::Confirm {
+            details: String::new(),
             title: t(
                 "dialog.previous_instances_table.modal.delete_instance_record",
                 cx,

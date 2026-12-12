@@ -182,6 +182,7 @@ pub(super) fn home(this: &Entity<WorldDialog>, window: &mut Window, cx: &mut App
         return;
     }
     let options = Confirm {
+        details: String::new(),
         title: t(
             if is_home {
                 "dialog.world.modal.reset_home_world"
@@ -411,6 +412,7 @@ pub(super) fn publish(this: &Entity<WorldDialog>, next: bool, window: &mut Windo
     }
     let (world_id, label) = (d.world_id(), name_or_id(d));
     let options = Confirm {
+        details: String::new(),
         title: t(
             if next {
                 "dialog.world.modal.publish_world"
@@ -503,6 +505,7 @@ pub(super) fn delete_persistent(this: &Entity<WorldDialog>, window: &mut Window,
     }
     let (world_id, label) = (d.world_id(), name_or_id(d));
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.world.modal.delete_persistent_data", cx).to_string(),
         description: label,
         confirm_text: t("common.actions.delete", cx).to_string(),
@@ -570,6 +573,7 @@ pub(super) fn delete_world(this: &Entity<WorldDialog>, window: &mut Window, cx: 
     }
     let (world_id, label) = (d.world_id(), name_or_id(d));
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.world.modal.delete_world", cx).to_string(),
         description: label,
         confirm_text: t("common.actions.delete", cx).to_string(),

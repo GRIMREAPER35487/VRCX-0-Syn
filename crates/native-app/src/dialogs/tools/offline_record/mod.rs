@@ -448,6 +448,7 @@ impl OfflineRecordDialog {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let options = cx.update(|cx| Confirm {
+                details: String::new(),
                 title: t("offline_record.disconnect_confirm_title", cx).to_string(),
                 description: t("offline_record.disconnect_confirm_description", cx).to_string(),
                 confirm_text: t("offline_record.disconnect", cx).to_string(),
@@ -481,6 +482,7 @@ impl OfflineRecordDialog {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let options = cx.update(|cx| Confirm {
+                details: String::new(),
                 title: t("offline_record.sign_out_confirm_title", cx).to_string(),
                 description: t("offline_record.sign_out_confirm_description", cx).to_string(),
                 confirm_text: t("offline_record.sign_out", cx).to_string(),

@@ -36,6 +36,17 @@ fn nav_width(s: &Session) -> f32 {
     }
 }
 
+/// `navToggleLabelKey`: pin / unpin while peeking is on, else expand /
+/// collapse.
+fn toggle_label_key(sidebar_open: bool, pin_toggle: bool) -> &'static str {
+    match (pin_toggle, sidebar_open) {
+        (true, true) => "nav_tooltip.unpin_nav",
+        (true, false) => "nav_tooltip.pin_nav",
+        (false, true) => "nav_tooltip.collapse_nav",
+        (false, false) => "nav_tooltip.expand_nav",
+    }
+}
+
 /// `getNavShortcutEntries`: the first nine entries, folders flattened.
 fn shortcut_entries(items: &[MenuItem]) -> Vec<&Entry> {
     items
@@ -81,11 +92,16 @@ fn has_action_slot(key: &str, hint: Option<usize>) -> bool {
 struct MoreTrigger {
     id: ElementId,
     open: bool,
+    /// Set while the dropdown is open (the peek stays open over a menu).
+    menu_open: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl Expandable for MoreTrigger {
     fn expanded(mut self, expanded: bool) -> Self {
         self.open = expanded;
+        if expanded {
+            self.menu_open.set(true);
+        }
         self
     }
 }
@@ -127,6 +143,11 @@ impl RenderOnce for FolderTrigger {
 /// Everything a row needs to build its actions.
 struct RowCx {
     shell: Entity<Shell>,
+    /// `navPeekOnHover` while the nav is not open (`sidebarOpen ? null :
+    /// <ContextMenuCheckboxItem>`).
+    peek: Option<bool>,
+    /// Set by every nav menu built this frame (`[role="menu"]`).
+    menu_open: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl RowCx {
@@ -188,6 +209,8 @@ impl RowCx {
         marking: bool,
         cx: &App,
     ) -> Vec<MenuEntry> {
+        // Built only while the menu is open.
+        self.menu_open.set(true);
         let mut out = Vec::new();
         if has_notifications {
             out.push(
@@ -217,16 +240,39 @@ impl RowCx {
                 .on_select(self.act(|shell, window, cx| shell.open_custom_nav(window, cx)))
                 .into(),
         );
+        if let Some(on) = self.peek {
+            out.push(
+                Item::new(t("nav_menu.peek_on_hover", cx))
+                    .checked(on)
+                    .keep_open()
+                    .on_select(self.act(move |shell, _, cx| shell.set_nav_peek_on_hover(!on, cx)))
+                    .into(),
+            );
+        }
         out
     }
 }
 
 impl Shell {
-    pub(super) fn nav(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The nav column, and while it peeks (`useNavHoverPeek`) the full nav
+    /// laid over the content, the column keeping the icon rail's width.
+    pub(super) fn nav(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (AnyElement, Option<AnyElement>) {
         let frost =
             crate::themes::frost_layer(crate::themes::surface::SIDEBAR, gpui::px(0.), window, cx);
+        let peek_available = self.nav_peek_available(cx);
+        let peeking = self.nav_peeking(cx);
+        let hit_area = peek_available.then(|| self.nav_peek_hit_area(cx));
+        let menu_open = self.nav_peek.menu_open.clone();
+        let p = theme(cx).palette().clone();
         let s = self.session.read(cx);
-        let collapsed = s.nav_collapsed;
+        // `sidebarOpen`, and `navVisuallyOpen` (open or peeking).
+        let sidebar_open = !s.nav_collapsed;
+        let collapsed = s.nav_collapsed && !peeking;
+        let pin_toggle = s.pref_bool("navPeekOnHover", true);
         let show_create = s.pref_bool("showNewDashboardButton", true);
         let items = s.nav.clone();
         let width = nav_width(s);
@@ -241,7 +287,11 @@ impl Shell {
         }
         let has_notifications = !notified.is_empty();
         let marking = self.marking_all;
-        let row = std::rc::Rc::new(RowCx { shell: cx.entity() });
+        let row = std::rc::Rc::new(RowCx {
+            shell: cx.entity(),
+            peek: (!sidebar_open).then_some(pin_toggle),
+            menu_open: menu_open.clone(),
+        });
         let route = self.route.clone();
         // The hold-Mod hints, shown on the expanded nav's rows.
         let hints = self.hints_visible && !collapsed;
@@ -288,6 +338,7 @@ impl Shell {
                     MoreTrigger {
                         id: ("nav-more", i).into(),
                         open: false,
+                        menu_open: row.menu_open.clone(),
                     },
                     t("accessibility.more", cx),
                 );
@@ -473,21 +524,16 @@ impl Shell {
                 .action_slot(hints)
                 .on_click(row.select("settings"))
                 .into_any_element();
+        // A pin toggle while peeking is on (`navToggleLabelKey`).
+        let toggle_icon = match (pin_toggle, sidebar_open) {
+            (true, true) => "pin-off",
+            (true, false) => "pin",
+            (false, _) => "panel-left",
+        };
         let toggle_button = SidebarMenuButton::new(
             "nav-toggle",
-            if collapsed {
-                "panel-left-open"
-            } else {
-                "panel-left"
-            },
-            t(
-                if collapsed {
-                    "nav_tooltip.expand_nav"
-                } else {
-                    "nav_tooltip.collapse_nav"
-                },
-                cx,
-            ),
+            toggle_icon,
+            t(toggle_label_key(sidebar_open, pin_toggle), cx),
         )
         .collapsed(collapsed)
         .action_slot(hints)
@@ -512,28 +558,79 @@ impl Shell {
             width
         };
         let list_row = row;
-        div()
+        let menu = ContextMenu::deferred("nav-list-menu", sidebar, move |_, cx| {
+            list_row.context_entries(None, true, has_notifications, marking, cx)
+        })
+        .width(224.)
+        .fill();
+        if !peeking {
+            let column = div()
+                .relative()
+                .flex_none()
+                .h_full()
+                .w(px(outer))
+                .children(hit_area)
+                .child(menu)
+                .into_any_element();
+            return (column, None);
+        }
+        // `[data-peek='true']`: over the content (`z-20 shadow-xl`), on
+        // `--vrcx-0-app-surface` over `--background`.
+        let panel = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .w(px(width))
+            .occlude()
+            .bg(p.get("background"))
+            .shadow(vec![
+                gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., 0.1),
+                    offset: gpui::point(px(0.), px(20.)),
+                    blur_radius: px(25.),
+                    spread_radius: px(-5.),
+                    inset: false,
+                },
+                gpui::BoxShadow {
+                    color: gpui::hsla(0., 0., 0., 0.1),
+                    offset: gpui::point(px(0.), px(8.)),
+                    blur_radius: px(10.),
+                    spread_radius: px(-6.),
+                    inset: false,
+                },
+            ])
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full()
+                    .bg(p.get("vrcx-0-app-surface")),
+            )
+            .children(hit_area)
+            .child(menu)
+            .into_any_element();
+        let rail = div()
             .flex_none()
             .h_full()
-            .w(px(outer))
-            .child(
-                ContextMenu::deferred("nav-list-menu", sidebar, move |_, cx| {
-                    list_row.context_entries(None, true, has_notifications, marking, cx)
-                })
-                .width(224.)
-                .fill(),
-            )
-            .into_any_element()
+            .w(px(vrcx_0_native_kit::sidebar::SIDEBAR_WIDTH_ICON))
+            .into_any_element();
+        (rail, Some(panel))
     }
 
     /// The nav's drag edge (`data-vrcx-0-resize="nav"`): a gutter-wide strip
     /// right of the expanded sidebar.
     pub(super) fn nav_resizer(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // Shown while the nav is open or peeking (`navVisuallyOpen`).
+        let peeking = self.nav_peeking(cx);
         let s = self.session.read(cx);
-        if s.nav_collapsed {
+        if s.nav_collapsed && !peeking {
+            *self.nav_peek.resizer_hitbox.borrow_mut() = None;
             return None;
         }
         let left = nav_width(s);
+        let hit_area = self.nav_resizer_hit_area();
         let shell = cx.entity().downgrade();
         Some(
             div()
@@ -547,6 +644,7 @@ impl Shell {
                     GUTTER,
                 )))
                 .cursor_col_resize()
+                .child(hit_area)
                 .on_mouse_down(gpui::MouseButton::Left, move |_, _, cx| {
                     let _ = shell.update(cx, |shell, cx| {
                         shell.nav_resizing = true;
@@ -586,10 +684,14 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let s = self.session.read(cx);
-        if !self.hints_visible || !s.nav_collapsed {
+        if !self.hints_visible || self.nav_peeking(cx) {
             return None;
         }
+        let s = self.session.read(cx);
+        if !s.nav_collapsed {
+            return None;
+        }
+        let pin_toggle = s.pref_bool("navPeekOnHover", true);
         let entries: Vec<crate::dialogs::shortcuts::HintItem> = shortcut_entries(&s.nav)
             .iter()
             .enumerate()
@@ -606,8 +708,8 @@ impl Shell {
                 keys: ",".into(),
             },
             crate::dialogs::shortcuts::HintItem {
-                icon: "panel-left-open".into(),
-                label: t("nav_tooltip.expand_nav", cx),
+                icon: (if pin_toggle { "pin" } else { "panel-left-open" }).into(),
+                label: t(toggle_label_key(false, pin_toggle), cx),
                 keys: "B".into(),
             },
         ];

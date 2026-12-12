@@ -110,6 +110,8 @@ impl ScreenshotMetadataPage {
                 page.load_tree(true, cx);
                 page.reload_favorites(cx);
                 page.load_facets(cx);
+                // `lastScanAt` changed: the folders' state again.
+                page.reload_external_directories(cx);
             });
         }));
     }
@@ -340,6 +342,7 @@ impl ScreenshotMetadataPage {
     pub(super) fn confirm_forget_missing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.favorites_missing;
         let options = Confirm {
+            details: String::new(),
             title: t(
                 "dialog.screenshot_metadata.forget_missing_favorites_confirm_title",
                 cx,

@@ -100,6 +100,7 @@ fn delete_all_metadata(env: &TabEnv, window: &mut Window, cx: &mut App) {
     let env = env.clone();
     confirm(
         Confirm {
+            details: String::new(),
             title: t(
                 &format!("{HEADER}.delete_all_screenshot_metadata.button"),
                 cx,
@@ -193,6 +194,7 @@ fn set_crop_prints(env: &TabEnv, enabled: bool, window: &mut Window, cx: &mut Ap
     let env = env.clone();
     confirm(
         Confirm {
+            details: String::new(),
             title: t("view.settings.modal.crop_existing_prints", cx).to_string(),
             description: t(
                 "view.settings.modal.crop_already_saved_instance_prints_in_the_config",

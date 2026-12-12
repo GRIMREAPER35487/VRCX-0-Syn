@@ -875,6 +875,7 @@ impl FriendLogPage {
             return run(cx);
         }
         let options = Confirm {
+            details: String::new(),
             title: t("common.actions.confirm", cx).to_string(),
             description: t("confirm.delete_log", cx).to_string(),
             confirm_text: t("common.actions.delete", cx).to_string(),

@@ -460,6 +460,7 @@ impl SavedGroupsPage {
             return;
         };
         let options = Confirm {
+            details: String::new(),
             title: t("saved_group_favorites.delete_title", cx).to_string(),
             description: t_with(
                 "saved_group_favorites.delete_description",

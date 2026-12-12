@@ -354,6 +354,7 @@ impl InviteDialog {
             "dialog.instance_invite.dynamic.send_invites_to_value_users"
         };
         let options = Confirm {
+            details: String::new(),
             title: t("dialog.instance_invite.modal.send_invite", cx).to_string(),
             description: t_with(key, &[("value", ids.len().to_string())], cx).to_string(),
             confirm_text: t("dialog.instance_invite.modal.invite", cx).to_string(),

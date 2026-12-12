@@ -107,6 +107,7 @@ pub(super) fn delete_event(
         return;
     }
     let options = Confirm {
+        details: String::new(),
         title: t(&format!("{I18N}.delete_confirm"), cx).to_string(),
         description: title,
         confirm_text: t("common.actions.delete", cx).to_string(),

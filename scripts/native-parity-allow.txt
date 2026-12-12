@@ -763,3 +763,4 @@ appAppUpdateDownloadStatusGet  # NA: getDownloadStatus has no TS caller; the sna
 
 # --- triage 2026-12-10 ---
 src/shared/utils/entityTransforms.ts  # PORTED: application-realtime social_baseline/service/favorites.rs create_default_favorite_cached_ref ($groupKey = type:tags[0]); native reads it from the records, favorite_menu.rs builds it on add
+src/lib/useStableEvent.ts  # React hook (stable callback identity); nothing to port

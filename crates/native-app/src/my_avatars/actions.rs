@@ -314,6 +314,7 @@ impl MyAvatarsPage {
     ) {
         let make_public = !avatar.is_public();
         let options = Confirm {
+            details: String::new(),
             title: t(
                 if make_public {
                     "view.my_avatars.modal.make_avatar_public"
@@ -371,6 +372,7 @@ impl MyAvatarsPage {
             return;
         }
         let options = Confirm {
+            details: String::new(),
             title: t("view.my_avatars.modal.create_impostor", cx).to_string(),
             description: avatar.label().to_string(),
             confirm_text: t("view.my_avatars.modal.create", cx).to_string(),

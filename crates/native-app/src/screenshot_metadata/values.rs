@@ -10,8 +10,8 @@ use std::collections::{HashMap, HashSet};
 use chrono::{Local, NaiveDate, TimeZone};
 use serde_json::Value;
 use vrcx_0_core::screenshots::{
-    screenshot_captured_at_ms, ScreenshotFacet, ScreenshotFilter, ScreenshotFolderInfo,
-    ScreenshotFolderTree, ScreenshotLibraryImage, ScreenshotPeopleMatch,
+    screenshot_captured_at_ms, ScreenshotExternalDirectory, ScreenshotFacet, ScreenshotFilter,
+    ScreenshotFolderInfo, ScreenshotFolderTree, ScreenshotLibraryImage, ScreenshotPeopleMatch,
 };
 
 // ------------------------------------------------------------ Search scope
@@ -549,6 +549,8 @@ pub struct FolderNode {
     pub image_count: u32,
     pub total_image_count: u32,
     pub synthetic: bool,
+    /// An external folder that is offline (`offline`).
+    pub offline: bool,
     pub children: Vec<FolderNode>,
 }
 
@@ -591,6 +593,7 @@ fn group_children_by_year(parent_path: &str, children: Vec<FolderNode>) -> Vec<F
             image_count: months.iter().map(|m| m.image_count).sum(),
             total_image_count: months.iter().map(|m| m.total_image_count).sum(),
             synthetic: true,
+            offline: false,
             children: months,
         });
     }
@@ -603,23 +606,27 @@ fn group_children_by_year(parent_path: &str, children: Vec<FolderNode>) -> Vec<F
     groups
 }
 
-/// `buildFolderTree`: the root node with its sorted, year-grouped children.
-pub fn build_folder_tree(tree: Option<&ScreenshotFolderTree>) -> Option<FolderNode> {
-    let tree = tree?;
-    let root_path = if tree.root_path.is_empty() {
-        tree.folders.first().map(|f| f.path.clone())?
-    } else {
-        tree.root_path.clone()
+/// `buildFolderTree`: the roots (the VRChat photos folder and every
+/// external folder: the folders without a parent) with their sorted,
+/// year-grouped children. A folder that is an offline external folder is
+/// marked `offline`.
+pub fn build_folder_tree(
+    tree: Option<&ScreenshotFolderTree>,
+    external: &[ScreenshotExternalDirectory],
+) -> Vec<FolderNode> {
+    let Some(tree) = tree else {
+        return Vec::new();
     };
+    let root_path = tree.root_path.as_str();
     let mut infos: HashMap<String, &ScreenshotFolderInfo> = HashMap::new();
     for folder in &tree.folders {
-        infos.insert(folder.path.clone(), folder);
+        infos.entry(folder.path.clone()).or_insert(folder);
     }
     fn node(
         path: &str,
         infos: &HashMap<String, &ScreenshotFolderInfo>,
         tree: &ScreenshotFolderTree,
-        root_path: &str,
+        external: &[ScreenshotExternalDirectory],
         seen: &mut HashSet<String>,
     ) -> FolderNode {
         seen.insert(path.to_string());
@@ -628,14 +635,14 @@ pub fn build_folder_tree(tree: Option<&ScreenshotFolderTree>) -> Option<FolderNo
             .folders
             .iter()
             .filter(|f| {
-                f.path != root_path
+                f.path != tree.root_path
                     && f.parent_path.as_deref() == Some(path)
                     && !seen.contains(&f.path)
             })
             .map(|f| f.path.clone())
             .collect::<Vec<_>>()
             .into_iter()
-            .map(|child| node(&child, infos, tree, root_path, seen))
+            .map(|child| node(&child, infos, tree, external, seen))
             .collect();
         children.sort_by(|a, b| a.name.cmp(&b.name));
         FolderNode {
@@ -646,16 +653,78 @@ pub fn build_folder_tree(tree: Option<&ScreenshotFolderTree>) -> Option<FolderNo
             image_count: info.map(|i| i.image_count).unwrap_or(0),
             total_image_count: info.map(|i| i.total_image_count).unwrap_or(0),
             synthetic: false,
+            offline: external.iter().any(|d| d.path == path && !d.online),
             children: group_children_by_year(path, children),
         }
     }
-    Some(node(
-        &root_path,
-        &infos,
-        tree,
-        &root_path,
-        &mut HashSet::new(),
-    ))
+    let mut roots: Vec<&str> = Vec::new();
+    for folder in &tree.folders {
+        let is_root = folder.parent_path.as_deref().unwrap_or("").is_empty();
+        if is_root && !roots.contains(&folder.path.as_str()) {
+            roots.push(folder.path.as_str());
+        }
+    }
+    // The VRChat photos folder without a row of its own.
+    if !root_path.is_empty() && !infos.contains_key(root_path) {
+        roots.push(root_path);
+    }
+    let mut seen = HashSet::new();
+    roots
+        .into_iter()
+        .map(|root| node(root, &infos, tree, external, &mut seen))
+        .collect()
+}
+
+/// `findFolder` across the roots.
+pub fn find_folder<'a>(roots: &'a [FolderNode], path: &str) -> Option<&'a FolderNode> {
+    fn find<'a>(node: &'a FolderNode, path: &str) -> Option<&'a FolderNode> {
+        if node.path == path {
+            return Some(node);
+        }
+        node.children.iter().find_map(|c| find(c, path))
+    }
+    roots.iter().find_map(|root| find(root, path))
+}
+
+// ------------------------------------------------------------ External folders
+
+/// `activeScreenshotExternalDirectories`: without the folders that overlap
+/// the VRChat photos folder (not in use).
+pub fn active_external_directories(
+    directories: &[ScreenshotExternalDirectory],
+) -> Vec<ScreenshotExternalDirectory> {
+    directories
+        .iter()
+        .filter(|d| !d.overlaps_primary)
+        .cloned()
+        .collect()
+}
+
+/// `screenshotExternalDirectoryForPath`: the external folder `path` is in
+/// (Windows paths compared without case and with either slash).
+pub fn external_directory_for_path<'a>(
+    path: &str,
+    directories: &'a [ScreenshotExternalDirectory],
+) -> Option<&'a ScreenshotExternalDirectory> {
+    directories.iter().find(|directory| {
+        let bytes = directory.path.as_bytes();
+        let windows = (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/'))
+            || directory.path.starts_with("\\\\");
+        let normalize = |value: &str| {
+            if windows {
+                value.replace('\\', "/").to_lowercase()
+            } else {
+                value.to_string()
+            }
+        };
+        let root = normalize(&directory.path);
+        let root = root.trim_end_matches('/');
+        let file = normalize(path);
+        file == root || file.starts_with(&format!("{root}/"))
+    })
 }
 
 /// `folderContainsSelected`.

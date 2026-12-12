@@ -386,6 +386,7 @@ impl Workspace {
             other => other,
         };
         let options = Confirm {
+            details: String::new(),
             title: t_with(
                 "dialog.group.dynamic.value_group_user",
                 &[("value", label.clone())],

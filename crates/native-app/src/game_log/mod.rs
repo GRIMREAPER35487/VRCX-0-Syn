@@ -924,6 +924,7 @@ impl GameLogPage {
         let page = cx.entity().downgrade();
         modal::confirm(
             Confirm {
+                details: String::new(),
                 title: t("view.game_log.modal.delete_game_log_row", cx).to_string(),
                 description,
                 confirm_text: t("common.actions.delete", cx).to_string(),

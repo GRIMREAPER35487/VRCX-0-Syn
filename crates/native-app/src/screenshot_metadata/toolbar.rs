@@ -178,6 +178,19 @@ impl ScreenshotMetadataPage {
                     .variant(BadgeVariant::Outline),
             );
         }
+        // `actions`: `ml-auto flex flex-wrap items-center gap-1`, only while
+        // the screenshot cache is available.
+        if Self::cache_status().0 {
+            row = row.child(
+                div()
+                    .ml_auto()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(self.external_directories_button(cx)),
+            );
+        }
         page_toolbar().child(row).into_any_element()
     }
 

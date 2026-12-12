@@ -65,7 +65,8 @@ mod tests {
     #[test]
     fn a_database_error_uses_the_sqlite_texts() {
         let (title, body) = texts("Database error: database disk image is malformed", "en");
-        assert_eq!(title, "Your database is corrupted");
+        assert_eq!(title, "Database read error");
+        assert!(body.contains("back up your data now"));
         assert!(body.contains("couldn't finish starting up"));
         assert!(body.contains("malformed"));
     }

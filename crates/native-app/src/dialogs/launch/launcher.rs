@@ -259,6 +259,7 @@ pub(super) fn launch_vrchat(
             LaunchProfileCheck::Available => start(backend, request, prepared, done, cx),
             LaunchProfileCheck::Unknown => {
                 let options = Confirm {
+                    details: String::new(),
                     title: t("host.launch_dialog.modal.launch_vrchat", cx).to_string(),
                     description: t(
                         "host.launch_dialog.modal.vrchat_is_already_running_continue_launching_this_instance",

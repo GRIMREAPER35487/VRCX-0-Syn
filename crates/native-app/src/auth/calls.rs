@@ -440,6 +440,7 @@ impl LoginPage {
         // `onCancelAutoLogin` before `onDeleteStart`.
         auto_login::cancel_pending(cx);
         let options = Confirm {
+            details: String::new(),
             title: t("view.login.saved_account_remove.title", cx).to_string(),
             description: t_with(
                 "view.login.saved_account_remove.description",

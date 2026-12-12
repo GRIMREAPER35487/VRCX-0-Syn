@@ -477,6 +477,7 @@ impl AdvancedTab {
                 let _ = handle.update(cx, |_, window, cx| {
                     confirm(
                         Confirm {
+                            details: String::new(),
                             title: t("data_dir_migration.cleanup.confirm_title", cx).to_string(),
                             description: t_with(
                                 "data_dir_migration.cleanup.confirm_description",
@@ -692,6 +693,7 @@ impl AdvancedTab {
                     let _ = handle.update(cx, |_, window, cx| {
                         confirm(
                             Confirm {
+                                details: String::new(),
                                 title: t(&format!("{CLEANUP}.legacy_migration_confirm_title"), cx)
                                     .to_string(),
                                 description: t_with(
@@ -820,6 +822,7 @@ fn legacy_alert(handle: gpui::AnyWindowHandle, description: String, cx: &mut App
         let close = t("common.actions.close", cx).to_string();
         confirm(
             Confirm {
+                details: String::new(),
                 title: t(&format!("{CLEANUP}.legacy_migration"), cx).to_string(),
                 description,
                 confirm_text: close.clone(),
@@ -858,6 +861,7 @@ fn legacy_check_process(session: Entity<Session>, handle: gpui::AnyWindowHandle,
                     let prefix = "message.database";
                     confirm(
                         Confirm {
+                            details: String::new(),
                             title: t(&format!("{prefix}.legacy_vrcx_running_title"), cx)
                                 .to_string(),
                             description: t(

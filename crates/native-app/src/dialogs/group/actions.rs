@@ -275,6 +275,7 @@ pub(super) fn leave(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut Ap
         return;
     }
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.group.modal.leave_group", cx).to_string(),
         description: t_with("dialog.group.dynamic.leave_value", &[("value", label)], cx)
             .to_string(),
@@ -317,6 +318,7 @@ pub(super) fn delete(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut A
         return;
     }
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.group.modal.delete_group", cx).to_string(),
         description: t_with("dialog.group.dynamic.delete_value", &[("value", label)], cx)
             .to_string(),
@@ -518,6 +520,7 @@ pub(super) fn block(this: &Entity<GroupDialog>, enabled: bool, window: &mut Wind
         return;
     }
     let options = Confirm {
+        details: String::new(),
         title: t(
             if enabled {
                 "dialog.group.modal.block_group"

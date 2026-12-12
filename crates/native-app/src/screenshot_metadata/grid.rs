@@ -11,7 +11,7 @@ use gpui::{
     FontWeight, ListOffset, ListState, SharedString, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
-use vrcx_0_core::screenshots::ScreenshotLibraryImage;
+use vrcx_0_core::screenshots::{ScreenshotExternalDirectory, ScreenshotLibraryImage};
 use vrcx_0_native_kit::components::{icon, spinner, Checkbox};
 use vrcx_0_native_kit::dates::format_screenshot_date_time;
 use vrcx_0_native_kit::i18n::t;
@@ -23,8 +23,8 @@ use vrcx_0_native_kit::tile::TileShell;
 
 use super::scrubber::{self, Mark, Rail};
 use super::values::{
-    build_grid_rows, captured_time, day_key, file_name_from_path, find_current_section,
-    grid_columns, Density, GridRow, GridRowKind, GRID_HORIZONTAL_INSET,
+    build_grid_rows, captured_time, day_key, external_directory_for_path, file_name_from_path,
+    find_current_section, grid_columns, Density, GridRow, GridRowKind, GRID_HORIZONTAL_INSET,
 };
 use super::{ScreenshotMetadataPage, Thumb};
 use crate::entity::text::date_prefs;
@@ -288,7 +288,15 @@ impl ScreenshotMetadataPage {
         };
         let favorites = self.favorite_paths.clone();
         let paths: Rc<Vec<String>> = Rc::new(images.iter().map(|i| i.path.clone()).collect());
+        // The external folders whose screenshots get the badge: in the
+        // gallery only the loaded lists (timeline, favorites) mix folders.
+        let external = match kind {
+            GridKind::Results => self.active_external_directories(),
+            GridKind::Gallery if self.is_loaded_image_list() => self.active_external_directories(),
+            GridKind::Gallery => Vec::new(),
+        };
         let env = Rc::new(CardEnv {
+            external: Rc::new(external),
             kind,
             density,
             card_width,
@@ -444,6 +452,8 @@ struct CardEnv {
     selection: Rc<HashSet<String>>,
     favorites: Rc<HashSet<String>>,
     paths: Rc<Vec<String>>,
+    /// `externalDirectories`: screenshots in these show the badge.
+    external: Rc<Vec<ScreenshotExternalDirectory>>,
 }
 
 /// A section header (`GALLERY_GRID_SECTION_HEADER_HEIGHT`): the day and its
@@ -605,6 +615,26 @@ fn thumbnail_card(
                     )),
             )
     };
+    // `external`: `absolute right-2 bottom-2 rounded bg-black/70 px-1.5
+    // py-0.5 text-xs text-white`.
+    let external = external_directory_for_path(&item.path, &env.external).is_some();
+    let badge = external.then(|| {
+        div()
+            .absolute()
+            .right(px(8.))
+            .bottom(px(8.))
+            .rounded(px(4.))
+            .bg(gpui::hsla(0., 0., 0., 0.7))
+            .px(px(6.))
+            .py(px(2.))
+            .text_size(px(text::XS))
+            .line_height(px(text::XS_LINE))
+            .text_color(gpui::white())
+            .child(t(
+                "dialog.screenshot_metadata.external_directories.badge",
+                cx,
+            ))
+    });
     let footer = div()
         .absolute()
         .left_0()
@@ -642,6 +672,7 @@ fn thumbnail_card(
         .overflow_hidden()
         .bg(p.get("muted"))
         .child(media_body)
+        .children(badge)
         .child(footer)
         .child(check)
         .child(star);

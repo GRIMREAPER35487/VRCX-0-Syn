@@ -232,6 +232,7 @@ pub(super) fn select_fallback(this: &Entity<AvatarDialog>, window: &mut Window, 
         (d.avatar_id.clone(), label(d))
     };
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.avatar.modal.select_fallback_avatar", cx).to_string(),
         description: t_with(
             "dialog.avatar.dynamic.use_value_as_your_vrchat_fallback_avatar",
@@ -290,6 +291,7 @@ pub(super) fn release_status(
     };
     let next = if public { "public" } else { "private" };
     let options = Confirm {
+        details: String::new(),
         title: t(
             if public {
                 "view.my_avatars.modal.make_avatar_public"
@@ -387,6 +389,7 @@ pub(super) fn set_block(
         (d.avatar_id.clone(), label(d))
     };
     let options = Confirm {
+        details: String::new(),
         title: t(
             if enabled {
                 "dialog.avatar.modal.block_avatar_title"
@@ -497,6 +500,7 @@ pub(super) fn imposter(
         ),
     };
     let options = Confirm {
+        details: String::new(),
         title: t(title, cx).to_string(),
         description: name,
         confirm_text: t(confirm_text, cx).to_string(),
@@ -575,6 +579,7 @@ pub(super) fn delete(this: &Entity<AvatarDialog>, window: &mut Window, cx: &mut 
         (d.avatar_id.clone(), label(d))
     };
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.avatar.modal.delete_avatar", cx).to_string(),
         description: name,
         confirm_text: t("common.actions.delete", cx).to_string(),

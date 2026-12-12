@@ -60,6 +60,7 @@ pub(crate) fn alert(
     let close = vrcx_0_native_kit::i18n::t("common.actions.close", cx).to_string();
     crate::entity::modal::confirm(
         crate::entity::modal::Confirm {
+            details: String::new(),
             title,
             description,
             confirm_text: close.clone(),

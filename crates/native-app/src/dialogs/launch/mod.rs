@@ -34,8 +34,8 @@ use self::avatar_switch::{AvatarSwitch, CurrentAvatar};
 use self::launcher::LaunchRequest;
 pub use self::model::LaunchCreatedInstance;
 use self::model::{
-    action_launch_token, action_tag, can_invite_created, clean_profile_history,
-    remember_launch_profile, vrcx_instance_deep_link, DEFAULT_PROFILE_INPUT,
+    action_launch_token, action_tag, can_invite_created, parse_launch_profile_settings,
+    remember_launch_profile, vrcx_instance_deep_link, LaunchProfileSettings, DEFAULT_PROFILE_INPUT,
 };
 use self::profile::ProfileOption;
 use super::chrome::{band, width_md};
@@ -49,8 +49,8 @@ use crate::roster::Place;
 use crate::session::Session;
 
 const DIALOG: &str = "launch";
-const LAUNCH_PROFILE_OPEN_CONFIG_KEY: &str = "launchProfileOpen";
-const LAUNCH_PROFILE_HISTORY_CONFIG_KEY: &str = "launchProfileHistory";
+/// `LAUNCH_PROFILE_CONFIG_KEY`: `{ [userId]: { open, history } }`.
+const LAUNCH_PROFILE_CONFIG_KEY: &str = "launchProfileHistory";
 
 /// What `showLaunchDialog` is given (`launchStore.launchDialog`).
 #[derive(Clone, Debug, Default)]
@@ -318,7 +318,8 @@ impl LaunchDialog {
         }
     }
 
-    /// The effect that reads the saved profile state when the dialog opens.
+    /// The effect that reads the saved profile state when the dialog opens
+    /// or the account changes (`[launchDialog.open, profileAccount]`).
     fn load_profile(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let session = this.read(cx).session.clone();
         let Some(backend) = session.read(cx).backend.clone() else {
@@ -328,28 +329,27 @@ impl LaunchDialog {
         let this = this.clone();
         cx.spawn(async move |cx| {
             let loaded = backend
-                .call(|h| {
-                    (
-                        h.config_bool(LAUNCH_PROFILE_OPEN_CONFIG_KEY, false),
-                        h.config_string(LAUNCH_PROFILE_HISTORY_CONFIG_KEY, "[]"),
-                    )
-                })
+                .call(|h| h.config_string(LAUNCH_PROFILE_CONFIG_KEY, ""))
                 .await;
-            let Some((open, stored)) = loaded else {
+            let Some(stored) = loaded else {
                 return;
             };
-            let stored: Vec<Value> = serde_json::from_str(&stored).unwrap_or_default();
-            let history = clean_profile_history(&stored);
-            let first = history
-                .first()
-                .cloned()
-                .unwrap_or_else(|| DEFAULT_PROFILE_INPUT.to_string());
+            let stored: Value = serde_json::from_str(&stored).unwrap_or(Value::Null);
+            let settings = parse_launch_profile_settings(&stored);
             cx.update(|cx| {
-                let input = this.update(cx, |d, cx| {
-                    d.profile.open = open;
-                    d.profile.history = history;
+                let (input, first) = this.update(cx, |d, cx| {
+                    // `profileAccount`: `currentUserId ?? ''`.
+                    let account = d.session.read(cx).user_id.to_string();
+                    d.profile.settings = settings;
+                    d.profile.select_account(&account);
                     cx.notify();
-                    d.profile.input.clone()
+                    let first = d
+                        .profile
+                        .history
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| DEFAULT_PROFILE_INPUT.to_string());
+                    (d.profile.input.clone(), first)
                 });
                 let _ = handle.update(cx, |_, window, cx| {
                     input.update(cx, |s, cx| s.set_value(first, window, cx));
@@ -426,14 +426,21 @@ impl LaunchDialog {
 
     // -------------------------------------------------------- Profile row
 
-    /// `changeProfileOpen`: saved to `launchProfileOpen`.
+    /// `changeProfileOpen`: saved to this account's entry of
+    /// `launchProfileHistory`.
     fn set_profile_open(&mut self, open: bool, cx: &mut Context<Self>) {
-        self.profile.open = open;
+        let history = self.profile.history.clone();
         self.profile.list_open = false;
-        self.session.update(cx, |s, cx| {
-            s.set_config(vec![(LAUNCH_PROFILE_OPEN_CONFIG_KEY, open.to_string())], cx)
-        });
+        self.save_profile_settings(LaunchProfileSettings { open, history }, cx);
         cx.notify();
+    }
+
+    /// `saveProfileSettings`: `setObject(LAUNCH_PROFILE_CONFIG_KEY, ...)`.
+    fn save_profile_settings(&mut self, next: LaunchProfileSettings, cx: &mut Context<Self>) {
+        let stored = self.profile.save(next);
+        self.session.update(cx, |s, cx| {
+            s.set_config(vec![(LAUNCH_PROFILE_CONFIG_KEY, stored)], cx)
+        });
     }
 
     /// Choosing an earlier profile from the list.
@@ -611,14 +618,16 @@ impl LaunchDialog {
             move |result, cx| match result {
                 Ok(true) => {
                     if let Some(profile) = profile {
-                        // `rememberLaunchProfile`, saved to the history.
+                        // `rememberLaunchProfile`, saved with the option open.
                         let next = remember_launch_profile(&history, profile);
-                        let stored = serde_json::to_string(&next).unwrap_or_else(|_| "[]".into());
                         done_dialog.update(cx, |d, cx| {
-                            d.profile.history = next;
-                            d.session.update(cx, |s, cx| {
-                                s.set_config(vec![(LAUNCH_PROFILE_HISTORY_CONFIG_KEY, stored)], cx)
-                            });
+                            d.save_profile_settings(
+                                LaunchProfileSettings {
+                                    open: true,
+                                    history: next,
+                                },
+                                cx,
+                            );
                         });
                     }
                     Self::finish(&done_dialog, cx);
@@ -867,6 +876,20 @@ fn tile(
 
 impl Render for LaunchDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // `profileAccount` changed while open: read the settings again.
+        let account = self.session.read(cx).user_id.to_string();
+        if self
+            .profile
+            .account
+            .as_ref()
+            .is_some_and(|loaded| *loaded != account)
+        {
+            self.profile.select_account(&account);
+            let this = cx.entity();
+            window.defer(cx, move |window, cx| {
+                LaunchDialog::load_profile(&this, window, cx)
+            });
+        }
         let this = cx.entity();
         let p = theme(cx).palette().clone();
         let inputs = self.inputs(cx);

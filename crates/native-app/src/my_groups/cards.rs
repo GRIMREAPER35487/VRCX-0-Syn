@@ -8,7 +8,6 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tooltip};
 use vrcx_0_native_kit::panels::CollapsibleSection;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::sortable::SortableItem;
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 use vrcx_0_native_kit::tile::TileShell;
 
@@ -19,7 +18,7 @@ use super::MyGroupsPage;
 use crate::entity::user::image_url;
 
 /// The group icon, `EntityAvatar kind="group"`.
-fn group_avatar(url: &str, size: f32, radius: f32, cx: &gpui::App) -> AnyElement {
+pub(super) fn group_avatar(url: &str, size: f32, radius: f32, cx: &gpui::App) -> AnyElement {
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
     let fallback = move || {
@@ -105,12 +104,14 @@ impl MyGroupsPage {
         );
     }
 
-    /// `MyGroupCard`.
+    /// `MyGroupCard`: a click opens the group, or toggles it while a
+    /// selection is on (shift-click selects the range); the corner box
+    /// selects it, shown on hover or while selecting; the actions menu is
+    /// gone while selecting.
     pub(super) fn group_card(
         &self,
         group: &GroupRow,
         cell: f32,
-        order_index: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = theme(cx).palette().clone();
@@ -119,10 +120,8 @@ impl MyGroupsPage {
         let icon_url = image_url(&group.icon_url, 128, &endpoint);
         let banner_url = image_url(&group.banner_url, 512, &endpoint);
         let is_owner = super::rows::is_own_group(group, &self.loaded_for);
-        let selected = self.selected.contains(&group.id);
-        let order_editable = self.order_editable();
-        let drag_disabled = !order_editable || self.order_saving;
-        let edit_mode = self.edit_mode;
+        let selected = self.selection.contains(&group.id);
+        let selection_active = self.selection.has_selection();
         let id = group.id.clone();
         let page = cx.weak_entity();
         let card_group = SharedString::from(format!("my-group-card-{id}"));
@@ -136,21 +135,6 @@ impl MyGroupsPage {
             .bg(p.get("muted"))
             .when(!banner_url.is_empty(), |el| {
                 el.child(RemoteImage::new(banner_url.clone()).size_hint(512.))
-            })
-            .when(order_editable, |el| {
-                el.child(
-                    div()
-                        .absolute()
-                        .top(px(4.))
-                        .right(px(4.))
-                        .rounded(px(4.))
-                        .px(px(6.))
-                        .bg(p.get("background"))
-                        .text_size(px(text::XS))
-                        .font_weight(FontWeight::MEDIUM)
-                        .font_features(text_features(&["tnum"]))
-                        .child((order_index + 1).to_string()),
-                )
             });
 
         let flags = div()
@@ -201,11 +185,12 @@ impl MyGroupsPage {
             .flex()
             .flex_col()
             .size_full()
-            .when(!drag_disabled, |el| el.cursor_grab())
             .on_activate(move |window, cx| {
-                if edit_mode {
+                if selection_active {
+                    let shift = window.modifiers().shift;
                     let id = open_id.clone();
-                    let _ = open_page.update(cx, |page, cx| page.toggle_selected(&id, cx));
+                    let _ = open_page
+                        .update(cx, |page, cx| page.select_item(&id, !selected, shift, cx));
                 } else {
                     Self::open_group_dialog(&open_group, window, cx);
                 }
@@ -213,50 +198,50 @@ impl MyGroupsPage {
             .child(banner)
             .child(body);
 
-        let mut card = div()
+        // `TILE_SELECT_TOGGLE`: the corner box, visible when selected or
+        // while selecting, else on hover.
+        let toggle_page = page.clone();
+        let toggle_id = id.clone();
+        let check = div()
+            .absolute()
+            .top(px(8.))
+            .left(px(8.))
+            .when(!(selected || selection_active), |el| {
+                el.opacity(0.)
+                    .group_hover(card_group.clone(), |s| s.opacity(1.))
+            })
+            .child(
+                Checkbox::new(format!("my-group-check-{id}"), selected).on_change(
+                    move |checked, window, cx| {
+                        let shift = window.modifiers().shift;
+                        let id = toggle_id.clone();
+                        let _ = toggle_page
+                            .update(cx, |page, cx| page.select_item(&id, checked, shift, cx));
+                    },
+                ),
+            );
+
+        let card = div()
             .group(card_group.clone())
             .relative()
             .min_w_0()
             .size_full()
-            .child(tile);
+            .child(tile)
+            .child(check)
+            .when(!selection_active, |el| {
+                el.child(
+                    div()
+                        .absolute()
+                        .top(px(4.))
+                        .right(px(4.))
+                        .when(self.batch.busy, |el| el.invisible())
+                        .opacity(0.)
+                        .group_hover(card_group, |s| s.opacity(1.))
+                        .child(self.card_menu(group, is_owner, page, cx)),
+                )
+            });
 
-        if edit_mode {
-            let toggle_page = page;
-            let toggle_id = id.clone();
-            card = card.child(div().absolute().top(px(8.)).left(px(8.)).child(
-                Checkbox::new(format!("my-group-check-{id}"), selected).on_change(
-                    move |checked, _, cx| {
-                        let id = toggle_id.clone();
-                        let _ = toggle_page.update(cx, |page, cx| {
-                            if page.selected.contains(&id) != checked {
-                                page.toggle_selected(&id, cx);
-                            }
-                        });
-                    },
-                ),
-            ));
-        } else {
-            card = card.child(
-                div()
-                    .absolute()
-                    .top(px(4.))
-                    .right(px(4.))
-                    .when(self.batch.busy, |el| el.invisible())
-                    .opacity(0.)
-                    .group_hover(card_group, |s| s.opacity(1.))
-                    .child(self.card_menu(group, is_owner, page, cx)),
-            );
-        }
-
-        let item = div().min_w_0().size_full().child(card);
-        if edit_mode && order_editable {
-            SortableItem::new(&self.sortable, id, item)
-                .whole()
-                .disabled(drag_disabled)
-                .into_any_element()
-        } else {
-            item.into_any_element()
-        }
+        div().min_w_0().size_full().child(card).into_any_element()
     }
 
     /// The card's actions menu: visibility options and Leave.
@@ -401,11 +386,7 @@ impl MyGroupsPage {
     /// `MyGroupsSelectionBar`.
     pub(super) fn selection_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let selected: Vec<GroupRow> = self
-            .visible_groups()
-            .into_iter()
-            .filter(|g| self.selected.contains(&g.id))
-            .collect();
+        let selected: Vec<GroupRow> = self.selected_groups();
         let leavable: Vec<GroupRow> = selected
             .iter()
             .filter(|g| !super::rows::is_own_group(g, &self.loaded_for))
@@ -427,7 +408,7 @@ impl MyGroupsPage {
                 cx,
             ),
         };
-        let all_selected = self.all_selected();
+        let all_selected = self.selection.is_all_selected(&self.selectable_ids());
         let page = cx.weak_entity();
 
         let select_page = page.clone();
@@ -506,10 +487,7 @@ impl MyGroupsPage {
             .size(ButtonSize::Sm)
             .disabled(busy || selected.is_empty())
             .on_click(move |_, _, cx| {
-                let _ = clear_page.update(cx, |page, cx| {
-                    page.selected.clear();
-                    cx.notify();
-                });
+                let _ = clear_page.update(cx, |page, cx| page.clear_selection(cx));
             });
 
         div()
