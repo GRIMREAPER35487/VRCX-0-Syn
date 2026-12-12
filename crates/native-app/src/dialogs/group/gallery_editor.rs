@@ -201,6 +201,7 @@ fn confirm_delete(
     cx: &mut App,
 ) {
     let options = Confirm {
+        details: String::new(),
         title,
         description,
         confirm_text: t("common.actions.delete", cx).to_string(),

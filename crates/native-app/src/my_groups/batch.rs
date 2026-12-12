@@ -116,6 +116,7 @@ impl MyGroupsPage {
             .to_string()
         };
         let options = Confirm {
+            details: String::new(),
             title: t_with(
                 "view.my_groups.confirm_leave_title",
                 &[("count", targets.len().to_string())],
@@ -247,7 +248,7 @@ impl MyGroupsPage {
                     page.batch.progress = None;
                     if is_current {
                         // `onCompleted`.
-                        page.selected.clear();
+                        page.selection.clear();
                         page.load_groups(true, cx);
                     }
                 }

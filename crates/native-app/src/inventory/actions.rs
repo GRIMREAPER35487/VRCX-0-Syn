@@ -138,6 +138,7 @@ impl InventoryPage {
             return;
         };
         let options = Confirm {
+            details: String::new(),
             title: t_with(
                 "view.tools.modal.delete_value_item",
                 &[("value", self.category.key().to_string())],

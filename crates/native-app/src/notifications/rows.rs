@@ -36,6 +36,8 @@ pub(super) enum Kind {
     Response(Value),
     Hide,
     MarkSeen,
+    /// `clear-from-drawer` (a group change in the drawer).
+    ClearFromDrawer,
 }
 
 /// `NotificationRowAction`.
@@ -45,6 +47,13 @@ pub(super) struct Action {
     pub label: String,
     pub icon: &'static str,
     pub kind: Kind,
+}
+
+impl Action {
+    /// `scope: 'local'`: acts on this app only (the drawer clear).
+    pub fn is_local(&self) -> bool {
+        matches!(self.kind, Kind::ClearFromDrawer)
+    }
 }
 
 /// The translator `model::to_view` takes: plain lookup without params.
@@ -220,6 +229,7 @@ pub(super) fn perform(kind: &Kind, page: &Page, row: Rc<Row>, window: &mut Windo
         }
         Kind::Hide => actions::hide_notification(page, row, false, window, cx),
         Kind::MarkSeen => actions::mark_seen(page, row, cx),
+        Kind::ClearFromDrawer => actions::clear_from_drawer(page, row, cx),
     }
 }
 

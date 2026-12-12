@@ -1,11 +1,14 @@
 //! The `tool-my-groups` page (`MyGroupsPage.tsx`): the groups of the
-//! signed-in user in owned / joined sections beside their invitations,
-//! join requests and blocked groups, with an edit mode that drags the
-//! in-game order and runs leave and visibility batches over a selection.
+//! signed-in user in ownership or visibility sections beside their
+//! invitations, join requests and blocked groups. Browse mode selects
+//! groups (Escape clears) and runs leave and visibility batches over the
+//! selection; reorder mode drags a draft of the in-game order and saves it
+//! on Done.
 //!
 //! `useMyGroupsPageState` is [`MyGroupsPage`] itself, the membership lists
 //! are in [`membership`], the batch controller in [`batch`], the cards in
-//! [`cards`] and the pure rules in [`rows`].
+//! [`cards`], the reorder list in [`reorder`] and the pure rules in
+//! [`rows`].
 //!
 //! The batch progress event is read from `Session::ancillary` under
 //! [`batch::PROGRESS_EVENT`] (the session keeps runtime events there).
@@ -14,32 +17,33 @@ mod api;
 mod batch;
 mod cards;
 mod membership;
+mod reorder;
 mod rows;
 
-use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
-    canvas, div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window,
+    canvas, div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, Focusable,
+    KeyDownEvent, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_application::social::VrchatGroupUserGroupsInput;
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_host_desktop::host_capabilities::{require_host_capability, HostCapability};
-use vrcx_0_host_desktop::vrchat_registry::{get_group_order, set_group_order};
+use vrcx_0_host_desktop::vrchat_registry::get_group_order;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::Select;
+use vrcx_0_native_kit::overlay::Tooltip;
 use vrcx_0_native_kit::page::{
     empty_state, loading_state, page_back_button, page_body, page_scaffold, page_title,
     page_toolbar, page_toolbar_row, toolbar_actions, toolbar_refresh_button, toolbar_search_state,
     toolbar_status, toolbar_views, ToolbarSearch,
 };
-use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
-use vrcx_0_native_kit::sortable::{SortableArea, SortableState, Strategy};
+use vrcx_0_native_kit::sortable::{SortableState, Strategy};
 use vrcx_0_native_kit::theme::{text, theme};
 
 pub(crate) use self::api::response_json;
@@ -47,11 +51,12 @@ use self::api::user_error;
 use self::batch::Batch;
 use self::membership::Membership;
 use self::rows::{
-    matches_search, move_group_in_order, normalize_group_order, sort_rows, split_sections,
-    GroupRow, SectionKey, Sort,
+    group_sections, matches_search, normalize_group_order, sort_rows, GroupBy, GroupRow,
+    SectionKey, Sort,
 };
-use crate::entity::actions::{self, toast};
+use crate::entity::actions;
 use crate::entity::table_prefs::grid_columns;
+use crate::gallery::model::Selection;
 use crate::session::Session;
 
 /// Bumped by [`notify_changed`] (`useMyGroupsRevisionStore.bumpRevision`).
@@ -85,15 +90,26 @@ pub struct MyGroupsPage {
     error: String,
     sort: Sort,
     sort_manual: bool,
-    edit_mode: bool,
-    selected: HashSet<String>,
+    /// `useTileSelectionState` over the open sections' groups.
+    selection: Selection,
     in_game_order: Vec<String>,
     order_saving: bool,
     /// `registryPrefs.available` and its reason.
     order_capable: bool,
     order_reason: String,
-    open_sections: [bool; 4],
+    /// `useMyGroupsSectionPreferences`.
+    group_by: GroupBy,
+    open_sections: [bool; 7],
+    /// `reorderMode`, `draftOrder`, `reorderSearch`.
+    reorder_mode: bool,
+    draft_order: Option<Vec<String>>,
+    reorder_search: Entity<InputState>,
+    reorder_query: String,
+    /// `reorderSequenceRef`.
+    reorder_seq: u64,
     sortable: Entity<SortableState>,
+    /// Takes the keys for `useClearSelectionOnEscape`.
+    focus: FocusHandle,
     content_width: f32,
     /// The user the data was requested for.
     loaded_for: String,
@@ -109,10 +125,12 @@ impl MyGroupsPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search =
             toolbar_search_state(Some(&t("dialog.user.action.search_groups", cx)), window, cx);
+        let reorder_search =
+            toolbar_search_state(Some(&t("dialog.user.action.search_groups", cx)), window, cx);
         let page = cx.entity().downgrade();
         let sortable = cx.new(|_| {
             SortableState::new(Strategy::Rect)
-                .distance(6.)
+                .distance(4.)
                 .on_drag_end(move |end, _, cx| {
                     let Some(over) = end.over.clone().filter(|_| !end.canceled) else {
                         return;
@@ -132,6 +150,19 @@ impl MyGroupsPage {
                     }
                 }
             }),
+            cx.subscribe_in(
+                &reorder_search,
+                window,
+                |page, input, event: &InputEvent, _, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let value = input.read(cx).value().to_string();
+                        if page.reorder_query != value {
+                            page.reorder_query = value;
+                            cx.notify();
+                        }
+                    }
+                },
+            ),
         ];
         let mut page = Self {
             session,
@@ -142,14 +173,20 @@ impl MyGroupsPage {
             error: String::new(),
             sort: Sort::Alphabetical,
             sort_manual: false,
-            edit_mode: false,
-            selected: HashSet::new(),
+            selection: Selection::default(),
             in_game_order: Vec::new(),
             order_saving: false,
             order_capable: false,
             order_reason: String::new(),
+            group_by: GroupBy::Ownership,
             open_sections: SectionKey::ALL.map(|key| key.default_open()),
+            reorder_mode: false,
+            draft_order: None,
+            reorder_search,
+            reorder_query: String::new(),
+            reorder_seq: 0,
             sortable,
+            focus: cx.focus_handle(),
             content_width: 0.,
             loaded_for: String::new(),
             load_seq: 0,
@@ -179,9 +216,10 @@ impl MyGroupsPage {
         let user = self.current_user(cx);
         if user != self.loaded_for {
             self.loaded_for = user;
-            // The account changed: no edit mode, no selection.
-            self.edit_mode = false;
-            self.selected.clear();
+            // The account changed: no selection (`resetToken`), no reorder
+            // mode.
+            self.selection.clear();
+            self.exit_reorder(cx);
             self.batch.run += 1;
             self.batch.busy = false;
             self.batch.progress = None;
@@ -194,7 +232,7 @@ impl MyGroupsPage {
 
     // ------------------------------------------------------- Preferences
 
-    /// `useMyGroupsSectionPreferences`: the saved open states.
+    /// `useMyGroupsSectionPreferences`: the saved grouping and open states.
     fn load_preferences(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
@@ -202,17 +240,34 @@ impl MyGroupsPage {
         cx.spawn(async move |this, cx| {
             let saved = backend
                 .call(|h| {
-                    SectionKey::ALL.map(|key| h.config_bool(key.config_key(), key.default_open()))
+                    (
+                        h.config_string(GroupBy::CONFIG_KEY, GroupBy::Ownership.value()),
+                        SectionKey::ALL
+                            .map(|key| h.config_bool(key.config_key(), key.default_open())),
+                    )
                 })
                 .await;
-            if let Some(saved) = saved {
+            if let Some((group_by, open)) = saved {
                 let _ = this.update(cx, |page, cx| {
-                    page.open_sections = saved;
+                    page.group_by = GroupBy::from_config(&group_by);
+                    page.open_sections = open;
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    /// `setGroupBy`.
+    fn set_group_by(&mut self, group_by: GroupBy, cx: &mut Context<Self>) {
+        self.group_by = group_by;
+        cx.notify();
+        self.session.update(cx, |s, cx| {
+            s.set_config(
+                vec![(GroupBy::CONFIG_KEY, group_by.value().to_string())],
+                cx,
+            )
+        });
     }
 
     fn toggle_section(&mut self, key: SectionKey, cx: &mut Context<Self>) {
@@ -343,18 +398,16 @@ impl MyGroupsPage {
 
     // ------------------------------------------------------ Derived data
 
-    pub(crate) fn order_editable(&self) -> bool {
-        self.edit_mode && self.order_capable
-    }
-
-    fn normalized_order(&self) -> Vec<String> {
-        let ids: Vec<String> = self
-            .groups
+    fn group_ids(&self) -> Vec<String> {
+        self.groups
             .iter()
             .map(|g| g.id.clone())
             .filter(|id| !id.is_empty())
-            .collect();
-        normalize_group_order(&self.in_game_order, &ids)
+            .collect()
+    }
+
+    fn normalized_order(&self) -> Vec<String> {
+        normalize_group_order(&self.in_game_order, &self.group_ids())
     }
 
     /// `visibleGroups`.
@@ -368,38 +421,59 @@ impl MyGroupsPage {
         sort_rows(&filtered, self.sort, &self.normalized_order())
     }
 
-    fn all_selected(&self) -> bool {
-        let visible = self.visible_groups();
-        !visible.is_empty()
-            && visible
-                .iter()
-                .filter(|g| !g.id.is_empty())
-                .all(|g| self.selected.contains(&g.id))
+    /// `sections`: the groups in the layout of `groupBy`, with their open
+    /// state.
+    fn sections(&self) -> Vec<(SectionKey, Vec<GroupRow>, bool)> {
+        group_sections(&self.visible_groups(), &self.loaded_for, self.group_by)
+            .into_iter()
+            .map(|(key, groups)| (key, groups, self.open_sections[key.index()]))
+            .collect()
+    }
+
+    /// `selectableIds`: the groups of the open sections, in their order.
+    pub(crate) fn selectable_ids(&self) -> Vec<String> {
+        self.sections()
+            .into_iter()
+            .filter(|(_, _, open)| *open)
+            .flat_map(|(_, groups, _)| groups)
+            .map(|g| g.id)
+            .filter(|id| !id.is_empty())
+            .collect()
+    }
+
+    /// `selectedGroups`.
+    pub(crate) fn selected_groups(&self) -> Vec<GroupRow> {
+        self.visible_groups()
+            .into_iter()
+            .filter(|g| self.selection.contains(&g.id))
+            .collect()
     }
 
     // ----------------------------------------------------------- Actions
 
-    fn toggle_selected(&mut self, id: &str, cx: &mut Context<Self>) {
-        if id.is_empty() {
-            return;
-        }
-        if !self.selected.remove(id) {
-            self.selected.insert(id.to_string());
-        }
+    /// `selection.selectItem(groupId, checked, { shift })`.
+    pub(crate) fn select_item(
+        &mut self,
+        id: &str,
+        checked: bool,
+        shift: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = self.selectable_ids();
+        self.selection.select_item(&keys, id, checked, shift);
         cx.notify();
     }
 
+    /// `selection.toggleSelectAll`.
     fn toggle_select_all(&mut self, cx: &mut Context<Self>) {
-        if self.all_selected() {
-            self.selected.clear();
-        } else {
-            self.selected = self
-                .visible_groups()
-                .into_iter()
-                .map(|g| g.id)
-                .filter(|id| !id.is_empty())
-                .collect();
-        }
+        let keys = self.selectable_ids();
+        self.selection.toggle_select_all(&keys);
+        cx.notify();
+    }
+
+    /// `selection.clearSelection`.
+    pub(crate) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selection.clear();
         cx.notify();
     }
 
@@ -407,69 +481,6 @@ impl MyGroupsPage {
         self.sort_manual = true;
         self.sort = sort;
         cx.notify();
-    }
-
-    fn enter_edit_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.order_capable {
-            self.query.clear();
-            self.search
-                .update(cx, |input, cx| input.set_value("", window, cx));
-            self.sort = Sort::InGame;
-        }
-        self.edit_mode = true;
-        self.refresh_order(cx);
-        cx.notify();
-    }
-
-    fn exit_edit_mode(&mut self, cx: &mut Context<Self>) {
-        self.edit_mode = false;
-        self.selected.clear();
-        cx.notify();
-    }
-
-    /// `moveGroup`: the order is saved to the registry, and put back when
-    /// that fails.
-    fn move_group(&mut self, id: &str, over: &str, cx: &mut Context<Self>) {
-        if !self.order_editable() || self.order_saving {
-            return;
-        }
-        let order = self.normalized_order();
-        let Some(to) = order.iter().position(|o| o == over) else {
-            return;
-        };
-        let Some(next) = move_group_in_order(&order, id, to) else {
-            return;
-        };
-        let (Some(backend), user_id) =
-            (self.session.read(cx).backend.clone(), self.current_user(cx))
-        else {
-            return;
-        };
-        let previous = std::mem::replace(&mut self.in_game_order, next.clone());
-        // An in-flight refresh must not undo the move.
-        self.order_seq += 1;
-        self.order_saving = true;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
-            let saved = backend
-                .call(move |_| {
-                    set_group_order(&user_id, &next)
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
-                })
-                .await
-                .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
-            let _ = this.update(cx, |page, cx| {
-                page.order_saving = false;
-                if let Err(message) = saved {
-                    page.in_game_order = previous;
-                    let fallback = t("view.my_groups.order_save_failed", cx);
-                    toast(ToastKind::Error, user_error(&message, &fallback), cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
@@ -482,7 +493,6 @@ impl MyGroupsPage {
 
 impl MyGroupsPage {
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let page = cx.weak_entity();
         let back = page_back_button(
             "my-groups-back",
             t("nav_tooltip.tools", cx),
@@ -495,99 +505,19 @@ impl MyGroupsPage {
                 .child(back)
                 .child(page_title(t("view.tools.group.my_groups", cx), cx)),
         );
-
-        // The sort select: the in-game option needs the registry.
-        let sorts: Vec<Sort> = Sort::ALL
-            .into_iter()
-            .filter(|s| *s != Sort::InGame || self.order_capable)
-            .collect();
-        let selected = sorts.iter().position(|s| *s == self.sort).unwrap_or(0);
-        let sort_page = page.clone();
-        let sorts_for_change = sorts.clone();
-        let select = Select::new(
-            "my-groups-sort",
-            sorts.iter().map(|s| t(s.label_key(), cx)),
-            selected,
-            200.,
-        )
-        .small()
-        // `SelectTrigger disabled={editMode}`.
-        .disabled(self.edit_mode)
-        .on_change(move |index, _, cx| {
-            if let Some(sort) = sorts_for_change.get(index).copied() {
-                let _ = sort_page.update(cx, |page, cx| page.set_sort(sort, cx));
-            }
-        });
-        let select = div().relative().flex_none().child(select);
-
-        let refresh_page = page.clone();
-        let refresh = toolbar_refresh_button(
-            "my-groups-refresh",
-            self.status == Load::Running,
-            self.batch.busy,
-            move |_, cx| {
-                let _ = refresh_page.update(cx, |page, cx| page.refresh_all(cx));
-            },
-            cx,
-        );
-        let edit_page = page;
-        let edit_button = Button::new(
-            "my-groups-edit",
-            if self.edit_mode {
-                t("view.my_groups.exit_edit_mode", cx)
-            } else {
-                t("view.my_groups.edit_mode", cx)
-            },
-        )
-        .variant(ButtonVariant::Outline)
-        .size(ButtonSize::Sm)
-        .disabled(self.batch.busy || self.order_saving)
-        .on_click(move |_, window, cx| {
-            let _ = edit_page.update(cx, |page, cx| {
-                if page.edit_mode {
-                    page.exit_edit_mode(cx);
-                } else {
-                    page.enter_edit_mode(window, cx);
-                }
-            });
-        });
-
-        let mut toolbar = page_toolbar().child(
-            page_toolbar_row()
-                .child(
-                    toolbar_views()
-                        .flex_wrap()
-                        .child(select)
-                        .child(toolbar_status(
-                            t_with(
-                                "view.my_groups.group_count",
-                                &[("count", self.groups.len().to_string())],
-                                cx,
-                            ),
-                            cx,
-                        )),
-                )
-                .child(div().ml_auto().child(
-                    ToolbarSearch::new("my-groups-search", &self.search).disabled(self.edit_mode),
-                ))
-                .child(toolbar_actions().child(refresh).child(edit_button)),
-        );
-        if self.edit_mode {
-            let hint = if !self.order_capable {
-                let reason = if self.order_reason.is_empty() {
-                    t("view.my_groups.order_unavailable_reason_fallback", cx).to_string()
-                } else {
-                    self.order_reason.clone()
-                };
-                t_with(
-                    "view.my_groups.order_unavailable",
-                    &[("reason", reason)],
-                    cx,
-                )
-            } else if self.session.read(cx).game_running {
+        let row = if self.reorder_mode {
+            self.reorder_toolbar_row(cx)
+        } else {
+            self.browse_toolbar_row(cx)
+        };
+        let mut toolbar = page_toolbar().child(row);
+        if self.reorder_mode {
+            let hint = if self.session.read(cx).game_running {
                 t("view.my_groups.order_game_running", cx)
-            } else {
+            } else if self.reorder_drag_enabled() {
                 t("view.my_groups.order_hint", cx)
+            } else {
+                t("view.my_groups.order_search_hint", cx)
             };
             toolbar = toolbar.child(
                 div()
@@ -600,66 +530,178 @@ impl MyGroupsPage {
         div().child(header).child(toolbar).into_any_element()
     }
 
-    /// The scrolling content: the sorted grid in edit mode, else the
-    /// pending, own, joined and blocked sections.
-    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let visible = self.visible_groups();
-        let pending = self.membership.lists.pending();
-        let blocked = self.membership.lists.blocked.clone();
-        let width = if self.content_width > 0. {
+    /// The reorder toolbar: the title, the reorder search, Cancel and Done.
+    fn reorder_toolbar_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let page = cx.weak_entity();
+        let loading = self.reorder_loading();
+        let cancel_page = page.clone();
+        let cancel = Button::new("my-groups-reorder-cancel", t("common.actions.cancel", cx))
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Sm)
+            .disabled(self.order_saving)
+            .on_click(move |_, _, cx| {
+                let _ = cancel_page.update(cx, |page, cx| page.cancel_reorder(cx));
+            });
+        let done = Button::new(
+            "my-groups-reorder-done",
+            t("view.my_groups.reorder_done", cx),
+        )
+        .size(ButtonSize::Sm)
+        .disabled(self.order_saving || loading)
+        .on_click(move |_, _, cx| {
+            let _ = page.update(cx, |page, cx| page.save_reorder(cx));
+        });
+        page_toolbar_row()
+            .child(
+                toolbar_views().min_w_0().child(
+                    toolbar_status(t("view.my_groups.reorder_title", cx), cx)
+                        .min_w_0()
+                        .truncate(),
+                ),
+            )
+            .child(
+                div().ml_auto().child(
+                    ToolbarSearch::new("my-groups-reorder-search", &self.reorder_search)
+                        .disabled(loading),
+                ),
+            )
+            .child(toolbar_actions().child(cancel).child(done))
+    }
+
+    /// The browse toolbar: sort, group by, count, search, refresh and
+    /// Reorder.
+    fn browse_toolbar_row(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let page = cx.weak_entity();
+
+        // The sort select: the in-game option needs the registry.
+        let selected = Sort::ALL.iter().position(|s| *s == self.sort).unwrap_or(0);
+        let sort_page = page.clone();
+        let mut select = Select::new(
+            "my-groups-sort",
+            Sort::ALL.iter().map(|s| t(s.label_key(), cx)),
+            selected,
+            200.,
+        )
+        .small()
+        .leading_icon("arrow-up-down")
+        .on_change(move |index, _, cx| {
+            if let Some(sort) = Sort::ALL.get(index).copied() {
+                let _ = sort_page.update(cx, |page, cx| page.set_sort(sort, cx));
+            }
+        });
+        if !self.order_capable {
+            if let Some(index) = Sort::ALL.iter().position(|s| *s == Sort::InGame) {
+                select = select.disabled_options([index]);
+            }
+        }
+        let select = div().relative().flex_none().child(select);
+
+        // The group-by select (`groupByOptions`).
+        let group_by_page = page.clone();
+        let group_by = Select::new(
+            "my-groups-group-by",
+            GroupBy::ALL.iter().map(|g| t(g.label_key(), cx)),
+            GroupBy::ALL
+                .iter()
+                .position(|g| *g == self.group_by)
+                .unwrap_or(0),
+            200.,
+        )
+        .leading_icon("layers")
+        .small()
+        .on_change(move |index, _, cx| {
+            if let Some(group_by) = GroupBy::ALL.get(index).copied() {
+                let _ = group_by_page.update(cx, |page, cx| page.set_group_by(group_by, cx));
+            }
+        });
+        // `aria-label={t('view.my_groups.group_by')}` on the trigger.
+        let group_by = div()
+            .id("my-groups-group-by-field")
+            .aria_label(t("view.my_groups.group_by", cx))
+            .relative()
+            .flex_none()
+            .child(group_by);
+
+        let refresh_page = page.clone();
+        let refresh = toolbar_refresh_button(
+            "my-groups-refresh",
+            self.status == Load::Running,
+            self.batch.busy,
+            move |_, cx| {
+                let _ = refresh_page.update(cx, |page, cx| page.refresh_all(cx));
+            },
+            cx,
+        );
+        let reorder_page = page;
+        let reorder_button = Button::new("my-groups-reorder", t("view.my_groups.reorder_mode", cx))
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .disabled(self.batch.busy || !self.order_capable || self.groups.is_empty())
+            .on_click(move |_, window, cx| {
+                let _ = reorder_page.update(cx, |page, cx| page.enter_reorder_mode(window, cx));
+            });
+        // `Tooltip disabled={orderCapable}`: why the order can't be set.
+        let reorder: AnyElement = if self.order_capable {
+            reorder_button.into_any_element()
+        } else {
+            let reason = if self.order_reason.is_empty() {
+                t("view.my_groups.order_unavailable_reason_fallback", cx).to_string()
+            } else {
+                self.order_reason.clone()
+            };
+            Tooltip::new(
+                "my-groups-reorder-unavailable",
+                reorder_button,
+                t_with(
+                    "view.my_groups.order_unavailable",
+                    &[("reason", reason)],
+                    cx,
+                ),
+            )
+            .into_any_element()
+        };
+
+        page_toolbar_row()
+            .child(
+                toolbar_views()
+                    .min_w_0()
+                    .flex_wrap()
+                    .child(select)
+                    .child(group_by)
+                    .child(toolbar_status(
+                        t_with(
+                            "view.my_groups.group_count",
+                            &[("count", self.groups.len().to_string())],
+                            cx,
+                        ),
+                        cx,
+                    )),
+            )
+            .child(
+                div()
+                    .ml_auto()
+                    .child(ToolbarSearch::new("my-groups-search", &self.search)),
+            )
+            .child(toolbar_actions().child(refresh).child(reorder))
+    }
+
+    /// The content width the grids lay out in.
+    pub(super) fn layout_width(&self) -> f32 {
+        if self.content_width > 0. {
             self.content_width
         } else {
             600.
-        };
-        let (cols, cell) = grid_columns(width, CARD_MIN, CARD_GAP);
+        }
+    }
 
-        let body: AnyElement = if self.edit_mode {
-            let order_index: std::collections::HashMap<&str, usize> = visible
-                .iter()
-                .enumerate()
-                .map(|(i, g)| (g.id.as_str(), i))
-                .collect();
-            let cards: Vec<AnyElement> = visible
-                .iter()
-                .map(|g| {
-                    let card = self.group_card(
-                        g,
-                        cell,
-                        order_index.get(g.id.as_str()).copied().unwrap_or(0),
-                        cx,
-                    );
-                    div().min_w_0().child(card).into_any_element()
-                })
-                .collect();
-            let ids: Vec<SharedString> = visible.iter().map(|g| g.id.clone().into()).collect();
-            SortableArea::new(&self.sortable, ids)
-                .grid()
-                .grid_cols(cols as u16)
-                .gap(px(CARD_GAP))
-                .w_full()
-                .pb(px(56.))
-                .children(cards)
-                .into_any_element()
-        } else {
-            let mut sections = div().flex().flex_col().gap(px(4.)).w_full();
-            if !pending.is_empty() {
-                let cards = pending.iter().map(|row| self.membership_card(row, cx));
-                let section = self.card_section(SectionKey::Pending, cards.collect(), cols, cx);
-                sections = sections.child(section);
-            }
-            for (key, groups) in split_sections(&visible, &self.loaded_for) {
-                let cards = groups.iter().map(|g| self.group_card(g, cell, 0, cx));
-                let section = self.card_section(key, cards.collect(), cols, cx);
-                sections = sections.child(section);
-            }
-            if !blocked.is_empty() {
-                let cards = blocked.iter().map(|row| self.membership_card(row, cx));
-                let section = self.card_section(SectionKey::Blocked, cards.collect(), cols, cx);
-                sections = sections.child(section);
-            }
-            sections.into_any_element()
-        };
-
+    /// The page's scroll area around `body`, measuring its width.
+    pub(super) fn scroll_area(
+        &self,
+        id: &'static str,
+        body: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let page = cx.weak_entity();
         let measure = canvas(
             move |bounds, _, cx| {
@@ -676,7 +718,7 @@ impl MyGroupsPage {
         .absolute()
         .size_full();
         div()
-            .id("my-groups-scroll")
+            .id(id)
             .flex_1()
             .min_h_0()
             .min_w_0()
@@ -684,6 +726,38 @@ impl MyGroupsPage {
             .p(px(2.))
             .child(div().relative().w_full().child(measure).child(body))
             .into_any_element()
+    }
+
+    /// The scrolling content of browse mode: the pending sections, the
+    /// group sections of `groupBy`, and the blocked section.
+    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let pending = self.membership.lists.pending();
+        let blocked = self.membership.lists.blocked.clone();
+        let (cols, cell) = grid_columns(self.layout_width(), CARD_MIN, CARD_GAP);
+
+        let mut sections = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .w_full()
+            // `selection.hasSelection && 'pb-14'`: room for the bar.
+            .when(self.selection.has_selection(), |el| el.pb(px(56.)));
+        if !pending.is_empty() {
+            let cards = pending.iter().map(|row| self.membership_card(row, cx));
+            let section = self.card_section(SectionKey::Pending, cards.collect(), cols, cx);
+            sections = sections.child(section);
+        }
+        for (key, groups, _) in self.sections() {
+            let cards = groups.iter().map(|g| self.group_card(g, cell, cx));
+            let section = self.card_section(key, cards.collect(), cols, cx);
+            sections = sections.child(section);
+        }
+        if !blocked.is_empty() {
+            let cards = blocked.iter().map(|row| self.membership_card(row, cx));
+            let section = self.card_section(SectionKey::Blocked, cards.collect(), cols, cx);
+            sections = sections.child(section);
+        }
+        self.scroll_area("my-groups-scroll", sections.into_any_element(), window, cx)
     }
 
     /// A section whose content is a grid of `cards`.
@@ -700,6 +774,9 @@ impl MyGroupsPage {
     }
 
     fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        if self.reorder_mode {
+            return self.reorder_body(window, cx);
+        }
         let has_pending = !self.membership.lists.pending().is_empty()
             || !self.membership.lists.blocked.is_empty();
         let has_groups = !self.visible_groups().is_empty();
@@ -730,7 +807,7 @@ impl MyGroupsPage {
             )
             .into_any_element();
         }
-        if has_groups || (!self.edit_mode && has_pending) {
+        if has_groups || has_pending {
             return self.content(window, cx);
         }
         let description = if self.query.is_empty() {
@@ -755,12 +832,44 @@ impl Render for MyGroupsPage {
             self.load_groups(true, cx);
             self.load_membership(cx);
         }
+        // `useTileSelectionState`: selected groups that are no longer
+        // listed (searched away, in a closed section, gone) drop out.
+        if self.selection.has_selection() {
+            let keys = self.selectable_ids();
+            self.selection.retain_available(&keys);
+        }
         let toolbar = self.toolbar(cx);
         let body = self.body(window, cx);
-        let bar =
-            (self.edit_mode && !self.visible_groups().is_empty()).then(|| self.selection_bar(cx));
+        let bar = (!self.reorder_mode && (self.selection.has_selection() || self.batch.busy))
+            .then(|| self.selection_bar(cx));
         page_scaffold(false)
             .relative()
+            .track_focus(&self.focus)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|page, _, window, cx| {
+                    // Take the keys unless something inside (a search
+                    // field) already has them.
+                    if !page.focus.contains_focused(window, cx) {
+                        window.focus(&page.focus, cx);
+                    }
+                }),
+            )
+            .on_key_down(cx.listener(|page, event: &KeyDownEvent, window, cx| {
+                // `useClearSelectionOnEscape`: not while a text field has
+                // the keys.
+                if event.keystroke.key == "escape"
+                    && page.selection.has_selection()
+                    && !page.search.read(cx).focus_handle(cx).is_focused(window)
+                    && !page
+                        .reorder_search
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                {
+                    page.clear_selection(cx);
+                }
+            }))
             .child(toolbar)
             .child(page_body().child(body))
             .children(bar)

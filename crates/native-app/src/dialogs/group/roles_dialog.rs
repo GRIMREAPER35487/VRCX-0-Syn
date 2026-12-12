@@ -312,6 +312,7 @@ impl RolesDialog {
         }
         let name = s(Some(role), "name");
         let options = Confirm {
+            details: String::new(),
             title: t(&format!("{I18N}.delete_confirm"), cx).to_string(),
             description: if name.is_empty() {
                 id.clone()

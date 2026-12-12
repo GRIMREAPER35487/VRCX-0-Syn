@@ -286,6 +286,7 @@ impl MyGroupsPage {
             Action::Block => {
                 // `blockGroup`: confirm first.
                 let options = Confirm {
+                    details: String::new(),
                     title: t("view.my_groups.confirm_block_title", cx).to_string(),
                     description: row.group.label().to_string(),
                     confirm_text: t("view.my_groups.block", cx).to_string(),

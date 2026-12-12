@@ -342,7 +342,7 @@ fn keeps_months_under_a_year_only_when_there_are_two() {
             folder("R\\misc", "R", "misc", 1, 0),
         ],
     };
-    let root = build_folder_tree(Some(&tree)).unwrap();
+    let root = build_folder_tree(Some(&tree), &[]).remove(0);
     let names: Vec<(&str, bool)> = root
         .children
         .iter()
@@ -527,4 +527,52 @@ fn resolves_the_gallery_folder() {
         resolve_gallery_folder(Some(&bare), &[FAVORITES_FOLDER, "D:\\Root"]),
         FAVORITES_FOLDER
     );
+}
+
+#[test]
+fn builds_a_root_per_external_folder() {
+    let tree = ScreenshotFolderTree {
+        root_path: "R".into(),
+        folders: vec![
+            folder("R\\a", "R", "a", 1, 0),
+            folder("E:\\Pics", "", "Pics", 2, 0),
+            folder("E:\\Pics\\x", "E:\\Pics", "x", 3, 0),
+        ],
+    };
+    let external = [ScreenshotExternalDirectory {
+        path: "E:\\Pics".into(),
+        online: false,
+        overlaps_primary: false,
+    }];
+    let roots = build_folder_tree(Some(&tree), &external);
+    let paths: Vec<&str> = roots.iter().map(|r| r.path.as_str()).collect();
+    assert_eq!(paths, ["E:\\Pics", "R"]);
+    assert!(roots[0].offline);
+    assert_eq!(roots[0].children[0].name, "x");
+    assert!(!roots[1].offline);
+    assert_eq!(roots[1].children[0].name, "a");
+    assert_eq!(
+        find_folder(&roots, "E:\\Pics\\x").map(|f| f.name.as_str()),
+        Some("x")
+    );
+    assert!(build_folder_tree(None, &external).is_empty());
+}
+
+#[test]
+fn finds_the_external_folder_of_a_path() {
+    let dir = |path: &str, overlaps: bool| ScreenshotExternalDirectory {
+        path: path.into(),
+        online: true,
+        overlaps_primary: overlaps,
+    };
+    let directories = [dir("E:\\Pics\\", false), dir("/mnt/shots", false)];
+    assert!(external_directory_for_path("e:/pics/a.png", &directories).is_some());
+    assert!(external_directory_for_path("E:\\Pics", &directories).is_some());
+    assert!(external_directory_for_path("E:\\Pictures\\a.png", &directories).is_none());
+    assert!(external_directory_for_path("/mnt/shots/a.png", &directories).is_some());
+    assert!(external_directory_for_path("/MNT/shots/a.png", &directories).is_none());
+    let all = [dir("E:\\Pics", true), dir("F:\\", false)];
+    let active = active_external_directories(&all);
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].path, "F:\\");
 }

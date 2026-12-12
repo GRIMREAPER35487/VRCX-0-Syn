@@ -807,6 +807,7 @@ impl Flow {
                                 let close = t("common.actions.close", cx);
                                 confirm(
                                     Confirm {
+                                        details: String::new(),
                                         title: title.to_string(),
                                         description: reason,
                                         confirm_text: close.to_string(),
@@ -885,6 +886,7 @@ impl Flow {
                         let prefix = "message.database";
                         confirm(
                             Confirm {
+                                details: String::new(),
                                 title: t(&format!("{prefix}.legacy_vrcx_running_title"), cx)
                                     .to_string(),
                                 description: t(
@@ -1010,6 +1012,7 @@ impl Flow {
             return;
         }
         let options = Confirm {
+            details: String::new(),
             title: t("message.database.fresh_start_confirm_title", cx).to_string(),
             description: t("message.database.fresh_start_confirm_description", cx).to_string(),
             confirm_text: t("message.database.use_new_database", cx).to_string(),

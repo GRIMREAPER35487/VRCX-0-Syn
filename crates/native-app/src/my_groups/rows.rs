@@ -1,6 +1,7 @@
 //! The data half of the My Groups page: `groupIdForRow` and
-//! `sortUserGroupRows` (`userDialogGroupRows.ts`), `useMyGroupsPageState`'s
-//! `isOwnGroup`, `matchesSearch` and sections, `myGroupsOrder.ts` and
+//! `sortUserGroupRows` (`userDialogGroupRows.ts`), `myGroupsRows.ts`,
+//! `useMyGroupsPageState`'s `matchesSearch` and section layouts,
+//! `useMyGroupsSectionPreferences`' keys, `myGroupsOrder.ts` and
 //! `myGroupsBatchProgress.ts`.
 
 use std::cmp::Ordering;
@@ -206,14 +207,20 @@ pub fn sort_rows(rows: &[GroupRow], sort: Sort, order: &[String]) -> Vec<GroupRo
 pub enum SectionKey {
     Own,
     Joined,
+    Visible,
+    Friends,
+    Hidden,
     Pending,
     Blocked,
 }
 
 impl SectionKey {
-    pub const ALL: [SectionKey; 4] = [
+    pub const ALL: [SectionKey; 7] = [
         SectionKey::Own,
         SectionKey::Joined,
+        SectionKey::Visible,
+        SectionKey::Friends,
+        SectionKey::Hidden,
         SectionKey::Pending,
         SectionKey::Blocked,
     ];
@@ -222,8 +229,11 @@ impl SectionKey {
         match self {
             SectionKey::Own => 0,
             SectionKey::Joined => 1,
-            SectionKey::Pending => 2,
-            SectionKey::Blocked => 3,
+            SectionKey::Visible => 2,
+            SectionKey::Friends => 3,
+            SectionKey::Hidden => 4,
+            SectionKey::Pending => 5,
+            SectionKey::Blocked => 6,
         }
     }
 
@@ -232,6 +242,9 @@ impl SectionKey {
         match self {
             SectionKey::Own => "VRCX_MyGroupsOwnSectionOpen",
             SectionKey::Joined => "VRCX_MyGroupsJoinedSectionOpen",
+            SectionKey::Visible => "VRCX_MyGroupsVisibleSectionOpen",
+            SectionKey::Friends => "VRCX_MyGroupsFriendsSectionOpen",
+            SectionKey::Hidden => "VRCX_MyGroupsHiddenSectionOpen",
             SectionKey::Pending => "VRCX_MyGroupsPendingSectionOpen",
             SectionKey::Blocked => "VRCX_MyGroupsBlockedSectionOpen",
         }
@@ -247,25 +260,93 @@ impl SectionKey {
         match self {
             SectionKey::Own => "view.my_groups.section_own",
             SectionKey::Joined => "view.my_groups.section_joined",
+            SectionKey::Visible => "view.my_groups.section_visible",
+            SectionKey::Friends => "view.my_groups.section_friends",
+            SectionKey::Hidden => "view.my_groups.section_hidden",
             SectionKey::Pending => "view.my_groups.section_pending",
             SectionKey::Blocked => "view.my_groups.section_blocked",
         }
     }
 }
 
-/// The own and joined sections of `useMyGroupsPageState`: the groups the
-/// user owns and the rest, each in the visible order, empty ones left out.
-pub fn split_sections(
+/// `MyGroupsGroupBy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroupBy {
+    Ownership,
+    Visibility,
+}
+
+impl GroupBy {
+    /// `groupByOptions`, in their order.
+    pub const ALL: [GroupBy; 2] = [GroupBy::Ownership, GroupBy::Visibility];
+
+    /// `GROUP_BY_KEY`.
+    pub const CONFIG_KEY: &'static str = "VRCX_MyGroupsGroupBy";
+
+    /// The stored value: anything but `visibility` is ownership.
+    pub fn from_config(value: &str) -> Self {
+        if value == "visibility" {
+            GroupBy::Visibility
+        } else {
+            GroupBy::Ownership
+        }
+    }
+
+    pub fn value(self) -> &'static str {
+        match self {
+            GroupBy::Ownership => "ownership",
+            GroupBy::Visibility => "visibility",
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            GroupBy::Ownership => "view.my_groups.group_by_ownership",
+            GroupBy::Visibility => "view.my_groups.group_by_visibility",
+        }
+    }
+
+    /// `sectionLayouts[groupBy].keys`.
+    fn keys(self) -> &'static [SectionKey] {
+        match self {
+            GroupBy::Ownership => &[SectionKey::Own, SectionKey::Joined],
+            GroupBy::Visibility => &[SectionKey::Hidden, SectionKey::Friends, SectionKey::Visible],
+        }
+    }
+
+    /// `sectionLayouts[groupBy].keyOf`.
+    fn key_of(self, group: &GroupRow, current_user_id: &str) -> SectionKey {
+        match self {
+            GroupBy::Ownership if is_own_group(group, current_user_id) => SectionKey::Own,
+            GroupBy::Ownership => SectionKey::Joined,
+            GroupBy::Visibility => match group.visibility {
+                Visibility::Hidden => SectionKey::Hidden,
+                Visibility::Friends => SectionKey::Friends,
+                Visibility::Visible => SectionKey::Visible,
+            },
+        }
+    }
+}
+
+/// The group sections of `useMyGroupsPageState`: the visible groups split
+/// by the layout of `group_by`, each in the visible order, in the layout's
+/// section order, empty ones left out.
+pub fn group_sections(
     visible: &[GroupRow],
     current_user_id: &str,
+    group_by: GroupBy,
 ) -> Vec<(SectionKey, Vec<GroupRow>)> {
-    let (own, joined): (Vec<GroupRow>, Vec<GroupRow>) = visible
+    group_by
+        .keys()
         .iter()
-        .cloned()
-        .partition(|g| is_own_group(g, current_user_id));
-    [(SectionKey::Own, own), (SectionKey::Joined, joined)]
-        .into_iter()
-        .filter(|(_, groups)| !groups.is_empty())
+        .filter_map(|key| {
+            let groups: Vec<GroupRow> = visible
+                .iter()
+                .filter(|g| group_by.key_of(g, current_user_id) == *key)
+                .cloned()
+                .collect();
+            (!groups.is_empty()).then_some((*key, groups))
+        })
         .collect()
 }
 
@@ -301,6 +382,22 @@ pub fn move_group_in_order(
     let moved = next.remove(from);
     next.insert(to_index, moved);
     Some(next)
+}
+
+/// `GroupOrderEdge`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Edge {
+    Top,
+    Bottom,
+}
+
+/// `moveGroupToEdge`.
+pub fn move_group_to_edge(order: &[String], group_id: &str, edge: Edge) -> Option<Vec<String>> {
+    let to = match edge {
+        Edge::Top => 0,
+        Edge::Bottom => order.len().checked_sub(1)?,
+    };
+    move_group_in_order(order, group_id, to)
 }
 
 /// `resolveMyGroupsBatchProgress`: the progress a runtime event reports
@@ -450,13 +547,47 @@ mod tests {
             row("grp_a", "A", None, "usr_me"),
             row("grp_b", "B", None, "usr_x"),
         ];
-        let sections = split_sections(&rows, "usr_me");
+        let sections = group_sections(&rows, "usr_me", GroupBy::Ownership);
         assert_eq!(sections.len(), 2);
         assert_eq!(sections[0].0, SectionKey::Own);
         assert_eq!(sections[1].1[0].id, "grp_b");
-        let only_joined = split_sections(&rows[1..], "usr_me");
+        let only_joined = group_sections(&rows[1..], "usr_me", GroupBy::Ownership);
         assert_eq!(only_joined.len(), 1);
         assert_eq!(only_joined[0].0, SectionKey::Joined);
+    }
+
+    #[test]
+    fn sections_by_visibility_put_hidden_first() {
+        let mut hidden = row("grp_h", "H", None, "");
+        hidden.visibility = Visibility::Hidden;
+        let mut friends = row("grp_f", "F", None, "");
+        friends.visibility = Visibility::Friends;
+        let rows = vec![row("grp_v", "V", None, ""), friends, hidden];
+        let keys: Vec<SectionKey> = group_sections(&rows, "", GroupBy::Visibility)
+            .into_iter()
+            .map(|(key, _)| key)
+            .collect();
+        assert_eq!(
+            keys,
+            vec![SectionKey::Hidden, SectionKey::Friends, SectionKey::Visible]
+        );
+        assert_eq!(GroupBy::from_config("visibility"), GroupBy::Visibility);
+        assert_eq!(GroupBy::from_config("junk"), GroupBy::Ownership);
+    }
+
+    #[test]
+    fn moving_to_an_edge() {
+        let order = ids(&["a", "b", "c"]);
+        assert_eq!(
+            move_group_to_edge(&order, "c", Edge::Top),
+            Some(ids(&["c", "a", "b"]))
+        );
+        assert_eq!(
+            move_group_to_edge(&order, "a", Edge::Bottom),
+            Some(ids(&["b", "c", "a"]))
+        );
+        assert_eq!(move_group_to_edge(&order, "a", Edge::Top), None);
+        assert_eq!(move_group_to_edge(&[], "a", Edge::Bottom), None);
     }
 
     #[test]

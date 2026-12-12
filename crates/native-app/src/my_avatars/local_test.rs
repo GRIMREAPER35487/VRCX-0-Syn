@@ -93,6 +93,7 @@ impl LocalTestDialog {
         cx: &mut Context<Self>,
     ) {
         let options = Confirm {
+            details: String::new(),
             title: t_with(
                 "view.my_avatars.modal.delete_local_test_avatar",
                 &[("value", avatar.name.clone())],

@@ -478,6 +478,7 @@ fn delete_registry_folder(dialog: &Entity<RegistryDialog>, window: &mut Window, 
     let dialog = dialog.clone();
     confirm(
         Confirm {
+            details: String::new(),
             title: t("confirm.title", cx).to_string(),
             description: t("confirm.delete_vrc_registry", cx).to_string(),
             confirm_text: t("common.actions.delete", cx).to_string(),

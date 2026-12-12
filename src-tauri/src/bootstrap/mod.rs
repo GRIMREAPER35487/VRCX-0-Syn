@@ -9,6 +9,7 @@ mod shared;
 pub(crate) mod sidebar_auto_hide;
 pub(crate) mod software_rendering;
 pub(crate) mod tray_shortcut;
+mod webview_crash;
 mod window;
 
 pub(crate) use adapters::block_on_runtime_task;
@@ -19,8 +20,8 @@ pub(crate) use notification::{
     show_background_mode_started_notification, tray_realtime_reconnecting_label,
 };
 pub use protocol::{
-    background_image_protocol_response, screenshot_protocol_response,
-    screenshot_thumbnail_protocol_response,
+    background_image_protocol_response, recap_audio_protocol_response,
+    screenshot_protocol_response, screenshot_thumbnail_protocol_response,
 };
 pub use setup::{
     app_update_build_badge, app_update_build_label, app_update_check_disabled,

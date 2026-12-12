@@ -100,6 +100,7 @@ async fn disable_with_recorder(
         cx,
         handle,
         Confirm {
+            details: String::new(),
             title,
             description,
             confirm_text,
@@ -160,6 +161,7 @@ async fn continue_after(failure: &str, handle: gpui::AnyWindowHandle, cx: &mut A
         cx,
         handle,
         Confirm {
+            details: String::new(),
             title,
             description,
             confirm_text,

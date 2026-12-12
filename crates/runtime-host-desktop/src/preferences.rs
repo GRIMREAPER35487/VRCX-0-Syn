@@ -115,6 +115,14 @@ pub enum WristOverlaySize {
     Large,
 }
 
+/// Which group invites are declined automatically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
+pub enum GroupInviteAutoDecline {
+    Off,
+    NonFriends,
+    Everyone,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, specta::Type)]
 pub enum AvatarAutoCleanup {
     #[serde(rename = "Off")]
@@ -172,8 +180,10 @@ pub struct PreferencesSnapshot {
     pub ctrl_wheel_zoom: bool,
     pub accessible_status_indicators: bool,
     pub show_new_dashboard_button: bool,
+    pub nav_peek_on_hover: bool,
     pub recent_action_cooldown_enabled: bool,
     pub auto_decline_friend_requests: bool,
+    pub auto_decline_group_invites: GroupInviteAutoDecline,
     pub recent_action_cooldown_minutes: i64,
     pub screenshot_helper: bool,
     pub screenshot_helper_modify_filename: bool,
@@ -222,6 +232,7 @@ pub struct PreferencesSnapshot {
     pub afk_desktop_toast: bool,
     pub overlay_toast: String,
     pub desktop_notification_sound: bool,
+    pub queue_ready_sound_follows_notification_sound: bool,
     pub desktop_notification_avatars: bool,
     pub notification_do_not_disturb_end_on_game_start: bool,
     pub busy_status_do_not_disturb: bool,
@@ -496,6 +507,14 @@ fn hmd_notification_position(value: &str) -> HmdNotificationPosition {
     }
 }
 
+fn group_invite_auto_decline(value: &str) -> GroupInviteAutoDecline {
+    match value {
+        "NonFriends" => GroupInviteAutoDecline::NonFriends,
+        "Everyone" => GroupInviteAutoDecline::Everyone,
+        _ => GroupInviteAutoDecline::Off,
+    }
+}
+
 fn avatar_auto_cleanup(value: &str) -> AvatarAutoCleanup {
     match value {
         "30" => AvatarAutoCleanup::Days30,
@@ -651,8 +670,12 @@ pub fn load_preferences(
         ctrl_wheel_zoom: config.bool("ctrlWheelZoom", false),
         accessible_status_indicators: config.bool("VRCX_accessibleStatusIndicators", false),
         show_new_dashboard_button: config.bool("showNewDashboardButton", true),
+        nav_peek_on_hover: config.bool("navPeekOnHover", true),
         recent_action_cooldown_enabled: config.bool("recentActionCooldownEnabled", false),
         auto_decline_friend_requests: config.bool("autoDeclineFriendRequests", false),
+        auto_decline_group_invites: group_invite_auto_decline(
+            &config.string("autoDeclineGroupInvites", "Off"),
+        ),
         recent_action_cooldown_minutes: config.bounded(
             "recentActionCooldownMinutes",
             60,
@@ -720,6 +743,8 @@ pub fn load_preferences(
         afk_desktop_toast: config.bool("afkDesktopToast", false),
         overlay_toast: config.text("overlayToast", "Game Running"),
         desktop_notification_sound: config.bool("desktopNotificationSound", false),
+        queue_ready_sound_follows_notification_sound: config
+            .bool("queueReadySoundFollowsNotificationSound", true),
         desktop_notification_avatars: config.bool("desktopNotificationAvatars", true),
         notification_do_not_disturb_end_on_game_start: config
             .bool("notificationDoNotDisturbEndOnGameStart", true),

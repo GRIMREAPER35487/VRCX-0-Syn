@@ -184,6 +184,13 @@ impl NotificationsPage {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        // `markAllVrcNotificationsSeen`: the drawer's group changes are
+        // cleared from it first, then nothing more when there is nothing
+        // to read or dismiss.
+        self.hide_recent_group_changes(cx);
+        if !super::has_mark_all_targets(&self.source) {
+            return;
+        }
         self.marking_all = true;
         self.session.update(cx, |s, cx| {
             s.start_mark_all();
@@ -492,6 +499,7 @@ fn confirm_options(
     destructive: bool,
 ) -> Confirm {
     Confirm {
+        details: String::new(),
         title,
         description,
         confirm_text,
@@ -503,6 +511,12 @@ fn confirm_options(
 /// `markSeen`.
 pub(super) fn mark_seen(page: &Page, row: Rc<Row>, cx: &mut App) {
     let _ = page.update(cx, |p, cx| p.mark_seen(&row, cx));
+}
+
+/// `hideVrcNotificationsFromDrawer(notification.id)`: the row leaves the
+/// drawer, kept on the Notification page.
+pub(super) fn clear_from_drawer(page: &Page, row: Rc<Row>, cx: &mut App) {
+    let _ = page.update(cx, |p, cx| p.hide_from_drawer(vec![row.id.clone()], cx));
 }
 
 /// `deleteNotification`: confirm (unless shift is held), then the local

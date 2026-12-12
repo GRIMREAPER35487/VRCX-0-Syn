@@ -72,6 +72,7 @@ fn confirm_options(
     cx: &gpui::App,
 ) -> Confirm {
     Confirm {
+        details: String::new(),
         title,
         description,
         confirm_text,

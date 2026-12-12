@@ -346,6 +346,7 @@ fn action_entries(
 /// with `{ kind: 'logout' }`. Only runs from the menu's own click.
 fn logout(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let options = Confirm {
+        details: String::new(),
         title: t("common.actions.confirm", cx).to_string(),
         description: t("confirm.logout", cx).to_string(),
         confirm_text: t("dialog.alertdialog.confirm", cx).to_string(),

@@ -25,8 +25,8 @@ use vrcx_0_native_kit::tile::TileShell;
 use super::actions::error_or;
 use super::grid::{scrolling_list, GridKind};
 use super::values::{
-    build_folder_tree, folder_contains, Density, FolderNode, GridSort, FAVORITES_FOLDER,
-    PEOPLE_FOLDER, TIMELINE_FOLDER, WORLDS_FOLDER,
+    build_folder_tree, external_directory_for_path, find_folder, folder_contains, Density,
+    FolderNode, GridSort, FAVORITES_FOLDER, PEOPLE_FOLDER, TIMELINE_FOLDER, WORLDS_FOLDER,
 };
 use super::{ScreenshotMetadataPage, Thumb};
 use crate::dialogs::screenshot_share::{print_button, share_menu};
@@ -46,6 +46,7 @@ fn folder_row(
     glyph: &'static str,
     label: String,
     muted_label: bool,
+    offline: Option<SharedString>,
     count: u32,
     selected: bool,
     on_click: impl Fn(&mut Window, &mut gpui::App) + 'static,
@@ -93,6 +94,17 @@ fn folder_row(
                 .when(muted_label, |d| d.text_color(muted))
                 .child(label),
         )
+        // An offline external folder
+        // (`dialog.screenshot_metadata.external_directories.offline`).
+        .when_some(offline, |d, offline| {
+            d.child(
+                div()
+                    .flex_none()
+                    .text_size(px(text::XS))
+                    .text_color(muted)
+                    .child(offline),
+            )
+        })
         .when(count > 0, |d| {
             d.child(
                 div()
@@ -164,6 +176,12 @@ impl ScreenshotMetadataPage {
             },
             label,
             synthetic,
+            node.offline.then(|| {
+                t(
+                    "dialog.screenshot_metadata.external_directories.offline",
+                    cx,
+                )
+            }),
             node.image_count,
             selected,
             move |_, cx| {
@@ -229,7 +247,8 @@ impl ScreenshotMetadataPage {
             })
             .child(div().ml_auto().child(refresh));
 
-        let root = build_folder_tree(self.folder_tree.as_ref());
+        let external = self.active_external_directories();
+        let roots = build_folder_tree(self.folder_tree.as_ref(), &external);
         let body: AnyElement = if self.tree_loading && self.folder_tree.is_none() {
             div()
                 .flex()
@@ -244,7 +263,7 @@ impl ScreenshotMetadataPage {
                     .map(|(id, width)| skeleton(id, width, 28., false, cx)),
                 )
                 .into_any_element()
-        } else if let Some(root) = root {
+        } else if !roots.is_empty() {
             let mut rows: Vec<AnyElement> = Vec::new();
             let people_count = self.people_sections(cx).len() as u32;
             let virtual_row = |id: &'static str,
@@ -261,6 +280,7 @@ impl ScreenshotMetadataPage {
                     glyph,
                     t(key, cx).to_string(),
                     false,
+                    None,
                     count,
                     self.selected_folder == folder,
                     move |_, cx| {
@@ -273,7 +293,7 @@ impl ScreenshotMetadataPage {
                 "screenshot-folder-timeline",
                 "gallery-vertical-end",
                 "dialog.screenshot_metadata.timeline",
-                root.total_image_count,
+                roots.iter().map(|root| root.total_image_count).sum(),
                 TIMELINE_FOLDER,
                 cx,
             ));
@@ -301,7 +321,9 @@ impl ScreenshotMetadataPage {
                 PEOPLE_FOLDER,
                 cx,
             ));
-            self.tree_rows(&root, 0, &mut rows, cx);
+            for root in &roots {
+                self.tree_rows(root, 0, &mut rows, cx);
+            }
             let handle = window
                 .use_keyed_state("screenshot-folders-scroll", cx, |_, _| ScrollHandle::new())
                 .read(cx)
@@ -361,10 +383,8 @@ impl ScreenshotMetadataPage {
         let is_timeline = folder == TIMELINE_FOLDER;
         let album = folder == WORLDS_FOLDER || folder == PEOPLE_FOLDER;
         let loaded_list = is_favorites || is_timeline;
-        let tree = build_folder_tree(self.folder_tree.as_ref());
-        let active = tree
-            .as_ref()
-            .and_then(|root| find(root, &folder).or(Some(root)));
+        let tree = build_folder_tree(self.folder_tree.as_ref(), &[]);
+        let active = find_folder(&tree, &folder).or(tree.first());
         let active_path = if loaded_list || album {
             String::new()
         } else {
@@ -619,7 +639,7 @@ impl ScreenshotMetadataPage {
             (self.images_loading && self.browse_images.is_empty())
                 || (self.tree_loading && self.folder_tree.is_none())
         };
-        if !error.is_empty() {
+        if !error.is_empty() && self.browse_images.is_empty() {
             return empty_state(
                 t("dialog.screenshot_metadata.gallery_load_failed", cx),
                 Some(&error),
@@ -676,6 +696,15 @@ impl ScreenshotMetadataPage {
         let all = self.sel(kind).all_selected(&self.keys(kind));
         let disabled = self.bulk_running;
         let selected: Vec<String> = self.sel(kind).paths.clone();
+        // `deletablePaths`: the selection without the read-only external
+        // folders' screenshots.
+        let external = self.active_external_directories();
+        let deletable: Vec<String> = selected
+            .iter()
+            .filter(|path| external_directory_for_path(path, &external).is_none())
+            .cloned()
+            .collect();
+        let deletable_count = deletable.len();
         let ghost = |id: &'static str, label: SharedString| {
             Button::new(id, label)
                 .variant(ButtonVariant::Ghost)
@@ -771,15 +800,27 @@ impl ScreenshotMetadataPage {
                         window,
                         cx,
                     ))
-                    .child(
-                        ghost("screenshot-bar-delete", t("common.actions.delete", cx))
-                            .icon("trash-2")
-                            .disabled(disabled)
-                            .on_click(cx.listener(move |page, _, window, cx| {
-                                let paths = page.sel(kind).paths.clone();
-                                page.delete_screenshots(paths, window, cx)
-                            })),
-                    ),
+                    // No delete when nothing selected can be deleted
+                    // (`onDelete` unset).
+                    .when(deletable_count > 0, |d| {
+                        let label = if deletable_count < count {
+                            t_with(
+                                "view.tools.gallery_selection.delete_unlocked",
+                                &[("count", deletable_count.to_string())],
+                                cx,
+                            )
+                        } else {
+                            t("common.actions.delete", cx)
+                        };
+                        d.child(
+                            ghost("screenshot-bar-delete", label)
+                                .icon("trash-2")
+                                .disabled(disabled)
+                                .on_click(cx.listener(move |page, _, window, cx| {
+                                    page.delete_screenshots(deletable.clone(), window, cx)
+                                })),
+                        )
+                    }),
             );
         div()
             .absolute()
@@ -963,13 +1004,6 @@ impl ScreenshotMetadataPage {
 enum AlbumRow {
     Header(String, usize),
     Tiles(Vec<ScreenshotFacet>),
-}
-
-fn find<'a>(node: &'a FolderNode, path: &str) -> Option<&'a FolderNode> {
-    if node.path == path {
-        return Some(node);
-    }
-    node.children.iter().find_map(|c| find(c, path))
 }
 
 /// `ScreenshotAlbumCard`.

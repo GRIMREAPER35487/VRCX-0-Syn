@@ -1,7 +1,8 @@
 //! The Social tab (`SettingsSocialTab.tsx`, `socialSection.ts`): the
 //! interaction, friend log, friend bios, hidden feed and favourites cards.
 //!
-//! Applying live: the hidden-feed users and the two feed switches (the feed
+//! Applying live: the group-invite auto-decline (the backend reads it), the
+//! hidden-feed users and the two feed switches (the feed
 //! reads them), the favourite groups (the feed's favourites-only filter).
 //! Persisted in the TSX's config keys with no native consumer yet: the recent
 //! action cooldown, auto-declining friend requests, hiding unfriends in the
@@ -24,7 +25,7 @@ use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
-use super::fields::{self, card, switch_row, tab_page, Row};
+use super::fields::{self, card, options, reset_to, select_row, switch_row, tab_page, Row};
 use super::state::Prefs;
 use super::TabEnv;
 use crate::entity::format::parse_int;
@@ -36,6 +37,31 @@ pub fn view(env: &TabEnv, window: &mut Window, cx: &mut App) -> AnyView {
 
 /// `MINUTES_PER_DAY`.
 const MINUTES_PER_DAY: i64 = 1440;
+/// `groupInviteAutoDeclineOptions` (`settingsOptions.ts`).
+const GROUP_INVITE_AUTO_DECLINE_OPTIONS: &[(&str, &str)] = &[
+    (
+        "Off",
+        "view.settings.social.interaction.auto_decline_group_invites_off",
+    ),
+    (
+        "NonFriends",
+        "view.settings.social.interaction.auto_decline_group_invites_non_friends",
+    ),
+    (
+        "Everyone",
+        "view.settings.social.interaction.auto_decline_group_invites_everyone",
+    ),
+];
+
+/// `normalizeGroupInviteAutoDecline`.
+fn normalize_group_invite_auto_decline(value: &str) -> &'static str {
+    match value {
+        "NonFriends" => "NonFriends",
+        "Everyone" => "Everyone",
+        _ => "Off",
+    }
+}
+
 /// The picker's visible rows.
 const PICKER_LIMIT: usize = 100;
 
@@ -163,6 +189,33 @@ impl SocialTab {
                 "view.settings.social.interaction.auto_decline_friend_requests_description",
                 cx,
             )),
+        )
+        .row(
+            select_row(
+                p,
+                "social.interaction.auto-decline-group-invites",
+                t(
+                    "view.settings.social.interaction.auto_decline_group_invites",
+                    cx,
+                ),
+                options(GROUP_INVITE_AUTO_DECLINE_OPTIONS, cx),
+                &p.string("autoDeclineGroupInvites", cx),
+                {
+                    let p = p.clone();
+                    move |value, _, cx| {
+                        p.set_string(
+                            "autoDeclineGroupInvites",
+                            normalize_group_invite_auto_decline(value),
+                            cx,
+                        )
+                    }
+                },
+            )
+            .description(t(
+                "view.settings.social.interaction.auto_decline_group_invites_description",
+                cx,
+            ))
+            .on_reset(reset_to(p, "autoDeclineGroupInvites")),
         )
         .into_any_element()
     }

@@ -117,6 +117,7 @@ fn destructive(
     cx: &gpui::App,
 ) -> Confirm {
     Confirm {
+        details: String::new(),
         title,
         description,
         confirm_text,
@@ -130,7 +131,21 @@ impl ScreenshotMetadataPage {
 
     /// `runSearch`.
     pub(super) fn run_search(&mut self, scope: SearchScope, cx: &mut Context<Self>) {
+        self.run_search_with(scope, false, cx);
+    }
+
+    /// `runSearch(scope, { keepView })`: `keep_view` refreshes the results
+    /// without switching to them or leaving the viewer.
+    pub(super) fn run_search_with(
+        &mut self,
+        scope: SearchScope,
+        keep_view: bool,
+        cx: &mut Context<Self>,
+    ) {
         if !has_search(&scope) {
+            if keep_view {
+                return;
+            }
             self.search_request += 1;
             self.search_loading = false;
             self.reset_search_results(false);
@@ -143,7 +158,9 @@ impl ScreenshotMetadataPage {
         self.search_request += 1;
         let request = self.search_request;
         self.search_loading = true;
-        self.view_mode = ViewMode::Results;
+        if !keep_view {
+            self.view_mode = ViewMode::Results;
+        }
         let filter = filter_from_scope(&scope);
         self.run(
             cx,
@@ -173,8 +190,10 @@ impl ScreenshotMetadataPage {
                             .collect();
                         page.search_images = found.images;
                         page.without_people = found.without_people;
-                        page.metadata_error.clear();
-                        page.selected_path.clear();
+                        if !keep_view {
+                            page.metadata_error.clear();
+                            page.selected_path.clear();
+                        }
                     }
                     Err(error) => {
                         page.search_rows.clear();
@@ -184,9 +203,26 @@ impl ScreenshotMetadataPage {
                         Self::error_toast(error, cx);
                     }
                 }
-                page.search_sel.clear();
-                page.rebuild_search();
-                page.results_grid.reset();
+                if keep_view {
+                    // The same results again: the selection keeps what is
+                    // still there and the grid its scroll.
+                    let kept: HashSet<&str> =
+                        page.search_images.iter().map(|i| i.path.as_str()).collect();
+                    let gone: Vec<String> = page
+                        .search_sel
+                        .paths
+                        .iter()
+                        .filter(|p| !kept.contains(p.as_str()))
+                        .cloned()
+                        .collect();
+                    page.search_sel.remove(&gone);
+                    page.rebuild_search();
+                    page.results_grid.invalidate();
+                } else {
+                    page.search_sel.clear();
+                    page.rebuild_search();
+                    page.results_grid.reset();
+                }
                 cx.notify();
             },
         );
@@ -629,8 +665,11 @@ impl ScreenshotMetadataPage {
 
     // ------------------------------------------------------------ Delete
 
-    /// `deleteMetadata`.
+    /// `deleteMetadata`: not in a read-only external folder.
     pub(super) fn delete_metadata(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.detail_directory().is_some() {
+            return;
+        }
         let Some((path, name)) = self
             .metadata
             .as_ref()
@@ -666,8 +705,7 @@ impl ScreenshotMetadataPage {
             cx,
             move |h| {
                 h.screenshots()
-                    .ensure_write_allowed(&target)
-                    .map(|_| h.screenshots().delete_metadata(&target))
+                    .delete_metadata(&target)
                     .map_err(|e| e.to_string())
             },
             move |page, result, cx| {
@@ -695,6 +733,9 @@ impl ScreenshotMetadataPage {
 
     /// `deleteScreenshotFile`: confirmed first; the file goes to the trash.
     pub(super) fn delete_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.detail_directory().is_some() {
+            return;
+        }
         let Some(path) = self.current_path() else {
             return;
         };

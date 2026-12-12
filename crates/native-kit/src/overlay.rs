@@ -2181,6 +2181,7 @@ pub struct Select {
     disabled_options: Vec<usize>,
     disabled: bool,
     on_change: Option<ChangeFn>,
+    leading_icon: Option<SharedString>,
 }
 
 impl Select {
@@ -2202,10 +2203,16 @@ impl Select {
             disabled_options: Vec::new(),
             disabled: false,
             on_change: None,
+            leading_icon: None,
         }
     }
     pub fn small(mut self) -> Self {
         self.small = true;
+        self
+    }
+    /// An icon at the start of the trigger, before the value.
+    pub fn leading_icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.leading_icon = Some(name.into());
         self
     }
     /// `<Select disabled>`: the trigger at half opacity with the
@@ -2255,6 +2262,9 @@ impl RenderOnce for Select {
         );
         if self.small {
             trigger = trigger.small();
+        }
+        if let Some(name) = self.leading_icon.clone() {
+            trigger = trigger.leading_icon(name);
         }
         if chosen.is_none() && self.placeholder.is_some() {
             trigger = trigger.text_color(theme(cx).palette().get("muted-foreground"));

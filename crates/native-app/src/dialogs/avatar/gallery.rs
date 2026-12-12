@@ -284,6 +284,7 @@ pub(super) fn delete_image(this: &Entity<AvatarDialog>, window: &mut Window, cx:
         return;
     }
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.avatar.modal.delete_gallery_image", cx).to_string(),
         description: name,
         confirm_text: t("common.actions.delete", cx).to_string(),

@@ -47,13 +47,50 @@ pub fn remember_launch_profile(history: &[String], profile: u64) -> Vec<String> 
     out
 }
 
-/// The stored history (`getArray`), without what is not a profile number.
+/// A stored history, without what is not a profile number.
 pub fn clean_profile_history(stored: &[serde_json::Value]) -> Vec<String> {
     stored
         .iter()
         .filter_map(|entry| entry.as_str())
         .filter(|entry| parse_launch_profile(entry).is_some())
         .map(str::to_string)
+        .collect()
+}
+
+/// `LaunchProfileSettings`: one account's profile option.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct LaunchProfileSettings {
+    pub open: bool,
+    pub history: Vec<String>,
+}
+
+/// `LaunchProfileSettingsByAccount`: keyed by user id.
+pub type LaunchProfileSettingsByAccount = std::collections::BTreeMap<String, LaunchProfileSettings>;
+
+/// `parseLaunchProfileSettings`: what is stored under `launchProfileHistory`
+/// (`getObject`). Anything but an object (the old plain history array
+/// included) is nothing; entries that are not objects are skipped; `open`
+/// is only `true` when it is exactly that.
+pub fn parse_launch_profile_settings(value: &serde_json::Value) -> LaunchProfileSettingsByAccount {
+    let Some(map) = value.as_object() else {
+        return LaunchProfileSettingsByAccount::new();
+    };
+    map.iter()
+        .filter_map(|(user_id, entry)| {
+            let entry = entry.as_object()?;
+            let history = entry
+                .get("history")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| clean_profile_history(items.as_slice()))
+                .unwrap_or_default();
+            Some((
+                user_id.clone(),
+                LaunchProfileSettings {
+                    open: entry.get("open") == Some(&serde_json::Value::Bool(true)),
+                    history,
+                },
+            ))
+        })
         .collect()
 }
 
@@ -256,6 +293,30 @@ mod tests {
             serde_json::json!("7"),
         ];
         assert_eq!(clean_profile_history(&stored), ["2", "7"]);
+    }
+
+    #[test]
+    fn profile_settings_are_kept_per_account() {
+        let stored = serde_json::json!({
+            "usr_a": { "open": true, "history": ["3", 4, "x", "1"] },
+            "usr_b": { "open": "yes" },
+            "usr_c": ["2"],
+        });
+        let settings = parse_launch_profile_settings(&stored);
+        assert_eq!(
+            settings.get("usr_a"),
+            Some(&LaunchProfileSettings {
+                open: true,
+                history: vec!["3".into(), "1".into()],
+            })
+        );
+        assert_eq!(
+            settings.get("usr_b"),
+            Some(&LaunchProfileSettings::default())
+        );
+        assert!(!settings.contains_key("usr_c"));
+        assert!(parse_launch_profile_settings(&serde_json::json!(["1", "2"])).is_empty());
+        assert!(parse_launch_profile_settings(&serde_json::Value::Null).is_empty());
     }
 
     #[test]

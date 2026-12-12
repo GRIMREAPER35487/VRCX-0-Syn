@@ -211,6 +211,7 @@ impl GalleryPage {
             return;
         };
         let options = Confirm {
+            details: String::new(),
             title: t_with(
                 "view.tools.modal.delete_value_item",
                 &[("value", tab.key().to_string())],
@@ -305,6 +306,7 @@ impl GalleryPage {
             return;
         };
         let options = Confirm {
+            details: String::new(),
             title: t("view.tools.modal.delete_print", cx).to_string(),
             description: id.clone(),
             confirm_text: t("common.actions.delete", cx).to_string(),
@@ -657,6 +659,7 @@ impl GalleryPage {
             return;
         };
         let options = Confirm {
+            details: String::new(),
             title: t_with(
                 "view.tools.gallery_selection.confirm_delete_title",
                 &[("count", ids.len().to_string())],

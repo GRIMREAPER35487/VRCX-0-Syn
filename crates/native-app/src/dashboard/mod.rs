@@ -312,6 +312,7 @@ impl DashboardPage {
             .find(|d| d.id != current.id)
             .map(|d| d.id.clone());
         let options = Confirm {
+            details: String::new(),
             title: t("view.dashboard.modal.delete_dashboard", cx).to_string(),
             description: t(
                 "view.dashboard.modal.this_removes_the_dashboard_definition_from_the_s",

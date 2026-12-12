@@ -1,6 +1,6 @@
 [package]
 name = "vrcx-0-logger"
-version = "2.36.0-syn.1"
+version = "2.37.0-syn.1"
 edition = "2021"
 license.workspace = true
 description = "Self-hosted recorder that keeps VRChat realtime frames while the desktop app is offline"
@@ -40,7 +40,7 @@ vrcx-0-vrchat-protocol = { path = "../vrchat-protocol" }
 getrandom = "0.4"
 png = "0.18"
 slint ={ workspace = true, features = ["backend-winit", "software-renderer-systemfonts"] }
-tray-icon = { version = "0.27", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_System_Console"] }
 
 [dev-dependencies]

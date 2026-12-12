@@ -365,21 +365,39 @@ export async function markVrcNotificationRead(
     };
 }
 
+export function hideVrcNotificationsFromDrawer(ids: string | string[]): void {
+    const idSet = new Set(normalizeNotificationIds(ids));
+    if (idSet.size) {
+        useVrcNotificationStore.getState().hideFromDrawer(idSet);
+    }
+}
+
 /**
  * Runs "mark all as seen" in the backend over the rows the center has loaded:
  * it picks what to dismiss and what to mark seen, makes the VRChat calls and
- * pushes progress events; the list is reloaded afterwards.
+ * pushes progress events; the list is reloaded afterwards. Group changes
+ * leave the drawer at once.
  */
 export async function markAllVrcNotificationsSeen(): Promise<MarkAllSeenResult> {
     const store = useVrcNotificationStore.getState();
     const scope = captureNotificationScope();
+    if (!scope || store.markAllSeenProgress) {
+        return { failedCount: 0 };
+    }
+    hideVrcNotificationsFromDrawer(
+        Object.values(store.categories).flatMap((bucket) =>
+            bucket.recent
+                .filter((row) => row.type === 'groupChange')
+                .map((row) => row.id ?? '')
+        )
+    );
     const recentCutoff = Date.now() - RECENT_WINDOW_MS;
     const hasTargets = store.rows.some(
         (notification) =>
             canMarkNotificationRead(notification) ||
             isRecentDismissible(notification, recentCutoff)
     );
-    if (!scope || store.markAllSeenProgress || !hasTargets) {
+    if (!hasTargets) {
         return { failedCount: 0 };
     }
 

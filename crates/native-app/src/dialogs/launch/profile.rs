@@ -16,14 +16,19 @@ use vrcx_0_native_kit::panels::Collapsible;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
-use super::model::parse_launch_profile;
+use super::model::{parse_launch_profile, LaunchProfileSettings, LaunchProfileSettingsByAccount};
 use super::LaunchDialog;
 
 /// The state the row keeps on the dialog.
 pub(super) struct ProfileOption {
-    /// `profileOpen`.
+    /// `profileSettings`: every account's saved option.
+    pub settings: LaunchProfileSettingsByAccount,
+    /// `profileAccount` (`currentUserId ?? ''`) the settings were last read
+    /// for; `None` until they are loaded.
+    pub account: Option<String>,
+    /// `profileOpen`: `profileSettings[profileAccount]?.open ?? false`.
     pub open: bool,
-    /// `profileHistory`.
+    /// `profileHistory`: `profileSettings[profileAccount]?.history ?? []`.
     pub history: Vec<String>,
     /// `profileInput`.
     pub input: Entity<InputState>,
@@ -35,12 +40,33 @@ pub(super) struct ProfileOption {
 impl ProfileOption {
     pub fn new(input: Entity<InputState>) -> Self {
         Self {
+            settings: LaunchProfileSettingsByAccount::new(),
+            account: None,
             open: false,
             history: Vec::new(),
             input,
             list_open: false,
             highlighted: None,
         }
+    }
+
+    /// Points `open` and `history` at `account`'s saved option.
+    pub fn select_account(&mut self, account: &str) {
+        let current = self.settings.get(account).cloned().unwrap_or_default();
+        self.account = Some(account.to_string());
+        self.open = current.open;
+        self.history = current.history;
+    }
+
+    /// `saveProfileSettings`: stores `next` for the current account and
+    /// returns the whole map as `setObject` writes it.
+    pub fn save(&mut self, next: LaunchProfileSettings) -> String {
+        let account = self.account.clone().unwrap_or_default();
+        self.open = next.open;
+        self.history = next.history.clone();
+        self.settings.insert(account.clone(), next);
+        self.account = Some(account);
+        serde_json::to_string(&self.settings).unwrap_or_else(|_| "{}".into())
     }
 
     /// `launchProfile`: the chosen profile while the option is open.

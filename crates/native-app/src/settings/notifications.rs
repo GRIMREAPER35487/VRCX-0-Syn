@@ -544,6 +544,22 @@ impl NotificationsTab {
                 "desktopNotificationSound",
                 cx,
             ))
+            .row(
+                switch_row(
+                    p,
+                    "notifications.desktop.queue-ready-sound",
+                    t(
+                        &format!("{d}queue_ready_sound_follows_notification_sound"),
+                        cx,
+                    ),
+                    "queueReadySoundFollowsNotificationSound",
+                    cx,
+                )
+                .description(t(
+                    &format!("{d}queue_ready_sound_follows_notification_sound_description"),
+                    cx,
+                )),
+            )
             .row(switch_row(
                 p,
                 "notifications.desktop.friend-icons",

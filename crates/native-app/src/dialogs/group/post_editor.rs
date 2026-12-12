@@ -78,6 +78,7 @@ pub(super) fn delete_post(
         "Group",
     ]);
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.group.modal.delete_group_post", cx).to_string(),
         description: title,
         confirm_text: t("common.actions.delete", cx).to_string(),

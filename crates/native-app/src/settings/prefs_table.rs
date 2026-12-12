@@ -38,6 +38,11 @@ pub const PREFS: &[PrefDef] = &[
         default: PrefDefault::Bool(true),
     },
     PrefDef {
+        key: "navPeekOnHover",
+        config: "navPeekOnHover",
+        default: PrefDefault::Bool(true),
+    },
+    PrefDef {
         key: "recentActionCooldownEnabled",
         config: "recentActionCooldownEnabled",
         default: PrefDefault::Bool(false),
@@ -271,6 +276,11 @@ pub const PREFS: &[PrefDef] = &[
         key: "desktopNotificationSound",
         config: "desktopNotificationSound",
         default: PrefDefault::Bool(false),
+    },
+    PrefDef {
+        key: "queueReadySoundFollowsNotificationSound",
+        config: "queueReadySoundFollowsNotificationSound",
+        default: PrefDefault::Bool(true),
     },
     PrefDef {
         key: "desktopNotificationAvatars",
@@ -721,6 +731,11 @@ pub const PREFS: &[PrefDef] = &[
     PrefDef {
         key: "avatarAutoCleanup",
         config: "avatarAutoCleanup",
+        default: PrefDefault::Str("Off"),
+    },
+    PrefDef {
+        key: "autoDeclineGroupInvites",
+        config: "autoDeclineGroupInvites",
         default: PrefDefault::Str("Off"),
     },
     PrefDef {

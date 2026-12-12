@@ -1012,6 +1012,8 @@
         "settings": "Nastavení",
         "expand_nav": "Rozbalit navigaci",
         "collapse_nav": "Sbalit navigaci",
+        "pin_nav": "Připnout navigaci",
+        "unpin_nav": "Odepnout navigaci",
         "toggle_theme": "Přepnout téma"
     },
     "nav_menu": {
@@ -1020,6 +1022,7 @@
         "update_downloading": "Stahování",
         "update_downloaded": "Restartovat",
         "mark_all_read": "Označit vše jako přečtené",
+        "peek_on_hover": "Ve sbaleném stavu rozbalit při najetí myší",
         "edit_dashboard": "Upravit nástěnku",
         "delete_dashboard": "Odstranit nástěnku",
         "custom_nav": {
@@ -1422,6 +1425,7 @@
             "marking_all_read": "Označování jako přečtené…",
             "mark_read_failed": "Nesynchronizováno s VRChatem",
             "mark_as_read": "Označit jako přečtené",
+            "clear": "Odebrat",
             "more_actions": "Další akce",
             "join_now": "Připojit se nyní",
             "group_action": "Vyžaduje akci",
@@ -3193,7 +3197,12 @@
                 "interaction": {
                     "header": "Interakce",
                     "auto_decline_friend_requests": "Automaticky odmítat žádosti o přátelství od lidí, které jste nepotkali",
-                    "auto_decline_friend_requests_description": "Odmítne žádost o přátelství, pokud záznam hry ve VRCX-0 neobsahuje žádný společný pobyt s odesílatelem ve stejné instanci. Setkání z doby před používáním VRCX-0 nebo s vypnutým záznamem hry se nezaznamenávají, takže může být odmítnut i někdo, koho jste už potkali."
+                    "auto_decline_friend_requests_description": "Odmítne žádost o přátelství, pokud záznam hry ve VRCX-0 neobsahuje žádný společný pobyt s odesílatelem ve stejné instanci. Setkání z doby před používáním VRCX-0 nebo s vypnutým záznamem hry se nezaznamenávají, takže může být odmítnut i někdo, koho jste už potkali.",
+                    "auto_decline_group_invites": "Automaticky odmítat pozvánky do skupin",
+                    "auto_decline_group_invites_description": "Odmítne pozvánky do skupin hned po doručení, stejně jako tlačítko Odmítnout ve VRChatu. Pozvánek doručených, když VRCX-0 neběží, se nedotkne.",
+                    "auto_decline_group_invites_off": "Vypnuto",
+                    "auto_decline_group_invites_non_friends": "Od lidí mimo přátele",
+                    "auto_decline_group_invites_everyone": "Od všech"
                 },
                 "favorites": {
                     "header": "Oblíbené"
@@ -3272,7 +3281,11 @@
             "interface": {
                 "navigation": {
                     "header": "Navigace",
-                    "show_new_dashboard_button": "Zobrazit tlačítko nového přehledu"
+                    "show_new_dashboard_button": "Zobrazit tlačítko nového přehledu",
+                    "collapse_mode": "Sbalená navigace",
+                    "collapse_mode_hover": "Rozbalit při najetí myší",
+                    "collapse_mode_icons": "Pouze ikony",
+                    "collapse_mode_description": "Rozbalit při najetí myší: po najetí myší na lištu ikon se zobrazí celá navigace a spodní tlačítko ji připne nebo odepne. Pouze ikony: zobrazují se jen ikony a spodní tlačítko navigaci rozbalí nebo sbalí."
                 },
                 "lists_tables": {
                     "header": "Seznamy a tabulky"
@@ -4683,16 +4696,28 @@
             "title": "Moje skupiny",
             "description": "Spravujte skupiny, ve kterých jste: pořadí ve hře, viditelnost na profilu a odchod ze skupiny.",
             "group_count": "Skupin: {count}",
-            "edit_mode": "Upravit",
-            "exit_edit_mode": "Hotovo",
+            "group_by": "Seskupit podle",
+            "group_by_ownership": "Podle vlastnictví",
+            "group_by_visibility": "Podle viditelnosti",
+            "reorder_mode": "Seřadit",
+            "reorder_done": "Hotovo",
+            "reorder_title": "Pořadí ve hře",
             "section_own": "Vlastní skupiny",
             "section_joined": "Skupiny, ve kterých jste členem",
+            "section_visible": "Viditelné všem",
+            "section_friends": "Viditelné přátelům",
+            "section_hidden": "Skryté",
             "section_pending": "Pozvánky a žádosti",
             "section_blocked": "Zablokované skupiny",
-            "order_hint": "Přetažením skupin nastavíte pořadí, v jakém se zobrazují ve VRChatu.",
+            "order_hint": "Přetáhněte skupiny nebo je přesuňte na začátek či na konec. Změny se uloží po kliknutí na Hotovo.",
+            "order_search_hint": "Během hledání lze skupiny přesouvat jen na začátek nebo na konec.",
+            "move_to_top": "Přesunout na začátek",
+            "move_to_bottom": "Přesunout na konec",
+            "drag_handle": "Přetažením přesunete {name}",
             "order_game_running": "VRChat běží. Změny pořadí mohou být při ukončení hry přepsány.",
             "order_unavailable": "Pořadí skupin není k dispozici: {reason}",
             "order_unavailable_reason_fallback": "Nastavení VRChatu v tomto systému nelze načíst.",
+            "order_load_failed": "Pořadí skupin ve hře se nepodařilo načíst.",
             "order_save_failed": "Pořadí skupin ve hře se nepodařilo uložit.",
             "row_actions": "Akce skupiny",
             "leave": "Opustit",
@@ -4725,7 +4750,8 @@
         "alertdialog": {
             "ok": "OK",
             "cancel": "Zrušit",
-            "confirm": "Potvrdit"
+            "confirm": "Potvrdit",
+            "details": "Podrobnosti"
         },
         "app_launcher": {
             "header": "Spouštěč aplikací",
@@ -6363,6 +6389,21 @@
             "loading_gallery_description": "Čte se indexovaný seznam snímků obrazovky.",
             "gallery_load_failed": "Nepodařilo se načíst galerii snímků obrazovky",
             "scan_failed": "Nepodařilo se prohledat knihovnu snímků obrazovky",
+            "external_directories": {
+                "title": "Externí složky",
+                "on_demand_hint": "Pokud se složka synchronizuje s OneDrive nebo jiným cloudovým úložištěm, skenování stáhne všechny její fotografie do tohoto počítače.",
+                "overlaps_primary": "Překrývá se se složkou fotek VRChatu, nepoužívá se",
+                "offline": "Nedostupná",
+                "remove_directory": "Odebrat {{path}} z knihovny snímků obrazovky",
+                "remove": "Odebrat",
+                "scan_running": "Počkejte na dokončení prohledávání snímků obrazovky.",
+                "add": "Přidat složku",
+                "overlaps": "Vyberte složku, která není podřazená ani nadřazená existující složce snímků obrazovky.",
+                "unavailable": "Vybraná složka není dostupná.",
+                "failed": "Externí složky se nepodařilo aktualizovat.",
+                "original_unavailable": "Složka je nedostupná. Původní fotografii nelze otevřít.",
+                "badge": "Externí"
+            },
             "thumbnail_failed": "Náhled není k dispozici",
             "hide_details": "Skrýt informace",
             "show_details": "Zobrazit informace",
@@ -7964,8 +8005,10 @@
     "repository": {
         "sqlite_repository": {
             "modal": {
-                "please_repair_or_delete_your_database_file_by_fo": "Opravte nebo odstraňte soubor databáze. Podrobnosti najdete v pokynech VRCX-0 k opravě databáze.",
-                "your_database_is_corrupted": "Vaše databáze je poškozená",
+                "database_corrupted_title": "Chyba při čtení databáze",
+                "database_corrupted_description": "VRCX-0 nedokázal přečíst část databáze. Pokud vše vypadá normálně, můžete pokračovat, ale teď si zálohujte data. Pokud se to opakuje, pošlete nám podrobnosti níže.",
+                "open_backup_tools": "Otevřít zálohování",
+                "not_now": "Teď ne",
                 "disk_full_description": "Disk obsahující databázi je plný",
                 "disk_full_title": "Disk s databází je plný",
                 "database_locked_description": "Zavřete prosím ostatní aplikace, které mohou soubor databáze používat",

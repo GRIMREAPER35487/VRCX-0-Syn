@@ -577,6 +577,7 @@ impl ModerationPage {
             return run(cx);
         }
         let options = Confirm {
+            details: String::new(),
             title: t("common.actions.confirm", cx).to_string(),
             description,
             confirm_text: t("common.actions.delete", cx).to_string(),

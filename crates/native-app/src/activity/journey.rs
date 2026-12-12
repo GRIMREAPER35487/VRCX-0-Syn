@@ -300,7 +300,7 @@ impl ActivityPage {
                 backend
                     .call(move |h| {
                         h.screenshots()
-                            .screenshots_in_windows(&windows, PHOTO_PREVIEW_LIMIT)
+                            .screenshots_in_windows(&windows, PHOTO_PREVIEW_LIMIT, false, "")
                             .ok()
                     })
                     .await
@@ -384,7 +384,7 @@ impl ActivityPage {
             let photos = backend
                 .call(move |h| {
                     h.screenshots()
-                        .screenshots_in_windows(&windows, PHOTO_PREVIEW_LIMIT)
+                        .screenshots_in_windows(&windows, PHOTO_PREVIEW_LIMIT, false, "")
                         .ok()
                 })
                 .await

@@ -1692,6 +1692,7 @@ pub struct SelectTrigger {
     fg: Option<Hsla>,
     disabled: bool,
     on_click: Option<ClickHandler>,
+    leading_icon: Option<SharedString>,
 }
 
 impl SelectTrigger {
@@ -1704,6 +1705,7 @@ impl SelectTrigger {
             fg: None,
             disabled: false,
             on_click: None,
+            leading_icon: None,
         }
     }
     /// `disabled:cursor-not-allowed disabled:opacity-50`: half opacity, the
@@ -1723,6 +1725,14 @@ impl SelectTrigger {
     }
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f));
+        self
+    }
+}
+
+impl SelectTrigger {
+    /// An icon before the value (`<SelectTrigger><Icon data-icon="inline-start" />`).
+    pub fn leading_icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.leading_icon = Some(name.into());
         self
     }
 }
@@ -1754,6 +1764,10 @@ impl RenderOnce for SelectTrigger {
                 .text_color(self.fg.unwrap_or(p.get("foreground")))
                 .whitespace_nowrap()
                 .cursor_pointer(),
+        )
+        .children(
+            self.leading_icon
+                .map(|name| icon(&name, 16., p.get("muted-foreground")).flex_none()),
         )
         .child(div().flex_1().child(self.value))
         .child(icon("chevron-down", 16., p.get("muted-foreground")));

@@ -4,7 +4,7 @@
 //! gathers unseen rows across gaps (`foldNotifications`) and the queue-ready
 //! countdown (`notificationDrawerRowUtils.ts`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use vrcx_0_native_kit::dates::parse_date;
@@ -93,10 +93,44 @@ impl Groups {
 /// `NOTIFICATION_LIFECYCLE_ORDER`.
 pub const ORDER: [Bucket; 3] = [Bucket::Action, Bucket::Activity, Bucket::System];
 
+/// A seen row in the drawer's recent list: within the past day, not a
+/// handled action and not cleared from the drawer (`drawerHiddenIds`).
+fn in_recent(row: &Row, cutoff: i64, hidden: &HashSet<String>) -> bool {
+    !model::is_unseen(row)
+        && is_recent(row, cutoff)
+        && !read_pending_action(row)
+        && !(!row.id.is_empty() && hidden.contains(&row.id))
+}
+
+/// The ids of the group changes in the drawer's recent lists, which
+/// `markAllVrcNotificationsSeen` clears from the drawer.
+pub fn recent_group_change_ids(
+    rows: &[Rc<Row>],
+    hidden: &HashSet<String>,
+    now_ms: i64,
+) -> Vec<String> {
+    let cutoff = now_ms - RECENT_WINDOW_MS;
+    rows.iter()
+        .filter(|row| row.r#type == "groupChange" && in_recent(row, cutoff, hidden))
+        .map(|row| row.id.clone())
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+/// `recentLocalCount`: the group changes still in the drawer's recent
+/// lists (mark all read can clear them).
+pub fn recent_local_count(rows: &[Rc<Row>], hidden: &HashSet<String>, now_ms: i64) -> usize {
+    let cutoff = now_ms - RECENT_WINDOW_MS;
+    rows.iter()
+        .filter(|row| row.r#type == "groupChange" && in_recent(row, cutoff, hidden))
+        .count()
+}
+
 /// The store's categories (friend, group, other; unseen then recent in
 /// each) walked into `groupDrawerEntries`: grouped by lifecycle bucket, the
-/// queue-ready notices first among the actions, newest first.
-pub fn groups(rows: &[Rc<Row>], now_ms: i64) -> Groups {
+/// queue-ready notices first among the actions, newest first. Rows cleared
+/// from the drawer (`hidden`) leave the recent lists.
+pub fn groups(rows: &[Rc<Row>], hidden: &HashSet<String>, now_ms: i64) -> Groups {
     let cutoff = now_ms - RECENT_WINDOW_MS;
     // [category][unseen, recent]
     let mut cats: [[Vec<usize>; 2]; 3] = Default::default();
@@ -110,7 +144,7 @@ pub fn groups(rows: &[Rc<Row>], now_ms: i64) -> Groups {
             cats[c][0].push(ix);
             continue;
         }
-        if is_recent(row, cutoff) && !read_pending_action(row) {
+        if in_recent(row, cutoff, hidden) {
             cats[c][1].push(ix);
         }
     }
@@ -265,7 +299,7 @@ mod tests {
             }),
             row("e", "group.announcement", &iso(NOW - 100)),
         ];
-        let g = groups(&rows, NOW);
+        let g = groups(&rows, &HashSet::new(), NOW);
         // `d` is a read friend request: hidden; the queue-ready notice
         // leads the actions although it is the oldest.
         let ids = |list: &[Entry]| {
@@ -292,7 +326,34 @@ mod tests {
                 r.expired = true;
             }),
         ];
-        assert!(groups(&rows, NOW).is_empty());
+        assert!(groups(&rows, &HashSet::new(), NOW).is_empty());
+    }
+
+    #[test]
+    fn cleared_group_changes_leave_the_recent_lists() {
+        let rows = vec![
+            with(&row("g1", "groupChange", &iso(NOW - 1000)), |r| {
+                r.seen = true
+            }),
+            with(&row("g2", "groupChange", &iso(NOW - 2000)), |r| {
+                r.seen = true
+            }),
+            row("g3", "groupChange", &iso(NOW - 3000)),
+        ];
+        let none = HashSet::new();
+        // The unseen one is not in a recent list.
+        assert_eq!(recent_group_change_ids(&rows, &none, NOW), vec!["g1", "g2"]);
+        assert_eq!(recent_local_count(&rows, &none, NOW), 2);
+        let hidden: HashSet<String> = ["g1".to_string()].into();
+        assert_eq!(recent_local_count(&rows, &hidden, NOW), 1);
+        let shown: Vec<_> = groups(&rows, &hidden, NOW)
+            .system
+            .iter()
+            .chain(groups(&rows, &hidden, NOW).activity.iter())
+            .map(|e| rows[e.ix].id.clone())
+            .collect();
+        assert!(!shown.contains(&"g1".to_string()));
+        assert!(shown.contains(&"g2".to_string()));
     }
 
     fn keyed(spec: &[(&str, &str, bool)]) -> Vec<(String, String, bool)> {

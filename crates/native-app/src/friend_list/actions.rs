@@ -43,6 +43,7 @@ impl FriendListPage {
             friend.display_name
         };
         let options = Confirm {
+            details: String::new(),
             title: t("view.friends.modal.unfriend_user", cx).to_string(),
             description,
             confirm_text: t("view.friends.modal.unfriend", cx).to_string(),
@@ -176,6 +177,7 @@ impl FriendListPage {
             .collect::<Vec<_>>()
             .join("\n");
         let options = Confirm {
+            details: String::new(),
             title: friends_text(
                 "view.friends.dynamic.unfriend_value_friends",
                 rows.len(),

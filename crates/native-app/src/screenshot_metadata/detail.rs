@@ -38,6 +38,11 @@ impl ScreenshotMetadataPage {
             .map(|m| m.file_path.clone())
             .unwrap_or_default();
         let favorite = self.favorite_paths.contains(&file_path);
+        // `readOnly` / `offline`: the screenshot is in an external folder.
+        let directory = self.detail_directory();
+        let read_only = directory.is_some();
+        let offline = directory.as_ref().is_some_and(|d| !d.online);
+        let png = file_path.to_ascii_lowercase().ends_with(".png");
         let search_nav = self.is_search_navigation() && !self.search_rows.is_empty();
         let back_label = if search_nav {
             t_with(
@@ -85,7 +90,7 @@ impl ScreenshotMetadataPage {
         };
 
         let sep = || div().w(px(1.)).h(px(20.)).mx(px(4.)).bg(p.get("border"));
-        let more = DropdownMenu::new(
+        let mut more = DropdownMenu::new(
             "screenshot-detail-more",
             Button::new("screenshot-detail-more-button", "")
                 .variant(ButtonVariant::Ghost)
@@ -100,16 +105,19 @@ impl ScreenshotMetadataPage {
                 .icon("upload")
                 .disabled(!supporter || self.uploading)
                 .on_select(Self::act(cx, |page, _, cx| page.upload_to_gallery(cx))),
-        ))
-        .entry(MenuEntry::from(
-            MenuItem::new(t("dialog.screenshot_metadata.delete_metadata", cx))
-                .icon("trash-2")
-                .destructive()
-                .disabled(self.deleting_metadata)
-                .on_select(Self::act(cx, |page, window, cx| {
-                    page.delete_metadata(window, cx)
-                })),
         ));
+        // Only a PNG has metadata to remove, and not in a read-only folder.
+        if !read_only && png {
+            more = more.entry(MenuEntry::from(
+                MenuItem::new(t("dialog.screenshot_metadata.delete_metadata", cx))
+                    .icon("trash-2")
+                    .destructive()
+                    .disabled(self.deleting_metadata)
+                    .on_select(Self::act(cx, |page, window, cx| {
+                        page.delete_metadata(window, cx)
+                    })),
+            ));
+        }
 
         let toolbar = div()
             .flex()
@@ -251,23 +259,39 @@ impl ScreenshotMetadataPage {
                 |page, _, cx| page.toggle_details(cx),
             ))
             .child(more)
-            .child(icon_button(
-                "screenshot-detail-delete",
-                "trash-2",
-                t("dialog.screenshot_metadata.delete_file", cx),
-                false,
-                !has_file || self.deleting_file,
-                |page, window, cx| page.delete_file(window, cx),
-            ));
+            .when(!read_only, |el| {
+                el.child(icon_button(
+                    "screenshot-detail-delete",
+                    "trash-2",
+                    t("dialog.screenshot_metadata.delete_file", cx),
+                    false,
+                    !has_file || self.deleting_file,
+                    |page, window, cx| page.delete_file(window, cx),
+                ))
+            });
 
         let stage = self.stage(prev, next, cx);
         let filmstrip = self.filmstrip(&images, window, cx);
+        // `offline`: the original is not there (`role="status"`).
+        let offline_notice = offline.then(|| {
+            div()
+                .px(px(12.))
+                .py(px(8.))
+                .text_size(px(text::SM))
+                .line_height(px(text::SM_LINE))
+                .text_color(p.get("muted-foreground"))
+                .child(t(
+                    "dialog.screenshot_metadata.external_directories.original_unavailable",
+                    cx,
+                ))
+        });
         let main = div()
             .flex()
             .flex_col()
             .flex_1()
             .min_w_0()
             .min_h_0()
+            .children(offline_notice)
             .child(stage)
             .children(filmstrip);
         let mut body = div()

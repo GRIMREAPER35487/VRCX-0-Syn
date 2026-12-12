@@ -8,11 +8,12 @@
 //! favorites and facets (`useScreenshotGalleryController` and friends),
 //! `actions` the search, the viewer's and the bulk actions, `toolbar` the
 //! header and the search box, `gallery` the folder panel and its content,
-//! `grid` the virtual grid, `detail` the viewer and `results` the search
-//! results.
+//! `grid` the virtual grid, `detail` the viewer, `results` the search
+//! results and `external` the read-only external folders and their dialog.
 
 mod actions;
 mod detail;
+mod external;
 mod gallery;
 mod grid;
 mod library;
@@ -30,7 +31,8 @@ use gpui::{
 };
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_core::screenshots::{
-    ScreenshotFacet, ScreenshotFolderTree, ScreenshotLibraryImage, ScreenshotLibraryScanStatus,
+    ScreenshotExternalDirectory, ScreenshotFacet, ScreenshotFolderTree, ScreenshotLibraryImage,
+    ScreenshotLibraryScanStatus,
 };
 use vrcx_0_host_desktop::host_capabilities::current_host_capabilities;
 use vrcx_0_native_kit::chips_combobox::ChipsComboboxState;
@@ -255,6 +257,15 @@ pub struct ScreenshotMetadataPage {
     browse_sel: Selection,
     bulk_running: bool,
 
+    // The external folders (`externalDirectories`), read-only.
+    external_directories: Vec<ScreenshotExternalDirectory>,
+    /// `directoryRequest`: only the newest read is kept.
+    directory_request: u64,
+    /// The 15 s poll of the folders (`pollDirectories`).
+    directory_poll: Option<Task<()>>,
+    /// The poll has read the folders once.
+    external_directories_polled: bool,
+
     // Thumbnails (`screenshotThumbnailQueueService`).
     thumbs: HashMap<String, Thumb>,
     queue: VecDeque<String>,
@@ -344,6 +355,10 @@ impl ScreenshotMetadataPage {
             browse_paths: Rc::default(),
             browse_sel: Selection::default(),
             bulk_running: false,
+            external_directories: Vec::new(),
+            directory_request: 0,
+            directory_poll: None,
+            external_directories_polled: false,
             thumbs: HashMap::new(),
             queue: VecDeque::new(),
             active_thumbs: 0,
@@ -479,6 +494,7 @@ impl ScreenshotMetadataPage {
                 page.init_gallery(cx);
                 page.reload_favorites(cx);
                 page.load_unfriended(cx);
+                page.poll_external_directories(cx);
                 cx.notify();
             },
         );
@@ -560,6 +576,11 @@ impl ScreenshotMetadataPage {
 
     fn is_timeline(&self) -> bool {
         self.selected_folder == TIMELINE_FOLDER
+    }
+
+    /// `isLoadedImageList`: the timeline and the favorites.
+    pub(crate) fn is_loaded_image_list(&self) -> bool {
+        self.is_timeline() || self.selected_folder == values::FAVORITES_FOLDER
     }
 
     // ------------------------------------------------------------ Thumbnails
@@ -644,7 +665,9 @@ impl ScreenshotMetadataPage {
             "i" => self.toggle_details(cx),
             "space" => self.open_fullscreen(window, cx),
             "f" => self.toggle_current_favorite(cx),
-            "delete" if !self.deleting_file => self.delete_file(window, cx),
+            "delete" if !self.deleting_file && self.detail_directory().is_none() => {
+                self.delete_file(window, cx)
+            }
             _ => {}
         }
     }
@@ -675,7 +698,9 @@ impl ScreenshotMetadataPage {
         match key {
             "i" => self.toggle_details(cx),
             "f" => self.toggle_current_favorite(cx),
-            "delete" if !self.deleting_file => self.delete_file(window, cx),
+            "delete" if !self.deleting_file && self.detail_directory().is_none() => {
+                self.delete_file(window, cx)
+            }
             _ => return false,
         }
         true

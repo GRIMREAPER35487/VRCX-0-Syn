@@ -50,6 +50,7 @@ pub(super) fn prompt(session: Entity<Session>, window: &mut Window, cx: &mut App
                 let _ = handle.update(cx, |_, window, cx| {
                     confirm(
                         Confirm {
+                            details: String::new(),
                             title: t(&format!("{CLEANUP}.legacy_migration_confirm_title"), cx)
                                 .to_string(),
                             description: t_with(
@@ -84,6 +85,7 @@ fn alert(handle: AnyWindowHandle, description: String, cx: &mut App) {
         let close = t("common.actions.close", cx).to_string();
         confirm(
             Confirm {
+                details: String::new(),
                 title: t(&format!("{CLEANUP}.legacy_migration"), cx).to_string(),
                 description,
                 confirm_text: close.clone(),
@@ -122,6 +124,7 @@ fn check_process(session: Entity<Session>, handle: AnyWindowHandle, cx: &mut App
                 let _ = handle.update(cx, |_, window, cx| {
                     confirm_with_alternative(
                         Confirm {
+                            details: String::new(),
                             title: t(&format!("{PROCESS}.legacy_vrcx_running_title"), cx)
                                 .to_string(),
                             description: t(

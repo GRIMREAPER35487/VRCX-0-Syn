@@ -146,6 +146,7 @@ pub(super) fn unfriend(this: &Entity<UserDialog>, window: &mut Window, cx: &mut 
         return;
     }
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.user.modal.unfriend_user", cx).to_string(),
         description: t_with(
             "dialog.user.consequence.unfriend",
@@ -287,6 +288,7 @@ pub(super) fn friend_request(
     }
     let action_label = t(label_key, cx).to_string();
     let options = Confirm {
+        details: String::new(),
         title: t_with(
             "dialog.user.dynamic.value",
             &[("value", action_label.clone())],
@@ -526,6 +528,7 @@ fn set_moderation(
         if enabled { "on" } else { "off" }
     );
     let options = Confirm {
+        details: String::new(),
         title: t_with(title_key, &[("value", action_label.clone())], cx).to_string(),
         description: t_with(&consequence, &[("name", name.clone())], cx).to_string(),
         confirm_text: action_label.clone(),
@@ -703,6 +706,7 @@ pub(super) fn invite(this: &Entity<UserDialog>, window: &mut Window, cx: &mut Ap
         return toast(ToastKind::Error, text, cx);
     }
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.user.modal.send_invite", cx).to_string(),
         description: name,
         confirm_text: t("dialog.user.actions.invite", cx).to_string(),
@@ -764,6 +768,7 @@ pub(super) fn request_invite(this: &Entity<UserDialog>, window: &mut Window, cx:
     }
     let (user_id, name) = (d.user_id.clone(), label(d));
     let options = Confirm {
+        details: String::new(),
         title: t("dialog.user.modal.request_invite", cx).to_string(),
         description: name,
         confirm_text: t("dialog.user.actions.request_invite", cx).to_string(),

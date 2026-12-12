@@ -195,6 +195,7 @@ async fn continue_after(failure: &str, handle: AnyWindowHandle, cx: &mut AsyncAp
         cx,
         handle,
         Confirm {
+            details: String::new(),
             title,
             description,
             confirm_text,
@@ -309,6 +310,7 @@ async fn disable_with_recorder(
         return true;
     }
     let options = cx.update(|cx| Confirm {
+        details: String::new(),
         title: t("offline_record.backup_off_confirm_title", cx).to_string(),
         description: t("offline_record.backup_off_confirm_description", cx).to_string(),
         confirm_text: t("offline_record.backup_off_confirm", cx).to_string(),

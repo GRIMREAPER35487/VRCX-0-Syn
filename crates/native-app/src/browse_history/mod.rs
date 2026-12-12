@@ -466,6 +466,7 @@ impl BrowseHistoryPage {
         };
         let kind = self.entity_kind();
         let options = Confirm {
+            details: String::new(),
             title: t("browse_history.confirmation.title", cx).to_string(),
             description: t("browse_history.confirmation.description", cx).to_string(),
             confirm_text: t("common.actions.clear", cx).to_string(),

@@ -172,6 +172,7 @@ pub fn send_invite(
     let endpoint = s.endpoint.clone();
     let session = session.clone();
     let options = Confirm {
+        details: String::new(),
         title: t("view.feed.modal.send_invite", cx).to_string(),
         description: if name.is_empty() {
             "this user".into()
@@ -268,6 +269,7 @@ pub fn request_invite(
     }
     let session = session.clone();
     let options = Confirm {
+        details: String::new(),
         title: t("common.friend_action.request_invite_title", cx).to_string(),
         description: if label.is_empty() {
             user_id.clone()

@@ -791,6 +791,40 @@ impl InterfaceTab {
             "showNewDashboardButton",
             cx,
         ))
+        .row(
+            segmented_row(
+                p,
+                "interface.navigation.collapse-mode",
+                t("view.settings.interface.navigation.collapse_mode", cx),
+                options(
+                    &[
+                        (
+                            "hover",
+                            "view.settings.interface.navigation.collapse_mode_hover",
+                        ),
+                        (
+                            "icons",
+                            "view.settings.interface.navigation.collapse_mode_icons",
+                        ),
+                    ],
+                    cx,
+                ),
+                if p.bool("navPeekOnHover", cx) {
+                    "hover"
+                } else {
+                    "icons"
+                },
+                {
+                    let p = p.clone();
+                    move |value, _, cx| p.set_bool("navPeekOnHover", value == "hover", cx)
+                },
+            )
+            .description(t(
+                "view.settings.interface.navigation.collapse_mode_description",
+                cx,
+            ))
+            .on_reset(reset_to(p, "navPeekOnHover")),
+        )
         .into_any_element();
 
         let prefs = p.clone();

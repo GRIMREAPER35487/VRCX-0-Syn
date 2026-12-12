@@ -1199,6 +1199,7 @@ pub(super) fn confirm_restore_preset(
 ) {
     confirm(
         Confirm {
+            details: String::new(),
             title: t("view.feed.columns.restore_preset_title", cx).to_string(),
             description: t("view.feed.columns.restore_preset_description", cx).to_string(),
             confirm_text: t("view.feed.columns.restore_preset_confirm", cx).to_string(),

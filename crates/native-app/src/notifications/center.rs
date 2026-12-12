@@ -103,6 +103,37 @@ pub fn set_open(open: bool, cx: &mut App) {
     }
 }
 
+/// `markAllVrcNotificationsSeen`'s first step for callers outside the
+/// notification pages (the title bar bell, the nav's "mark all read"):
+/// the group changes in the drawer's recent lists leave the drawer. Call it
+/// before `mark_all_notifications_seen`.
+pub fn hide_drawer_group_changes(cx: &mut App) {
+    let page = cx
+        .try_global::<CenterGlobal>()
+        .and_then(|g| g.drawer.clone())
+        .map(|drawer| drawer.read(cx).page.clone());
+    if let Some(page) = page {
+        page.update(cx, |page, cx| page.hide_recent_group_changes(cx));
+    }
+}
+
+/// `recentLocalCount`: group changes still in the drawer, which "mark all
+/// read" can clear (`selectCanMarkAllSeen` counts them).
+pub fn drawer_recent_local_count(cx: &App) -> usize {
+    let Some(page) = cx
+        .try_global::<CenterGlobal>()
+        .and_then(|g| g.drawer.as_ref())
+        .map(|drawer| drawer.read(cx).page.clone())
+    else {
+        return 0;
+    };
+    let page = page.read(cx);
+    let owner = page.session.read(cx).user_id.to_string();
+    super::with_drawer_hidden(&owner, cx, |hidden| {
+        center_model::recent_local_count(&page.source, hidden, vrcx_0_native_kit::dates::now_ms())
+    })
+}
+
 /// The bell: `setVrcNotificationCenterOpen(!isVrcNotificationCenterOpen)`.
 pub fn toggle(_window: &mut Window, cx: &mut App) {
     set_open(!is_open(cx), cx);
@@ -591,7 +622,16 @@ impl NotificationsPage {
             }
         };
 
-        let ordered = super::rows::ordered_actions(row, &current_user, can_invite, cx);
+        let mut ordered = super::rows::ordered_actions(row, &current_user, can_invite, cx);
+        // A group change can be cleared from the drawer (`scope: 'local'`).
+        if kind == "groupChange" {
+            ordered.push(super::rows::Action {
+                key: "clear-from-drawer".into(),
+                label: t("side_panel.notification_center.clear", cx).to_string(),
+                icon: "x",
+                kind: super::rows::Kind::ClearFromDrawer,
+            });
+        }
         let inline_count = if kind == "friendRequest" { 3 } else { 2 };
         let inline: Vec<_> = ordered.iter().take(inline_count).cloned().collect();
         let overflow: Vec<_> = ordered.iter().skip(inline_count).cloned().collect();
@@ -817,10 +857,15 @@ impl NotificationsPage {
             }
             for action in &overflow {
                 let (page, row, kind) = (page.clone(), row.clone(), action.kind.clone());
+                let scope = if action.is_local() {
+                    scope_local.clone()
+                } else {
+                    scope_vrchat.clone()
+                };
                 menu = menu.entry(
                     MenuItem::new(action.label.clone())
                         .icon(action.icon)
-                        .trailing_text(scope_vrchat.clone())
+                        .trailing_text(scope)
                         .on_select(move |window, cx| {
                             perform(&kind, &page, row.clone(), window, cx)
                         }),
@@ -923,8 +968,14 @@ impl NotificationsPage {
                     }
                 })
         });
-        let scope = t("view.notification.action_scope.vrchat", cx);
+        let scope_vrchat = t("view.notification.action_scope.vrchat", cx);
+        let scope_local = t("view.notification.action_scope.local", cx);
         let inline_buttons = inline.iter().map(|action| {
+            let scope = if action.is_local() {
+                scope_local.clone()
+            } else {
+                scope_vrchat.clone()
+            };
             let (page, row, kind) = (page.clone(), row.clone(), action.kind.clone());
             hint_tooltip(
                 SharedString::from(format!("drow-act-tip-{id}-{}", action.key)),
@@ -936,7 +987,7 @@ impl NotificationsPage {
                 .size(ButtonSize::Xs)
                 .disabled(pending)
                 .on_click(move |_, window, cx| perform(&kind, &page, row.clone(), window, cx)),
-                scope.clone(),
+                scope,
             )
         });
         let has_actions = join.is_some() || !inline.is_empty();
@@ -1683,7 +1734,10 @@ impl NotificationsPage {
         self.missing.borrow_mut().clear();
         self.media.begin_frame();
         let now_ms = vrcx_0_native_kit::dates::now_ms();
-        let groups = center_model::groups(&self.source, now_ms);
+        let owner = self.session.read(cx).user_id.to_string();
+        let groups = super::with_drawer_hidden(&owner, cx, |hidden| {
+            center_model::groups(&self.source, hidden, now_ms)
+        });
         let unseen = self.source.iter().filter(|r| model::is_unseen(r)).count();
         let ticking = groups
             .action

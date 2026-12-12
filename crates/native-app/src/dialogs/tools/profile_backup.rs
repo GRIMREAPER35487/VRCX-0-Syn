@@ -523,7 +523,7 @@ impl ProfileBackupDialog {
             }
             Change::IntervalDays(days)
         } else {
-            let extra = (clamp_integer(&draft, 2, 6) - 1) as u8;
+            let extra = (clamp_integer(&draft, 2, 30) - 1) as u8;
             if extra == settings.retain_extra {
                 return self.sync_fields(window, cx);
             }
@@ -975,6 +975,7 @@ pub fn confirm_and_clear_rollback(session: &Entity<Session>, window: &mut Window
 /// The confirmation shared by both `confirmAndClearRollback` entry points.
 fn rollback_confirm(cx: &App) -> Confirm {
     Confirm {
+        details: String::new(),
         title: t("profile_backup.rollback_cleanup_confirm_title", cx).to_string(),
         description: t("profile_backup.rollback_cleanup_confirm_description", cx).to_string(),
         confirm_text: t("profile_backup.clear_rollback", cx).to_string(),
@@ -1386,7 +1387,7 @@ impl Render for ProfileBackupDialog {
                     .child(
                         NumberField::new("profile-backup-keep-count", &self.keep)
                             .min(2.)
-                            .max(6.)
+                            .max(30.)
                             .width(160.)
                             .disabled(disabled),
                     ),
@@ -2163,6 +2164,9 @@ mod tests {
         assert_eq!(clamp_integer("abc", 2, 6), 2);
         assert_eq!(clamp_integer("4.9", 2, 6), 4);
         assert_eq!(clamp_integer("-3", 2, 6), 2);
+        // Keep count: up to 30 automatic backups (retain extra 29).
+        assert_eq!(clamp_integer("30", 2, 30) - 1, 29);
+        assert_eq!(clamp_integer("31", 2, 30) - 1, 29);
     }
 
     #[test]

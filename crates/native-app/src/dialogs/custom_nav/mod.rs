@@ -428,6 +428,7 @@ impl CustomNavDialog {
         let this = cx.entity();
         let restore = t("nav_menu.custom_nav.restore_default", cx).to_string();
         let options = Confirm {
+            details: String::new(),
             title: restore.clone(),
             description: t("nav_menu.custom_nav.restore_default_description", cx).to_string(),
             destructive: true,

@@ -763,3 +763,31 @@ appAppUpdateDownloadStatusGet  # NA: getDownloadStatus has no TS caller; the sna
 
 # --- triage 2026-12-10 ---
 src/shared/utils/entityTransforms.ts  # PORTED: application-realtime social_baseline/service/favorites.rs create_default_favorite_cached_ref ($groupKey = type:tags[0]); native reads it from the records, favorite_menu.rs builds it on add
+src/lib/useStableEvent.ts  # React hook (stable callback identity); nothing to port
+# --- 2026-12-11: Year in Review (annual recap) skipped on purpose ---
+# Seasonal animated overlay with music from mainline's server; the backend stays
+# merged (never called natively) so later mainline merges stay clean.
+src/features/annual-recap/AnnualRecapActivityButton.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapCalendarPage.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapHost.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapMomentPages.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapMorePages.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapMusic.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapOverlay.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapPageKit.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapPages.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapPreloader.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapQuartersPage.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/AnnualRecapSummaryPage.tsx  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapData.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapFormat.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapI18n.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapImages.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapModel.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapPhotos.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapShareCard.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapStage.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapStore.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapTiming.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/annualRecapWarmup.ts  # Year in Review: deliberately not ported
+src/features/annual-recap/useRecapAssets.ts  # Year in Review: deliberately not ported

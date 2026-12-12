@@ -19,7 +19,7 @@ mod translation;
 
 #[cfg(feature = "harness")]
 pub use center::set_open;
-pub use center::{drawer, install, toggle};
+pub use center::{drawer, drawer_recent_local_count, hide_drawer_group_changes, install, toggle};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -105,11 +105,68 @@ fn fingerprint_of(rows: &[Rc<Row>]) -> Vec<(String, bool, bool)> {
         .collect()
 }
 
-/// Whether `plan_mark_all_seen` has anything to read or dismiss.
-fn can_mark_all_of(rows: &[Rc<Row>]) -> bool {
+/// Whether `plan_mark_all_seen` has anything to read or dismiss
+/// (`targetRows`).
+fn has_mark_all_targets(rows: &[Rc<Row>]) -> bool {
     let plain: Vec<Row> = rows.iter().map(|r| (**r).clone()).collect();
     let plan = plan_mark_all_seen(&plain, vrcx_0_native_kit::dates::now_ms());
     !plan.read.is_empty() || !plan.dismiss.is_empty()
+}
+
+/// `selectCanMarkAllSeen`: something to read or dismiss, or group changes
+/// still in the drawer (`recentLocalCount`).
+fn can_mark_all_of(rows: &[Rc<Row>], hidden: &HashSet<String>) -> bool {
+    has_mark_all_targets(rows)
+        || center_model::recent_local_count(rows, hidden, vrcx_0_native_kit::dates::now_ms()) > 0
+}
+
+/// `drawerHiddenIds` (`vrcNotificationStore`): notifications cleared from
+/// the drawer (mark all read, a group change's Clear). They stay in the
+/// loaded rows and on the Notification page, and stay cleared across list
+/// reloads; a new sign-in starts empty (`reset`).
+#[derive(Default)]
+struct DrawerHidden {
+    owner: String,
+    ids: HashSet<String>,
+}
+
+impl gpui::Global for DrawerHidden {}
+
+/// Runs `f` with `owner`'s cleared ids (none for another user).
+fn with_drawer_hidden<R>(owner: &str, cx: &gpui::App, f: impl FnOnce(&HashSet<String>) -> R) -> R {
+    match cx.try_global::<DrawerHidden>() {
+        Some(hidden) if hidden.owner == owner => f(&hidden.ids),
+        _ => f(&HashSet::new()),
+    }
+}
+
+/// `hideFromDrawer` with `normalizeNotificationIds` (trimmed, blanks
+/// dropped); nothing happens without an id.
+fn hide_from_drawer(owner: &str, ids: Vec<String>, cx: &mut gpui::App) {
+    let ids: Vec<String> = ids
+        .into_iter()
+        .map(|id| id.trim().to_string())
+        .filter(|id| !id.is_empty())
+        .collect();
+    if ids.is_empty() || owner.is_empty() {
+        return;
+    }
+    let hidden = cx.default_global::<DrawerHidden>();
+    if hidden.owner != owner {
+        hidden.owner = owner.to_string();
+        hidden.ids.clear();
+    }
+    hidden.ids.extend(ids);
+}
+
+/// `reset` on sign-out: the cleared ids go.
+fn reset_drawer_hidden(cx: &mut gpui::App) {
+    if cx
+        .try_global::<DrawerHidden>()
+        .is_some_and(|hidden| !hidden.owner.is_empty() || !hidden.ids.is_empty())
+    {
+        cx.set_global(DrawerHidden::default());
+    }
 }
 
 /// `NotificationLoadStatus`.
@@ -199,6 +256,8 @@ impl NotificationsPage {
         let search = toolbar_search_state(None, window, cx);
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
+            // Rows cleared from the drawer change what "mark all" can do.
+            cx.observe_global::<DrawerHidden>(|page, cx| page.refresh_can_mark_all(cx)),
             cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = input.read(cx).value().to_string();
@@ -256,7 +315,11 @@ impl NotificationsPage {
     /// a new user.
     fn on_session(&mut self, cx: &mut Context<Self>) {
         let s = self.session.read(cx);
-        if !s.ready() || s.preferences.is_null() {
+        if !s.ready() {
+            reset_drawer_hidden(cx);
+            return;
+        }
+        if s.preferences.is_null() {
             return;
         }
         if !self.filters_ready {
@@ -590,9 +653,41 @@ impl NotificationsPage {
                 self.session_unread.insert(row.id.clone());
             }
         }
-        self.can_mark_all = can_mark_all_of(&rows);
         self.source = rows;
+        self.can_mark_all = self.compute_can_mark_all(cx);
         cx.notify();
+    }
+
+    /// `selectCanMarkAllSeen` over the loaded rows and the drawer's cleared
+    /// ids.
+    fn compute_can_mark_all(&self, cx: &gpui::App) -> bool {
+        let owner = self.session.read(cx).user_id.to_string();
+        with_drawer_hidden(&owner, cx, |hidden| can_mark_all_of(&self.source, hidden))
+    }
+
+    fn refresh_can_mark_all(&mut self, cx: &mut Context<Self>) {
+        self.can_mark_all = self.compute_can_mark_all(cx);
+        cx.notify();
+    }
+
+    /// `hideVrcNotificationsFromDrawer(ids)`.
+    pub(super) fn hide_from_drawer(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        let owner = self.session.read(cx).user_id.to_string();
+        hide_from_drawer(&owner, ids, cx);
+    }
+
+    /// `markAllVrcNotificationsSeen`'s first step: the group changes in
+    /// the drawer's recent lists leave the drawer.
+    pub(super) fn hide_recent_group_changes(&mut self, cx: &mut Context<Self>) {
+        let owner = self.session.read(cx).user_id.to_string();
+        let ids = with_drawer_hidden(&owner, cx, |hidden| {
+            center_model::recent_group_change_ids(
+                &self.source,
+                hidden,
+                vrcx_0_native_kit::dates::now_ms(),
+            )
+        });
+        hide_from_drawer(&owner, ids, cx);
     }
 
     /// `markVrcNotificationsSeen(ids)`: the rows read as seen at once.
@@ -603,7 +698,7 @@ impl NotificationsPage {
             }
         }
         self.fingerprint = fingerprint_of(&self.source);
-        self.can_mark_all = can_mark_all_of(&self.source);
+        self.can_mark_all = self.compute_can_mark_all(cx);
         cx.notify();
     }
 

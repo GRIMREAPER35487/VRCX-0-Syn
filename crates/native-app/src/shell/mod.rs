@@ -3,6 +3,7 @@
 //! `AppStatusBar`.
 
 mod nav;
+mod nav_peek;
 mod status_bar;
 mod title_bar;
 
@@ -83,6 +84,8 @@ pub struct Shell {
     resizing: bool,
     /// The nav's resize edge is being dragged.
     nav_resizing: bool,
+    /// `useNavHoverPeek`: the collapsed nav laid open on hover.
+    nav_peek: nav_peek::NavPeek,
     /// The startup hosts (changelog toast, data-dir cleanup) have run for
     /// this sign-in.
     startup_ran: bool,
@@ -251,6 +254,7 @@ impl Shell {
             side,
             resizing: false,
             nav_resizing: false,
+            nav_peek: Default::default(),
             zoom_open: false,
             zoom_toast: None,
             toggles_busy: 0,
@@ -644,6 +648,7 @@ impl Render for Shell {
             cx.defer(crate::platform::sidebar_mode::restore_for_intent);
         }
         self.sidebar_last_route = self.route.clone();
+        self.sync_nav_peek(cx);
         let side = (right_open || sidebar).then(|| (self.side)(&self.route, window, cx));
         // `--vrcx-0-main-content-gutter` / `-radius` / `--vrcx-0-side-panel-
         // resizer-width`: a theme's size hooks, else the defaults.
@@ -789,6 +794,13 @@ impl Render for Shell {
                 )
                 .child(div().flex_none().w(px(side_width)).h_full().child(side))
             });
+        // The nav, and its peek panel laid over the content.
+        let (nav, nav_peek) = if sidebar {
+            (None, None)
+        } else {
+            let (nav, peek) = self.nav(window, cx);
+            (Some(nav), peek)
+        };
         let nav_resizer = self.nav_resizer(cx);
         let shell = cx.entity().downgrade();
         let drag = shell.clone();
@@ -909,7 +921,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .min_w_0()
-                    .when(!sidebar, |el| el.child(self.nav(window, cx)))
+                    .children(nav)
                     .child(
                         div()
                             .flex()
@@ -928,6 +940,7 @@ impl Render for Shell {
                             .children(crate::themes::main_content_background_layer(window, cx))
                             .child(workspace),
                     )
+                    .children(nav_peek)
                     .children(nav_resizer.filter(|_| !sidebar)),
             )
             .child(self.status_bar(window, cx))

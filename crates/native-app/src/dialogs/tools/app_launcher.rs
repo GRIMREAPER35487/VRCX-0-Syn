@@ -707,6 +707,7 @@ impl AppLauncherDialog {
         };
         confirm(
             Confirm {
+                details: String::new(),
                 title: t("dialog.app_launcher.remove_app", cx).to_string(),
                 description: t_with("dialog.app_launcher.remove_confirm", &[("name", name)], cx)
                     .to_string(),
