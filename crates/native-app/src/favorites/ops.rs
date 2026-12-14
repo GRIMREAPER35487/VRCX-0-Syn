@@ -167,11 +167,20 @@ impl FavoritesPage {
                 page.refreshing = false;
                 match result {
                     Ok(snapshot) => {
+                        // `acknowledge(revision)`: only if nothing newer came.
+                        page.session.update(cx, |s, _| {
+                            if s.favorites_revision == started_at {
+                                s.favorites_remote_refresh_pending = false;
+                            }
+                        });
                         if let Some(snapshot) = snapshot.filter(Value::is_object) {
                             page.session.update(cx, |s, cx| {
-                                s.apply_favorites_snapshot(&snapshot);
+                                s.replace_favorites_baseline(&snapshot);
                                 cx.notify();
                             });
+                            // Seen: the session's bump is this refresh.
+                            page.favorites_revision = page.session.read(cx).favorites_revision;
+                            page.refresh_attempted_revision = page.favorites_revision;
                             page.apply_remote(&snapshot, cx);
                         } else {
                             page.load_remote(cx);
@@ -181,12 +190,6 @@ impl FavoritesPage {
                         if page.kind == Kind::Avatar {
                             page.load_history(cx);
                         }
-                        // `acknowledge(revision)`: only if nothing newer came.
-                        page.session.update(cx, |s, _| {
-                            if s.favorites_revision == started_at {
-                                s.favorites_remote_refresh_pending = false;
-                            }
-                        });
                         if !silent {
                             toast(
                                 ToastKind::Success,

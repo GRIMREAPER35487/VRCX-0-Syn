@@ -627,6 +627,24 @@ impl Session {
             .cloned()
     }
 
+    /// A favourites baseline fetched again (the favorites page's refresh,
+    /// `bootstrapFavorites`): it replaces the copy every reader uses, with
+    /// the renamed groups and moved favourites the patches can't carry.
+    pub fn replace_favorites_baseline(&mut self, snapshot: &Value) {
+        self.favorites_baseline_raw = snapshot.clone();
+        if !self.phase_snapshot.is_object() {
+            self.phase_snapshot = Value::Object(Default::default());
+        }
+        if let Some(phase) = self.phase_snapshot.as_object_mut() {
+            phase.insert(
+                "favoritesBaseline".into(),
+                serde_json::json!({ "snapshot": snapshot }),
+            );
+        }
+        self.apply_favorites_snapshot(snapshot);
+        self.favorites_revision += 1;
+    }
+
     /// `handleFavoritesChangedEvent`: remote changes patch the favourites
     /// baseline (`applyFavoriteChange`); one that came without its details
     /// marks the baseline for a refetch (`bumpRevision`'s `pendingRemote`).
@@ -1934,6 +1952,26 @@ mod event_tests {
         // The runtime sends its unchanged (stale) baseline again.
         s.apply_phase(&phase_with_world_favorite());
         assert_eq!(ids(&s), json!([]));
+    }
+
+    #[test]
+    fn a_refetched_baseline_replaces_the_copy_with_renamed_groups() {
+        let mut s = Session::default();
+        s.apply_phase(&phase_with_world_favorite());
+        let mut refetched = phase_with_world_favorite()["favoritesBaseline"]["snapshot"].clone();
+        refetched["favoriteWorldGroups"][0]["displayName"] = json!("Renamed");
+        let revision = s.favorites_revision;
+        s.replace_favorites_baseline(&refetched);
+        assert!(s.favorites_revision > revision);
+        let name = |s: &Session| {
+            s.favorites_snapshot().unwrap()["favoriteWorldGroups"][0]["displayName"].clone()
+        };
+        assert_eq!(name(&s), json!("Renamed"));
+        // The runtime's phase now carries the same refetched baseline.
+        let mut phase = phase_with_world_favorite();
+        phase["favoritesBaseline"]["snapshot"] = refetched;
+        s.apply_phase(&phase);
+        assert_eq!(name(&s), json!("Renamed"));
     }
 
     #[test]

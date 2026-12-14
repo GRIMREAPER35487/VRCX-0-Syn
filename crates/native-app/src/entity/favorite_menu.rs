@@ -252,6 +252,8 @@ pub struct FavoriteStore {
     remote_ready: bool,
     /// `Session::favorites_revision` the remote part was read at.
     revision: u64,
+    /// `Session::favorites_revision` each kind's local groups were read at.
+    local_revision: [u64; 3],
     /// `remoteFavoritesById`.
     remote: Map<String, Value>,
     /// `favoriteFriendGroups`, `favoriteAvatarGroups`, `favoriteWorldGroups`.
@@ -517,7 +519,11 @@ impl FavoriteMenu {
             (m.kind, m.store.clone())
         };
         ensure_remote(&store, cx);
-        if changed && !entity_id.is_empty() {
+        // Again after a favourites change elsewhere (a renamed local group).
+        let revision = session(cx).map_or(0, |s| s.read(cx).favorites_revision);
+        let stale = store.read(cx).local_revision[kind.index()] != revision;
+        if !entity_id.is_empty() && (changed || stale) {
+            store.update(cx, |s, _| s.local_revision[kind.index()] = revision);
             reload_local(&store, kind, cx);
         }
     }
