@@ -114,6 +114,13 @@ impl FavoritesPage {
     /// Reads the remote favourites from the runtime's baseline (no request
     /// to VRChat).
     pub(crate) fn load_remote(&mut self, cx: &mut Context<Self>) {
+        // The session's copy has the `favoritesChanged` patches the runtime's
+        // cached baseline lacks (a removed favourite stays there until the
+        // next baseline).
+        if let Some(snapshot) = self.session.read(cx).favorites_snapshot() {
+            self.apply_remote(&snapshot, cx);
+            return;
+        }
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };

@@ -250,6 +250,10 @@ fn load_local(h: &DesktopRuntimeHostState, kind: FavoriteKind) -> Result<LocalSe
 pub struct FavoriteStore {
     remote_loading: bool,
     remote_ready: bool,
+    /// `Session::favorites_revision` the remote part was read at.
+    revision: u64,
+    /// `Session::favorites_revision` each kind's local groups were read at.
+    local_revision: [u64; 3],
     /// `remoteFavoritesById`.
     remote: Map<String, Value>,
     /// `favoriteFriendGroups`, `favoriteAvatarGroups`, `favoriteWorldGroups`.
@@ -359,17 +363,28 @@ impl FavoriteStore {
     }
 }
 
-/// Reads the runtime's cached favourites baseline once
-/// (`authenticatedRuntimePhase.favoritesBaseline.snapshot`).
+/// Reads the favourites baseline (`authenticatedRuntimePhase
+/// .favoritesBaseline.snapshot`), and again after each `favoritesChanged`
+/// or new baseline (`Session::favorites_revision`): the session's patched
+/// copy, else the runtime's cached one.
 fn ensure_remote(store: &Entity<FavoriteStore>, cx: &mut App) {
     let Some(session) = session(cx) else {
         return;
     };
+    let revision = session.read(cx).favorites_revision;
     {
         let s = store.read(cx);
-        if s.remote_ready || s.remote_loading {
+        if s.remote_loading || (s.remote_ready && s.revision == revision) {
             return;
         }
+    }
+    if let Some(snapshot) = session.read(cx).favorites_snapshot() {
+        store.update(cx, |s, cx| {
+            s.apply_snapshot(&snapshot);
+            s.revision = revision;
+            cx.notify();
+        });
+        return;
     }
     let Some(backend) = session.read(cx).backend.clone() else {
         return;
@@ -391,6 +406,7 @@ fn ensure_remote(store: &Entity<FavoriteStore>, cx: &mut App) {
             s.remote_loading = false;
             if let Some(snapshot) = snapshot {
                 s.apply_snapshot(&snapshot);
+                s.revision = revision;
             }
             cx.notify();
         });
@@ -503,7 +519,11 @@ impl FavoriteMenu {
             (m.kind, m.store.clone())
         };
         ensure_remote(&store, cx);
-        if changed && !entity_id.is_empty() {
+        // Again after a favourites change elsewhere (a renamed local group).
+        let revision = session(cx).map_or(0, |s| s.read(cx).favorites_revision);
+        let stale = store.read(cx).local_revision[kind.index()] != revision;
+        if !entity_id.is_empty() && (changed || stale) {
+            store.update(cx, |s, _| s.local_revision[kind.index()] = revision);
             reload_local(&store, kind, cx);
         }
     }

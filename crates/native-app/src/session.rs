@@ -75,6 +75,13 @@ pub struct Session {
     pub roster_revision: u64,
     /// Bumped on each `favoritesChanged` event (favorites pages reload).
     pub favorites_revision: u64,
+    /// The favourites baseline as the backend last sent it, before any
+    /// `favoritesChanged` patch: a phase event repeating it keeps the patched
+    /// copy in `phase_snapshot`.
+    favorites_baseline_raw: Value,
+    /// A remote change came without its details (`requiresRefresh`): the
+    /// favorites page refetches the baseline (`pendingRemote`).
+    pub favorites_remote_refresh_pending: bool,
     /// `gameLog.currentLocation`: the instance the game is in.
     pub current_location: String,
     /// `groupInstances.instances.length` (the Groups tab count).
@@ -611,6 +618,71 @@ impl Session {
     }
 
     /// `setFavoritesSnapshot`: the roster's favourites and the group labels.
+    /// The favourites baseline snapshot with the `favoritesChanged` patches
+    /// made since it arrived (`useFavoriteStore`).
+    pub fn favorites_snapshot(&self) -> Option<Value> {
+        self.phase_snapshot
+            .pointer("/favoritesBaseline/snapshot")
+            .filter(|v| v.is_object())
+            .cloned()
+    }
+
+    /// A favourites baseline fetched again (the favorites page's refresh,
+    /// `bootstrapFavorites`): it replaces the copy every reader uses, with
+    /// the renamed groups and moved favourites the patches can't carry.
+    pub fn replace_favorites_baseline(&mut self, snapshot: &Value) {
+        self.favorites_baseline_raw = snapshot.clone();
+        if !self.phase_snapshot.is_object() {
+            self.phase_snapshot = Value::Object(Default::default());
+        }
+        if let Some(phase) = self.phase_snapshot.as_object_mut() {
+            phase.insert(
+                "favoritesBaseline".into(),
+                serde_json::json!({ "snapshot": snapshot }),
+            );
+        }
+        self.apply_favorites_snapshot(snapshot);
+        self.favorites_revision += 1;
+    }
+
+    /// `handleFavoritesChangedEvent`: remote changes patch the favourites
+    /// baseline (`applyFavoriteChange`); one that came without its details
+    /// marks the baseline for a refetch (`bumpRevision`'s `pendingRemote`).
+    fn apply_favorites_changed(&mut self, payload: &Value) {
+        let owner = payload
+            .get("ownerUserId")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim();
+        if owner.is_empty() || owner != self.user_id.trim() {
+            return;
+        }
+        let flag = |key: &str| payload.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let unknown = payload.get("kind").and_then(Value::as_str) == Some("unknown");
+        if flag("requiresRefresh") && (flag("remote") || unknown) {
+            self.favorites_remote_refresh_pending = true;
+        }
+        let Some(changes) = payload.get("changes").and_then(Value::as_array) else {
+            return;
+        };
+        let Some(snapshot) = self
+            .phase_snapshot
+            .pointer_mut("/favoritesBaseline/snapshot")
+            .filter(|v| v.is_object())
+        else {
+            return;
+        };
+        let mut changed = false;
+        for change in changes {
+            changed |=
+                vrcx_0_application::favorites::apply_remote_favorite_change(snapshot, change);
+        }
+        if changed {
+            let snapshot = snapshot.clone();
+            self.apply_favorites_snapshot(&snapshot);
+        }
+    }
+
     pub fn apply_favorites_snapshot(&mut self, snapshot: &Value) {
         self.roster.apply_favorites(snapshot);
         let text = |g: &Value, k: &str| json::s(Some(g), k).to_string();
@@ -1054,21 +1126,37 @@ impl Session {
             self.roster.apply_baseline(snapshot);
             self.roster_revision += 1;
         }
+        let mut patched = None;
         if let Some(snapshot) = payload
             .pointer("/favoritesBaseline/snapshot")
             .filter(|v| v.is_object())
         {
-            // A new baseline (not every phase event repeats a changed one):
-            // the favorites pages reload from it.
-            if self.phase_snapshot.pointer("/favoritesBaseline/snapshot") != Some(snapshot) {
+            if self.favorites_baseline_raw != *snapshot {
+                // A new baseline (not every phase event repeats a changed
+                // one): the favorites pages reload from it.
+                self.favorites_baseline_raw = snapshot.clone();
                 self.favorites_revision += 1;
+                self.apply_favorites_snapshot(snapshot);
+            } else {
+                // The same baseline again: the `favoritesChanged` patches
+                // made to it since stay.
+                patched = self
+                    .phase_snapshot
+                    .pointer("/favoritesBaseline/snapshot")
+                    .cloned();
             }
-            self.apply_favorites_snapshot(snapshot);
         }
         if let Some(endpoint) = payload.get("endpoint").and_then(Value::as_str) {
             self.endpoint = endpoint.to_string();
         }
         self.phase_snapshot = kept_phase(payload);
+        if let (Some(patched), Some(slot)) = (
+            patched,
+            self.phase_snapshot
+                .pointer_mut("/favoritesBaseline/snapshot"),
+        ) {
+            *slot = patched;
+        }
     }
 
     /// `authenticatedSessionProjection` / the combined snapshot's
@@ -1272,6 +1360,8 @@ impl Session {
         self.phase = SharedString::default();
         self.friend_count = 0;
         self.phase_snapshot = Value::Null;
+        self.favorites_baseline_raw = Value::Null;
+        self.favorites_remote_refresh_pending = false;
         self.current_user = Value::Null;
         self.ws_connected = false;
         self.auto_login = false;
@@ -1613,7 +1703,10 @@ impl Session {
             | "backgroundImageState"
             | "favoritesChanged" => {
                 match name {
-                    "favoritesChanged" => self.favorites_revision += 1,
+                    "favoritesChanged" => {
+                        self.apply_favorites_changed(payload);
+                        self.favorites_revision += 1;
+                    }
                     "favoriteImportStatus" => self.favorite_import_revision += 1,
                     "groupBanImportStatus" => self.group_ban_import_revision += 1,
                     // A late status of an older run or phase is dropped.
@@ -1825,6 +1918,76 @@ mod event_tests {
             record,
             &json!({ "id": "usr_a", "bio": "hi", "$platform": "standalonewindows", "tags": ["language_eng"] })
         );
+    }
+
+    fn phase_with_world_favorite() -> Value {
+        json!({ "userId": "usr_me", "favoritesBaseline": { "snapshot": {
+            "remoteFavoritesById": { "fvrt_1": {
+                "id": "fvrt_1", "type": "world", "favoriteId": "wrld_a",
+                "tags": ["worlds1"], "$groupKey": "world:worlds1"
+            } },
+            "favoritesSortOrder": ["wrld_a"],
+            "favoriteWorldIds": ["wrld_a"],
+            "favoriteWorldGroups": [{ "key": "world:worlds1", "count": 1 }]
+        } } })
+    }
+
+    #[test]
+    fn a_removed_favorite_leaves_the_snapshot_and_a_repeated_phase_keeps_it_out() {
+        let mut s = Session::default();
+        s.apply_phase(&phase_with_world_favorite());
+        let revision = s.favorites_revision;
+        s.apply(
+            "favoritesChanged",
+            &json!({
+                "ownerUserId": "usr_me", "endpoint": "", "kind": "world",
+                "local": false, "remote": true, "requiresRefresh": false,
+                "changes": [{ "type": "remoteRemoved", "objectId": "wrld_a" }]
+            }),
+        );
+        let ids = |s: &Session| s.favorites_snapshot().unwrap()["favoriteWorldIds"].clone();
+        assert_eq!(ids(&s), json!([]));
+        assert!(s.favorites_revision > revision);
+        assert!(!s.favorites_remote_refresh_pending);
+        // The runtime sends its unchanged (stale) baseline again.
+        s.apply_phase(&phase_with_world_favorite());
+        assert_eq!(ids(&s), json!([]));
+    }
+
+    #[test]
+    fn a_refetched_baseline_replaces_the_copy_with_renamed_groups() {
+        let mut s = Session::default();
+        s.apply_phase(&phase_with_world_favorite());
+        let mut refetched = phase_with_world_favorite()["favoritesBaseline"]["snapshot"].clone();
+        refetched["favoriteWorldGroups"][0]["displayName"] = json!("Renamed");
+        let revision = s.favorites_revision;
+        s.replace_favorites_baseline(&refetched);
+        assert!(s.favorites_revision > revision);
+        let name = |s: &Session| {
+            s.favorites_snapshot().unwrap()["favoriteWorldGroups"][0]["displayName"].clone()
+        };
+        assert_eq!(name(&s), json!("Renamed"));
+        // The runtime's phase now carries the same refetched baseline.
+        let mut phase = phase_with_world_favorite();
+        phase["favoritesBaseline"]["snapshot"] = refetched;
+        s.apply_phase(&phase);
+        assert_eq!(name(&s), json!("Renamed"));
+    }
+
+    #[test]
+    fn a_remote_change_without_details_marks_a_refresh_and_other_users_are_ignored() {
+        let mut s = Session::default();
+        s.apply_phase(&phase_with_world_favorite());
+        let bulk = |owner: &str| {
+            json!({
+                "ownerUserId": owner, "endpoint": "", "kind": "world",
+                "local": false, "remote": true, "requiresRefresh": true, "changes": []
+            })
+        };
+        s.apply("favoritesChanged", &bulk("usr_other"));
+        assert!(!s.favorites_remote_refresh_pending);
+        s.apply("favoritesChanged", &bulk("usr_me"));
+        assert!(s.favorites_remote_refresh_pending);
     }
 
     #[test]

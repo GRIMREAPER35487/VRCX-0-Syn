@@ -377,6 +377,164 @@ fn build_remote_favorite_snapshot(
     }
 }
 
+/// One `favoritesChanged` change applied to a favourites baseline snapshot
+/// (its JSON, as the UI holds it): `favoriteStore.removeRemoteFavorite` for
+/// `remoteRemoved` and `addRemoteFavorite` for `remoteAdded`, then the
+/// derived lists (`buildRemoteFavoriteCollections`) and the remote group
+/// counts (`recomputeGroupCounts`) again. Local changes are not part of the
+/// remote snapshot. Returns whether the snapshot changed.
+pub fn apply_remote_favorite_change(snapshot: &mut Value, change: &Value) -> bool {
+    let Some(map) = snapshot.as_object_mut() else {
+        return false;
+    };
+    let mut by_id = map
+        .get("remoteFavoritesById")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let previous_order: Vec<String> = map
+        .get("favoritesSortOrder")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|id| value_as_string(id).trim().to_string())
+        .collect();
+    let sort_seed = match change.get("type").and_then(Value::as_str) {
+        Some("remoteRemoved") => {
+            let object_id = object_field_normalized(change, &["objectId"]);
+            if object_id.is_empty() {
+                return false;
+            }
+            // `remoteFavoritesByObjectId[id] || remoteFavoritesById[id]`.
+            let record_id = by_id
+                .iter()
+                .find(|(_, favorite)| {
+                    object_field_normalized(favorite, &["favoriteId"]) == object_id
+                })
+                .map(|(id, _)| id.clone())
+                .or_else(|| by_id.contains_key(&object_id).then(|| object_id.clone()));
+            let Some(record_id) = record_id.filter(|id| {
+                by_id
+                    .get(id)
+                    .is_some_and(|f| !object_field_normalized(f, &["favoriteId"]).is_empty())
+            }) else {
+                return false;
+            };
+            by_id.remove(&record_id);
+            previous_order
+        }
+        Some("remoteAdded") => {
+            let favorite =
+                create_default_favorite_cached_ref(change.get("favorite").unwrap_or(&Value::Null));
+            let id = object_field_normalized(&favorite, &["id"]);
+            let favorite_id = object_field_normalized(&favorite, &["favoriteId"]);
+            if id.is_empty() || favorite_id.is_empty() {
+                return false;
+            }
+            let replaced = by_id
+                .iter()
+                .find(|(key, f)| {
+                    **key != id && object_field_normalized(f, &["favoriteId"]) == favorite_id
+                })
+                .map(|(key, _)| key.clone());
+            if let Some(replaced) = replaced {
+                by_id.remove(&replaced);
+            }
+            by_id.insert(id, favorite);
+            std::iter::once(favorite_id).chain(previous_order).collect()
+        }
+        _ => return false,
+    };
+
+    let mut friend_ids = Vec::new();
+    let mut world_ids = Vec::new();
+    let mut avatar_ids = Vec::new();
+    let mut grouped_friend_ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut grouped_world_ids: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut remaining = Vec::new();
+    let mut group_counts: HashMap<String, i64> = HashMap::new();
+    for favorite in by_id.values() {
+        let favorite_id = object_field_normalized(favorite, &["favoriteId"]);
+        if favorite_id.is_empty() {
+            continue;
+        }
+        remaining.push(favorite_id.clone());
+        let group_key = object_field_normalized(favorite, &["$groupKey"]);
+        if !group_key.is_empty() {
+            *group_counts.entry(group_key.clone()).or_default() += 1;
+        }
+        match object_field_normalized(favorite, &["type"]).as_str() {
+            "friend" => {
+                friend_ids.push(favorite_id.clone());
+                if !group_key.is_empty() {
+                    grouped_friend_ids
+                        .entry(group_key)
+                        .or_default()
+                        .push(favorite_id);
+                }
+            }
+            "avatar" => avatar_ids.push(favorite_id),
+            "world" | "vrcPlusWorld" => {
+                world_ids.push(favorite_id.clone());
+                if !group_key.is_empty() {
+                    grouped_world_ids
+                        .entry(group_key)
+                        .or_default()
+                        .push(favorite_id);
+                }
+            }
+            _ => {}
+        }
+    }
+    let remaining_set: HashSet<&String> = remaining.iter().collect();
+    let mut seen = HashSet::new();
+    let mut sort_order = Vec::new();
+    for id in sort_seed.iter().chain(remaining.iter()) {
+        if remaining_set.contains(id) && seen.insert(id.clone()) {
+            sort_order.push(id.clone());
+        }
+    }
+
+    let strings = |ids: Vec<String>| Value::Array(ids.into_iter().map(Value::String).collect());
+    let grouped = |groups: BTreeMap<String, Vec<String>>| {
+        Value::Object(
+            groups
+                .into_iter()
+                .map(|(k, ids)| (k, strings(ids)))
+                .collect(),
+        )
+    };
+    map.insert("remoteFavoritesById".into(), Value::Object(by_id));
+    map.insert("favoritesSortOrder".into(), strings(sort_order));
+    map.insert("favoriteFriendIds".into(), strings(friend_ids));
+    map.insert("favoriteWorldIds".into(), strings(world_ids));
+    map.insert("favoriteAvatarIds".into(), strings(avatar_ids));
+    map.insert(
+        "groupedFavoriteFriendIdsByGroupKey".into(),
+        grouped(grouped_friend_ids),
+    );
+    map.insert(
+        "groupedFavoriteWorldIdsByGroupKey".into(),
+        grouped(grouped_world_ids),
+    );
+    for groups_key in [
+        "favoriteFriendGroups",
+        "favoriteWorldGroups",
+        "favoriteAvatarGroups",
+    ] {
+        if let Some(groups) = map.get_mut(groups_key).and_then(Value::as_array_mut) {
+            for group in groups.iter_mut() {
+                let key = object_field_normalized(group, &["key"]);
+                if let Some(group) = group.as_object_mut() {
+                    let count = group_counts.get(&key).copied().unwrap_or(0);
+                    group.insert("count".into(), Value::from(count));
+                }
+            }
+        }
+    }
+    true
+}
+
 fn build_local_grouped_ids(
     rows: Vec<FavoriteRow>,
     groups: &[LocalFavoriteGroup],
@@ -605,6 +763,83 @@ async fn build_favorites_baseline_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn favorites_snapshot() -> Value {
+        serde_json::json!({
+            "remoteFavoritesById": {
+                "fvrt_1": {"id": "fvrt_1", "type": "world", "favoriteId": "wrld_a",
+                           "tags": ["worlds1"], "$groupKey": "world:worlds1"},
+                "fvrt_2": {"id": "fvrt_2", "type": "friend", "favoriteId": "usr_b",
+                           "tags": ["group_0"], "$groupKey": "friend:group_0"},
+                "fvrt_3": {"id": "fvrt_3", "type": "avatar", "favoriteId": "avtr_c",
+                           "tags": ["avatars1"], "$groupKey": "avatar:avatars1"}
+            },
+            "favoritesSortOrder": ["avtr_c", "usr_b", "wrld_a"],
+            "favoriteFriendIds": ["usr_b"],
+            "favoriteWorldIds": ["wrld_a"],
+            "favoriteAvatarIds": ["avtr_c"],
+            "groupedFavoriteFriendIdsByGroupKey": {"friend:group_0": ["usr_b"]},
+            "groupedFavoriteWorldIdsByGroupKey": {"world:worlds1": ["wrld_a"]},
+            "favoriteFriendGroups": [{"key": "friend:group_0", "count": 1}],
+            "favoriteWorldGroups": [{"key": "world:worlds1", "count": 1}],
+            "favoriteAvatarGroups": [{"key": "avatar:avatars1", "count": 1}]
+        })
+    }
+
+    #[test]
+    fn remote_removed_drops_the_favorite_and_recounts() {
+        let mut snapshot = favorites_snapshot();
+        let change = serde_json::json!({"type": "remoteRemoved", "objectId": "wrld_a"});
+        assert!(apply_remote_favorite_change(&mut snapshot, &change));
+        assert!(snapshot["remoteFavoritesById"].get("fvrt_1").is_none());
+        assert_eq!(snapshot["favoriteWorldIds"], serde_json::json!([]));
+        assert_eq!(
+            snapshot["favoritesSortOrder"],
+            serde_json::json!(["avtr_c", "usr_b"])
+        );
+        assert_eq!(
+            snapshot["groupedFavoriteWorldIdsByGroupKey"],
+            serde_json::json!({})
+        );
+        assert_eq!(snapshot["favoriteWorldGroups"][0]["count"], 0);
+        assert_eq!(snapshot["favoriteFriendGroups"][0]["count"], 1);
+    }
+
+    #[test]
+    fn remote_removed_of_an_unknown_favorite_changes_nothing() {
+        let mut snapshot = favorites_snapshot();
+        let before = snapshot.clone();
+        let change = serde_json::json!({"type": "remoteRemoved", "objectId": "wrld_zzz"});
+        assert!(!apply_remote_favorite_change(&mut snapshot, &change));
+        assert_eq!(snapshot, before);
+    }
+
+    #[test]
+    fn remote_added_inserts_first_in_sort_order_with_its_group_key() {
+        let mut snapshot = favorites_snapshot();
+        let change = serde_json::json!({"type": "remoteAdded", "favorite": {
+            "id": "fvrt_4", "type": "friend", "favoriteId": "usr_d", "tags": ["group_0"]
+        }});
+        assert!(apply_remote_favorite_change(&mut snapshot, &change));
+        assert_eq!(
+            snapshot["remoteFavoritesById"]["fvrt_4"]["$groupKey"],
+            "friend:group_0"
+        );
+        assert_eq!(snapshot["favoritesSortOrder"][0], "usr_d");
+        assert_eq!(snapshot["favoriteFriendGroups"][0]["count"], 2);
+        assert_eq!(
+            snapshot["groupedFavoriteFriendIdsByGroupKey"]["friend:group_0"],
+            serde_json::json!(["usr_b", "usr_d"])
+        );
+    }
+
+    #[test]
+    fn local_changes_are_not_applied_to_the_remote_snapshot() {
+        let mut snapshot = favorites_snapshot();
+        let change = serde_json::json!({"type": "localRemoved", "kind": "world",
+                                        "entityId": "wrld_a", "groupId": 1});
+        assert!(!apply_remote_favorite_change(&mut snapshot, &change));
+    }
 
     fn avatar_row(avatar_id: &str, group_id: i64) -> FavoriteRow {
         FavoriteRow::new(

@@ -56,3 +56,5 @@ pub use remote_move::{
     FavoriteRemoteListing, FavoriteRemoteMoveInput, FavoriteRemoteMoveItem,
     FavoriteRemoteMoveOutput, FavoriteRemoteMoveStatus, FAVORITE_REMOTE_MOVE_MAX_ITEMS,
 };
+/// Applies one `favoritesChanged` remote change to a baseline snapshot.
+pub use vrcx_0_application_realtime::apply_remote_favorite_change;

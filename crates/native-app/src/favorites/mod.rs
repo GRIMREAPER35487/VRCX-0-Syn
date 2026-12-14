@@ -155,6 +155,10 @@ pub struct FavoritesPage {
     roster_revision: u64,
     /// `Session::favorites_revision` last seen.
     favorites_revision: u64,
+    /// `reconcilePendingFavoriteRevision`: the debounced silent refresh, and
+    /// the revision it last tried (it is not retried until a newer one).
+    pending_refresh: Option<gpui::Task<()>>,
+    refresh_attempted_revision: u64,
     /// Guards the details request against a newer one.
     pub(crate) details_seq: u64,
     _subscriptions: Vec<Subscription>,
@@ -221,6 +225,7 @@ impl FavoritesPage {
                 if favorites != page.favorites_revision {
                     page.favorites_revision = favorites;
                     page.reload(cx);
+                    page.schedule_pending_refresh(cx);
                 }
                 let revision = session.read(cx).roster_revision;
                 if revision != page.roster_revision {
@@ -269,6 +274,8 @@ impl FavoritesPage {
             focus: cx.focus_handle(),
             roster_revision,
             favorites_revision,
+            pending_refresh: None,
+            refresh_attempted_revision: 0,
             details_seq: 0,
             _subscriptions: subscriptions,
         };
