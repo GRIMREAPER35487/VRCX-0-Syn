@@ -274,9 +274,13 @@ pub(super) fn load(dialog: &Entity<LaunchDialog>, cx: &mut App) {
         let d = dialog.read(cx);
         (d.session.clone(), d.session.read(cx).endpoint.clone())
     };
-    let (backend, signed_in) = {
+    let (backend, signed_in, favorites_snapshot) = {
         let s = session.read(cx);
-        (s.backend.clone(), !s.user_id.is_empty())
+        (
+            s.backend.clone(),
+            !s.user_id.is_empty(),
+            s.favorites_snapshot(),
+        )
     };
     let Some(backend) = backend.filter(|_| signed_in) else {
         return;
@@ -302,10 +306,11 @@ pub(super) fn load(dialog: &Entity<LaunchDialog>, cx: &mut App) {
             .await;
         let favorites = backend
             .call_async(|h| async move {
-                let snapshot = serde_json::to_value(h.backend_runtime_combined_snapshot())
-                    .ok()
-                    .and_then(|v| {
-                        v.pointer("/authenticatedRuntimePhase/favoritesBaseline/snapshot")
+                let snapshot = favorites_snapshot
+                    .or_else(|| {
+                        serde_json::to_value(h.backend_runtime_combined_snapshot())
+                            .ok()?
+                            .pointer("/authenticatedRuntimePhase/favoritesBaseline/snapshot")
                             .cloned()
                     })
                     .unwrap_or(Value::Null);

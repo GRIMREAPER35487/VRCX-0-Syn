@@ -151,8 +151,8 @@ mod friends;
 mod remote;
 
 pub use favorites::{
-    build_favorites_baseline, build_favorites_baseline_from_friend_ids,
-    build_favorites_baseline_from_friend_records,
+    apply_remote_favorite_change, build_favorites_baseline,
+    build_favorites_baseline_from_friend_ids, build_favorites_baseline_from_friend_records,
 };
 pub(crate) use friends::friend_baseline_from_raw;
 #[cfg(test)]

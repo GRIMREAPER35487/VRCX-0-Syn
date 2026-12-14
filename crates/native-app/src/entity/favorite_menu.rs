@@ -250,6 +250,8 @@ fn load_local(h: &DesktopRuntimeHostState, kind: FavoriteKind) -> Result<LocalSe
 pub struct FavoriteStore {
     remote_loading: bool,
     remote_ready: bool,
+    /// `Session::favorites_revision` the remote part was read at.
+    revision: u64,
     /// `remoteFavoritesById`.
     remote: Map<String, Value>,
     /// `favoriteFriendGroups`, `favoriteAvatarGroups`, `favoriteWorldGroups`.
@@ -359,17 +361,28 @@ impl FavoriteStore {
     }
 }
 
-/// Reads the runtime's cached favourites baseline once
-/// (`authenticatedRuntimePhase.favoritesBaseline.snapshot`).
+/// Reads the favourites baseline (`authenticatedRuntimePhase
+/// .favoritesBaseline.snapshot`), and again after each `favoritesChanged`
+/// or new baseline (`Session::favorites_revision`): the session's patched
+/// copy, else the runtime's cached one.
 fn ensure_remote(store: &Entity<FavoriteStore>, cx: &mut App) {
     let Some(session) = session(cx) else {
         return;
     };
+    let revision = session.read(cx).favorites_revision;
     {
         let s = store.read(cx);
-        if s.remote_ready || s.remote_loading {
+        if s.remote_loading || (s.remote_ready && s.revision == revision) {
             return;
         }
+    }
+    if let Some(snapshot) = session.read(cx).favorites_snapshot() {
+        store.update(cx, |s, cx| {
+            s.apply_snapshot(&snapshot);
+            s.revision = revision;
+            cx.notify();
+        });
+        return;
     }
     let Some(backend) = session.read(cx).backend.clone() else {
         return;
@@ -391,6 +404,7 @@ fn ensure_remote(store: &Entity<FavoriteStore>, cx: &mut App) {
             s.remote_loading = false;
             if let Some(snapshot) = snapshot {
                 s.apply_snapshot(&snapshot);
+                s.revision = revision;
             }
             cx.notify();
         });

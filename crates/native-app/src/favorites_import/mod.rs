@@ -364,17 +364,21 @@ impl FavoriteImportPage {
         self.groups_request += 1;
         let request = self.groups_request;
         let (kind, session_id) = (self.kind, self.session_id);
+        let favorites_snapshot = self.session.read(cx).favorites_snapshot();
         cx.spawn(async move |this, cx| {
-            let snapshot = backend
-                .call(|h| {
-                    serde_json::to_value(h.backend_runtime_combined_snapshot())
-                        .ok()?
-                        .pointer("/authenticatedRuntimePhase/favoritesBaseline/snapshot")
-                        .cloned()
-                })
-                .await
-                .flatten()
-                .filter(Value::is_object);
+            let snapshot = match favorites_snapshot {
+                Some(snapshot) => Some(snapshot),
+                None => backend
+                    .call(|h| {
+                        serde_json::to_value(h.backend_runtime_combined_snapshot())
+                            .ok()?
+                            .pointer("/authenticatedRuntimePhase/favoritesBaseline/snapshot")
+                            .cloned()
+                    })
+                    .await
+                    .flatten()
+                    .filter(Value::is_object),
+            };
             let local = backend
                 .call(move |h| {
                     h.local_data()

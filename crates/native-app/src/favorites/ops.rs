@@ -104,9 +104,43 @@ impl FavoritesPage {
     /// `handleRefresh`: the favourites baseline again (and, for avatars,
     /// the history).
     pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_with(false, cx);
+    }
+
+    /// `reconcilePendingFavoriteRevision`: a remote change came without its
+    /// details (a bulk removal, a move), so 400 ms after the last such event
+    /// the baseline is fetched again, silently, once per revision.
+    pub(crate) fn schedule_pending_refresh(&mut self, cx: &mut Context<Self>) {
+        let (pending, revision) = {
+            let s = self.session.read(cx);
+            (s.favorites_remote_refresh_pending, s.favorites_revision)
+        };
+        if !pending || self.refreshing || revision <= self.refresh_attempted_revision {
+            return;
+        }
+        self.pending_refresh = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(400))
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.pending_refresh = None;
+                let revision = page.session.read(cx).favorites_revision;
+                if page.refreshing || revision <= page.refresh_attempted_revision {
+                    return;
+                }
+                page.refresh_attempted_revision = revision;
+                page.refresh_with(true, cx);
+            });
+        }));
+    }
+
+    /// `refreshFavorites({ silent })`: silent skips the success toast and the
+    /// local world details, and acknowledges the pending remote change.
+    fn refresh_with(&mut self, silent: bool, cx: &mut Context<Self>) {
         if self.refreshing {
             return;
         }
+        let started_at = self.session.read(cx).favorites_revision;
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -120,7 +154,7 @@ impl FavoritesPage {
                         .refresh_social_baseline()
                         .await
                         .map_err(|e| e.to_string())?;
-                    if kind == Kind::World {
+                    if kind == Kind::World && !silent {
                         if let Err(error) = h.refresh_local_world_favorite_details().await {
                             tracing::warn!("Local world details refresh failed: {error}");
                         }
@@ -147,11 +181,19 @@ impl FavoritesPage {
                         if page.kind == Kind::Avatar {
                             page.load_history(cx);
                         }
-                        toast(
-                            ToastKind::Success,
-                            t("view.favorite.success.favorites_refreshed", cx),
-                            cx,
-                        );
+                        // `acknowledge(revision)`: only if nothing newer came.
+                        page.session.update(cx, |s, _| {
+                            if s.favorites_revision == started_at {
+                                s.favorites_remote_refresh_pending = false;
+                            }
+                        });
+                        if !silent {
+                            toast(
+                                ToastKind::Success,
+                                t("view.favorite.success.favorites_refreshed", cx),
+                                cx,
+                            );
+                        }
                     }
                     Err(message) => {
                         let title = error_title(
