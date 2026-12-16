@@ -1309,6 +1309,11 @@ pub(crate) fn mcp_runtime_for(
                 Arc::clone(assembly.world_cache()),
                 assembly.auth_scope().clone(),
             )),
+            own_content: Arc::new(crate::mcp_adapters::DesktopMcpOwnContentAdapter::new(
+                assembly::remote::build_avatar_runtime(runtime),
+                assembly::remote::build_world_runtime(runtime),
+                Arc::clone(runtime.realtime_runtime()),
+            )),
             screenshots: Arc::new(crate::mcp_adapters::DesktopMcpScreenshotAdapter::new(
                 runtime.paths().app_data.join("metadataCache.db"),
                 screenshot_directories,

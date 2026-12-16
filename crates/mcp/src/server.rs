@@ -53,6 +53,7 @@ Map fuzzy requests to tools, then read each tool's own description for details (
 - A single friend, or who is online now -> get_friend_profile, get_online_friends
 - Exact observed friend Feed history -> search_friend_feed
 - Which of my friends know each other / friend groups -> get_friend_circles
+- My own profile, status or bio; avatars or worlds I uploaded -> get_my_profile, get_my_avatars, get_my_worlds
 - History, mutuals, invites, status changes -> get_friend_log, get_social_graph (refresh_mutual_graph if stale), get_invite_history, get_friend_changes
 - Show text, a status, or AFK in the VRChat in-game Chatbox -> send_chatbox_message, set_chatbox_afk, or get_chatbox then update_chatbox
 

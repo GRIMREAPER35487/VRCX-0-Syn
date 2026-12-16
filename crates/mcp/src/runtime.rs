@@ -6,7 +6,7 @@ use vrcx_0_application_realtime::RealtimeHostRuntime;
 
 use crate::ports::{
     McpActivityQueries, McpChatbox, McpFavoritesQueries, McpFeedQueries, McpFriendLocalData,
-    McpMutualGraph, McpScreenshotQueries, McpSocialHistoryQueries, McpWorldLookup,
+    McpMutualGraph, McpOwnContent, McpScreenshotQueries, McpSocialHistoryQueries, McpWorldLookup,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub struct McpRuntime {
     pub(crate) feed_queries: McpFeedQueries,
     pub(crate) mutual_graph: McpMutualGraph,
     pub(crate) world_lookup: McpWorldLookup,
+    pub(crate) own_content: McpOwnContent,
     pub(crate) screenshots: McpScreenshotQueries,
     pub(crate) chatbox: McpChatbox,
     pub(crate) favorite_mutations: FavoriteMutationCoordinator,
@@ -45,6 +46,7 @@ pub struct McpRuntimeDeps {
     pub feed_queries: McpFeedQueries,
     pub mutual_graph: McpMutualGraph,
     pub world_lookup: McpWorldLookup,
+    pub own_content: McpOwnContent,
     pub screenshots: McpScreenshotQueries,
     pub chatbox: McpChatbox,
     pub favorite_mutations: FavoriteMutationCoordinator,
@@ -64,6 +66,7 @@ impl McpRuntime {
             feed_queries: deps.feed_queries,
             mutual_graph: deps.mutual_graph,
             world_lookup: deps.world_lookup,
+            own_content: deps.own_content,
             screenshots: deps.screenshots,
             chatbox: deps.chatbox,
             favorite_mutations: deps.favorite_mutations,

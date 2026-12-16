@@ -10,8 +10,8 @@ use vrcx_0_core::{FavoriteEntityKind, OwnerId};
 use vrcx_0_mcp::{
     McpActivityQueryPort, McpChatboxPort, McpFavoritesQueryPort, McpFeedQueryPort,
     McpFriendCurrent, McpFriendLocalDataPort, McpFriendMemo, McpFuture, McpInterruptCheck,
-    McpLocalModeration, McpMemoSave, McpMutualGraphMeta, McpMutualGraphPort, McpPlaySpan,
-    McpScreenshotQueryPort, McpSocialHistoryQueryPort, McpWorldLookupPort,
+    McpLocalModeration, McpMemoSave, McpMutualGraphMeta, McpMutualGraphPort, McpOwnContentPort,
+    McpPlaySpan, McpScreenshotQueryPort, McpSocialHistoryQueryPort, McpWorldLookupPort,
 };
 use vrcx_0_persistence::{
     activity_page, favorites, friends, local_moderation, memos, social_aggregates, DatabaseService,
@@ -130,6 +130,89 @@ impl McpWorldLookupPort for DesktopMcpWorldLookupAdapter {
                 )));
             }
             Ok(serde_json::from_str(&response.data).ok())
+        })
+    }
+}
+
+/// The signed-in user's profile and uploads, through the same runtimes the
+/// app's own avatar and world pages use.
+pub(crate) struct DesktopMcpOwnContentAdapter {
+    avatars: crate::avatar::DesktopAvatarRuntime,
+    worlds: vrcx_0_application::remote::WorldRemoteRuntime,
+    realtime: Arc<vrcx_0_application_realtime::RealtimeHostRuntime>,
+}
+
+impl DesktopMcpOwnContentAdapter {
+    pub(crate) fn new(
+        avatars: crate::avatar::DesktopAvatarRuntime,
+        worlds: vrcx_0_application::remote::WorldRemoteRuntime,
+        realtime: Arc<vrcx_0_application_realtime::RealtimeHostRuntime>,
+    ) -> Self {
+        Self {
+            avatars,
+            worlds,
+            realtime,
+        }
+    }
+}
+
+/// Pages of `/worlds?userId=` at most: 1,000 worlds.
+const OWN_WORLD_PAGES: i32 = 10;
+const OWN_WORLD_PAGE_SIZE: i32 = 100;
+
+impl McpOwnContentPort for DesktopMcpOwnContentAdapter {
+    fn current_user(&self) -> Option<serde_json::Value> {
+        self.realtime
+            .current_user_snapshot()
+            .filter(serde_json::Value::is_object)
+    }
+
+    fn my_avatars(&self) -> McpFuture<'_, vrcx_0_application_core::Result<Vec<serde_json::Value>>> {
+        Box::pin(async move {
+            self.avatars
+                .my_avatars(vrcx_0_application::avatars::MyAvatarsInput {
+                    current_avatar_id: String::new(),
+                    previous_avatar_swap_time: 0.,
+                })
+                .await
+                .map_err(|error| vrcx_0_application_core::Error::Custom(error.to_string()))
+        })
+    }
+
+    fn my_worlds(
+        &self,
+        user_id: String,
+    ) -> McpFuture<'_, vrcx_0_application_core::Result<Vec<serde_json::Value>>> {
+        use vrcx_0_contracts::vrchat_requests::{QueryOrder, ReleaseStatusFilter, WorldSearchSort};
+        Box::pin(async move {
+            let mut worlds = Vec::new();
+            for page in 0..OWN_WORLD_PAGES {
+                let response = self
+                    .worlds
+                    .list_by_user(
+                        user_id.clone(),
+                        OWN_WORLD_PAGE_SIZE,
+                        page * OWN_WORLD_PAGE_SIZE,
+                        WorldSearchSort::Updated,
+                        QueryOrder::Descending,
+                        ReleaseStatusFilter::All,
+                    )
+                    .await?;
+                if !(200..=299).contains(&response.status) {
+                    return Err(vrcx_0_application_core::Error::Custom(format!(
+                        "VRChat returned HTTP {}",
+                        response.status
+                    )));
+                }
+                let rows: Vec<serde_json::Value> =
+                    serde_json::from_str(&response.data).unwrap_or_default();
+                let full = rows.len() as i32 >= OWN_WORLD_PAGE_SIZE;
+                worlds.extend(rows.into_iter().filter(serde_json::Value::is_object));
+                if !full {
+                    break;
+                }
+            }
+            Ok(worlds)
         })
     }
 }

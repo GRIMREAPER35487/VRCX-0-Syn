@@ -122,6 +122,8 @@ mod chatbox_tests;
 #[cfg(test)]
 mod disambiguation_tests;
 #[cfg(test)]
+mod me_tests;
+#[cfg(test)]
 mod profile_encounter_tests;
 #[cfg(test)]
 mod screenshot_tests;

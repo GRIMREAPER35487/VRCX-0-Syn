@@ -249,6 +249,26 @@ pub trait McpWorldLookupPort: Send + Sync {
 
 pub type McpWorldLookup = Arc<dyn McpWorldLookupPort>;
 
+/// The signed-in user's own account: the profile the realtime session holds,
+/// and the avatars and worlds they uploaded.
+pub trait McpOwnContentPort: Send + Sync {
+    /// The current user object (`/auth/user`), when signed in.
+    fn current_user(&self) -> Option<Value>;
+
+    /// Every avatar the current user uploaded (`getMyAvatars`), any release
+    /// status.
+    fn my_avatars(&self) -> McpFuture<'_, vrcx_0_application_core::Result<Vec<Value>>>;
+
+    /// Every world `user_id` uploaded, any release status (the user
+    /// dialog's own worlds tab).
+    fn my_worlds(
+        &self,
+        user_id: String,
+    ) -> McpFuture<'_, vrcx_0_application_core::Result<Vec<Value>>>;
+}
+
+pub type McpOwnContent = Arc<dyn McpOwnContentPort>;
+
 pub trait McpScreenshotQueryPort: Send + Sync {
     fn query(
         &self,
