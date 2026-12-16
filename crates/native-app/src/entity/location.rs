@@ -708,7 +708,11 @@ impl RenderOnce for Location {
                 .when(is_link, |el| {
                     el.cursor_pointer()
                         .hover(move |s| s.text_color(fg))
-                        .on_click(move |_, window, cx| open(window, cx))
+                        .on_click(move |_, window, cx| {
+                            // Not a clickable row it sits in too.
+                            cx.stop_propagation();
+                            open(window, cx)
+                        })
                 })
                 .when(!is_link, |el| el.cursor_default())
                 .when(is_traveling, |el| {

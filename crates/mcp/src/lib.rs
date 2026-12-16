@@ -28,9 +28,9 @@ pub use ports::{
     McpActivityQueries, McpActivityQueryPort, McpChatbox, McpChatboxPort, McpFavoritesQueries,
     McpFavoritesQueryPort, McpFeedQueries, McpFeedQueryPort, McpFriendCurrent, McpFriendLocalData,
     McpFriendLocalDataPort, McpFriendMemo, McpFuture, McpInterruptCheck, McpLocalModeration,
-    McpMemoSave, McpMutualGraph, McpMutualGraphMeta, McpMutualGraphPort, McpPlaySpan,
-    McpScreenshotQueries, McpScreenshotQueryPort, McpSocialHistoryQueries,
-    McpSocialHistoryQueryPort, McpWorldLookup, McpWorldLookupPort,
+    McpMemoSave, McpMutualGraph, McpMutualGraphMeta, McpMutualGraphPort, McpOwnContent,
+    McpOwnContentPort, McpPlaySpan, McpScreenshotQueries, McpScreenshotQueryPort,
+    McpSocialHistoryQueries, McpSocialHistoryQueryPort, McpWorldLookup, McpWorldLookupPort,
 };
 pub use runtime::{McpCaller, McpRuntime, McpRuntimeDeps};
 pub use types::{ClientConfigSnippets, McpInstallClient, McpServerState, McpServerStatus};

@@ -260,6 +260,7 @@ fn test_server_with_game_context(
             Arc::clone(&db),
         )),
         world_lookup: Arc::new(crate::test_support::TestMcpWorldLookup(None)),
+        own_content: Arc::new(crate::test_support::TestMcpOwnContent::default()),
         screenshots: Arc::new(crate::test_support::TestMcpScreenshots::new(&dir.path)),
         chatbox: Arc::new(crate::test_support::TestMcpChatbox::default()),
         mutual_graph: Arc::new(crate::test_support::TestMcpMutualGraphAdapter::new(

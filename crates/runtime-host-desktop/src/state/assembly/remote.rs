@@ -46,6 +46,41 @@ pub(crate) struct RemoteRuntimes {
     pub(crate) webhook_transport: LocalNotificationWebhookTransport,
 }
 
+/// The avatar runtime (also the MCP server's `get_my_avatars`).
+pub(crate) fn build_avatar_runtime(runtime: &RuntimeHostState) -> DesktopAvatarRuntime {
+    let context = runtime.desktop_assembly();
+    DesktopAvatarRuntime {
+        application_adapter: LocalAvatarApplicationAdapter::new(Arc::clone(runtime.database())),
+        remote: Arc::new(VrchatAvatarRemote::new(
+            Arc::clone(runtime.web_client()),
+            context.diagnostics().clone(),
+            context.sync().clone(),
+        )),
+        realtime: Arc::clone(runtime.realtime_runtime()),
+        avatar_cache: Arc::clone(context.avatar_cache()),
+        avatar_moderation: context.avatar_moderation().clone(),
+        auth_scope: context.auth_scope().clone(),
+        remote_mutations: Arc::clone(context.remote_mutations()),
+    }
+}
+
+/// The world runtime (also the MCP server's `get_my_worlds`).
+pub(crate) fn build_world_runtime(runtime: &RuntimeHostState) -> WorldRemoteRuntime {
+    let context = runtime.desktop_assembly();
+    WorldRemoteRuntime::new(
+        context.auth_scope().clone(),
+        Arc::clone(context.remote_mutations()),
+        Arc::new(VrchatWorldRemote::new(
+            Arc::clone(context.web_client()),
+            context.diagnostics().clone(),
+            context.sync().clone(),
+        )),
+        Arc::new(CachedWorldResponseProjection::new(Arc::clone(
+            context.world_cache(),
+        ))),
+    )
+}
+
 pub(crate) fn build_remote_runtimes(
     runtime: &RuntimeHostState,
     host_file_access: &HostFileAccess,
@@ -70,19 +105,7 @@ pub(crate) fn build_remote_runtimes(
             Arc::clone(runtime.realtime_runtime()),
         )),
     );
-    let avatars = DesktopAvatarRuntime {
-        application_adapter: LocalAvatarApplicationAdapter::new(Arc::clone(runtime.database())),
-        remote: Arc::new(VrchatAvatarRemote::new(
-            Arc::clone(runtime.web_client()),
-            context.diagnostics().clone(),
-            context.sync().clone(),
-        )),
-        realtime: Arc::clone(runtime.realtime_runtime()),
-        avatar_cache: Arc::clone(context.avatar_cache()),
-        avatar_moderation: context.avatar_moderation().clone(),
-        auth_scope: context.auth_scope().clone(),
-        remote_mutations: Arc::clone(context.remote_mutations()),
-    };
+    let avatars = build_avatar_runtime(runtime);
     let external_api = ExternalApiRuntime::new(
         Arc::clone(runtime.web_client()),
         context.diagnostics().clone(),
@@ -142,18 +165,7 @@ pub(crate) fn build_remote_runtimes(
             context.sync().clone(),
         )),
     );
-    let worlds = WorldRemoteRuntime::new(
-        context.auth_scope().clone(),
-        Arc::clone(context.remote_mutations()),
-        Arc::new(VrchatWorldRemote::new(
-            Arc::clone(context.web_client()),
-            context.diagnostics().clone(),
-            context.sync().clone(),
-        )),
-        Arc::new(CachedWorldResponseProjection::new(Arc::clone(
-            context.world_cache(),
-        ))),
-    );
+    let worlds = build_world_runtime(runtime);
     let vrchat_remote = VrchatRemoteFacade::new(
         vrchat_api.clone(),
         media_upload_adapter,

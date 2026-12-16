@@ -278,6 +278,8 @@ impl DashboardPage {
                     .right_0()
                     .bottom_0()
                     .rounded(radius_lg())
+                    // Over the live preview: its links and menus stay inert.
+                    .occlude()
                     .cursor_pointer()
                     .hover(|s| s.bg(p.alpha("accent", 40.)))
                     .on_click(cx.listener(move |page, _, window, cx| {

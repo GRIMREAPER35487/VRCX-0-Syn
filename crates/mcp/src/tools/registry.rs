@@ -19,6 +19,7 @@ impl VrcxMcpServer {
             + Self::friends_tool_router()
             + Self::graph_tool_router()
             + Self::invites_tool_router()
+            + Self::me_tool_router()
             + Self::presence_tool_router()
             + Self::screenshots_tool_router()
             + Self::worlds_tool_router()
@@ -61,6 +62,9 @@ mod router_tests {
                 "get_friend_profile",
                 "get_invite_history",
                 "get_my_activity",
+                "get_my_avatars",
+                "get_my_profile",
+                "get_my_worlds",
                 "get_online_friends",
                 "get_social_graph",
                 "get_visit_timeline",

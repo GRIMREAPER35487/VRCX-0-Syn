@@ -209,6 +209,35 @@ impl crate::McpChatboxPort for TestMcpChatbox {
     }
 }
 
+/// The current user and their uploads, as given.
+#[derive(Default)]
+pub(crate) struct TestMcpOwnContent {
+    pub(crate) user: Option<serde_json::Value>,
+    pub(crate) avatars: Vec<serde_json::Value>,
+    pub(crate) worlds: Vec<serde_json::Value>,
+}
+
+impl crate::McpOwnContentPort for TestMcpOwnContent {
+    fn current_user(&self) -> Option<serde_json::Value> {
+        self.user.clone()
+    }
+
+    fn my_avatars(
+        &self,
+    ) -> crate::McpFuture<'_, vrcx_0_application_core::Result<Vec<serde_json::Value>>> {
+        let avatars = self.avatars.clone();
+        Box::pin(async move { Ok(avatars) })
+    }
+
+    fn my_worlds(
+        &self,
+        _user_id: String,
+    ) -> crate::McpFuture<'_, vrcx_0_application_core::Result<Vec<serde_json::Value>>> {
+        let worlds = self.worlds.clone();
+        Box::pin(async move { Ok(worlds) })
+    }
+}
+
 pub(crate) struct TestMcpWorldLookup(pub(crate) Option<serde_json::Value>);
 
 impl crate::McpWorldLookupPort for TestMcpWorldLookup {
@@ -723,6 +752,7 @@ fn test_runtime_with_database_and_event_bus(
         favorites_queries: Arc::new(TestMcpFavoritesQueryAdapter::new(Arc::clone(&db))),
         feed_queries: Arc::new(TestMcpFeedQueryAdapter::new(Arc::clone(&db))),
         world_lookup: Arc::new(TestMcpWorldLookup(None)),
+        own_content: Arc::new(TestMcpOwnContent::default()),
         screenshots: Arc::new(TestMcpScreenshots::new(&dir.path)),
         chatbox: Arc::new(TestMcpChatbox::default()),
         mutual_graph: Arc::new(TestMcpMutualGraphAdapter::new(
