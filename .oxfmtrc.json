@@ -1,6 +1,13 @@
 {
     "$schema": "./node_modules/oxfmt/configuration_schema.json",
-    "ignorePatterns": ["**/*.rs", "**/*.toml", "**/*.lock", "signatures/"],
+    "ignorePatterns": [
+        "**/*.rs",
+        "**/*.toml",
+        "**/*.lock",
+        "signatures/",
+        "vrcx/",
+        "target/"
+    ],
     "printWidth": 80,
     "tabWidth": 4,
     "singleQuote": true,
@@ -8,8 +15,5 @@
     "sortImports": {
         "internalPattern": ["@/"],
         "sortSideEffects": false
-    },
-    "sortTailwindcss": {
-        "functions": ["cn", "clsx", "cva"]
     }
 }

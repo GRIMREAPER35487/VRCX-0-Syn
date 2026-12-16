@@ -26,7 +26,7 @@ pub const LOCALES: [&str; 11] = [
 fn source(locale: &str) -> &'static str {
     macro_rules! file {
         ($name:literal) => {
-            include_str!(concat!("../../../src/localization/", $name, ".json"))
+            include_str!(concat!("../../i18n/localization/", $name, ".json"))
         };
     }
     match locale {

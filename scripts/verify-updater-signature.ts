@@ -5,7 +5,7 @@
 //
 //   node scripts/verify-updater-signature.ts --file <installer> \
 //       --signature-file <installer>.sig \
-//       [--config src-tauri/tauri.conf.json] [--also-in <file> ...]
+//       [--config crates/native-app/app.json] [--also-in <file> ...]
 //
 // The trusted key is `plugins.updater.pubkey` of the config; every
 // `--also-in` file (the native app's `UPDATER_PUBKEY`) must contain the
@@ -58,7 +58,7 @@ function ed25519Key(raw: Buffer): crypto.KeyObject {
 function main(): void {
     const file = requireArg('file');
     const signatureFile = requireArg('signature-file');
-    const config = requireArg('config', 'src-tauri/tauri.conf.json');
+    const config = requireArg('config', 'crates/native-app/app.json');
 
     const pubkey: string = JSON.parse(fs.readFileSync(config, 'utf8'))?.plugins
         ?.updater?.pubkey;
