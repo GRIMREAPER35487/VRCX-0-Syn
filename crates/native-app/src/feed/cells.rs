@@ -219,6 +219,8 @@ pub fn user_link(
     let open = {
         let (user_id, name) = (user_id.clone(), name.clone());
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            // Not the row's expand toggle too.
+            cx.stop_propagation();
             if !user_id.is_empty() {
                 actions::open_user((user_id.clone(), name.clone()), window, cx)
             }
@@ -548,6 +550,7 @@ fn avatar_line(
                         .truncate()
                         .when(clickable, |el| {
                             el.cursor_pointer().on_click(move |_, window, cx| {
+                                cx.stop_propagation();
                                 if !resolving {
                                     avatar_author::open_author(
                                         &open_session,

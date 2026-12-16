@@ -920,6 +920,8 @@ fn media(d: &UserDialog, window: &mut Window, cx: &mut App) -> AnyElement {
                         cx,
                     )))
                     .on_click(move |_, window, cx| {
+                        // Not the banner under it too.
+                        cx.stop_propagation();
                         image_preview((url.clone(), title.clone()), window, cx)
                     })
                     .child(RemoteImage::new(icon_url).size_hint(64.).rounded(32.)),

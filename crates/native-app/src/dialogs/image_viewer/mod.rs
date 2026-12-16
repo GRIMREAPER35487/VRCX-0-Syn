@@ -337,6 +337,12 @@ impl ImageViewer {
         let Some(drag) = &self.drag else {
             return;
         };
+        // The release went somewhere the up listeners never saw (outside
+        // the window): moving with the button up ends the pan.
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.drag_end(cx);
+            return;
+        }
         self.transform.tx = drag.tx + css(event.position.x - drag.from.x);
         self.transform.ty = drag.ty + css(event.position.y - drag.from.y);
         cx.notify();
@@ -773,9 +779,15 @@ impl Render for ImageViewer {
                 let this = this.clone();
                 move |event, _, cx| this.update(cx, |viewer, cx| viewer.drag_move(event, cx))
             })
-            .on_mouse_up(MouseButton::Left, {
+            // Capture phase: the image's click handler stops the bubbling
+            // release, which left the image stuck to the pointer.
+            .capture_any_mouse_up({
                 let this = this.clone();
-                move |_: &MouseUpEvent, _, cx| this.update(cx, |viewer, cx| viewer.drag_end(cx))
+                move |event: &MouseUpEvent, _, cx| {
+                    if event.button == MouseButton::Left {
+                        this.update(cx, |viewer, cx| viewer.drag_end(cx));
+                    }
+                }
             })
             .on_mouse_up_out(MouseButton::Left, {
                 let this = this.clone();

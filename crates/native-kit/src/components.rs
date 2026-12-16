@@ -689,7 +689,11 @@ impl RenderOnce for Button {
                 .clone()
                 .map(|f| -> Activate { Rc::new(move |w, cx| f(&ClickEvent::default(), w, cx)) });
             if let Some(on_click) = self.on_click {
-                el = el.on_click(move |e, w, cx| on_click(e, w, cx));
+                // A button inside a clickable card or row is its own click.
+                el = el.on_click(move |e, w, cx| {
+                    cx.stop_propagation();
+                    on_click(e, w, cx)
+                });
             }
             el = tab_stop(el, &key, ring, radius, activate, window, cx);
         }
@@ -882,9 +886,10 @@ impl RenderOnce for Switch {
         } else if let Some(on_change) = self.on_change {
             let checked = self.checked;
             let toggle = on_change.clone();
-            el = el
-                .cursor_pointer()
-                .on_click(move |_, w, cx| on_change(!checked, w, cx));
+            el = el.cursor_pointer().on_click(move |_, w, cx| {
+                cx.stop_propagation();
+                on_change(!checked, w, cx)
+            });
             let ring = Ring::standard(theme(cx).palette());
             el = tab_stop(
                 el,
@@ -963,9 +968,10 @@ impl RenderOnce for Checkbox {
             if let Some(on_change) = self.on_change {
                 let checked = self.checked;
                 let toggle = on_change.clone();
-                el = el
-                    .cursor_pointer()
-                    .on_click(move |_, w, cx| on_change(!checked, w, cx));
+                el = el.cursor_pointer().on_click(move |_, w, cx| {
+                    cx.stop_propagation();
+                    on_change(!checked, w, cx)
+                });
                 let ring = Ring::standard(theme(cx).palette());
                 el = tab_stop(
                     el,

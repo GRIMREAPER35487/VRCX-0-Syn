@@ -355,7 +355,8 @@ pub fn media_card(
             );
     div()
         .w(px(width))
-        .h(px(image_h + 20. + 2. + 16. + 2.))
+        // The border, `py-2.5`, the title line, the gap and the subtitle.
+        .h(px(image_h + 2. + 20. + text::SM_LINE + 2. + 16.))
         .flex_none()
         .child(tile)
         .into_any_element()
