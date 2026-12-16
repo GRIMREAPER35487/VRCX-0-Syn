@@ -4,9 +4,10 @@ import { pathToFileURL } from 'node:url';
 
 const rootDir = path.join(import.meta.dirname, '..');
 const VERSIONED_CRATES = [
-    { manifest: 'src-tauri/Cargo.toml', lockName: 'vrcx-0' },
     { manifest: 'crates/logger/Cargo.toml', lockName: 'vrcx-0-logger' }
 ];
+/** The app's version (and updater key): read by the native app at build time. */
+const APP_CONFIG = path.join('crates', 'native-app', 'app.json');
 const RELEASE_VERSION_PATTERN =
     /^v?(?<major>[1-9][0-9]{0,1})\.(?<minor>0|[1-9][0-9]{0,2})\.(?<patch>0|[1-9][0-9]{0,2})(?:-beta\.(?<beta>[1-9][0-9]{0,5})|-syn\.(?<syn>[1-9][0-9]{0,5}))?$/;
 
@@ -74,19 +75,16 @@ function replaceVersion(
 }
 
 function syncVersionToManifests(buildVersion: string, root = rootDir): void {
-    const tauriConfigPath = path.join(root, 'src-tauri', 'tauri.conf.json');
-    const parsedTauriConfig: unknown = JSON.parse(
-        fs.readFileSync(tauriConfigPath, 'utf8')
+    const appConfigPath = path.join(root, APP_CONFIG);
+    const parsedAppConfig: unknown = JSON.parse(
+        fs.readFileSync(appConfigPath, 'utf8')
     );
-    if (!parsedTauriConfig || typeof parsedTauriConfig !== 'object') {
-        throw new Error('Invalid src-tauri/tauri.conf.json');
+    if (!parsedAppConfig || typeof parsedAppConfig !== 'object') {
+        throw new Error(`Invalid ${APP_CONFIG}`);
     }
-    const tauriConfig = parsedTauriConfig as Record<string, unknown>;
-    tauriConfig.version = buildVersion;
-    fs.writeFileSync(
-        tauriConfigPath,
-        `${JSON.stringify(tauriConfig, null, 4)}\n`
-    );
+    const appConfig = parsedAppConfig as Record<string, unknown>;
+    appConfig.version = buildVersion;
+    fs.writeFileSync(appConfigPath, `${JSON.stringify(appConfig, null, 4)}\n`);
 
     for (const crate of VERSIONED_CRATES) {
         const manifestPath = path.join(root, crate.manifest);

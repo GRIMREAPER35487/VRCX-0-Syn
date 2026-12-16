@@ -1,1 +1,0 @@
-export const GAME_LOG_SESSION_DATE_RANGE_MAX_DAYS = 7;

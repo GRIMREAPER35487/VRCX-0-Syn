@@ -1,0 +1,10 @@
+{
+    "productName": "VRCX-0",
+    "version": "2.37.0-syn.2",
+    "identifier": "com.vrcx-0.app",
+    "plugins": {
+        "updater": {
+            "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEIyNjAwNjE4NjE5MUU1RkQKUldUOTVaRmhHQVpnc3E1eTVRL0VMaE5Rb0NsTnZYS0FiWGllenZ0MEFVd3MvQXhGTmdEWlBEVGMK"
+        }
+    }
+}

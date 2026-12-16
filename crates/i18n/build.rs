@@ -77,7 +77,7 @@ fn generate() -> Result<(), String> {
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| "i18n crate must be inside the workspace crates directory".to_string())?;
-    let localization_dir = repo_dir.join("src/localization");
+    let localization_dir = repo_dir.join("crates/i18n/localization");
     let manifest_path = crate_dir.join("native-catalog.json");
     let language_codes_path = localization_dir.join("languageCodes.json");
 

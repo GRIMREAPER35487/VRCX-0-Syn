@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn matches_frontend_location_parser_parity_cases() {
     let cases: Value = serde_json::from_str(include_str!(
-        "../../../../src/shared/utils/locationParserParityCases.json"
+        "../../tests/fixtures/locationParserParityCases.json"
     ))
     .expect("location parser parity fixture must be valid JSON");
 

@@ -54,8 +54,8 @@ InstallDir "$LOCALAPPDATA\Programs\${PRODUCT}"
 InstallDirRegKey HKCU "${UNINSTALL_KEY}" "InstallLocation"
 BrandingText "${PRODUCT} ${VERSION}"
 
-!define MUI_ICON "${ROOT}\src-tauri\icons\icon.ico"
-!define MUI_UNICON "${ROOT}\src-tauri\icons\icon.ico"
+!define MUI_ICON "${ROOT}\crates\native-app\assets\icons\icon.ico"
+!define MUI_UNICON "${ROOT}\crates\native-app\assets\icons\icon.ico"
 !define MUI_ABORTWARNING
 
 Var Passive
@@ -148,7 +148,7 @@ Section "Install"
     !insertmacro WaitForAppExit
 
     File "/oname=${EXE_NAME}" "${EXE}"
-    File "/oname=icon.png" "${ROOT}\src-tauri\icons\128x128.png"
+    File "/oname=icon.png" "${ROOT}\crates\native-app\assets\icons\128x128.png"
     WriteUninstaller "$INSTDIR\uninstall.exe"
 
     CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${EXE_NAME}"

@@ -54,9 +54,9 @@ jobs:
             - id: version
               name: Read release version
               run: |
-                  version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+                  version="$(node -p "require('./crates/native-app/app.json').version")"
                   if [[ -z "$version" ]]; then
-                      echo "Missing Tauri config version." >&2
+                      echo "Missing version in crates/native-app/app.json." >&2
                       exit 1
                   fi
                   node scripts/prepare-release-version.ts \
@@ -165,7 +165,7 @@ jobs:
                   node scripts/verify-updater-signature.ts \
                       --file "$OUT/installer/$INSTALLER" \
                       --signature-file "$OUT/installer/$INSTALLER.sig" \
-                      --config src-tauri/tauri.conf.json \
+                      --config crates/native-app/app.json \
                       --also-in crates/native-app/src/platform/updater.rs
 
             - name: Write latest_windows.json

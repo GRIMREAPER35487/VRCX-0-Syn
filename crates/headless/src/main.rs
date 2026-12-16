@@ -138,7 +138,7 @@ fn shutdown_runtime(state: &RuntimeHostState, reason: &str) {
 }
 
 fn product_app_version() -> String {
-    const TAURI_CONFIG: &str = include_str!("../../../src-tauri/tauri.conf.json");
+    const TAURI_CONFIG: &str = include_str!("../../native-app/app.json");
     serde_json::from_str::<Value>(TAURI_CONFIG)
         .ok()
         .and_then(|value| {

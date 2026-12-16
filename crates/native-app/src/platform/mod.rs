@@ -13,18 +13,16 @@
 pub mod app_update;
 pub mod autostart;
 
-/// The app version: `src-tauri/tauri.conf.json`'s `version`, which
+/// The app version: `crates/native-app/app.json`'s `version`, which
 /// `scripts/prepare-release-version.ts` sets for every release (the native
 /// crate's own `CARGO_PKG_VERSION` is not the app's).
 pub fn app_version() -> &'static str {
     static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     VERSION.get_or_init(|| {
-        serde_json::from_str::<serde_json::Value>(include_str!(
-            "../../../../src-tauri/tauri.conf.json"
-        ))
-        .ok()
-        .and_then(|conf| conf.get("version")?.as_str().map(str::to_string))
-        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+        serde_json::from_str::<serde_json::Value>(include_str!("../../app.json"))
+            .ok()
+            .and_then(|conf| conf.get("version")?.as_str().map(str::to_string))
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
     })
 }
 

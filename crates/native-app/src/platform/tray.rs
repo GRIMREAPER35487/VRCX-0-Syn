@@ -555,23 +555,23 @@ pub fn quit(cx: &mut App) {
 const ICONS: [(i32, &[u8], &[u8]); 4] = [
     (
         16,
-        include_bytes!("../../../../src-tauri/icons/tray/tray-16.png"),
-        include_bytes!("../../../../src-tauri/icons/tray/tray-notify-16.png"),
+        include_bytes!("../../assets/icons/tray/tray-16.png"),
+        include_bytes!("../../assets/icons/tray/tray-notify-16.png"),
     ),
     (
         20,
-        include_bytes!("../../../../src-tauri/icons/tray/tray-20.png"),
-        include_bytes!("../../../../src-tauri/icons/tray/tray-notify-20.png"),
+        include_bytes!("../../assets/icons/tray/tray-20.png"),
+        include_bytes!("../../assets/icons/tray/tray-notify-20.png"),
     ),
     (
         24,
-        include_bytes!("../../../../src-tauri/icons/tray/tray-24.png"),
-        include_bytes!("../../../../src-tauri/icons/tray/tray-notify-24.png"),
+        include_bytes!("../../assets/icons/tray/tray-24.png"),
+        include_bytes!("../../assets/icons/tray/tray-notify-24.png"),
     ),
     (
         28,
-        include_bytes!("../../../../src-tauri/icons/tray/tray-28.png"),
-        include_bytes!("../../../../src-tauri/icons/tray/tray-notify-28.png"),
+        include_bytes!("../../assets/icons/tray/tray-28.png"),
+        include_bytes!("../../assets/icons/tray/tray-notify-28.png"),
     ),
 ];
 

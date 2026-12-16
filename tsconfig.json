@@ -1,22 +1,14 @@
 {
-    "files": [],
-    "references": [
-        {
-            "path": "./tsconfig.app.json"
-        },
-        {
-            "path": "./tsconfig.node.json"
-        }
-    ],
     "compilerOptions": {
-        "composite": true,
-        "module": "ESNext",
-        "target": "ESNext",
-        "skipLibCheck": true,
+        "module": "preserve",
         "moduleResolution": "bundler",
+        "target": "ESNext",
+        "strict": true,
+        "skipLibCheck": true,
         "noEmit": true,
-        "paths": {
-            "@/*": ["./src/*"]
-        }
-    }
+        "allowImportingTsExtensions": true,
+        "erasableSyntaxOnly": true,
+        "types": ["node"]
+    },
+    "include": ["scripts/**/*.ts"]
 }

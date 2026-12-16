@@ -1,1 +1,0 @@
-export { bootstrapFriendRoster } from './friendRosterBootstrapService';

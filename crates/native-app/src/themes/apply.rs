@@ -68,7 +68,7 @@ use super::{
 use crate::session::Session;
 
 /// `globals.css`: the colour variables the palette export came from.
-const GLOBALS_CSS: &str = include_str!("../../../../src/styles/globals.css");
+const GLOBALS_CSS: &str = include_str!("../../assets/globals.css");
 
 // ------------------------------------------------------------ Inputs
 
