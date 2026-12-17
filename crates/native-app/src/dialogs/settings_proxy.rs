@@ -154,7 +154,7 @@ fn test(dialog: &Entity<ProxyDialog>, cx: &mut App) {
             .call_async(move |_| async move {
                 vrcx_0_runtime_host_desktop::test_proxy_connectivity(
                     server.trim(),
-                    env!("CARGO_PKG_VERSION"),
+                    crate::platform::app_version(),
                 )
                 .await
                 .map(|r| r.status)

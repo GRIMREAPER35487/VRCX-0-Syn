@@ -38,7 +38,7 @@ use crate::session::Session;
 
 /// `VERSION`: the running build's version.
 pub fn current_version() -> String {
-    env!("CARGO_PKG_VERSION").to_string()
+    crate::platform::app_version().to_string()
 }
 
 /// The app's toaster (`toastManager`).
@@ -133,4 +133,18 @@ pub fn open_about(session: &Entity<Session>, window: &mut Window, cx: &mut App) 
 /// `UpdaterDialog`.
 pub fn open_updater(window: &mut Window, cx: &mut App) {
     updater::open(window, cx);
+}
+
+#[cfg(test)]
+mod version_tests {
+    /// The post-update changelog compares this with the last started
+    /// version, so it must be the release version from `app.json`, not the
+    /// crate's `0.1.0`.
+    #[test]
+    fn current_version_is_the_release_version() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../../app.json")).unwrap();
+        assert_eq!(super::current_version(), conf["version"].as_str().unwrap());
+        assert_ne!(super::current_version(), env!("CARGO_PKG_VERSION"));
+    }
 }

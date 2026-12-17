@@ -40,7 +40,6 @@ const UPDATER_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const UPDATER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const UPDATE_ARTIFACT_PREFIX: &str = "vrcx-update-";
 const UPDATE_ARTIFACT_SUFFIX: &str = ".bin";
-const UPDATER_USER_AGENT: &str = concat!("vrcx-0-native-updater/", env!("CARGO_PKG_VERSION"));
 
 type BeforeExit = Arc<dyn Fn() + Send + Sync>;
 
@@ -228,7 +227,10 @@ fn resolve_release(
 
 fn build_client(proxy: Option<&str>) -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
-        .user_agent(UPDATER_USER_AGENT)
+        .user_agent(format!(
+            "vrcx-0-native-updater/{}",
+            crate::platform::app_version()
+        ))
         .connect_timeout(UPDATER_CONNECT_TIMEOUT)
         .read_timeout(UPDATER_READ_TIMEOUT);
     if let Some(proxy_url) = proxy.filter(|value| !value.trim().is_empty()) {

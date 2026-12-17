@@ -834,7 +834,7 @@ impl Shell {
             .separator()
             .entry(
                 Item::new(t("app_menu.about", cx))
-                    .shortcut(env!("CARGO_PKG_VERSION"))
+                    .shortcut(crate::platform::app_version())
                     .on_select({
                         let session = self.session.clone();
                         move |window: &mut Window, cx: &mut App| {
