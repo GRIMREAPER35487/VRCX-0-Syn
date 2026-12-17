@@ -76,7 +76,7 @@ pub(crate) async fn device_start(
     backend
         .call_async(|h| async move {
             h.privacy_lock()
-                .start_device_verification(env!("CARGO_PKG_VERSION"))
+                .start_device_verification(crate::platform::app_version())
                 .await
         })
         .await
