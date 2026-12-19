@@ -51,7 +51,19 @@ pub struct MyAvatarByIdInput {
 }
 
 pub async fn get_my_avatars(deps: &MyAvatarsDeps<'_>, input: MyAvatarsInput) -> Result<Vec<Value>> {
-    let avatars = fetch_my_avatar_pages(deps, None).await?;
+    let mut avatars = fetch_my_avatar_pages(deps, None).await?;
+    // Once per id, newest update first (the pages come oldest upload first).
+    let mut seen = std::collections::HashSet::new();
+    avatars.retain(|avatar| seen.insert(record_id(avatar)));
+    avatars.sort_by_key(|avatar| {
+        std::cmp::Reverse(
+            avatar
+                .get("updated_at")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        )
+    });
     let tags_by_avatar = collect_tags_by_avatar(deps.store)?;
     let time_spent_by_avatar: HashMap<String, i64> = deps
         .store

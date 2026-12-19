@@ -91,6 +91,11 @@ running them.
   starts.
 - Chatbox tools take effect immediately, and everyone in your instance can see
   the Chatbox.
+- Avatar edits (`update_my_avatar`) are spaced at least 8 seconds apart,
+  because VRChat refuses rapid edits for a while. Editing many avatars works,
+  it just takes a moment each. If VRChat still says it is rate limiting, wait
+  about a minute. VRChat may also adjust some characters in a name or
+  description; the result shows what it saved.
 
 ## Good to know
 
