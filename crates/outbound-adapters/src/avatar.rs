@@ -123,8 +123,11 @@ impl AvatarRemote for VrchatAvatarRemote {
                 user: "me".into(),
                 n: page_size,
                 offset,
-                sort: AvatarListSort::Updated,
-                order: QueryOrder::Descending,
+                // Offset pages over a sort key that never changes: sorted by
+                // last update, an avatar saved while the pages load moves to
+                // the front, so later pages repeat rows and skip others.
+                sort: AvatarListSort::Created,
+                order: QueryOrder::Ascending,
                 release_status: ReleaseStatusFilter::All,
             })?
             .1;
