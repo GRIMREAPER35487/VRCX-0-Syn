@@ -9,12 +9,37 @@ use serde_json::Value;
 
 use crate::server::VrcxMcpServer;
 
-use super::common::{map_application_query_error, require_current_user_id, structured_result};
+use super::common::{map_vrchat_request_error, require_current_user_id, structured_result};
+
+/// The least time between two `update_my_avatar` calls. Each one reads the
+/// whole avatar list (a page per 50 avatars) and saves, and VRChat starts
+/// refusing (HTTP 429) after a few back to back; calls closer than this
+/// wait their turn.
+#[cfg(not(test))]
+const UPDATE_GAP: std::time::Duration = std::time::Duration::from_secs(8);
+#[cfg(test)]
+const UPDATE_GAP: std::time::Duration = std::time::Duration::ZERO;
+
+/// When the next `update_my_avatar` may start.
+static NEXT_UPDATE_AT: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// Waits for this call's turn: calls run at least [`UPDATE_GAP`] apart, in
+/// the order they arrive.
+async fn wait_for_update_turn() {
+    let start = {
+        let mut next = NEXT_UPDATE_AT.lock().unwrap_or_else(|e| e.into_inner());
+        let now = std::time::Instant::now();
+        let start = next.map_or(now, |at| at.max(now));
+        *next = Some(start + UPDATE_GAP);
+        start
+    };
+    tokio::time::sleep_until(start.into()).await;
+}
 
 #[tool_router(router = me_edit_tool_router, vis = "pub(crate)")]
 impl VrcxMcpServer {
     #[tool(
-        description = "[write·account] Rename one of the signed-in user's OWN uploaded avatars and/or change its description, on the real VRChat account. Give avatarId (from get_my_avatars) and name and/or description; an empty description clears it. Only avatars the user uploaded can be changed. dry_run defaults to true and shows the before and after; confirm with the user before a real write.",
+        description = "[write·account] Rename one of the signed-in user's OWN uploaded avatars and/or change its description, on the real VRChat account. Give avatarId (from get_my_avatars) and name and/or description; an empty description clears it. Only avatars the user uploaded can be changed. Calls run at least 8 seconds apart (VRChat rate-limits rapid edits), so for many avatars call one at a time and expect the wait. VRChat may adjust some characters in what it saves; the result shows what it kept. dry_run defaults to true and shows the before and after; confirm with the user before a real write.",
         annotations(read_only_hint = false)
     )]
     async fn update_my_avatar(
@@ -110,11 +135,9 @@ impl VrcxMcpServer {
             return Err("update_my_avatar needs a name, a description, or both.".into());
         }
 
+        wait_for_update_turn().await;
         let own = &self.runtime.own_content;
-        let avatars = own
-            .my_avatars()
-            .await
-            .map_err(map_application_query_error)?;
+        let avatars = own.my_avatars().await.map_err(map_vrchat_request_error)?;
         let current = avatars
             .iter()
             .find(|avatar| text(avatar, "id") == avatar_id)
@@ -154,7 +177,7 @@ impl VrcxMcpServer {
         let saved = own
             .update_avatar(avatar_id.clone(), name, description)
             .await
-            .map_err(|error| error.to_string())?;
+            .map_err(map_vrchat_request_error)?;
         let after = if saved.is_object() {
             avatar_text(&saved)
         } else {

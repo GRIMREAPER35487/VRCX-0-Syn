@@ -54,7 +54,7 @@ Map fuzzy requests to tools, then read each tool's own description for details (
 - Exact observed friend Feed history -> search_friend_feed
 - Which of my friends know each other / friend groups -> get_friend_circles
 - My own profile, status or bio; avatars or worlds I uploaded -> get_my_profile, get_my_avatars, get_my_worlds
-- Rename my avatar or change its description -> update_my_avatar (get_my_avatars first for the id)
+- Rename my avatar or change its description -> update_my_avatar (get_my_avatars first for the id; calls run 8+ s apart because VRChat rate-limits edits, so do many one at a time)
 - History, mutuals, invites, status changes -> get_friend_log, get_social_graph (refresh_mutual_graph if stale), get_invite_history, get_friend_changes
 - Show text, a status, or AFK in the VRChat in-game Chatbox -> send_chatbox_message, set_chatbox_afk, or get_chatbox then update_chatbox
 

@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::server::VrcxMcpServer;
 
-use super::common::{map_application_query_error, require_current_user_id, structured_result};
+use super::common::{map_vrchat_request_error, require_current_user_id, structured_result};
 
 const DEFAULT_LIMIT: usize = 50;
 const MAX_LIMIT: usize = 200;
@@ -50,7 +50,7 @@ impl VrcxMcpServer {
             .own_content
             .my_avatars()
             .await
-            .map_err(map_application_query_error)?;
+            .map_err(map_vrchat_request_error)?;
         let rows = select(rows, &input);
         let total = rows.total;
         let avatars: Vec<_> = rows.items.iter().map(|row| avatar(row, &current)).collect();
@@ -75,7 +75,7 @@ impl VrcxMcpServer {
             .own_content
             .my_worlds(user_id.as_str().to_string())
             .await
-            .map_err(map_application_query_error)?;
+            .map_err(map_vrchat_request_error)?;
         let rows = select(rows, &input);
         let total = rows.total;
         let worlds: Vec<_> = rows.items.iter().map(world).collect();

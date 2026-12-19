@@ -681,6 +681,20 @@ pub(super) fn map_application_query_error(error: vrcx_0_application_core::Error)
     }
 }
 
+/// A VRChat request's error, as the caller should see it: VRChat's own
+/// message, and a plain "rate limited" when VRChat refused for too many
+/// requests (HTTP 429), not the local-data error.
+pub(super) fn map_vrchat_request_error(error: vrcx_0_application_core::Error) -> String {
+    let message = error.to_string();
+    let lower = message.to_lowercase();
+    if lower.contains("429") || lower.contains("too many") || lower.contains("rate limit") {
+        return format!(
+            "VRChat is rate limiting requests ({message}). Wait about a minute, then retry one at a time."
+        );
+    }
+    message
+}
+
 pub(super) fn structured_result(value: impl Serialize) -> Result<CallToolResult, String> {
     serde_json::to_value(value)
         .map(CallToolResult::structured)
