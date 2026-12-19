@@ -613,33 +613,74 @@ impl Render for SystemTab {
             );
         }
 
-        // ---- Updates: the native app is an update-check-disabled build.
+        // ---- Updates: the updater (a check button and auto-install on
+        // startup), or, on a build made with update checks disabled
+        // (`VRCX_0_DISABLE_UPDATE_CHECK=1`), the note that says so.
         let updates = card(
             "system.updates",
             t("view.settings.general.application.updates_header", cx),
             cx,
-        )
-        .row(
-            Row::new(
-                &p,
-                Some("system.updates.update-check-disabled"),
-                t(
-                    "view.settings.general.application.check_for_updates_and_update",
-                    cx,
-                ),
-            )
-            .description(t(
-                "view.settings.general.application.update_check_disabled_build_description",
-                cx,
-            ))
-            .control(
-                Badge::new(t(
-                    "view.settings.general.application.update_check_disabled",
+        );
+        let updates = if crate::platform::app_update::update_check_disabled() {
+            updates.row(
+                Row::new(
+                    &p,
+                    Some("system.updates.update-check-disabled"),
+                    t(
+                        "view.settings.general.application.check_for_updates_and_update",
+                        cx,
+                    ),
+                )
+                .description(t(
+                    "view.settings.general.application.update_check_disabled_build_description",
                     cx,
                 ))
-                .variant(BadgeVariant::Secondary),
-            ),
-        )
+                .control(
+                    Badge::new(t(
+                        "view.settings.general.application.update_check_disabled",
+                        cx,
+                    ))
+                    .variant(BadgeVariant::Secondary),
+                ),
+            )
+        } else {
+            updates
+                .row(
+                    Row::new(
+                        &p,
+                        None,
+                        t(
+                            "view.settings.general.application.check_for_updates_and_update",
+                            cx,
+                        ),
+                    )
+                    .control(
+                        Button::new("system-updates-check", t("app_menu.check_updates", cx))
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .on_click(|_, window, cx| {
+                                crate::dialogs::system::open_updater(window, cx)
+                            }),
+                    ),
+                )
+                .row(
+                    switch_row(
+                        &p,
+                        "system.updates.auto-install",
+                        t(
+                            "view.settings.general.application.auto_install_updates_on_startup",
+                            cx,
+                        ),
+                        "autoInstallUpdatesOnStartup",
+                        cx,
+                    )
+                    .description(t(
+                        "view.settings.general.application.auto_install_updates_on_startup_description",
+                        cx,
+                    )),
+                )
+        };
+        let updates = updates
         .row(
             switch_row(
                 &p,
