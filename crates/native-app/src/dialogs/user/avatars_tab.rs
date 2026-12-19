@@ -16,9 +16,11 @@ use gpui::{
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
+use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::entity_dialog::entity_dialog_tab_content;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind};
+use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::page::{toolbar_segmented, SegmentOption};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
@@ -219,7 +221,7 @@ fn avatar_row(index: usize, row: &Value, endpoint: &str, cx: &App) -> AnyElement
     let image = row_image(row, endpoint);
     let target = row.clone();
 
-    let mut text_col = div().flex_1().min_w_0().overflow_hidden().child(
+    let mut name_row = div().flex().items_center().min_w_0().gap(px(4.)).child(
         div()
             .min_w_0()
             .truncate()
@@ -228,6 +230,15 @@ fn avatar_row(index: usize, row: &Value, endpoint: &str, cx: &App) -> AnyElement
             .font_weight(FontWeight::MEDIUM)
             .child(label),
     );
+    // A lock for private avatars, as the worlds tab marks private worlds.
+    if s(Some(row), "releaseStatus") == "private" {
+        name_row = name_row.child(div().flex_none().child(hint_tooltip(
+            ("avatar-private", index),
+            icon("lock", 14., p.get("muted-foreground")),
+            t("dialog.avatar.tags.private", cx),
+        )));
+    }
+    let mut text_col = div().flex_1().min_w_0().overflow_hidden().child(name_row);
     if let Some(subtitle) = subtitle {
         text_col = text_col.child(
             div()

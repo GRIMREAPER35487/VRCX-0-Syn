@@ -742,7 +742,13 @@ fn header(si: usize, view: &SessionView, ctx: &Ctx, cx: &mut App) -> AnyElement 
         .border_b_1()
         .border_color(p.get("border"))
         .child(toggle)
-        .child(div().flex_1().min_w(px(0.)).children(location))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .children(location),
+        )
         .children(remote_badge)
         .when(!friends.is_empty(), |el| {
             el.child(facepile(&id, &friends, ctx, cx))

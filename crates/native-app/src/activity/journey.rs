@@ -941,6 +941,8 @@ impl ActivityPage {
             .id(SharedString::from(format!("act-jloc-btn-{}", view.key)))
             .self_start()
             .min_w_0()
+            .max_w_full()
+            .overflow_hidden()
             .text_size(px(text::XS))
             .cursor_pointer()
             .hover(|s| s.opacity(0.85))

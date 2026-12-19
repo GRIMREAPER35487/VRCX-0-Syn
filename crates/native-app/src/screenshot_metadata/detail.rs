@@ -568,26 +568,36 @@ impl ScreenshotMetadataPage {
             };
             let world: AnyElement = if target.is_empty() {
                 div()
+                    .min_w_0()
+                    .truncate()
                     .text_size(px(text::SM))
                     .child(world_name)
                     .into_any_element()
             } else {
                 let title = world_name.clone();
-                Button::new("screenshot-detail-world", world_name)
-                    .variant(ButtonVariant::Link)
-                    .size(ButtonSize::Sm)
-                    .icon("globe")
-                    .on_click(move |_, window, cx| {
-                        open_world(
-                            WorldTarget {
-                                target: target.clone(),
-                                title: title.clone(),
-                                ..Default::default()
-                            },
-                            window,
-                            cx,
-                        );
-                    })
+                // The link button keeps its width; a box that may shrink
+                // clips a long world name at the panel edge.
+                div()
+                    .min_w_0()
+                    .max_w_full()
+                    .overflow_hidden()
+                    .child(
+                        Button::new("screenshot-detail-world", world_name)
+                            .variant(ButtonVariant::Link)
+                            .size(ButtonSize::Sm)
+                            .icon("globe")
+                            .on_click(move |_, window, cx| {
+                                open_world(
+                                    WorldTarget {
+                                        target: target.clone(),
+                                        title: title.clone(),
+                                        ..Default::default()
+                                    },
+                                    window,
+                                    cx,
+                                );
+                            }),
+                    )
                     .into_any_element()
             };
             let author: AnyElement = if m.author_id.is_empty() {

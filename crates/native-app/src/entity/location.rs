@@ -623,13 +623,20 @@ impl RenderOnce for Location {
             if self.disable_tooltip {
                 el.into_any_element()
             } else {
-                Tooltip::new(
-                    sub("age-tip"),
-                    el,
-                    t("dialog.user.info.instance_age_restricted_tooltip", cx),
-                )
-                .intent()
-                .into_any_element()
+                // The tooltip's own root does not shrink: a box that may
+                // (`min-w-0`) and clips keeps the line inside its slot.
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        Tooltip::new(
+                            sub("age-tip"),
+                            el,
+                            t("dialog.user.info.instance_age_restricted_tooltip", cx),
+                        )
+                        .intent(),
+                    )
+                    .into_any_element()
             }
         } else {
             let hl_name = if shown_hint.is_empty() {
@@ -651,7 +658,8 @@ impl RenderOnce for Location {
                         label
                             .child(
                                 div()
-                                    .flex_none()
+                                    .min_w_0()
+                                    .truncate()
                                     .text_color(color)
                                     .font_weight(weight)
                                     .child(name),
@@ -677,7 +685,8 @@ impl RenderOnce for Location {
                         label = label.child(
                             div()
                                 .id(sub("group"))
-                                .flex_none()
+                                .min_w_0()
+                                .truncate()
                                 .ml(px(2.))
                                 .cursor_pointer()
                                 .child(format!("({})", meta.group_name))
@@ -728,8 +737,12 @@ impl RenderOnce for Location {
                 || show_id
                 || meta.world_name_pending;
             let trigger: AnyElement = match tooltip_content.filter(|_| !tip_disabled) {
-                Some(content) => Tooltip::new(sub("tip"), trigger, content)
-                    .intent()
+                // See the age-restricted line: the tooltip's root does not
+                // shrink, so a box that may holds it.
+                Some(content) => div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(Tooltip::new(sub("tip"), trigger, content).intent())
                     .into_any_element(),
                 None => trigger.into_any_element(),
             };
@@ -755,6 +768,7 @@ impl RenderOnce for Location {
                 .flex()
                 .items_center()
                 .min_w_0()
+                .overflow_hidden()
                 .children(region_code_badge(sub("region"), &meta.region, cx))
                 .child(trigger)
                 .children(closed)
