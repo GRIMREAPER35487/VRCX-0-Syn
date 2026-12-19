@@ -377,6 +377,11 @@ fn world_row(index: usize, row: &Value, endpoint: &str, cx: &App) -> AnyElement 
     let p = theme(cx).palette().clone();
     let label = row_label(row);
     let private = s(Some(row), "releaseStatus") == "private";
+    // In Community Labs: VRChat tags the world `system_labs`.
+    let labs = row
+        .get("tags")
+        .and_then(Value::as_array)
+        .is_some_and(|tags| tags.iter().any(|t| t.as_str() == Some("system_labs")));
     let occupants = count_of(row, &["occupants", "userCount"]) as i64;
     let image = row_image(row, endpoint);
     let target = row.clone();
@@ -395,6 +400,12 @@ fn world_row(index: usize, row: &Value, endpoint: &str, cx: &App) -> AnyElement 
             ("world-private", index),
             icon("lock", 14., p.get("muted-foreground")),
             t("dialog.world.tags.private", cx),
+        ));
+    } else if labs {
+        name = name.child(hint_tooltip(
+            ("world-labs", index),
+            icon("flask-conical", 14., p.get("muted-foreground")),
+            t("dialog.world.tags.labs", cx),
         ));
     }
     let mut text_col = div().flex_1().min_w_0().overflow_hidden().child(name);
