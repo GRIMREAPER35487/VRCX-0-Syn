@@ -215,6 +215,37 @@ impl McpOwnContentPort for DesktopMcpOwnContentAdapter {
             Ok(worlds)
         })
     }
+
+    fn update_avatar(
+        &self,
+        avatar_id: String,
+        name: Option<String>,
+        description: Option<String>,
+    ) -> McpFuture<'_, vrcx_0_application_core::Result<serde_json::Value>> {
+        Box::pin(async move {
+            let request = vrcx_0_contracts::vrchat_requests::AvatarUpdateRequest {
+                id: avatar_id.clone(),
+                name,
+                description,
+                primary_style: None,
+                secondary_style: None,
+                tags: None,
+                release_status: None,
+            };
+            let response = self
+                .avatars
+                .save(avatar_id, request)
+                .await
+                .map_err(|error| vrcx_0_application_core::Error::Custom(error.to_string()))?;
+            if !(200..=299).contains(&response.status) {
+                return Err(vrcx_0_application_core::Error::Custom(format!(
+                    "VRChat returned HTTP {}",
+                    response.status
+                )));
+            }
+            Ok(serde_json::from_str(&response.data).unwrap_or(serde_json::Value::Null))
+        })
+    }
 }
 
 pub(crate) struct DesktopMcpMutualGraphAdapter {

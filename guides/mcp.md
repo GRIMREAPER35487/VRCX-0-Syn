@@ -79,7 +79,7 @@ from the **Connect** dialog.
 | Screenshots        | `search_screenshots`, `summarize_screenshots`                                                                                                                                                                            |
 | Favorites          | `get_favorites`, `get_vrchat_favorites`                                                                                                                                                                                  |
 | Chatbox            | `get_chatbox`                                                                                                                                                                                                            |
-| Changes things     | `set_friend_note`, `favorite_local`, `favorite_move`, `favorite_vrchat`, `send_chatbox_message`, `update_chatbox`, `set_chatbox_afk`                                                                                     |
+| Changes things     | `set_friend_note`, `favorite_local`, `favorite_move`, `favorite_vrchat`, `send_chatbox_message`, `update_chatbox`, `set_chatbox_afk`, `update_my_avatar`                                                                 |
 
 Tools that change things are marked as such, so your AI tool can ask you before
 running them.

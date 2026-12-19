@@ -20,6 +20,7 @@ impl VrcxMcpServer {
             + Self::graph_tool_router()
             + Self::invites_tool_router()
             + Self::me_tool_router()
+            + Self::me_edit_tool_router()
             + Self::presence_tool_router()
             + Self::screenshots_tool_router()
             + Self::worlds_tool_router()
@@ -81,6 +82,7 @@ mod router_tests {
                 "summarize_screenshots",
                 "summarize_social_period",
                 "update_chatbox",
+                "update_my_avatar",
             ]
         );
     }
@@ -110,6 +112,7 @@ mod router_tests {
                 "set_chatbox_afk",
                 "set_friend_note",
                 "update_chatbox",
+                "update_my_avatar",
             ]
         );
     }

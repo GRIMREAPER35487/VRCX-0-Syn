@@ -271,7 +271,8 @@
             "set_friend_note": "修改好友备注",
             "summarize_screenshots": "统计截图",
             "summarize_social_period": "汇总社交概况",
-            "update_chatbox": "修改 Chatbox 设置"
+            "update_chatbox": "修改 Chatbox 设置",
+            "update_my_avatar": "编辑我的模型"
         },
         "chart": {
             "my_playtime": "我的游玩时长",

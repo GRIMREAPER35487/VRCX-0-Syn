@@ -274,7 +274,8 @@
             "set_friend_note": "Изменение заметки о друге",
             "summarize_screenshots": "Сводка скриншотов",
             "summarize_social_period": "Сводка социальной активности",
-            "update_chatbox": "Изменить настройки Chatbox"
+            "update_chatbox": "Изменить настройки Chatbox",
+            "update_my_avatar": "Изменить мой аватар"
         },
         "chart": {
             "my_playtime": "Моё игровое время",

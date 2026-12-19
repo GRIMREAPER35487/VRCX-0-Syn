@@ -7,6 +7,7 @@ mod friends;
 mod graph;
 mod invites;
 mod me;
+mod me_edit;
 mod presence;
 mod registry;
 mod screenshots;

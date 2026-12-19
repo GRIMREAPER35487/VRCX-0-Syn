@@ -209,12 +209,17 @@ impl crate::McpChatboxPort for TestMcpChatbox {
     }
 }
 
+/// An `update_avatar` call: id, name, description.
+pub(crate) type AvatarUpdate = (String, Option<String>, Option<String>);
+
 /// The current user and their uploads, as given.
 #[derive(Default)]
 pub(crate) struct TestMcpOwnContent {
     pub(crate) user: Option<serde_json::Value>,
     pub(crate) avatars: Vec<serde_json::Value>,
     pub(crate) worlds: Vec<serde_json::Value>,
+    /// Every `update_avatar` call: id, name, description.
+    pub(crate) updates: std::sync::Mutex<Vec<AvatarUpdate>>,
 }
 
 impl crate::McpOwnContentPort for TestMcpOwnContent {
@@ -235,6 +240,31 @@ impl crate::McpOwnContentPort for TestMcpOwnContent {
     ) -> crate::McpFuture<'_, vrcx_0_application_core::Result<Vec<serde_json::Value>>> {
         let worlds = self.worlds.clone();
         Box::pin(async move { Ok(worlds) })
+    }
+
+    fn update_avatar(
+        &self,
+        avatar_id: String,
+        name: Option<String>,
+        description: Option<String>,
+    ) -> crate::McpFuture<'_, vrcx_0_application_core::Result<serde_json::Value>> {
+        self.updates
+            .lock()
+            .unwrap()
+            .push((avatar_id.clone(), name.clone(), description.clone()));
+        let mut avatar = self
+            .avatars
+            .iter()
+            .find(|a| a.get("id").and_then(serde_json::Value::as_str) == Some(avatar_id.as_str()))
+            .cloned()
+            .unwrap_or_default();
+        if let Some(name) = name {
+            avatar["name"] = serde_json::json!(name);
+        }
+        if let Some(description) = description {
+            avatar["description"] = serde_json::json!(description);
+        }
+        Box::pin(async move { Ok(avatar) })
     }
 }
 
