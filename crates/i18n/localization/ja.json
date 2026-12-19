@@ -271,7 +271,8 @@
             "set_friend_note": "フレンドのノートを編集",
             "summarize_screenshots": "スクリーンショットを集計",
             "summarize_social_period": "交流のまとめを作成",
-            "update_chatbox": "Chatbox の設定を変更"
+            "update_chatbox": "Chatbox の設定を変更",
+            "update_my_avatar": "自分のアバターを編集"
         },
         "chart": {
             "my_playtime": "自分のプレイ時間",

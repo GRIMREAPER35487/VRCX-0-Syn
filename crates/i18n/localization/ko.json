@@ -271,7 +271,8 @@
             "set_friend_note": "친구 메모 수정",
             "summarize_screenshots": "스크린샷 집계",
             "summarize_social_period": "소셜 활동 요약",
-            "update_chatbox": "Chatbox 설정 변경"
+            "update_chatbox": "Chatbox 설정 변경",
+            "update_my_avatar": "내 아바타 편집"
         },
         "chart": {
             "my_playtime": "내 플레이 시간",

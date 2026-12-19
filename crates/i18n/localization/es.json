@@ -272,7 +272,8 @@
             "set_friend_note": "Editar nota del amigo",
             "summarize_screenshots": "Resumir capturas",
             "summarize_social_period": "Resumir actividad social",
-            "update_chatbox": "Cambiar la configuración del Chatbox"
+            "update_chatbox": "Cambiar la configuración del Chatbox",
+            "update_my_avatar": "Editar mi avatar"
         },
         "chart": {
             "my_playtime": "Mi tiempo de juego",

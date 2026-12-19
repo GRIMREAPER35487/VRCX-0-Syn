@@ -274,7 +274,8 @@
             "set_friend_note": "Upravit poznámku k příteli",
             "summarize_screenshots": "Shrnout snímky",
             "summarize_social_period": "Shrnout sociální aktivitu",
-            "update_chatbox": "Změnit nastavení Chatboxu"
+            "update_chatbox": "Změnit nastavení Chatboxu",
+            "update_my_avatar": "Upravit můj avatar"
         },
         "chart": {
             "my_playtime": "Můj herní čas",

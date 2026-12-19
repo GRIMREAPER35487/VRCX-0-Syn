@@ -265,6 +265,16 @@ pub trait McpOwnContentPort: Send + Sync {
         &self,
         user_id: String,
     ) -> McpFuture<'_, vrcx_0_application_core::Result<Vec<Value>>>;
+
+    /// Saves a new name and/or description on one of the current user's
+    /// avatars (`PUT /avatars/{id}`, as the avatar details dialog does),
+    /// returning the saved avatar.
+    fn update_avatar(
+        &self,
+        avatar_id: String,
+        name: Option<String>,
+        description: Option<String>,
+    ) -> McpFuture<'_, vrcx_0_application_core::Result<Value>>;
 }
 
 pub type McpOwnContent = Arc<dyn McpOwnContentPort>;

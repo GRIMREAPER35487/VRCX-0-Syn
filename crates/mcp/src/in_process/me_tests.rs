@@ -49,6 +49,7 @@ fn own_content() -> TestMcpOwnContent {
                 "updated_at": "2026-02-01T00:00:00Z"
             }),
         ],
+        ..Default::default()
     }
 }
 
@@ -104,4 +105,98 @@ async fn my_worlds_sort_by_visits_and_match_a_name_fragment() {
     let matched = call("get_my_worlds", json!({ "query": "test" })).await;
     assert_eq!(matched["total"], 1);
     assert_eq!(matched["worlds"][0]["name"], "Test Room");
+}
+
+/// Calls `name` with writes allowed or not; returns the result (or the
+/// error text) and the `update_avatar` calls the port saw.
+async fn call_edit(
+    arguments: Value,
+    writes_allowed: bool,
+) -> (
+    Result<Value, String>,
+    Vec<crate::test_support::AvatarUpdate>,
+) {
+    let (_dir, mut runtime, _db) =
+        test_runtime_with_database("in-process-me-edit", "usr_owner").unwrap();
+    let content = Arc::new(own_content());
+    runtime.own_content = content.clone();
+    if writes_allowed {
+        runtime.caller = crate::runtime::McpCaller::Assistant;
+    }
+    let tools = spawn_in_process_tools(runtime).await.unwrap();
+    let arguments: Map<String, Value> = arguments.as_object().cloned().unwrap_or_default();
+    let outcome = tools
+        .call_tool("update_my_avatar", Some(arguments))
+        .await
+        .unwrap();
+    let result = if outcome.is_error {
+        Err(outcome.text)
+    } else {
+        Ok(outcome.structured.expect("structured tool result"))
+    };
+    let updates = content.updates.lock().unwrap().clone();
+    (result, updates)
+}
+
+#[tokio::test]
+async fn update_my_avatar_previews_by_default() {
+    let (result, updates) = call_edit(
+        json!({ "avatarId": "avtr_a", "name": "Red Fox", "description": "A fox." }),
+        true,
+    )
+    .await;
+    let out = result.unwrap();
+    assert_eq!(out["dryRun"], true);
+    assert_eq!(out["changed"], json!(["name", "description"]));
+    assert_eq!(out["before"]["name"], "Fox");
+    assert_eq!(
+        out["after"],
+        json!({ "name": "Red Fox", "description": "A fox." })
+    );
+    assert!(updates.is_empty());
+}
+
+#[tokio::test]
+async fn update_my_avatar_saves_only_what_changed() {
+    let (result, updates) = call_edit(
+        json!({ "avatarId": "avtr_a", "name": " Fox ", "description": "New", "dryRun": false }),
+        true,
+    )
+    .await;
+    let out = result.unwrap();
+    assert_eq!(out["dryRun"], false);
+    assert_eq!(out["changed"], json!(["description"]));
+    assert_eq!(out["after"]["description"], "New");
+    assert_eq!(updates, vec![("avtr_a".into(), None, Some("New".into()))]);
+}
+
+#[tokio::test]
+async fn update_my_avatar_needs_writes_enabled() {
+    let (result, updates) = call_edit(
+        json!({ "avatarId": "avtr_a", "name": "Red Fox", "dryRun": false }),
+        false,
+    )
+    .await;
+    let out = result.unwrap();
+    assert_eq!(out["dryRun"], true);
+    assert!(out["caveats"].to_string().contains("writes are disabled"));
+    assert!(updates.is_empty());
+}
+
+#[tokio::test]
+async fn update_my_avatar_refuses_other_avatars_and_blank_names() {
+    let (result, _) = call_edit(
+        json!({ "avatarId": "avtr_someone_else", "name": "Mine now", "dryRun": false }),
+        true,
+    )
+    .await;
+    assert!(result
+        .unwrap_err()
+        .contains("not one of your uploaded avatars"));
+
+    let (result, _) = call_edit(json!({ "avatarId": "avtr_a", "name": "  " }), true).await;
+    assert!(result.unwrap_err().contains("cannot be blank"));
+
+    let (result, _) = call_edit(json!({ "avatarId": "avtr_a" }), true).await;
+    assert!(result.unwrap_err().contains("needs a name"));
 }
