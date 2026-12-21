@@ -668,7 +668,7 @@ impl FeedPage {
                 page.loaded_for = Some((user, revision));
                 match result {
                     Some(Ok(rows)) => {
-                        page.set_rows(rows, true);
+                        page.set_rows(rows.rows, true);
                         page.load = Load::Ready;
                     }
                     _ => {

@@ -14,7 +14,7 @@ on:
 
 concurrency:
     group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    cancel-in-progress: true
 
 permissions:
     contents: read
@@ -96,6 +96,8 @@ jobs:
             - run: npm run rust:clippy:ci
             - run: cargo package -p vrchat-output-log --locked
             - run: cargo package -p vrchat-location --locked
+            - run: rustup target add wasm32-unknown-unknown
+            - run: cargo check -p vrchat-output-log-js --target wasm32-unknown-unknown --locked
             - uses: taiki-e/install-action@cargo-deny
             - run: npm run rust:deny
 
@@ -165,7 +167,7 @@ jobs:
                     - label: macOS
                       os: macos-latest
                       cache_key: ci-test-macos-aarch64
-                      test_packages: -p vrcx-0-host-desktop -p vrcx-0-persistence -p vrcx-0-platform -p vrcx-0-runtime-host-desktop
+                      test_packages: -p vrcx-0-host-desktop -p vrcx-0-persistence -p vrcx-0-platform -p vrcx-0-runtime-host-desktop -p vrcx-0-media -p vrcx-0-application-game
         steps:
             - uses: actions/checkout@v7
             - name: Install Linux test dependencies

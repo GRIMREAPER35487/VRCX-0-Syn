@@ -62,7 +62,7 @@ VRCX のそのほかの機能も、VRCX-0 にほぼ揃っています。
 
 #### プレイ中
 
-- **チャットボックス** — [VRCOSC](https://github.com/VolcanicArts/VRCOSC) のようなチャットボックス機能を内蔵。別アプリを立ち上げなくても、ステータスや再生中の曲を順番に表示。心拍数も、PC の Bluetooth でバンドや胸ベルトと直接つなぐだけで表示。送るメッセージの自動翻訳にも対応
+- **チャットボックス** — [VRCOSC](https://github.com/VolcanicArts/VRCOSC) のようなチャットボックス機能を内蔵。別アプリを立ち上げなくても、ステータスや再生中の曲を順番に表示。心拍数も、PC の Bluetooth でバンドや胸ベルトと直接つなぐだけで表示。Apple Watch や Galaxy Watch なども [Pulsoid](https://pulsoid.net/) 経由で使えるように（2.38.0 で対応予定）。送るメッセージの自動翻訳にも対応
 - **ワールドをサイドバーに固定** — そのワールドの公開インスタンスやフレンドの居場所をいつでも確認し、そのまま参加
 
 #### デスクトップ
@@ -139,6 +139,7 @@ VRCX-0 をインストールすると、VRCX のデータベースと設定を�
 
 - 質問・交流：[Discord](https://discord.gg/fehKP3SVPN)
 - 不具合報告・機能リクエスト：[GitHub Issues](https://github.com/Map1en/VRCX-0/issues)
+- コントリビュート：VRCX-0 はコミュニティと一緒に作っています。不具合の修正も新機能も歓迎します。詳しくは [CONTRIBUTING.md](CONTRIBUTING.md) をご覧ください
 - 開発ブログ：[blog.vrcx-0.dev](https://blog.vrcx-0.dev/ja/)
 
 ## 技術構成
@@ -148,8 +149,8 @@ VRCX-0 をインストールすると、VRCX のデータベースと設定を�
 - Rust と画面の間の IPC はすべて型付きで、TypeScript のバインディングは Rust から自動生成
 - レイヤー間の境界は CI のアーキテクチャテストで担保
 - VR オーバーレイはネイティブ描画で、OpenVR と OpenXR の両方に対応
-- VRChat ログの解析処理 [vrchat-output-log](https://crates.io/crates/vrchat-output-log) と、インスタンス位置（location）の解析処理 [vrchat-location](https://crates.io/crates/vrchat-location) を単体でも公開しており、ほかの Rust プロジェクトでも利用可能
-  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location)
+- VRChat ログの解析処理 [vrchat-output-log](https://crates.io/crates/vrchat-output-log) と、インスタンス位置（location）の解析処理 [vrchat-location](https://crates.io/crates/vrchat-location) を単体でも公開しており、ほかの Rust プロジェクトでも利用可能。ログの解析処理は npm パッケージ [vrchat-output-log](https://www.npmjs.com/package/vrchat-output-log) としても公開しており、Node.js からも利用可能
+  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location) [![vrchat-output-log on npm](https://img.shields.io/npm/v/vrchat-output-log?style=flat&label=npm%20vrchat-output-log&color=4c566a&labelColor=1f2328)](https://www.npmjs.com/package/vrchat-output-log)
 
 詳しくは [ARCHITECTURE.md](ARCHITECTURE.md)（英語）をご覧ください。
 
@@ -184,7 +185,7 @@ npm run tauri:build -- --no-sign --no-bundle
 
 VRCX-0 は GNU General Public License v3.0（GPLv3）の下で公開されています。
 
-なお、[crates/vrchat-output-log](crates/vrchat-output-log) の `vrchat-output-log` crate と [crates/vrchat-location](crates/vrchat-location) の `vrchat-location` crate は、MIT または Apache-2.0 のライセンスで別途公開しています。
+なお、[crates/vrchat-output-log](crates/vrchat-output-log) の `vrchat-output-log` crate、[crates/vrchat-location](crates/vrchat-location) の `vrchat-location` crate、[crates/vrchat-output-log-js](crates/vrchat-output-log-js) からビルドする npm パッケージ `vrchat-output-log` は、MIT または Apache-2.0 のライセンスで別途公開しています。
 
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FMap1en%2FVRCX-0.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FMap1en%2FVRCX-0?ref=badge_large)
 

@@ -56,6 +56,9 @@
         "mutual_friends_title": "Sieh, wie deine Freunde verbunden sind",
         "mutual_friends_description": "Lade gemeinsame Freunde, um die Communities in deiner Freundesliste als Karte darzustellen.",
         "load_mutual_friends": "Gemeinsame Freunde laden",
+        "mutual_friends_sharing_off_title": "Teilen gemeinsamer Freunde ist deaktiviert",
+        "mutual_friends_sharing_off_description": "Für diese Karte muss das Teilen gemeinsamer Freunde aktiviert sein. Dann sehen auch andere, welche Freunde ihr gemeinsam habt.",
+        "turn_on_mutual_friends_sharing": "Teilen aktivieren",
         "gallery_images_title": "Noch keine Bilder",
         "gallery_images_description": "Bilder, die du in VRChat hochlädst, erscheinen hier.",
         "inventory_title": "Noch keine Inventargegenstände",
@@ -892,6 +895,7 @@
         "confirm": "Einschalten",
         "close": "Schließen",
         "turn_off": "Spielentkopplung ausschalten",
+        "switch_to_account": "Zu {name} wechseln",
         "toast_on": "Spielentkopplung eingeschaltet",
         "toast_off": "Spielentkopplung ausgeschaltet",
         "toast_off_running": "Spielentkopplung ausgeschaltet · Aufzeichnung ab dem nächsten Raum",
@@ -1411,6 +1415,7 @@
         "notification_center": {
             "title": "Benachrichtigungszentrale",
             "view_more": "Mehr anzeigen",
+            "view_history": "Benachrichtigungsverlauf anzeigen",
             "mark_all_read": "Alle als gelesen markieren",
             "marking_all_read": "Wird als gelesen markiert…",
             "mark_read_failed": "Nicht mit VRChat synchronisiert",
@@ -1755,7 +1760,8 @@
                 "self": "Ich",
                 "date_range": "Zeitraum",
                 "start": "Start",
-                "end": "Ende"
+                "end": "Ende",
+                "last_seen": "Zuletzt gesehen am {date}"
             },
             "action": {
                 "open_full": "Vollständigen Instanzverlauf öffnen"
@@ -2148,7 +2154,8 @@
                 "decline": "Ablehnen",
                 "ignore": "Ignorieren",
                 "delete_log": "Benachrichtigung löschen",
-                "decline_with_message": "Mit Nachricht ablehnen"
+                "decline_with_message": "Mit Nachricht ablehnen",
+                "open_moderation": "Moderation öffnen"
             },
             "filters": {
                 "requestInvite": "Einladung anfragen",
@@ -3089,6 +3096,9 @@
                 "heart_rate": {
                     "title": "Herzfrequenz",
                     "connect": "Verbinden",
+                    "source": "Quelle",
+                    "source_bluetooth": "Bluetooth",
+                    "source_pulsoid": "Pulsoid",
                     "off": "Nicht verbunden",
                     "unavailable": "Kein Bluetooth gefunden oder Bluetooth ist aus",
                     "waiting": "Warte auf {device} …",
@@ -3097,12 +3107,25 @@
                     "no_reading": "Verbunden mit {device} · kein Messwert",
                     "incompatible": "Dieses Gerät liefert keine Herzfrequenz. Verbinde erneut, um ein anderes zu wählen.",
                     "permission_denied": "Der Bluetooth-Zugriff ist blockiert. Erlaube ihn in den Systemeinstellungen und verbinde dann erneut.",
+                    "pulsoid_unauthorized": "Deine Pulsoid-Anmeldung ist nicht mehr gültig. Melde dich erneut an.",
                     "device": "Herzfrequenzgerät",
                     "hint": "Füge {variable} in eine Statuszeile ein, um die Herzfrequenz in der Chatbox anzuzeigen.",
                     "save_failed": "Herzfrequenz-Einstellungen konnten nicht gespeichert werden.",
                     "send_parameters": "An Avatar-Parameter senden",
                     "send_parameters_hint": "Standardmäßig werden HR und isHRBeat (Pulsoid und viele Booth-Prefabs) sowie VRCOSC/Heartrate von VRCOSC gesendet. Nur solange „An VRChat senden“ an ist.",
                     "devices": "Funktioniert mit Standard-Bluetooth-Herzfrequenzgeräten: Brustgurte und Armbänder, Garmin, COROS, Huawei, Amazfit, Xiaomi Smart Band 10 und mehr. Schalte am Gerät die Herzfrequenzübertragung ein. Manche Geräte verbinden sich nur mit einem Gerät gleichzeitig, deine Handy-App kann sich dann trennen.",
+                    "pulsoid_devices": "Liest deine Herzfrequenz über Pulsoid. Alle Geräte, die mit der Pulsoid-App funktionieren, gehen auch hier, darunter Apple Watch und Galaxy Watch. Lass Pulsoid geöffnet, damit es deine Herzfrequenz sendet.",
+                    "pulsoid_account": "Pulsoid-Konto",
+                    "pulsoid_sign_in": "Bei Pulsoid anmelden",
+                    "pulsoid_sign_in_again": "Erneut anmelden",
+                    "pulsoid_sign_in_hint": "Melde dich an und erlaube den Zugriff im Browser. Danach verbindet sich die Herzfrequenz automatisch.",
+                    "pulsoid_signed_in_hint": "Angemeldet. Melde dich erneut an, um das Konto zu wechseln.",
+                    "pulsoid_signing_in": "Erlaube den Zugriff auf der Pulsoid-Seite in deinem Browser …",
+                    "pulsoid_sign_in_denied": "Der Zugriff auf Pulsoid wurde nicht erlaubt.",
+                    "pulsoid_sign_in_expired": "Die Pulsoid-Anmeldung ist abgelaufen. Versuch es noch einmal.",
+                    "pulsoid_sign_in_failed": "Anmeldung bei Pulsoid fehlgeschlagen.",
+                    "pulsoid_open_again": "Seite erneut öffnen",
+                    "pulsoid_sign_out": "Abmelden",
                     "parameters": {
                         "title": "Avatar-Parameter",
                         "description": "Lege fest, an welche Avatar-Parameter die Herzfrequenz gesendet wird. Trenne mehrere Namen mit Kommas; leere Felder werden nicht gesendet.",
@@ -4753,6 +4776,7 @@
             "run_error_failed": "Die App konnte nicht gestartet werden.",
             "stop_locked_steam": "Von Steam gestartet; VRCX-0 kann sie nicht schließen.",
             "stop_locked_admin": "Läuft als Administrator; VRCX-0 kann sie nicht schließen.",
+            "stop_locked_macos_app": "Von macOS geöffnet; VRCX-0 kann sie nicht schließen.",
             "remove_app": "App entfernen",
             "remove_confirm": "{name} aus dem App-Launcher entfernen?",
             "name_required": "Name ist erforderlich",
@@ -4899,6 +4923,7 @@
                 "instance_age_restricted": "Eingeschränkt",
                 "instance_age_restricted_tooltip": "In einer altersbeschränkten Instanz",
                 "show_mutual_friends": "Gemeinsame Freunde anzeigen",
+                "show_age_verification": "Altersverifizierung anzeigen",
                 "show_discord_connections": "Discord-Verbindungen anzeigen"
             },
             "groups": {
@@ -5063,6 +5088,7 @@
                 "avatar_cloning_setting_updated": "Avatar-Klon-Einstellung aktualisiert",
                 "booping_setting_updated": "Boop-Einstellung aktualisiert",
                 "shared_connections_setting_updated": "Einstellung für geteilte Verbindungen aktualisiert",
+                "age_verification_setting_updated": "Einstellung zur Altersverifizierung aktualisiert",
                 "discord_connections_setting_updated": "Discord-Verbindungseinstellung aktualisiert",
                 "report_sent": "Meldung gesendet",
                 "profile_details_updated": "Profildetails aktualisiert",
@@ -5105,6 +5131,7 @@
                 "failed_to_update_avatar_cloning_setting": "Einstellung für Avatar-Klonen konnte nicht aktualisiert werden",
                 "failed_to_update_booping_setting": "Booping-Einstellung konnte nicht aktualisiert werden",
                 "failed_to_update_shared_connections_setting": "Einstellung für geteilte Verbindungen konnte nicht aktualisiert werden",
+                "failed_to_update_age_verification_setting": "Einstellung zur Altersverifizierung konnte nicht aktualisiert werden",
                 "failed_to_update_discord_connections_setting": "Discord-Verbindungseinstellung konnte nicht aktualisiert werden",
                 "failed_to_update_badge": "Abzeichen konnte nicht aktualisiert werden",
                 "failed_to_unfriend_user": "Nutzer konnte nicht entfreundet werden",
@@ -5303,6 +5330,8 @@
                 "copy_vrcx_url": "Link zum Teilen kopieren",
                 "youtube_preview": "YouTube-Vorschau",
                 "author_tags": "Autoren-Tags",
+                "ai_tags": "KI-Tags",
+                "ai_disclosure": "Hinweis zur KI-Nutzung",
                 "players": "Spieler",
                 "favorites": "Favoriten",
                 "visits": "Besuche",
@@ -5937,6 +5966,8 @@
             "pronouns_placeholder": "Bitte gib deine Pronomen ein"
         },
         "new_instance": {
+            "details": "Instanzdetails",
+            "details_empty": "Nicht festgelegt",
             "header": "Neue Instanz",
             "access_type": "Zugriffstyp",
             "access_type_public": "Öffentlich",
@@ -6660,6 +6691,9 @@
             "filter_type": "Filtertyp",
             "date_range": "Zeitraum",
             "clear_user_filter": "Benutzerfilter entfernen",
+            "clear_moderator_filter": "Moderatorfilter entfernen",
+            "filter_moderator": "Moderator",
+            "show_moderator_actions": "Nur Aktionen von {value} anzeigen",
             "group_history": "Gruppenverlauf anzeigen",
             "members": "Mitglieder",
             "bans": "Bans",
@@ -7322,7 +7356,7 @@
             "message_updated": "Einladungsnachricht aktualisiert"
         },
         "launch": {
-            "invalid_path": "Ungültiger Pfad. Bitte wähle den VRChat-Installationsordner oder dessen launch.exe-Datei aus."
+            "invalid_path": "Ungültiger Pfad. Bitte wähle {{file}} oder den Ordner aus, der die Datei enthält."
         },
         "gallery": {
             "uploaded": "Galeriebild hochgeladen",
@@ -7915,7 +7949,10 @@
                 "select_a_group_title": "Select a group",
                 "select_a_group_description": "Choose a group from the list to manage members, bans, invites, and join requests.",
                 "moderator_hint": "You have moderation access in this group",
-                "member_online_count": "{members} members · {online} online"
+                "member_online_count": "{members} members · {online} online",
+                "join_request_count": "Offene Beitrittsanfragen: {value}",
+                "refresh_join_request_counts": "Anzahl der Beitrittsanfragen aktualisieren",
+                "feedback_hint": "Viele dieser Werkzeuge gehen auf Vorschläge von Moderatoren zurück. Wenn dir etwas fehlt oder dich ausbremst, sag uns Bescheid."
             }
         }
     },

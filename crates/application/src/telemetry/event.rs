@@ -11,6 +11,9 @@ pub enum TelemetryClientEvent {
         route: String,
         duration_ms: u32,
     },
+    OverlayChange {
+        overlay: Option<String>,
+    },
     ToolOpen {
         tool: String,
     },
@@ -23,6 +26,7 @@ pub enum TelemetryClientEvent {
         route: String,
         dialog: Option<String>,
         duration_ms: u32,
+        script_ms: u32,
     },
     SlowCommand {
         command: String,

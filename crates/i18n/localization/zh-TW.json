@@ -56,6 +56,9 @@
         "mutual_friends_title": "看看你的好友彼此如何相連",
         "mutual_friends_description": "載入共同好友後，就能用關係圖查看好友清單中的不同圈子。",
         "load_mutual_friends": "載入共同好友",
+        "mutual_friends_sharing_off_title": "共同好友分享已關閉",
+        "mutual_friends_sharing_off_description": "關係圖需要開啟共同好友分享。開啟後，其他人也能看到你們的共同好友。",
+        "turn_on_mutual_friends_sharing": "開啟分享",
         "gallery_images_title": "這裡還沒有圖片",
         "gallery_images_description": "你上傳到 VRChat 的圖片會顯示在這裡。",
         "inventory_title": "庫存裡還沒有內容",
@@ -891,6 +894,7 @@
         "confirm": "開啟",
         "close": "收起",
         "turn_off": "關閉隔離模式",
+        "switch_to_account": "切換至 {name}",
         "toast_on": "已開啟隔離模式",
         "toast_off": "已關閉隔離模式",
         "toast_off_running": "已關閉隔離模式 · 下次進房起恢復記錄",
@@ -1408,6 +1412,7 @@
         "notification_center": {
             "title": "通知中心",
             "view_more": "查看更多",
+            "view_history": "查看通知紀錄",
             "mark_all_read": "全部標記已讀",
             "marking_all_read": "正在標記已讀…",
             "mark_read_failed": "未能同步到 VRChat",
@@ -1752,7 +1757,8 @@
                 "self": "自己",
                 "date_range": "日期範圍",
                 "start": "開始",
-                "end": "結束"
+                "end": "結束",
+                "last_seen": "最近見到：{date}"
             },
             "action": {
                 "open_full": "開啟完整房間歷史"
@@ -2142,7 +2148,8 @@
                 "decline": "拒絕",
                 "ignore": "忽略",
                 "delete_log": "刪除通知",
-                "decline_with_message": "拒絕並附上訊息"
+                "decline_with_message": "拒絕並附上訊息",
+                "open_moderation": "開啟群組管理"
             },
             "filters": {
                 "requestInvite": "請求邀請",
@@ -3085,6 +3092,9 @@
                 "heart_rate": {
                     "title": "心率",
                     "connect": "連接",
+                    "source": "心率來源",
+                    "source_bluetooth": "藍牙",
+                    "source_pulsoid": "Pulsoid",
                     "off": "未連接",
                     "unavailable": "未偵測到藍牙，或藍牙已關閉",
                     "waiting": "正在等待 {device}…",
@@ -3093,12 +3103,25 @@
                     "no_reading": "已連接 {device} · 沒有讀數",
                     "incompatible": "此裝置不提供心率，重新連接即可換一台裝置",
                     "permission_denied": "藍牙權限遭拒，請在系統設定中允許後重新連接",
+                    "pulsoid_unauthorized": "Pulsoid 登入已失效，請重新登入",
                     "device": "心率裝置",
                     "hint": "要在 Chatbox 中顯示心率，請在狀態行中插入 {variable}。",
                     "save_failed": "無法儲存心率設定。",
                     "send_parameters": "傳送到模型參數",
                     "send_parameters_hint": "預設傳送 HR、isHRBeat（Pulsoid 與 Booth 上的多數預製件）以及 VRCOSC 的 VRCOSC/Heartrate 系列。僅在「送到 VRChat」開啟時傳送。",
                     "devices": "支援標準藍牙心率裝置，如心率帶、臂帶、Garmin、COROS、華為、Amazfit、小米手環 10 等，需在裝置上開啟心率廣播。部分裝置只能連接一台，手機 App 可能會中斷連線。",
+                    "pulsoid_devices": "透過 Pulsoid 讀取心率，Pulsoid App 支援的裝置都能使用，包括 Apple Watch 和 Galaxy Watch。請保持 Pulsoid 開啟並持續傳送心率。",
+                    "pulsoid_account": "Pulsoid 帳號",
+                    "pulsoid_sign_in": "登入 Pulsoid",
+                    "pulsoid_sign_in_again": "重新登入",
+                    "pulsoid_sign_in_hint": "登入後在瀏覽器中允許存取，之後會自動連線心率。",
+                    "pulsoid_signed_in_hint": "已登入，重新登入可切換帳號。",
+                    "pulsoid_signing_in": "請在瀏覽器的 Pulsoid 頁面上允許存取…",
+                    "pulsoid_sign_in_denied": "未允許存取 Pulsoid",
+                    "pulsoid_sign_in_expired": "Pulsoid 登入已逾時，請重試",
+                    "pulsoid_sign_in_failed": "無法登入 Pulsoid",
+                    "pulsoid_open_again": "重新開啟頁面",
+                    "pulsoid_sign_out": "登出",
                     "parameters": {
                         "title": "模型參數",
                         "description": "設定心率要傳送到哪些模型參數。多個名稱以逗號分隔，留空則不傳送。",
@@ -3620,6 +3643,8 @@
                         "notification_filters": "桌面通知篩選器",
                         "desktop_notification_while_afk": "在 AFK 時顯示桌面通知",
                         "notification_sound": "通知音",
+                        "queue_ready_sound_follows_notification_sound": "房間排隊就緒提示音跟隨通知音",
+                        "queue_ready_sound_follows_notification_sound_description": "關閉後，房間排隊就緒的通知一律播放專屬提示音。",
                         "friend_icons": "顯示好友頭像"
                     },
                     "desktop_widget": {
@@ -4745,6 +4770,7 @@
             "run_error_failed": "無法啟動應用程式。",
             "stop_locked_steam": "由 Steam 啟動，VRCX-0 無法關閉。",
             "stop_locked_admin": "以系統管理員身分執行，VRCX-0 無法關閉。",
+            "stop_locked_macos_app": "由 macOS 開啟，VRCX-0 無法關閉。",
             "remove_app": "移除應用程式",
             "remove_confirm": "從應用程式啟動器中移除 {name}？",
             "name_required": "請輸入名稱",
@@ -4891,6 +4917,7 @@
                 "instance_age_restricted": "年齡限制",
                 "instance_age_restricted_tooltip": "在有年齡限制的房間中",
                 "show_mutual_friends": "顯示共同好友",
+                "show_age_verification": "顯示年齡驗證",
                 "show_discord_connections": "顯示 Discord 連結"
             },
             "groups": {
@@ -5055,6 +5082,7 @@
                 "avatar_cloning_setting_updated": "角色複製設定已更新",
                 "booping_setting_updated": "戳戳設定已更新",
                 "shared_connections_setting_updated": "共享連線設定已更新",
+                "age_verification_setting_updated": "年齡驗證設定已更新",
                 "discord_connections_setting_updated": "Discord 連線設定已更新",
                 "report_sent": "檢舉已傳送",
                 "profile_details_updated": "個人資料詳細資訊已更新",
@@ -5097,6 +5125,7 @@
                 "failed_to_update_avatar_cloning_setting": "更新角色複製設定失敗",
                 "failed_to_update_booping_setting": "更新戳戳設定失敗",
                 "failed_to_update_shared_connections_setting": "更新共享連線設定失敗",
+                "failed_to_update_age_verification_setting": "更新年齡驗證設定失敗",
                 "failed_to_update_discord_connections_setting": "更新 Discord 連線設定失敗",
                 "failed_to_update_badge": "更新徽章失敗",
                 "failed_to_unfriend_user": "解除用戶的好友關係失敗",
@@ -5295,6 +5324,8 @@
                 "copy_vrcx_url": "複製分享連結",
                 "youtube_preview": "YouTube 預覽",
                 "author_tags": "作者標籤",
+                "ai_tags": "AI 標籤",
+                "ai_disclosure": "AI 說明",
                 "players": "用戶人數",
                 "favorites": "收藏次數",
                 "visits": "總拜訪次數",
@@ -5964,6 +5995,8 @@
             "pronouns_placeholder": "請輸入你的代稱"
         },
         "new_instance": {
+            "details": "房間資訊",
+            "details_empty": "未設定",
             "header": "新房間",
             "access_type": "房間種類",
             "access_type_public": "公開",
@@ -6339,6 +6372,54 @@
             "upload": "上傳圖片"
         },
         "screenshot_metadata": {
+            "backfill": {
+                "title": "補全在場玩家",
+                "description": "用本機遊戲紀錄，為沒有玩家名單的照片補上名單。",
+                "progress": "第 {current} 步，共 {total} 步",
+                "setup_title": "選擇照片",
+                "setup_description": "依拍攝時間比對遊戲紀錄。確認之前不會變更任何檔案。",
+                "folder": "資料夾",
+                "browse": "瀏覽…",
+                "main": "主要截圖目錄",
+                "external": "外部資料夾",
+                "subfolders": "包含子資料夾",
+                "subfolders_hint": "同時檢查這個資料夾裡的子資料夾。",
+                "cloud": "雲端目錄處理很慢，可能遺漏檔案或中途中斷，建議使用本機目錄。",
+                "account": "拍攝帳號",
+                "author": "沒有作者資訊的照片會用這個帳號查詢紀錄，並記為這個帳號拍攝。",
+                "author_single": "沒有作者資訊的照片會記為 {name} 拍攝。",
+                "none": "沒有可用的本機帳號。",
+                "check": "檢查照片",
+                "checking": "正在檢查…",
+                "checking_label": "已檢查",
+                "review_ready_other": "可以補全 {count} 張照片",
+                "review_none": "沒有需要補全的照片",
+                "review_checked_other": "共檢查了 {count} 張照片。",
+                "skipped": "已略過",
+                "noHistory": "該時間沒有遊戲紀錄",
+                "missingTime": "無法確定拍攝時間",
+                "hasPlayers": "已有玩家名單",
+                "unknownAuthor": "拍攝帳號不在這台電腦上",
+                "unsupported": "不是 PNG 圖片",
+                "damaged": "中繼資料損壞或無法讀取",
+                "historyHint": "只有拍攝時 VRCX 正在執行，或匯入過原版 VRCX 的歷史，才有紀錄可查。",
+                "privacy": "這會修改原始 PNG 檔案。日後分享原檔時，也會分享在場玩家資訊。",
+                "write_other": "補全 {count} 張照片",
+                "writing_title": "正在補全",
+                "writing_description": "每張照片處理完立即儲存。停止後，已補全的照片會保留。",
+                "writing_label": "已處理",
+                "stop": "停止",
+                "cancelling": "處理完目前這張後停止…",
+                "done_title_other": "已補全 {count} 張照片",
+                "done_none": "沒有補全任何照片",
+                "done_description": "截圖庫會自動重新整理。",
+                "failed": "補全失敗",
+                "remaining": "停止後未處理",
+                "back": "返回",
+                "cancel": "取消",
+                "close": "關閉",
+                "inferred": "根據歷史紀錄推測"
+            },
             "header": "螢幕截圖",
             "drag": "將螢幕截圖拖曳到這裡",
             "browse": "瀏覽",
@@ -6701,6 +6782,9 @@
             "filter_type": "過濾類型",
             "date_range": "日期範圍",
             "clear_user_filter": "清除使用者篩選",
+            "clear_moderator_filter": "清除管理員篩選",
+            "filter_moderator": "管理員",
+            "show_moderator_actions": "只看 {value} 的操作",
             "group_history": "查看群組紀錄",
             "members": "成員",
             "bans": "封鎖",
@@ -7363,7 +7447,7 @@
             "message_updated": "邀請訊息已更新"
         },
         "launch": {
-            "invalid_path": "路徑無效。請選擇 VRChat 的安裝資料夾或其中的 launch.exe 檔案。"
+            "invalid_path": "路徑無效。請選擇 {{file}} 或其所在的資料夾。"
         },
         "gallery": {
             "uploaded": "相簿圖片已上傳",
@@ -7985,7 +8069,10 @@
                 "select_a_group_title": "選擇群組",
                 "select_a_group_description": "從列表中選擇一個群組，以管理成員、停權、邀請與加入申請。",
                 "moderator_hint": "你在此群組擁有管理權限",
-                "member_online_count": "{members} 名成員 · 線上 {online}"
+                "member_online_count": "{members} 名成員 · 線上 {online}",
+                "join_request_count": "待處理的加入請求：{value}",
+                "refresh_join_request_counts": "重新整理加入請求數量",
+                "feedback_hint": "群組管理的不少功能來自管理員的建議。缺什麼或哪裡不順手，歡迎告訴我們。"
             }
         }
     },
