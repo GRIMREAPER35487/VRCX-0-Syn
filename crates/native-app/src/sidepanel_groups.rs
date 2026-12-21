@@ -404,7 +404,7 @@ impl GroupsTab {
 
     /// `virtualRows`.
     fn build_rows(&self, query: &str, cx: &mut Context<Self>) -> Vec<GRow> {
-        let query = query.trim().to_lowercase();
+        let query = crate::roster::normalize_query(query);
         let session = self.session.clone();
         let (instances, order, status, error, age_visible) = {
             let s = session.read(cx);
@@ -437,7 +437,9 @@ impl GroupsTab {
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| group_name(by_id.get(id).and_then(|r| r.first()), id))
         };
-        let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+        let matches = |name: &str| {
+            query.is_empty() || crate::confusables::to_search_key(name).contains(&query)
+        };
 
         let mut collections = Vec::new();
         for collection in &self.saved {

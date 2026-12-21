@@ -17,10 +17,11 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use serde_json::Value;
 use vrcx_0_application::game::{InstanceLaunchInput, InstanceLaunchMode, InstanceLaunchOutcome};
-use vrcx_0_application::social::VrchatGroupUserGroupsInput;
+use vrcx_0_application::social::UserGroupsOverviewInput;
 use vrcx_0_contracts::vrchat_requests::{InstanceCreateRequest, InstanceCreateType};
 use vrcx_0_native_kit::components::{
-    Button, ButtonSize, ButtonVariant, Checkbox, Expandable, SelectTrigger, Tabs,
+    icon, tab_stop_with, Activate, Button, ButtonSize, ButtonVariant, Checkbox, Expandable, Ring,
+    SelectTrigger, Tabs,
 };
 use vrcx_0_native_kit::forms::{field, field_description, field_row, label};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -28,12 +29,13 @@ use vrcx_0_native_kit::input::{input_state, text_area, text_input, textarea_stat
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem, Select};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css_size, px};
-use vrcx_0_native_kit::theme::{radius_lg, text, theme};
+use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::instance_model::{
     api_group_access_type, api_minimum_avatar_performance, api_region, api_type,
-    build_created_details, build_defaults, build_legacy_created, create_entries, draft_entries,
-    group_label, group_options, language_items, normalize_display_name,
+    build_created_details, build_defaults, build_legacy_created, can_create_group_instance,
+    create_entries, details_summary, draft_entries, group_label, instance_group_options,
+    is_instance_creatable_group, language_items, normalize_display_name,
     normalize_minimum_avatar_performance, option_label, option_translation, parse_role_ids,
     pick_option_ids, prepend_display_name_preset, resolve_after_create, resolve_instance_location,
     AfterCreate, Created, Fallback, Form, GroupOption, OptionKind, Seed, Stored, DESCRIPTION_MAX,
@@ -93,9 +95,14 @@ pub(super) fn begin(
     if world_id.is_empty() || !idle {
         return;
     }
-    let (backend, user_id, game_running) = {
+    let (backend, user_id, endpoint, game_running) = {
         let s = session.read(cx);
-        (s.backend.clone(), s.user_id.to_string(), s.game_running)
+        (
+            s.backend.clone(),
+            s.user_id.to_string(),
+            s.endpoint.clone(),
+            s.game_running,
+        )
     };
     let Some(backend) = backend else {
         return;
@@ -105,7 +112,7 @@ pub(super) fn begin(
     let uid = user_id.clone();
     cx.spawn(async move |cx| {
         let loaded = backend
-            .call_async(move |h| async move { load(h, uid).await })
+            .call_async(move |h| async move { load(h, uid, endpoint).await })
             .await;
         cx.update(|cx| {
             let Some(loaded) = loaded else {
@@ -180,6 +187,7 @@ fn string_array(raw: &str) -> Vec<String> {
 async fn load(
     h: std::sync::Arc<vrcx_0_runtime_host_desktop::DesktopRuntimeHostState>,
     user_id: String,
+    endpoint: String,
 ) -> Loaded {
     let stored = Stored {
         access_type: h.config_string("instanceDialogAccessType", "public"),
@@ -202,18 +210,14 @@ async fn load(
     let groups = if user_id.is_empty() {
         Vec::new()
     } else {
-        match h
-            .groups()
-            .user_groups(VrchatGroupUserGroupsInput { user_id })
+        h.groups()
+            .user_groups_overview(UserGroupsOverviewInput {
+                current_user_id: user_id,
+                endpoint,
+            })
             .await
-        {
-            Ok(response) => response_json(&response, "groups")
-                .ok()
-                .and_then(|j| j.as_array().cloned())
-                .map(|rows| group_options(&rows))
-                .unwrap_or_default(),
-            Err(_) => Vec::new(),
-        }
+            .map(instance_group_options)
+            .unwrap_or_default()
     };
     // `loadInstanceCreateOptions`.
     let options = h
@@ -266,6 +270,9 @@ pub(super) struct NewInstanceDialog {
     config: Option<Value>,
     /// `legacySeed`.
     seed: String,
+    /// Whether the Instance Details section is open (collapsed on each open
+    /// and on a tab change, as the web's `Collapsible`).
+    details_open: bool,
     display_name: Entity<InputState>,
     description: Entity<TextareaState>,
     role_ids: Entity<InputState>,
@@ -386,6 +393,7 @@ impl NewInstanceDialog {
             groups: init.groups,
             config: init.config,
             seed: random_seed(),
+            details_open: false,
             display_name,
             description,
             role_ids,
@@ -409,6 +417,7 @@ impl NewInstanceDialog {
 
     fn set_tab(&mut self, legacy: bool, cx: &mut Context<Self>) {
         self.form.legacy = legacy;
+        self.details_open = false;
         LEGACY_TAB.store(legacy, Ordering::Relaxed);
         self.changed(cx);
     }
@@ -460,6 +469,18 @@ impl NewInstanceDialog {
         self.changed(cx);
     }
 
+    /// `selectedGroup`: the chosen group, when it is one of the loaded ones.
+    fn selected_group(&self) -> Option<&GroupOption> {
+        self.groups.iter().find(|g| g.id == self.form.group_id)
+    }
+
+    /// A group instance whose access type the chosen group does not let us
+    /// create.
+    fn create_blocked(&self) -> bool {
+        self.form.access_type == "group"
+            && !can_create_group_instance(self.selected_group(), &self.form.group_access_type)
+    }
+
     /// The legacy tab's computed instance (`legacyCreated`).
     fn legacy_created(&self) -> Option<Created> {
         (self.form.legacy && !self.world_id.is_empty())
@@ -468,7 +489,7 @@ impl NewInstanceDialog {
 
     /// The Create button: `commitDisplayNamePreset`, then `createWorldInstance`.
     fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.form.legacy || self.submitting(cx) {
+        if self.form.legacy || self.submitting(cx) || self.create_blocked() {
             return;
         }
         let name = normalize_display_name(&self.form.display_name);
@@ -1272,31 +1293,42 @@ pub(crate) fn multi_select(
 }
 
 impl NewInstanceDialog {
-    /// `renderGroupPicker`.
+    /// `renderGroupPicker`. The Normal tab lists only the groups we can
+    /// create an instance in (`normalGroupOptions`), the Legacy tab all of
+    /// them; the chosen group is listed either way.
     fn group_picker(
         &self,
         this: &Entity<Self>,
         id: &'static str,
+        creatable_only: bool,
         width: f32,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let mut options: Vec<GroupOption> = self.groups.clone();
+        let mut options: Vec<GroupOption> = self
+            .groups
+            .iter()
+            .filter(|g| !creatable_only || is_instance_creatable_group(g))
+            .cloned()
+            .collect();
         if !self.form.group_id.is_empty() && !options.iter().any(|g| g.id == self.form.group_id) {
-            options.insert(
-                0,
-                GroupOption {
+            // `currentGroupOption`.
+            let current = self
+                .selected_group()
+                .cloned()
+                .unwrap_or_else(|| GroupOption {
                     id: self.form.group_id.clone(),
                     name: if self.form.group_name.is_empty() {
                         self.form.group_id.clone()
                     } else {
                         self.form.group_name.clone()
                     },
-                },
-            );
+                    ..GroupOption::default()
+                });
+            options.insert(0, current);
         }
-        if options.is_empty() {
+        if self.groups.is_empty() && self.form.group_id.is_empty() {
             return text_input(&self.group_input, Some(width), false, window, cx)
                 .into_any_element();
         }
@@ -1353,86 +1385,382 @@ impl NewInstanceDialog {
             .into_any_element()
     }
 
-    /// The Normal tab.
-    fn normal_tab(
+    /// The access segmented control (`TabsList`, six columns from `@xl`,
+    /// else three).
+    fn access_control(
         &self,
         this: &Entity<Self>,
-        col: f32,
+        width: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let th = theme(cx);
+        let p = th.palette().clone();
+        let active_bg = p.get(if th.is_dark() { "input" } else { "background" });
+        let columns = if width >= 576. { 6 } else { 3 };
+        let mut items: Vec<AnyElement> = Vec::new();
+        for (i, (value, key)) in ACCESS_TYPES.into_iter().enumerate() {
+            let active = self.form.access_type == value;
+            let pick = {
+                let this = this.clone();
+                move |cx: &mut App| {
+                    this.update(cx, |d, cx| {
+                        d.form.access_type = value.to_string();
+                        d.changed(cx);
+                    })
+                }
+            };
+            let activate: Activate = {
+                let pick = pick.clone();
+                std::rc::Rc::new(move |_, cx| pick(cx))
+            };
+            let focus = window
+                .use_keyed_state(("new-instance-access-focus", i), cx, |_, cx| {
+                    cx.focus_handle().tab_stop(true)
+                })
+                .read(cx)
+                .clone();
+            let hover_fg = p.get("muted-foreground");
+            let mut item = div()
+                .id(("new-instance-access", i))
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .justify_center()
+                .h(px(30.))
+                .px(px(9.))
+                .rounded(radius_md())
+                .border_1()
+                .border_color(gpui::transparent_black())
+                .text_size(px(text::SM))
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .child(div().min_w_0().truncate().child(t(key, cx)))
+                .on_click(move |_, _, cx| pick(cx));
+            item = if active {
+                item.bg(active_bg).text_color(p.get("foreground"))
+            } else {
+                item.text_color(p.get("muted-foreground/72"))
+                    .hover(move |s| s.text_color(hover_fg))
+            };
+            let item = tab_stop_with(
+                item,
+                focus,
+                Ring::Inset(p.get("ring")),
+                radius_md(),
+                Some(activate),
+                window,
+            );
+            items.push(item.into_any_element());
+        }
+        let mut rows = div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p(px(2.))
+            .rounded(radius_lg())
+            .bg(p.get("state-pressed-surface"));
+        let mut items = items.into_iter().peekable();
+        while items.peek().is_some() {
+            let row: Vec<AnyElement> = items.by_ref().take(columns).collect();
+            rows = rows.child(div().flex().gap(px(2.)).children(row));
+        }
+        rows.into_any_element()
+    }
+
+    /// The bordered group options, shown for group access.
+    fn group_box(
+        &self,
+        this: &Entity<Self>,
+        inner: f32,
+        wide: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let f = &self.form;
+        // The box's padding and border.
+        let content = inner - 34.;
+        let col = if wide { (content - 24.) / 2. } else { content };
+        let cell = |el: AnyElement| div().w(px(col)).child(el).into_any_element();
+
+        let access_labels: Vec<SharedString> =
+            GROUP_ACCESS_TYPES.iter().map(|(_, k)| t(k, cx)).collect();
+        let access_selected = GROUP_ACCESS_TYPES
+            .iter()
+            .position(|(v, _)| *v == f.group_access_type)
+            .unwrap_or(0);
+        let selected_group = self.selected_group();
+        let forbidden: Vec<usize> = GROUP_ACCESS_TYPES
+            .iter()
+            .enumerate()
+            .filter(|(_, (v, _))| !can_create_group_instance(selected_group, v))
+            .map(|(i, _)| i)
+            .collect();
+        let group_access = {
+            let this = this.clone();
+            field()
+                .child(label(t("dialog.new_instance.group_access_type", cx), cx))
+                .child(
+                    Select::new(
+                        "new-instance-group-access",
+                        access_labels,
+                        access_selected,
+                        col,
+                    )
+                    .disabled_options(forbidden)
+                    .on_change(move |i, _, cx| {
+                        if let Some((v, _)) = GROUP_ACCESS_TYPES.get(i) {
+                            this.update(cx, |d, cx| {
+                                d.form.group_access_type = v.to_string();
+                                d.changed(cx);
+                            })
+                        }
+                    }),
+                )
+                .into_any_element()
+        };
+        let performance = {
+            let this = this.clone();
+            select_field(
+                "new-instance-performance",
+                t("dialog.new_instance.minimum_avatar_performance", cx),
+                &PERFORMANCE,
+                if f.minimum_avatar_performance.is_empty() {
+                    "none"
+                } else {
+                    &f.minimum_avatar_performance
+                },
+                col,
+                move |v, _, cx| {
+                    this.update(cx, |d, cx| {
+                        d.form.minimum_avatar_performance =
+                            normalize_minimum_avatar_performance(if v == "none" { "" } else { v })
+                                .to_string();
+                        d.changed(cx);
+                    })
+                },
+                cx,
+            )
+        };
+
+        let mut cells: Vec<AnyElement> = vec![
+            cell(
+                field()
+                    .child(label(t("dialog.new_instance.group_id", cx), cx))
+                    .child(self.group_picker(this, "new-instance-group", true, col, window, cx))
+                    .into_any_element(),
+            ),
+            cell(group_access),
+            cell(performance),
+        ];
+        if f.group_access_type == "members" {
+            cells.push(cell(
+                field()
+                    .child(label(t("dialog.world.label.role_ids", cx), cx))
+                    .child(text_input(&self.role_ids, Some(col), false, window, cx))
+                    .into_any_element(),
+            ));
+        }
+        let queue = self.checkbox(
+            "new-instance-queue",
+            t("dialog.world.label.queue_enabled", cx),
+            f.queue_enabled,
+            {
+                let this = this.clone();
+                move |on, _, cx| {
+                    this.update(cx, |d, cx| {
+                        d.form.queue_enabled = on;
+                        d.changed(cx);
+                    })
+                }
+            },
+            false,
+            cx,
+        );
+        let age_gate = self.checkbox(
+            "new-instance-age-gate",
+            t("dialog.world.label.age_gate", cx),
+            f.age_gate,
+            {
+                let this = this.clone();
+                move |on, _, cx| {
+                    this.update(cx, |d, cx| {
+                        d.form.age_gate = on;
+                        d.changed(cx);
+                    })
+                }
+            },
+            false,
+            cx,
+        );
+        cells.push(
+            div()
+                .w(px(content))
+                .flex()
+                .flex_wrap()
+                .gap_x(px(24.))
+                .gap_y(px(8.))
+                .child(queue)
+                .child(age_gate)
+                .into_any_element(),
+        );
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_x(px(24.))
+            .gap_y(px(16.))
+            .p(px(16.))
+            .rounded(radius_lg())
+            .border_1()
+            .border_color(p.get("border"))
+            .children(cells)
+            .into_any_element()
+    }
+
+    /// The collapsed Instance Details: description, category, languages and
+    /// vibes behind a one-line summary.
+    fn details_section(
+        &self,
+        this: &Entity<Self>,
+        inner: f32,
+        wide: bool,
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
         let p = theme(cx).palette().clone();
         let submitting = self.submitting(cx);
-        let width = col;
         let f = &self.form;
-        let cell = |el: AnyElement| div().w(px(col)).child(el).into_any_element();
-        let patch = |apply: fn(&mut Form, &str)| {
+        let col = if wide { (inner - 24.) / 2. } else { inner };
+        let lang_items = language_items(self.config.as_ref(), &f.languages);
+        let vibe_items: Vec<(String, String)> = self
+            .options
+            .as_ref()
+            .map(|o| {
+                o.vibes
+                    .iter()
+                    .map(|(id, name)| {
+                        (
+                            id.clone(),
+                            option_label(name, OptionKind::Vibe, translate_or_empty(cx)),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let label_of = |items: &[(String, String)], key: &String| {
+            items
+                .iter()
+                .find(|(k, _)| k == key)
+                .map(|(_, l)| l.clone())
+                .unwrap_or_else(|| key.clone())
+        };
+        let summary = details_summary(
+            self.options.as_ref().and_then(|o| {
+                o.categories
+                    .iter()
+                    .find(|(id, _)| *id == f.category_id)
+                    .map(|(_, name)| {
+                        option_label(name, OptionKind::Category, translate_or_empty(cx))
+                    })
+            }),
+            f.languages
+                .iter()
+                .map(|k| label_of(&lang_items, k))
+                .collect(),
+            f.vibe_ids
+                .iter()
+                .map(|id| label_of(&vibe_items, id))
+                .collect(),
+            &f.description,
+        );
+        let summary: SharedString = if summary.is_empty() {
+            t("dialog.new_instance.details_empty", cx)
+        } else {
+            summary.into()
+        };
+
+        let open = self.details_open;
+        let toggle = {
             let this = this.clone();
-            move |v: &'static str, _: &mut Window, cx: &mut App| {
+            move |cx: &mut App| {
                 this.update(cx, |d, cx| {
-                    apply(&mut d.form, v);
-                    d.changed(cx);
+                    d.details_open = !d.details_open;
+                    cx.notify();
                 })
             }
         };
-
-        let access = select_field(
-            "new-instance-access",
-            t("dialog.world.label.access", cx),
-            &ACCESS_TYPES,
-            &f.access_type,
-            width,
-            patch(|f, v| f.access_type = v.to_string()),
-            cx,
-        );
-
-        // The instance name with its presets.
-        let presets = &f.display_name_presets;
-        let name_input = {
-            let mut input = text_input(&self.display_name, Some(width), submitting, window, cx);
-            if !presets.is_empty() {
-                let entries: Vec<MenuEntry> = presets
-                    .iter()
-                    .map(|name| {
-                        let (this, name) = (this.clone(), name.clone());
-                        MenuItem::new(name.clone())
-                            .on_select(move |window, cx| {
-                                this.update(cx, |d, cx| {
-                                    // `selectDisplayNamePreset`.
-                                    d.form.display_name_presets = prepend_display_name_preset(
-                                        &d.form.display_name_presets,
-                                        &name,
-                                    );
-                                    d.form.display_name = name.clone();
-                                    d.display_name
-                                        .update(cx, |s, cx| s.set_value(name.clone(), window, cx));
-                                    save_preset(&d.session, name.clone(), cx);
-                                    d.changed(cx);
-                                })
-                            })
-                            .into()
-                    })
-                    .collect();
-                input = input.suffix(
-                    DropdownMenu::new(
-                        "new-instance-presets",
-                        Button::new("new-instance-presets-trigger", "")
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconXs)
-                            .icon("chevron-down"),
-                    )
-                    .entries(entries)
-                    .align(Align::Start)
-                    .width(320.)
-                    .max_height(256.),
-                );
-            }
-            input
+        let activate: Activate = {
+            let toggle = toggle.clone();
+            std::rc::Rc::new(move |_, cx| toggle(cx))
         };
-        let name_field = field()
-            .child(label(t("dialog.new_instance.display_name", cx), cx))
-            .child(name_input)
-            .into_any_element();
+        let focus = window
+            .use_keyed_state("new-instance-details-focus", cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            })
+            .read(cx)
+            .clone();
+        let hover_bg = p.get("state-hover-surface");
+        let trigger = div()
+            .id("new-instance-details")
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(8.))
+            .px(px(8.))
+            .py(px(8.))
+            .rounded(radius_lg())
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg))
+            .child(
+                icon(
+                    if open {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    16.,
+                    p.get("muted-foreground"),
+                )
+                .flex_none(),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(text::SM))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(t("dialog.new_instance.details", cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(text::XS))
+                    .text_color(p.get("muted-foreground"))
+                    .child(summary),
+            )
+            .on_click(move |_, _, cx| toggle(cx));
+        let trigger = tab_stop_with(
+            trigger,
+            focus,
+            Ring::Inset(p.get("ring")),
+            radius_lg(),
+            Some(activate),
+            window,
+        );
+        let section = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .pt(px(8.))
+            .border_t_1()
+            .border_color(p.get("border"))
+            .child(trigger);
+        if !open {
+            return section.into_any_element();
+        }
 
         let description = field()
             .child(counted_label(
@@ -1482,7 +1810,6 @@ impl NewInstanceDialog {
                     .into_any_element()
             });
 
-        let lang_items = language_items(self.config.as_ref(), &f.languages);
         let languages = multi_select(
             "new-instance-languages",
             t("dialog.user.label.languages", cx),
@@ -1497,7 +1824,7 @@ impl NewInstanceDialog {
             f.languages.clone(),
             LANGUAGE_LIMIT,
             submitting,
-            width,
+            col,
             {
                 let this = this.clone();
                 move |next, cx| {
@@ -1509,27 +1836,17 @@ impl NewInstanceDialog {
             },
             cx,
         );
-        let vibes = self.options.as_ref().map(|o| {
-            let items: Vec<(String, String)> = o
-                .vibes
-                .iter()
-                .map(|(id, name)| {
-                    (
-                        id.clone(),
-                        option_label(name, OptionKind::Vibe, translate_or_empty(cx)),
-                    )
-                })
-                .collect();
+        let vibes = self.options.as_ref().map(|_| {
             multi_select(
                 "new-instance-vibes",
                 t("dialog.new_instance.vibes", cx),
                 t("dialog.new_instance.vibes_placeholder", cx),
                 Some(t("dialog.new_instance.vibes_hint", cx)),
-                items,
+                vibe_items,
                 f.vibe_ids.clone(),
                 VIBE_LIMIT,
                 submitting,
-                width,
+                col,
                 {
                     let this = this.clone();
                     move |next, cx| {
@@ -1542,135 +1859,139 @@ impl NewInstanceDialog {
                 cx,
             )
         });
+        let cell = |el: AnyElement| div().w(px(col)).child(el).into_any_element();
 
-        let region = select_field(
-            "new-instance-region",
-            t("dialog.new_instance.region", cx),
-            &REGIONS,
-            &f.region,
-            width,
-            patch(|f, v| f.region = v.to_string()),
-            cx,
-        );
-
-        let mut lower: Vec<AnyElement> = vec![cell(region)];
-        if f.access_type == "group" {
-            lower.push(cell(
-                field()
-                    .child(label(t("dialog.new_instance.group_id", cx), cx))
-                    .child(self.group_picker(this, "new-instance-group", width, window, cx))
-                    .into_any_element(),
-            ));
-            lower.push(cell(select_field(
-                "new-instance-performance",
-                t("dialog.new_instance.minimum_avatar_performance", cx),
-                &PERFORMANCE,
-                if f.minimum_avatar_performance.is_empty() {
-                    "none"
-                } else {
-                    &f.minimum_avatar_performance
-                },
-                width,
-                patch(|f, v| {
-                    f.minimum_avatar_performance =
-                        normalize_minimum_avatar_performance(if v == "none" { "" } else { v })
-                            .to_string()
-                }),
-                cx,
-            )));
-            lower.push(cell(select_field(
-                "new-instance-group-access",
-                t("dialog.new_instance.group_access_type", cx),
-                &GROUP_ACCESS_TYPES,
-                &f.group_access_type,
-                width,
-                patch(|f, v| f.group_access_type = v.to_string()),
-                cx,
-            )));
-            if f.group_access_type == "members" {
-                lower.push(cell(
-                    field()
-                        .child(label(t("dialog.world.label.role_ids", cx), cx))
-                        .child(text_input(&self.role_ids, Some(width), false, window, cx))
-                        .into_any_element(),
-                ));
-            }
-            lower.push(cell(
+        section
+            .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(8.))
-                    .child(self.checkbox(
-                        "new-instance-queue",
-                        t("dialog.world.label.queue_enabled", cx),
-                        f.queue_enabled,
-                        {
-                            let this = this.clone();
-                            move |on, _, cx| {
+                    .gap(px(16.))
+                    .pt(px(8.))
+                    .child(description)
+                    .children(categories)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_x(px(24.))
+                            .gap_y(px(16.))
+                            .child(cell(languages))
+                            .children(vibes.map(cell)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// The Normal tab: access, the group options, the name and region, then
+    /// the collapsed details.
+    fn normal_tab(
+        &self,
+        this: &Entity<Self>,
+        inner: f32,
+        wide: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyElement {
+        let submitting = self.submitting(cx);
+        let f = &self.form;
+        // `sm:grid-cols-[minmax(0,1fr)_14rem]`.
+        let (name_width, region_width) = if wide {
+            (inner - 24. - 224., 224.)
+        } else {
+            (inner, inner)
+        };
+
+        let access = field()
+            .child(label(t("dialog.world.label.access", cx), cx))
+            .child(self.access_control(this, inner, window, cx))
+            .into_any_element();
+        let group =
+            (f.access_type == "group").then(|| self.group_box(this, inner, wide, window, cx));
+
+        // The instance name with its presets.
+        let presets = &f.display_name_presets;
+        let name_input = {
+            let mut input =
+                text_input(&self.display_name, Some(name_width), submitting, window, cx);
+            if !presets.is_empty() {
+                let entries: Vec<MenuEntry> = presets
+                    .iter()
+                    .map(|name| {
+                        let (this, name) = (this.clone(), name.clone());
+                        MenuItem::new(name.clone())
+                            .on_select(move |window, cx| {
                                 this.update(cx, |d, cx| {
-                                    d.form.queue_enabled = on;
+                                    // `selectDisplayNamePreset`.
+                                    d.form.display_name_presets = prepend_display_name_preset(
+                                        &d.form.display_name_presets,
+                                        &name,
+                                    );
+                                    d.form.display_name = name.clone();
+                                    d.display_name
+                                        .update(cx, |s, cx| s.set_value(name.clone(), window, cx));
+                                    save_preset(&d.session, name.clone(), cx);
                                     d.changed(cx);
                                 })
-                            }
-                        },
-                        false,
-                        cx,
-                    ))
-                    .child(self.checkbox(
-                        "new-instance-age-gate",
-                        t("dialog.world.label.age_gate", cx),
-                        f.age_gate,
-                        {
-                            let this = this.clone();
-                            move |on, _, cx| {
-                                this.update(cx, |d, cx| {
-                                    d.form.age_gate = on;
-                                    d.changed(cx);
-                                })
-                            }
-                        },
-                        false,
-                        cx,
-                    ))
-                    .into_any_element(),
-            ));
-        }
+                            })
+                            .into()
+                    })
+                    .collect();
+                input = input.suffix(
+                    DropdownMenu::new(
+                        "new-instance-presets",
+                        Button::new("new-instance-presets-trigger", "")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::IconXs)
+                            .icon("chevron-down"),
+                    )
+                    .entries(entries)
+                    .align(Align::Start)
+                    .width(320.)
+                    .max_height(256.),
+                );
+            }
+            input
+        };
+        let name_field = field()
+            .child(label(t("dialog.new_instance.display_name", cx), cx))
+            .child(name_input)
+            .into_any_element();
+
+        let region = {
+            let this = this.clone();
+            select_field(
+                "new-instance-region",
+                t("dialog.new_instance.region", cx),
+                &REGIONS,
+                &f.region,
+                region_width,
+                move |v, _, cx| {
+                    this.update(cx, |d, cx| {
+                        d.form.region = v.to_string();
+                        d.changed(cx);
+                    })
+                },
+                cx,
+            )
+        };
 
         div()
             .flex()
             .flex_col()
             .gap(px(16.))
+            .child(access)
+            .children(group)
             .child(
                 div()
                     .flex()
                     .flex_wrap()
                     .gap_x(px(24.))
                     .gap_y(px(16.))
-                    .child(cell(access))
-                    .child(cell(name_field)),
+                    .child(div().w(px(name_width)).child(name_field))
+                    .child(div().w(px(region_width)).child(region)),
             )
-            .child(description)
-            .children(categories)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x(px(24.))
-                    .gap_y(px(16.))
-                    .child(cell(languages))
-                    .children(vibes.map(cell)),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_x(px(24.))
-                    .gap_y(px(16.))
-                    .pt(px(16.))
-                    .border_t_1()
-                    .border_color(p.get("border"))
-                    .children(lower),
-            )
+            .child(self.details_section(this, inner, wide, window, cx))
             .into_any_element()
     }
 
@@ -1741,7 +2062,7 @@ impl NewInstanceDialog {
             col.push(
                 field()
                     .child(label(t("dialog.new_instance.group_id", cx), cx))
-                    .child(self.group_picker(this, "legacy-group", width, window, cx))
+                    .child(self.group_picker(this, "legacy-group", false, width, window, cx))
                     .into_any_element(),
             );
             col.push(select_field(
@@ -1833,11 +2154,6 @@ impl Render for NewInstanceDialog {
         // The padding and border of the dialog surface.
         let inner = dialog - 34.;
         let wide = vw >= 640.;
-        let col = if wide && !self.form.legacy {
-            (inner - 24.) / 2.
-        } else {
-            inner
-        };
 
         let title_key = match self.after {
             AfterCreate::OpenInGame => "dialog.world.actions.new_instance_and_open_ingame",
@@ -1864,7 +2180,7 @@ impl Render for NewInstanceDialog {
         let body = if self.form.legacy {
             self.legacy_tab(&this, inner, window, cx)
         } else {
-            self.normal_tab(&this, col, window, cx)
+            self.normal_tab(&this, inner, wide, window, cx)
         };
         div()
             .flex()
@@ -1891,10 +2207,11 @@ impl Render for NewInstanceDialog {
 
 /// `DialogFooter`.
 fn footer_bar(dialog: &Entity<NewInstanceDialog>, cx: &App) -> AnyElement {
-    let (legacy, submitting, game_running, self_invite_label, created, user_id) = {
+    let (legacy, blocked, submitting, game_running, self_invite_label, created, user_id) = {
         let d = dialog.read(cx);
         (
             d.form.legacy,
+            d.create_blocked(),
             d.submitting(cx),
             d.session.read(cx).game_running,
             d.after == AfterCreate::SelfInvite,
@@ -1999,7 +2316,7 @@ fn footer_bar(dialog: &Entity<NewInstanceDialog>, cx: &App) -> AnyElement {
         )
         .size(ButtonSize::Sm)
         .loading(submitting)
-        .disabled(submitting || legacy)
+        .disabled(submitting || legacy || blocked)
         .on_click(move |_, window, cx| submit.update(cx, |d, cx| d.submit(window, cx))),
     )
     .into_any_element()

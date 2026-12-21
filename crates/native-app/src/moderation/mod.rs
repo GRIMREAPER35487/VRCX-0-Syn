@@ -30,6 +30,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
+use crate::confusables::to_search_key;
 use crate::entity::actions;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs;
@@ -119,12 +120,12 @@ impl ModerationRow {
 
 /// `matchesModerationSearch`.
 fn matches_search(row: &ModerationRow, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
+    let query = to_search_key(query.trim());
     if query.is_empty() {
         return true;
     }
-    row.source_display_name.to_lowercase().contains(&query)
-        || row.target_display_name.to_lowercase().contains(&query)
+    to_search_key(&row.source_display_name).contains(&query)
+        || to_search_key(&row.target_display_name).contains(&query)
 }
 
 /// `normalizeModerationSelectedTypes`.

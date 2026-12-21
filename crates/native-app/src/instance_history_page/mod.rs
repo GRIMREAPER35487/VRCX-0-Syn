@@ -28,6 +28,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
+use vrcx_0_contracts::social_aggregates::ResolvedUserRow;
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_native_kit::calendar::{CalendarState, Selection};
 use vrcx_0_native_kit::components::{spinner_sized, Button, ButtonSize, ButtonVariant};
@@ -67,6 +68,10 @@ const BAR_WIDTH_KEY: &str = "VRCX_0_InstanceActivityBarWidth";
 const DEFAULT_BAR_WIDTH: f32 = 25.;
 /// `CHART_LOADING_INDICATOR_DELAY_MS`.
 const CHART_LOADING_DELAY: Duration = Duration::from_millis(150);
+/// `SEEN_PLAYER_SEARCH_DELAY_MS`.
+const SEEN_PLAYER_SEARCH_DELAY: Duration = Duration::from_millis(250);
+/// `SEEN_PLAYER_SEARCH_LIMIT`.
+const SEEN_PLAYER_SEARCH_LIMIT: i64 = 25;
 
 /// `LoadStatus`.
 #[derive(Clone, Debug, PartialEq)]
@@ -135,6 +140,14 @@ pub struct InstanceHistoryPage {
     query: String,
     target_search: Entity<InputState>,
     target_query: String,
+    /// `seenPlayerQuery`: the picker's text once typing pauses.
+    seen_query: String,
+    /// The players the game log last found (`seenPlayersQuery.data`) and the
+    /// account they belong to.
+    seen_players: (String, Vec<ResolvedUserRow>),
+    seen_generation: u64,
+    /// `pickedSeenPlayer`: the id and name of the row last picked.
+    picked_player: Option<(String, String)>,
     range: RangeState,
     sort_key: SortKey,
     sort_desc: bool,
@@ -224,6 +237,7 @@ impl InstanceHistoryPage {
                 |this, input, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::Change) {
                         this.target_query = input.read(cx).value().to_string();
+                        this.search_seen_players(cx);
                         cx.notify();
                     }
                 },
@@ -237,6 +251,10 @@ impl InstanceHistoryPage {
             query: String::new(),
             target_search,
             target_query: String::new(),
+            seen_query: String::new(),
+            seen_players: (String::new(), Vec::new()),
+            seen_generation: 0,
+            picked_player: None,
             range: RangeState::none(),
             sort_key: SortKey::Date,
             sort_desc: true,
@@ -300,6 +318,52 @@ impl InstanceHistoryPage {
             self.pending_visit = request.visit.filter(|(location, _)| !location.is_empty());
         }
         cx.notify();
+    }
+
+    // ------------------------------------------------------------ Players
+
+    /// `seenPlayersQuery` (`appSeenPlayersSearch`): players met in the game
+    /// log, searched once the typing pauses. The previous results stay until
+    /// the new ones arrive (`keepPreviousData`).
+    fn search_seen_players(&mut self, cx: &mut Context<Self>) {
+        self.seen_generation += 1;
+        let generation = self.seen_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(SEEN_PLAYER_SEARCH_DELAY)
+                .await;
+            let Ok(Some((backend, owner, query))) = this.update(cx, |s, cx| {
+                if s.seen_generation != generation {
+                    return None;
+                }
+                s.seen_query = s.target_query.trim().to_string();
+                cx.notify();
+                if s.seen_query.is_empty() {
+                    return None;
+                }
+                let session = s.session.read(cx);
+                let owner = session.user_id.trim().to_string();
+                Some((session.backend.clone()?, owner, s.seen_query.clone()))
+            }) else {
+                return;
+            };
+            let rows = backend
+                .call(move |h| {
+                    h.local_data()
+                        .seen_players_search(query, SEEN_PLAYER_SEARCH_LIMIT)
+                        .map_err(|error| tracing::warn!("seen players search failed: {error}"))
+                        .unwrap_or_default()
+                })
+                .await
+                .unwrap_or_default();
+            let _ = this.update(cx, |s, cx| {
+                if s.seen_generation == generation {
+                    s.seen_players = (owner, rows);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     // ------------------------------------------------------------ Settings

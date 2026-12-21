@@ -211,7 +211,8 @@ impl FeedWidget {
                 }
                 match result {
                     Some(Ok(out)) => {
-                        widget.rows = out.rows;
+                        // Live entries come on top of `max_rows`.
+                        widget.rows = out.rows.into_iter().take(MAX_ROWS as usize).collect();
                         widget.load = Load::Ready;
                         widget.detail.clear();
                     }

@@ -5,6 +5,7 @@
 //! and the spoken language options of `userLanguage.ts`).
 
 use serde_json::Value;
+use vrcx_0_application::social::UserGroupsOverviewOutput;
 use vrcx_0_contracts::vrchat_requests::{
     InstanceCreateGroupAccessType, InstanceCreateMinimumAvatarPerformance, InstanceCreateRegion,
     InstanceCreateType,
@@ -427,35 +428,83 @@ pub(super) fn normalize_seed(seed: Option<&Seed>) -> Seed {
     }
 }
 
-/// `InstanceGroupOption`: id and name.
-#[derive(Clone, Debug, PartialEq)]
+/// `InstanceGroupOption`.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct GroupOption {
     pub id: String,
     pub name: String,
-}
-
-/// `groupOptionId`.
-pub(super) fn group_option_id(group: &Value) -> String {
-    first([text(Some(group), "groupId"), text(Some(group), "id")])
+    pub privacy: Option<String>,
+    /// `None` when unknown (the permission request failed).
+    pub permissions: Option<Vec<String>>,
 }
 
 /// `groupLabel`.
 pub(super) fn group_label(group: &GroupOption) -> String {
-    first([group.name.clone(), group.id.clone()])
+    first([group.name.trim().to_string(), group.id.clone()])
 }
 
-/// `loadNewInstanceGroups`: the groups with an id, by name.
-pub(super) fn group_options(groups: &[Value]) -> Vec<GroupOption> {
-    let mut options: Vec<GroupOption> = groups
-        .iter()
-        .filter(|g| !group_option_id(g).is_empty())
+/// `instanceGroupOptions`: the overview's groups (already by name), without
+/// permissions when they could not be read, so nothing is filtered.
+pub(super) fn instance_group_options(overview: UserGroupsOverviewOutput) -> Vec<GroupOption> {
+    let degraded = overview.permissions_degraded;
+    overview
+        .groups
+        .into_iter()
         .map(|g| GroupOption {
-            id: group_option_id(g),
-            name: first([text(Some(g), "name"), text(Some(g), "displayName")]),
+            id: g.group_id,
+            name: g.name,
+            privacy: g.privacy,
+            permissions: (!degraded).then_some(g.permissions),
         })
-        .collect();
-    options.sort_by_key(|o| o.name.to_lowercase());
-    options
+        .collect()
+}
+
+/// `canCreateGroupInstance`; `None` is an unknown group.
+pub(super) fn can_create_group_instance(group: Option<&GroupOption>, access_type: &str) -> bool {
+    let Some(group) = group else {
+        return true;
+    };
+    if access_type == "public" && group.privacy.as_deref() == Some("private") {
+        return false;
+    }
+    let Some(permissions) = group.permissions.as_ref() else {
+        return true;
+    };
+    // `GROUP_INSTANCE_CREATE_PERMISSIONS`.
+    let needed = match access_type {
+        "members" => "group-instance-open-create",
+        "plus" => "group-instance-plus-create",
+        "public" => "group-instance-public-create",
+        _ => "",
+    };
+    permissions.iter().any(|p| p == "*" || p == needed)
+}
+
+/// `isInstanceCreatableGroup`.
+pub(super) fn is_instance_creatable_group(group: &GroupOption) -> bool {
+    ["members", "plus", "public"]
+        .iter()
+        .any(|access| can_create_group_instance(Some(group), access))
+}
+
+/// `detailsSummary`: the set values of the collapsed details on one line,
+/// empty when nothing is set.
+pub(super) fn details_summary(
+    category: Option<String>,
+    languages: Vec<String>,
+    vibes: Vec<String>,
+    description: &str,
+) -> String {
+    // The web's span collapses the description's line breaks.
+    let description = description.split_whitespace().collect::<Vec<_>>().join(" ");
+    category
+        .into_iter()
+        .chain(languages)
+        .chain(vibes)
+        .chain(std::iter::once(description))
+        .filter(|v| !v.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
 }
 
 // ------------------------------------------------------------ Display names
@@ -1185,17 +1234,79 @@ mod tests {
         );
     }
 
+    fn group(privacy: Option<&str>, permissions: Option<&[&str]>) -> GroupOption {
+        GroupOption {
+            id: "grp_1".into(),
+            name: "One".into(),
+            privacy: privacy.map(str::to_string),
+            permissions: permissions.map(|p| p.iter().map(|s| s.to_string()).collect()),
+        }
+    }
+
     #[test]
-    fn groups_are_listed_by_name() {
-        let groups = vec![
-            json!({"id": "grp_b", "name": "Beta"}),
-            json!({"groupId": "grp_a", "name": "alpha"}),
-            json!({"name": "no id"}),
-        ];
-        let options = group_options(&groups);
-        assert_eq!(options.len(), 2);
-        assert_eq!(options[0].id, "grp_a");
-        assert_eq!(group_label(&options[1]), "Beta");
+    fn each_access_type_needs_its_create_permission() {
+        let plus = group(None, Some(&["group-instance-plus-create"]));
+        assert!(can_create_group_instance(Some(&plus), "plus"));
+        assert!(!can_create_group_instance(Some(&plus), "members"));
+        assert!(!can_create_group_instance(Some(&plus), "public"));
+        let all = group(None, Some(&["*"]));
+        for access in ["members", "plus", "public"] {
+            assert!(can_create_group_instance(Some(&all), access));
+        }
+        let private = group(Some("private"), Some(&["*"]));
+        assert!(!can_create_group_instance(Some(&private), "public"));
+        assert!(can_create_group_instance(Some(&private), "plus"));
+        assert!(can_create_group_instance(
+            Some(&group(None, None)),
+            "public"
+        ));
+        assert!(can_create_group_instance(None, "members"));
+        assert!(!is_instance_creatable_group(&group(
+            None,
+            Some(&["group-members-manage"])
+        )));
+        assert!(is_instance_creatable_group(&group(
+            None,
+            Some(&["group-instance-open-create"])
+        )));
+    }
+
+    #[test]
+    fn group_options_drop_permissions_when_they_are_degraded() {
+        let overview = |permissions_degraded| UserGroupsOverviewOutput {
+            current_user_id: "usr_self".into(),
+            groups: vec![vrcx_0_application::social::UserGroupsOverviewGroup {
+                group_id: "grp_1".into(),
+                name: "One".into(),
+                short_code: None,
+                icon_url: None,
+                member_count: None,
+                privacy: Some("default".into()),
+                permissions: vec!["group-members-manage".into()],
+            }],
+            permissions_degraded,
+        };
+        assert_eq!(
+            instance_group_options(overview(false)),
+            [group(Some("default"), Some(&["group-members-manage"]))]
+        );
+        let degraded = instance_group_options(overview(true));
+        assert_eq!(degraded[0].permissions, None);
+        assert!(is_instance_creatable_group(&degraded[0]));
+    }
+
+    #[test]
+    fn the_details_summary_joins_the_set_values() {
+        assert_eq!(
+            details_summary(
+                Some("Watch Party".into()),
+                vec!["English (ENG)".into()],
+                vec!["Chill".into()],
+                " Bring\nsnacks ",
+            ),
+            "Watch Party \u{b7} English (ENG) \u{b7} Chill \u{b7} Bring snacks"
+        );
+        assert_eq!(details_summary(None, Vec::new(), Vec::new(), "  "), "");
     }
 
     #[test]
@@ -1219,6 +1330,7 @@ mod tests {
         let groups = vec![GroupOption {
             id: "grp_a".into(),
             name: "Alpha".into(),
+            ..GroupOption::default()
         }];
         let form = build_defaults(&stored, None, &groups, Some(&options), "usr_me");
         assert_eq!(form.access_type, "friends");

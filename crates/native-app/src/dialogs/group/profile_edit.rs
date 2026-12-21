@@ -22,16 +22,14 @@ use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::scale::{css, css_size, px};
 use vrcx_0_native_kit::theme::{text, theme};
 
+use super::limits::{fetch_config, group_config_limits};
 use super::{actions, strings, GroupDialog};
 use crate::dialogs::host;
 use crate::dialogs::settings_integration_ui::{field, footer, header};
-use crate::dialogs::world::{language_items, multi_select, normalize_language_keys};
+use crate::dialogs::world::{language_items, multi_select};
 use crate::session::Session;
 
 const ID: &str = "group-profile-edit-dialog";
-
-/// `PROFILE_LIST_LIMIT`.
-const LIST_LIMIT: usize = 3;
 
 /// `GROUP_JOIN_STATES`.
 const JOIN_STATES: [&str; 4] = ["open", "request", "invite", "closed"];
@@ -63,11 +61,22 @@ fn text_of(group: &Value, key: &str) -> String {
         .to_string()
 }
 
-/// A string array field, cut to `PROFILE_LIST_LIMIT`.
-fn capped_strings(group: &Value, key: &str) -> Vec<String> {
-    let mut values = strings(Some(group), key);
-    values.truncate(LIST_LIMIT);
-    values
+/// `normalizeProfileLanguageKeys(values, limit)`: distinct keys without the
+/// `language_` prefix, `limit` at most.
+fn language_keys(values: &[String], limit: usize) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    for value in values {
+        let lower = value.trim().to_lowercase();
+        let key = lower.strip_prefix("language_").unwrap_or(&lower);
+        if key.is_empty() || keys.iter().any(|k| k == key) {
+            continue;
+        }
+        keys.push(key.to_string());
+        if keys.len() >= limit {
+            break;
+        }
+    }
+    keys
 }
 
 /// `groupProfileUpdateFromGroup`: `None` when the group's join state is
@@ -83,9 +92,9 @@ pub(super) fn draft_from_group(group: &Value) -> Option<Draft> {
         short_code: text_of(group, "shortCode"),
         description: text_of(group, "description"),
         join_state,
-        languages: capped_strings(group, "languages"),
+        languages: strings(Some(group), "languages"),
         rules: text_of(group, "rules"),
-        links: capped_strings(group, "links"),
+        links: strings(Some(group), "links"),
         icon_id: non_empty("iconId"),
         banner_id: non_empty("bannerId"),
         allow_group_join_prompt: group.get("allowGroupJoinPrompt") == Some(&Value::Bool(true)),
@@ -319,15 +328,7 @@ impl ProfileDialog {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let config = backend
-                .call_async(|h| async move {
-                    match h.vrchat_config().get().await {
-                        Ok(response) => serde_json::from_str::<Value>(&response.data).ok(),
-                        Err(_) => None,
-                    }
-                })
-                .await
-                .flatten();
+            let config = backend.call_async(fetch_config).await.flatten();
             let _ = this.update(cx, |d, cx| {
                 d.config = config;
                 cx.notify();
@@ -396,7 +397,7 @@ impl ProfileDialog {
 
     /// `ProfileLinksField`'s `onChange` for an added row.
     fn add_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.links.len() >= LIST_LIMIT {
+        if self.links.len() >= group_config_limits(self.config.as_ref()).links {
             return;
         }
         let state = input_state(
@@ -472,6 +473,10 @@ impl Render for ProfileDialog {
             .text_color(p.get("muted-foreground"))
             .child(t("dialog.group.edit.short_code_hint", cx));
 
+        let limits = group_config_limits(self.config.as_ref());
+        let language_limit = limits.languages;
+        let link_limit = limits.links;
+
         // `ProfileLanguagesField`.
         let language_options = language_items(self.config.as_ref(), &self.languages);
         let languages = multi_select(
@@ -486,14 +491,14 @@ impl Render for ProfileDialog {
             }),
             language_options,
             self.languages.clone(),
-            LIST_LIMIT,
+            language_limit,
             saving,
             inner,
             {
                 let this = this.clone();
                 move |next, cx| {
                     this.update(cx, |d, cx| {
-                        d.languages = normalize_language_keys(&next);
+                        d.languages = language_keys(&next, language_limit);
                         cx.notify();
                     })
                 }
@@ -529,7 +534,7 @@ impl Render for ProfileDialog {
                     .into_any_element()
             })
             .collect();
-        let add_link = (link_count < LIST_LIMIT).then(|| {
+        let add_link = (link_count < link_limit).then(|| {
             let this = this.clone();
             Button::new(
                 "group-profile-link-add",
@@ -561,7 +566,7 @@ impl Render for ProfileDialog {
                                 div()
                                     .text_size(px(text::XS))
                                     .text_color(p.get("muted-foreground"))
-                                    .child(format!("{link_count}/{LIST_LIMIT}")),
+                                    .child(format!("{link_count}/{link_limit}")),
                             )
                             .children(add_link),
                     ),
@@ -691,14 +696,21 @@ mod tests {
     }
 
     #[test]
-    fn the_draft_comes_from_the_group_and_caps_the_lists() {
+    fn the_draft_comes_from_the_group_with_whole_lists() {
         let draft = draft_from_group(&group()).unwrap();
         assert_eq!(draft.name, "Group");
-        assert_eq!(draft.languages, vec!["eng", "jpn", "kor"]);
-        assert_eq!(draft.links.len(), 3);
+        assert_eq!(draft.languages, vec!["eng", "jpn", "kor", "fra"]);
+        assert_eq!(draft.links.len(), 4);
         assert_eq!(draft.icon_id.as_deref(), Some("file_icon"));
         assert_eq!(draft.banner_id, None);
         assert!(draft.allow_group_join_prompt);
+    }
+
+    #[test]
+    fn language_keys_are_distinct_and_limited() {
+        let values = ["Language_ENG", "eng", " jpn ", "", "kor"].map(String::from);
+        assert_eq!(language_keys(&values, 2), ["eng", "jpn"]);
+        assert_eq!(language_keys(&values, 5), ["eng", "jpn", "kor"]);
     }
 
     #[test]

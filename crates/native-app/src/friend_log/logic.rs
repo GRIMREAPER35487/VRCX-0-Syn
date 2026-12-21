@@ -10,6 +10,7 @@ use crate::game_log::rows::{resolve_page_size, sanitize_page_sizes};
 use chrono::{Local, NaiveDate, TimeZone};
 use vrcx_0_contracts::friend_log::FriendLogHistoryOutput;
 
+use crate::confusables::to_search_key;
 use crate::entity::format::parse_rfc3339_ms as parse_ms;
 
 /// `FRIEND_LOG_TYPES` (`domain/friends/friendLog`), in menu order.
@@ -165,12 +166,12 @@ pub fn excluded_types(hide_unfriends: bool, selected: &[String]) -> Vec<String> 
 /// The rows the committed search keeps (`orderedRows`): the resolved name
 /// contains the query. In search mode they come newest first.
 pub fn ordered_rows(rows: &[FriendLogRow], query: &str, search_mode: bool) -> Vec<FriendLogRow> {
-    let query = query.trim().to_lowercase();
+    let query = to_search_key(query.trim());
     let mut out: Vec<FriendLogRow> = if query.is_empty() {
         rows.to_vec()
     } else {
         rows.iter()
-            .filter(|r| r.resolved.to_lowercase().contains(&query))
+            .filter(|r| to_search_key(&r.resolved).contains(&query))
             .cloned()
             .collect()
     };

@@ -3,7 +3,7 @@
 //! `feedColumnScope`, `feedColumnsDensity`, `useFeedViewModeState`): the
 //! saved columns side by side, each its own query (a friend scope, the
 //! favourite groups left out, the feed types), a virtual list of compact
-//! rows, a drag grip to reorder, and the toolbar's density and "Add / Remove
+//! rows, the title dragging to reorder, and the toolbar's density and "Add / Remove
 //! Columns" menu. The manager dialog is [`super::columns_manager`].
 //!
 //! The view mode (`feedViewMode`) and the columns (`feedColumnsConfig`, as
@@ -43,7 +43,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use vrcx_0_native_kit::virtual_list::{VirtualList, VirtualListState};
 
 use super::cells::{detail_cell, user_id_of, user_link};
-use super::{cursor_of, filter_of, row_id, Load, PAGE_SIZE, TYPES};
+use super::{append_unique, cursor_of, filter_of, row_id, Load, PAGE_SIZE, TYPES};
 use crate::entity::actions;
 use crate::entity::json;
 use crate::entity::modal::{confirm, Confirm};
@@ -567,7 +567,13 @@ struct Pane {
     has_more: bool,
     loading_older: bool,
     cursor: Option<FeedCursorInput>,
+    /// The query generation: bumped by every fresh load.
     request: u64,
+    /// The live re-query generation, and whether one is in flight or owed
+    /// (it must not replace the rows while an older page is loading).
+    live_request: u64,
+    live_in_flight: bool,
+    live_stale: bool,
     /// What the rows were loaded for (`queryKey`).
     sig: Option<String>,
     lists: Lists,
@@ -588,6 +594,9 @@ impl Pane {
             loading_older: false,
             cursor: None,
             request: 0,
+            live_request: 0,
+            live_in_flight: false,
+            live_stale: false,
             sig: None,
             lists: Lists::default(),
             loaded_rev: 0,
@@ -967,6 +976,8 @@ impl FeedColumns {
                 pane.cursor = None;
                 pane.has_more = false;
                 pane.loading_older = false;
+                pane.live_in_flight = false;
+                pane.live_stale = false;
                 pane.new_count = 0;
                 pane.arrivals.borrow_mut().clear();
                 pane.set_rows(&id, Vec::new(), true);
@@ -1009,10 +1020,19 @@ impl FeedColumns {
             let _ = this.update(cx, |columns, cx| {
                 columns.requery_pending = false;
                 let rev = columns.session.read(cx).feed_revision;
+                for pane in columns.panes.values_mut() {
+                    if pane.loading_older && pane.loaded_rev != rev {
+                        pane.live_stale = true;
+                    }
+                }
                 let due: Vec<(String, usize)> = columns
                     .panes
                     .iter()
-                    .filter(|(_, p)| p.load == Load::Ready && p.loaded_rev != rev)
+                    .filter(|(_, p)| {
+                        p.load == Load::Ready
+                            && !p.loading_older
+                            && (p.loaded_rev != rev || p.live_stale)
+                    })
                     .map(|(id, p)| (id.clone(), p.rows.borrow().len().max(PAGE_SIZE)))
                     .collect();
                 for (id, count) in due {
@@ -1045,8 +1065,16 @@ impl FeedColumns {
             favorites_only: lists.favorites_only,
             max_rows: max_rows as i64,
         };
-        pane.request += 1;
-        let request = pane.request;
+        if reset {
+            pane.request += 1;
+            pane.live_in_flight = false;
+        } else {
+            pane.live_request += 1;
+            pane.live_in_flight = true;
+        }
+        pane.live_stale = false;
+        let (request, live) = (pane.request, pane.live_request);
+        pane.loaded_rev = revision;
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
             let result = backend
@@ -1056,10 +1084,12 @@ impl FeedColumns {
                 let Some(pane) = columns.panes.get_mut(&id) else {
                     return;
                 };
-                if pane.request != request {
+                if pane.request != request || (!reset && pane.live_request != live) {
                     return;
                 }
-                pane.loaded_rev = revision;
+                if !reset {
+                    pane.live_in_flight = false;
+                }
                 match result {
                     Some(Ok(out)) => {
                         pane.cursor = out.persisted_cursor;
@@ -1071,11 +1101,17 @@ impl FeedColumns {
                         pane.set_rows(&id, out.rows, reset);
                         pane.load = Load::Ready;
                     }
+                    // A failed live merge keeps the rows.
+                    _ if !reset => {}
                     _ => {
                         pane.set_rows(&id, Vec::new(), reset);
                         pane.load = Load::Error;
                         pane.has_more = false;
                     }
+                }
+                // Entries that arrived while the fresh load ran.
+                if reset && columns.session.read(cx).feed_revision != revision {
+                    columns.schedule_requery(cx);
                 }
                 cx.notify();
             });
@@ -1116,6 +1152,12 @@ impl FeedColumns {
             cursor: Some(cursor),
         };
         pane.loading_older = true;
+        // A re-query in flight does not know about this page: run it after.
+        if pane.live_in_flight {
+            pane.live_request += 1;
+            pane.live_in_flight = false;
+            pane.live_stale = true;
+        }
         let request = pane.request;
         let id = id.to_string();
         cx.spawn(async move |this, cx| {
@@ -1135,11 +1177,13 @@ impl FeedColumns {
                         pane.cursor = rows.iter().rev().find_map(cursor_of);
                         pane.has_more = pane.cursor.is_some() && rows.len() >= PAGE_SIZE;
                         let mut all = pane.rows.borrow().clone();
-                        let seen: HashSet<String> = all.iter().map(row_id).collect();
-                        all.extend(rows.into_iter().filter(|r| !seen.contains(&row_id(r))));
+                        append_unique(&mut all, rows);
                         pane.set_rows(&id, all, false);
                     }
                     _ => pane.has_more = false,
+                }
+                if pane.live_stale {
+                    columns.schedule_requery(cx);
                 }
                 cx.notify();
             });
@@ -1277,32 +1321,6 @@ pub(super) fn toolbar(columns: &Entity<FeedColumns>, view: AnyElement, cx: &mut 
                     .child(menu),
             ),
         )
-        .into_any_element()
-}
-
-/// A header chip: `rounded-sm border px-1.5 text-[10px] leading-4`.
-fn chip(
-    label: SharedString,
-    max_width: Option<f32>,
-    border: f32,
-    fill: (&str, f32),
-    cx: &App,
-) -> AnyElement {
-    let p = theme(cx).palette();
-    div()
-        .flex_none()
-        .truncate()
-        .when_some(max_width, |el, w| el.max_w(px(w)))
-        .rounded(px(4.))
-        .border_1()
-        .border_color(p.alpha("border", border))
-        .bg(p.alpha(fill.0, fill.1))
-        .px(px(6.))
-        .text_size(px(10.))
-        .line_height(px(16.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.get("muted-foreground"))
-        .child(label)
         .into_any_element()
 }
 
@@ -1536,57 +1554,30 @@ impl FeedColumns {
         };
         let multi = column.types.len() > 1;
 
-        // Header: the title, then the scope, exclusion and type chips.
-        let scope = scope_label(&column.scope, cx);
-        let exclusion = exclusion_label(&column.scope, cx);
-        let labels = type_labels(column, cx);
-        let hidden = labels.len().saturating_sub(3);
+        // Header: the title (the drag handle) and the menu.
         let covers_all = column.scope.favorites.is_none()
-            && exclusion.is_empty()
+            && exclusion_label(&column.scope, cx).is_empty()
             && TYPES
                 .iter()
                 .all(|(n, _)| column.types.iter().any(|t| t == n));
-        let mut chips: Vec<AnyElement> =
-            vec![chip(scope.into(), None, 60., ("background", 60.), cx)];
-        if !exclusion.is_empty() {
-            chips.push(chip(exclusion.into(), Some(112.), 45., ("muted", 30.), cx));
-        }
-        let type_chips = div()
-            .flex()
-            .flex_1()
-            .min_w(px(0.))
-            .items_center()
-            .gap(px(4.))
-            .overflow_hidden()
-            .children(
-                labels
-                    .iter()
-                    .take(3)
-                    .map(|l| chip(l.clone().into(), Some(80.), 45., ("muted", 25.), cx)),
-            )
-            .when(hidden > 0, |el| {
-                el.child(chip(
-                    format!("+{hidden}").into(),
-                    None,
-                    45.,
-                    ("muted", 25.),
-                    cx,
-                ))
-            });
         let drag_label = t_with(
             "nav_menu.custom_nav.dynamic.drag_value",
             &[("value", column.title.clone())],
             cx,
         );
-        let group = SharedString::from(format!("feed-col-head-{id}"));
-        let grip = DragHandle::new(
+        let title = DragHandle::new(
             &self.sortable,
             id.clone(),
-            Button::new(SharedString::from(format!("feed-col-grip-{id}")), "")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .icon("grip-vertical")
-                .text_color(p.get("muted-foreground")),
+            div()
+                .w_full()
+                .min_w(px(0.))
+                .cursor_grab()
+                .truncate()
+                .text_size(px(text::SM))
+                .line_height(px(28.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.get("foreground"))
+                .child(column.title.clone()),
         )
         .label(drag_label);
         let (edit, delete) = (this.clone(), this.clone());
@@ -1623,50 +1614,16 @@ impl FeedColumns {
                 }),
         );
         let header = div()
-            .id(SharedString::from(format!("feed-col-header-{id}")))
-            .group(group.clone())
             .flex()
             .flex_none()
-            .items_start()
+            .items_center()
             .gap(px(4.))
-            .px(px(12.))
-            .py(px(8.))
+            .pl(px(12.))
+            .pr(px(4.))
+            .py(px(4.))
             .border_b_1()
-            .border_color(p.alpha("border", 70.))
-            .bg(p.alpha("muted", 20.))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(px(text::SM))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(p.get("foreground"))
-                            .child(column.title.clone()),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .min_w(px(0.))
-                            .overflow_hidden()
-                            .children(chips)
-                            .child(type_chips),
-                    ),
-            )
-            .child(
-                div()
-                    .opacity(0.)
-                    .group_hover(group, |s| s.opacity(1.))
-                    .child(grip),
-            )
+            .border_color(p.get("border"))
+            .child(div().flex_1().min_w(px(0.)).child(title))
             .child(more);
 
         // The rows.

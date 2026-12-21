@@ -513,6 +513,19 @@ pub(super) fn mark_seen(page: &Page, row: Rc<Row>, cx: &mut App) {
     let _ = page.update(cx, |p, cx| p.mark_seen(&row, cx));
 }
 
+/// `onOpenGroupModeration`: closes the center, marks the group's join
+/// request count stale and opens its moderation page.
+pub(super) fn open_group_moderation(group_id: &str, window: &mut Window, cx: &mut App) {
+    super::center::set_open(false, cx);
+    crate::group_moderation_page::join_counts::invalidate_group(group_id, cx);
+    crate::route_params::navigate_with(
+        "tool-group-moderation",
+        &[("groupId", group_id)],
+        window,
+        cx,
+    );
+}
+
 /// `hideVrcNotificationsFromDrawer(notification.id)`: the row leaves the
 /// drawer, kept on the Notification page.
 pub(super) fn clear_from_drawer(page: &Page, row: Rc<Row>, cx: &mut App) {

@@ -14,7 +14,10 @@ use std::collections::{HashMap, HashSet};
 
 use vrcx_0_native_kit::i18n::interpolate;
 
-use crate::roster::{compare_active_status, locale_compare, sort_friends, Friend, Place};
+use crate::confusables::to_search_key;
+use crate::roster::{
+    compare_active_status, locale_compare, sort_friends, stable_sort_methods, Friend, Place,
+};
 
 /// `t(key, params)` for the text of a section, or a plain function.
 pub type Tr<'a> = &'a dyn Fn(&str, &[(&str, String)]) -> String;
@@ -472,12 +475,14 @@ pub fn matches_search(friend: &Friend, query: &str, favorite_ids: &HashSet<Strin
     let location = resolve_location_summary(friend, None);
     let target = friend_location_target(friend, "");
     let has = |text: &str| text.to_lowercase().contains(&query);
-    has(&friend.display_name)
+    let name_query = to_search_key(&query);
+    let has_name = |text: &str| to_search_key(text).contains(&name_query);
+    has_name(&friend.display_name)
         || has(&friend.username)
         || has(&friend.status_description)
         || has(&target.world_id)
         || has(&target.raw_location)
-        || has(&location.label)
+        || has_name(&location.label)
         || has(&location.meta)
         || (query == "favorite" && favorite_ids.contains(friend.id.trim()))
 }
@@ -649,6 +654,27 @@ pub fn sort_active_by_prefs(
     let mut sorted = sort_by_prefs(friends, methods, stay_since);
     sorted.sort_by(compare_active_status);
     sorted
+}
+
+/// `sortActiveSectionFriendsBySidebarPrefs`: the Active section's friends
+/// stay in place when a profile fetch updates them.
+pub fn sort_active_section_by_prefs(
+    friends: &[Friend],
+    methods: &[String],
+    stay_since: &dyn Fn(&str) -> Option<f64>,
+) -> Vec<Friend> {
+    let methods = stable_sort_methods(methods, crate::roster::Section::Active);
+    sort_active_by_prefs(friends, &methods, stay_since)
+}
+
+/// `sortOfflineFriendsBySidebarPrefs`.
+pub fn sort_offline_by_prefs(
+    friends: &[Friend],
+    methods: &[String],
+    stay_since: &dyn Fn(&str) -> Option<f64>,
+) -> Vec<Friend> {
+    let methods = stable_sort_methods(methods, crate::roster::Section::Offline);
+    sort_by_prefs(friends, &methods, stay_since)
 }
 
 /// `resolveFavoriteGroupLabels`.

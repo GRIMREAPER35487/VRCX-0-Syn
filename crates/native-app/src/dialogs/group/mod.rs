@@ -32,6 +32,7 @@ mod history_tab;
 mod info_tab;
 mod instances;
 mod instances_tab;
+mod limits;
 mod members_tab;
 mod photos_tab;
 mod post_editor;

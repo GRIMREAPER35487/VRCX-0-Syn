@@ -75,7 +75,7 @@ impl ScreenshotMetadataPage {
 
     /// Polls the scan until it ends (`subscribeScreenshotLibraryScanStatus`),
     /// then reads the tree again and the facets and favorites.
-    fn follow_scan(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_scan(&mut self, cx: &mut Context<Self>) {
         if self.scan_task.is_some() {
             return;
         }

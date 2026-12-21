@@ -34,7 +34,7 @@ use vrcx_0_native_kit::components::{
 };
 use vrcx_0_native_kit::data_table::{
     log_filter_entries, table_column_visibility_menu, Column, DataTable, DataTableState,
-    LogFilterCommands,
+    LogFilterCommands, Sort,
 };
 use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::dates::{day_key, format_date_filter, local_day_key, today, DateFilter};
@@ -145,7 +145,15 @@ pub struct FeedPage {
     has_more: bool,
     loading_older: bool,
     cursor: Option<FeedCursorInput>,
+    /// The query generation: bumped by every fresh load.
     request: u64,
+    /// The live re-query generation, and whether one is in flight or owed
+    /// (it must not replace the rows while an older page is loading).
+    live_request: u64,
+    live_in_flight: bool,
+    live_stale: bool,
+    /// `loadAllSearchResults` of the loaded search.
+    load_all: bool,
     /// What the rows were loaded for: user, feed revision.
     loaded_for: Option<(SharedString, u64)>,
     requery_pending: bool,
@@ -216,6 +224,13 @@ impl FeedPage {
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.observe(&table, |page, table, cx| {
                 page.store.changed(&table, &page.session, cx);
+                // `loadAllSearchResults` is a dependency of the search.
+                if page.search_mode()
+                    && page.loaded_for.is_some()
+                    && loads_all(table.read(cx).sorting()) != page.load_all
+                {
+                    page.reload(cx);
+                }
                 cx.notify()
             }),
         ];
@@ -241,6 +256,10 @@ impl FeedPage {
             loading_older: false,
             cursor: None,
             request: 0,
+            live_request: 0,
+            live_in_flight: false,
+            live_stale: false,
+            load_all: false,
             loaded_for: None,
             requery_pending: false,
             reset_key: 0,
@@ -365,7 +384,11 @@ impl FeedPage {
             None => self.reload(cx),
             Some((user, _)) if *user != key.0 => self.reload(cx),
             _ if hidden != self.hidden_for => self.reload(cx),
-            Some((_, rev)) if *rev != key.1 && !self.search_mode() => self.schedule_requery(cx),
+            Some((_, rev))
+                if *rev != key.1 && !self.search_mode() && self.load != Load::Running =>
+            {
+                self.schedule_requery(cx)
+            }
             _ => {}
         }
         self.refresh_candidates(cx);
@@ -480,6 +503,14 @@ impl FeedPage {
                 .await;
             let _ = this.update(cx, |page, cx| {
                 page.requery_pending = false;
+                // A running load re-checks the revision when it lands.
+                if page.search_mode() || page.load == Load::Running {
+                    return;
+                }
+                if page.loading_older {
+                    page.live_stale = true;
+                    return;
+                }
                 let count = page.rows.borrow().len().max(PAGE_SIZE);
                 page.query_latest(count, false, cx);
             });
@@ -522,6 +553,8 @@ impl FeedPage {
         self.cursor = None;
         self.has_more = false;
         self.loading_older = false;
+        self.live_in_flight = false;
+        self.live_stale = false;
         self.new_count = 0;
         self.arrivals.borrow_mut().clear();
         self.hidden_for = crate::entity::friend_actions::feed_hidden_users(self.session.read(cx));
@@ -552,20 +585,27 @@ impl FeedPage {
             favorites_only: self.favorites_only,
             max_rows: max_rows as i64,
         };
-        self.request += 1;
-        let request = self.request;
         if reset {
+            self.request += 1;
             self.load = Load::Running;
+        } else {
+            self.live_request += 1;
+            self.live_in_flight = true;
+            self.live_stale = false;
         }
+        let (request, live) = (self.request, self.live_request);
+        self.loaded_for = Some((user, revision));
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call(move |h| h.local_data().query_feed_latest(input))
                 .await;
             let _ = this.update(cx, |page, cx| {
-                if page.request != request {
+                if page.request != request || (!reset && page.live_request != live) {
                     return;
                 }
-                page.loaded_for = Some((user, revision));
+                if !reset {
+                    page.live_in_flight = false;
+                }
                 match result {
                     Some(Ok(out)) => {
                         page.cursor = out.persisted_cursor;
@@ -576,10 +616,16 @@ impl FeedPage {
                         page.set_rows(out.rows, reset);
                         page.load = Load::Ready;
                     }
+                    // A failed live merge keeps the rows.
+                    _ if !reset => {}
                     _ => {
                         page.set_rows(Vec::new(), reset);
                         page.load = Load::Error;
                     }
+                }
+                // Entries that arrived while the fresh load ran.
+                if reset && !page.search_mode() && page.session.read(cx).feed_revision != revision {
+                    page.schedule_requery(cx);
                 }
                 cx.notify();
             });
@@ -640,10 +686,22 @@ impl FeedPage {
         };
         let user = s.user_id.clone();
         let revision = s.feed_revision;
+        let search_limit = s
+            .preferences
+            .pointer("/tableLimits/searchLimit")
+            .and_then(Value::as_i64)
+            .filter(|n| *n > 0)
+            .unwrap_or(SEARCH_LIMIT);
         let (favorites, excluded, location_hidden) = self.user_lists(cx);
+        // `queryFeedSearch`: a page at a time, unless the table is sorted
+        // some other way than newest first.
+        self.load_all = loads_all(self.table.read(cx).sorting());
+        let search = self.query.trim().to_string();
+        // A scope alone is `queryFeedLatest`.
+        let latest = search.is_empty() && self.date_from.is_empty() && self.date_to.is_empty();
         let input = FeedSearchQueryInput {
             user_id: user.to_string(),
-            search: self.query.trim().to_string(),
+            search,
             filters: self.filters.clone(),
             favorite_user_ids: favorites,
             scoped_user_ids: self.scoped.clone(),
@@ -652,23 +710,45 @@ impl FeedPage {
             favorites_only: self.favorites_only,
             date_from: iso_range(&self.date_from, false),
             date_to: iso_range(&self.date_to, true),
-            max_rows: SEARCH_LIMIT,
+            max_rows: if self.load_all {
+                search_limit
+            } else {
+                PAGE_SIZE as i64
+            },
         };
         self.request += 1;
         let request = self.request;
         self.load = Load::Running;
+        self.loaded_for = Some((user, revision));
         cx.spawn(async move |this, cx| {
             let result = backend
-                .call(move |h| h.local_data().query_feed_search(input))
+                .call(move |h| {
+                    if latest {
+                        h.local_data().query_feed_latest(FeedLatestQueryInput {
+                            user_id: input.user_id,
+                            filters: input.filters,
+                            favorite_user_ids: input.favorite_user_ids,
+                            scoped_user_ids: input.scoped_user_ids,
+                            excluded_user_ids: input.excluded_user_ids,
+                            location_hidden_user_ids: input.location_hidden_user_ids,
+                            favorites_only: input.favorites_only,
+                            max_rows: input.max_rows,
+                        })
+                    } else {
+                        h.local_data().query_feed_search(input)
+                    }
+                })
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if page.request != request {
                     return;
                 }
-                page.loaded_for = Some((user, revision));
                 match result {
-                    Some(Ok(rows)) => {
-                        page.set_rows(rows.rows, true);
+                    Some(Ok(out)) => {
+                        page.cursor = out.persisted_cursor;
+                        page.has_more =
+                            !page.load_all && out.persisted_has_more && page.cursor.is_some();
+                        page.set_rows(out.rows, true);
                         page.load = Load::Ready;
                     }
                     _ => {
@@ -682,9 +762,19 @@ impl FeedPage {
         .detach();
     }
 
-    /// `loadOlder`: the next page after the cursor (`lookupFeedDatabase`).
+    /// The search table is on its last loaded page: load the next one.
+    fn load_next_search_page(&mut self, cx: &mut Context<Self>) {
+        let table = self.table.read(cx);
+        let shown = (table.page() + 1) * table.rows_per_page();
+        if shown >= self.rows.borrow().len() {
+            self.load_older(cx);
+        }
+    }
+
+    /// `loadOlder`: the next page after the cursor (`queryFeedPage`), a
+    /// search while there is search text or a date range.
     fn load_older(&mut self, cx: &mut Context<Self>) {
-        if self.loading_older || !self.has_more || self.search_mode() || self.load != Load::Ready {
+        if self.loading_older || !self.has_more || self.load != Load::Ready {
             return;
         }
         let Some(cursor) = self.cursor.clone() else {
@@ -694,23 +784,38 @@ impl FeedPage {
         let Some(backend) = s.backend.clone() else {
             return;
         };
+        if s.pref_bool("feedPersistenceDisabled", false) {
+            return;
+        }
         let (favorites, excluded, location_hidden) = self.user_lists(cx);
+        let search = self.query.trim().to_string();
+        let mode = if search.is_empty() && self.date_from.is_empty() && self.date_to.is_empty() {
+            FeedQueryMode::Lookup
+        } else {
+            FeedQueryMode::Search
+        };
         let input = FeedRowsQueryInput {
             user_id: s.user_id.to_string(),
-            mode: FeedQueryMode::Lookup,
-            search: String::new(),
+            mode,
+            search,
             filters: self.filters.clone(),
             vip_list: favorites,
             scoped_user_ids: self.scoped.clone(),
             excluded_user_ids: excluded,
             location_hidden_user_ids: location_hidden,
             max_entries: PAGE_SIZE as i64,
-            date_from: String::new(),
-            date_to: String::new(),
+            date_from: iso_range(&self.date_from, false),
+            date_to: iso_range(&self.date_to, true),
             cursor: Some(cursor),
         };
         let request = self.request;
         self.loading_older = true;
+        // A re-query in flight does not know about this page: run it after.
+        if self.live_in_flight {
+            self.live_request += 1;
+            self.live_in_flight = false;
+            self.live_stale = true;
+        }
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call(move |h| h.local_data().feed_rows_query(input))
@@ -725,11 +830,13 @@ impl FeedPage {
                         page.cursor = rows.iter().rev().find_map(cursor_of);
                         page.has_more = page.cursor.is_some() && rows.len() >= PAGE_SIZE;
                         let mut all = page.rows.borrow().clone();
-                        let seen: HashSet<String> = all.iter().map(row_id).collect();
-                        all.extend(rows.into_iter().filter(|r| !seen.contains(&row_id(r))));
+                        append_unique(&mut all, rows);
                         page.set_rows(all, false);
                     }
                     _ => page.has_more = false,
+                }
+                if std::mem::take(&mut page.live_stale) {
+                    page.schedule_requery(cx);
                 }
                 cx.notify();
             });
@@ -889,7 +996,7 @@ impl FeedPage {
     /// more friends whose name contains it, in roster order.
     fn refresh_candidates(&mut self, cx: &mut Context<Self>) {
         let s = self.session.read(cx);
-        let query = self.draft.trim().to_lowercase();
+        let query = crate::confusables::to_search_key(self.draft.trim());
         let name_of = |id: &str| -> Option<String> {
             s.roster
                 .friends
@@ -898,7 +1005,9 @@ impl FeedPage {
                 .filter(|n| !n.is_empty())
         };
         let matches = |id: &str| {
-            name_of(id).is_some_and(|n| query.is_empty() || n.to_lowercase().contains(&query))
+            name_of(id).is_some_and(|n| {
+                query.is_empty() || crate::confusables::to_search_key(&n).contains(&query)
+            })
         };
         let mut items: Vec<ChipItem> = self
             .scoped
@@ -1037,6 +1146,18 @@ fn row_id(row: &FeedRowOutput) -> String {
             row.location.as_deref().unwrap_or("")
         ),
     }
+}
+
+/// The sorting needs every result (`loadAllSearchResults`): anything but
+/// none or newest first.
+fn loads_all(sorting: Option<(SharedString, Sort)>) -> bool {
+    sorting.is_some_and(|(id, dir)| &*id != "created_at" || dir != Sort::Desc)
+}
+
+/// `appendUniqueFeedRows`.
+fn append_unique(rows: &mut Vec<FeedRowOutput>, next: Vec<FeedRowOutput>) {
+    let mut seen: HashSet<String> = rows.iter().map(row_id).collect();
+    rows.extend(next.into_iter().filter(|r| seen.insert(row_id(r))));
 }
 
 /// `resolveFeedCursor`.
@@ -1642,15 +1763,16 @@ impl FeedPage {
         let session = self.session.clone();
         let session_menu = self.session.clone();
         let count = self.rows.borrow().len();
-        let footer = format!(
-            "{count} {}{}",
-            t("view.feed.label.rows", cx),
-            if self.favorites_only {
-                format!(" · {}", t("view.feed.label.favorites_only", cx))
-            } else {
-                String::new()
-            }
-        );
+        // No row count while more pages may follow.
+        let footer = [
+            (!self.has_more).then(|| format!("{count} {}", t("view.feed.label.rows", cx))),
+            self.favorites_only
+                .then(|| t("view.feed.label.favorites_only", cx).to_string()),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
         let (sizes, _) = self.page_sizes(cx);
         let commands_holder = cx
             .try_global::<FeedCommands>()
@@ -1658,6 +1780,7 @@ impl FeedPage {
             .unwrap_or_default();
         DataTable::new("feed-results", &self.table)
             .page_sizes(sizes)
+            .pages_unknown(self.has_more)
             .striped(striped)
             .expandable_if(can_expand)
             .expandable(move |row, _, cx| {
@@ -1741,6 +1864,9 @@ impl Render for FeedPage {
         cx.set_global(FeedCommands(id, commands.clone()));
         if self.search_mode() {
             self.sync_table(cx);
+            if !self.columns.read(cx).active() {
+                self.load_next_search_page(cx);
+            }
         }
         // `size: searchMode ? 150 : 96`: the date column's width when it
         // has not been resized.
@@ -1784,6 +1910,28 @@ mod tests {
             normalize_filters(vec![FeedFilter::Gps, FeedFilter::Gps]),
             vec![FeedFilter::Gps]
         );
+    }
+
+    #[test]
+    fn only_newest_first_pages_a_search() {
+        assert!(!loads_all(None));
+        assert!(!loads_all(Some(("created_at".into(), Sort::Desc))));
+        assert!(loads_all(Some(("created_at".into(), Sort::Asc))));
+        assert!(loads_all(Some(("displayName".into(), Sort::Desc))));
+    }
+
+    #[test]
+    fn older_pages_append_without_repeats() {
+        let row = |id: i64| FeedRowOutput {
+            row_id: Some(id),
+            source_rank: Some(60),
+            r#type: Some("GPS".into()),
+            ..Default::default()
+        };
+        let mut rows = vec![row(3), row(2)];
+        append_unique(&mut rows, vec![row(2), row(1), row(1)]);
+        let ids: Vec<i64> = rows.iter().filter_map(|r| r.row_id).collect();
+        assert_eq!(ids, vec![3, 2, 1]);
     }
 
     #[test]

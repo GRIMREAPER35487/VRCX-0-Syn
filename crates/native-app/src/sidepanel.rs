@@ -105,9 +105,9 @@ impl Default for Extra {
         Self {
             divide_by_group: false,
             sorts: [
+                "Sort Private to Bottom".into(),
                 "Sort by Status".into(),
                 "Sort Alphabetically".into(),
-                String::new(),
             ],
             group_order: Vec::new(),
         }
@@ -247,7 +247,7 @@ impl SidePanel {
                     let mut prefs = Prefs {
                         group_by_instance: h.config_bool("sidebarGroupByInstance", true),
                         hide_friends_in_same_instance: h
-                            .config_bool("isHideFriendsInSameInstance", true),
+                            .config_bool("isHideFriendsInSameInstance", false),
                         same_instance_above_favorites: h
                             .config_bool("isSameInstanceAboveFavorites", false),
                         compact_rows: h.config_bool("sidebarCompactRows", false),

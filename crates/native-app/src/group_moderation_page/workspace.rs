@@ -27,10 +27,12 @@ use super::ban_import;
 use super::bulk::Bulk;
 use super::fetch::{fetch_all, fetch_member_page, run_action, PAGE_SIZE};
 use super::files::save_json;
+use super::join_counts;
 use super::logs::LogsPanel;
 use super::perms::{has_group_permission, resolve_active_tab, role_names, tabs_for, Tab, TabInfo};
-use super::rows::{row_label, row_search_text, row_user_id, Action};
+use super::rows::{row_label, row_search_text, row_user_id, staff_role_ids, Action};
 use super::table::{columns, Shared};
+use crate::dialogs::user::report;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::feed::table_store::TableStore;
@@ -187,8 +189,17 @@ impl Workspace {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string();
-        let logs =
-            cx.new(|cx| LogsPanel::new(session.clone(), group_id.clone(), group_name, window, cx));
+        let staff = staff_role_ids(&group);
+        let logs = cx.new(|cx| {
+            LogsPanel::new(
+                session.clone(),
+                group_id.clone(),
+                group_name,
+                staff,
+                window,
+                cx,
+            )
+        });
         let bulk = Bulk::new(window, cx);
         let mut workspace = Self {
             session,
@@ -659,6 +670,9 @@ impl Workspace {
                 match result {
                     Ok(()) => {
                         w.remove_row(tab, &user_id, cx);
+                        if tab == Tab::Requests {
+                            join_counts::invalidate_group(&w.group_id, cx);
+                        }
                         toast(
                             ToastKind::Success,
                             t_with(
@@ -703,8 +717,10 @@ impl Workspace {
 
     /// `showUserHistory`: the logs tab filtered to the user.
     fn show_user_history(&mut self, user: (String, String), cx: &mut Context<Self>) {
-        self.logs
-            .update(cx, |logs, cx| logs.set_target(Some(user), cx));
+        self.logs.update(cx, |logs, cx| {
+            logs.set_actor(None, cx);
+            logs.set_target(Some(user), cx);
+        });
         self.set_tab(Tab::Logs, cx);
     }
 
@@ -908,23 +924,44 @@ impl Workspace {
         } else {
             table = table.page_sizes(super::table::page_sizes(&self.session, cx));
         }
-        if self.can_view_logs() {
+        // `GroupModerationUserHistoryMenu`.
+        let can_history = self.can_view_logs();
+        let can_report = matches!(tab, Tab::Members | Tab::Bans | Tab::Requests);
+        if can_history || can_report {
             let page = cx.weak_entity();
             table = table.row_menu(move |row, cx| {
                 let id = row_user_id(row);
                 if id.is_empty() {
                     return Vec::<MenuEntry>::new();
                 }
-                let (page, name) = (page.clone(), row_label(row));
-                vec![
-                    MenuItem::new(t("dialog.group_member_moderation.group_history", cx))
-                        .icon("history")
-                        .on_select(move |_, cx| {
-                            let user = (id.clone(), name.clone());
-                            let _ = page.update(cx, |w, cx| w.show_user_history(user, cx));
-                        })
-                        .into(),
-                ]
+                let name = row_label(row);
+                let mut entries: Vec<MenuEntry> = Vec::new();
+                if can_history {
+                    let (page, id, name) = (page.clone(), id.clone(), name.clone());
+                    entries.push(
+                        MenuItem::new(t("dialog.group_member_moderation.group_history", cx))
+                            .icon("history")
+                            .on_select(move |_, cx| {
+                                let user = (id.clone(), name.clone());
+                                let _ = page.update(cx, |w, cx| w.show_user_history(user, cx));
+                            })
+                            .into(),
+                    );
+                }
+                if can_report {
+                    // Opens the report dialog; nothing is sent until its
+                    // Report button is pressed.
+                    entries.push(
+                        MenuItem::new(t("dialog.user.actions.report_user", cx))
+                            .icon("flag")
+                            .destructive()
+                            .on_select(move |window, cx| {
+                                report::open(id.clone(), name.clone(), window, cx)
+                            })
+                            .into(),
+                    );
+                }
+                entries
             });
         }
         table.size_full().into_any_element()

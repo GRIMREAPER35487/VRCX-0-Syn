@@ -1483,6 +1483,15 @@ fn preference_row(
     )
 }
 
+/// The `ageVerificationStatus` a click saves (`toggleSelfAgeVerification`).
+fn next_age_verification(current: &str) -> &'static str {
+    if current == "18+" {
+        "hidden"
+    } else {
+        "18+"
+    }
+}
+
 /// `profile.isBoopingEnabled !== false`.
 fn booping_on(profile: Option<&Value>) -> bool {
     profile
@@ -1562,6 +1571,21 @@ fn facts(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElement {
                 "dialog.user.toast.failed_to_update_shared_connections_setting",
                 cx,
             ))
+            // `toggleSelfAgeVerification`, for age-verified accounts only.
+            .children(b(profile, "ageVerified").then(|| {
+                let shown = s(profile, "ageVerificationStatus");
+                self_toggle(
+                    d,
+                    this,
+                    "user-dialog-pref-age-verification",
+                    "dialog.user.info.show_age_verification",
+                    shown == "18+",
+                    json!({ "ageVerificationStatus": next_age_verification(shown) }),
+                    "dialog.user.success.age_verification_setting_updated",
+                    "dialog.user.toast.failed_to_update_age_verification_setting",
+                    cx,
+                )
+            }))
             .child(self_toggle(
                 d,
                 this,
@@ -1869,4 +1893,15 @@ pub(super) fn header(
     }
     card = card.child(facts(d, this, cx));
     card.into_any_element()
+}
+
+#[cfg(test)]
+mod age_verification_tests {
+    use super::next_age_verification;
+
+    #[test]
+    fn the_age_verification_toggle_switches_both_ways() {
+        assert_eq!(next_age_verification("18+"), "hidden");
+        assert_eq!(next_age_verification("hidden"), "18+");
+    }
 }

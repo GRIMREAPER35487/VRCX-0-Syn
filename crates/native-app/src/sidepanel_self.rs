@@ -444,6 +444,23 @@ fn activate(session: &Entity<Session>, account: &Account, window: &mut Window, c
     .detach();
 }
 
+/// `activateSavedAccount` for a saved account known by its id, offered only
+/// when its password is saved (`GameIsolationToggle`'s switch button).
+pub(crate) fn activate_saved_account(
+    session: &Entity<Session>,
+    user_id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let account = Account {
+        id: user_id.to_string(),
+        name: String::new(),
+        username: String::new(),
+        has_login_credentials: true,
+    };
+    activate(session, &account, window, cx);
+}
+
 /// `requestPrivacyLock`: engages the lock when a password is set, else
 /// asks for the setup dialog.
 fn lock(session: &Entity<Session>, cx: &mut App) {

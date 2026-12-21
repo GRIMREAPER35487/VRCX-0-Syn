@@ -3,7 +3,8 @@
 
 use gpui::{div, prelude::*, AnyElement, App, Entity, SharedString, Window};
 use vrcx_0_native_kit::components::{
-    avatar_group_count, icon, AvatarGroup, AvatarSize, Badge, BadgeVariant,
+    avatar_group_count, icon, AvatarGroup, AvatarSize, Badge, BadgeVariant, Button, ButtonSize,
+    ButtonVariant,
 };
 use vrcx_0_native_kit::dates::{
     format_date_filter_or_fallback, time_to_text, DateFilter, TimeUnitLabels,
@@ -26,6 +27,76 @@ use crate::entity::user::image_url;
 
 const VISITOR_AVATAR_LIMIT: usize = 6;
 const NAME_PREVIEW_LIMIT: usize = 3;
+/// `ExpandableText lines={2}` on the AI disclosure.
+const DISCLOSURE_LINES: usize = 2;
+
+/// `WORLD_AI_TAG_LABELS`.
+const AI_TAG_LABELS: [(&str, &str); 4] = [
+    ("ai_code", "AI Code"),
+    ("ai_assets", "AI Assets"),
+    ("ai_other", "AI Other"),
+    ("ai_none", "AI None"),
+];
+
+/// `worldAiTagLabels`: the standard AI tags, in their fixed order.
+fn ai_tag_labels(tags: &[String]) -> Vec<String> {
+    AI_TAG_LABELS
+        .iter()
+        .filter(|(tag, _)| tags.iter().any(|t| t == tag))
+        .map(|(_, label)| label.to_string())
+        .collect()
+}
+
+/// `ExpandableText` over the AI disclosure, with a toggle when the text runs
+/// longer than two lines (the web measures the overflow; this guesses from
+/// the length and the line breaks, as the group dialog does).
+fn disclosure_text(
+    text: String,
+    expanded: bool,
+    this: &Entity<WorldDialog>,
+    cx: &App,
+) -> AnyElement {
+    let color = theme(cx).palette().get("content-secondary");
+    let long =
+        text.chars().count() > DISCLOSURE_LINES * 64 || text.lines().count() > DISCLOSURE_LINES;
+    let this = this.clone();
+    div()
+        .min_w_0()
+        .child(
+            div()
+                .text_size(px(14.))
+                .line_height(px(19.25))
+                .text_color(color)
+                .when(!expanded, |el| el.line_clamp(DISCLOSURE_LINES))
+                .child(text),
+        )
+        .when(long || expanded, |el| {
+            el.child(
+                div().flex().mt(px(4.)).child(
+                    Button::new(
+                        "world-dialog-ai-disclosure-expand",
+                        t(
+                            if expanded {
+                                "dialog.group.posts.collapse"
+                            } else {
+                                "dialog.group.posts.expand"
+                            },
+                            cx,
+                        ),
+                    )
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .on_click(move |_, _, cx| {
+                        this.update(cx, |d, cx| {
+                            d.ai_disclosure_expanded = !d.ai_disclosure_expanded;
+                            cx.notify();
+                        })
+                    }),
+                ),
+            )
+        })
+        .into_any_element()
+}
 
 /// `presentNumber`.
 fn present(n: f64) -> String {
@@ -430,6 +501,8 @@ pub(super) fn info_tab(
         .iter()
         .filter_map(|tag| tag.strip_prefix("author_tag_").map(str::to_string))
         .collect();
+    let ai_tags = ai_tag_labels(&strings(world, "tags"));
+    let ai_disclosure = s(world, "aiDisclosure").trim().to_string();
     let visible = visible_tags(world, cx);
     let restrictions: Vec<String> = visible
         .restrictions
@@ -445,18 +518,51 @@ pub(super) fn info_tab(
     };
     let domains = strings(world, "urlList");
     if !author_tags.is_empty()
+        || !ai_tags.is_empty()
+        || !ai_disclosure.is_empty()
         || !restrictions.is_empty()
         || !attributes.is_empty()
         || !domains.is_empty()
         || !preview_url.is_empty()
     {
         let mut grid = EntityInfoGrid::new("world-dialog-tags");
-        for (id, key, list) in [
-            (
+        let badge_block = |id: &'static str, key: &str, list: &[String], cx: &App| {
+            EntityInfoBlock::new(id, t(key, cx))
+                .full()
+                .child(badges(list))
+        };
+        if !author_tags.is_empty() {
+            grid = grid.block(badge_block(
                 "world-dialog-author-tags",
                 "dialog.world.info.author_tags",
                 &author_tags,
-            ),
+                cx,
+            ));
+        }
+        if !ai_tags.is_empty() {
+            grid = grid.block(badge_block(
+                "world-dialog-ai-tags",
+                "dialog.world.info.ai_tags",
+                &ai_tags,
+                cx,
+            ));
+        }
+        if !ai_disclosure.is_empty() {
+            grid = grid.block(
+                EntityInfoBlock::new(
+                    "world-dialog-ai-disclosure",
+                    t("dialog.world.info.ai_disclosure", cx),
+                )
+                .full()
+                .child(disclosure_text(
+                    ai_disclosure,
+                    d.ai_disclosure_expanded,
+                    this,
+                    cx,
+                )),
+            );
+        }
+        for (id, key, list) in [
             (
                 "world-dialog-restrictions",
                 "dialog.world.info.restrictions",
@@ -469,11 +575,7 @@ pub(super) fn info_tab(
             ),
         ] {
             if !list.is_empty() {
-                grid = grid.block(
-                    EntityInfoBlock::new(id, t(key, cx))
-                        .full()
-                        .child(badges(list)),
-                );
+                grid = grid.block(badge_block(id, key, list, cx));
             }
         }
         if !preview_url.is_empty() {
@@ -524,6 +626,15 @@ pub(super) fn info_tab(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ai_tags_keep_the_standard_ones_in_order() {
+        let tags: Vec<String> = ["ai_other", "ai_code", "ai_deez_nuts", "system_approved"]
+            .map(String::from)
+            .to_vec();
+        assert_eq!(ai_tag_labels(&tags), ["AI Code", "AI Other"]);
+        assert!(ai_tag_labels(&["system_approved".to_string()]).is_empty());
+    }
 
     #[test]
     fn summaries() {

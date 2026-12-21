@@ -1692,6 +1692,7 @@ impl Session {
             | "heartRateState"
             | "noteExportStatus"
             | "screenshotExportProgress"
+            | "screenshotBackfillProgress"
             | "realtimeEconomyBalance"
             | "appLauncherSnapshot"
             | "profileBackupStatus"

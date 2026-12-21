@@ -25,13 +25,14 @@ use vrcx_0_native_kit::sidebar_list::{
 use vrcx_0_native_kit::theme::{radius_lg, text, theme, Palette};
 use vrcx_0_native_kit::virtual_list::VirtualListState;
 
+use crate::confusables::to_search_key;
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::friend_actions::{can_invite_self, friend_ids};
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::image_url;
 use crate::roster::{
-    compare_active_status as compare_active, locale_compare, matches_query,
-    sorted_by as sort_by_prefs, Friend, Kind, Place, Prefs, Roster, Row,
+    locale_compare, matches_query, normalize_query, sorted_active, sorted_by as sort_by_prefs,
+    sorted_offline, Friend, Kind, Place, Prefs, Roster, Row,
 };
 use crate::session::{instance_location_key, Session};
 use crate::sidepanel_groups::launch_entries;
@@ -528,7 +529,7 @@ pub fn collection_rows<'a>(
     current_location: &str,
 ) -> (Vec<Row>, usize) {
     let ids = collection_ids(sources, roster);
-    let query = query.trim().to_lowercase();
+    let query = normalize_query(query);
     let [online, active, offline] = roster.ordering();
     let (online, active, offline) = (
         keep_ids(online, &ids, &query),
@@ -563,9 +564,8 @@ pub fn collection_rows<'a>(
     };
     let rest = |list: Vec<&'a Friend>| drop_ids(list, &same_ids);
     let online_rows = sorted(rest(online));
-    let mut active_rows = sorted(rest(active));
-    active_rows.sort_by(|a, b| compare_active(a, b));
-    let offline_rows = sorted(rest(offline));
+    let active_rows = sorted_active(rest(active), roster, prefs);
+    let offline_rows = sorted_offline(rest(offline), roster, prefs);
 
     let mut rows = Vec::new();
     let friends = |rows: &mut Vec<Row>, section: &'static str, list: &[&Friend], grouped: bool| {
@@ -913,15 +913,12 @@ fn filter_rooms(rooms: Vec<RoomRow>, query: &str, roster: &Roster) -> Vec<RoomRo
     rooms
         .into_iter()
         .filter(|r| {
-            Place::parse(&r.location)
-                .instance_name
-                .to_lowercase()
-                .contains(query)
+            to_search_key(&Place::parse(&r.location).instance_name).contains(query)
                 || r.friends.iter().any(|id| {
                     roster
                         .friends
                         .get(id)
-                        .is_some_and(|f| f.display_name.to_lowercase().contains(query))
+                        .is_some_and(|f| to_search_key(&f.display_name).contains(query))
                 })
         })
         .collect()
@@ -1291,7 +1288,7 @@ fn room_item(
 
 impl Render for WorldRoomsTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let query = self.filter.read(cx).value().trim().to_lowercase();
+        let query = normalize_query(&self.filter.read(cx).value());
         let slot = self.store.get(&self.world_id, &self.session, cx);
         let rows = {
             let s = self.session.read(cx);

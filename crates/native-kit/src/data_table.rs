@@ -960,6 +960,7 @@ pub struct DataTable<T: 'static> {
     page_sizes: Vec<usize>,
     virtualized: bool,
     paginated: bool,
+    pages_unknown: bool,
     look: RowLook<T>,
     empty: SharedString,
     empty_content: Option<AnyElement>,
@@ -978,6 +979,7 @@ impl<T: 'static> DataTable<T> {
             page_sizes: vec![10, 25, 50, 100],
             virtualized: false,
             paginated: true,
+            pages_unknown: false,
             look: RowLook {
                 on_click: None,
                 selected: None,
@@ -1055,6 +1057,12 @@ impl<T: 'static> DataTable<T> {
     /// Every row, without the pagination row (`DataTableView`).
     pub fn unpaginated(mut self) -> Self {
         self.paginated = false;
+        self
+    }
+    /// More rows may still load (`totalPagesKnown={false}`): the pager
+    /// shows "Page N" without a total.
+    pub fn pages_unknown(mut self, unknown: bool) -> Self {
+        self.pages_unknown = unknown;
         self
     }
     /// Runs on a click on a row (`cursor-pointer`).
@@ -2184,7 +2192,8 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             .child(surface)
             .child(tracker);
         root.style().refine(&self.style);
-        let pager = paged.then(|| pagination(&id, &entity, &self.page_sizes, cx));
+        let pager =
+            paged.then(|| pagination(&id, &entity, &self.page_sizes, self.pages_unknown, cx));
         match self.footer_start {
             Some(start) => {
                 root = root.child(
@@ -3119,6 +3128,7 @@ fn pagination<T: 'static>(
     table: &ElementId,
     state: &Entity<DataTableState<T>>,
     sizes: &[usize],
+    pages_unknown: bool,
     cx: &App,
 ) -> impl IntoElement {
     let s = state.read(cx);
@@ -3146,6 +3156,7 @@ fn pagination<T: 'static>(
         })
         .on_previous(step(false))
         .on_next(step(true))
+        .pages_unknown(pages_unknown)
 }
 
 type PageSizeChange = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -3159,6 +3170,7 @@ pub struct Pagination {
     id: ElementId,
     page: usize,
     pages: usize,
+    pages_unknown: bool,
     size: Option<(usize, Vec<usize>, PageSizeChange)>,
     previous: Option<Activate>,
     next: Option<Activate>,
@@ -3166,12 +3178,18 @@ pub struct Pagination {
 }
 
 impl Pagination {
+    /// The total page count is not known yet.
+    pub fn pages_unknown(mut self, unknown: bool) -> Self {
+        self.pages_unknown = unknown;
+        self
+    }
     /// `page` counts from 0; `pages` is at least 1.
     pub fn new(id: impl Into<ElementId>, page: usize, pages: usize) -> Self {
         Self {
             id: id.into(),
             page,
             pages: pages.max(1),
+            pages_unknown: false,
             size: None,
             previous: None,
             next: None,
@@ -3284,7 +3302,16 @@ impl RenderOnce for Pagination {
                             .mx(px(4.))
                             .text_color(p.get("content-secondary"))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(format!("{} / {}", self.page + 1, self.pages)),
+                            .child(if self.pages_unknown {
+                                crate::i18n::t_with(
+                                    "table.pagination.page_number",
+                                    &[("page", (self.page + 1).to_string())],
+                                    cx,
+                                )
+                                .to_string()
+                            } else {
+                                format!("{} / {}", self.page + 1, self.pages)
+                            }),
                     )
                     .child(next),
             )

@@ -41,6 +41,7 @@ use vrcx_0_native_kit::theme::{radius_md, radius_sm, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
+use crate::confusables::to_search_key;
 use crate::entity::actions::{self, toast};
 use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
@@ -85,13 +86,14 @@ fn visible_group_ids(
     if query.is_empty() {
         return group_ids.to_vec();
     }
+    let name_query = to_search_key(&query);
     group_ids
         .iter()
         .filter(|id| {
             id.to_lowercase().contains(&query)
                 || names
                     .get(id.as_str())
-                    .is_some_and(|name| name.to_lowercase().contains(&query))
+                    .is_some_and(|name| to_search_key(name).contains(&name_query))
         })
         .cloned()
         .collect()

@@ -537,6 +537,14 @@ fn is_group_sender(row: &Row) -> bool {
         || kind.starts_with("moderation.")
 }
 
+/// `getNotificationGroupId`: the group a notification is about.
+pub fn notification_group_id(row: &Row) -> String {
+    match group_actor(row, "") {
+        Actor::Group { id, .. } => id,
+        _ => String::new(),
+    }
+}
+
 /// `eventResponseGroupId`.
 fn event_response_group_id(row: &Row) -> String {
     for response in row.responses.as_array().into_iter().flatten() {
@@ -968,6 +976,14 @@ mod tests {
         let mut expired = row("invite");
         expired.expired = true;
         assert!(!is_unread_invite(&expired));
+    }
+
+    #[test]
+    fn join_requests_name_their_group() {
+        let mut r = row("group.joinRequest");
+        assert_eq!(notification_group_id(&r), "");
+        r.data = json!({"groupId": "grp_1", "groupName": "Group"});
+        assert_eq!(notification_group_id(&r), "grp_1");
     }
 
     #[test]

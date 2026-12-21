@@ -1194,6 +1194,33 @@ const BUSY_CHATBOX: u8 = 2;
 const BUSY_DND: u8 = 4;
 const BUSY_ISOLATION: u8 = 8;
 
+/// The saved account `GameIsolationToggle` can switch to, looked up once per
+/// opening of its popover (`getCachedAuthSnapshot`).
+#[derive(Default)]
+struct SwitchTarget {
+    /// The signed-in user and the one playing that `target` answers.
+    key: Option<(String, String)>,
+    target: Option<String>,
+}
+
+impl gpui::Global for SwitchTarget {}
+
+/// `switchTarget`: the account playing VRChat, when it is not the signed-in
+/// one and its password is saved.
+fn switch_target_of(
+    current_user: &str,
+    game_user: &str,
+    saved: impl IntoIterator<Item = (String, bool)>,
+) -> Option<String> {
+    if game_user.is_empty() || game_user == current_user {
+        return None;
+    }
+    saved
+        .into_iter()
+        .find(|(id, has_login_credentials)| id == game_user && *has_login_credentials)
+        .map(|(id, _)| id)
+}
+
 /// `GameIsolationToggle`'s `EFFECT_KEYS`.
 const ISOLATION_EFFECTS: [&str; 4] = [
     "game_isolation.effect_game_log",
@@ -2054,6 +2081,15 @@ impl Shell {
         let enabled = flag(anc, "/gameIsolationState/enabled");
         let busy = self.toggles_busy & BUSY_ISOLATION != 0;
         let open = self.isolation_open;
+        // A closed popover forgets its lookup, so the next one reads the
+        // saved accounts again.
+        if !open
+            && cx
+                .try_global::<SwitchTarget>()
+                .is_some_and(|c| c.key.is_some())
+        {
+            cx.default_global::<SwitchTarget>().key = None;
+        }
         let shell = cx.entity().downgrade();
         let ctx = self.update_ctx(cx);
         let mut card = Card::new("unlink", t("status_bar.game_isolation", cx));
@@ -2130,6 +2166,65 @@ impl Shell {
         }
     }
 
+    /// The account id and name the popover's switch button offers
+    /// (`switchTarget` of `GameIsolationToggle`). The saved accounts are
+    /// read off the UI thread; the button appears when they arrive.
+    fn isolation_switch_target(&self, cx: &mut Context<Self>) -> Option<(String, String)> {
+        let (current_user, game_user, name, backend) = {
+            let s = self.session.read(cx);
+            let text = |ptr: &str| {
+                s.ancillary
+                    .pointer(ptr)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            (
+                s.user_id.to_string(),
+                text("/gameIsolationState/localGameAccount/userId"),
+                text("/gameIsolationState/localGameAccount/displayName"),
+                s.backend.clone(),
+            )
+        };
+        if game_user.is_empty() || game_user == current_user {
+            return None;
+        }
+        let key = (current_user.clone(), game_user.clone());
+        let cache = cx.default_global::<SwitchTarget>();
+        if cache.key.as_ref() == Some(&key) {
+            return cache.target.clone().map(|id| (id, name));
+        }
+        cache.key = Some(key.clone());
+        cache.target = None;
+        let backend = backend?;
+        cx.spawn(async move |shell, cx| {
+            let saved: Vec<(String, bool)> = backend
+                .call(|h| {
+                    h.saved_auth_snapshot()
+                        .map(|snapshot| {
+                            snapshot
+                                .saved_credentials_list
+                                .into_iter()
+                                .map(|c| (c.user.id, c.has_login_credentials))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                })
+                .await
+                .unwrap_or_default();
+            let target = switch_target_of(&current_user, &game_user, saved);
+            let _ = shell.update(cx, |_, cx| {
+                let cache = cx.default_global::<SwitchTarget>();
+                if cache.key.as_ref() == Some(&key) {
+                    cache.target = target;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        None
+    }
+
     /// `PopoverContent className="w-80 gap-3"` of `GameIsolationToggle`.
     fn isolation_popover(&self, enabled: bool, busy: bool, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
@@ -2138,6 +2233,24 @@ impl Shell {
         let running = self.session.read(cx).game_running;
         let shell = cx.entity().downgrade();
         let ctx = self.update_ctx(cx);
+        let switch = self.isolation_switch_target(cx).map(|(user_id, name)| {
+            let (shell, session) = (shell.clone(), self.session.clone());
+            let label = t_with("game_isolation.switch_to_account", &[("name", name)], cx);
+            div().min_w_0().max_w_full().overflow_hidden().child(
+                Button::new("sb-isolation-switch", label)
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .on_click(move |_, window, cx| {
+                        let _ = shell.update(cx, |shell, cx| {
+                            shell.isolation_open = false;
+                            cx.notify();
+                        });
+                        crate::sidepanel_self::activate_saved_account(
+                            &session, &user_id, window, cx,
+                        );
+                    }),
+            )
+        });
         let hint = if !running {
             t("game_isolation.hint_before_launch", cx)
         } else if enabled {
@@ -2239,8 +2352,10 @@ impl Shell {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .justify_end()
                     .gap(px(8.))
+                    .children(switch)
                     .child(
                         small(
                             "sb-isolation-cancel",
@@ -3403,6 +3518,27 @@ mod segment_tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn switching_is_offered_only_to_a_saved_other_account() {
+        let saved = |id: &str, password: bool| vec![(id.to_string(), password)];
+        assert_eq!(
+            switch_target_of("usr_main", "usr_alt", saved("usr_alt", true)),
+            Some("usr_alt".to_string())
+        );
+        assert_eq!(
+            switch_target_of("usr_main", "usr_alt", saved("usr_main", true)),
+            None
+        );
+        assert_eq!(
+            switch_target_of("usr_main", "usr_alt", saved("usr_alt", false)),
+            None
+        );
+        assert_eq!(
+            switch_target_of("usr_main", "usr_main", saved("usr_main", true)),
+            None
+        );
+    }
 
     #[test]
     fn the_sync_icon_blinks_then_shows_success_for_one_cycle() {

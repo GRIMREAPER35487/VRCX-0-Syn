@@ -974,7 +974,8 @@ pub(super) fn report_user(this: &Entity<UserDialog>, window: &mut Window, cx: &m
 }
 
 /// `toggleSelfAvatarCopying` / `toggleSelfBooping` /
-/// `toggleSelfSharedConnections` / `toggleSelfDiscordConnections`:
+/// `toggleSelfSharedConnections` / `toggleSelfAgeVerification` /
+/// `toggleSelfDiscordConnections`:
 /// `saveCurrentUserPatch` behind the "self-profile" action status. The
 /// header only calls this from the toggle's click.
 pub(super) fn save_self_setting(
@@ -988,11 +989,29 @@ pub(super) fn save_self_setting(
         return;
     }
     let session = this.read(cx).session.clone();
+    let keys: Vec<String> = patch
+        .as_object()
+        .map(|p| p.keys().cloned().collect())
+        .unwrap_or_default();
     let task = super::super::social_status::save_user(&session, patch, success_key, error_key, cx);
     let weak = this.downgrade();
     cx.spawn(async move |cx| {
-        let _ = task.await;
-        let _ = weak.update(cx, finish);
+        let saved = task.await;
+        let _ = weak.update(cx, |d, cx| {
+            // `applyCurrentUserSnapshot`: the shown profile takes the saved
+            // values.
+            if saved && d.is_current_user(cx) {
+                let current = &d.session.read(cx).current_user;
+                if let Some(profile) = d.profile.as_mut().and_then(Value::as_object_mut) {
+                    for key in &keys {
+                        if let Some(value) = current.get(key) {
+                            profile.insert(key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+            finish(d, cx);
+        });
     })
     .detach();
 }

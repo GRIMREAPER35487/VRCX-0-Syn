@@ -1,6 +1,7 @@
-//! `ToolPageHeader`, `ScreenshotSearchToolbar` and `ScreenshotSearchBox`:
-//! the header with its status badges and the search box (people and world
-//! chips, the text, the date range) with the result controls.
+//! `ToolPageHeader`, `ScreenshotSearchControls`, `ScreenshotSearchBox` and
+//! `ScreenshotSearchResultBar`: the title row with its status badges, the
+//! search box (people and world chips, the text, the date range) and the
+//! library actions, and the result controls under it.
 
 use crate::dialogs::assistant::{Draft, DraftTopic, MentionTarget};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, Window};
@@ -13,8 +14,8 @@ use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::Tooltip;
 use vrcx_0_native_kit::page::{
-    page_back_button, page_header, page_title, page_toolbar, page_toolbar_row, toolbar_actions,
-    toolbar_segmented, toolbar_status, toolbar_views, SegmentOption,
+    page_back_button, page_header, page_title, page_toolbar, page_toolbar_row, toolbar_segmented,
+    toolbar_status, toolbar_views, SegmentOption,
 };
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
@@ -188,113 +189,121 @@ impl ScreenshotMetadataPage {
                     .flex_wrap()
                     .items_center()
                     .gap(px(4.))
+                    .children(self.search_controls(cx))
+                    .child(self.backfill_button(cx))
                     .child(self.external_directories_button(cx)),
             );
         }
         page_toolbar().child(row).into_any_element()
     }
 
-    /// `ScreenshotSearchToolbar`.
-    pub(super) fn search_toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// `ScreenshotSearchResultBar`, shown with the search results.
+    pub(super) fn result_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let page = cx.weak_entity();
 
-        // The result controls on the left.
-        let mut views = toolbar_views().flex_wrap();
-        if self.show_results() {
-            views = views.child(toolbar_status(
-                t_with(
-                    "dialog.screenshot_metadata.result_count",
-                    &[("count", self.search_rows.len().to_string())],
-                    cx,
-                ),
+        let mut views = toolbar_views().flex_wrap().child(toolbar_status(
+            t_with(
+                "dialog.screenshot_metadata.result_count",
+                &[("count", self.search_rows.len().to_string())],
                 cx,
-            ));
-            if self.scope.people.len() > 1 {
-                let options = [
-                    SegmentOption::new(t("dialog.screenshot_metadata.people_match_all", cx)),
-                    SegmentOption::new(t("dialog.screenshot_metadata.people_match_any", cx)),
-                ];
-                let selected = match self.scope.people_match {
-                    ScreenshotPeopleMatch::All => 0,
-                    ScreenshotPeopleMatch::Any => 1,
-                };
-                let pg = page.clone();
-                views = views.child(toolbar_segmented(
-                    "screenshot-people-match",
-                    &options,
-                    Some(selected),
-                    false,
-                    move |index, _, cx| {
-                        let _ = pg.update(cx, |page, cx| {
-                            page.update_scope(
-                                move |scope| {
-                                    scope.people_match = if index == 0 {
-                                        ScreenshotPeopleMatch::All
-                                    } else {
-                                        ScreenshotPeopleMatch::Any
-                                    }
-                                },
-                                cx,
-                            )
-                        });
-                    },
-                ));
-            }
+            ),
+            cx,
+        ));
+        if self.scope.people.len() > 1 {
             let options = [
-                SegmentOption::new(t("dialog.screenshot_metadata.layout_grid", cx))
-                    .icon("layout-grid"),
-                SegmentOption::new(t("dialog.screenshot_metadata.layout_list", cx)).icon("list"),
+                SegmentOption::new(t("dialog.screenshot_metadata.people_match_all", cx)),
+                SegmentOption::new(t("dialog.screenshot_metadata.people_match_any", cx)),
             ];
-            let selected = match self.layout {
-                SearchLayout::Grid => 0,
-                SearchLayout::List => 1,
+            let selected = match self.scope.people_match {
+                ScreenshotPeopleMatch::All => 0,
+                ScreenshotPeopleMatch::Any => 1,
             };
             let pg = page.clone();
             views = views.child(toolbar_segmented(
-                "screenshot-search-layout",
+                "screenshot-people-match",
                 &options,
                 Some(selected),
-                true,
+                false,
                 move |index, _, cx| {
                     let _ = pg.update(cx, |page, cx| {
-                        page.layout = if index == 0 {
-                            SearchLayout::Grid
-                        } else {
-                            SearchLayout::List
-                        };
-                        page.results_grid.invalidate();
-                        page.save_config(
-                            vec![(
-                                super::LAYOUT_KEY,
-                                if index == 0 { "grid" } else { "list" }.to_string(),
-                            )],
+                        page.update_scope(
+                            move |scope| {
+                                scope.people_match = if index == 0 {
+                                    ScreenshotPeopleMatch::All
+                                } else {
+                                    ScreenshotPeopleMatch::Any
+                                }
+                            },
                             cx,
-                        );
-                        cx.notify();
+                        )
                     });
                 },
             ));
-            if self.without_people > 0 {
-                views = views.child(Tooltip::new(
-                    "screenshot-without-people",
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .text_size(px(text::XS))
-                        .text_color(muted)
-                        .child(icon("info", 14., muted))
-                        .child(t_with(
-                            "dialog.screenshot_metadata.without_people",
-                            &[("count", self.without_people.to_string())],
-                            cx,
-                        )),
-                    t("dialog.screenshot_metadata.without_people_hint", cx),
-                ));
-            }
         }
+        let options = [
+            SegmentOption::new(t("dialog.screenshot_metadata.layout_grid", cx)).icon("layout-grid"),
+            SegmentOption::new(t("dialog.screenshot_metadata.layout_list", cx)).icon("list"),
+        ];
+        let selected = match self.layout {
+            SearchLayout::Grid => 0,
+            SearchLayout::List => 1,
+        };
+        let pg = page.clone();
+        views = views.child(toolbar_segmented(
+            "screenshot-search-layout",
+            &options,
+            Some(selected),
+            true,
+            move |index, _, cx| {
+                let _ = pg.update(cx, |page, cx| {
+                    page.layout = if index == 0 {
+                        SearchLayout::Grid
+                    } else {
+                        SearchLayout::List
+                    };
+                    page.results_grid.invalidate();
+                    page.save_config(
+                        vec![(
+                            super::LAYOUT_KEY,
+                            if index == 0 { "grid" } else { "list" }.to_string(),
+                        )],
+                        cx,
+                    );
+                    cx.notify();
+                });
+            },
+        ));
+        if self.without_people > 0 {
+            views = views.child(Tooltip::new(
+                "screenshot-without-people",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(text::XS))
+                    .text_color(muted)
+                    .child(icon("info", 14., muted))
+                    .child(t_with(
+                        "dialog.screenshot_metadata.without_people",
+                        &[("count", self.without_people.to_string())],
+                        cx,
+                    )),
+                t("dialog.screenshot_metadata.without_people_hint", cx),
+            ));
+        }
+
+        page_toolbar()
+            .child(page_toolbar_row().child(views))
+            .into_any_element()
+    }
+
+    /// `ScreenshotSearchControls`: the search box and the assistant button.
+    fn search_controls(&self, cx: &mut Context<Self>) -> [AnyElement; 2] {
+        let p = theme(cx).palette().clone();
+        let muted = p.get("muted-foreground");
+        let page = cx.weak_entity();
 
         // `ScreenshotSearchBox`.
         let scoped = !self.scope.people.is_empty() || !self.scope.worlds.is_empty();
@@ -387,13 +396,9 @@ impl ScreenshotMetadataPage {
                 t("assistant.title", cx),
             )
         };
-        page_toolbar()
-            .child(
-                page_toolbar_row()
-                    .child(views)
-                    .child(div().flex_none().child(search))
-                    .child(toolbar_actions().child(assistant)),
-            )
-            .into_any_element()
+        [
+            div().flex_none().child(search).into_any_element(),
+            assistant.into_any_element(),
+        ]
     }
 }

@@ -38,7 +38,7 @@ mod visit_history_tab;
 
 /// The language picker and its options, shared with the group dialog's
 /// profile editor (`ProfileLanguagesField`).
-pub(crate) use instance_model::{language_items, normalize_language_keys};
+pub(crate) use instance_model::language_items;
 pub(crate) use new_instance::multi_select;
 
 use std::collections::{HashMap, HashSet};
@@ -195,6 +195,8 @@ pub struct WorldDialog {
     pub(super) load: Load,
     pub(super) detail: String,
     pub(super) memo: String,
+    /// Whether the Info tab's AI disclosure shows in full.
+    pub(super) ai_disclosure_expanded: bool,
     pub(super) previous: Vec<GameLogPreviousInstanceWorldOutput>,
     /// The Visit history tab's list over `previous`, made on first draw.
     pub(super) visit_view: Option<Entity<crate::dialogs::instance_history::InstanceHistory>>,
@@ -274,6 +276,7 @@ impl WorldDialog {
             load: Load::Running,
             detail: String::new(),
             memo: String::new(),
+            ai_disclosure_expanded: false,
             previous: Vec::new(),
             visit_view: None,
             friend_visits: None,

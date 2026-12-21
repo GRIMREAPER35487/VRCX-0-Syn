@@ -424,7 +424,9 @@ fn keep_links_between(links: &[(usize, usize)], kept: &HashSet<usize>) -> Vec<(u
 }
 
 fn matches_search(node: &Node, query: &str) -> bool {
-    node.label.to_lowercase().contains(query) || node.id.to_lowercase().contains(query)
+    crate::confusables::to_search_key(&node.label)
+        .contains(&crate::confusables::to_search_key(query))
+        || node.id.to_lowercase().contains(query)
 }
 
 /// `applyMutualFriendsViewFilters`. The result's indexes refer to its own

@@ -2,15 +2,19 @@
 //! `InstanceActivityDateControls`, the search with its date range, the
 //! refresh button and the sort menu (`ToolbarViewMenu`).
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{div, prelude::*, AnyElement, Context, SharedString, Window};
+use vrcx_0_contracts::social_aggregates::ResolvedUserRow;
 use vrcx_0_native_kit::calendar::{Calendar, Selection};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Switch};
 use vrcx_0_native_kit::date_time_range::{DateTimeRangePicker, DateTimeRangeValue, PickerLabels};
-use vrcx_0_native_kit::dates::{format_compact_date_time, format_date_label};
+use vrcx_0_native_kit::dates::{
+    format_compact_date_time, format_date_filter, format_date_label, DateFilter,
+};
 use vrcx_0_native_kit::forms::label;
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Popover, Select};
@@ -24,6 +28,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::data::{ms_to_naive, naive_to_ms, Mode, Range, SortKey, Source};
 use super::{InstanceHistoryPage, Scope, Status};
+use crate::confusables::to_search_key;
 use crate::entity::text::date_prefs;
 
 /// One row of the user picker (`TargetOption`).
@@ -32,6 +37,26 @@ struct TargetOption {
     value: String,
     label: String,
     icon_url: String,
+    /// When a player found in the game log was last seen.
+    subline: Option<String>,
+}
+
+/// The players of `targetOptions` found in the game log: those not listed
+/// yet whose current or matched name still holds the typed text.
+fn unlisted_seen_players<'a>(
+    players: &'a [ResolvedUserRow],
+    mut listed: HashSet<String>,
+    name_query: &str,
+) -> Vec<(String, &'a ResolvedUserRow)> {
+    players
+        .iter()
+        .filter_map(|player| {
+            let id = player.user_id.trim().to_string();
+            let matches = to_search_key(&player.display_name).contains(name_query)
+                || to_search_key(&player.matched_name).contains(name_query);
+            (!id.is_empty() && matches && listed.insert(id.clone())).then_some((id, player))
+        })
+        .collect()
 }
 
 /// `handleDateStep`: the day a step lands on, from the available days
@@ -183,10 +208,17 @@ impl InstanceHistoryPage {
             self.users
                 .name(&active, &session, cx)
                 .filter(|n| !n.is_empty())
+                .or_else(|| {
+                    self.picked_player
+                        .as_ref()
+                        .filter(|(id, _)| *id == active)
+                        .map(|(_, name)| name.clone())
+                })
                 .unwrap_or_else(|| t("view.instance_history.label.selected_user", cx).to_string())
         };
 
-        // `targetOptions`: you first, then the others by name.
+        // `targetOptions`: you first, then the others by name, then players
+        // only the game log knows.
         let query = self.target_query.trim().to_lowercase();
         let unnamed = t("view.instance_history.label.unnamed_user", cx).to_string();
         let mut options: Vec<TargetOption> = Vec::new();
@@ -211,6 +243,7 @@ impl InstanceHistoryPage {
                     value: scope.current_user.clone(),
                     label: self_label,
                     icon_url: icon_of(own),
+                    subline: None,
                 });
             }
             let mut others: Vec<TargetOption> = s
@@ -226,15 +259,41 @@ impl InstanceHistoryPage {
                         f.display_name.clone()
                     },
                     icon_url: icon_of(&f.icon_url),
+                    subline: None,
                 })
                 .collect();
             others.sort_by_key(|o| o.label.to_lowercase());
             options.extend(others);
         }
         if !query.is_empty() {
+            let name_query = to_search_key(&query);
             options.retain(|o| {
-                o.label.to_lowercase().contains(&query) || o.value.to_lowercase().contains(&query)
+                to_search_key(&o.label).contains(&name_query)
+                    || o.value.to_lowercase().contains(&query)
             });
+            let (owner, players) = &self.seen_players;
+            if !self.seen_query.is_empty() && *owner == scope.current_user {
+                let listed = options.iter().map(|o| o.value.clone()).collect();
+                let prefs = date_prefs(self.session.read(cx));
+                for (id, player) in unlisted_seen_players(players, listed, &name_query) {
+                    let subline = (!player.last_seen.is_empty()).then(|| {
+                        let date =
+                            format_date_filter(player.last_seen.as_str(), DateFilter::Date, &prefs);
+                        t_with(
+                            "view.instance_history.label.last_seen",
+                            &[("date", date)],
+                            cx,
+                        )
+                        .to_string()
+                    });
+                    options.push(TargetOption {
+                        value: id,
+                        label: player.display_name.clone(),
+                        icon_url: String::new(),
+                        subline,
+                    });
+                }
+            }
         }
         let options = Rc::new(options);
 
@@ -278,6 +337,7 @@ impl InstanceHistoryPage {
                                 let option = rows[i].clone();
                                 let (this, close) = (this.clone(), close.clone());
                                 let value = option.value.clone();
+                                let name = option.label.clone();
                                 let is_selected = option.value == selected;
                                 let initial: String = option
                                     .label
@@ -299,7 +359,10 @@ impl InstanceHistoryPage {
                                     .when(is_selected, |el| el.bg(selected_bg))
                                     .hover(move |s| s.bg(hover))
                                     .on_click(move |_, window, cx| {
-                                        this.update(cx, |s, cx| s.apply_target(&value, cx));
+                                        this.update(cx, |s, cx| {
+                                            s.picked_player = Some((value.clone(), name.clone()));
+                                            s.apply_target(&value, cx);
+                                        });
                                         close(window, cx);
                                     })
                                     .child(
@@ -329,7 +392,27 @@ impl InstanceHistoryPage {
                                                 }
                                             }),
                                     )
-                                    .child(div().flex_1().min_w_0().truncate().child(option.label))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .truncate()
+                                                    .line_height(px(text::SM_LINE))
+                                                    .child(option.label),
+                                            )
+                                            .children(option.subline.map(|subline| {
+                                                div()
+                                                    .truncate()
+                                                    .text_size(px(text::XS))
+                                                    .line_height(px(text::XS_LINE))
+                                                    .text_color(muted)
+                                                    .child(subline)
+                                            })),
+                                    )
                                     .when(is_selected, |el| {
                                         el.child(vrcx_0_native_kit::components::icon(
                                             "check", 16., fg,
@@ -668,5 +751,36 @@ mod tests {
             Some("2026-01-01")
         );
         assert_eq!(step_day(&[], "x", true), None);
+    }
+}
+
+#[cfg(test)]
+mod seen_player_tests {
+    use super::*;
+
+    fn player(id: &str, name: &str) -> ResolvedUserRow {
+        ResolvedUserRow {
+            user_id: id.into(),
+            display_name: name.into(),
+            matched_name: name.into(),
+            is_friend: false,
+            encounter_count: 1,
+            last_seen: String::new(),
+        }
+    }
+
+    #[test]
+    fn offers_players_from_the_game_log_that_are_not_already_listed() {
+        let players = [
+            player("usr_other", "Other User"),
+            player("usr_stranger", "Old Stranger"),
+            player("usr_nobody", "Nobody"),
+        ];
+        let listed = HashSet::from(["usr_other".to_string()]);
+        let ids: Vec<String> = unlisted_seen_players(&players, listed, &to_search_key("er"))
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect();
+        assert_eq!(ids, ["usr_stranger"]);
     }
 }

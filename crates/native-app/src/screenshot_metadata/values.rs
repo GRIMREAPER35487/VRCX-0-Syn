@@ -312,6 +312,8 @@ pub struct NormalizedMetadata {
     pub author_id: String,
     pub author_name: String,
     pub players: Vec<(String, String)>,
+    /// `inferredFromHistory`: the players came from the game history.
+    pub inferred_from_history: bool,
     pub note: String,
     pub application: String,
 }
@@ -435,6 +437,8 @@ pub fn normalize_metadata(metadata: &Value, extra: &Value) -> NormalizedMetadata
         author_id: field(author, "id"),
         author_name: field(author, "displayName"),
         players,
+        inferred_from_history: source.get("inferredFromHistory").and_then(Value::as_bool)
+            == Some(true),
         note: string_value(source.get("note")),
         application: string_value(source.get("application")),
     }

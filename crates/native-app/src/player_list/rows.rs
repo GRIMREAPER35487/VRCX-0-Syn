@@ -468,6 +468,9 @@ pub struct EnrichInput<'a> {
     pub profiles: &'a HashMap<String, Value>,
     /// Local moderation by user id: blocked, muted.
     pub moderation: &'a HashMap<String, (bool, bool)>,
+    /// `bioLinksByUserId`: the stored profile links, which replace the
+    /// user data's (`appFriendProfileBioList`).
+    pub bio_links: &'a HashMap<String, Vec<String>>,
 }
 
 /// `favoriteFriendGroupNames`.
@@ -580,7 +583,11 @@ pub fn enrich(rows: &[Player], input: &EnrichInput) -> Vec<Row> {
                 status_description: p.status_description,
                 presence: p.presence,
                 languages: p.languages,
-                bio_links: p.bio_links,
+                bio_links: input
+                    .bio_links
+                    .get(&user_id)
+                    .cloned()
+                    .unwrap_or(p.bio_links),
                 note: p.note,
                 is_current_user: is_current,
                 is_friend: friend.is_some(),
@@ -767,6 +774,35 @@ mod tests {
         assert!(!is_live_location("traveling"));
         assert!(!is_live_location("offline"));
         assert!(!is_live_location(""));
+    }
+
+    #[test]
+    fn stored_profile_links_show_for_users_whose_data_has_none() {
+        let players = vec![
+            player("usr_friend", "Friend", 0.),
+            player("usr_stranger", "Stranger", 0.),
+        ];
+        let roster = Roster::default();
+        let stored = HashMap::from([(
+            "usr_friend".to_string(),
+            vec!["https://x.com/friend".to_string()],
+        )]);
+        let rows = enrich(
+            &players,
+            &EnrichInput {
+                clock_now: 0.,
+                current_user_id: "usr_self",
+                current_user: &Value::Null,
+                roster: &roster,
+                favorite_group_items: &[],
+                endpoint: "",
+                profiles: &HashMap::new(),
+                moderation: &HashMap::new(),
+                bio_links: &stored,
+            },
+        );
+        assert_eq!(rows[0].bio_links, ["https://x.com/friend"]);
+        assert!(rows[1].bio_links.is_empty());
     }
 
     #[test]

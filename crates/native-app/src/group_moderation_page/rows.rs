@@ -40,6 +40,49 @@ pub fn row_user_id(row: &Value) -> String {
     ])
 }
 
+/// `staffRoleIdsOf` (`rankedRoles`): the ids of the management roles and
+/// the roles with permissions, by their order.
+pub fn staff_role_ids(group: &Value) -> Vec<String> {
+    let mut roles: Vec<(f64, String)> = group
+        .get("roles")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|role| {
+            role.get("isManagementRole").and_then(Value::as_bool) == Some(true)
+                || role
+                    .get("permissions")
+                    .and_then(Value::as_array)
+                    .is_some_and(|p| !p.is_empty())
+        })
+        .filter_map(|role| {
+            let id = role
+                .get("id")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())?;
+            let order = role.get("order").and_then(Value::as_f64);
+            Some((order.unwrap_or(f64::MAX), id.to_string()))
+        })
+        .collect();
+    roles.sort_by(|a, b| a.0.total_cmp(&b.0));
+    roles.into_iter().map(|(_, id)| id).collect()
+}
+
+/// `groupStaffModerators`: (id, name) of each staff member once.
+pub fn staff_moderators(rows: &[Value]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for row in rows {
+        let id = first_text(&[row.get("userId"), row.get("user").and_then(|u| u.get("id"))]);
+        if id.is_empty() || out.iter().any(|(seen, _)| *seen == id) {
+            continue;
+        }
+        let name = first_text(&[row.get("user").and_then(|u| u.get("displayName"))]);
+        let name = if name.is_empty() { id.clone() } else { name };
+        out.push((id, name));
+    }
+    out
+}
+
 /// `moderationRowLabel`.
 pub fn row_label(row: &Value) -> String {
     if record(row).is_none() {
@@ -639,6 +682,29 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn staff_roles_and_moderators() {
+        let group = json!({"roles": [
+            {"id": "everyone", "permissions": []},
+            {"id": "mod", "permissions": ["group-bans-manage"], "order": 2},
+            {"id": "owner", "isManagementRole": true, "order": 1},
+        ]});
+        assert_eq!(staff_role_ids(&group), ["owner", "mod"]);
+        let rows = [
+            json!({"userId": "usr_a", "user": {"displayName": "Ayla"}}),
+            json!({"user": {"id": "usr_b"}}),
+            json!({"userId": "usr_a"}),
+            json!({}),
+        ];
+        assert_eq!(
+            staff_moderators(&rows),
+            [
+                ("usr_a".to_string(), "Ayla".to_string()),
+                ("usr_b".to_string(), "usr_b".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn row_fields_read_the_first_present_value() {

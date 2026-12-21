@@ -192,9 +192,9 @@ impl FriendsLocationsPage {
             let loaded = backend
                 .call(|h| {
                     let sorts: Vec<String> = [
-                        ("sidebarSortMethod1", "Sort by Status"),
-                        ("sidebarSortMethod2", "Sort Alphabetically"),
-                        ("sidebarSortMethod3", ""),
+                        ("sidebarSortMethod1", "Sort Private to Bottom"),
+                        ("sidebarSortMethod2", "Sort by Status"),
+                        ("sidebarSortMethod3", "Sort Alphabetically"),
                     ]
                     .into_iter()
                     .map(|(key, fallback)| h.config_string(key, fallback))

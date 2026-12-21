@@ -1134,6 +1134,7 @@ pub enum MenuEntry {
 /// `DropdownMenuItem` / `DropdownMenuCheckboxItem`.
 pub struct MenuItem {
     label: SharedString,
+    subtext: Option<SharedString>,
     shortcut: Option<SharedString>,
     checked: Option<bool>,
     destructive: bool,
@@ -1158,6 +1159,7 @@ impl MenuItem {
     pub fn new(label: impl Into<SharedString>) -> Self {
         Self {
             label: label.into(),
+            subtext: None,
             shortcut: None,
             checked: None,
             destructive: false,
@@ -1172,6 +1174,11 @@ impl MenuItem {
     /// A muted `size-3.5` icon at the row's right end.
     pub fn trailing_icon(mut self, name: impl Into<SharedString>) -> Self {
         self.trailing = Some(Trailing::Icon(name.into()));
+        self
+    }
+    /// A muted `text-xs` line under the label (`NotificationActionMenuText`).
+    pub fn subtext(mut self, text: impl Into<SharedString>) -> Self {
+        self.subtext = Some(text.into());
         self
     }
     /// Muted `text-xs tabular-nums` text at the row's right end.
@@ -1645,7 +1652,27 @@ fn menu_surface(
                     })
                     .when(item.disabled, |el| el.opacity(0.5)))
                 .when_some(item.icon.clone(), |el, name| el.child(icon(&name, 16., fg)))
-                .child(div().flex_grow(1.).min_w_0().child(item.label.clone()))
+                .child({
+                    let side_text =
+                        item.shortcut.is_some() || matches!(item.trailing, Some(Trailing::Text(_)));
+                    div()
+                        .flex_grow(1.)
+                        .min_w_0()
+                        .child(
+                            // Text beside the label must widen the menu, not
+                            // squeeze the label to a letter a line.
+                            div()
+                                .when(side_text, |el| el.truncate())
+                                .child(item.label.clone()),
+                        )
+                        .when_some(item.subtext.clone(), |el, text| {
+                            el.child(
+                                text_xs(div())
+                                    .text_color(p.get("muted-foreground"))
+                                    .child(text),
+                            )
+                        })
+                })
                 .when_some(item.shortcut.clone(), |el, keys| {
                     el.child(if compact {
                         text_xs(div())

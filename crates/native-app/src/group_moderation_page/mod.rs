@@ -7,6 +7,8 @@
 //! actions in [`bulk`], the audit logs in [`logs`], the ban import in
 //! [`ban_import`]; [`rows`] and [`perms`] are the pure rules.
 //!
+//! The rail's pending join request counts are [`join_counts`].
+//!
 //! The batch progress is read from `Session::ancillary` under
 //! [`bulk::PROGRESS_EVENT`].
 
@@ -14,6 +16,7 @@ pub(crate) mod ban_import;
 mod bulk;
 mod fetch;
 mod files;
+pub(crate) mod join_counts;
 mod logs;
 mod perms;
 mod rows;
@@ -21,16 +24,21 @@ mod table;
 mod ui;
 mod workspace;
 
-use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Subscription, Window};
+use gpui::{
+    canvas, div, prelude::*, AnyElement, Context, CursorStyle, Entity, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
+};
+use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
-use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
+use vrcx_0_application::social::VrchatGroupIdInput;
+use vrcx_0_native_kit::components::{spinner_sized, Badge, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::{user_facing_error, EmptyVariant};
 use vrcx_0_native_kit::page::{
     empty_state, loading_state, page_back_button, page_body, page_scaffold, page_title,
-    page_toolbar, page_toolbar_row,
+    page_toolbar, page_toolbar_row, ToolbarSearch,
 };
-use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
@@ -38,11 +46,17 @@ use self::fetch::{fetch_overview, fetch_profile, OverviewGroup};
 use self::perms::{has_any_moderation_permission, has_group_moderation_permission};
 use self::ui::group_icon;
 use self::workspace::{Status, Workspace};
+use crate::confusables::to_search_key;
 use crate::entity::actions;
 use crate::entity::user::image_url;
 use crate::session::Session;
 
-const RAIL_WIDTH: f32 = 240.;
+/// `RAIL_DEFAULT_SIZE_PX`, `RAIL_MIN_SIZE_PX`, `RAIL_MAX_SIZE_PX` and
+/// `MAIN_MIN_SIZE_PX`.
+const RAIL_DEFAULT_WIDTH: f32 = 240.;
+const RAIL_MIN_WIDTH: f32 = 200.;
+const RAIL_MAX_WIDTH: f32 = 420.;
+const MAIN_MIN_WIDTH: f32 = 320.;
 
 pub struct GroupModerationPage {
     session: Entity<Session>,
@@ -60,12 +74,32 @@ pub struct GroupModerationPage {
     workspace: Option<Entity<Workspace>>,
     /// What the data was requested for (user, endpoint).
     loaded_for: (String, String),
+    /// The rail's search field.
+    search: Entity<InputState>,
+    query: String,
+    /// The rail's width, kept in pixels (`preserve-pixel-size`).
+    rail_width: f32,
+    /// A splitter drag: the pointer and the width when it began.
+    rail_drag: Option<(f32, f32)>,
+    /// The width of the rail and the workspace together, from the last
+    /// layout.
+    body_width: std::rc::Rc<std::cell::Cell<f32>>,
     _subs: Vec<Subscription>,
 }
 
 impl GroupModerationPage {
-    pub fn new(session: Entity<Session>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subs = vec![cx.observe(&session, |page, _, cx| page.on_session(cx))];
+    pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let placeholder = t("dialog.user.action.search_groups", cx).to_string();
+        let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
+        let subs = vec![
+            cx.observe(&session, |page, _, cx| page.on_session(cx)),
+            cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    page.query = input.read(cx).value().to_string();
+                    cx.notify();
+                }
+            }),
+        ];
         let mut page = Self {
             session,
             group_id: String::new(),
@@ -80,6 +114,11 @@ impl GroupModerationPage {
             profile_seq: 0,
             workspace: None,
             loaded_for: (String::new(), String::new()),
+            search,
+            query: String::new(),
+            rail_width: RAIL_DEFAULT_WIDTH,
+            rail_drag: None,
+            body_width: Default::default(),
             _subs: subs,
         };
         page.on_session(cx);
@@ -218,6 +257,163 @@ impl GroupModerationPage {
         self.show(Some(group_id.to_string()), cx);
     }
 
+    /// `useGroupJoinRequestCounts`' queries: looks up each countable
+    /// group's count that needs it; `mounted` when the page has just been
+    /// opened.
+    fn sync_join_counts(&mut self, mounted: bool, cx: &mut Context<Self>) {
+        let (user, endpoint) = self.loaded_for.clone();
+        if user.is_empty() {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        for group in &self.groups {
+            if !join_counts::can_count(&group.permissions) {
+                continue;
+            }
+            let key = (user.clone(), endpoint.clone(), group.group_id.clone());
+            if !join_counts::begin(&key, mounted, cx) {
+                continue;
+            }
+            let backend = backend.clone();
+            let group_id = group.group_id.clone();
+            cx.spawn(async move |this, cx| {
+                let result = backend
+                    .call_async(move |h| async move {
+                        h.groups()
+                            .join_request_count(VrchatGroupIdInput { group_id })
+                            .await
+                            .map_err(|e| e.to_string())
+                    })
+                    .await
+                    .and_then(Result::ok);
+                let _ = this.update(cx, |_, cx| {
+                    join_counts::finish(&key, result, cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn join_count(&self, group: &OverviewGroup, cx: &gpui::App) -> Option<join_counts::Entry> {
+        join_counts::can_count(&group.permissions).then(|| {
+            let (user, endpoint) = self.loaded_for.clone();
+            join_counts::get(&(user, endpoint, group.group_id.clone()), cx)
+        })
+    }
+
+    /// `GroupJoinRequestBadge`.
+    fn join_badge(group_id: &str, entry: join_counts::Entry, cx: &gpui::App) -> Option<AnyElement> {
+        match entry.count {
+            None => entry.loading.then(|| {
+                spinner_sized(
+                    SharedString::from(format!("gm-rail-count-{group_id}")),
+                    14.,
+                    theme(cx).palette().get("muted-foreground"),
+                )
+                .into_any_element()
+            }),
+            Some(0) => None,
+            Some(count) => Some(
+                div()
+                    .flex_none()
+                    .font_features(text_features(&["tnum"]))
+                    .child(Badge::new(join_counts::format_count(count)))
+                    .into_any_element(),
+            ),
+        }
+    }
+
+    /// The rail's width, within its limits and leaving the workspace its
+    /// minimum.
+    fn clamped_rail_width(width: f32, body_width: f32) -> f32 {
+        let mut max = RAIL_MAX_WIDTH;
+        if body_width > 0. {
+            max = max.min(body_width - MAIN_MIN_WIDTH);
+        }
+        width.min(max).max(RAIL_MIN_WIDTH)
+    }
+
+    /// `ResizableHandle withHandle`: a 1px divider with a grip, dragged to
+    /// resize the rail.
+    fn splitter(&self, cx: &mut Context<Self>) -> AnyElement {
+        let border = theme(cx).palette().get("border");
+        let body = self.body_width.clone();
+        let dragging = self.rail_drag.is_some();
+        let page = cx.entity().downgrade();
+        let drag = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                if !dragging {
+                    return;
+                }
+                let moved = page.clone();
+                let body = body.clone();
+                window.on_mouse_event(move |ev: &MouseMoveEvent, _, _, cx| {
+                    let _ = moved.update(cx, |page, cx| {
+                        if let Some((start, width)) = page.rail_drag {
+                            let next = width + css(ev.position.x) - start;
+                            page.rail_width = Self::clamped_rail_width(next, body.get());
+                            cx.notify();
+                        }
+                    });
+                });
+                let released = page.clone();
+                window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
+                    let _ = released.update(cx, |page, cx| {
+                        page.rail_drag = None;
+                        cx.notify();
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full();
+        div()
+            .relative()
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .h_full()
+            .w(px(1.))
+            .bg(border)
+            .child(
+                div()
+                    .absolute()
+                    .flex_none()
+                    .w(px(4.))
+                    .h(px(24.))
+                    .rounded(px(8.))
+                    .bg(border),
+            )
+            .child(
+                div()
+                    .id("gm-rail-splitter")
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(px(-5.))
+                    .w(px(11.))
+                    .cursor(CursorStyle::ResizeColumn)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|page, e: &MouseDownEvent, _, cx| {
+                            page.rail_drag = Some((
+                                css(e.position.x),
+                                Self::clamped_rail_width(page.rail_width, page.body_width.get()),
+                            ));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(drag)
+            .into_any_element()
+    }
+
     // ------------------------------------------------------------ Drawing
 
     fn retry_button(
@@ -242,20 +438,63 @@ impl GroupModerationPage {
             .flex_col()
             .flex_none()
             .h_full()
-            .w(px(RAIL_WIDTH))
-            .border_r_1()
-            .border_color(p.get("border"))
-            .bg(p.get("muted").opacity(0.3))
-            .child(
-                div()
-                    .flex_none()
-                    .px(px(12.))
-                    .py(px(10.))
-                    .text_size(px(text::XS))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(muted)
-                    .child(t("host.tools_dialogs.group_moderation.rail_title", cx).to_uppercase()),
-            );
+            .min_w_0()
+            .w(px(Self::clamped_rail_width(
+                self.rail_width,
+                self.body_width.get(),
+            )))
+            .bg(p.get("muted").opacity(0.3));
+        let counts: Vec<join_counts::Entry> = self
+            .groups
+            .iter()
+            .filter_map(|group| self.join_count(group, cx))
+            .collect();
+        let refresh = (!counts.is_empty()).then(|| {
+            let loading = counts.iter().any(|entry| entry.loading);
+            let (user, endpoint) = self.loaded_for.clone();
+            Button::new("gm-rail-refresh-counts", "")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconSm)
+                .icon("refresh-cw")
+                .loading(loading)
+                .title(t(
+                    "host.tools_dialogs.group_moderation.refresh_join_request_counts",
+                    cx,
+                ))
+                .on_click(move |_, _, cx| join_counts::invalidate_scope(&user, &endpoint, cx))
+        });
+        rail = rail.child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .py(px(6.))
+                .pl(px(12.))
+                .pr(px(6.))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(text::XS))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(muted)
+                        .child(
+                            t("host.tools_dialogs.group_moderation.rail_title", cx).to_uppercase(),
+                        ),
+                )
+                .children(refresh),
+        );
+        if !self.groups.is_empty() {
+            let width = Self::clamped_rail_width(self.rail_width, self.body_width.get());
+            rail =
+                rail.child(
+                    div().flex_none().px(px(6.)).pb(px(6.)).child(
+                        ToolbarSearch::new("gm-rail-search", &self.search).width(width - 12.),
+                    ),
+                );
+        }
         if self.permissions_degraded {
             rail = rail.child(
                 div()
@@ -309,7 +548,18 @@ impl GroupModerationPage {
                     .smooth_scroll_y(window, cx)
                     .gap(px(4.))
                     .p(px(6.));
-                for group in &self.groups {
+                let visible = filter_moderation_groups(&self.groups, &self.query);
+                if visible.is_empty() {
+                    list = list.child(
+                        div()
+                            .px(px(6.))
+                            .py(px(8.))
+                            .text_size(px(text::XS))
+                            .text_color(muted)
+                            .child(t("view.my_groups.empty_search", cx)),
+                    );
+                }
+                for group in visible {
                     let active = group.group_id == self.group_id;
                     let page = cx.weak_entity();
                     let id = group.group_id.clone();
@@ -359,7 +609,11 @@ impl GroupModerationPage {
                                 let _ = page.update(cx, |page, cx| page.select_group(&id, cx));
                             })
                             .child(group_icon(&icon, 40., "shield-user", cx))
-                            .child(text_col),
+                            .child(text_col)
+                            .children(
+                                self.join_count(group, cx)
+                                    .and_then(|e| Self::join_badge(&group.group_id, e, cx)),
+                            ),
                     );
                 }
                 list.into_any_element()
@@ -516,6 +770,13 @@ impl GroupModerationPage {
 
 impl Render for GroupModerationPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Element state lives while the page is drawn frame after frame, so
+        // it is made anew each time the page is opened.
+        let mut mounted = false;
+        window.use_keyed_state("group-moderation-mounted", cx, |_, _| {
+            mounted = true;
+        });
+        self.sync_join_counts(mounted, cx);
         // `/tools/group-moderation/:groupId` (`navigate_with`), read once.
         if let Some(params) = crate::route_params::take("tool-group-moderation", cx) {
             if let Some(id) = route_group_id(&params) {
@@ -535,11 +796,60 @@ impl Render for GroupModerationPage {
                 .child(page_title(t("view.tools.group.moderation", cx), cx)),
         );
         let rail = self.rail(window, cx);
+        let splitter = self.splitter(cx);
         let main = self.main(window, cx);
-        page_scaffold(true)
-            .child(header)
-            .child(page_body().child(div().flex().flex_1().min_h_0().child(rail).child(main)))
+        let body_width = self.body_width.clone();
+        let measure = canvas(
+            move |bounds, window, _| {
+                let width = css(bounds.size.width);
+                if body_width.get() != width {
+                    body_width.set(width);
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        page_scaffold(true).child(header).child(
+            page_body().child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .min_w_0()
+                    .when(self.rail_drag.is_some(), |el| {
+                        el.cursor(CursorStyle::ResizeColumn)
+                    })
+                    .child(measure)
+                    .child(rail)
+                    .child(splitter)
+                    .child(main),
+            ),
+        )
     }
+}
+
+/// `filterModerationGroups`: by name (else id), fancy-font letters matching
+/// plain ones (`toSearchKey`).
+fn filter_moderation_groups<'a>(
+    groups: &'a [OverviewGroup],
+    search: &str,
+) -> Vec<&'a OverviewGroup> {
+    let query = to_search_key(search.trim());
+    groups
+        .iter()
+        .filter(|group| {
+            query.is_empty()
+                || to_search_key(if group.name.is_empty() {
+                    &group.group_id
+                } else {
+                    &group.name
+                })
+                .contains(&query)
+        })
+        .collect()
 }
 
 /// The `groupId` route param, when it names a group.
@@ -553,6 +863,37 @@ fn route_group_id(params: &std::collections::HashMap<String, String>) -> Option<
 #[cfg(test)]
 mod route_param_tests {
     use super::*;
+
+    #[test]
+    fn the_rail_filters_by_name_or_id() {
+        let group = |id: &str, name: &str| OverviewGroup {
+            group_id: id.to_string(),
+            name: name.to_string(),
+            icon_url: String::new(),
+            member_count: None,
+            permissions: Vec::new(),
+        };
+        let groups = [group("grp_1", "Night Owls"), group("grp_2", "")];
+        let ids = |search: &str| -> Vec<&str> {
+            filter_moderation_groups(&groups, search)
+                .iter()
+                .map(|g| g.group_id.as_str())
+                .collect()
+        };
+        assert_eq!(ids("  "), ["grp_1", "grp_2"]);
+        assert_eq!(ids("owl"), ["grp_1"]);
+        assert_eq!(ids("GRP_2"), ["grp_2"]);
+        assert!(ids("zzz").is_empty());
+    }
+
+    #[test]
+    fn the_rail_width_stays_within_its_limits() {
+        let clamp = GroupModerationPage::clamped_rail_width;
+        assert_eq!(clamp(100., 1000.), 200.);
+        assert_eq!(clamp(600., 1000.), 420.);
+        assert_eq!(clamp(400., 600.), 280.);
+        assert_eq!(clamp(240., 0.), 240.);
+    }
 
     #[test]
     fn group_id_param() {

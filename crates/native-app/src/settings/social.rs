@@ -292,7 +292,8 @@ impl SocialTab {
                 })
                 .filter(|(id, name)| {
                     query.is_empty()
-                        || name.to_lowercase().contains(&query)
+                        || crate::confusables::to_search_key(name)
+                            .contains(&crate::confusables::to_search_key(&query))
                         || id.to_lowercase().contains(&query)
                 })
                 .collect();

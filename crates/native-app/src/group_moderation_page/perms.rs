@@ -38,8 +38,8 @@ impl Tab {
             ],
             Tab::Bans => &["group-bans-manage"],
             Tab::Invites => &["group-invites-manage"],
-            Tab::Requests => &["group-members-manage"],
-            Tab::Blocked => &["group-bans-manage"],
+            Tab::Requests => &["group-invites-manage"],
+            Tab::Blocked => &["group-invites-manage"],
             Tab::Logs => &["group-audit-view"],
         }
     }
@@ -216,7 +216,7 @@ mod tests {
     fn tabs_disable_without_permission() {
         let tabs = tabs_for(Some(&group()));
         let enabled: Vec<_> = tabs.iter().filter(|t| !t.disabled).map(|t| t.tab).collect();
-        assert_eq!(enabled, [Tab::Members, Tab::Bans, Tab::Blocked, Tab::Logs]);
+        assert_eq!(enabled, [Tab::Members, Tab::Bans, Tab::Logs]);
         assert!(tabs_for(None).iter().all(|t| !t.disabled));
     }
 

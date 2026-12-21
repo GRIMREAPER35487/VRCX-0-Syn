@@ -576,3 +576,11 @@ fn finds_the_external_folder_of_a_path() {
     assert_eq!(active.len(), 1);
     assert_eq!(active[0].path, "F:\\");
 }
+
+#[test]
+fn marks_players_inferred_from_history() {
+    let m = normalize_metadata(&json!({ "inferredFromHistory": true }), &json!({}));
+    assert!(m.inferred_from_history);
+    let m = normalize_metadata(&json!({ "inferredFromHistory": "true" }), &json!({}));
+    assert!(!m.inferred_from_history);
+}

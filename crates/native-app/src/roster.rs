@@ -11,6 +11,8 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use vrcx_0_core::location::parse_location;
 
+use crate::confusables::to_search_key;
+
 /// `$presence.kind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -412,6 +414,21 @@ fn compare_activity_ms(a: f64, b: f64) -> Ordering {
     }
 }
 
+/// `stableSortMethods`: the active and offline sections skip the fields a
+/// profile fetch updates, so friends stay in place (`PROFILE_FETCH_SORT_METHODS`).
+pub fn stable_sort_methods(methods: &[String], section: Section) -> Vec<String> {
+    let excluded: &[&str] = match section {
+        Section::Online => &[],
+        Section::Active => &["Sort by Last Active"],
+        Section::Offline => &["Sort by Last Active", "Sort by Status"],
+    };
+    methods
+        .iter()
+        .filter(|m| !excluded.contains(&m.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// The comparator `getFriendsSortFunction(methods, context)` builds.
 pub fn sort_friends(
     rows: &mut [&Friend],
@@ -784,10 +801,14 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             group_by_instance: true,
-            hide_friends_in_same_instance: true,
+            hide_friends_in_same_instance: false,
             same_instance_above_favorites: false,
             compact_rows: false,
-            sort_methods: vec!["Sort by Status".into(), "Sort Alphabetically".into()],
+            sort_methods: vec![
+                "Sort Private to Bottom".into(),
+                "Sort by Status".into(),
+                "Sort Alphabetically".into(),
+            ],
             favorite_groups: Vec::new(),
             open: [
                 ("favorites", true),
@@ -831,12 +852,17 @@ pub enum Row {
     Footer,
 }
 
-/// `normalizeSidebarFilterQuery` + `friendMatchesSidebarFilterQuery`.
+/// `normalizeSidebarFilterQuery`.
+pub fn normalize_query(query: &str) -> String {
+    to_search_key(query.trim())
+}
+
+/// `friendMatchesSidebarFilterQuery`, on a [`normalize_query`] query.
 pub fn matches_query(f: &Friend, query: &str) -> bool {
     query.is_empty()
         || [&f.display_name, &f.username]
             .iter()
-            .any(|v| v.to_lowercase().contains(query))
+            .any(|v| to_search_key(v).contains(query))
 }
 
 /// `list` sorted by the chosen sort methods.
@@ -846,9 +872,34 @@ pub fn sorted_by<'a>(mut list: Vec<&'a Friend>, roster: &Roster, prefs: &Prefs) 
     list
 }
 
+/// `sortActiveRows`: the stable methods, then by active status.
+pub fn sorted_active<'a>(
+    mut list: Vec<&'a Friend>,
+    roster: &Roster,
+    prefs: &Prefs,
+) -> Vec<&'a Friend> {
+    let stay = |id: &str| roster.location_times.get(id).and_then(|t| t.since_ms);
+    let methods = stable_sort_methods(&prefs.sort_methods, Section::Active);
+    sort_friends(&mut list, &methods, &stay);
+    list.sort_by(|a, b| compare_active_status(a, b));
+    list
+}
+
+/// `sortOfflineRows`.
+pub fn sorted_offline<'a>(
+    mut list: Vec<&'a Friend>,
+    roster: &Roster,
+    prefs: &Prefs,
+) -> Vec<&'a Friend> {
+    let stay = |id: &str| roster.location_times.get(id).and_then(|t| t.since_ms);
+    let methods = stable_sort_methods(&prefs.sort_methods, Section::Offline);
+    sort_friends(&mut list, &methods, &stay);
+    list
+}
+
 /// `buildFriendsSidebarVirtualRows` for the Friends tab.
 pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location: &str) -> Vec<Row> {
-    let query = query.trim().to_lowercase();
+    let query = normalize_query(query);
     let [online, active, offline] = roster.ordering();
     fn keep<'a>(list: Vec<&'a Friend>, query: &str) -> Vec<&'a Friend> {
         list.into_iter()
@@ -916,9 +967,16 @@ pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location:
             .filter(|f| !selected.contains(&f.id) && !hidden(f))
             .collect(),
     );
-    let mut active_rows = sorted(active.into_iter().filter(|f| !hidden(f)).collect());
-    active_rows.sort_by(|a, b| compare_active_status(a, b));
-    let offline_rows = sorted(offline.into_iter().filter(|f| !hidden(f)).collect());
+    let active_rows = sorted_active(
+        active.into_iter().filter(|f| !hidden(f)).collect(),
+        roster,
+        prefs,
+    );
+    let offline_rows = sorted_offline(
+        offline.into_iter().filter(|f| !hidden(f)).collect(),
+        roster,
+        prefs,
+    );
 
     let mut rows = Vec::new();
     let friends = |rows: &mut Vec<Row>, section: &'static str, list: &[&Friend], grouped: bool| {
@@ -1107,7 +1165,10 @@ mod tests {
             friend("usr_x", "Xi", "active", "online", tag),
             friend("usr_y", "Yu", "active", "online", tag),
         ]}));
-        let mut prefs = Prefs::default();
+        let mut prefs = Prefs {
+            hide_friends_in_same_instance: true,
+            ..Prefs::default()
+        };
         prefs.open.insert("active", true);
         let rows = build_rows(&roster, &prefs, "", "");
         assert!(matches!(
@@ -1144,6 +1205,55 @@ mod tests {
             count: Some(0),
             open: true
         }));
+    }
+
+    #[test]
+    fn a_plain_query_matches_a_fancy_font_name() {
+        let mut roster = Roster::default();
+        roster.apply_projection(&json!({ "patches": [friend(
+            "usr_a",
+            "\u{ff2d}\u{1d586}\u{1d595}\u{1d591}\u{1d58a}",
+            "active",
+            "offline",
+            "",
+        )]}));
+        let amy = &roster.friends["usr_a"];
+        assert!(matches_query(amy, &normalize_query(" map ")));
+        assert!(!matches_query(amy, &normalize_query("other")));
+    }
+
+    #[test]
+    fn profile_fetch_fields_do_not_move_active_or_offline_friends() {
+        let mut roster = Roster::default();
+        let with_activity = |id: &str, name: &str, status: &str, at: &str, kind: &str| {
+            let mut patch = friend(id, name, status, kind, "");
+            patch["record"]["last_activity"] = json!(at);
+            patch
+        };
+        roster.apply_projection(&json!({ "patches": [
+            with_activity("usr_zed", "Zed", "active", "2026-06-01T00:00:00Z", "offline"),
+            with_activity("usr_amy", "Amy", "offline", "2026-01-01T00:00:00Z", "offline"),
+            with_activity("usr_zoe", "Zoe", "active", "2026-06-01T00:00:00Z", "active"),
+            with_activity("usr_ann", "Ann", "active", "2026-01-01T00:00:00Z", "active"),
+        ]}));
+        let prefs = Prefs {
+            sort_methods: vec![
+                "Sort by Status".into(),
+                "Sort by Last Active".into(),
+                "Sort Alphabetically".into(),
+            ],
+            ..Prefs::default()
+        };
+        let [_, active, offline] = roster.ordering();
+        let ids = |list: Vec<&Friend>| list.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(sorted_offline(offline, &roster, &prefs)),
+            ["usr_amy", "usr_zed"]
+        );
+        assert_eq!(
+            ids(sorted_active(active, &roster, &prefs)),
+            ["usr_ann", "usr_zoe"]
+        );
     }
 
     #[test]

@@ -9,9 +9,11 @@
 //! `actions` the search, the viewer's and the bulk actions, `toolbar` the
 //! header and the search box, `gallery` the folder panel and its content,
 //! `grid` the virtual grid, `detail` the viewer, `results` the search
-//! results and `external` the read-only external folders and their dialog.
+//! results, `external` the read-only external folders and their dialog and
+//! `backfill` the wizard that fills in missing players from game history.
 
 mod actions;
+mod backfill;
 mod detail;
 mod external;
 mod gallery;
@@ -812,7 +814,7 @@ impl Render for ScreenshotMetadataPage {
                 page.on_key_down(event, window, cx)
             }))
             .child(self.tool_header(cx))
-            .child(self.search_toolbar(cx))
+            .children(self.show_results().then(|| self.result_bar(cx)))
             .child(
                 div()
                     .flex()

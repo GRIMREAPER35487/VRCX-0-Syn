@@ -192,6 +192,9 @@ pub struct PlayerListPage {
     profile_inflight: usize,
     moderation: HashMap<String, (bool, bool)>,
     moderation_for: String,
+    /// Stored profile links by user id, and the load they were read for.
+    bio_links: HashMap<String, Vec<String>>,
+    bio_links_for: String,
     clock_now: f64,
     // The rows.
     all_rows: Vec<Row>,
@@ -279,6 +282,8 @@ impl PlayerListPage {
             profile_inflight: 0,
             moderation: HashMap::new(),
             moderation_for: String::new(),
+            bio_links: HashMap::new(),
+            bio_links_for: String::new(),
             clock_now: now_ms(),
             all_rows: Vec::new(),
             shown_rows: Vec::new(),
@@ -551,6 +556,7 @@ impl PlayerListPage {
             self.reload_roster(&rt, cx);
         }
         self.load_moderation(&rt, cx);
+        self.load_bio_links(&rt, cx);
         self.ensure_header(&rt, cx);
         self.rebuild(cx);
     }
@@ -769,6 +775,50 @@ impl PlayerListPage {
         .detach();
     }
 
+    /// `usePlayerListProfileData`'s `bioLinksByUserId`. The WebView reads
+    /// them again on each visit; this page stays alive, so each new roster
+    /// load reads them again.
+    fn load_bio_links(&mut self, rt: &Runtime, cx: &mut Context<Self>) {
+        if rt.user_id.is_empty() {
+            self.bio_links.clear();
+            self.bio_links_for.clear();
+            return;
+        }
+        let key = format!("{}|{}", rt.user_id, self.request);
+        if self.bio_links_for == key {
+            return;
+        }
+        self.bio_links_for = key;
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let owner = rt.user_id.clone();
+        let user = owner.clone();
+        cx.spawn(async move |this, cx| {
+            let rows = backend
+                .call(move |h| {
+                    h.local_data()
+                        .profile_bio_list(vrcx_0_core::OwnerId::new(owner))
+                        .ok()
+                })
+                .await
+                .flatten();
+            let Some(rows) = rows else {
+                return;
+            };
+            let map: HashMap<String, Vec<String>> =
+                rows.into_iter().map(|r| (r.user_id, r.bio_links)).collect();
+            let _ = this.update(cx, |page, cx| {
+                let current = page.bio_links_for.split('|').next() == Some(user.as_str());
+                if current && page.bio_links != map {
+                    page.bio_links = map;
+                    page.rebuild(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     // -------------------------------------------------------- Header
 
     /// The roster's location, or the page's own while the roster has none.
@@ -892,6 +942,7 @@ impl PlayerListPage {
                     endpoint: &rt.endpoint,
                     profiles: &self.profiles,
                     moderation: &self.moderation,
+                    bio_links: &self.bio_links,
                 },
             )
         };

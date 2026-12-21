@@ -78,6 +78,10 @@ pub struct FriendListPage {
     loaded_user: String,
     /// The friends the stats were requested for (`friendsKey`).
     stats_key: String,
+    /// The friends whose stats are loaded, with the name they had.
+    stats_names: HashMap<String, String>,
+    /// `isFriendProfileLoadActive`.
+    profile_load_active: bool,
     stats_request: u64,
     /// `isBulkDeleting` and the run guarding `bulkUnfriendSelected`.
     bulk_deleting: bool,
@@ -143,6 +147,8 @@ impl FriendListPage {
             extras_sig: (usize::MAX, String::new()),
             loaded_user: String::new(),
             stats_key: String::new(),
+            stats_names: HashMap::new(),
+            profile_load_active: false,
             stats_request: 0,
             bulk_deleting: false,
             bulk_run: 0,

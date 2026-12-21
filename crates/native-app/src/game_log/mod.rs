@@ -25,10 +25,13 @@ use gpui::{
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
 use vrcx_0_contracts::game_log::GameLogEntryDeleteKind;
-use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput, GameLogRowOutput};
+use vrcx_0_contracts::game_log_query::{
+    GameLogQuery, GameLogQueryOutput, GameLogRowCursor, GameLogRowOutput, GameLogSearchPageOutput,
+};
 use vrcx_0_native_kit::components::{alert, AlertVariant, Button, ButtonVariant};
 use vrcx_0_native_kit::data_table::{
     log_filter_entries, table_column_visibility_menu, DataTable, DataTableState, LogFilterCommands,
+    Sort,
 };
 use vrcx_0_native_kit::date_time_range::{DateTimeRangePicker, DateTimeRangeValue, PickerLabels};
 use vrcx_0_native_kit::dates::format_compact_date_time;
@@ -69,6 +72,15 @@ const LEAVE_CHECK: Duration = Duration::from_secs(15);
 
 /// `GAME_LOG_SESSION_HEAD_QUERY_LIMIT`.
 const HEAD_QUERY_LIMIT: usize = 3;
+/// `GAME_LOG_SEARCH_PAGE_SIZE`.
+const SEARCH_PAGE_SIZE: i64 = 100;
+
+/// What a full load read.
+enum Loaded {
+    Sessions(Vec<rows::SessionDto>),
+    Rows(Vec<GameLogRowOutput>),
+    Page(GameLogSearchPageOutput),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Load {
@@ -232,6 +244,22 @@ pub struct GameLogPage {
     /// The last query sessions were loaded with (`liveSessionQueryRef`).
     live_query: Option<Query>,
     live_pending: bool,
+    /// A live event arrived during a full load (`liveReloadQueuedRef`).
+    live_queued: bool,
+    /// The session head re-read: owed, and in flight.
+    head_queued: bool,
+    head_running: bool,
+    /// The table search paged with a keyset cursor (`searchPageQueryRef`,
+    /// `searchCursorRef`).
+    search_page: Option<Query>,
+    search_cursor: Option<GameLogRowCursor>,
+    has_more: bool,
+    loading_older: bool,
+    /// Deleted rows, so a head re-read does not bring them back
+    /// (`removedRowKeysRef`).
+    removed: HashSet<String>,
+    /// `loadAllSearchResults` of the loaded search.
+    load_all: bool,
     last_log_ms: f64,
     /// The saved column layout, sorting and page size.
     store: TableStore,
@@ -269,6 +297,10 @@ impl GameLogPage {
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.observe(&table, |page, table, cx| {
                 page.store.changed(&table, &page.session, cx);
+                // `loadAllSearchResults` is a dependency of the load.
+                if page.loaded_for.is_some() && page.wants_all_results(cx) != page.load_all {
+                    page.reload(true, cx);
+                }
                 cx.notify()
             }),
         ];
@@ -302,6 +334,15 @@ impl GameLogPage {
             waiting_favorites: false,
             live_query: None,
             live_pending: false,
+            live_queued: false,
+            head_queued: false,
+            head_running: false,
+            search_page: None,
+            search_cursor: None,
+            has_more: false,
+            loading_older: false,
+            removed: HashSet::new(),
+            load_all: false,
             last_log_ms: 0.,
             store,
             _subs: subs,
@@ -644,6 +685,18 @@ impl GameLogPage {
         })
     }
 
+    /// `loadAllSearchResults`: a table search sorted some other way than
+    /// newest first needs every result.
+    fn wants_all_results(&self, cx: &App) -> bool {
+        self.mode == Mode::Table
+            && can_page_search(self.query.trim())
+            && self
+                .table
+                .read(cx)
+                .sorting()
+                .is_some_and(|(id, dir)| &*id != "created_at" || dir != Sort::Desc)
+    }
+
     /// The load effect of `useGameLogRows`. `reset` starts at the top and
     /// the first page (a new query); live reloads keep both.
     fn reload(&mut self, reset: bool, cx: &mut Context<Self>) {
@@ -660,6 +713,9 @@ impl GameLogPage {
         let favorites_loaded = s.roster.loaded;
         self.waiting_favorites = false;
         self.live_query = None;
+        self.live_queued = false;
+        self.reset_search_page();
+        self.load_all = self.wants_all_results(cx);
         if user.is_empty() {
             let detail = t(
                 "view.game_log.empty.no_authenticated_user_is_available_for_the_game_log_snapshot",
@@ -687,30 +743,38 @@ impl GameLogPage {
         self.detail.clear();
         let mode = self.mode;
         let limit = self.session_limit;
+        let paged = mode == Mode::Table && !self.load_all && can_page_search(&query.search);
         cx.spawn(async move |this, cx| {
             let q = query.clone();
-            let result: Result<(Vec<GameLogRowOutput>, Vec<rows::SessionDto>), String> = match mode
-            {
-                Mode::Sessions => backend
-                    .call(move |h| query_sessions(h, &q, limit))
-                    .await
-                    .unwrap_or_else(|| Err("runtime stopped".into()))
-                    .map(|s| (Vec::new(), s)),
-                Mode::Table => backend
-                    .call(move |h| query_rows(h, &q))
-                    .await
-                    .unwrap_or_else(|| Err("runtime stopped".into()))
-                    .map(|r| (r, Vec::new())),
-            };
+            let result: Result<Loaded, String> = backend
+                .call(move |h| match mode {
+                    Mode::Sessions => query_sessions(h, &q, limit, false).map(Loaded::Sessions),
+                    Mode::Table if paged => query_search_page(h, &q, None).map(Loaded::Page),
+                    Mode::Table => query_rows(h, &q).map(Loaded::Rows),
+                })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = this.update(cx, |page, cx| {
                 if page.request != request {
                     return;
                 }
                 match result {
-                    Ok((rows, sessions)) => {
-                        page.rows = rows;
-                        page.sessions = sessions.into_iter().map(Rc::new).collect();
-                        page.live_query = (mode == Mode::Sessions).then_some(query);
+                    Ok(loaded) => {
+                        page.rows.clear();
+                        page.sessions.clear();
+                        match loaded {
+                            Loaded::Sessions(sessions) => {
+                                page.sessions = sessions.into_iter().map(Rc::new).collect();
+                                page.live_query = Some(query);
+                            }
+                            Loaded::Rows(rows) => page.rows = rows,
+                            Loaded::Page(out) => {
+                                page.rows = out.rows;
+                                page.has_more = out.next_cursor.is_some();
+                                page.search_cursor = out.next_cursor;
+                                page.search_page = Some(query);
+                            }
+                        }
                         page.sync_views(cx);
                         page.load = Load::Ready;
                         page.detail.clear();
@@ -724,6 +788,11 @@ impl GameLogPage {
                         page.detail = user_facing_error(&error, &fallback);
                     }
                 }
+                if std::mem::take(&mut page.live_queued) {
+                    page.reload(false, cx);
+                } else {
+                    page.drain_session_head(cx);
+                }
                 cx.notify();
             });
         })
@@ -731,8 +800,108 @@ impl GameLogPage {
         cx.notify();
     }
 
+    fn reset_search_page(&mut self) {
+        self.search_page = None;
+        self.search_cursor = None;
+        self.has_more = false;
+        self.loading_older = false;
+    }
+
+    /// The table is on its last loaded page: the next search page.
+    fn load_next_page(&mut self, cx: &mut Context<Self>) {
+        if self.mode != Mode::Table {
+            return;
+        }
+        let table = self.table.read(cx);
+        let shown = (table.page() + 1) * table.rows_per_page();
+        if shown >= self.rows.len() {
+            self.load_older(cx);
+        }
+    }
+
+    /// `loadOlder`: the page after the cursor.
+    fn load_older(&mut self, cx: &mut Context<Self>) {
+        if self.loading_older || !self.has_more || self.load != Load::Ready {
+            return;
+        }
+        let (Some(query), Some(cursor), Some(backend)) = (
+            self.search_page.clone(),
+            self.search_cursor.clone(),
+            self.session.read(cx).backend.clone(),
+        ) else {
+            return;
+        };
+        self.loading_older = true;
+        let request = self.request;
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(move |h| query_search_page(h, &query, Some(cursor)))
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if page.request != request {
+                    return;
+                }
+                page.loading_older = false;
+                match result {
+                    Some(Ok(out)) => {
+                        page.has_more = out.next_cursor.is_some();
+                        page.search_cursor = out.next_cursor;
+                        append_unique_rows(&mut page.rows, out.rows);
+                        let rows = page.rows.clone();
+                        page.table.update(cx, |t, _| t.set_rows(rows));
+                    }
+                    _ => page.has_more = false,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// A live event on a paged search: the first page again, its new rows
+    /// put on top (`refreshSearchPageHead`, `mergeSearchPageHead`).
+    fn refresh_search_head(&mut self, query: Query, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let request = self.request;
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(move |h| query_search_page(h, &query, None))
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                if page.request != request {
+                    return;
+                }
+                let head_has_more;
+                let head = match result {
+                    Some(Ok(out)) => {
+                        head_has_more = out.next_cursor.is_some();
+                        out.rows
+                    }
+                    _ => {
+                        page.reload(false, cx);
+                        return;
+                    }
+                };
+                let count = page.rows.len();
+                if !merge_search_head(&mut page.rows, head, head_has_more, &page.removed) {
+                    page.reload(false, cx);
+                } else if page.rows.len() != count {
+                    let rows = page.rows.clone();
+                    page.table.update(cx, |t, _| t.set_rows(rows));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Drops the loaded data and idles with `detail` as the empty text.
     fn show_empty(&mut self, detail: String, cx: &mut Context<Self>) {
+        // Whatever is in flight is for the dropped data.
+        self.request += 1;
+        self.reset_search_page();
         self.rows.clear();
         self.sessions.clear();
         self.sync_views(cx);
@@ -810,40 +979,63 @@ impl GameLogPage {
     /// `handleLiveGameLogEvent`: the sessions' newest few are re-read and
     /// merged (`mergeGameLogSessionHead`); the table reloads.
     fn live_refresh(&mut self, cx: &mut Context<Self>) {
-        if self.load == Load::Running {
+        if self.mode == Mode::Sessions && self.load != Load::Error {
+            self.head_queued = true;
+            self.drain_session_head(cx);
             return;
         }
-        let head_query = self.live_query.clone();
-        let backend = self.session.read(cx).backend.clone();
-        match (self.mode, head_query, backend) {
-            (Mode::Sessions, Some(query), Some(backend)) if self.load != Load::Error => {
-                let request = self.request;
-                let limit = self.session_limit;
-                cx.spawn(async move |this, cx| {
-                    let result = backend
-                        .call(move |h| query_sessions(h, &query, HEAD_QUERY_LIMIT))
-                        .await;
-                    let _ = this.update(cx, |page, cx| {
-                        if page.request != request {
-                            return;
-                        }
-                        match result {
-                            Some(Ok(head)) => {
-                                let merged = merge_session_head(&page.sessions, &head, limit);
-                                if merged != page.sessions {
-                                    page.sessions = merged;
-                                    page.sync_views(cx);
-                                    cx.notify();
-                                }
-                            }
-                            _ => page.reload(false, cx),
-                        }
-                    });
-                })
-                .detach();
+        if let Some(query) = self.search_page.clone() {
+            if self.load == Load::Ready {
+                self.refresh_search_head(query, cx);
+                return;
             }
-            _ => self.reload(false, cx),
         }
+        if self.load == Load::Running {
+            self.live_queued = true;
+            return;
+        }
+        self.reload(false, cx);
+    }
+
+    /// `drainSessionHeadRefresh`: one head re-read at a time, after any
+    /// full load.
+    fn drain_session_head(&mut self, cx: &mut Context<Self>) {
+        if !self.head_queued || self.head_running || self.load == Load::Running {
+            return;
+        }
+        self.head_queued = false;
+        let (Some(query), Some(backend)) = (
+            self.live_query.clone(),
+            self.session.read(cx).backend.clone(),
+        ) else {
+            return;
+        };
+        self.head_running = true;
+        let request = self.request;
+        let limit = self.session_limit;
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(move |h| query_sessions(h, &query, HEAD_QUERY_LIMIT, true))
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                page.head_running = false;
+                if page.request == request {
+                    match result {
+                        Some(Ok(head)) => {
+                            let merged = merge_session_head(&page.sessions, &head, limit);
+                            if merged != page.sessions {
+                                page.sessions = merged;
+                                page.sync_views(cx);
+                                cx.notify();
+                            }
+                        }
+                        _ => page.reload(false, cx),
+                    }
+                }
+                page.drain_session_head(cx);
+            });
+        })
+        .detach();
     }
 
     // -------------------------------------------------------- Sessions
@@ -975,6 +1167,7 @@ impl GameLogPage {
                     Ok(()) => {
                         // `removeRowByKey`.
                         page.rows.retain(|r| rows::row_key(r) != key);
+                        page.removed.insert(key);
                         let rows = page.rows.clone();
                         page.table.update(cx, |t, _| t.set_rows(rows));
                         let message = t("view.game_log.success.game_log_row_deleted", cx);
@@ -1122,11 +1315,80 @@ fn query_rows(
     }
 }
 
+/// `canPageGameLogSearch`: a search that is not a world or group id.
+fn can_page_search(search: &str) -> bool {
+    !search.is_empty() && !search.starts_with("wrld_") && !search.starts_with("grp_")
+}
+
+/// `gameLogRepository.queryGameLogSearchPage`.
+fn query_search_page(
+    h: &vrcx_0_runtime_host_desktop::DesktopRuntimeHostState,
+    q: &Query,
+    cursor: Option<GameLogRowCursor>,
+) -> Result<GameLogSearchPageOutput, String> {
+    let query = GameLogQuery::SearchPage {
+        search: q.search.clone(),
+        current_user_id: q.user_id.trim().to_string(),
+        filters: unique_filters(q),
+        vip_list: unique_favorites(q),
+        limit: SEARCH_PAGE_SIZE,
+        cursor,
+    };
+    match h
+        .local_data()
+        .game_log_query(query)
+        .map_err(|e| e.to_string())?
+    {
+        GameLogQueryOutput::SearchPage(page) => Ok(page),
+        _ => Err("unexpected game log query output".into()),
+    }
+}
+
+/// `appendUniqueGameLogRows` at the end.
+fn append_unique_rows(current: &mut Vec<GameLogRowOutput>, page: Vec<GameLogRowOutput>) {
+    let seen: HashSet<String> = current.iter().map(rows::row_key).collect();
+    current.extend(
+        page.into_iter()
+            .filter(|row| !seen.contains(&rows::row_key(row))),
+    );
+}
+
+/// `mergeSearchPageHead`: the head's new rows go on top. `false` (reload)
+/// when more rows follow the head and none of it reaches the loaded ones.
+fn merge_search_head(
+    current: &mut Vec<GameLogRowOutput>,
+    head: Vec<GameLogRowOutput>,
+    head_has_more: bool,
+    removed: &HashSet<String>,
+) -> bool {
+    let loaded: HashSet<String> = current.iter().map(rows::row_key).collect();
+    let reaches = head.iter().any(|row| {
+        let key = rows::row_key(row);
+        loaded.contains(&key) || removed.contains(&key)
+    });
+    if head_has_more && !current.is_empty() && !reaches {
+        return false;
+    }
+    let mut next: Vec<GameLogRowOutput> = head
+        .into_iter()
+        .filter(|row| {
+            let key = rows::row_key(row);
+            !loaded.contains(&key) && !removed.contains(&key)
+        })
+        .collect();
+    if !next.is_empty() {
+        next.append(current);
+        *current = next;
+    }
+    true
+}
+
 /// `gameLogRepository.queryLatestSessions` (`appGameLogSessionsQuery`).
 fn query_sessions(
     h: &vrcx_0_runtime_host_desktop::DesktopRuntimeHostState,
     q: &Query,
     limit: usize,
+    live_head: bool,
 ) -> Result<Vec<rows::SessionDto>, String> {
     let ids = unique_favorites(q);
     let filters = unique_filters(q);
@@ -1139,6 +1401,7 @@ fn query_sessions(
         "limit": limit.clamp(1, 1000),
         "maxTableSize": q.max_table,
         "searchLimit": q.search_limit,
+        "liveHead": live_head,
     });
     let input = serde_json::from_value(input).map_err(|e| e.to_string())?;
     let out = h
@@ -1174,7 +1437,17 @@ fn merge_session_head(
             s.id.unwrap_or(0),
         )
     };
-    let mut next: Vec<Rc<rows::SessionDto>> = trusted.iter().cloned().map(Rc::new).collect();
+    // An unchanged session keeps its copy (`replaceEqualDeep`).
+    let mut next: Vec<Rc<rows::SessionDto>> = trusted
+        .iter()
+        .map(|session| {
+            current
+                .iter()
+                .find(|c| c.as_ref() == session)
+                .cloned()
+                .unwrap_or_else(|| Rc::new(session.clone()))
+        })
+        .collect();
     next.extend(
         current
             .iter()
@@ -1560,8 +1833,15 @@ impl GameLogPage {
             &[("shown", shown.to_string()), ("count", total.to_string())],
             cx,
         );
+        // No row count while more pages may follow.
+        let summary = if self.has_more {
+            Vec::new()
+        } else {
+            table_prefs::bold_runs(&summary, &p)
+        };
         DataTable::new("gl-table", &self.table)
             .page_sizes(sizes)
+            .pages_unknown(self.has_more)
             .striped(striped)
             .row_menu(move |row, cx| {
                 let kind = rows::kind_of(row);
@@ -1581,7 +1861,7 @@ impl GameLogPage {
                     .flex()
                     .text_size(px(text::SM))
                     .text_color(p.get("muted-foreground"))
-                    .children(table_prefs::bold_runs(&summary, &p)),
+                    .children(summary),
             )
             .page_keys_scope(&self.focus)
             .size_full()
@@ -1594,6 +1874,7 @@ impl Render for GameLogPage {
         let commands = self.commands(cx);
         let id = self.session.entity_id();
         cx.set_global(GameLogCommands(id, commands));
+        self.load_next_page(cx);
         let toolbar = self.toolbar(cx);
 
         let disabled = self.session.read(cx).pref_bool("gameLogDisabled", false);
@@ -1704,6 +1985,50 @@ mod tests {
         assert_eq!(ids, vec![4, 3, 2, 1]);
         assert_eq!(merge_session_head(&current, &head, 2).len(), 2);
         assert_eq!(merge_session_head(&current, &[], 20), current);
+    }
+
+    fn row(id: i64) -> GameLogRowOutput {
+        GameLogRowOutput {
+            row_id: id,
+            r#type: "Event".into(),
+            created_at: format!("2026-12-01T00:00:{id:02}.000Z"),
+            ..Default::default()
+        }
+    }
+
+    fn row_ids(rows: &[GameLogRowOutput]) -> Vec<i64> {
+        rows.iter().map(|r| r.row_id).collect()
+    }
+
+    #[test]
+    fn only_text_searches_are_paged() {
+        assert!(can_page_search("friend"));
+        assert!(!can_page_search(""));
+        assert!(!can_page_search("wrld_1:2"));
+        assert!(!can_page_search("grp_1"));
+    }
+
+    #[test]
+    fn older_search_pages_append_without_repeats() {
+        let mut rows = vec![row(3), row(2)];
+        append_unique_rows(&mut rows, vec![row(2), row(1)]);
+        assert_eq!(row_ids(&rows), vec![3, 2, 1]);
+    }
+
+    #[test]
+    fn a_search_head_prepends_or_asks_for_a_reload() {
+        let mut rows = vec![row(3), row(2)];
+        let removed = HashSet::from([rows::row_key(&row(4))]);
+        assert!(merge_search_head(
+            &mut rows,
+            vec![row(5), row(4), row(3)],
+            true,
+            &removed
+        ));
+        assert_eq!(row_ids(&rows), vec![5, 3, 2]);
+        assert!(!merge_search_head(&mut rows, vec![row(9)], true, &removed));
+        assert!(merge_search_head(&mut rows, vec![row(9)], false, &removed));
+        assert_eq!(row_ids(&rows), vec![9, 5, 3, 2]);
     }
 
     #[test]

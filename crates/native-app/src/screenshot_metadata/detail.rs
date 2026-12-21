@@ -674,6 +674,14 @@ impl ScreenshotMetadataPage {
                 .flex()
                 .flex_col()
                 .gap(px(20.))
+                .when(m.inferred_from_history, |col| {
+                    col.child(
+                        div()
+                            .text_size(px(text::XS))
+                            .text_color(muted)
+                            .child(t("dialog.screenshot_metadata.backfill.inferred", cx)),
+                    )
+                })
                 .child(
                     section()
                         .child(heading(
