@@ -50,6 +50,7 @@ use std::sync::Mutex;
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
 use serde_json::Value;
 use vrcx_0_application::social::VrchatGroupProfileInput;
+use vrcx_0_contracts::browse_history::BrowseHistoryEntityKind;
 use vrcx_0_contracts::game_log::GameLogPreviousInstanceGroupOutput;
 use vrcx_0_native_kit::components::{icon, spinner};
 use vrcx_0_native_kit::entity_dialog::{
@@ -93,6 +94,20 @@ pub fn open_seeded(
         return;
     };
     let seed = seed.filter(Value::is_object);
+    let history_title = if title.trim() == id {
+        ""
+    } else {
+        title.as_str()
+    };
+    crate::browse_history::record(
+        &session,
+        BrowseHistoryEntityKind::Group,
+        &id,
+        history_title,
+        history_image(seed.as_ref()),
+        true,
+        cx,
+    );
     let view = cx.new(|cx| {
         let mut dialog = GroupDialog::new(id, title, session, cx);
         dialog.group = seed.clone();
@@ -112,6 +127,14 @@ pub fn open_seeded(
 }
 
 // ------------------------------------------------------------ Helpers
+
+/// The group's image in the browse history.
+fn history_image(group: Option<&Value>) -> &str {
+    match s(group, "iconUrl") {
+        "" => s(group, "bannerUrl"),
+        icon => icon,
+    }
+}
 
 pub(super) fn b(v: Option<&Value>, k: &str) -> bool {
     v.and_then(|v| v.get(k))
@@ -417,6 +440,7 @@ impl GroupDialog {
                 if d.group_id != wanted {
                     return;
                 }
+                members_tab::reload_after_role_change(d, cx);
                 match result {
                     Ok(group) if group.is_object() => {
                         d.group = Some(group);
@@ -444,6 +468,7 @@ impl GroupDialog {
     /// `useGroupOwnerProfile`: the owner's profile, only when neither the
     /// group nor the friends roster names the owner.
     pub(super) fn after_group(&mut self, cx: &mut Context<Self>) {
+        self.note_group(cx);
         let group = self.group.as_ref();
         let owner_id = s(group, "ownerId").to_string();
         let known = !s(group, "ownerDisplayName").is_empty()
@@ -477,6 +502,27 @@ impl GroupDialog {
                     cx.notify();
                 }
             },
+        );
+    }
+
+    /// A group profile arrived: its name replaces the cached one (a rename),
+    /// and the browse history takes its name and image.
+    pub(super) fn note_group(&self, cx: &mut Context<Self>) {
+        let group = self.group.as_ref();
+        let name = s(group, "name");
+        if s(group, "id").is_empty() || name.is_empty() {
+            return;
+        }
+        let names = self.session.read(cx).names.clone();
+        names.set_group(&self.group_id, name, cx);
+        crate::browse_history::record(
+            &self.session,
+            BrowseHistoryEntityKind::Group,
+            &self.group_id,
+            name,
+            history_image(group),
+            false,
+            cx,
         );
     }
 

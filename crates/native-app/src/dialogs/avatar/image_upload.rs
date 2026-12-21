@@ -21,6 +21,7 @@ use super::crop_image::base64;
 use crate::entity::actions::toast;
 use crate::entity::hover_card::AppSession;
 use crate::entity::json::{first_text, s};
+use crate::revisions::{self, Topic};
 
 /// `MAX_IMAGE_UPLOAD_BYTES`.
 pub const MAX_IMAGE_UPLOAD_BYTES: u64 = 20_000_000;
@@ -230,6 +231,8 @@ fn upload(change: Rc<ImageChange>, bytes: Vec<u8>, done: Done, cx: &mut App) {
             .unwrap_or_else(|| Err("runtime stopped".into()));
         cx.update(|cx| match result {
             Ok(payload) => {
+                // Before `on_saved`: My Avatars marks what it patches.
+                revisions::bump(Topic::Avatars, cx);
                 if let Some(avatar) = payload.get("avatar").filter(|a| a.is_object()) {
                     (change.on_saved)(avatar.clone(), cx);
                 }

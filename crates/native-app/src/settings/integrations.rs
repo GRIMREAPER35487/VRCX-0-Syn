@@ -61,8 +61,7 @@ impl IntegrationsTab {
             cx,
             |this, text, window, cx| this.save_listening_text(&text, window, cx),
         )];
-        let session = env.session.clone();
-        let avatar = cx.new(|cx| AvatarProviderModel::new(session, cx));
+        let avatar = AvatarProviderModel::shared(env.session.clone(), cx);
         subscriptions.push(cx.observe(&avatar, |_, _, cx| cx.notify()));
         let api = integrations_api::new(&env, window, cx);
         Self {

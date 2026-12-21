@@ -4,10 +4,13 @@
 //! `VRCX_avatarRemoteDatabaseProviderList` (a JSON string array) and
 //! `VRCX_avatarRemoteDatabaseProvider` (the selected provider).
 //!
-//! [`AvatarProviderModel`] is the shared state: the Integrations tab's
-//! "Remote database" card and this dialog both read and write it.
+//! [`AvatarProviderModel`] is the shared state: the Search page, the
+//! Integrations tab's "Remote database" card and this dialog all read and
+//! write the one instance [`AvatarProviderModel::shared`] returns.
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
+use gpui::{
+    div, prelude::*, AnyElement, App, Context, Entity, EntityId, Global, Subscription, Window,
+};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
@@ -20,6 +23,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 use super::host;
 use super::settings_integration_ui::{field, footer, header, width_lg};
 use crate::entity::actions::toast;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "settings-avatar-provider";
@@ -66,7 +70,29 @@ pub struct AvatarProviderModel {
     pub selected: String,
 }
 
+/// The session's model.
+struct Shared(EntityId, Entity<AvatarProviderModel>);
+
+impl Global for Shared {}
+
 impl AvatarProviderModel {
+    /// The one model of `session`, created on first use.
+    pub fn shared(session: Entity<Session>, cx: &mut App) -> Entity<Self> {
+        if let Some(Shared(id, model)) = cx.try_global::<Shared>() {
+            if *id == session.entity_id() {
+                return model.clone();
+            }
+        }
+        let id = session.entity_id();
+        // Without a backend nothing can be loaded: do not keep that one.
+        let loads = session.read(cx).backend.is_some();
+        let model = cx.new(|cx| Self::new(session, cx));
+        if loads {
+            cx.set_global(Shared(id, model.clone()));
+        }
+        model
+    }
+
     /// Creates the model with the repository's defaults and loads the stored
     /// config (`getConfig`).
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
@@ -169,6 +195,7 @@ impl AvatarProviderModel {
         self.enabled = enabled;
         self.providers = providers;
         self.selected = selected;
+        revisions::bump(Topic::AvatarProviders, cx);
         cx.notify();
         Ok(())
     }

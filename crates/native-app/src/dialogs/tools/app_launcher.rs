@@ -38,6 +38,7 @@ use super::super::host;
 use super::export_lists::dialog_header;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 use crate::settings::advanced_ops::Host;
 
@@ -455,7 +456,10 @@ impl AppLauncherDialog {
             let _ = this.update_in(cx, |d, window, cx| {
                 d.saving = false;
                 let snapshot = match result {
-                    Ok(value) => Some(Snapshot::parse(&value)),
+                    Ok(value) => {
+                        revisions::bump(Topic::ToolsStatus, cx);
+                        Some(Snapshot::parse(&value))
+                    }
                     Err(error) => {
                         let fallback = t("dialog.app_launcher.toast.save_failed", cx);
                         toast(ToastKind::Error, user_facing_error(&error, &fallback), cx);

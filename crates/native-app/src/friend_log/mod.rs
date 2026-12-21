@@ -56,6 +56,7 @@ use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs;
 use crate::entity::text::TimestampText;
 use crate::feed::table_store::TableStore;
+use crate::revisions::ConfigSeen;
 use crate::session::Session;
 
 /// The saved type filters (`friendLogTableFilters`).
@@ -128,6 +129,9 @@ pub struct FriendLogPage {
     roster_sig: Option<u64>,
     /// The saved column layout, sorting and page size.
     store: TableStore,
+    /// The saved types and layout, which the other friend log view writes
+    /// too.
+    saved_seen: ConfigSeen,
     _subs: Vec<Subscription>,
 }
 
@@ -146,6 +150,7 @@ impl FriendLogPage {
                 .order_lock(false)
         });
         let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
+        let saved_seen = store.seen(&[TYPE_FILTERS_KEY]);
         let subs = vec![
             on_search_commit(&search, true, window, cx, |page, text, _, cx| {
                 page.commit_search(text, cx)
@@ -153,6 +158,7 @@ impl FriendLogPage {
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.observe(&table, |page, table, cx| {
                 page.store.changed(&table, &page.session, cx);
+                page.saved_seen.mark();
                 cx.notify()
             }),
         ];
@@ -193,6 +199,7 @@ impl FriendLogPage {
             roster_rev: 0,
             roster_sig: None,
             store,
+            saved_seen,
             _subs: subs,
         };
         page.on_session(cx);
@@ -394,12 +401,14 @@ impl FriendLogPage {
             };
             let _ = this.update(cx, |page, cx| {
                 page.hydrated = true;
+                page.hydrating = false;
                 page.selected_types = types;
                 let (sizes, size) = page.page_sizes(cx);
                 page.table.update(cx, |t, _| {
                     page.store.apply(&saved, &sizes, size, t);
                 });
                 page.on_session(cx);
+                cx.notify();
             });
         })
         .detach();
@@ -412,13 +421,14 @@ impl FriendLogPage {
         })
     }
 
-    fn save_types(&self, cx: &mut Context<Self>) {
+    fn save_types(&mut self, cx: &mut Context<Self>) {
         if !self.hydrated {
             return;
         }
         let json = serde_json::to_string(&self.selected_types).unwrap_or_else(|_| "[]".into());
         self.session
             .update(cx, |s, cx| s.set_config(vec![(TYPE_FILTERS_KEY, json)], cx));
+        self.saved_seen.mark();
     }
 
     // ---------------------------------------------------------- Filters
@@ -1362,6 +1372,10 @@ impl FriendLogPage {
 
 impl Render for FriendLogPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The other friend log view wrote the saved types or layout.
+        if self.hydrated && self.saved_seen.changed() {
+            self.read_saved_state(cx);
+        }
         let commands = self.commands(cx);
         let toolbar = self.toolbar(cx);
         let has_rows = !self.ordered.borrow().is_empty();

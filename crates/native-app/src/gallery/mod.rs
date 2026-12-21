@@ -35,6 +35,7 @@ use self::model::{is_vrc_plus, Density, PrintFilter, Selection, Tab, DENSITY_OPT
 use self::tiles::TileGrid;
 use crate::entity::actions::navigate;
 use crate::entity::table_prefs;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// `STORAGE_KEYS.galleryGridDensity` as the native app stores it.
@@ -93,6 +94,10 @@ pub struct GalleryPage {
     density: Density,
     /// The user's appearance profile (`mediaProfile`).
     profile: Option<serde_json::Value>,
+    /// The current user's banner and icon as last seen.
+    current_media: [Option<String>; 2],
+    /// An image was uploaded from another page.
+    uploads_seen: Seen,
     profile_loading: bool,
     profile_error: String,
     favorites: Favorites,
@@ -122,6 +127,8 @@ impl GalleryPage {
             bulk_cancel: Rc::new(Cell::new(false)),
             density: Density::default(),
             profile: None,
+            current_media: [None, None],
+            uploads_seen: Seen::new(Topic::Gallery),
             profile_loading: false,
             profile_error: String::new(),
             favorites: Favorites::default(),
@@ -164,6 +171,11 @@ impl GalleryPage {
         if target != self.target {
             self.target = target;
             self.reset_for_target(cx);
+            self.current_media = [None, None];
+        }
+        let user = &self.session.read(cx).current_user;
+        if model::follow_current_media(&mut self.current_media, user, self.profile.as_mut()) {
+            cx.notify();
         }
     }
 
@@ -324,6 +336,9 @@ impl Render for GalleryPage {
         if let Some(params) = crate::route_params::take("tool-gallery", cx) {
             let tab = Tab::sanitize(params.get("tab").map(String::as_str).unwrap_or_default());
             self.set_tab(tab, cx);
+        }
+        if self.uploads_seen.changed() {
+            self.refresh_tab(Tab::Gallery, cx);
         }
         let header = self.header(cx);
         let tabs = self.tabs_section(window, cx);

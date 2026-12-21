@@ -35,6 +35,7 @@ use super::super::chrome::width_2xl;
 use super::super::host;
 use crate::entity::actions::toast;
 use crate::entity::modal::Confirm;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 use model::Probe;
 pub(super) use service::confirm_disabling_backup_with_recorder;
@@ -273,6 +274,7 @@ impl OfflineRecordDialog {
                 match result {
                     Some(Ok(outcome)) => {
                         d.apply_outcome(outcome, window, cx);
+                        revisions::bump(Topic::ToolsStatus, cx);
                         after(d, window, cx);
                     }
                     Some(Err(error)) => {
@@ -380,6 +382,7 @@ impl OfflineRecordDialog {
                     let waiting = d.device_login_waiting();
                     if !waiting {
                         d.device_poll = false;
+                        revisions::bump(Topic::ToolsStatus, cx);
                     }
                     cx.notify();
                     waiting
@@ -414,6 +417,7 @@ impl OfflineRecordDialog {
                 match result {
                     Some(Ok(outcome)) => {
                         d.set_probe(outcome.probe.as_ref(), window, cx);
+                        revisions::bump(Topic::ToolsStatus, cx);
                         let connected = matches!(d.probe, Some(Probe::Connected(_)));
                         if !connected {
                             let failure = model::resolve_health(d.probe.as_ref(), &current_user_id);
@@ -461,6 +465,7 @@ impl OfflineRecordDialog {
                 this.update(cx, |d, cx| {
                     d.busy = false;
                     if removed {
+                        revisions::bump(Topic::ToolsStatus, cx);
                         d.probe = None;
                         d.refresh(window, cx);
                     }

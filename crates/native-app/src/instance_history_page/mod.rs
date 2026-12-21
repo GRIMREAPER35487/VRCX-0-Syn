@@ -52,10 +52,13 @@ use crate::dialogs::instance_history::UserNames;
 use crate::entity::actions::toast;
 use crate::entity::modal::Confirm;
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, Seen, Topic};
 use crate::roster::Place;
 use crate::session::{now_ms, Session};
 use vrcx_0_native_kit::panels::ToastKind;
 
+/// The page's route id.
+const ROUTE: &str = "instance-history";
 /// `VRCX_InstanceActivitySoloInstanceVisible`.
 const SOLO_KEY: &str = "VRCX_InstanceActivitySoloInstanceVisible";
 /// `VRCX_InstanceActivityNoFriendInstanceVisible`.
@@ -201,6 +204,12 @@ pub struct InstanceHistoryPage {
     scroll_to: Option<u64>,
     calendar: Entity<CalendarState>,
     users: UserNames,
+    /// The last game log time the rows were loaded at, and whether newer
+    /// data is there for the next visit.
+    rows_log_ms: f64,
+    stale: bool,
+    /// Records deleted or imported.
+    log_seen: Seen,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -224,7 +233,10 @@ impl InstanceHistoryPage {
         let calendar =
             cx.new(|cx| CalendarState::new(today, 1, today, Selection::Single(None), cx));
         let subscriptions = vec![
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.observe(&session, |page: &mut Self, _, cx| {
+                page.note_newer_log(cx);
+                cx.notify();
+            }),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.query = input.read(cx).value().to_string();
@@ -290,6 +302,9 @@ impl InstanceHistoryPage {
             scroll_to: None,
             calendar,
             users: UserNames::default(),
+            rows_log_ms: 0.,
+            stale: false,
+            log_seen: Seen::new(Topic::GameLog),
             _subscriptions: subscriptions,
         };
         page.load_settings(cx);
@@ -537,6 +552,23 @@ impl InstanceHistoryPage {
         cx.notify();
     }
 
+    /// The web remounts the page, so a visit to it shows the newest
+    /// records: game log data that arrived by the time it was left marks
+    /// the rows stale.
+    fn note_newer_log(&mut self, cx: &mut Context<Self>) {
+        if self.stale
+            || self.rows_key.is_empty()
+            || self.session.read(cx).status.last_game_log_ms == self.rows_log_ms
+        {
+            return;
+        }
+        let route = cx
+            .try_global::<crate::platform::main_window::RouteReader>()
+            .map(|reader| reader.0.clone())
+            .and_then(|read| read(cx));
+        self.stale = route.is_some_and(|route| route != ROUTE);
+    }
+
     // ------------------------------------------------------------ Sync
 
     /// Starts the loads whose keys changed (the web's effects).
@@ -670,6 +702,7 @@ impl InstanceHistoryPage {
     }
 
     fn load_rows(&mut self, key: String, user: String, range: Range, cx: &mut Context<Self>) {
+        self.rows_log_ms = self.session.read(cx).status.last_game_log_ms;
         let Some(backend) = self.session.read(cx).backend.clone() else {
             self.rows_status = Status::Idle;
             return;
@@ -974,6 +1007,8 @@ impl InstanceHistoryPage {
                                 if s.mode == Mode::Day {
                                     s.reload_token += 1;
                                 }
+                                revisions::bump(Topic::GameLog, cx);
+                                s.log_seen.mark();
                                 cx.notify();
                             });
                             toast(
@@ -1176,8 +1211,13 @@ impl InstanceHistoryPage {
 impl Render for InstanceHistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Route params (`navigate_with("instance-history", ..)`), read once.
-        if let Some(params) = crate::route_params::take("instance-history", cx) {
+        if let Some(params) = crate::route_params::take(ROUTE, cx) {
             self.show(Show::from_params(&params), window, cx);
+        }
+        // Shown again after newer records, or records changed elsewhere.
+        let changed = self.log_seen.changed();
+        if std::mem::take(&mut self.stale) || changed {
+            self.refresh(cx);
         }
         self.sync(cx);
         let scope = self.scope(cx);

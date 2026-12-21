@@ -392,6 +392,18 @@ impl FavoriteDetailsRuntime {
             .await;
     }
 
+    /// The world was deleted: its card says so.
+    pub async fn mark_world_card_deleted(&self, world_id: &str) {
+        let world_id = world_id.trim();
+        if world_id.is_empty() {
+            return;
+        }
+        self.inner
+            .world_cards
+            .insert(world_id.to_string(), FavoriteWorldCard::deleted())
+            .await;
+    }
+
     fn local_world_payload(&self, world_id: &str) -> Option<Value> {
         if let Some(payload) = self.inner.world_cache.get_cached_card_payload(world_id) {
             return Some(payload);

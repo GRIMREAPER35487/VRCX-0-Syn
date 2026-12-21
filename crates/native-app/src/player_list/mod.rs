@@ -55,6 +55,7 @@ use self::rows::{
 };
 use crate::entity::actions::{self, toast};
 use crate::mutual_graph::context::GraphContext;
+use crate::revisions::{ConfigSeen, Seen, Topic};
 use crate::roster::{locale_compare, Place};
 use crate::session::{now_ms, Session};
 
@@ -192,6 +193,8 @@ pub struct PlayerListPage {
     profile_inflight: usize,
     moderation: HashMap<String, (bool, bool)>,
     moderation_for: String,
+    /// Blocks and mutes changed elsewhere.
+    moderation_seen: Seen,
     /// Stored profile links by user id, and the load they were read for.
     bio_links: HashMap<String, Vec<String>>,
     bio_links_for: String,
@@ -219,6 +222,8 @@ pub struct PlayerListPage {
     layout_saved: Option<Layout>,
     layout_requested: bool,
     layout_gen: u64,
+    /// Writes of the layout by the other instance of this page.
+    config_seen: ConfigSeen,
     /// The search field is emptied on the next frame (it needs the window).
     clear_search: bool,
     _subs: Vec<Subscription>,
@@ -282,6 +287,7 @@ impl PlayerListPage {
             profile_inflight: 0,
             moderation: HashMap::new(),
             moderation_for: String::new(),
+            moderation_seen: Seen::new(Topic::Moderation),
             bio_links: HashMap::new(),
             bio_links_for: String::new(),
             clock_now: now_ms(),
@@ -303,6 +309,7 @@ impl PlayerListPage {
             layout_saved: None,
             layout_requested: false,
             layout_gen: 0,
+            config_seen: ConfigSeen::new(&[LAYOUT_KEY]),
             clear_search: false,
             _subs: subs,
         };
@@ -1393,6 +1400,7 @@ impl PlayerListPage {
             })
             .to_string();
             session.update(cx, |s, cx| s.set_config(vec![(LAYOUT_KEY, json)], cx));
+            let _ = this.update(cx, |page, _| page.config_seen.mark());
         })
         .detach();
     }
@@ -1731,7 +1739,14 @@ impl Render for PlayerListPage {
         if std::mem::take(&mut self.clear_search) {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        if self.layout_saved.is_some() && self.config_seen.changed() {
+            self.read_layout(cx);
+        }
         let rt = self.runtime(cx);
+        if self.moderation_seen.changed() {
+            self.moderation_for.clear();
+            self.load_moderation(&rt, cx);
+        }
         let page = cx.entity().downgrade();
         let header = world_header(
             HeaderInput {

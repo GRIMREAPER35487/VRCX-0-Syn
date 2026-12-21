@@ -22,6 +22,7 @@ use crate::dialogs::settings_integration_ui::{field, footer, header};
 use crate::entity::actions::{error_text, toast};
 use crate::entity::hover_card::AppSession;
 use crate::entity::json::{first_text, s, strings};
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const ID: &str = "avatar-details-dialog";
@@ -404,6 +405,10 @@ impl DetailsDialog {
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = handle.update(cx, |_, window, cx| {
+                // Before `on_saved`: My Avatars marks what it patches.
+                if result.is_ok() {
+                    revisions::bump(Topic::Avatars, cx);
+                }
                 let _ = this.update(cx, |d, cx| {
                     d.saving = false;
                     host::set_busy(ID, false, cx);

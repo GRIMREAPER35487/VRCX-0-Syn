@@ -188,6 +188,7 @@ fn perform_then<F, Fut>(
                         }
                     }
                 }
+                d.note_group(cx);
                 if then.bump_my_groups {
                     crate::my_groups::notify_changed();
                 }
@@ -221,6 +222,7 @@ pub(super) fn refresh(this: &Entity<GroupDialog>, cx: &mut App) {
             match result {
                 Ok(group) if group.is_object() => {
                     d.group = Some(group);
+                    d.note_group(cx);
                     toast(
                         ToastKind::Success,
                         t("dialog.group.success.group_refreshed", cx),

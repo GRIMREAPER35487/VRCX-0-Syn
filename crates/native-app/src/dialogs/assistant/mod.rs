@@ -804,6 +804,7 @@ impl AssistantDialog {
                 match result {
                     Ok(selection) => {
                         this.selection = selection;
+                        crate::revisions::bump(crate::revisions::Topic::LlmEndpoints, cx);
                         this.check_health(cx);
                     }
                     Err(error) => toast(ToastKind::Error, error, cx),

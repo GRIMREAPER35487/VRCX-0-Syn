@@ -51,6 +51,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use self::model::{Fold, Quick, Row};
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, ConfigSeen, Topic};
 use crate::session::Session;
 
 /// `NOTIFICATION_LIST_LOAD_LIMIT`.
@@ -83,6 +84,17 @@ fn next_cursor(rows: &[Row], full: bool) -> Option<NotificationListCursor> {
             created_at: r.created_at.clone(),
             id: r.id.clone(),
         })
+}
+
+/// Notifications were marked seen, dismissed or deleted: the other lists,
+/// the bell and the tray dot read the local rows again
+/// (`notifications_revision`).
+pub(crate) fn notify_changed(session: &Entity<Session>, cx: &mut gpui::App) {
+    revisions::bump(Topic::Notifications, cx);
+    session.update(cx, |s, cx| {
+        s.notifications_revision += 1;
+        cx.notify();
+    });
 }
 
 /// What a failed list read reports: the error, else the generic message.
@@ -214,6 +226,8 @@ pub struct NotificationsPage {
     quick: Quick,
     query: String,
     filters_ready: bool,
+    /// The page and its dashboard panel share the saved filters.
+    filters_seen: ConfigSeen,
     render_count: usize,
     visible_len: usize,
     loading_older: bool,
@@ -283,6 +297,7 @@ impl NotificationsPage {
             quick: Quick::All,
             query: String::new(),
             filters_ready: false,
+            filters_seen: ConfigSeen::new(&[TYPES_KEY, QUICK_KEY]),
             render_count: RENDER_STEP,
             visible_len: 0,
             loading_older: false,
@@ -412,16 +427,18 @@ impl NotificationsPage {
         .detach();
     }
 
-    fn save_types(&self, cx: &mut Context<Self>) {
+    fn save_types(&mut self, cx: &mut Context<Self>) {
         let json = serde_json::to_string(&self.active_types).unwrap_or_else(|_| "[]".into());
         self.session
             .update(cx, |s, cx| s.set_config(vec![(TYPES_KEY, json)], cx));
+        self.filters_seen.mark();
     }
 
-    fn save_quick(&self, cx: &mut Context<Self>) {
+    fn save_quick(&mut self, cx: &mut Context<Self>) {
         let name = self.quick.name().to_string();
         self.session
             .update(cx, |s, cx| s.set_config(vec![(QUICK_KEY, name)], cx));
+        self.filters_seen.mark();
     }
 
     /// Re-reads the rows while the page is on screen.
@@ -1231,6 +1248,9 @@ impl gpui::Render for NotificationsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         self.sync_revision(cx);
+        if self.filters_seen.changed() && self.filters_ready {
+            self.read_saved_filters(cx);
+        }
         self.missing.borrow_mut().clear();
         self.media.begin_frame();
         let shown = self.derive();

@@ -137,6 +137,15 @@ const TRUST_DEFAULTS: [&str; 7] = [
 
 // -------------------------------------------------------- Value helpers
 
+/// The session's zoom level; unset is the default.
+fn current_zoom(stored: &str) -> i64 {
+    if stored.is_empty() {
+        DEFAULT_ZOOM
+    } else {
+        normalize_zoom(stored)
+    }
+}
+
 /// `normalizeZoomLevel`: a whole number in 50..=200, 100 when not a number.
 fn normalize_zoom(raw: &str) -> i64 {
     let raw = raw.trim();
@@ -332,6 +341,9 @@ struct InterfaceTab {
     env: TabEnv,
     prefs: Prefs,
     zoom: Entity<InputState>,
+    /// The level the zoom field was last filled with: another text is an
+    /// edit not committed yet.
+    zoom_shown: String,
     /// The seven trust-colour fields.
     trust_inputs: Vec<Entity<InputState>>,
     trust_open: bool,
@@ -342,12 +354,7 @@ impl InterfaceTab {
     fn new(env: TabEnv, window: &mut Window, cx: &mut Context<Self>) -> Self {
         env.watch(cx);
         let prefs = env.prefs.clone();
-        let stored_zoom = &env.session.read(cx).zoom_level;
-        let zoom_text = if stored_zoom.is_empty() {
-            DEFAULT_ZOOM
-        } else {
-            normalize_zoom(stored_zoom)
-        };
+        let zoom_text = current_zoom(&env.session.read(cx).zoom_level);
         let zoom = fields::number_state(zoom_text, window, cx);
         let colors = trust_colors(prefs.json("trustColor", cx).as_ref());
         let trust_inputs: Vec<Entity<InputState>> = colors
@@ -376,6 +383,7 @@ impl InterfaceTab {
             env,
             prefs,
             zoom,
+            zoom_shown: zoom_text.to_string(),
             trust_inputs,
             trust_open: false,
             _subscriptions: subscriptions,
@@ -386,6 +394,10 @@ impl InterfaceTab {
     /// `VRCX_ZoomLevel` (the status bar's zoom reads it) and applies it: the
     /// kit scales every length by it (`platform::zoom::apply_level`).
     fn save_zoom(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Leaving an unedited field must not undo a zoom made elsewhere.
+        if text == self.zoom_shown {
+            return;
+        }
         let level = normalize_zoom(text).to_string();
         self.env.session.update(cx, |s, cx| {
             s.zoom_level = level.clone();
@@ -393,8 +405,22 @@ impl InterfaceTab {
             cx.notify();
         });
         crate::platform::zoom::apply_level(&level, cx);
+        self.fill_zoom(level, window, cx);
+    }
+
+    fn fill_zoom(&mut self, level: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_shown = level.clone();
         self.zoom
             .update(cx, |input, cx| input.set_value(level, window, cx));
+    }
+
+    /// Follows the zoom changed elsewhere (status bar, shortcuts) unless the
+    /// field is being edited.
+    fn follow_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let level = current_zoom(&self.env.session.read(cx).zoom_level).to_string();
+        if level != self.zoom_shown && self.zoom.read(cx).value().as_ref() == self.zoom_shown {
+            self.fill_zoom(level, window, cx);
+        }
     }
 
     /// `saveTrustColor`: one colour of the `VRCX_trustColor` object.
@@ -1353,7 +1379,8 @@ impl InterfaceTab {
 }
 
 impl Render for InterfaceTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_zoom(window, cx);
         let mut cards = vec![self.appearance_card(cx), self.themes_card(cx)];
         cards.extend(self.display_cards(cx));
         cards.push(self.user_colors_card(cx));

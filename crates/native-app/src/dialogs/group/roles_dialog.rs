@@ -263,7 +263,11 @@ impl RolesDialog {
                     Ok(json) => {
                         done(d, json, cx);
                         d.load(cx);
-                        d.group.update(cx, |g, cx| g.load_group(cx));
+                        d.group.update(cx, |g, cx| {
+                            // Members reread once the group has its new roles.
+                            super::members_tab::roles_changed(g);
+                            g.load_group(cx);
+                        });
                     }
                     Err(message) => {
                         let fallback = t(&format!("{I18N}.{failure_key}"), cx);

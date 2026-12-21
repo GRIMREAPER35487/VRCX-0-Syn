@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, FontWeight, Global,
+    SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -390,6 +390,50 @@ pub fn visible_tabs(layout: &[TabItem]) -> Vec<TabItem> {
         .into_iter()
         .filter(|t| t.visible)
         .collect()
+}
+
+/// The layout last written in this run. Config writes land off the UI, so a
+/// read right after one could still return the older layout.
+struct Written(Vec<TabItem>);
+impl Global for Written {}
+
+/// The layout written since the app started, if any: newer than the config.
+pub fn written_layout(cx: &App) -> Option<Vec<TabItem>> {
+    cx.try_global::<Written>().map(|w| w.0.clone())
+}
+
+/// `saveSidebarTabLayout`: the only way the layout is written.
+pub fn write_layout(session: &Entity<Session>, layout: &[TabItem], cx: &mut App) {
+    let layout = normalize(layout);
+    let json = serialize(&layout);
+    cx.set_global(Written(layout));
+    session.update(cx, |s, cx| s.set_config(vec![(LAYOUT_KEY, json)], cx));
+    // The side panel and the world dialog's pin draw it.
+    cx.refresh_windows();
+}
+
+/// The tab editor's `draft`, opened on `base`, saved over `current`: tabs
+/// added or removed elsewhere meanwhile stay added or removed, and a tab
+/// the editor left alone keeps its current form.
+pub fn merge_layout(base: &[TabItem], draft: &[TabItem], current: &[TabItem]) -> Vec<TabItem> {
+    let find = |layout: &[TabItem], id: &str| layout.iter().find(|i| i.id == id).cloned();
+    let mut merged: Vec<TabItem> = draft
+        .iter()
+        .filter_map(
+            |item| match (find(base, &item.id), find(current, &item.id)) {
+                (Some(_), None) => None,
+                (Some(old), Some(new)) if old == *item => Some(new),
+                _ => Some(item.clone()),
+            },
+        )
+        .collect();
+    let added: Vec<TabItem> = current
+        .iter()
+        .filter(|i| find(base, &i.id).is_none() && find(&merged, &i.id).is_none())
+        .cloned()
+        .collect();
+    merged.extend(added);
+    normalize(&merged)
 }
 
 /// `createFavoriteCollectionTab`.
@@ -1370,6 +1414,33 @@ impl Render for WorldRoomsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_the_editor_keeps_changes_made_elsewhere() {
+        let rooms = |id: &str| TabItem {
+            id: id.into(),
+            kind: TabKind::WorldRooms {
+                world_id: format!("wrld_{id}"),
+                name: id.into(),
+            },
+            icon: String::new(),
+            visible: true,
+        };
+        let mut base = default_layout();
+        base.push(rooms("old"));
+        // The editor hid Groups; meanwhile `old` was unpinned and `new`
+        // pinned.
+        let mut draft = base.clone();
+        draft[1].visible = false;
+        let mut current = default_layout();
+        current.push(rooms("new"));
+        let merged = merge_layout(&base, &draft, &current);
+        let ids: Vec<&str> = merged.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, [FRIENDS, GROUPS, "new"]);
+        assert!(!merged[1].visible);
+        // Nothing changed elsewhere: the draft as it is.
+        assert_eq!(merge_layout(&base, &draft, &base), draft);
+    }
 
     #[test]
     fn layout_is_normalized_like_the_tsx() {

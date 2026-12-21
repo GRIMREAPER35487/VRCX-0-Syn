@@ -163,6 +163,18 @@ impl DesktopRuntimeHostState {
         Ok(written)
     }
 
+    /// The favorites' card of a world edited here, from VRChat's answer.
+    pub async fn refresh_favorite_world_card(&self, world: &serde_json::Value) {
+        self.favorite_details.refresh_world_card(world).await;
+    }
+
+    /// The favorites' card of a world deleted here.
+    pub async fn mark_favorite_world_card_deleted(&self, world_id: &str) {
+        self.favorite_details
+            .mark_world_card_deleted(world_id)
+            .await;
+    }
+
     pub async fn refresh_local_world_favorite_details(
         &self,
     ) -> Result<vrcx_0_application::favorites::LocalWorldDetailsRefreshOutput> {

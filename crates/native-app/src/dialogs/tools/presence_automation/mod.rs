@@ -38,6 +38,7 @@ use super::super::host;
 use super::export_lists::{dialog_header, max_width};
 use crate::dialogs::invite_messages::InviteMessagePicker;
 use crate::entity::actions::toast;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const TIME_RULES_KEY: &str = "presenceAutomationTimeRules";
@@ -496,9 +497,16 @@ impl PresenceDialog {
                 .call(move |h| h.config_set_values(vec![entry]).map_err(|e| e.to_string()))
                 .await;
             let _ = this.update(cx, |d, cx| {
-                if let Some(Err(message)) = result {
-                    let fallback = t(&format!("{I18N_ROOT}.{failed_key}"), cx);
-                    toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
+                match result {
+                    Some(Ok(_)) => {
+                        revisions::config_written(key);
+                        revisions::bump(Topic::ToolsStatus, cx);
+                    }
+                    Some(Err(message)) => {
+                        let fallback = t(&format!("{I18N_ROOT}.{failed_key}"), cx);
+                        toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
+                    }
+                    None => {}
                 }
                 d.flush(key, cx);
             });

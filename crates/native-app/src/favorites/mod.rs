@@ -37,6 +37,7 @@ use vrcx_0_native_kit::page::{page_scaffold, toolbar_search_state};
 use vrcx_0_native_kit::panels::{ResizablePanelGroup, ResizableState};
 use vrcx_0_native_kit::sortable::{Axis, SortableState, Strategy};
 
+use crate::revisions::{ConfigSeen, Seen, Topic};
 use crate::session::Session;
 use data::{Ctx, FavData, View};
 use density::Density;
@@ -89,6 +90,9 @@ impl Kind {
 
 /// `WORLD_COLLECTION_SHARE_COACHMARK_SEEN_CONFIG_KEY`.
 const COACHMARK_CONFIG_KEY: &str = "worldCollectionShareCoachmarkSeen";
+
+/// The revision key the saved orders are signalled with.
+pub(crate) const ORDER_REVISION_KEY: &str = "favorites-local-order";
 
 /// The density each kind last used this run (the web keeps it in local
 /// storage).
@@ -161,6 +165,13 @@ pub struct FavoritesPage {
     refresh_attempted_revision: u64,
     /// Guards the details request against a newer one.
     pub(crate) details_seq: u64,
+    /// The stored sort, group and coachmark flag, which the other view of
+    /// this kind writes too.
+    pub(crate) saved_seen: ConfigSeen,
+    /// The local groups' and cards' order, saved without a backend event.
+    order_seen: ConfigSeen,
+    /// Your worlds edited or deleted.
+    worlds_seen: Seen,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -277,6 +288,13 @@ impl FavoritesPage {
             pending_refresh: None,
             refresh_attempted_revision: 0,
             details_seq: 0,
+            saved_seen: ConfigSeen::new(&[
+                kind.sort_config_key(),
+                kind.group_config_key(),
+                COACHMARK_CONFIG_KEY,
+            ]),
+            order_seen: ConfigSeen::default().storage(ORDER_REVISION_KEY),
+            worlds_seen: Seen::new(Topic::Worlds),
             _subscriptions: subscriptions,
         };
         page.load_preferences(cx);
@@ -502,6 +520,21 @@ impl Render for FavoritesPage {
         {
             self.export_requested = false;
             self.open_export(window, cx);
+        }
+        // Written by the other view of this kind (page or dashboard panel).
+        if self.saved_seen.changed() {
+            self.restore_pending = true;
+            self.load_preferences(cx);
+        }
+        if self.order_seen.changed() {
+            self.load_local(cx);
+            self.load_custom_order(cx);
+        }
+        if self.worlds_seen.changed() && self.kind == Kind::World {
+            self.request_details(cx);
+        }
+        if let Some(density) = DENSITY.lock().ok().and_then(|d| d[kind_slot(self.kind)]) {
+            self.density = density;
         }
         let toolbar = self.toolbar(cx);
         let rail = self.rail(window, cx);

@@ -28,6 +28,7 @@ use crate::entity::friend_actions;
 use crate::entity::json::is_vrc_plus;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::recent_action::{self, Action as RecentAction};
+use crate::revisions::{self, Topic};
 use crate::roster::Place;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -559,6 +560,7 @@ fn set_moderation(
                 Box::new(move |result, d, cx| {
                     match result {
                         Ok(local) => {
+                            revisions::bump(Topic::Moderation, cx);
                             match kind {
                                 "block" | "mute" => {
                                     let (block, mute) = local.unwrap_or(if kind == "block" {
@@ -640,6 +642,7 @@ pub(super) fn avatar_override(this: &Entity<UserDialog>, hide: bool, cx: &mut Ap
         Box::new(move |result, d, cx| {
             match result {
                 Ok(true) => {
+                    revisions::bump(Topic::Moderation, cx);
                     d.moderation.hide_avatar = next == 4;
                     d.moderation.show_avatar = next == 5;
                     let text = t_with(

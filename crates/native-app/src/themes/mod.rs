@@ -34,10 +34,7 @@ pub mod wallpaper;
 
 pub use apply::{background_layer, frost_layer, main_content_background_layer, surface};
 
-use gpui::{
-    div, prelude::*, AnyElement, Context, Entity, FocusHandle, Subscription, Window,
-    WindowAppearance,
-};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, FocusHandle, Subscription, Window};
 use gpui_component::input::{InputState, TextareaState};
 use vrcx_0_application::profile::{
     BackgroundImageMode, BackgroundImageProjection, CommunityThemeConfigureInput,
@@ -52,7 +49,6 @@ use vrcx_0_native_kit::page::{
 };
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{set_mode, Mode};
 
 use self::logic::{
     controls_accent, controls_theme_mode, normalize_custom_theme_color, normalize_theme_color,
@@ -380,24 +376,7 @@ impl ThemesPage {
             return;
         }
         self.theme_mode = mode.to_string();
-        apply::set_theme_mode(mode, cx);
-        let mut entries = vec![(CONFIG_THEME_MODE, mode.to_string())];
-        if mode != "system" && mode != "light" {
-            entries.push(("lastDarkTheme", mode.to_string()));
-        }
-        self.session.update(cx, |s, cx| s.set_config(entries, cx));
-        let resolved = match mode {
-            "dark" | "midnight" => Mode::Dark,
-            "light" => Mode::Light,
-            _ => match cx.window_appearance() {
-                WindowAppearance::Light | WindowAppearance::VibrantLight => Mode::Light,
-                _ => Mode::Dark,
-            },
-        };
-        // A background image fixes dark: the saved mode comes back with it.
-        if !apply::mode_forced(cx) {
-            set_mode(resolved, Some(window), cx);
-        }
+        apply::set_theme_mode(mode, &self.session, window, cx);
         cx.notify();
     }
 
@@ -917,6 +896,10 @@ impl Render for ThemesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.started {
             self.start(window, cx);
+        }
+        // The title bar's toggle changes the mode too.
+        if let Some(mode) = apply::saved_mode(cx).filter(|mode| *mode != self.theme_mode) {
+            self.theme_mode = mode.to_string();
         }
         let source = self.visible_source();
         let mut sections: Vec<AnyElement> = vec![self.source_selector(window, cx)];

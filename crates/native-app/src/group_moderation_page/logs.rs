@@ -455,6 +455,9 @@ impl LogsPanel {
         if self.active != active {
             self.active = active;
             if active {
+                // The web's effect depends on `active`: each visit reads
+                // the logs again (a kick or ban elsewhere adds to them).
+                self.loaded = None;
                 self.load_moderators(cx);
             }
             self.ensure_loaded(cx);

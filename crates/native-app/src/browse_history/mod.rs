@@ -6,6 +6,7 @@
 //! (`appBrowseHistoryQuery`).
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use gpui::{
@@ -17,6 +18,7 @@ use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use serde_json::json;
 use vrcx_0_contracts::browse_history::{
     BrowseHistoryCursor, BrowseHistoryEntityKind, BrowseHistoryItemOutput, BrowseHistoryQueryInput,
+    BrowseHistoryRecordInput,
 };
 use vrcx_0_core::OwnerId;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
@@ -56,6 +58,62 @@ const GRID_GAP: f32 = 8.;
 const HEADING_HEIGHT: f32 = 32.;
 /// The media box of `.object-row__media` (`w-16`).
 const MEDIA_WIDTH: f32 = 64.;
+
+/// Bumped after [`record`] stored something; the page merges the newest
+/// entries in when next drawn.
+static RECORDED: AtomicU64 = AtomicU64::new(0);
+
+/// `recordEntityHistory` (`dialogService.ts`), fire and forget:
+/// `record_visit` when a dialog opens, false when its profile fills in the
+/// title and image. The store skips your own profile and keeps nothing while
+/// retention is off.
+pub fn record(
+    session: &Entity<Session>,
+    entity_kind: BrowseHistoryEntityKind,
+    entity_id: &str,
+    title: &str,
+    image_url: &str,
+    record_visit: bool,
+    cx: &mut gpui::App,
+) {
+    let s = session.read(cx);
+    let (backend, owner) = (s.backend.clone(), s.user_id.trim().to_string());
+    let entity_id = entity_id.trim().to_string();
+    let Some(backend) = backend.filter(|_| !owner.is_empty() && !entity_id.is_empty()) else {
+        return;
+    };
+    let input = BrowseHistoryRecordInput {
+        owner_user_id: OwnerId::new(owner),
+        entity_kind,
+        entity_id,
+        title: title.trim().to_string(),
+        image_url: image_url.trim().to_string(),
+        record_visit,
+    };
+    cx.spawn(async move |cx| {
+        match backend
+            .call(move |h| h.local_data().browse_history_record(input))
+            .await
+        {
+            Some(Ok(())) => {
+                RECORDED.fetch_add(1, Ordering::AcqRel);
+                cx.update(|cx| cx.refresh_windows());
+            }
+            Some(Err(error)) => tracing::warn!("failed to record browse history: {error}"),
+            None => {}
+        }
+    })
+    .detach();
+}
+
+/// The newest page over the loaded entries: its entries move to the front,
+/// the older loaded ones stay.
+fn merge_newest(items: &mut Vec<BrowseHistoryItemOutput>, newest: Vec<BrowseHistoryItemOutput>) {
+    let key = |i: &BrowseHistoryItemOutput| (kind_name(i.entity_kind), i.entity_id.clone());
+    let known: HashSet<(&'static str, String)> = newest.iter().map(key).collect();
+    items.retain(|i| !known.contains(&key(i)));
+    items.splice(0..0, newest);
+}
 
 /// `HistoryFilter`: the tabs in order.
 const FILTERS: [(&str, Option<BrowseHistoryEntityKind>); 5] = [
@@ -204,6 +262,8 @@ pub struct BrowseHistoryPage {
     removing: HashSet<(&'static str, String)>,
     /// Pages are asked for once per cursor.
     more_for: Option<String>,
+    /// [`RECORDED`] as of the shown entries.
+    seen_recorded: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -242,6 +302,7 @@ impl BrowseHistoryPage {
             columns: 1,
             removing: HashSet::new(),
             more_for: None,
+            seen_recorded: 0,
             _subs: subs,
         };
         page.on_session(cx);
@@ -292,6 +353,7 @@ impl BrowseHistoryPage {
         self.started_for = Some(owner.clone());
         self.request += 1;
         let request = self.request;
+        self.seen_recorded = RECORDED.load(Ordering::Acquire);
         self.loading_more = false;
         self.more_for = None;
         let Some(backend) = backend.filter(|_| !owner.is_empty()) else {
@@ -334,6 +396,50 @@ impl BrowseHistoryPage {
                 page.loaded_owner = owner;
                 page.loading = false;
                 page.refreshing = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// New visits since the entries were read: the newest page is merged in,
+    /// keeping the scroll position and the older pages.
+    fn merge_recorded(&mut self, cx: &mut Context<Self>) {
+        let recorded = RECORDED.load(Ordering::Acquire);
+        if recorded == self.seen_recorded || self.loading || self.refreshing {
+            return;
+        }
+        self.seen_recorded = recorded;
+        let owner = self.owner(cx);
+        let Some(backend) = self
+            .session
+            .read(cx)
+            .backend
+            .clone()
+            .filter(|_| !owner.is_empty() && owner == self.loaded_owner)
+        else {
+            return;
+        };
+        let request = self.request;
+        let input = self.query_input(&owner, None);
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(move |h| h.local_data().browse_history_query(input))
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                let Some(Ok(out)) = result else {
+                    return;
+                };
+                if page.request != request {
+                    return;
+                }
+                if page.items.len() > out.items.len() {
+                    merge_newest(&mut page.items, out.items);
+                } else {
+                    page.items = out.items;
+                    page.cursor = out.next_cursor;
+                }
+                page.load_error = false;
                 cx.notify();
             });
         })
@@ -996,6 +1102,7 @@ impl BrowseHistoryPage {
 
 impl Render for BrowseHistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.merge_recorded(cx);
         let toolbar = self.toolbar(cx);
         let body = self.body(window, cx);
         page_scaffold(false)
@@ -1018,6 +1125,24 @@ mod tests {
             last_viewed_at: at.into(),
             view_count: 1,
         }
+    }
+
+    #[test]
+    fn the_newest_page_merges_over_the_loaded_entries() {
+        let mut items = vec![
+            item("a", "2026-12-05T12:00:00Z"),
+            item("b", "2026-12-04T12:00:00Z"),
+            item("c", "2026-12-03T12:00:00Z"),
+        ];
+        merge_newest(
+            &mut items,
+            vec![
+                item("c", "2026-12-06T12:00:00Z"),
+                item("a", "2026-12-05T12:00:00Z"),
+            ],
+        );
+        let ids: Vec<&str> = items.iter().map(|i| i.entity_id.as_str()).collect();
+        assert_eq!(ids, ["c", "a", "b"]);
     }
 
     #[test]

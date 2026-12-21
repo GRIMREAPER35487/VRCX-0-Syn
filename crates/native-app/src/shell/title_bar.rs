@@ -10,7 +10,7 @@ use vrcx_0_native_kit::dates::{format_date_filter, DateFilter, DatePrefs};
 use vrcx_0_native_kit::i18n::t_with;
 use vrcx_0_native_kit::overlay::{Align, ContextMenu, HoverCard};
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
-use vrcx_0_native_kit::theme::{set_mode, Mode};
+use vrcx_0_native_kit::theme::Mode;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::*;
@@ -658,6 +658,9 @@ impl Shell {
                 .await;
             let _ = this.update(cx, |shell, cx| {
                 shell.marking_all = false;
+                if matches!(result, Some(Ok(_))) {
+                    crate::notifications::notify_changed(&shell.session, cx);
+                }
                 match result {
                     Some(Ok(done)) if !done.failed_ids.is_empty() => shell.toast(
                         ToastOptions::new(
@@ -701,16 +704,10 @@ impl Shell {
         }
     }
 
-    /// `setThemeModePreference`: the kit's mode and the `ThemeMode` /
-    /// `lastDarkTheme` config.
+    /// The toggle's `setThemeModePreference`.
     fn set_theme_mode(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
-        set_mode(mode, Some(window), cx);
         let name = if mode == Mode::Dark { "dark" } else { "light" };
-        let mut entries = vec![("ThemeMode", name.to_string())];
-        if mode == Mode::Dark {
-            entries.push(("lastDarkTheme", name.to_string()));
-        }
-        self.session.update(cx, |s, cx| s.set_config(entries, cx));
+        crate::themes::apply::set_theme_mode(name, &self.session, window, cx);
         cx.notify();
     }
 

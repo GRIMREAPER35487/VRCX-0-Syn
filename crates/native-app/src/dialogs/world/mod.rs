@@ -47,6 +47,7 @@ use std::sync::Mutex;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
 use serde_json::{json, Value};
+use vrcx_0_contracts::browse_history::BrowseHistoryEntityKind;
 use vrcx_0_contracts::feed::WorldFriendVisitsOutput;
 use vrcx_0_contracts::game_log::GameLogPreviousInstanceWorldOutput;
 use vrcx_0_native_kit::components::{icon, spinner};
@@ -62,7 +63,16 @@ use vrcx_0_runtime_host_desktop::local_data::WorldGetInput;
 use crate::entity::actions::WorldTarget;
 use crate::entity::hover_card::AppSession;
 pub(super) use crate::entity::json::{response_json, s, strings};
+use crate::revisions::{ConfigSeen, Seen, Topic};
 use crate::session::Session;
+
+/// `historyImageKeys.world`.
+fn history_image(world: Option<&Value>) -> &str {
+    match s(world, "thumbnailImageUrl") {
+        "" => s(world, "imageUrl"),
+        url => url,
+    }
+}
 
 /// The world dialog's id on the dialog stack. A newer `openWorldDialog`
 /// replaces the open one (the web keeps a breadcrumb trail).
@@ -93,6 +103,25 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
         dialog.seed = seed;
         dialog
     });
+    {
+        let d = view.read(cx);
+        let (session, world_id) = (d.session.clone(), d.profile_id.clone());
+        let title = if d.title == world_id {
+            String::new()
+        } else {
+            d.title.clone()
+        };
+        let image = history_image(d.seed.as_ref()).to_string();
+        crate::browse_history::record(
+            &session,
+            BrowseHistoryEntityKind::World,
+            &world_id,
+            &title,
+            &image,
+            true,
+            cx,
+        );
+    }
     super::host::open(
         DIALOG_ID,
         view,
@@ -216,6 +245,10 @@ pub struct WorldDialog {
     pub(super) filter: Filter,
     /// `WorldSidebarPinButton`: whether the world is pinned, once read.
     pub(super) pinned: Option<bool>,
+    /// Writes of the side panel's tab layout, which holds the pin.
+    layout_seen: ConfigSeen,
+    /// Deleted visit records (`previous`).
+    game_log_seen: Seen,
     /// `useWorldDialogCurrentInstance`'s player list.
     live: Option<current_instance::Live>,
     live_loading: bool,
@@ -291,6 +324,8 @@ impl WorldDialog {
             requested: HashSet::new(),
             filter: Filter::default(),
             pinned: None,
+            layout_seen: ConfigSeen::new(&[crate::sidepanel_tabs::LAYOUT_KEY]),
+            game_log_seen: Seen::new(Topic::GameLog),
             live: None,
             live_loading: false,
             owner: None,
@@ -397,22 +432,7 @@ impl WorldDialog {
                 cx.notify();
             },
         );
-        self.run(
-            cx,
-            {
-                let id = id.clone();
-                move |h| async move {
-                    h.local_data()
-                        .previous_instances_by_world_id(id)
-                        .unwrap_or_default()
-                }
-            },
-            |d, rows, cx| {
-                d.previous = rows;
-                d.visit_view = None;
-                cx.notify();
-            },
-        );
+        self.load_previous(cx);
         self.run(
             cx,
             move |h| async move { h.local_data().world_friend_visits(id).ok() },
@@ -436,6 +456,26 @@ impl WorldDialog {
             |d, options, cx| {
                 d.create_options = options;
                 cx.notify();
+            },
+        );
+    }
+
+    /// `getPreviousInstancesByWorldId`.
+    fn load_previous(&mut self, cx: &mut Context<Self>) {
+        let id = self.profile_id.clone();
+        self.run(
+            cx,
+            move |h| async move {
+                h.local_data()
+                    .previous_instances_by_world_id(id)
+                    .unwrap_or_default()
+            },
+            |d, rows, cx| {
+                if d.previous != rows {
+                    d.previous = rows;
+                    d.visit_view = None;
+                    cx.notify();
+                }
             },
         );
     }
@@ -489,6 +529,21 @@ impl WorldDialog {
     /// What follows a world arriving: the cache record, the persistent
     /// data flag, the rating and `initialAction`.
     pub(super) fn after_world(&mut self, cx: &mut Context<Self>) {
+        let world = self.world.as_ref();
+        let name = s(world, "name");
+        if !name.is_empty() {
+            let names = self.session.read(cx).names.clone();
+            names.set_world(&self.profile_id, name, cx);
+            crate::browse_history::record(
+                &self.session,
+                BrowseHistoryEntityKind::World,
+                &self.profile_id,
+                name,
+                history_image(world),
+                false,
+                cx,
+            );
+        }
         self.requested.clear();
         self.load_analysis(cx);
         let world = self.world.clone().unwrap_or(Value::Null);
@@ -782,6 +837,12 @@ impl WorldDialog {
 
 impl Render for WorldDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.layout_seen.changed() {
+            sidebar_pin::sync(self, cx);
+        }
+        if self.game_log_seen.changed() {
+            self.load_previous(cx);
+        }
         if let Some((follow_up, seed)) = self.pending_new_instance.take() {
             let this = cx.entity();
             // `window.defer`, not `cx.defer_in`: the latter runs with this

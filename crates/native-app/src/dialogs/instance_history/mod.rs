@@ -51,6 +51,7 @@ use crate::entity::modal::Confirm;
 use crate::entity::text::date_prefs;
 use crate::entity::AppSession;
 use crate::names::Lookup;
+use crate::revisions::{self, Seen, Topic};
 use crate::roster::Place;
 use crate::session::Session;
 
@@ -577,6 +578,8 @@ pub struct InstanceHistory {
     /// `variant="group"`: the location column is the world, as a static
     /// `Location`.
     group_variant: bool,
+    /// Records deleted or imported.
+    log_seen: Seen,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -655,6 +658,7 @@ impl InstanceHistory {
             users,
             embedded: false,
             group_variant: false,
+            log_seen: Seen::new(Topic::GameLog),
             _subscriptions: subscriptions,
         }
     }
@@ -742,6 +746,8 @@ impl InstanceHistory {
                                 if s.detail.as_ref().is_some_and(|(r, _)| *r == row) {
                                     s.detail = None;
                                 }
+                                revisions::bump(Topic::GameLog, cx);
+                                s.log_seen.mark();
                                 cx.notify();
                             });
                             toast(
@@ -765,6 +771,62 @@ impl InstanceHistory {
             window,
             cx,
         );
+    }
+
+    /// Records were deleted or imported elsewhere: the world's or group's
+    /// visits again.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let Some(first) = self.rows.first() else {
+            return;
+        };
+        if self.details_only {
+            return;
+        }
+        let group = self.group_variant;
+        let id = if group {
+            first.owner_group_id()
+        } else {
+            first.place().world_id
+        };
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        if id.is_empty() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let result: Option<Result<Vec<InstanceRow>, String>> = backend
+                .call(move |h| {
+                    let data = h.local_data();
+                    let rows = if group {
+                        data.previous_instances_by_group_id(id)
+                            .map(|rows| rows.into_iter().map(InstanceRow::from).collect())
+                    } else {
+                        data.previous_instances_by_world_id(id)
+                            .map(|rows| rows.into_iter().map(InstanceRow::from).collect())
+                    };
+                    rows.map_err(|e| e.to_string())
+                })
+                .await;
+            let Some(Ok(visits)) = result else {
+                return;
+            };
+            let _ = this.update(cx, |s, cx| {
+                // The instance the popover was opened on stays on top.
+                let current = (!s.embedded)
+                    .then(|| s.rows.iter().find(|r| r.created_at.is_empty()).cloned())
+                    .flatten();
+                s.rows = with_current(current, visits);
+                if s.detail
+                    .as_ref()
+                    .is_some_and(|(row, _)| !s.rows.contains(row))
+                {
+                    s.detail = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// One `InstanceHistoryListRow`.
@@ -1043,6 +1105,9 @@ impl InstanceHistory {
 
 impl Render for InstanceHistory {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.log_seen.changed() {
+            self.reload(cx);
+        }
         let (title, description) = self.header(cx);
         // `max-h-[90vh]`, less the dialog's padding and header.
         let body_max = (css(window.viewport_size().height) * 0.9 - 32. - 72.).max(240.);

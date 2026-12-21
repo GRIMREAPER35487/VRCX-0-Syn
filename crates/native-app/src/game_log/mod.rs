@@ -59,6 +59,7 @@ use crate::entity::modal::{self, Confirm};
 use crate::entity::table_prefs;
 use crate::entity::text::date_prefs;
 use crate::feed::table_store::TableStore;
+use crate::revisions::{ConfigSeen, Seen, Topic};
 use crate::session::Session;
 
 /// The table's storage id (`getDataTableStorageKey('gameLog')`) and the
@@ -205,6 +206,15 @@ struct Query {
     search_limit: i64,
 }
 
+/// What the session feeds into the query: the favourites (while
+/// favourites-only) and `tableLimits`' `maxTableSize` and `searchLimit`.
+#[derive(Clone, Default, PartialEq)]
+struct SessionInputs {
+    favorites: Vec<String>,
+    max_table: i64,
+    search_limit: i64,
+}
+
 pub struct GameLogPage {
     session: Entity<Session>,
     focus: FocusHandle,
@@ -263,6 +273,13 @@ pub struct GameLogPage {
     last_log_ms: f64,
     /// The saved column layout, sorting and page size.
     store: TableStore,
+    /// The inputs the rows were loaded with.
+    inputs_for: SessionInputs,
+    /// The saved filters and layout, which the other game log view writes
+    /// too.
+    saved_seen: ConfigSeen,
+    /// Records deleted or imported.
+    log_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -290,6 +307,15 @@ impl GameLogPage {
                 .sort_by("created_at", true)
         });
         let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
+        let saved_seen = store.seen(&[
+            "gameLogTableFilters",
+            "gameLogSessionsFilters",
+            "VRCX_gameLogTableVIPFilter",
+            "VRCX_gameLogSessionsVIPFilter",
+            "gameLogSessionsDateFrom",
+            "gameLogSessionsDateTo",
+            "gameLogViewMode",
+        ]);
         let subs = vec![
             on_search_commit(&search, true, window, cx, |page, text, _, cx| {
                 page.commit_search(text, cx)
@@ -297,6 +323,7 @@ impl GameLogPage {
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.observe(&table, |page, table, cx| {
                 page.store.changed(&table, &page.session, cx);
+                page.saved_seen.mark();
                 // `loadAllSearchResults` is a dependency of the load.
                 if page.loaded_for.is_some() && page.wants_all_results(cx) != page.load_all {
                     page.reload(true, cx);
@@ -345,6 +372,9 @@ impl GameLogPage {
             load_all: false,
             last_log_ms: 0.,
             store,
+            inputs_for: SessionInputs::default(),
+            saved_seen,
+            log_seen: Seen::new(Topic::GameLog),
             _subs: subs,
         };
         page.on_session(cx);
@@ -451,6 +481,8 @@ impl GameLogPage {
         }
         if self.loaded_for.as_ref() != Some(&user) || (self.waiting_favorites && loaded) {
             self.reload(true, cx);
+        } else if self.loaded_for.is_some() && self.session_inputs(cx) != self.inputs_for {
+            self.reload(false, cx);
         } else if log_ms != self.last_log_ms {
             self.last_log_ms = log_ms;
             self.schedule_live(cx);
@@ -495,6 +527,13 @@ impl GameLogPage {
                 None => Value::Null,
             };
             let _ = this.update(cx, |page, cx| {
+                let changed = page.table_types != table_types
+                    || page.session_types != session_types
+                    || page.table_favorites != table_favorites
+                    || page.session_favorites != session_favorites
+                    || page.date_from != date_from
+                    || page.date_to != date_to
+                    || page.mode != mode;
                 page.table_types = table_types;
                 page.session_types = session_types;
                 page.table_favorites = table_favorites;
@@ -506,7 +545,14 @@ impl GameLogPage {
                 page.table.update(cx, |t, _| {
                     page.store.apply(&saved, &sizes, size, t);
                 });
+                // Read again after the other view changed them.
+                if page.loaded_for.is_some()
+                    && (changed || page.wants_all_results(cx) != page.load_all)
+                {
+                    page.reload(true, cx);
+                }
                 page.on_session(cx);
+                cx.notify();
             });
         })
         .detach();
@@ -519,11 +565,12 @@ impl GameLogPage {
         })
     }
 
-    fn save(&self, entries: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
+    fn save(&mut self, entries: Vec<(&'static str, String)>, cx: &mut Context<Self>) {
         self.session.update(cx, |s, cx| s.set_config(entries, cx));
+        self.saved_seen.mark();
     }
 
-    fn save_types(&self, cx: &mut Context<Self>) {
+    fn save_types(&mut self, cx: &mut Context<Self>) {
         let table = serde_json::to_string(&self.table_types).unwrap_or_else(|_| "[]".into());
         let sessions = serde_json::to_string(&self.session_types).unwrap_or_else(|_| "[]".into());
         self.save(
@@ -652,11 +699,10 @@ impl GameLogPage {
 
     // -------------------------------------------------------- Loading
 
-    fn build_query(&self, cx: &App) -> Option<Query> {
+    fn session_inputs(&self, cx: &App) -> SessionInputs {
         let s = self.session.read(cx);
-        let prefs = &s.preferences;
         let limit = |key: &str| {
-            prefs
+            s.preferences
                 .pointer(&format!("/tableLimits/{key}"))
                 .and_then(Value::as_i64)
                 .filter(|n| *n > 0)
@@ -668,6 +714,16 @@ impl GameLogPage {
         } else {
             Vec::new()
         };
+        SessionInputs {
+            favorites,
+            max_table: limit("maxTableSize").unwrap_or(500),
+            search_limit: limit("searchLimit").unwrap_or(50_000),
+        }
+    }
+
+    fn build_query(&self, cx: &App) -> Option<Query> {
+        let inputs = self.session_inputs(cx);
+        let s = self.session.read(cx);
         let (date_from, date_to) = if self.mode == Mode::Sessions {
             (self.date_from.clone(), self.date_to.clone())
         } else {
@@ -676,12 +732,12 @@ impl GameLogPage {
         Some(Query {
             search: self.query.trim().to_string(),
             filters: self.active_types().to_vec(),
-            favorites,
+            favorites: inputs.favorites,
             date_from,
             date_to,
             user_id: s.user_id.to_string(),
-            max_table: limit("maxTableSize").unwrap_or(500),
-            search_limit: limit("searchLimit").unwrap_or(50_000),
+            max_table: inputs.max_table,
+            search_limit: inputs.search_limit,
         })
     }
 
@@ -726,6 +782,7 @@ impl GameLogPage {
             return;
         }
         self.loaded_for = Some(user);
+        self.inputs_for = self.session_inputs(cx);
         if self.favorites_only() && !favorites_loaded {
             self.waiting_favorites = true;
             let detail = t(
@@ -1170,6 +1227,8 @@ impl GameLogPage {
                         page.removed.insert(key);
                         let rows = page.rows.clone();
                         page.table.update(cx, |t, _| t.set_rows(rows));
+                        crate::revisions::bump(Topic::GameLog, cx);
+                        page.log_seen.mark();
                         let message = t("view.game_log.success.game_log_row_deleted", cx);
                         actions::toast(ToastKind::Success, message, cx);
                     }
@@ -1871,6 +1930,15 @@ impl GameLogPage {
 
 impl Render for GameLogPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The other game log view wrote the saved filters or layout.
+        if self.prefs_ready && self.saved_seen.changed() {
+            self.read_saved(cx);
+        }
+        // Records deleted or imported elsewhere: all of it again, not only
+        // the live head.
+        if self.log_seen.changed() && self.loaded_for.is_some() {
+            self.reload(false, cx);
+        }
         let commands = self.commands(cx);
         let id = self.session.entity_id();
         cx.set_global(GameLogCommands(id, commands));

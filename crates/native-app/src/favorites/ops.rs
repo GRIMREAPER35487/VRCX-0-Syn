@@ -1086,14 +1086,15 @@ impl FavoritesPage {
                 })
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
-            if let Err(message) = result {
-                let _ = this.update(cx, |page, cx| {
+            let _ = this.update(cx, |page, cx| match result {
+                Ok(()) => page.order_saved(),
+                Err(message) => {
                     let title =
                         error_title(&message, "view.favorites.toast.failed_to_save_order", cx);
                     toast(ToastKind::Error, title, cx);
                     page.load_local(cx);
-                });
-            }
+                }
+            });
         })
         .detach();
     }
@@ -1155,16 +1156,23 @@ impl FavoritesPage {
                 })
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
-            if let Err(message) = result {
-                let _ = this.update(cx, |page, cx| {
+            let _ = this.update(cx, |page, cx| match result {
+                Ok(()) => page.order_saved(),
+                Err(message) => {
                     let title =
                         error_title(&message, "view.favorites.toast.failed_to_save_order", cx);
                     toast(ToastKind::Error, title, cx);
                     page.load_custom_order(cx);
-                });
-            }
+                }
+            });
         })
         .detach();
+    }
+
+    /// Tells the other view of the favourites to read the order again.
+    fn order_saved(&mut self) {
+        crate::revisions::storage_written(super::ORDER_REVISION_KEY);
+        self.order_seen.mark();
     }
 
     /// The order button: edits the custom order, or leaves it.

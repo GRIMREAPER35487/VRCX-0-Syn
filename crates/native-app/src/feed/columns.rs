@@ -48,6 +48,7 @@ use crate::entity::actions;
 use crate::entity::json;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
+use crate::revisions::ConfigSeen;
 use crate::roster::Roster;
 use crate::session::Session;
 
@@ -634,6 +635,9 @@ pub struct FeedColumns {
     stamp: Option<(u64, SharedString, Vec<String>, bool, u64)>,
     columns_rev: u64,
     requery_pending: bool,
+    /// The saved mode, columns and density, which the other feed view
+    /// writes too.
+    saved_seen: ConfigSeen,
     _sub: Subscription,
 }
 
@@ -686,6 +690,7 @@ impl FeedColumns {
             stamp: None,
             columns_rev: 0,
             requery_pending: false,
+            saved_seen: ConfigSeen::new(&[VIEW_MODE_KEY, COLUMNS_KEY, DENSITY_KEY]),
             _sub: sub,
         };
         columns.selected = columns
@@ -724,6 +729,7 @@ impl FeedColumns {
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(VIEW_MODE_KEY, mode.to_string())], cx)
         });
+        self.saved_seen.mark();
         if active {
             self.on_session(cx);
         }
@@ -734,23 +740,29 @@ impl FeedColumns {
         if self.density == density {
             return;
         }
-        self.density = density;
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(DENSITY_KEY, density.as_str().to_string())], cx)
         });
+        self.saved_seen.mark();
+        self.apply_density(density);
+        cx.notify();
+    }
+
+    fn apply_density(&mut self, density: Density) {
+        self.density = density;
         // The lists' row estimate follows the density.
         for (id, pane) in &mut self.panes {
             let rows = pane.rows.borrow().clone();
             pane.list = VirtualListState::new(density.row_height());
             pane.set_rows(id, rows, false);
         }
-        cx.notify();
     }
 
     fn save_columns(&mut self, cx: &mut Context<Self>) {
         let json = columns_json(&self.columns);
         self.session
             .update(cx, |s, cx| s.set_config(vec![(COLUMNS_KEY, json)], cx));
+        self.saved_seen.mark();
         self.sync(cx);
     }
 
@@ -843,6 +855,14 @@ impl FeedColumns {
         }
     }
 
+    /// Reads the saved settings again when the other feed view wrote them.
+    pub(super) fn check_saved(&mut self, cx: &mut Context<Self>) {
+        if self.read_started && self.saved_seen.changed() {
+            self.touched = false;
+            self.read_config(cx);
+        }
+    }
+
     /// `useFeedViewModeState`'s first read: the mode, the columns and the
     /// density.
     fn read_config(&mut self, cx: &mut Context<Self>) {
@@ -863,7 +883,10 @@ impl FeedColumns {
                     page.active = mode == "columns";
                 }
                 page.columns = sanitize_columns(&columns);
-                page.density = Density::parse(&density);
+                let density = Density::parse(&density);
+                if density != page.density {
+                    page.apply_density(density);
+                }
                 page.normalize_selected();
                 page.ready = true;
                 page.columns_rev += 1;

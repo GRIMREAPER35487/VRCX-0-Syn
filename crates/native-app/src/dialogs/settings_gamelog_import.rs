@@ -18,6 +18,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 use super::host;
 use super::settings_integration_ui::{footer as footer_band, header, width_lg};
 use crate::entity::actions::toast;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 use crate::settings::advanced_ops;
 
@@ -167,6 +168,9 @@ fn run_import(dialog: &Entity<ImportDialog>, cx: &mut App) {
                 }
                 cx.notify();
             });
+            if failed.is_none() {
+                revisions::bump(Topic::GameLog, cx);
+            }
             if let Some(error) = failed {
                 toast(
                     ToastKind::Error,

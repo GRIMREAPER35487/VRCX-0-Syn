@@ -68,6 +68,11 @@ pub fn notify_changed() {
     REVISION.fetch_add(1, Ordering::AcqRel);
 }
 
+/// The count [`notify_changed`] bumps, for other views of your groups.
+pub fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
+}
+
 /// `GROUP_GRID_CLASS_NAME`: `minmax(14rem, 1fr)` cells with `gap-2`.
 const CARD_MIN: f32 = 224.;
 const CARD_GAP: f32 = 8.;

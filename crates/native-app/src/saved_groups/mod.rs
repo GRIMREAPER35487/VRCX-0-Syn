@@ -60,6 +60,11 @@ pub fn notify_changed() {
     REVISION.fetch_add(1, Ordering::AcqRel);
 }
 
+/// How often the collections changed, for other views that list them.
+pub(crate) fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
+}
+
 /// The group cards' minimum width and gap (`minmax(min(280px,100%),1fr)`,
 /// `gap-3`).
 const CARD_MIN: f32 = 280.;

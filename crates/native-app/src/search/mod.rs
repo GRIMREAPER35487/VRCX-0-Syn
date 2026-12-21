@@ -53,6 +53,7 @@ use crate::dialogs::settings_avatar_provider::{self, AvatarProviderModel};
 use crate::entity::actions::{self, toast, AvatarTarget, WorldTarget};
 use crate::entity::instance::language_name;
 use crate::entity::user::{hex, image_url, trust_color};
+use crate::revisions::{self, Topic};
 use crate::roster::{trust_of, Kind};
 use crate::session::Session;
 
@@ -280,8 +281,7 @@ impl SearchPage {
         };
         self.ready = true;
         if self.avatar.is_none() {
-            let session = self.session.clone();
-            let model = cx.new(|cx| AvatarProviderModel::new(session, cx));
+            let model = AvatarProviderModel::shared(self.session.clone(), cx);
             self._subscriptions
                 .push(cx.observe(&model, |_, _, cx| cx.notify()));
             self.avatar = Some(model);
@@ -604,6 +604,7 @@ impl SearchPage {
             self.session.update(cx, |s, cx| {
                 s.set_config(vec![("VRCX_avatarRemoteDatabaseProvider", provider)], cx)
             });
+            revisions::bump(Topic::AvatarProviders, cx);
         }
     }
 

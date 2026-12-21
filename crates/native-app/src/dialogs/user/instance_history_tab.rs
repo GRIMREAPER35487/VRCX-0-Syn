@@ -45,6 +45,7 @@ use crate::entity::actions::{self, copy_text, toast};
 use crate::entity::instance::{InstanceActionBar, InstanceTarget};
 use crate::entity::location::Location;
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, Seen, Topic};
 use crate::session::Session;
 
 /// The list's columns: `grid-cols-[9rem_minmax(0,1fr)_8rem_auto_auto]`.
@@ -117,6 +118,8 @@ pub(super) struct HistoryTab {
     detail: Option<(u64, Entity<DetailsPanel>)>,
     users: UserNames,
     generation: u64,
+    /// Game log deletes and imports made elsewhere.
+    seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -151,6 +154,7 @@ impl HistoryTab {
             detail: None,
             users: UserNames::default(),
             generation: 0,
+            seen: Seen::new(Topic::GameLog),
             _subs: subs,
         };
         this.load(cx);
@@ -163,7 +167,10 @@ impl HistoryTab {
         self.generation += 1;
         let generation = self.generation;
         let backend = self.session.read(cx).backend.clone();
-        self.status = Status::Running;
+        // A reload keeps the shown rows until the new ones arrive.
+        if self.rows.is_empty() {
+            self.status = Status::Running;
+        }
         let user_id = self.user_id.clone();
         if user_id.is_empty() {
             self.status = Status::Ready;
@@ -313,7 +320,9 @@ impl HistoryTab {
                     };
                     cx.update(|cx| match result {
                         Ok(_) => {
+                            revisions::bump(Topic::GameLog, cx);
                             this.update(cx, |tab, cx| {
+                                tab.seen.mark();
                                 let rows: Vec<Visit> =
                                     tab.rows.iter().filter(|r| r.uid != uid).cloned().collect();
                                 tab.set_rows(rows, cx);
@@ -756,6 +765,9 @@ impl HistoryTab {
 
 impl Render for HistoryTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.seen.changed() {
+            self.load(cx);
+        }
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let body: AnyElement = match self.status.clone() {

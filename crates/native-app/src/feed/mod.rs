@@ -53,6 +53,7 @@ use vrcx_0_native_kit::virtual_list::{row_content, ColumnHeader, VirtualList, Vi
 use self::cells::{detail_cell, expanded_cell, filter_target, time_cell, type_cell, user_link};
 use crate::entity::table_prefs;
 use crate::entity::text::date_prefs;
+use crate::revisions::ConfigSeen;
 use crate::session::Session;
 
 use self::table_store::TableStore;
@@ -162,8 +163,10 @@ pub struct FeedPage {
     new_count: usize,
     /// `useFeedNewTopRowKeys`: rows that just arrived at the top, with when.
     arrivals: Rc<RefCell<HashMap<String, Instant>>>,
-    /// The feed's hidden users when the rows were loaded.
-    hidden_for: Vec<String>,
+    /// The [`Self::user_lists`] the rows were loaded with.
+    lists_for: (Vec<String>, Vec<String>, Vec<String>),
+    /// The saved filters and layout, which the other feed view writes too.
+    saved_seen: ConfigSeen,
     /// The results table needs the new rows.
     table_dirty: bool,
     /// The saved column layout, sorting and page size.
@@ -218,12 +221,14 @@ impl FeedPage {
                 .order_lock(false)
         });
         let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
+        let saved_seen = store.seen(&["VRCX_feedTableFilters", "VRCX_feedTableVIPFilter"]);
         let columns_view = cx.new(|cx| columns::FeedColumns::new(session.clone(), cx));
         let subs = vec![
             cx.observe(&columns_view, |_, _, cx| cx.notify()),
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.observe(&table, |page, table, cx| {
                 page.store.changed(&table, &page.session, cx);
+                page.saved_seen.mark();
                 // `loadAllSearchResults` is a dependency of the search.
                 if page.search_mode()
                     && page.loaded_for.is_some()
@@ -265,7 +270,8 @@ impl FeedPage {
             reset_key: 0,
             new_count: 0,
             arrivals: Rc::default(),
-            hidden_for: Vec::new(),
+            lists_for: Default::default(),
+            saved_seen,
             table_dirty: false,
             store,
             tip: false,
@@ -366,7 +372,7 @@ impl FeedPage {
     }
 
     /// Loads once signed in (after reading the saved filters), again for
-    /// a new user or new hidden users, and merges live entries as they
+    /// a new user or new [`Self::user_lists`], and merges live entries as they
     /// arrive (`subscribeFeedLiveMerge`), counting the new ones while
     /// scrolled away.
     fn on_session(&mut self, cx: &mut Context<Self>) {
@@ -379,11 +385,11 @@ impl FeedPage {
             return;
         }
         let key = (s.user_id.clone(), s.feed_revision);
-        let hidden = crate::entity::friend_actions::feed_hidden_users(s);
+        let lists = self.user_lists(cx);
         match &self.loaded_for {
             None => self.reload(cx),
             Some((user, _)) if *user != key.0 => self.reload(cx),
-            _ if hidden != self.hidden_for => self.reload(cx),
+            _ if lists != self.lists_for => self.reload(cx),
             Some((_, rev))
                 if *rev != key.1 && !self.search_mode() && self.load != Load::Running =>
             {
@@ -419,13 +425,24 @@ impl FeedPage {
                 None => Value::Null,
             };
             let _ = this.update(cx, |page, cx| {
-                page.filters = normalize_filters(filters);
+                let filters = normalize_filters(filters);
+                // A user scope keeps favourites-only off.
+                let vip = vip && page.scoped.is_empty();
+                let changed = filters != page.filters || vip != page.favorites_only;
+                page.filters = filters;
                 page.favorites_only = vip;
                 let (sizes, size) = page.page_sizes(cx);
                 page.table.update(cx, |t, _| {
                     page.store.apply(&saved, &sizes, size, t);
                 });
+                // Read again after the other view changed them.
+                let resorted =
+                    page.search_mode() && loads_all(page.table.read(cx).sorting()) != page.load_all;
+                if page.loaded_for.is_some() && (changed || resorted) {
+                    page.reload(cx);
+                }
                 page.on_session(cx);
+                cx.notify();
             });
         })
         .detach();
@@ -476,7 +493,7 @@ impl FeedPage {
     }
 
     /// Saves the type filters and the favourites toggle.
-    fn save_filters(&self, cx: &mut Context<Self>) {
+    fn save_filters(&mut self, cx: &mut Context<Self>) {
         let names: Vec<&str> = self.filters.iter().map(|f| filter_name(*f)).collect();
         let json = serde_json::to_string(&names).unwrap_or_else(|_| "[]".into());
         let vip = self.favorites_only.to_string();
@@ -489,6 +506,7 @@ impl FeedPage {
                 cx,
             )
         });
+        self.saved_seen.mark();
     }
 
     /// At most one live re-query per 300ms.
@@ -524,7 +542,7 @@ impl FeedPage {
     /// else only their locations hidden).
     fn user_lists(&self, cx: &App) -> (Vec<String>, Vec<String>, Vec<String>) {
         let s = self.session.read(cx);
-        let favorites = if self.favorites_only {
+        let mut favorites = if self.favorites_only {
             let selected: Vec<String> = s
                 .preferences
                 .get("localFavoriteFriendsGroups")
@@ -539,6 +557,8 @@ impl FeedPage {
         } else {
             Vec::new()
         };
+        // Compared to tell when to load again: the order means nothing.
+        favorites.sort_unstable();
         let hidden = crate::entity::friend_actions::feed_hidden_users(s);
         if s.pref_bool("feedHiddenUsersHideAll", false) {
             (favorites, hidden, Vec::new())
@@ -557,7 +577,7 @@ impl FeedPage {
         self.live_stale = false;
         self.new_count = 0;
         self.arrivals.borrow_mut().clear();
-        self.hidden_for = crate::entity::friend_actions::feed_hidden_users(self.session.read(cx));
+        self.lists_for = self.user_lists(cx);
         // `setPagination({ pageIndex: 0 })` on any filter change.
         self.table.update(cx, |t, _| t.first_page());
         if self.search_mode() {
@@ -1855,6 +1875,11 @@ impl Render for FeedPage {
                 self.set_scope(ids, cx);
             }
         }
+        // The other feed view wrote the saved filters or layout.
+        if self.prefs_ready && self.saved_seen.changed() {
+            self.read_saved_filters(cx);
+        }
+        self.columns.update(cx, |c, cx| c.check_saved(cx));
         // Back at the top: the arrivals have been seen.
         if self.list.scroll_top() < 1. && self.new_count > 0 {
             self.new_count = 0;

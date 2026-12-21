@@ -49,6 +49,15 @@ use model::{
 const DIALOG_ID: &str = "user-profile-edit";
 const DIALOG_WIDTH: f32 = 640.;
 
+/// The writes of a details save that went through.
+#[derive(Default)]
+struct Applied {
+    profile: bool,
+    user: bool,
+    removed: Vec<String>,
+    added: Vec<String>,
+}
+
 fn dialog_height(viewport: gpui::Size<gpui::Pixels>) -> f32 {
     (f32::from(viewport.height) * 0.85).min(720.)
 }
@@ -267,89 +276,107 @@ impl ProfileEditDialog {
             add.iter().map(|k| format!("language_{k}")).collect(),
             remove.iter().map(|k| format!("language_{k}")).collect(),
         );
-        let (sent_add, sent_remove) = (add_tags.clone(), remove_tags.clone());
-        let tags_changed = !add_tags.is_empty() || !remove_tags.is_empty();
         cx.spawn_in(window, async move |this, cx| {
             let result = parts::call(backend, move |h| async move {
-                if has_profile {
-                    let input: VrchatCurrentUserProfileUpdateInput =
-                        serde_json::from_value(json!({ "params": profile }))
+                // What went through, also when a later write fails.
+                let mut applied = Applied::default();
+                let outcome: Result<(), String> = async {
+                    if has_profile {
+                        let input: VrchatCurrentUserProfileUpdateInput =
+                            serde_json::from_value(json!({ "params": profile }))
+                                .map_err(|e| e.to_string())?;
+                        let response = h
+                            .current_user_mutations()
+                            .update_profile(input)
+                            .await
                             .map_err(|e| e.to_string())?;
-                    let response = h
-                        .current_user_mutations()
-                        .update_profile(input)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    parts::response_ok(response.status, &response.data)?;
-                }
-                if has_user {
-                    let input: VrchatCurrentUserUpdateInput =
-                        serde_json::from_value(json!({ "params": user }))
+                        parts::response_ok(response.status, &response.data)?;
+                        applied.profile = true;
+                    }
+                    if has_user {
+                        let input: VrchatCurrentUserUpdateInput =
+                            serde_json::from_value(json!({ "params": user }))
+                                .map_err(|e| e.to_string())?;
+                        let response = h
+                            .current_user_mutations()
+                            .update_user(input)
+                            .await
                             .map_err(|e| e.to_string())?;
-                    let response = h
-                        .current_user_mutations()
-                        .update_user(input)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    parts::response_ok(response.status, &response.data)?;
-                }
-                if !remove_tags.is_empty() {
-                    let input: VrchatCurrentUserTagsInput =
-                        serde_json::from_value(json!({ "tags": remove_tags }))
+                        parts::response_ok(response.status, &response.data)?;
+                        applied.user = true;
+                    }
+                    if !remove_tags.is_empty() {
+                        let input: VrchatCurrentUserTagsInput =
+                            serde_json::from_value(json!({ "tags": remove_tags }))
+                                .map_err(|e| e.to_string())?;
+                        let response = h
+                            .current_user_mutations()
+                            .remove_tags(input)
+                            .await
                             .map_err(|e| e.to_string())?;
-                    let response = h
-                        .current_user_mutations()
-                        .remove_tags(input)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    parts::response_ok(response.status, &response.data)?;
-                }
-                for tag in add_tags {
-                    let input: VrchatCurrentUserTagsInput =
-                        serde_json::from_value(json!({ "tags": [tag] }))
+                        parts::response_ok(response.status, &response.data)?;
+                        applied.removed = remove_tags.clone();
+                    }
+                    for tag in add_tags {
+                        let input: VrchatCurrentUserTagsInput =
+                            serde_json::from_value(json!({ "tags": [tag.clone()] }))
+                                .map_err(|e| e.to_string())?;
+                        let response = h
+                            .current_user_mutations()
+                            .add_tags(input)
+                            .await
                             .map_err(|e| e.to_string())?;
-                    let response = h
-                        .current_user_mutations()
-                        .add_tags(input)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    parts::response_ok(response.status, &response.data)?;
+                        parts::response_ok(response.status, &response.data)?;
+                        applied.added.push(tag);
+                    }
+                    Ok::<(), String>(())
                 }
-                if tags_changed {
+                .await;
+                if !applied.removed.is_empty() || !applied.added.is_empty() {
                     // `refreshCurrentUser`: the languages read back.
                     let _ = h.refresh_current_user().await;
                 }
-                Ok(())
+                Ok((applied, outcome))
             })
             .await;
+            let (applied, outcome) = match result {
+                Ok(pair) => pair,
+                Err(e) => (Applied::default(), Err(e)),
+            };
             let _ = this.update_in(cx, |d, window, cx| {
                 d.saving = false;
-                match result {
-                    Ok(()) => {
-                        // `applyCurrentUserSnapshot`.
-                        d.session.update(cx, |s, cx| {
-                            if let Some(user) = s.current_user.as_object_mut() {
-                                user.insert("bio".into(), json!(draft.bio));
-                                user.insert("bioLinks".into(), json!(draft.bio_links));
-                                user.insert("pronouns".into(), json!(draft.pronouns));
-                                let mut tags: Vec<Value> = user
-                                    .get("tags")
-                                    .and_then(Value::as_array)
-                                    .cloned()
-                                    .unwrap_or_default();
-                                tags.retain(|t| {
-                                    t.as_str()
-                                        .is_none_or(|t| !sent_remove.iter().any(|r| r == t))
-                                });
-                                for tag in &sent_add {
-                                    if !tags.iter().any(|t| t.as_str() == Some(tag)) {
-                                        tags.push(json!(tag));
-                                    }
+                // `applyCurrentUserSnapshot`.
+                d.session.update(cx, |s, cx| {
+                    if let Some(user) = s.current_user.as_object_mut() {
+                        if applied.profile {
+                            user.insert("bio".into(), json!(draft.bio));
+                            user.insert("bioLinks".into(), json!(draft.bio_links));
+                        }
+                        if applied.user {
+                            user.insert("pronouns".into(), json!(draft.pronouns));
+                        }
+                        if !applied.removed.is_empty() || !applied.added.is_empty() {
+                            let mut tags: Vec<Value> = user
+                                .get("tags")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default();
+                            tags.retain(|t| {
+                                t.as_str()
+                                    .is_none_or(|t| !applied.removed.iter().any(|r| r == t))
+                            });
+                            for tag in &applied.added {
+                                if !tags.iter().any(|t| t.as_str() == Some(tag)) {
+                                    tags.push(json!(tag));
                                 }
-                                user.insert("tags".into(), Value::Array(tags));
                             }
-                            cx.notify();
-                        });
+                            user.insert("tags".into(), Value::Array(tags));
+                        }
+                    }
+                    cx.notify();
+                });
+                match outcome {
+                    Ok(()) => {
                         toast(
                             ToastKind::Success,
                             t("dialog.user.success.profile_details_updated", cx),

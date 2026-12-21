@@ -49,6 +49,7 @@ use self::parts::{empty, group_header, section_header, Callback};
 use self::worlds::{friend_chips, world_section, Populations, WorldCtx};
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::friend_actions;
+use crate::revisions::ConfigSeen;
 use crate::roster::Friend;
 use crate::session::Session;
 
@@ -111,6 +112,9 @@ pub struct FriendsLocationsPage {
     texts: Rc<Texts>,
     friend_ids: Rc<HashSet<String>>,
     populations: Populations,
+    /// The page's own preferences, which the other friends locations view
+    /// writes too.
+    saved_seen: ConfigSeen,
     _subs: Vec<Subscription>,
 }
 
@@ -122,7 +126,7 @@ impl FriendsLocationsPage {
             cx.observe(&session, |page, _, cx| {
                 // The backend may come up after the page.
                 if !page.prefs_requested {
-                    page.load_prefs(cx);
+                    page.load_prefs(false, cx);
                 }
                 cx.notify();
             }),
@@ -161,9 +165,15 @@ impl FriendsLocationsPage {
             texts: Rc::new(Texts::load(cx)),
             friend_ids: Rc::default(),
             populations: Populations::default(),
+            saved_seen: ConfigSeen::new(&[
+                "FriendLocationShowSameInstance",
+                "FriendLocationShowFavoritesInOnline",
+                "FriendLocationViewMode",
+                DENSITY_KEY,
+            ]),
             _subs: subs,
         };
-        page.load_prefs(cx);
+        page.load_prefs(false, cx);
         // `FriendInstanceTimer`: the elapsed times move in 30s steps.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
@@ -179,15 +189,15 @@ impl FriendsLocationsPage {
 
     // ------------------------------------------------------------ Preferences
 
-    /// `useFriendsLocationsPreferences`: the page's own preferences once,
-    /// the sidebar's whenever asked.
-    fn load_prefs(&mut self, cx: &mut Context<Self>) {
+    /// `useFriendsLocationsPreferences`: the page's own preferences once
+    /// (and when `reread`), the sidebar's whenever asked.
+    fn load_prefs(&mut self, reread: bool, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
         self.prefs_requested = true;
         self.prefs_read_at = Some(Instant::now());
-        let first = !self.ready;
+        let own = reread || !self.ready;
         cx.spawn(async move |this, cx| {
             let loaded = backend
                 .call(|h| {
@@ -220,7 +230,7 @@ impl FriendsLocationsPage {
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if let Some((same, favs, mode, density, sidebar)) = loaded {
-                    if first {
+                    if own {
                         page.show_same = same;
                         page.show_favs = favs;
                         page.view_mode = ViewMode::sanitize(&mode);
@@ -245,13 +255,14 @@ impl FriendsLocationsPage {
                 .prefs_read_at
                 .is_some_and(|at| at.elapsed() > PREFS_REFRESH)
         {
-            self.load_prefs(cx);
+            self.load_prefs(false, cx);
         }
     }
 
-    fn store(&self, key: &str, value: String, cx: &mut Context<Self>) {
+    fn store(&mut self, key: &str, value: String, cx: &mut Context<Self>) {
         self.session
             .update(cx, |s, cx| s.set_config(vec![(key, value)], cx));
+        self.saved_seen.mark();
     }
 
     fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
@@ -768,6 +779,9 @@ fn world_row(
 
 impl Render for FriendsLocationsPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ready && self.saved_seen.changed() {
+            self.load_prefs(true, cx);
+        }
         self.refresh_prefs(cx);
         self.sync_rows(cx);
         let page = cx.weak_entity();

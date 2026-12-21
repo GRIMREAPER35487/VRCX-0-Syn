@@ -36,6 +36,7 @@ use self::rows::{FriendRow, Sources};
 use self::state::{COLUMN_IDS, HIDEABLE};
 use crate::entity::actions as entity_actions;
 use crate::entity::table_prefs;
+use crate::revisions::{ConfigSeen, Seen, Topic};
 use crate::session::Session;
 
 /// The saved table layout. The WebView keeps it in localStorage; the
@@ -97,6 +98,10 @@ pub struct FriendListPage {
     page_size: usize,
     layout_requested: bool,
     saved_layout: Option<state::SavedLayout>,
+    /// The layout saved by another instance of the page.
+    layout_seen: ConfigSeen,
+    /// Memos and notes saved elsewhere.
+    notes_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -159,6 +164,8 @@ impl FriendListPage {
             page_size: state::DEFAULT_PAGE_SIZES[1],
             layout_requested: false,
             saved_layout: None,
+            layout_seen: ConfigSeen::new(&[LAYOUT_KEY]),
+            notes_seen: Seen::new(Topic::Notes),
             _subs: subs,
         };
         page.on_session(cx);
@@ -451,6 +458,7 @@ impl FriendListPage {
 
 impl Render for FriendListPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reload_changed(cx);
         let toolbar = self.toolbar(cx);
         let (loaded, roster_error) = {
             let s = self.session.read(cx);

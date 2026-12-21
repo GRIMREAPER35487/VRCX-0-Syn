@@ -319,6 +319,8 @@ pub struct GroupsTab {
     saved: Vec<SavedCollection>,
     /// The user the saved collections were requested for.
     saved_for: Option<String>,
+    /// [`crate::saved_groups::revision`] they were requested at.
+    saved_revision: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -345,6 +347,7 @@ impl GroupsTab {
             collapsed: HashSet::new(),
             saved: Vec::new(),
             saved_for: None,
+            saved_revision: crate::saved_groups::revision(),
             _subs: subs,
         }
     }
@@ -365,6 +368,7 @@ impl GroupsTab {
             return;
         };
         self.saved_for = Some(user);
+        self.saved_revision = crate::saved_groups::revision();
         cx.spawn(async move |this, cx| {
             let loaded = backend
                 .call(|h| {
@@ -757,9 +761,12 @@ fn instance_row(
 
 impl Render for GroupsTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // `loadSavedGroups` follows the signed-in user.
+        // `loadSavedGroups` follows the signed-in user and the changes made
+        // in the group dialog and the Saved Groups page.
         let user = self.session.read(cx).user_id.to_string();
-        if self.saved_for.as_deref() != Some(user.as_str()) {
+        if self.saved_for.as_deref() != Some(user.as_str())
+            || self.saved_revision != crate::saved_groups::revision()
+        {
             self.load_saved(cx);
         }
         let query = self.filter.read(cx).value().to_string();

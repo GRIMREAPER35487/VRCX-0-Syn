@@ -41,6 +41,7 @@ use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "tool-profile-backup";
@@ -567,6 +568,7 @@ impl ProfileBackupDialog {
                 match result {
                     Some(Ok(saved)) => {
                         d.settings = Settings::parse(&saved).or(previous);
+                        revisions::bump(Topic::ToolsStatus, cx);
                     }
                     _ => {
                         d.settings = previous;

@@ -24,6 +24,7 @@ use crate::dialogs::screenshot_share::{copy_saved_print, open_print};
 use crate::entity::actions::{toast, EntityActions};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, Topic};
 
 /// `useScreenshotBulkDelete`'s upload limit counterpart: files over this
 /// many bytes are not uploaded.
@@ -1126,7 +1127,10 @@ impl ScreenshotMetadataPage {
             |page, result: Result<(), String>, cx| {
                 page.uploading = false;
                 match result {
-                    Ok(()) => toast(ToastKind::Success, t("message.gallery.uploaded", cx), cx),
+                    Ok(()) => {
+                        revisions::bump(Topic::Gallery, cx);
+                        toast(ToastKind::Success, t("message.gallery.uploaded", cx), cx);
+                    }
                     Err(error) => {
                         let message =
                             error_or(error, || t("message.gallery.failed", cx).to_string());

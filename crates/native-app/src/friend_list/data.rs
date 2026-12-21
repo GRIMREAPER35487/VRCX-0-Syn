@@ -47,7 +47,7 @@ impl FriendListPage {
         }
         if !self.layout_requested {
             self.layout_requested = true;
-            self.read_layout(cx);
+            self.read_layout(false, cx);
         }
         let current = self.user_and_endpoint(cx);
         self.shared.borrow_mut().can_unfriend = current.is_some();
@@ -212,12 +212,25 @@ impl FriendListPage {
         .1
     }
 
-    /// The saved layout (`readPersistedFriendListState`) and the page size
-    /// preference.
-    fn read_layout(&mut self, cx: &mut Context<Self>) {
-        let size = self.start_page_size(cx);
-        self.page_size = size;
-        self.table.update(cx, |t, _| t.set_page_size(size));
+    /// What another view changed since the page was last drawn.
+    pub(super) fn reload_changed(&mut self, cx: &mut Context<Self>) {
+        if self.notes_seen.changed() && !self.loaded_user.is_empty() {
+            self.load_local_data(self.loaded_user.clone(), cx);
+        }
+        if self.layout_seen.changed() && self.layout_requested {
+            self.read_layout(true, cx);
+        }
+    }
+
+    /// The saved layout (`readPersistedFriendListState`) and, the first
+    /// time, the page size preference. A `reread` starts from the default
+    /// layout, so that a reset elsewhere shows.
+    fn read_layout(&mut self, reread: bool, cx: &mut Context<Self>) {
+        if !reread {
+            let size = self.start_page_size(cx);
+            self.page_size = size;
+            self.table.update(cx, |t, _| t.set_page_size(size));
+        }
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -226,7 +239,13 @@ impl FriendListPage {
             let raw = table_prefs::config_value(&values, LAYOUT_KEY);
             let _ = this.update(cx, |page, cx| {
                 let layout = raw.map(|r| SavedLayout::parse(&r)).unwrap_or_default();
+                let bulk = page.shared.borrow().bulk;
                 page.table.update(cx, |t, _| {
+                    if reread {
+                        t.reset_layout();
+                        // The checkbox column follows the bulk mode.
+                        t.set_hidden(1, !bulk);
+                    }
                     for (c, id) in COLUMN_IDS.iter().enumerate() {
                         if state::HIDEABLE.contains(id) {
                             t.set_hidden(c, layout.hidden.iter().any(|h| h == id));
@@ -284,6 +303,7 @@ impl FriendListPage {
         self.saved_layout = Some(now);
         self.session
             .update(cx, |s, cx| s.set_config(vec![(LAYOUT_KEY, json)], cx));
+        self.layout_seen.mark();
     }
 
     // ----------------------------------------------------- Local data

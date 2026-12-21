@@ -1,10 +1,12 @@
 //! World and group names for locations (`useLocationMetadata`'s world
 //! profile and `groupProfileQueryOptions`): fetched once each through the
-//! backend's caches, then kept for the session.
+//! backend's caches, then kept for the session, unless a rename replaces one
+//! or the request failed and is due again.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Entity};
 use serde_json::Value;
@@ -19,6 +21,16 @@ pub enum Lookup {
     Missing,
 }
 
+/// How long after a failed request a drawn name is asked for again.
+const RETRY_AFTER: Duration = Duration::from_secs(300);
+
+/// Whether a response status says nothing about whether the thing exists.
+fn transient(status: i32) -> bool {
+    !(200..300).contains(&status) && status != 404
+}
+
+type Key = (u8, String);
+
 #[derive(Clone, Copy)]
 enum Kind {
     World,
@@ -27,9 +39,12 @@ enum Kind {
     WorldThumb,
 }
 
-/// Cheap to clone (shared).
+/// Cheap to clone (shared): the lookups, and when the failed ones failed.
 #[derive(Clone, Default)]
-pub struct Names(Rc<RefCell<HashMap<(u8, String), Lookup>>>);
+pub struct Names(
+    Rc<RefCell<HashMap<Key, Lookup>>>,
+    Rc<RefCell<HashMap<Key, Instant>>>,
+);
 
 impl Names {
     /// The world's name once known; the first call starts the fetch.
@@ -83,6 +98,29 @@ impl Names {
         );
     }
 
+    /// Replaces a world's name (a rename, or a fresher profile).
+    pub fn set_world(&self, world_id: &str, name: &str, cx: &mut App) {
+        self.set(Kind::World, world_id, name, cx);
+    }
+
+    /// Replaces a group's name.
+    pub fn set_group(&self, group_id: &str, name: &str, cx: &mut App) {
+        self.set(Kind::Group, group_id, name, cx);
+    }
+
+    fn set(&self, kind: Kind, id: &str, name: &str, cx: &mut App) {
+        if id.is_empty() || name.is_empty() {
+            return;
+        }
+        let key = (kind as u8, id.to_string());
+        let next = Lookup::Known(name.to_string());
+        self.1.borrow_mut().remove(&key);
+        let previous = self.0.borrow_mut().insert(key, next.clone());
+        if previous.is_some_and(|previous| previous != next) {
+            cx.refresh_windows();
+        }
+    }
+
     /// The world name lookup: pending while fetching (the first call starts
     /// it), then known or missing.
     pub fn world_lookup(&self, world_id: &str, session: &Entity<Session>, cx: &mut App) -> Lookup {
@@ -106,55 +144,94 @@ impl Names {
             return Lookup::Missing;
         }
         let key = (kind as u8, id.to_string());
-        if let Some(found) = self.0.borrow().get(&key) {
+        let found = self.0.borrow().get(&key).cloned();
+        let retry = found == Some(Lookup::Missing)
+            && self
+                .1
+                .borrow()
+                .get(&key)
+                .is_some_and(|failed| failed.elapsed() >= RETRY_AFTER);
+        if let Some(found) = found.as_ref().filter(|_| !retry) {
             return found.clone();
         }
-        self.0.borrow_mut().insert(key.clone(), Lookup::Pending);
         let Some(backend) = session.read(cx).backend.clone() else {
-            return Lookup::Pending;
+            return found.unwrap_or(Lookup::Pending);
         };
+        // A retry stays `Missing` while it runs; dropping the failure time
+        // keeps it to one request.
+        let shown = found.unwrap_or(Lookup::Pending);
+        self.0.borrow_mut().insert(key.clone(), shown.clone());
+        self.1.borrow_mut().remove(&key);
         let (cache, weak, lookup) = (self.0.clone(), session.downgrade(), id.to_string());
+        let failures = self.1.clone();
         let thumb_key = (Kind::WorldThumb as u8, id.to_string());
         cx.spawn(async move |cx| {
+            // `Err`: the request failed; `Ok(None)`: there is no such thing.
             let found = backend
                 .call_async(move |h| async move {
-                    let data = match kind {
+                    let response = match kind {
                         Kind::World => {
                             let input = vrcx_0_runtime_host_desktop::local_data::WorldGetInput {
                                 world_id: lookup,
                                 force: false,
                                 full: false,
                             };
-                            h.local_data().world_get(input).await.ok()?.data
+                            h.local_data().world_get(input).await.map_err(|_| ())?
                         }
                         Kind::Group | Kind::WorldThumb => {
                             let input = vrcx_0_application::social::VrchatGroupProfileInput {
                                 group_id: lookup,
                                 include_roles: false,
                             };
-                            h.groups().get(input).await.ok()?.data
+                            h.groups().get(input).await.map_err(|_| ())?
                         }
                     };
-                    let json: Value = serde_json::from_str(&data).ok()?;
-                    let text = |k: &str| json.get(k).and_then(Value::as_str).map(str::to_string);
-                    Some((text("name"), text("thumbnailImageUrl")))
+                    if transient(response.status) {
+                        return Err(());
+                    }
+                    let json: Option<Value> = serde_json::from_str(&response.data).ok();
+                    Ok(json.map(|json| {
+                        let text =
+                            |k: &str| json.get(k).and_then(Value::as_str).map(str::to_string);
+                        (text("name"), text("thumbnailImageUrl"))
+                    }))
                 })
                 .await
-                .flatten();
-            let (name, thumb) = found.unwrap_or((None, None));
+                .unwrap_or(Err(()));
+            if found.is_err() {
+                failures.borrow_mut().insert(key.clone(), Instant::now());
+            }
+            let (name, thumb) = found.ok().flatten().unwrap_or((None, None));
             if let Some(url) = thumb.filter(|u| !u.is_empty()) {
                 cache.borrow_mut().insert(thumb_key, Lookup::Known(url));
             }
-            cache.borrow_mut().insert(
-                key,
-                match name {
-                    Some(name) if !name.is_empty() => Lookup::Known(name),
-                    _ => Lookup::Missing,
-                },
-            );
+            // A name set meanwhile (a rename) stays.
+            if !matches!(cache.borrow().get(&key), Some(Lookup::Known(_))) {
+                cache.borrow_mut().insert(
+                    key,
+                    match name {
+                        Some(name) if !name.is_empty() => Lookup::Known(name),
+                        _ => Lookup::Missing,
+                    },
+                );
+            }
             let _ = weak.update(cx, |_, cx| cx.notify());
         })
         .detach();
-        Lookup::Pending
+        shown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_answer_about_the_thing_is_kept() {
+        assert!(!transient(200));
+        assert!(!transient(404));
+        assert!(transient(401));
+        assert!(transient(429));
+        assert!(transient(503));
     }
 }

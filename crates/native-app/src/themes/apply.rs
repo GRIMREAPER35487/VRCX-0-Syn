@@ -1181,11 +1181,41 @@ pub fn set_decoration(url: &str, cx: &mut App) {
     update_and_apply(cx, |rt| rt.decoration = url.trim().to_string());
 }
 
-/// The saved `ThemeMode` changed (the mode itself is the caller's to set
-/// unless [`mode_forced`]).
-pub fn set_theme_mode(mode: &str, cx: &mut App) {
+/// `setThemeModePreference`: stores `ThemeMode` / `lastDarkTheme` and the
+/// kit's mode follows (the OS appearance for `system`). A community theme
+/// that owns the mode leaves everything as is.
+pub fn set_theme_mode(
+    mode: &str,
+    session: &gpui::Entity<Session>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     ensure(cx);
+    let safe = crate::dialogs::shortcuts::theme_safe_mode(cx);
+    let community_owns_mode = !safe
+        && community_input(&cx.global::<ThemeRuntime>().community).is_some_and(|c| c.controls_mode);
+    if community_owns_mode {
+        return;
+    }
     cx.global_mut::<ThemeRuntime>().mode_pref = mode.to_string();
+    let mut entries = vec![(CONFIG_THEME_MODE, mode.to_string())];
+    if mode != "system" && mode != "light" {
+        entries.push(("lastDarkTheme", mode.to_string()));
+    }
+    session.update(cx, |s, cx| s.set_config(entries, cx));
+    // A background image fixes dark: the saved mode comes back with it.
+    if !mode_forced(cx) {
+        let resolved = resolve_mode(mode, cx);
+        set_mode(resolved, Some(window), cx);
+    }
+    cx.refresh_windows();
+}
+
+/// The saved `ThemeMode`, once it is known.
+pub fn saved_mode(cx: &App) -> Option<&str> {
+    cx.try_global::<ThemeRuntime>()
+        .map(|rt| rt.mode_pref.as_str())
+        .filter(|mode| !mode.is_empty())
 }
 
 /// A community theme or the background image fixes light/dark right now.
