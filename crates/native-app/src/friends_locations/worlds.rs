@@ -387,6 +387,7 @@ fn instance_row(
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
+    let foreground = p.get("foreground");
     let place = Place::parse(&instance.location);
     let id = SharedString::from(format!("{id}:{}", instance.location));
     let label = [
@@ -474,12 +475,13 @@ fn instance_row(
             &instance.group_id,
             instance.group_name.clone(),
             muted,
+            foreground,
         ))
     } else {
         let names = ctx.session.read(cx).names.clone();
         match names.group_lookup(&instance.group_id, &ctx.session, cx) {
             Lookup::Known(name) if !name.is_empty() => {
-                Some(group_link(&id, &instance.group_id, name, muted))
+                Some(group_link(&id, &instance.group_id, name, muted, foreground))
             }
             Lookup::Pending => Some(
                 skeleton(
@@ -539,7 +541,13 @@ fn instance_row(
 }
 
 /// The `(group name)` link.
-fn group_link(id: &SharedString, group_id: &str, name: String, muted: gpui::Hsla) -> AnyElement {
+fn group_link(
+    id: &SharedString,
+    group_id: &str,
+    name: String,
+    muted: gpui::Hsla,
+    foreground: gpui::Hsla,
+) -> AnyElement {
     let group_id = group_id.to_string();
     div()
         .id(SharedString::from(format!("{id}-group-link")))
@@ -547,7 +555,7 @@ fn group_link(id: &SharedString, group_id: &str, name: String, muted: gpui::Hsla
         .truncate()
         .cursor_pointer()
         .text_color(muted)
-        .hover(|s| s.text_color(gpui::white()))
+        .hover(move |s| s.text_color(foreground))
         .on_click(move |_: &ClickEvent, window, cx| {
             actions::open_group((group_id.clone(), String::new()), window, cx)
         })

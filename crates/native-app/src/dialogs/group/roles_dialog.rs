@@ -755,7 +755,7 @@ impl Render for RolesDialog {
         let description_area = text_area(&self.description, window, cx);
         let editor: Option<AnyElement> = (creating || selected_role.is_some()).then(|| {
             let (smooth_scroll, smooth_glide) =
-                vrcx_0_native_kit::smooth_scroll::smooth_parts("group-roles-list", window, cx);
+                vrcx_0_native_kit::smooth_scroll::smooth_parts("group-role-editor", window, cx);
             let counted = |name: SharedString, count: String| {
                 div()
                     .flex()

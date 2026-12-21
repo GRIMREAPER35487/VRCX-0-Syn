@@ -21,7 +21,7 @@ const TITLE_LIMIT: usize = 80;
 /// A row's title being edited.
 pub(crate) struct Renaming {
     session_id: String,
-    input: gpui::Entity<InputState>,
+    pub(super) input: gpui::Entity<InputState>,
     _subscription: Subscription,
 }
 

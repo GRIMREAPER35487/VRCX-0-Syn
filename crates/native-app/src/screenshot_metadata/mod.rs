@@ -40,6 +40,7 @@ use vrcx_0_host_desktop::host_capabilities::current_host_capabilities;
 use vrcx_0_native_kit::chips_combobox::ChipsComboboxState;
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::input::TEXT_ENTRY_CONTEXT;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, page_scaffold};
 use vrcx_0_native_kit::panels::{ResizableState, ToastKind};
@@ -180,6 +181,9 @@ impl Selection {
 pub struct ScreenshotMetadataPage {
     pub(crate) session: Entity<Session>,
     focus: FocusHandle,
+    /// The viewer was opened from a card, which leaves the page with it: the
+    /// next render takes the focus so the shortcuts work.
+    focus_page: bool,
     started: bool,
     config_requested: bool,
     /// The screenshot the viewer shows (`?path=`); empty shows the gallery.
@@ -191,6 +195,8 @@ pub struct ScreenshotMetadataPage {
     pub(crate) combo: Entity<ChipsComboboxState>,
     scope: SearchScope,
     draft: String,
+    /// `draft` was set from outside the search box, whose text must follow.
+    combo_text_stale: bool,
     search_rows: Vec<SearchRow>,
     search_images: Vec<ScreenshotLibraryImage>,
     without_people: i64,
@@ -294,6 +300,7 @@ impl ScreenshotMetadataPage {
         let mut page = Self {
             session,
             focus: cx.focus_handle(),
+            focus_page: false,
             started: false,
             config_requested: false,
             route_path: String::new(),
@@ -301,6 +308,7 @@ impl ScreenshotMetadataPage {
             combo,
             scope: SearchScope::default(),
             draft: String::new(),
+            combo_text_stale: false,
             search_rows: Vec::new(),
             search_images: Vec::new(),
             without_people: 0,
@@ -523,6 +531,7 @@ impl ScreenshotMetadataPage {
         let (path, filter) = Self::route_request(&params);
         if let Some(scope) = filter {
             self.draft = scope.text.clone();
+            self.combo_text_stale = true;
             self.scope = scope.clone();
             self.run_search(scope, cx);
         }
@@ -789,8 +798,16 @@ impl Render for ScreenshotMetadataPage {
         if !available {
             return self.unavailable(reason, cx);
         }
-        self.sync_combo(cx);
         self.apply_route_params(cx);
+        self.sync_combo(window, cx);
+        if std::mem::take(&mut self.focus_page)
+            && !window
+                .context_stack()
+                .iter()
+                .any(|context| context.contains(TEXT_ENTRY_CONTEXT))
+        {
+            window.focus(&self.focus, cx);
+        }
         let body: AnyElement = if !self.started {
             div().flex_1().into_any_element()
         } else if self.show_results() {

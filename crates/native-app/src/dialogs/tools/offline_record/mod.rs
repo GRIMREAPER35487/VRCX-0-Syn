@@ -37,7 +37,7 @@ use crate::entity::actions::toast;
 use crate::entity::modal::Confirm;
 use crate::revisions::{self, Topic};
 use crate::session::Session;
-use model::Probe;
+use model::{Probe, ProbeOrder};
 pub(super) use service::confirm_disabling_backup_with_recorder;
 use service::{Action, Outcome};
 
@@ -54,11 +54,10 @@ struct Settings {
     saved_credentials_available: bool,
 }
 
-/// What `refresh` reads.
+/// What `refresh` reads before the status.
 struct Loaded {
     settings: Settings,
     backup_ready: bool,
-    probe: Option<Value>,
     history: Option<(u64, Vec<(i64, u32)>)>,
 }
 
@@ -69,6 +68,8 @@ pub struct OfflineRecordDialog {
     busy: bool,
     connect_error: String,
     probe: Option<Probe>,
+    /// Which status read is the newest one taken.
+    probe_order: ProbeOrder,
     history: Option<(u64, Vec<(i64, u32)>)>,
     // The setup wizard.
     address: Entity<InputState>,
@@ -129,6 +130,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             busy: false,
             connect_error: String::new(),
             probe: None,
+            probe_order: ProbeOrder::default(),
             history: None,
             address: address.clone(),
             password: password.clone(),
@@ -187,64 +189,74 @@ impl OfflineRecordDialog {
 
     fn set_probe(&mut self, value: Option<&Value>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(probe) = value.and_then(Probe::parse) {
+            self.probe_order.supersede();
             self.probe = Some(probe);
         }
         self.sync_device_poll(window, cx);
     }
 
-    /// `refresh`: the settings, the backup settings and, with an address,
-    /// the status.
+    /// `refresh`: the settings and the backup settings first, so the address
+    /// and Disconnect show, then, with an address, the status.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
-        self.connect_error.clear();
         let generation = self.generation;
         cx.spawn_in(window, async move |this, cx| {
             let loaded = backend
                 .call_async(|h| async move {
-                    let feed = h.feed_logger();
-                    let view = feed.settings_view().map_err(|e| e.to_string())?;
+                    let view = h.feed_logger().settings_view().map_err(|e| e.to_string())?;
                     let backup = h.profile_backup().settings();
-                    let settings = Settings {
-                        address: view.address,
-                        saved_credentials_available: view.saved_credentials_available,
-                    };
-                    let probe = if settings.address.is_some() {
-                        feed.probe()
-                            .await
-                            .ok()
-                            .and_then(|probe| serde_json::to_value(&probe).ok())
-                    } else {
-                        None
-                    };
                     Ok::<_, String>(Loaded {
-                        settings,
+                        settings: Settings {
+                            address: view.address,
+                            saved_credentials_available: view.saved_credentials_available,
+                        },
                         backup_ready: model::is_automatic_backup_ready(
                             backup.auto_enabled,
                             &backup.auto_target_dir,
                         ),
-                        probe,
                         history: service::backfill_history(&h),
                     })
                 })
                 .await;
-            let _ = this.update_in(cx, |d, window, cx| {
+            let ticket = this.update(cx, |d, cx| {
                 if d.generation != generation {
+                    return None;
+                }
+                cx.notify();
+                let Some(Ok(loaded)) = loaded else {
+                    Self::report_action_failed(cx);
+                    return None;
+                };
+                let has_address = loaded.settings.address.is_some();
+                if !has_address {
+                    d.probe_order.supersede();
+                    d.probe = None;
+                }
+                d.backup_ready = loaded.backup_ready;
+                d.history = loaded.history;
+                d.settings = Some(loaded.settings);
+                has_address.then(|| d.probe_order.start())
+            });
+            let Ok(Some(ticket)) = ticket else {
+                return;
+            };
+            let probe = backend
+                .call_async(|h| async move {
+                    let probe = h.feed_logger().probe().await.ok()?;
+                    serde_json::to_value(&probe).ok()
+                })
+                .await
+                .flatten();
+            let _ = this.update_in(cx, |d, window, cx| {
+                if d.generation != generation || !d.probe_order.accept(ticket) {
                     return;
                 }
-                match loaded {
-                    Some(Ok(loaded)) => {
-                        if loaded.settings.address.is_none() {
-                            d.probe = None;
-                        }
-                        d.backup_ready = loaded.backup_ready;
-                        d.history = loaded.history;
-                        d.settings = Some(loaded.settings);
-                        d.set_probe(loaded.probe.as_ref(), window, cx);
-                    }
-                    _ => Self::report_action_failed(cx),
+                if let Some(probe) = probe.as_ref().and_then(Probe::parse) {
+                    d.probe = Some(probe);
                 }
+                d.sync_device_poll(window, cx);
                 cx.notify();
             });
         })
@@ -360,7 +372,9 @@ impl OfflineRecordDialog {
             loop {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
                 tick += 1;
+                let mut ticket = None;
                 let probe = if tick.is_multiple_of(DEVICE_LOGIN_POLL_TICKS) {
+                    ticket = this.update(cx, |d, _| d.probe_order.start()).ok();
                     backend
                         .call_async(|h| async move {
                             let probe = h.feed_logger().probe().await.ok()?;
@@ -376,7 +390,8 @@ impl OfflineRecordDialog {
                         d.device_poll = false;
                         return false;
                     }
-                    if let Some(probe) = probe.as_ref().and_then(Probe::parse) {
+                    let newest = ticket.is_some_and(|ticket| d.probe_order.accept(ticket));
+                    if let Some(probe) = probe.as_ref().filter(|_| newest).and_then(Probe::parse) {
                         d.probe = Some(probe);
                     }
                     let waiting = d.device_login_waiting();
@@ -466,6 +481,7 @@ impl OfflineRecordDialog {
                     d.busy = false;
                     if removed {
                         revisions::bump(Topic::ToolsStatus, cx);
+                        d.probe_order.supersede();
                         d.probe = None;
                         d.refresh(window, cx);
                     }

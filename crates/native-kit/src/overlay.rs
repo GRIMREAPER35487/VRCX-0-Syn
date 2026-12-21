@@ -6,7 +6,6 @@
 //! Not drawn: backdrop blur (`backdrop-blur-*`) and the open/close
 //! animations.
 
-use crate::smooth_scroll::SmoothScroll;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -1005,8 +1004,12 @@ impl RenderOnce for HoverCard {
         let s = state.read(cx);
         let open = self.open || s.open;
         let trigger_bounds = s.trigger_bounds;
+        // `min-w-0` and the parent's width: a truncating trigger ends in `…`
+        // instead of sizing the card to its whole text.
         let root = div()
             .id(self.id.clone())
+            .min_w_0()
+            .max_w_full()
             .child(self.trigger)
             .child(
                 canvas(
@@ -1500,9 +1503,20 @@ fn menu_surface(
         back,
     } = layout;
     let is_sub = back.is_some();
-    let state = window.use_keyed_state((id.clone(), "menu"), cx, move |_, _| MenuState {
-        highlighted: initial,
-        ..Default::default()
+    // A list taller than the window scrolls; the smooth canvas is child 0,
+    // so entry `i` is child `i + 1`.
+    let max_height = menu_max_height(window);
+    let (scroll, glide) =
+        crate::smooth_scroll::smooth_parts((id.clone(), "menu-scroll"), window, cx);
+    let first_scroll = scroll.clone();
+    let state = window.use_keyed_state((id.clone(), "menu"), cx, move |_, _| {
+        if let Some(i) = initial {
+            first_scroll.scroll_to_item(i + 1);
+        }
+        MenuState {
+            highlighted: initial,
+            ..Default::default()
+        }
     });
     let highlighted = state.read(cx).highlighted;
     let open = state
@@ -1530,6 +1544,7 @@ fn menu_surface(
                 .child(label.clone())
                 .into_any_element(),
             MenuEntry::Separator => div()
+                .flex_none()
                 .mx(px(-4.))
                 .my(px(4.))
                 .h(px(1.))
@@ -1760,13 +1775,20 @@ fn menu_surface(
                 });
             }
         })
+        .max_h(max_height)
+        .overflow_y_scroll()
+        .track_scroll(&scroll)
         .on_key_down({
             let entries = entries;
+            let scroll = scroll.clone();
             move |event: &KeyDownEvent, window, cx| {
                 let current = key_state.read(cx).highlighted;
                 match event.keystroke.key.as_str() {
                     "down" | "up" => {
                         let next = step(&entries, current, event.keystroke.key == "down");
+                        if let Some(i) = next {
+                            scroll.scroll_to_item(i + 1);
+                        }
                         key_state.update(cx, |s, cx| {
                             s.highlighted = next;
                             cx.notify();
@@ -1796,7 +1818,13 @@ fn menu_surface(
                 cx.stop_propagation();
             }
         })
+        .child(glide)
         .children(rows)
+}
+
+/// The tallest a menu gets: the window, 8px clear of each edge.
+fn menu_max_height(window: &Window) -> Pixels {
+    window.viewport_size().height - px(16.)
 }
 
 fn menu_focus(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
@@ -1953,7 +1981,7 @@ impl RenderOnce for DropdownMenu {
                     cx,
                 )
                 .when_some(max_height, |el, h| {
-                    el.max_h(px(h)).smooth_scroll_y(window, cx)
+                    el.max_h(px(h).min(menu_max_height(window)))
                 })
             })
     }
@@ -2278,6 +2306,14 @@ impl Select {
 
 const SELECT_ROW: f32 = 28.;
 
+/// How far above the trigger's bottom the list starts, so the chosen row is
+/// centred on the trigger. In a list scrolled to show a far row, that row
+/// sits at the bottom of the `visible` height.
+fn select_lift(trigger_h: f32, selected: Option<usize>, visible: f32) -> f32 {
+    let row_top = selected.unwrap_or(0) as f32 * SELECT_ROW;
+    trigger_h - (trigger_h - SELECT_ROW) / 2. + row_top.min((visible - SELECT_ROW).max(0.))
+}
+
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let chosen = self.options.get(self.selected).cloned();
@@ -2327,8 +2363,8 @@ impl RenderOnce for Select {
         let id = self.id.clone();
         // Lift the list so the chosen row is centred on the trigger (the
         // first row, with nothing chosen).
-        let lift = trigger_h - (trigger_h - SELECT_ROW) / 2.
-            + if has_value { selected } else { 0 } as f32 * SELECT_ROW;
+        let visible = crate::scale::css(menu_max_height(window));
+        let lift = select_lift(trigger_h, has_value.then_some(selected), visible);
         BasePopover::new(self.id)
             .anchor(Anchor::TopLeft)
             .offset(px(-lift))
@@ -2547,6 +2583,14 @@ impl RenderOnce for Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_select_lifts_by_where_its_chosen_row_shows() {
+        assert_eq!(select_lift(32., None, 600.), 30.);
+        assert_eq!(select_lift(32., Some(3), 600.), 30. + 84.);
+        // Past the window: the row is at the bottom of the scrolled list.
+        assert_eq!(select_lift(32., Some(59), 600.), 30. + 572.);
+    }
 
     #[test]
     fn menus_flip_to_the_side_with_room() {

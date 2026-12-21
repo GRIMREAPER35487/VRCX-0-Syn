@@ -1305,6 +1305,12 @@ impl NewInstanceDialog {
         window: &mut Window,
         cx: &mut App,
     ) -> AnyElement {
+        // No groups to pick from: the id is typed. `group_id` follows every
+        // keystroke, so it must not turn the field into a select.
+        if self.groups.is_empty() {
+            return text_input(&self.group_input, Some(width), false, window, cx)
+                .into_any_element();
+        }
         let p = theme(cx).palette().clone();
         let mut options: Vec<GroupOption> = self
             .groups
@@ -1327,10 +1333,6 @@ impl NewInstanceDialog {
                     ..GroupOption::default()
                 });
             options.insert(0, current);
-        }
-        if self.groups.is_empty() && self.form.group_id.is_empty() {
-            return text_input(&self.group_input, Some(width), false, window, cx)
-                .into_any_element();
         }
         let current = options.iter().find(|g| g.id == self.form.group_id);
         let mut trigger = SelectTrigger::new(

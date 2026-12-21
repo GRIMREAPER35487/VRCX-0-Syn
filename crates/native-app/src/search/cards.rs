@@ -639,7 +639,13 @@ pub fn code_badge(id: String, code: String, cx: &App) -> AnyElement {
                 .truncate()
                 .child(SharedString::from(code.clone())),
         );
-    Tooltip::new(id, badge, code).into_any_element()
+    // The tooltip's wrapper does not shrink: a box that may holds it.
+    div()
+        .min_w_0()
+        .max_w_full()
+        .overflow_hidden()
+        .child(Tooltip::new(id, badge, code))
+        .into_any_element()
 }
 
 /// A trust level's label (`user.$trustLevel`).

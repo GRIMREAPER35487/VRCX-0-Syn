@@ -499,6 +499,7 @@ fn set_query(d: &mut GroupDialog, value: String, cx: &mut Context<GroupDialog>) 
     if previous == trimmed {
         return;
     }
+    d.members.search_error.clear();
     d.members.search_request += 1;
     let request = d.members.search_request;
     if trimmed.is_empty() {
@@ -526,6 +527,7 @@ fn set_query(d: &mut GroupDialog, value: String, cx: &mut Context<GroupDialog>) 
                         Ok(rows) => {
                             m.search_rows = rows;
                             m.search_status = Status::Ready;
+                            m.search_error.clear();
                         }
                         Err(e) => {
                             m.search_rows.clear();

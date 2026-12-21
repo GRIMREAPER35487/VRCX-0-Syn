@@ -735,7 +735,8 @@ impl gpui::Render for QuickSearch {
         let empty = self.rows.is_empty();
         if self.scroll_to_selected {
             self.scroll_to_selected = false;
-            self.scroll.scroll_to_item(selected_child);
+            // The smooth-scroll canvas is the container's child 0.
+            self.scroll.scroll_to_item(selected_child + 1);
         }
         let viewport_h = css(window.viewport_size().height);
         let body = if empty {

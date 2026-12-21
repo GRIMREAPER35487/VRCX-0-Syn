@@ -35,8 +35,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, prelude::*, App, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ScrollEvent, SharedString, Subscription, Window,
+    canvas, div, prelude::*, App, Context, Entity, FocusHandle, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ScrollEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -169,6 +169,8 @@ pub struct MutualGraphPage {
     exclude_search: Entity<InputState>,
     exclude_query: String,
     settings_open: bool,
+    /// Focused while the settings panel is open, for Escape.
+    settings_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -239,6 +241,7 @@ impl MutualGraphPage {
             exclude_search,
             exclude_query: String::new(),
             settings_open: false,
+            settings_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         page.sync_session(cx);
@@ -433,6 +436,9 @@ impl MutualGraphPage {
         // The same structure: the new names and communities on the
         // positions it already has.
         if self.layout_keyed.as_ref() == Some(&keyed) && self.rebuild_scene() {
+            // A layout still running is for a graph that is no longer shown.
+            self.layout_generation += 1;
+            self.layout_running = false;
             cx.notify();
             return;
         }
@@ -440,12 +446,16 @@ impl MutualGraphPage {
     }
 
     /// Rebuilds the scene on the positions it already has; false without a
-    /// scene.
+    /// scene, or when they were laid out for other nodes (the layout then
+    /// running applies the current settings as it lands).
     fn rebuild_scene(&mut self) -> bool {
-        let Some(scene) = &self.scene else {
+        let Some(base_positions) = self
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.positions_for(&self.filtered))
+        else {
             return false;
         };
-        let base_positions = scene.base_positions.clone();
         self.scene = Some(Rc::new(Scene::new(
             self.filtered.clone(),
             &self.assignment,

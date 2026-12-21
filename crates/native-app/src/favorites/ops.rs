@@ -1046,6 +1046,13 @@ impl FavoritesPage {
         .detach();
     }
 
+    /// Escape in the new-group field.
+    pub(crate) fn cancel_create_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.creating_group = false;
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
     /// The new-group field lost focus: text confirms, empty cancels.
     pub(crate) fn blur_create_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.creating_group {

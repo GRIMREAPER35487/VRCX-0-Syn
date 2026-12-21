@@ -192,8 +192,16 @@ impl FavoritesPage {
             let label = super::data::page_config(self.kind, &|key| t(key, cx).to_string())
                 .local_new_group_label;
             if self.creating_group {
-                TextInput::new(&self.new_group)
-                    .compact(32., 14., 20.)
+                // `onKeyDown`: Escape drops the name, so the blur that
+                // follows creates nothing.
+                div()
+                    .on_key_down(cx.listener(|page, event: &gpui::KeyDownEvent, window, cx| {
+                        if event.keystroke.key == "escape" {
+                            page.cancel_create_group(window, cx);
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .child(TextInput::new(&self.new_group).compact(32., 14., 20.))
                     .into_any_element()
             } else {
                 Button::new("favorites-new-group", label)

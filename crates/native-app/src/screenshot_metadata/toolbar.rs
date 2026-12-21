@@ -4,7 +4,7 @@
 //! library actions, and the result controls under it.
 
 use crate::dialogs::assistant::{Draft, DraftTopic, MentionTarget};
-use gpui::{div, prelude::*, AnyElement, Context, Entity, Window};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Window};
 use vrcx_0_core::screenshots::ScreenshotPeopleMatch;
 use vrcx_0_native_kit::chips_combobox::{ChipItem, ChipsCombobox, ChipsComboboxState, QueryReason};
 use vrcx_0_native_kit::components::{
@@ -20,6 +20,7 @@ use vrcx_0_native_kit::page::{
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
+use super::values::SearchScope;
 use super::{ScreenshotMetadataPage, SearchLayout};
 use crate::entity::actions;
 
@@ -78,8 +79,25 @@ impl ScreenshotMetadataPage {
         });
     }
 
-    /// The facet lists change after a scan: the combobox's items follow.
-    pub(super) fn sync_combo(&mut self, cx: &mut Context<Self>) {
+    /// Keeps the combobox on the search scope, which an album or a route
+    /// filter sets without a pick: the chips every time, the typed text when
+    /// `combo_text_stale`.
+    pub(super) fn sync_combo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stale_text = std::mem::take(&mut self.combo_text_stale);
+        let chips_stale = !same_picks(self.combo.read(cx).selected(), &self.scope);
+        if chips_stale || stale_text {
+            let picks = scope_picks(&self.scope);
+            let draft = self.draft.clone();
+            self.combo.update(cx, |state, cx| {
+                if chips_stale {
+                    state.set_selected(picks, window, cx);
+                }
+                if stale_text {
+                    state.set_text(&draft, window, cx);
+                }
+            });
+        }
+        // The facet lists change after a scan: the combobox's items follow.
         let sizes = (self.people_facets.len(), self.world_facets.len());
         if sizes == self.combo_synced {
             return;
@@ -400,5 +418,46 @@ impl ScreenshotMetadataPage {
             div().flex_none().child(search).into_any_element(),
             assistant.into_any_element(),
         ]
+    }
+}
+
+/// The chips the search scope asks for (`selectedKeys`): people, then worlds.
+fn scope_picks(scope: &SearchScope) -> Vec<SharedString> {
+    scope
+        .people
+        .iter()
+        .chain(&scope.worlds)
+        .map(|id| SharedString::from(id.clone()))
+        .collect()
+}
+
+/// Whether the chips already show the scope; the order they were picked in
+/// does not matter.
+fn same_picks(selected: &[SharedString], scope: &SearchScope) -> bool {
+    selected.len() == scope.people.len() + scope.worlds.len()
+        && scope
+            .people
+            .iter()
+            .chain(&scope.worlds)
+            .all(|id| selected.iter().any(|value| value.as_ref() == id.as_str()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chips_follow_the_scope_without_reordering_picks() {
+        let scope = SearchScope {
+            people: vec!["usr_a".into()],
+            worlds: vec!["wrld_b".into()],
+            ..Default::default()
+        };
+        assert!(same_picks(&["wrld_b".into(), "usr_a".into()], &scope));
+        assert!(!same_picks(&["usr_a".into()], &scope));
+        assert!(!same_picks(&["usr_a".into(), "usr_c".into()], &scope));
+        let picks: [SharedString; 2] = ["usr_a".into(), "wrld_b".into()];
+        assert_eq!(scope_picks(&scope), picks);
+        assert!(same_picks(&[], &SearchScope::default()));
     }
 }

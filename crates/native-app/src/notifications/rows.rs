@@ -818,6 +818,7 @@ impl NotificationsPage {
         cx: &App,
     ) -> AnyElement {
         let p = theme(cx).palette();
+        let foreground = p.get("foreground");
         let color = if has_headline {
             p.get("muted-foreground")
         } else {
@@ -850,7 +851,7 @@ impl NotificationsPage {
                             .id(SharedString::from(format!("nrow-manager-{}", row.id)))
                             .cursor_pointer()
                             .font_weight(FontWeight::MEDIUM)
-                            .hover(|s| s.text_color(gpui::white()))
+                            .hover(move |s| s.text_color(foreground))
                             .child(name)
                             .on_click(move |_, window, cx| {
                                 crate::entity::actions::open_user(

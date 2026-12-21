@@ -59,16 +59,18 @@ impl FavoritesPage {
                 .iter()
                 .map(|s| Self::sort_label(*s, cx))
                 .collect();
-            Select::new("favorites-sort", labels, selected, 176.).on_change(move |index, _, cx| {
-                let Some(sort) = sort_options.get(index).copied() else {
-                    return;
-                };
-                let _ = page.update(cx, |page, cx| {
-                    if !page.order_editing() {
-                        page.set_sort(sort, cx);
-                    }
-                });
-            })
+            Select::new("favorites-sort", labels, selected, 176.)
+                .disabled(editing)
+                .on_change(move |index, _, cx| {
+                    let Some(sort) = sort_options.get(index).copied() else {
+                        return;
+                    };
+                    let _ = page.update(cx, |page, cx| {
+                        if !page.order_editing() {
+                            page.set_sort(sort, cx);
+                        }
+                    });
+                })
         };
 
         // The world search scope (name or tags).

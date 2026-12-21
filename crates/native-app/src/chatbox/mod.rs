@@ -26,7 +26,7 @@ pub mod model;
 mod pages;
 pub mod presets;
 mod preview;
-mod translate;
+pub(crate) mod translate;
 mod ui;
 
 use std::time::{Duration, Instant};

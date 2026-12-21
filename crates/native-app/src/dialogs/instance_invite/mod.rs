@@ -14,7 +14,7 @@ pub(crate) mod model;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, Focusable as _, FontWeight, KeyDownEvent,
-    SharedString, Subscription, Window,
+    ScrollHandle, SharedString, Subscription, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::Sizable as _;
@@ -108,6 +108,8 @@ struct InviteDialog {
     players_for: String,
     query: Entity<InputState>,
     highlighted: Option<usize>,
+    /// The chips and search field, scrolled to the field as it is used.
+    chips_scroll: ScrollHandle,
     _query: Subscription,
     _session: Subscription,
 }
@@ -123,6 +125,7 @@ impl InviteDialog {
         let sub = cx.subscribe_in(&query, window, |this, _, ev: &InputEvent, _, cx| {
             if matches!(ev, InputEvent::Change) {
                 this.highlighted = None;
+                this.chips_scroll.scroll_to_bottom();
                 cx.notify();
             }
         });
@@ -145,6 +148,7 @@ impl InviteDialog {
             players_for: String::new(),
             query,
             highlighted: None,
+            chips_scroll: ScrollHandle::new(),
             _query: sub,
             _session: watch,
         }
@@ -260,6 +264,7 @@ impl InviteDialog {
             }
         }
         if changed {
+            self.chips_scroll.scroll_to_bottom();
             cx.notify();
         }
     }
@@ -270,7 +275,10 @@ impl InviteDialog {
             Some(pos) => {
                 self.selected.remove(pos);
             }
-            None => self.selected.push(id.to_string()),
+            None => {
+                self.selected.push(id.to_string());
+                self.chips_scroll.scroll_to_bottom();
+            }
         }
         // Base UI clears the search after a pick.
         self.query.update(cx, |s, cx| s.set_value("", window, cx));
@@ -706,6 +714,7 @@ impl InviteDialog {
             .collect();
         let dark = theme(cx).is_dark();
         let field = div()
+            .id("instance-invite-chips")
             .flex()
             .flex_wrap()
             .items_center()
@@ -713,7 +722,8 @@ impl InviteDialog {
             .w_full()
             .min_h(px(30.))
             .max_h(px(96.))
-            .overflow_y_hidden()
+            .overflow_y_scroll()
+            .track_scroll(&self.chips_scroll)
             .px(px(if selected.is_empty() { 9. } else { 3. }))
             .py(px(3.))
             .rounded(radius_lg())

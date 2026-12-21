@@ -397,9 +397,23 @@ pub fn custom_source_rotating(
     }
 }
 
+/// Whether the CSS editor holds nothing unsaved and may take a new saved
+/// value. Line endings do not count as an edit.
+pub fn editor_follows_saved(draft: &str, saved: &str) -> bool {
+    draft.replace("\r\n", "\n") == saved.replace("\r\n", "\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_css_editor_keeps_unsaved_text() {
+        assert!(editor_follows_saved("", ""));
+        assert!(editor_follows_saved("a {}\n", "a {}\r\n"));
+        assert!(!editor_follows_saved("a { color: red }", ""));
+        assert!(!editor_follows_saved("", "a {}"));
+    }
     use vrcx_0_application::profile::{CommunityThemeAuthor, CommunityThemeStatsEntry};
 
     fn manifest(id: &str, name: &str, author: &str, tags: &[&str]) -> CommunityThemeManifest {

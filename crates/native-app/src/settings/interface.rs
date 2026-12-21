@@ -34,8 +34,8 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, radius_xl, text, theme};
 
 use super::fields::{
-    self, button_row, card, multi_toggle_row, options, reset_to, section_heading, segmented_row,
-    select_row, switch_row, switch_row_inverted, tab_page, Row, ToggleItem,
+    self, button_row, card, clip_label, multi_toggle_row, options, reset_to, section_heading,
+    segmented_row, select_row, switch_row, switch_row_inverted, tab_page, Row, ToggleItem,
 };
 use super::state::Prefs;
 use super::TabEnv;
@@ -667,7 +667,7 @@ impl InterfaceTab {
 
         let mut menu = DropdownMenu::new(
             "interface-font-menu",
-            Button::new("interface-font-trigger", shown)
+            Button::new("interface-font-trigger", clip_label(&shown, 28))
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
                 .icon_end("chevron-down"),

@@ -1065,6 +1065,18 @@ fn list_target(path: Option<&String>) -> Option<NavTarget> {
     })
 }
 
+/// Where the viewer goes when `deleted` is removed: the next target, else the
+/// previous. Both are `deleted` itself when it was the only search result.
+pub fn neighbor_after_delete(
+    prev: Option<NavTarget>,
+    next: Option<NavTarget>,
+    deleted: &str,
+) -> Option<NavTarget> {
+    next.into_iter()
+        .chain(prev)
+        .find(|target| target.path != deleted)
+}
+
 /// `useScreenshotMetadataNavigation`'s previous and next targets.
 pub fn navigation_targets(
     browse_paths: &[String],

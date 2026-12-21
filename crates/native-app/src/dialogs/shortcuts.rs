@@ -14,6 +14,9 @@ use vrcx_0_native_kit::panels::Sheet;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_sm, text, text_features, theme};
+use vrcx_0_runtime_host_desktop::tray_shortcut::TrayShortcutStatus;
+
+use crate::platform::tray_shortcut;
 
 /// `SHORTCUT_DIGIT_RANGE_KEY`.
 const DIGIT_RANGE: &str = "1\u{2013}9";
@@ -200,6 +203,42 @@ fn key_label(key: &str) -> SharedString {
         other => return other.to_string().into(),
     };
     label.into()
+}
+
+/// The tray shortcut's keys (with "Not active" unless it is registered), or
+/// that there is none.
+fn tray_binding(cx: &App) -> AnyElement {
+    let muted = theme(cx).palette().get("muted-foreground");
+    let note = |key: &str| {
+        div()
+            .flex_none()
+            .text_size(px(text::XS))
+            .line_height(px(text::XS_LINE))
+            .text_color(muted)
+            .child(t(key, cx))
+    };
+    let snapshot = tray_shortcut::snapshot();
+    let Some(binding) = snapshot.as_ref().and_then(|s| s.binding.as_ref()) else {
+        return note(match snapshot {
+            Some(_) => "shortcuts.tray.unset",
+            None => "common.loading",
+        })
+        .into_any_element();
+    };
+    let keys = tray_shortcut::shortcut_keys(binding);
+    let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let active = snapshot
+        .as_ref()
+        .is_some_and(|s| s.status == TrayShortcutStatus::Active);
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .items_end()
+        .gap(px(4.))
+        .child(keyboard_shortcut(&keys, cx))
+        .when(!active, |el| el.child(note("shortcuts.tray.inactive")))
+        .into_any_element()
 }
 
 /// `KeyboardShortcut`: the keys as `kbd` caps (`h-5 min-w-5 rounded-sm px-1
@@ -436,22 +475,12 @@ pub fn host(cx: &mut App) -> Option<AnyElement> {
     };
 
     let mut sections: Vec<AnyElement> = Vec::new();
-    // `platform === 'windows'`: the tray shortcut. The native app's tray
-    // shortcut is not wired yet, so its binding is not set.
+    // `platform === 'windows'`: the tray shortcut.
     if cfg!(windows) {
         sections.push(
             div()
                 .child(heading(t("shortcuts.tray.global", cx)))
-                .child(row(
-                    t("shortcuts.tray.title", cx),
-                    div()
-                        .flex_none()
-                        .text_size(px(text::XS))
-                        .line_height(px(text::XS_LINE))
-                        .text_color(muted)
-                        .child(t("shortcuts.tray.unset", cx))
-                        .into_any_element(),
-                ))
+                .child(row(t("shortcuts.tray.title", cx), tray_binding(cx)))
                 .into_any_element(),
         );
     }

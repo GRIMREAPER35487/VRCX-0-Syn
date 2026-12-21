@@ -88,7 +88,8 @@ pub(super) fn refresh_appearance(
         (s.backend.clone(), s.user_id.to_string())
     };
     if user_id.is_empty() {
-        return done(false, cx);
+        // The caller may be in its own update, which `done` enters again.
+        return cx.defer(move |cx| done(false, cx));
     }
     let session = session.clone();
     cx.spawn(async move |cx| {
@@ -134,7 +135,8 @@ pub(super) fn update_profile(
         (s.backend.clone(), s.user_id.to_string())
     };
     if user_id.is_empty() {
-        return done(false, cx);
+        // The caller may be in its own update, which `done` enters again.
+        return cx.defer(move |cx| done(false, cx));
     }
     let session = session.clone();
     let Update {

@@ -584,3 +584,14 @@ fn marks_players_inferred_from_history() {
     let m = normalize_metadata(&json!({ "inferredFromHistory": "true" }), &json!({}));
     assert!(!m.inferred_from_history);
 }
+
+#[test]
+fn deleting_the_only_search_result_has_no_neighbor_to_open() {
+    let only = ["a".to_string()];
+    let (prev, next) = navigation_targets(&[], false, None, false, &only, "a");
+    assert_eq!(neighbor_after_delete(prev, next, "a"), None);
+    let two = ["a".to_string(), "b".to_string()];
+    let (prev, next) = navigation_targets(&[], false, None, false, &two, "b");
+    let neighbor = neighbor_after_delete(prev, next, "b");
+    assert_eq!(neighbor.map(|t| t.path).as_deref(), Some("a"));
+}

@@ -200,6 +200,8 @@ pub struct InstanceHistoryPage {
 
     list: ListState,
     list_keys: Vec<String>,
+    /// What the list's scroll position belongs to.
+    list_context: String,
     /// A visit to bring into view once the list has it.
     scroll_to: Option<u64>,
     calendar: Entity<CalendarState>,
@@ -299,6 +301,7 @@ impl InstanceHistoryPage {
             show_chart_loading: false,
             list: ListState::new(0, gpui::ListAlignment::Top, px(360.)),
             list_keys: Vec::new(),
+            list_context: String::new(),
             scroll_to: None,
             calendar,
             users: UserNames::default(),

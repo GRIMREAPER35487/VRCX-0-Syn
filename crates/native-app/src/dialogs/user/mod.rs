@@ -82,14 +82,17 @@ pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut Ap
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
-    // `openEntityDialog`: the same user again is not reopened.
+    // `openEntityDialog`: the same user again is not reopened; a dialog that
+    // covers theirs gives way to it.
     if super::host::is_open(DIALOG_ID, cx)
         && cx
             .try_global::<ActiveUser>()
             .is_some_and(|active| active.0 == user_id)
     {
-        let text = t("dialog.user.toast.already_viewing_user", cx);
-        crate::entity::actions::toast(vrcx_0_native_kit::panels::ToastKind::Info, text, cx);
+        if !super::host::raise(DIALOG_ID, window, cx) {
+            let text = t("dialog.user.toast.already_viewing_user", cx);
+            crate::entity::actions::toast(vrcx_0_native_kit::panels::ToastKind::Info, text, cx);
+        }
         return;
     }
     let active = user_id.clone();

@@ -836,7 +836,11 @@ impl FeedColumns {
             self.selected = id;
         }
         self.normalize_selected();
-        super::columns_manager::open(cx.entity(), window, cx);
+        // `open` reads these columns, which are in their own update here.
+        let columns = cx.entity();
+        window.defer(cx, move |window, cx| {
+            super::columns_manager::open(columns, window, cx)
+        });
     }
 
     // ------------------------------------------------------------ Loading

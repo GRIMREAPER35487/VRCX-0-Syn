@@ -761,11 +761,12 @@ impl GalleryPage {
                     if !step.last_error.is_empty() {
                         outcome.last_error = step.last_error;
                     }
-                    if step.cancelled || !valid {
-                        outcome.cancelled = step.cancelled;
-                        break;
+                    let stop = step.cancelled || !valid;
+                    if !stop {
+                        done += 1;
                     }
-                    done += 1;
+                    // Cancel can land while a delete is in flight: what it
+                    // deleted leaves the grid before the loop stops.
                     let finished = std::mem::take(&mut deleted_ids);
                     let _ = this.update(cx, |page, cx| {
                         for id in &finished {
@@ -774,6 +775,10 @@ impl GalleryPage {
                         page.bulk_progress = Some((done, total));
                         cx.notify();
                     });
+                    if stop {
+                        outcome.cancelled = step.cancelled;
+                        break;
+                    }
                 }
                 outcome
             };

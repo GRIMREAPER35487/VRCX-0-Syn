@@ -1377,22 +1377,26 @@ fn title_row(
             .child(title)
             .into_any_element()
     } else {
-        hint_tooltip(
-            "user-dialog-name-tip",
-            div()
-                .id("user-dialog-name")
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .cursor_pointer()
-                .text_size(px(font))
-                .on_click(move |_, _, cx| {
-                    actions::copy_user_text(&copyable, "dialog.user.info.display_name", cx)
-                })
-                .child(title),
-            t("common.actions.copy", cx),
-        )
-        .into_any_element()
+        // The tooltip's own root does not shrink: a box that may holds it.
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .child(hint_tooltip(
+                "user-dialog-name-tip",
+                div()
+                    .id("user-dialog-name")
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .text_size(px(font))
+                    .on_click(move |_, _, cx| {
+                        actions::copy_user_text(&copyable, "dialog.user.info.display_name", cx)
+                    })
+                    .child(title),
+                t("common.actions.copy", cx),
+            ))
+            .into_any_element()
     };
     let gem = (d.user_id == OWNER_USER_ID).then(|| {
         hint_tooltip(
@@ -1811,18 +1815,22 @@ pub(super) fn header(
         let mut parts: Vec<AnyElement> = Vec::new();
         if !pronouns.is_empty() {
             parts.push(
-                hint_tooltip(
-                    "user-dialog-pronouns",
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(row_icon("user-round", muted))
-                        .child(div().min_w_0().truncate().child(pronouns.clone())),
-                    t("dialog.user.pronouns", cx),
-                )
-                .into_any_element(),
+                // As for the name: the box shrinks, the tooltip's root cannot.
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(hint_tooltip(
+                        "user-dialog-pronouns",
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(row_icon("user-round", muted))
+                            .child(div().min_w_0().truncate().child(pronouns.clone())),
+                        t("dialog.user.pronouns", cx),
+                    ))
+                    .into_any_element(),
             );
         }
         parts.extend(previous_names_badge(names, cx));

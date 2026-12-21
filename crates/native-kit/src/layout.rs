@@ -72,12 +72,20 @@ impl RenderOnce for ScrollArea {
             .read(cx)
             .clone();
         let thumb = theme(cx).palette().get("border");
-        let mut root = div().id(self.id).relative().border_color(thumb);
+        // With only a max height the viewport has no height to fill, so it
+        // takes the cap itself (and shrinks inside the root's border).
+        let max_height = self.style.max_size.height;
+        let mut root = div()
+            .id(self.id)
+            .relative()
+            .border_color(thumb)
+            .when(max_height.is_some(), |el| el.flex().flex_col());
         root.style().refine(&self.style);
         root.child(
             div()
                 .id(ElementId::NamedChild(id.clone(), "viewport".into()))
                 .size_full()
+                .when_some(max_height, |el, h| el.min_h_0().max_h(h))
                 .map(|el| match self.axis {
                     ScrollbarAxis::Vertical => el.overflow_y_scroll(),
                     // A flex row lets the content take its own width.

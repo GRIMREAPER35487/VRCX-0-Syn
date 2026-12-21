@@ -523,21 +523,25 @@ fn instance_row(
                     el.child(div().ml(px(6.)).child(icon("lock", 16., muted)))
                 })
                 .when(!owner_name.is_empty(), |el| {
-                    el.child(hint_tooltip(
-                        SharedString::from(format!("{key}-owner-tip")),
-                        div()
-                            .ml(px(8.))
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .max_w(px(192.))
-                            .min_w_0()
-                            .text_size(px(text::XS))
-                            .text_color(muted)
-                            .child(icon("crown", 14., muted))
-                            .child(div().min_w_0().truncate().child(owner_name.clone())),
-                        t("dialog.world.instances.instance_creator", cx),
-                    ))
+                    // The tooltip's wrapper does not shrink: a box that may
+                    // holds it.
+                    el.child(
+                        div().min_w_0().overflow_hidden().child(hint_tooltip(
+                            SharedString::from(format!("{key}-owner-tip")),
+                            div()
+                                .ml(px(8.))
+                                .flex()
+                                .items_center()
+                                .gap(px(4.))
+                                .max_w(px(192.))
+                                .min_w_0()
+                                .text_size(px(text::XS))
+                                .text_color(muted)
+                                .child(icon("crown", 14., muted))
+                                .child(div().min_w_0().truncate().child(owner_name.clone())),
+                            t("dialog.world.instances.instance_creator", cx),
+                        )),
+                    )
                 }),
         )
         .children(visited.map(|v| div().flex_none().child(v)));

@@ -714,14 +714,15 @@ fn instance_row(
                 .min_w(px(0.))
                 .child(
                     div()
-                        .truncate()
+                        .flex()
                         .text_size(px(text::SM))
                         .line_height(px(20.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(name)
+                        .child(div().min_w(px(0.)).truncate().child(name))
                         .when_some(counts, |el, counts| {
                             el.child(
                                 div()
+                                    .flex_none()
                                     .ml(px(4.))
                                     .font_weight(FontWeight::NORMAL)
                                     .child(counts),

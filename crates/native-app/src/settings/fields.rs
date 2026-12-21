@@ -54,6 +54,8 @@ const LG: f32 = 1024.;
 
 /// `lg:grid-cols-[minmax(0,1fr)_240px]`: the control column.
 const CONTROL_WIDTH: f32 = 240.;
+/// The narrowest a label column beside its control gets.
+const LABEL_MIN_WIDTH: f32 = 200.;
 /// `SettingsTabContent`'s `max-w-[820px]`.
 pub const TAB_MAX_WIDTH: f32 = 820.;
 
@@ -71,6 +73,7 @@ pub struct Row {
     disabled: bool,
     on_reset: Option<Callback>,
     control_width: f32,
+    fit_control: bool,
 }
 
 impl Row {
@@ -92,6 +95,7 @@ impl Row {
             disabled: false,
             on_reset: None,
             control_width: CONTROL_WIDTH,
+            fit_control: false,
         }
     }
     /// `description`.
@@ -123,6 +127,12 @@ impl Row {
     /// A control column other than 240px (`lg:grid-cols-[..._320px]`).
     pub fn control_width(mut self, width: f32) -> Self {
         self.control_width = width;
+        self
+    }
+    /// Lets a wide window's control column grow to a control that cannot
+    /// shrink (a toggle group with long labels).
+    fn fit_control(mut self) -> Self {
+        self.fit_control = true;
         self
     }
 }
@@ -159,12 +169,14 @@ impl RenderOnce for Row {
                     .variant(BadgeVariant::Outline),
             );
         }
+        // In the wide layout a control that does not fit beside the label's
+        // minimum width wraps under it.
         let content = div()
             .flex()
             .flex_col()
             .flex_1()
-            .min_w_0()
-            .when(!wide, |c| c.w_full())
+            .when(wide, |c| c.min_w(px(LABEL_MIN_WIDTH)))
+            .when(!wide, |c| c.min_w_0().w_full())
             .gap(px(4.))
             .child(title)
             .children(self.description.map(|d| field_description(d, cx)))
@@ -205,9 +217,15 @@ impl RenderOnce for Row {
             .flex()
             .flex_none()
             .items_center()
-            .when(wide, |d| d.justify_end())
+            .when(wide, |d| d.justify_end().ml_auto())
             .gap(px(8.))
-            .w(px(self.control_width))
+            .map(|d| {
+                if wide && self.fit_control {
+                    d.min_w(px(self.control_width))
+                } else {
+                    d.w(px(self.control_width))
+                }
+            })
             .max_w_full()
             .when(disabled, |d| d.opacity(0.5))
             .children(reset)
@@ -222,7 +240,7 @@ impl RenderOnce for Row {
             ))
             .relative()
             .flex()
-            .when(wide, |r| r.flex_row().items_center())
+            .when(wide, |r| r.flex_row().flex_wrap().items_center())
             .when(!wide, |r| r.flex_col().items_start())
             .gap(px(12.))
             .w_full()
@@ -263,6 +281,24 @@ impl RenderOnce for Row {
 pub fn reset_to(prefs: &Prefs, key: &'static str) -> impl Fn(&mut Window, &mut App) + 'static {
     let prefs = prefs.clone();
     move |_, cx| prefs.reset(key, cx)
+}
+
+/// `text` cut to `max` columns with an ellipsis, a wide (CJK) character
+/// taking two. For a kit button label, which does not truncate by itself.
+pub fn clip_label(text: &str, max: usize) -> String {
+    let columns = |c: char| if c >= '\u{2e80}' { 2 } else { 1 };
+    if text.chars().map(columns).sum::<usize>() <= max {
+        return text.to_string();
+    }
+    let mut used = 0;
+    let kept: String = text
+        .chars()
+        .take_while(|c| {
+            used += columns(*c);
+            used < max
+        })
+        .collect();
+    format!("{}\u{2026}", kept.trim_end())
 }
 
 /// `(value, i18n key)` pairs as select options with translated labels.
@@ -362,16 +398,18 @@ pub fn segmented_row(
 ) -> Row {
     let selected = options.iter().position(|(v, _)| v == current);
     let (values, labels) = split_options(options);
-    Row::new(prefs, Some(setting_id), label).control(
-        ToggleGroup::new(control_id(setting_id), labels)
-            .selected(selected)
-            .separators()
-            .on_select(move |index, window, cx| {
-                if let Some(value) = values.get(index) {
-                    on_change(value, window, cx);
-                }
-            }),
-    )
+    Row::new(prefs, Some(setting_id), label)
+        .fit_control()
+        .control(
+            ToggleGroup::new(control_id(setting_id), labels)
+                .selected(selected)
+                .separators()
+                .on_select(move |index, window, cx| {
+                    if let Some(value) = values.get(index) {
+                        on_change(value, window, cx);
+                    }
+                }),
+        )
 }
 
 /// One item of [`multi_toggle_row`]: label, state and what a click sets.
@@ -400,6 +438,7 @@ pub fn multi_toggle_row(
     let actions: Vec<_> = items.into_iter().map(|i| i.on_change).collect();
     Row::new(prefs, Some(setting_id), label)
         .control_width(380.)
+        .fit_control()
         .control(
             ToggleGroup::new(control_id(setting_id), labels)
                 .selected_many(checked)
@@ -707,4 +746,20 @@ pub fn tab_page(
             ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_button_label_is_clipped() {
+        assert_eq!(clip_label("Geist", 8), "Geist");
+        assert_eq!(clip_label("abcdefgh", 8), "abcdefgh");
+        assert_eq!(clip_label("abcdefghi", 8), "abcdefg\u{2026}");
+        assert_eq!(
+            clip_label("\u{4e00}\u{4e8c}\u{4e09}", 5),
+            "\u{4e00}\u{4e8c}\u{2026}"
+        );
+    }
 }

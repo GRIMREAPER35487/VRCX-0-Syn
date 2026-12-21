@@ -838,6 +838,8 @@ impl Render for MyAvatarsPage {
                 let search = page.upgrade().map(|p| p.read(cx).search.clone());
                 let _ = page.update(cx, |p, cx| {
                     if has_avatars {
+                        // `set_value` below emits no change event.
+                        p.query.clear();
                         p.clear_filters(cx);
                     } else {
                         p.refresh(cx);

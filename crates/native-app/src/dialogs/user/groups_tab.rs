@@ -863,10 +863,10 @@ impl Render for GroupsTab {
                     false,
                     false,
                     false,
-                    // `navigate('/tools/my-groups')` has no hook in the native
-                    // shell yet, so this only closes the dialog.
+                    // `closeDialog(); navigate('/tools/my-groups')`.
                     |_, window, cx| {
                         crate::dialogs::host::close(super::DIALOG_ID, window, cx);
+                        crate::entity::actions::navigate("tool-my-groups".to_string(), window, cx);
                     },
                 )
                 .into_any_element(),

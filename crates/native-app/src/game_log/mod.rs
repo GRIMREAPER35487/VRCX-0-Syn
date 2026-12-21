@@ -305,6 +305,14 @@ impl GameLogPage {
             DataTableState::new(columns, Vec::new())
                 .page_size(DEFAULT_PAGE_SIZES[1])
                 .sort_by("created_at", true)
+                .same_row(|a, b| {
+                    a.row_id == b.row_id
+                        && a.r#type == b.r#type
+                        && a.created_at == b.created_at
+                        && a.location == b.location
+                        && a.data == b.data
+                        && a.message == b.message
+                })
         });
         let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
         let saved_seen = store.seen(&[

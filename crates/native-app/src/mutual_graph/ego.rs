@@ -301,18 +301,25 @@ impl EgoGraph {
         // The same structure: the new names and communities on the
         // positions it already has.
         if self.layout_keyed.as_ref() == Some(&keyed) && self.rebuild_scene() {
+            // A layout still running is for a graph that is no longer shown.
+            self.layout_generation += 1;
+            self.layout_running = false;
             cx.notify();
             return;
         }
         self.start_layout(keyed, cx);
     }
 
-    /// Rebuilds the scene on its current base positions; false without one.
+    /// Rebuilds the scene on its current base positions; false without one,
+    /// or when they were laid out for other nodes.
     fn rebuild_scene(&mut self) -> bool {
-        let Some(scene) = &self.scene else {
+        let Some(base_positions) = self
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.positions_for(&self.graph))
+        else {
             return false;
         };
-        let base_positions = scene.base_positions.clone();
         self.scene = Some(self.build_scene(base_positions));
         true
     }

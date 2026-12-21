@@ -253,24 +253,28 @@ impl AssistantDialog {
         let model_search = input_state(&t("assistant.runtime.search_models", cx), "", window, cx);
         let list = ListState::new(0, ListAlignment::Top, px(400.));
         list.set_follow_mode(FollowMode::Tail);
-        let subscriptions =
-            vec![
-                cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                    match event {
-                        InputEvent::Change => this.sync_mention(cx),
-                        InputEvent::PressEnter { shift: false, .. } => this.submit(window, cx),
-                        InputEvent::Blur if this.mention.take().is_some() => {
-                            cx.notify();
-                        }
-                        _ => {}
+        let subscriptions = vec![
+            cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
+                match event {
+                    InputEvent::Change => this.sync_mention(cx),
+                    // An Enter that ends an IME composition is not a send.
+                    InputEvent::PressEnter { shift: false, .. }
+                        if !this.input.read(cx).is_composing() =>
+                    {
+                        this.submit(window, cx)
                     }
-                }),
-                cx.subscribe_in(&model_search, window, |_, _, event: &InputEvent, _, cx| {
-                    if matches!(event, InputEvent::Change) {
+                    InputEvent::Blur if this.mention.take().is_some() => {
                         cx.notify();
                     }
-                }),
-            ];
+                    _ => {}
+                }
+            }),
+            cx.subscribe_in(&model_search, window, |_, _, event: &InputEvent, _, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }),
+        ];
         let mut dialog = Self {
             session,
             store: Store::default(),

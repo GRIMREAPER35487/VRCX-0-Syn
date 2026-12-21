@@ -237,7 +237,8 @@ impl PlayerListPage {
         let table = cx.new(|_| {
             let mut state = DataTableState::new(columns, Vec::new())
                 .sort_by("timer", true)
-                .order_lock(false);
+                .order_lock(false)
+                .same_row(|a, b| a.key == b.key);
             // `sanitizePlayerListColumnVisibility({})`: group roles are off.
             state.set_hidden(COL_GROUP_ROLES, true);
             // The mutual-friends column joins the table with the scan.

@@ -98,8 +98,37 @@ fn format_number(v: f64) -> String {
     }
 }
 
+fn parse_number(text: &str) -> Option<f64> {
+    text.trim().parse::<f64>().ok()
+}
+
+/// The value to step or scrub from: an empty field counts as 0.
 fn read_number(state: &Entity<InputState>, cx: &App) -> f64 {
-    state.read(cx).value().trim().parse::<f64>().unwrap_or(0.)
+    parse_number(&state.read(cx).value()).unwrap_or(0.)
+}
+
+/// What a user may type: Base UI keeps everything else out of the field.
+fn typed_number(text: &str) -> bool {
+    text.chars()
+        .all(|c| c.is_ascii_digit() || c.is_whitespace() || matches!(c, '.' | '-' | '+'))
+}
+
+/// The value leaving the field puts back in range. An empty or unfinished
+/// text is left as it is, as Base UI does on blur.
+fn blur_value(text: &str, b: Bounds1) -> Option<f64> {
+    parse_number(text).map(|v| b.clamp(v))
+}
+
+fn clamp_on_blur(state: &Entity<InputState>, b: Bounds1, window: &mut Window, cx: &mut App) {
+    if let Some(v) = blur_value(&state.read(cx).value(), b) {
+        set_number(state, v, window, cx);
+    }
+}
+
+/// `onValueCommitted` for a value set without typing: the screens save on
+/// `Blur` and Enter, and a stepper or a scrub does not focus the field.
+fn commit(state: &Entity<InputState>, cx: &mut App) {
+    state.update(cx, |_, cx| cx.emit(InputEvent::Blur));
 }
 
 fn set_number(state: &Entity<InputState>, v: f64, window: &mut Window, cx: &mut App) {
@@ -125,11 +154,30 @@ fn step_value(
     set_number(state, next, window, cx);
 }
 
+/// A click on a stepper: one step, committed if it changed the value.
+fn click_step(
+    state: &Entity<InputState>,
+    steps: f64,
+    b: Bounds1,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let before = state.read(cx).value();
+    step_value(state, steps, b, window, cx);
+    if state.read(cx).value() != before {
+        commit(state, cx);
+    }
+}
+
 /// `number-field.tsx`: `NumberFieldGroup` with decrement, input and
 /// increment, digits in `tabular-nums`. Arrow Up / Down step the value.
 /// With `scrub_label`, a `NumberFieldScrubArea` label above it changes the
 /// value by one step per 2px dragged sideways. `state` holds the text, as
 /// for a [`crate::input::TextInput`].
+///
+/// Every new value raises `InputEvent::Change`. A stepper click and the end
+/// of a scrub also raise `InputEvent::Blur`, so a screen that saves on
+/// `Blur` and Enter saves them too.
 #[derive(IntoElement)]
 pub struct NumberField {
     id: ElementId,
@@ -191,13 +239,25 @@ struct Scrub {
     from: Option<(Pixels, f64)>,
 }
 
+/// Ends a scrub, committing once if it moved the value.
+fn end_scrub(scrub: &Entity<Scrub>, state: &Entity<InputState>, from: f64, cx: &mut App) {
+    scrub.update(cx, |s, _| s.from = None);
+    if read_number(state, cx) != from {
+        commit(state, cx);
+    }
+}
+
 impl RenderOnce for NumberField {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let t = theme(cx);
-        let p = t.palette();
         let state = &self.state;
         let b = self.bounds;
         let focused = state.read(cx).focus_handle(cx).is_focused(window);
+        // Only while focused, so a value the screen sets is never refused.
+        state.update(cx, |s, cx| {
+            s.set_validator(move |text, _| !focused || typed_number(text), cx)
+        });
+        let t = theme(cx);
+        let p = t.palette();
         // bg-background, dark:bg-input/32; focus-within: border-ring
         // ring-[3px] ring-ring/24.
         let bg = if t.is_dark() {
@@ -223,7 +283,7 @@ impl RenderOnce for NumberField {
                 .when(!disabled, |el| {
                     el.cursor_pointer()
                         .hover(move |s| s.bg(hover))
-                        .on_click(move |_, window, cx| step_value(&state, steps, b, window, cx))
+                        .on_click(move |_, window, cx| click_step(&state, steps, b, window, cx))
                 })
                 .child(icon(name, 16., fg));
             if start {
@@ -233,8 +293,7 @@ impl RenderOnce for NumberField {
             }
         };
         let keys = state.clone();
-        // Leaving the field puts an out-of-range or unparsable value back
-        // in range, as Base UI does on blur.
+        // Leaving the field puts an out-of-range value back in range.
         let blur = state.clone();
         let tnum = text_features(&["tnum"]);
         let group = div()
@@ -268,8 +327,7 @@ impl RenderOnce for NumberField {
                     "down" => -1.,
                     // Tabbing away is a blur too.
                     "tab" => {
-                        let v = b.clamp(read_number(&keys, cx));
-                        set_number(&keys, v, window, cx);
+                        clamp_on_blur(&keys, b, window, cx);
                         return;
                     }
                     _ => return,
@@ -278,8 +336,10 @@ impl RenderOnce for NumberField {
                 cx.stop_propagation();
             })
             .on_mouse_down_out(move |_, window, cx| {
-                let v = b.clamp(read_number(&blur, cx));
-                set_number(&blur, v, window, cx);
+                // A press elsewhere is a blur only for the focused field.
+                if blur.read(cx).focus_handle(cx).is_focused(window) {
+                    clamp_on_blur(&blur, b, window, cx);
+                }
             })
             .child(stepper("dec", "minus", -1., true))
             .child(
@@ -337,16 +397,22 @@ impl RenderOnce for NumberField {
                                     let Some((x0, v0)) = scrub.read(cx).from else {
                                         return;
                                     };
+                                    // The release was outside the window.
+                                    if e.pressed_button.is_none() {
+                                        end_scrub(&scrub, &state, v0, cx);
+                                        return;
+                                    }
                                     let steps = (crate::scale::css(e.position.x - x0) / SCRUB_PX)
                                         .trunc()
                                         as f64;
                                     let v = b.clamp(v0 + steps * b.step);
                                     set_number(&state, v, window, cx);
                                 });
-                                let up = paint.0.clone();
+                                let (up, up_state) = paint.clone();
                                 window.on_mouse_event(move |_: &MouseUpEvent, _, _, cx| {
-                                    if up.read(cx).from.is_some() {
-                                        up.update(cx, |s, _| s.from = None);
+                                    let from = up.read(cx).from;
+                                    if let Some((_, v0)) = from {
+                                        end_scrub(&up, &up_state, v0, cx);
                                     }
                                 });
                             },
@@ -365,6 +431,8 @@ type SliderChange = Rc<dyn Fn(&[f32], &mut Window, &mut App)>;
 
 struct SliderState {
     values: Vec<f32>,
+    /// The values last passed in, to tell a new one from a stale one.
+    seen: Vec<f32>,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     dragging: Option<usize>,
     hovered: Option<usize>,
@@ -445,6 +513,19 @@ fn set_value(
     }
 }
 
+/// Takes values passed in since the last frame. Unchanged ones leave the
+/// thumbs where the user put them (the app may not have stored those yet),
+/// and nothing moves a thumb being dragged.
+fn adopt(values: &mut Vec<f32>, seen: &mut Vec<f32>, passed: &[f32], dragging: bool) {
+    if seen.as_slice() == passed {
+        return;
+    }
+    *seen = passed.to_vec();
+    if !dragging {
+        *values = passed.to_vec();
+    }
+}
+
 /// The value under `x`, for a track whose thumbs travel `THUMB` less than
 /// its width.
 fn value_at(bounds: Bounds<Pixels>, x: Pixels, (min, max): (f32, f32)) -> f32 {
@@ -460,6 +541,7 @@ impl RenderOnce for Slider {
             ElementId::NamedChild(Arc::new(self.id.clone()), "slider".into()),
             cx,
             move |_, _| SliderState {
+                seen: initial.clone(),
                 values: initial,
                 bounds: Rc::new(Cell::new(Bounds::default())),
                 dragging: None,
@@ -469,6 +551,10 @@ impl RenderOnce for Slider {
         let p = theme(cx).palette().clone();
         let (min, max) = (self.min, self.max);
         let span = (max - min).max(f32::EPSILON);
+        state.update(cx, |s, _| {
+            let dragging = s.dragging.is_some();
+            adopt(&mut s.values, &mut s.seen, &self.values, dragging);
+        });
         let s = state.read(cx);
         let values = s.values.clone();
         let (dragging, hovered) = (s.dragging, s.hovered);
@@ -663,6 +749,21 @@ mod tests {
         assert_eq!(value_at(b, px(170.), (0., 100.)), 50.);
         assert_eq!(value_at(b, px(170.), (20., 40.)), 30.);
     }
+
+    #[test]
+    fn slider_follows_new_values_but_not_stale_ones() {
+        let (mut values, mut seen) = (vec![50.], vec![50.]);
+        // Dragged to 70, not stored yet: stays.
+        values[0] = 70.;
+        adopt(&mut values, &mut seen, &[50.], false);
+        assert_eq!(values, [70.]);
+        // A reset from outside.
+        adopt(&mut values, &mut seen, &[100.], false);
+        assert_eq!(values, [100.]);
+        // Nothing moves the thumb being dragged.
+        adopt(&mut values, &mut seen, &[20.], true);
+        assert_eq!(values, [100.]);
+    }
 }
 
 #[cfg(test)]
@@ -680,5 +781,20 @@ mod number_tests {
         assert_eq!(b.clamp(99.), 80.);
         assert_eq!(format_number(16.), "16");
         assert_eq!(format_number(0.1 + 0.2), "0.3");
+    }
+
+    #[test]
+    fn leaving_a_number_field_clamps_only_numbers() {
+        let b = Bounds1 {
+            min: Some(30.),
+            max: None,
+            step: 1.,
+        };
+        assert_eq!(blur_value("", b), None);
+        assert_eq!(blur_value("-", b), None);
+        assert_eq!(blur_value(" 5 ", b), Some(30.));
+        assert_eq!(blur_value("45", b), Some(45.));
+        assert!(typed_number("") && typed_number("-1.5"));
+        assert!(!typed_number("30GB"));
     }
 }

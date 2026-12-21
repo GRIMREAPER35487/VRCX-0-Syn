@@ -500,10 +500,7 @@ fn row_title(row: &Row, d: &WorldDialog, cx: &mut App) -> AnyElement {
                 .map(|tag| Badge::new(tag).variant(BadgeVariant::Outline)),
         )
         .when(row.current, |el| {
-            el.child(
-                Badge::new(t("dialog.world.instances.current_instance", cx))
-                    .variant(BadgeVariant::Secondary),
-            )
+            el.child(Badge::new(t("side_panel.you_are_here", cx)).variant(BadgeVariant::Secondary))
         })
         .into_any_element()
 }
@@ -701,7 +698,8 @@ fn instance_row(
         ..InstanceTarget::default()
     };
     let mut bar = InstanceActionBar::new(
-        SharedString::from(format!("world-dialog-instance-bar-{index}")),
+        // By location: a re-sort must not move a running action's spinner.
+        SharedString::from(format!("world-dialog-instance-bar-{}", row.location)),
         target,
     )
     .instance(row.detail.as_ref().map(|r| json!({ "ref": r })))

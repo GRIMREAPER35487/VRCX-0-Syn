@@ -228,7 +228,6 @@ impl FriendListPage {
     fn read_layout(&mut self, reread: bool, cx: &mut Context<Self>) {
         if !reread {
             let size = self.start_page_size(cx);
-            self.page_size = size;
             self.table.update(cx, |t, _| t.set_page_size(size));
         }
         let Some(backend) = self.session.read(cx).backend.clone() else {

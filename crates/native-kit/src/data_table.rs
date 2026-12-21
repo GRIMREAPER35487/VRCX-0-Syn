@@ -325,6 +325,8 @@ impl LineFade {
     }
 }
 
+type SameRow<T> = Box<dyn Fn(&T, &T) -> bool>;
+
 /// Rows, columns and the table's view of them.
 pub struct DataTableState<T> {
     columns: Rc<Vec<Column<T>>>,
@@ -341,6 +343,8 @@ pub struct DataTableState<T> {
     column_order: Vec<usize>,
     /// Expanded rows (indices into `rows`).
     expanded: HashSet<usize>,
+    /// Whether two rows are the same record (see [`Self::same_row`]).
+    same_row: Option<SameRow<T>>,
     page: usize,
     page_size: usize,
     /// A resize drag: column, pointer x and width when it began.
@@ -383,6 +387,7 @@ impl<T: 'static> DataTableState<T> {
             hidden,
             column_order,
             expanded: HashSet::new(),
+            same_row: None,
             page: 0,
             page_size: 10,
             resizing: None,
@@ -461,10 +466,40 @@ impl<T: 'static> DataTableState<T> {
         self
     }
 
+    /// Tells rows apart across [`Self::set_rows`] (TanStack's `getRowId`):
+    /// `f` is true for the old and new copy of one row. With it, expanded
+    /// rows stay open and the virtual list stays on the row at its top;
+    /// without it, rows close and the list keeps its position.
+    pub fn same_row(mut self, f: impl Fn(&T, &T) -> bool + 'static) -> Self {
+        self.same_row = Some(Box::new(f));
+        self
+    }
+
     pub fn set_rows(&mut self, rows: Vec<T>) {
-        self.rows = Rc::new(rows);
-        self.expanded.clear();
+        let top = self.list.logical_scroll_top();
+        // The row at the top once scrolled; at the very top, new rows show.
+        let anchor = (top.item_ix > 0 || top.offset_in_item > gpui::px(0.))
+            .then(|| self.order.get(top.item_ix).copied());
+        let old = std::mem::replace(&mut self.rows, Rc::new(rows));
+        let rows = &self.rows;
+        let mut anchored = None;
+        if let Some(same) = &self.same_row {
+            let find = |was: usize| rows.iter().position(|row| same(&old[was], row));
+            self.expanded = self.expanded.iter().filter_map(|&i| find(i)).collect();
+            anchored = anchor.flatten().and_then(find);
+        } else {
+            self.expanded.clear();
+        }
         self.reorder();
+        if anchor.is_some() {
+            let item_ix = anchored
+                .and_then(|row| self.order.iter().position(|&r| r == row))
+                .unwrap_or(top.item_ix);
+            self.list.scroll_to(gpui::ListOffset {
+                item_ix,
+                offset_in_item: top.offset_in_item,
+            });
+        }
         self.page = self.page.min(self.page_count() - 1);
     }
 
@@ -3742,6 +3777,22 @@ mod tests {
         let slides = t.slides.borrow();
         assert!(!slides.contains_key(&0));
         assert!(slides.contains_key(&1));
+    }
+
+    #[test]
+    fn new_rows_keep_the_open_row_and_the_scroll_position() {
+        let mut t = table().same_row(|a, b| a == b);
+        t.toggle_expanded(2);
+        t.list.scroll_to(gpui::ListOffset {
+            item_ix: 2,
+            offset_in_item: gpui::px(5.),
+        });
+        t.set_rows(vec![(4, "d"), (3, "c"), (1, "a"), (2, "b"), (10, "a")]);
+        assert!(t.is_expanded(3) && !t.is_expanded(2));
+        assert_eq!(t.list.logical_scroll_top().item_ix, 3);
+        // Sorting goes back to the top.
+        t.cycle_sort(0);
+        assert_eq!(t.list.logical_scroll_top().item_ix, 0);
     }
 
     #[test]

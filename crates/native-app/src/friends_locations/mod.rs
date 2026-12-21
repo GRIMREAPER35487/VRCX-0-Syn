@@ -44,7 +44,7 @@ use vrcx_0_native_kit::virtual_list::VirtualListState;
 
 use self::card::{friend_card, CardCtx};
 use self::derive::{derive, grid_columns, Derived, Input, Texts, VRow};
-use self::model::{parse_config_array, Density, Segment, ViewMode, WorldGroup};
+use self::model::{parse_config_array, Density, KnownNames, Segment, ViewMode, WorldGroup};
 use self::parts::{empty, group_header, section_header, Callback};
 use self::worlds::{friend_chips, world_section, Populations, WorldCtx};
 use crate::entity::actions::{self, WorldTarget};
@@ -83,6 +83,8 @@ struct BuildKey {
     columns: usize,
     location: String,
     me: Option<Friend>,
+    /// `Names::known_count` while searching.
+    names: usize,
 }
 
 pub struct FriendsLocationsPage {
@@ -328,7 +330,14 @@ impl FriendsLocationsPage {
         };
         let mut collapsed: Vec<String> = self.collapsed.iter().cloned().collect();
         collapsed.sort();
+        // Names that arrive while searching can add matches.
+        let names = if self.search_text.trim().is_empty() {
+            0
+        } else {
+            self.session.read(cx).names.known_count()
+        };
         let key = BuildKey {
+            names,
             revision,
             prefs_rev: self.prefs_rev,
             segment: self.segment,
@@ -348,7 +357,12 @@ impl FriendsLocationsPage {
         let texts = Texts::load(cx);
         let derived: Derived = {
             let s = self.session.read(cx);
+            let names = s.names.clone();
             derive(&Input {
+                names: KnownNames {
+                    world: &|id| names.known_world(id),
+                    group: &|id| names.known_group(id),
+                },
                 roster: &s.roster,
                 segment: self.segment,
                 search: &self.search_text,

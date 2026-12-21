@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Global, Hsla, SharedString};
 use serde_json::{json, Value};
-use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::components::{spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::page::toolbar_icon_button;
 use vrcx_0_native_kit::scale::px;
@@ -420,6 +420,8 @@ impl PlayerListPage {
         }
         self.mutuals.generation += 1;
         set_room_scan_running(false);
+        // The rows still waiting for an answer stop spinning.
+        self.rebuild(cx);
         cx.notify();
     }
 
@@ -653,6 +655,12 @@ impl PlayerListPage {
         match progress {
             Some((done, total)) => {
                 let stop = page;
+                // Beside the button: a `loading` one takes no clicks.
+                strip = strip.child(spinner_sized(
+                    "player-list-mutual-spinner",
+                    16.,
+                    p.get("muted-foreground"),
+                ));
                 strip = strip.child(
                     Button::new(
                         "player-list-mutual-stop",
@@ -660,7 +668,6 @@ impl PlayerListPage {
                     )
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
-                    .loading(true)
                     .icon_end("x")
                     .title(t("view.charts.mutual_friend.actions.stop", cx))
                     .on_click(move |_, _, cx| {

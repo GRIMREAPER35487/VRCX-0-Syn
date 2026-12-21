@@ -383,6 +383,7 @@ impl RenderOnce for Calendar {
                     let look = day_look(s, date, first);
                     week = week.child(day_cell(
                         &self.state,
+                        m,
                         date,
                         look,
                         i == 0,
@@ -489,6 +490,7 @@ fn day_look(s: &CalendarState, date: NaiveDate, month: NaiveDate) -> DayLook {
 #[allow(clippy::too_many_arguments)]
 fn day_cell(
     state: &Entity<CalendarState>,
+    month: usize,
     date: NaiveDate,
     look: DayLook,
     row_first: bool,
@@ -535,7 +537,8 @@ fn day_cell(
     let state = state.clone();
     let button = corners(
         div()
-            .id(SharedString::from(date.to_string()))
+            // The month too: two months both show the days around their edge.
+            .id(SharedString::from(format!("{month}-{date}")))
             .size(px(CELL))
             .flex()
             .items_center()

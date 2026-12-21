@@ -406,6 +406,7 @@ pub(super) fn header(
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
+    let foreground = p.get("foreground");
     let group = d.group.as_ref();
     let v = d.view(cx);
     let endpoint = d.session.read(cx).endpoint.clone();
@@ -463,21 +464,24 @@ pub(super) fn header(
         div().min_w_0().child(title).into_any_element()
     } else {
         let copy = name;
-        hint_tooltip(
-            "group-dialog-name-tip",
-            div()
-                .id("group-dialog-name")
-                .flex_1()
-                .min_w_0()
-                .cursor_pointer()
-                .line_clamp(2)
-                .child(title)
-                .on_click(move |_, _, cx| {
-                    actions::copy_group_text(&copy, "dialog.group.info.name", cx)
-                }),
-            t("common.actions.copy", cx),
-        )
-        .into_any_element()
+        // The tooltip's wrapper does not shrink: a box that may holds it.
+        div()
+            .min_w_0()
+            .overflow_hidden()
+            .child(hint_tooltip(
+                "group-dialog-name-tip",
+                div()
+                    .id("group-dialog-name")
+                    .min_w_0()
+                    .cursor_pointer()
+                    .line_clamp(2)
+                    .child(title)
+                    .on_click(move |_, _, cx| {
+                        actions::copy_group_text(&copy, "dialog.group.info.name", cx)
+                    }),
+                t("common.actions.copy", cx),
+            ))
+            .into_any_element()
     };
     let short_code = s(group, "shortCode");
     let discriminator = s(group, "discriminator");
@@ -535,18 +539,20 @@ pub(super) fn header(
                     .child(icon("crown", 14., muted)),
                 t("dialog.group.label.owner_2", cx),
             ))
-            .child(hint_tooltip(
-                "group-dialog-owner-link-tip",
-                div()
-                    .id("group-dialog-owner")
-                    .min_w_0()
-                    .truncate()
-                    .cursor_pointer()
-                    .hover(|s| s.text_color(gpui::white()))
-                    .on_click(move |_, window, cx| actions::open_owner(&this, window, cx))
-                    .child(label),
-                t("dialog.group.action.open_group_owner_profile", cx),
-            ))
+            .child(
+                div().min_w_0().overflow_hidden().child(hint_tooltip(
+                    "group-dialog-owner-link-tip",
+                    div()
+                        .id("group-dialog-owner")
+                        .min_w_0()
+                        .truncate()
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(foreground))
+                        .on_click(move |_, window, cx| actions::open_owner(&this, window, cx))
+                        .child(label),
+                    t("dialog.group.action.open_group_owner_profile", cx),
+                )),
+            )
     });
     let title_block = div()
         .flex()

@@ -16,7 +16,7 @@ use super::model::{
     build_same_instance_sections, card_row_height, compare_favorite_groups, matches_search,
     partition_by_private_location, sort_active_by_prefs, sort_active_section_by_prefs,
     sort_by_prefs, sort_offline_by_prefs, unique_friends_by_id, ContentMode, DensityConfig,
-    FavoriteLabels, Grouping, Section, SectionKind, Segment, Tr, ViewMode, WorldGroup,
+    FavoriteLabels, Grouping, KnownNames, Section, SectionKind, Segment, Tr, ViewMode, WorldGroup,
 };
 use crate::entity::table_prefs::grid_column_count;
 use crate::roster::{Friend, Kind, Place, Roster};
@@ -163,6 +163,7 @@ pub struct Input<'a> {
     pub columns: usize,
     pub density: DensityConfig,
     pub texts: &'a Texts,
+    pub names: KnownNames<'a>,
 }
 
 pub struct Derived {
@@ -508,7 +509,7 @@ pub fn derive(input: &Input) -> Derived {
                 .collect(),
         )
         .into_iter()
-        .filter(|f| matches_search(f, input.search, favorite_ids))
+        .filter(|f| matches_search(f, input.search, favorite_ids, input.names))
         .collect()
     } else {
         let source: &[Friend] = match input.segment {
@@ -677,7 +678,7 @@ pub fn derive(input: &Input) -> Derived {
         sort_active_by_prefs(
             &online_friends
                 .iter()
-                .filter(|f| matches_search(f, input.search, favorite_ids))
+                .filter(|f| matches_search(f, input.search, favorite_ids, input.names))
                 .cloned()
                 .collect::<Vec<_>>(),
             input.sort_methods,
@@ -691,6 +692,7 @@ pub fn derive(input: &Input) -> Derived {
             &world_view_friends,
             input.current_location,
             &local_location_of,
+            input.names,
         )
     };
     if let (Some(me), false) = (input.current_user, people) {
@@ -842,7 +844,7 @@ fn build_world_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::friends_locations::model::tests::patch;
+    use crate::friends_locations::model::tests::{patch, NO_NAMES};
     use crate::friends_locations::model::Density;
     use serde_json::json;
 
@@ -902,6 +904,7 @@ mod tests {
             columns: 2,
             density: Density::Compact.config(),
             texts,
+            names: NO_NAMES,
         };
         tune(&mut input);
         derive(&input)

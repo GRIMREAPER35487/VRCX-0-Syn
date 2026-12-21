@@ -93,7 +93,18 @@ pub fn open_seeded(
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
+    // `openEntityDialog`: the same group again keeps the open dialog, raised
+    // if covered.
+    if super::host::is_open(DIALOG_ID, cx)
+        && cx
+            .try_global::<ActiveGroup>()
+            .is_some_and(|active| active.0 == id)
+    {
+        super::host::raise(DIALOG_ID, window, cx);
+        return;
+    }
     let seed = seed.filter(Value::is_object);
+    let active = id.clone();
     let history_title = if title.trim() == id {
         ""
     } else {
@@ -124,7 +135,13 @@ pub fn open_seeded(
         window,
         cx,
     );
+    cx.set_global(ActiveGroup(active));
 }
+
+/// The id of the group dialog opened last.
+struct ActiveGroup(String);
+
+impl gpui::Global for ActiveGroup {}
 
 // ------------------------------------------------------------ Helpers
 
@@ -601,11 +618,7 @@ impl GroupDialog {
     }
 
     pub(super) fn set_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
-        let tab = if self.tabs(cx).iter().any(|(v, _)| *v == tab) {
-            tab.to_string()
-        } else {
-            "overview".to_string()
-        };
+        let tab = resolve_tab(&self.tabs(cx), tab, "overview");
         if let Ok(mut last) = LAST_TAB.lock() {
             *last = tab.clone();
         }
@@ -723,6 +736,11 @@ impl GroupDialog {
         if self.tab == "instances" && self.active_instance_count(cx) == 0 {
             self.tab = "overview".into();
         }
+        // A remembered tab this group does not have. `LAST_TAB` is kept for
+        // the next one that does.
+        if self.load == Load::Ready {
+            self.tab = resolve_tab(&self.tabs(cx), &self.tab, "overview");
+        }
         let rail = header::header(self, &this, window, cx);
         let mut tabs = EntityDialogTabs::new("group-dialog-tabs", self.tab.clone()).on_change({
             let this = this.clone();
@@ -752,6 +770,16 @@ impl GroupDialog {
     }
 }
 
+/// `resolveGroupDialogTab` / `resolveWorldDialogTab`: `preferred` if the
+/// strip lists it, else `fallback`.
+pub(crate) fn resolve_tab(tabs: &[(&str, &str)], preferred: &str, fallback: &str) -> String {
+    if tabs.iter().any(|(v, _)| *v == preferred) {
+        preferred.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
 impl Render for GroupDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.body(window, cx)
@@ -762,6 +790,13 @@ impl Render for GroupDialog {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_tab_the_strip_lacks_falls_back() {
+        let tabs = [("overview", ""), ("store", "")];
+        assert_eq!(resolve_tab(&tabs, "store", "overview"), "store");
+        assert_eq!(resolve_tab(&tabs[..1], "store", "overview"), "overview");
+    }
 
     #[test]
     fn language_keys_dedupe_and_strip_prefix() {

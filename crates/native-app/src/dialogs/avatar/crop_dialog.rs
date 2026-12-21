@@ -798,7 +798,10 @@ impl CropDialog {
     fn deliver(&mut self, bytes: Vec<u8>, window: &mut Window, cx: &mut Context<Self>) {
         let handle = window.window_handle();
         let done: Done = Box::new(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| host::close(ID, window, cx));
+            // It may be called while the window is being updated.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| host::close(ID, window, cx));
+            });
         });
         let options = UploadOptions {
             note: self.note.as_ref().map(|(field, input)| {

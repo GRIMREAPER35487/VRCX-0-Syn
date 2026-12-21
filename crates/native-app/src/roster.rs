@@ -938,20 +938,23 @@ pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location:
     let hidden =
         |f: &&Friend| prefs.hide_friends_in_same_instance && same_ids.contains(f.id.as_str());
 
-    // `sidebarFavoriteGroups` narrows the favourites when it names groups
-    // that exist.
-    let known: Vec<&String> = prefs
-        .favorite_groups
-        .iter()
-        .filter(|k| roster.favorite_groups.contains_key(*k))
-        .collect();
-    let selected: HashSet<String> = if known.is_empty() {
-        roster.favorites.clone()
-    } else {
-        known
-            .iter()
-            .flat_map(|k| roster.favorite_groups[*k].iter().cloned())
+    // `selectedFavoriteIds`: the members of the `sidebarFavoriteGroups`
+    // that exist (all groups when none does); with no groups at all, every
+    // favourite.
+    let has_groups = !roster.remote_group_keys.is_empty() || !roster.local_group_ids.is_empty();
+    let selected: HashSet<String> = if has_groups {
+        roster
+            .grouped_favorite_ids(&prefs.favorite_groups)
+            .into_iter()
             .collect()
+    } else {
+        roster.favorites.clone()
+    };
+    // `excludedFavoriteIds`: what leaves the online list.
+    let excluded = if prefs.favorite_groups.is_empty() {
+        &roster.favorites
+    } else {
+        &selected
     };
     let favorite_rows = sorted(
         all.iter()
@@ -964,7 +967,7 @@ pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location:
     let online_rows = sorted(
         online
             .into_iter()
-            .filter(|f| !selected.contains(&f.id) && !hidden(f))
+            .filter(|f| !excluded.contains(&f.id) && !hidden(f))
             .collect(),
     );
     let active_rows = sorted_active(
@@ -1153,6 +1156,45 @@ mod tests {
         assert!(!filtered
             .iter()
             .any(|r| matches!(r, Row::Friend { id, .. } if id == "usr_b")));
+    }
+
+    #[test]
+    fn favorite_rows_follow_the_chosen_remote_and_local_groups() {
+        let mut roster = Roster::default();
+        roster.apply_projection(&json!({ "patches": [
+            friend("usr_a", "Amy", "active", "online", "private"),
+            friend("usr_b", "Bob", "active", "online", "private"),
+            friend("usr_c", "Cat", "active", "online", "private"),
+        ]}));
+        roster.apply_favorites(&json!({
+            "favoriteFriendIds": ["usr_a"],
+            "favoriteFriendGroups": [{ "key": "group_0" }],
+            "groupedFavoriteFriendIdsByGroupKey": { "group_0": ["usr_a"] },
+            "localFriendFavoriteGroups": [{ "id": "l1" }],
+            "localFriendFavorites": { "l1": ["usr_b"] }
+        }));
+        let favorites = |chosen: &[&str]| -> Vec<String> {
+            let prefs = Prefs {
+                favorite_groups: chosen.iter().map(|k| k.to_string()).collect(),
+                ..Prefs::default()
+            };
+            build_rows(&roster, &prefs, "", "")
+                .into_iter()
+                .filter_map(|r| match r {
+                    Row::Friend {
+                        id,
+                        section: "favorites",
+                        ..
+                    } => Some(id),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(favorites(&["local:l1"]), ["usr_b"]);
+        assert_eq!(favorites(&["group_0", "local:l1"]), ["usr_a", "usr_b"]);
+        assert_eq!(favorites(&["local:l1", "gone"]), ["usr_b"]);
+        assert_eq!(favorites(&["gone"]), ["usr_a", "usr_b"]);
+        assert_eq!(favorites(&[]), ["usr_a", "usr_b"]);
     }
 
     #[test]

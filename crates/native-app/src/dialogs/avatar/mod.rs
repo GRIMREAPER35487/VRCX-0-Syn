@@ -113,6 +113,16 @@ pub fn open(target: AvatarTarget, window: &mut Window, cx: &mut App) {
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
+    // `openEntityDialog`: the same avatar again keeps the open dialog, raised
+    // if covered.
+    if super::host::is_open(DIALOG_ID, cx)
+        && cx
+            .try_global::<ActiveAvatar>()
+            .is_some_and(|active| active.0 == avatar_id)
+    {
+        super::host::raise(DIALOG_ID, window, cx);
+        return;
+    }
     let target = AvatarTarget {
         avatar_id: avatar_id.clone(),
         ..target

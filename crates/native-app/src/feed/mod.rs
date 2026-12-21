@@ -219,6 +219,14 @@ impl FeedPage {
             DataTableState::new(columns, Vec::new())
                 .page_size(20)
                 .order_lock(false)
+                .same_row(|a, b| {
+                    a.row_id == b.row_id
+                        && a.source_rank == b.source_rank
+                        && a.r#type == b.r#type
+                        && a.created_at == b.created_at
+                        && a.user_id == b.user_id
+                        && a.location == b.location
+                })
         });
         let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
         let saved_seen = store.seen(&["VRCX_feedTableFilters", "VRCX_feedTableVIPFilter"]);

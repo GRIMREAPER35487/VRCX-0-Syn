@@ -245,12 +245,11 @@ impl ThemesPage {
             BgOp::Configure(BackgroundImageConfigureInput::SetRotationIntervalMinutes {
                 rotation_interval_minutes: minutes,
             }),
-            None,
+            Some("common.settings_saved"),
             FAILED,
             window,
             cx,
         );
-        toast(ToastKind::Success, t("common.settings_saved", cx), cx);
     }
 
     /// `commitRotationIntervalDraft`.

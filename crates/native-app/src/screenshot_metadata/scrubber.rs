@@ -275,12 +275,19 @@ pub fn scrubber(
                     }
                 });
                 let releasing = state.clone();
-                window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
                     if phase != DispatchPhase::Bubble {
                         return;
                     }
                     if releasing.read(cx).scrubbing {
-                        releasing.update(cx, |s, _| s.scrubbing = false);
+                        releasing.update(cx, |s, _| {
+                            s.scrubbing = false;
+                            // `on_hover` was ignored while dragging, so a
+                            // release off the rail clears the label here.
+                            if !s.bounds.is_some_and(|b| b.contains(&event.position)) {
+                                s.hover = None;
+                            }
+                        });
                         cx.refresh_windows();
                     }
                 });

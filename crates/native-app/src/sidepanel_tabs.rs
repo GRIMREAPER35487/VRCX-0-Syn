@@ -1092,8 +1092,6 @@ fn room_friends(
     });
     let more = friends.len().saturating_sub(3);
     let trigger = div()
-        .ml_auto()
-        .flex_none()
         .flex()
         .items_center()
         .pl(px(8.))
@@ -1106,13 +1104,17 @@ fn room_friends(
                     .child(format!("+{more}")),
             )
         });
+    // The tooltip's wrapper takes no styles: a box takes the row's free space.
     Some(
-        Tooltip::new(
-            SharedString::from(format!("room-friends-{key}")),
-            trigger,
-            SharedString::from(names),
-        )
-        .into_any_element(),
+        div()
+            .ml_auto()
+            .flex_none()
+            .child(Tooltip::new(
+                SharedString::from(format!("room-friends-{key}")),
+                trigger,
+                SharedString::from(names),
+            ))
+            .into_any_element(),
     )
 }
 

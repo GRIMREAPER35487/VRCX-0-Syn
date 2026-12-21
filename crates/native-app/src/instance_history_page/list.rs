@@ -6,7 +6,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{div, list, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
+use gpui::{
+    div, list, prelude::*, AnyElement, App, Entity, FontWeight, ListOffset, SharedString, Window,
+};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
@@ -26,6 +28,7 @@ use crate::dialogs::instance_history::rows::format_count;
 use crate::entity::instance::{InstanceActionBar, InstanceTarget};
 use crate::entity::location::Location;
 use crate::entity::text::date_prefs;
+use crate::favorites::kept_top;
 use crate::session::Session;
 
 /// `DAY_GROUPING_MIN_ROWS_PER_DAY`.
@@ -179,14 +182,14 @@ impl InstanceHistoryPage {
         let mut entries: Vec<Entry> = Vec::new();
         let mut keys: Vec<String> = Vec::new();
         let mut last_label = String::new();
-        for (index, row) in rows.iter().enumerate() {
+        for row in rows {
             let label = match grouping {
                 Grouping::None => String::new(),
                 Grouping::Month => month_label(row, &prefs),
                 Grouping::Day => day_label(row, &prefs),
             };
             if grouped && label != last_label {
-                keys.push(format!("header:{label}:{index}"));
+                keys.push(format!("header:{label}:{}", row.uid));
                 entries.push(Entry::Header {
                     label: label.clone(),
                 });
@@ -198,8 +201,34 @@ impl InstanceHistoryPage {
                 label,
             });
         }
-        if keys != self.list_keys {
+        // A change to any of these starts from the top.
+        let context = format!(
+            "{}|{is_day}|{}|{}|{:?}|{}",
+            self.rows_key,
+            if is_day {
+                self.selected_day.as_str()
+            } else {
+                ""
+            },
+            if is_day { "" } else { self.query.trim() },
+            self.sort_key,
+            self.sort_desc,
+        );
+        let same = context == self.list_context;
+        if !same || keys != self.list_keys {
+            let top = self.list.logical_scroll_top();
             self.list.reset(entries.len());
+            // The entry at the top stays there. At the very top the view
+            // stays put, so that new visits show.
+            if same && (top.item_ix > 0 || top.offset_in_item > px(0.)) {
+                if let Some((index, found)) = kept_top(&self.list_keys, &keys, top.item_ix) {
+                    self.list.scroll_to(ListOffset {
+                        item_ix: index,
+                        offset_in_item: if found { top.offset_in_item } else { px(0.) },
+                    });
+                }
+            }
+            self.list_context = context;
             self.list_keys = keys;
         }
         // `scrollKeyToView` for the opened visit.

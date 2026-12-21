@@ -268,8 +268,8 @@ impl BackfillDialog {
     }
 
     /// The backend's message; `None` is a call that never answered.
-    fn fail(&mut self, error: Option<String>) {
-        self.error = error.unwrap_or_else(|| "The screenshot backfill task failed.".to_string());
+    fn fail(&mut self, error: Option<String>, cx: &App) {
+        self.error = error.unwrap_or_else(|| t("common.error.action_failed", cx).to_string());
     }
 
     /// `begin`: the root folder (the page's, else the folder tree's) and the
@@ -315,11 +315,11 @@ impl BackfillDialog {
                                     d.account = id.clone();
                                 }
                             }
-                            Err(error) => d.fail(Some(error)),
+                            Err(error) => d.fail(Some(error), cx),
                         }
                     }
-                    Some(Err(error)) => d.fail(Some(error)),
-                    None => d.fail(None),
+                    Some(Err(error)) => d.fail(Some(error), cx),
+                    None => d.fail(None, cx),
                 }
                 cx.notify();
             });
@@ -447,7 +447,7 @@ impl BackfillDialog {
         self.busy = false;
         cx.notify();
         let Some(result) = result else {
-            self.fail(None);
+            self.fail(None, cx);
             return None;
         };
         match settle_check(attempt, self.check_run, result) {
@@ -459,7 +459,7 @@ impl BackfillDialog {
             CheckOutcome::Discard(id) => Some(id),
             CheckOutcome::Nothing => None,
             CheckOutcome::Failed(error) => {
-                self.fail(Some(error));
+                self.fail(Some(error), cx);
                 None
             }
         }
@@ -566,7 +566,7 @@ impl BackfillDialog {
                     failed => {
                         d.report = None;
                         d.step = Step::Setup;
-                        d.fail(failed.and_then(Result::err));
+                        d.fail(failed.and_then(Result::err), cx);
                     }
                 }
                 cx.notify();

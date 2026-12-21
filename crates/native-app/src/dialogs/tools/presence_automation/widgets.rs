@@ -14,7 +14,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Select};
-use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::model::{update_array_value, Choice, I18N_ROOT, STATUS_OPTIONS};
@@ -279,14 +279,24 @@ pub fn editor_panel(title: String, description: String, body: AnyElement, cx: &A
 }
 
 /// `AutomationSplitLayout`: the list `minmax(16rem, 20rem)` beside the
-/// editor.
-pub fn split_layout(list: AnyElement, editor: AnyElement) -> AnyElement {
+/// editor, one column below the `lg` breakpoint.
+pub fn split_layout(list: AnyElement, editor: AnyElement, window: &Window) -> AnyElement {
+    let stacked = css(window.viewport_size().width) < 1024.;
+    let list = div()
+        .flex_none()
+        .when(!stacked, |el| el.w(px(320.)))
+        .child(list);
+    let editor = div()
+        .min_w_0()
+        .when(!stacked, |el| el.flex_1())
+        .child(editor);
     div()
         .flex()
         .gap(px(12.))
-        .items_start()
-        .child(div().flex_none().w(px(320.)).child(list))
-        .child(div().flex_1().min_w_0().child(editor))
+        .when(stacked, |el| el.flex_col())
+        .when(!stacked, |el| el.items_start())
+        .child(list)
+        .child(editor)
         .into_any_element()
 }
 

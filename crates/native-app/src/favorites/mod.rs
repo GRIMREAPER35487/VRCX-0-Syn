@@ -148,6 +148,9 @@ pub struct FavoritesPage {
     pub(crate) new_group: Entity<InputState>,
     pub(crate) list: ListState,
     pub(crate) list_keys: Vec<String>,
+    /// What the grid's scroll position belongs to, and its column width.
+    pub(crate) list_context: String,
+    pub(crate) list_col_w: f32,
     pub(crate) content_width: f32,
     pub(crate) split: Entity<ResizableState>,
     pub(crate) sortable: Entity<SortableState>,
@@ -276,6 +279,8 @@ impl FavoritesPage {
             new_group,
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(360.)),
             list_keys: Vec::new(),
+            list_context: String::new(),
+            list_col_w: 0.,
             content_width: 0.,
             split: cx.new(|_| ResizableState::new([22., 78.])),
             sortable,
@@ -579,5 +584,45 @@ where
     let page = cx.weak_entity();
     move |window, cx| {
         let _ = page.update(cx, |page, cx| f(page, window, cx));
+    }
+}
+
+/// Where the entry at `top` of `old` is in `new`: its index, and true. When it
+/// is gone, the first entry after it that stayed, else the nearest before it,
+/// and false.
+pub(crate) fn kept_top(old: &[String], new: &[String], top: usize) -> Option<(usize, bool)> {
+    let at: std::collections::HashMap<&str, usize> = new
+        .iter()
+        .enumerate()
+        .map(|(index, key)| (key.as_str(), index))
+        .collect();
+    let top = top.min(old.len());
+    old[top..]
+        .iter()
+        .enumerate()
+        .chain(old[..top].iter().rev().map(|key| (1, key)))
+        .find_map(|(after, key)| at.get(key.as_str()).map(|&index| (index, after == 0)))
+}
+
+#[cfg(test)]
+mod kept_top_tests {
+    use super::kept_top;
+
+    fn keys(text: &str) -> Vec<String> {
+        text.chars().map(String::from).collect()
+    }
+
+    #[test]
+    fn the_top_entry_is_followed_or_its_neighbour_taken() {
+        let old = keys("abcd");
+        // Removed above, added, reordered.
+        assert_eq!(kept_top(&old, &keys("bcd"), 2), Some((1, true)));
+        assert_eq!(kept_top(&old, &keys("xabcd"), 2), Some((3, true)));
+        assert_eq!(kept_top(&old, &keys("cabd"), 2), Some((0, true)));
+        // The top one removed: the next, or at the end the one before.
+        assert_eq!(kept_top(&old, &keys("abd"), 2), Some((2, false)));
+        assert_eq!(kept_top(&old, &keys("abc"), 3), Some((2, false)));
+        assert_eq!(kept_top(&old, &keys(""), 1), None);
+        assert_eq!(kept_top(&old, &keys("z"), 9), None);
     }
 }

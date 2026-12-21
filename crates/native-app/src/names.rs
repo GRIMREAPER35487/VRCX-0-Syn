@@ -98,6 +98,32 @@ impl Names {
         );
     }
 
+    /// The world's name if it is cached; never asks for it.
+    pub fn known_world(&self, world_id: &str) -> Option<String> {
+        self.known(Kind::World, world_id)
+    }
+
+    /// The group's name if it is cached; never asks for it.
+    pub fn known_group(&self, group_id: &str) -> Option<String> {
+        self.known(Kind::Group, group_id)
+    }
+
+    /// How many names are cached: grows as answers arrive.
+    pub fn known_count(&self) -> usize {
+        self.0
+            .borrow()
+            .values()
+            .filter(|found| matches!(found, Lookup::Known(_)))
+            .count()
+    }
+
+    fn known(&self, kind: Kind, id: &str) -> Option<String> {
+        match self.0.borrow().get(&(kind as u8, id.to_string())) {
+            Some(Lookup::Known(name)) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
     /// Replaces a world's name (a rename, or a fresher profile).
     pub fn set_world(&self, world_id: &str, name: &str, cx: &mut App) {
         self.set(Kind::World, world_id, name, cx);

@@ -240,6 +240,7 @@ impl ModerationPage {
             DataTableState::new(columns, Vec::new())
                 .sort_by("created", true)
                 .order_lock(false)
+                .same_row(|a, b| a.id == b.id)
         });
         let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
         let subs = vec![

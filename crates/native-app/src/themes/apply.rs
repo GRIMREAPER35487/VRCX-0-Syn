@@ -817,6 +817,8 @@ struct ThemeRuntime {
     wallpaper_mode: Option<Mode>,
     /// A re-evaluation is queued ([`sync_viewport`]).
     sync_pending: bool,
+    /// The window whose appearance is observed ([`sync_viewport`]).
+    watched_window: Option<gpui::WindowId>,
 }
 
 impl Global for ThemeRuntime {}
@@ -853,6 +855,23 @@ fn resolve_mode(pref: &str, cx: &App) -> Mode {
             _ => Mode::Dark,
         },
     }
+}
+
+/// Whether a saved `ThemeMode` takes the OS appearance.
+fn follows_os(pref: &str) -> bool {
+    !matches!(pref, "dark" | "midnight" | "light")
+}
+
+/// The OS switched light/dark: applies it while the saved mode is `system`
+/// and nothing forces a mode.
+fn on_os_appearance(cx: &mut App) {
+    let rt = cx.global::<ThemeRuntime>();
+    if !rt.loaded || rt.forced.is_some() || !follows_os(&rt.mode_pref) {
+        return;
+    }
+    let mode = resolve_mode(&rt.mode_pref, cx);
+    set_mode(mode, None, cx);
+    cx.refresh_windows();
 }
 
 /// Starts following the session: loads the saved appearance once the
@@ -1086,6 +1105,12 @@ fn reduce_motion(cx: &App) -> bool {
 fn sync_viewport(window: &Window, cx: &mut App) {
     if !cx.has_global::<ThemeRuntime>() {
         return;
+    }
+    let id = window.window_handle().window_id();
+    if cx.global_mut::<ThemeRuntime>().watched_window.replace(id) != Some(id) {
+        window
+            .observe_window_appearance(|_, cx| on_os_appearance(cx))
+            .detach();
     }
     let viewport = view_css(window);
     let mode = theme(cx).mode;
@@ -1490,6 +1515,15 @@ pub fn frost_layer(
 mod tests {
     use super::super::css::{cascade, Col};
     use super::*;
+
+    #[test]
+    fn only_the_system_mode_follows_the_os() {
+        assert!(follows_os("system"));
+        assert!(follows_os(""));
+        assert!(!follows_os("light"));
+        assert!(!follows_os("dark"));
+        assert!(!follows_os("midnight"));
+    }
     use serde_json::json;
     use vrcx_0_native_kit::theme::KitTheme;
 

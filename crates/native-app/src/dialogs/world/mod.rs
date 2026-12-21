@@ -60,6 +60,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 use vrcx_0_runtime_host_desktop::local_data::WorldGetInput;
 
+use crate::dialogs::group::resolve_tab;
 use crate::entity::actions::WorldTarget;
 use crate::entity::hover_card::AppSession;
 pub(super) use crate::entity::json::{response_json, s, strings};
@@ -96,7 +97,20 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
+    // `openEntityDialog`: the same world again keeps the open dialog, raised
+    // if covered. Another instance is another target, and a request for the
+    // new-instance form still has to take effect.
+    if target.new_instance.is_none()
+        && super::host::is_open(DIALOG_ID, cx)
+        && cx
+            .try_global::<ActiveWorld>()
+            .is_some_and(|active| active.0 == id)
+    {
+        super::host::raise(DIALOG_ID, window, cx);
+        return;
+    }
     let seed = seed.filter(Value::is_object);
+    let active = id.clone();
     let view = cx.new(|cx| {
         let mut dialog = WorldDialog::new(id, target, session, cx);
         dialog.world = seed.clone();
@@ -132,7 +146,13 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
         window,
         cx,
     );
+    cx.set_global(ActiveWorld(active));
 }
+
+/// The target of the world dialog opened last.
+struct ActiveWorld(String);
+
+impl gpui::Global for ActiveWorld {}
 
 // ------------------------------------------------------------ Helpers
 
@@ -676,11 +696,7 @@ impl WorldDialog {
     }
 
     pub(super) fn set_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
-        let tab = if self.tabs().iter().any(|(v, _)| *v == tab) {
-            tab.to_string()
-        } else {
-            "instances".to_string()
-        };
+        let tab = resolve_tab(&self.tabs(), tab, "instances");
         if let Ok(mut last) = LAST_TAB.lock() {
             *last = tab.clone();
         }
@@ -812,6 +828,11 @@ impl WorldDialog {
                 .text_color(p.get("muted-foreground"))
                 .child(content)
                 .into_any_element();
+        }
+        // A remembered tab this world does not have. `LAST_TAB` is kept for
+        // the next one that does.
+        if self.load == Load::Ready {
+            self.tab = resolve_tab(&self.tabs(), &self.tab, "instances");
         }
         let this = cx.entity();
         let rail = header::header(self, &this, window, cx);

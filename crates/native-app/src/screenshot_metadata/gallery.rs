@@ -737,6 +737,9 @@ impl ScreenshotMetadataPage {
                 })),
         ));
         let pill = div()
+            // Clicks on the pill must not reach the tiles under it; the
+            // wheel still scrolls them.
+            .block_mouse_except_scroll()
             .flex()
             .flex_wrap()
             .items_center()
@@ -996,6 +999,7 @@ impl ScreenshotMetadataPage {
             ..Default::default()
         };
         self.draft.clear();
+        self.combo_text_stale = true;
         let scope = self.scope.clone();
         self.run_search(scope, cx);
     }

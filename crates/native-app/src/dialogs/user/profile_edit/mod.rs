@@ -16,7 +16,7 @@ mod model;
 mod service;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Window};
-use gpui_component::input::{InputState, TextareaState};
+use gpui_component::input::{InputEvent, InputState, TextareaState};
 use serde_json::{json, Value};
 use vrcx_0_application::social::{
     VrchatCurrentUserProfileUpdateInput, VrchatCurrentUserTagsInput, VrchatCurrentUserUpdateInput,
@@ -37,6 +37,7 @@ use crate::dialogs::host::{self, DialogSpec};
 use crate::dialogs::social_status::STATUS_OPTIONS;
 use crate::dialogs::world::{language_items, multi_select};
 use crate::entity::actions::toast;
+use crate::entity::format::{js_length, over_limit};
 use crate::entity::AppSession;
 use crate::gallery::model::ProfileField;
 use crate::session::Session;
@@ -84,6 +85,15 @@ impl ProfileEditDialog {
         let bio = textarea_state(&t("dialog.bio.bio_placeholder", cx), window, cx);
         bio.update(cx, |s, cx| s.set_value(original.bio.clone(), window, cx));
         cx.observe(&bio, |_, _, cx| cx.notify()).detach();
+        // `maxLength={512}` and `value.slice(0, 512)`.
+        cx.subscribe_in(&bio, window, |_, bio, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                if let Some(cut) = over_limit(bio.read(cx).value().as_ref(), BIO_MAX) {
+                    bio.update(cx, |s, cx| s.set_value(cut, window, cx));
+                }
+            }
+        })
+        .detach();
         let pronouns = input_state(
             &t("dialog.pronouns.pronouns_placeholder", cx),
             &original.pronouns,
@@ -91,6 +101,19 @@ impl ProfileEditDialog {
             cx,
         );
         cx.observe(&pronouns, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(
+            &pronouns,
+            window,
+            |_, pronouns, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change) {
+                    if let Some(cut) = over_limit(pronouns.read(cx).value().as_ref(), PRONOUNS_MAX)
+                    {
+                        pronouns.update(cx, |s, cx| s.set_value(cut, window, cx));
+                    }
+                }
+            },
+        )
+        .detach();
         let links = Self::link_states(&original, window, cx);
         cx.observe(&session, |_, _, cx| cx.notify()).detach();
         let decorations = {
@@ -197,15 +220,9 @@ impl ProfileEditDialog {
             .map(|l| l.read(cx).value().to_string())
             .collect();
         Details {
-            bio: self.bio.read(cx).value().chars().take(BIO_MAX).collect(),
+            bio: self.bio.read(cx).value().to_string(),
             bio_links: normalize_links(values.iter().map(String::as_str)),
-            pronouns: self
-                .pronouns
-                .read(cx)
-                .value()
-                .chars()
-                .take(PRONOUNS_MAX)
-                .collect(),
+            pronouns: self.pronouns.read(cx).value().to_string(),
             languages: normalize_language_keys(&self.languages),
         }
     }
@@ -571,7 +588,7 @@ impl ProfileEditDialog {
                 field()
                     .child(self.counted(
                         "dialog.user.label.pronouns",
-                        draft.pronouns.chars().count(),
+                        js_length(&draft.pronouns),
                         PRONOUNS_MAX,
                         cx,
                     ))
@@ -582,7 +599,7 @@ impl ProfileEditDialog {
                 field()
                     .child(self.counted(
                         "dialog.user.label.bio",
-                        draft.bio.chars().count(),
+                        js_length(&draft.bio),
                         BIO_MAX,
                         cx,
                     ))

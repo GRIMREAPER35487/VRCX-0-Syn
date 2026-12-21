@@ -451,13 +451,22 @@ impl ScreenshotMetadataPage {
         }
         let p = theme(cx).palette().clone();
         let (start, end) = filmstrip_window(index, images.len());
-        let handle = window
-            .use_keyed_state("screenshot-filmstrip-scroll", cx, |_, _| {
-                ScrollHandle::new()
-            })
-            .read(cx)
-            .clone();
-        let mut row = div().flex().gap(px(6.)).px(px(12.)).py(px(8.));
+        let state = window.use_keyed_state("screenshot-filmstrip-scroll", cx, |_, _| {
+            (ScrollHandle::new(), None::<(String, usize)>)
+        });
+        // `scrollIntoView` when the current screenshot changes, and only then,
+        // so the wheel can scroll away from it.
+        let shown = Some((current.clone(), start));
+        let handle = state.update(cx, |(handle, scrolled), _| {
+            if *scrolled != shown {
+                handle.scroll_to_item(index - start);
+                *scrolled = shown;
+            }
+            handle.clone()
+        });
+        // The thumbnails are the scroll container's own children, which
+        // `scroll_to_item` counts.
+        let mut thumbnails = Vec::with_capacity(end - start);
         for image in &images[start..end] {
             self.request_thumbnail(&image.path, cx);
             let is_current = image.path == current;
@@ -474,7 +483,7 @@ impl ScreenshotMetadataPage {
                 .clone()
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| image.file_name.clone());
-            row = row.child(Tooltip::new(
+            thumbnails.push(Tooltip::new(
                 SharedString::from(format!("filmstrip-tip-{}", image.path)),
                 div()
                     .id(SharedString::from(format!("filmstrip-{}", image.path)))
@@ -504,6 +513,10 @@ impl ScreenshotMetadataPage {
             div()
                 .id("screenshot-filmstrip")
                 .flex_none()
+                .flex()
+                .gap(px(6.))
+                .px(px(12.))
+                .py(px(8.))
                 .overflow_x_scroll()
                 .track_scroll(&handle)
                 .on_scroll(move |event, _, cx| {
@@ -516,7 +529,7 @@ impl ScreenshotMetadataPage {
                         cx.stop_propagation();
                     }
                 })
-                .child(row)
+                .children(thumbnails)
                 .into_any_element(),
         )
     }
@@ -583,6 +596,7 @@ impl ScreenshotMetadataPage {
                     .overflow_hidden()
                     .child(
                         Button::new("screenshot-detail-world", world_name)
+                            .truncate()
                             .variant(ButtonVariant::Link)
                             .size(ButtonSize::Sm)
                             .icon("globe")
@@ -619,6 +633,7 @@ impl ScreenshotMetadataPage {
                     },
                 );
                 Button::new("screenshot-detail-author", name.clone())
+                    .truncate()
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .icon("camera")

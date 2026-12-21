@@ -595,6 +595,39 @@ fn measure_width(
     .size_full()
 }
 
+/// A resizer's drag, heard window-wide so that a release anywhere ends it,
+/// outside the window included (the next move has no button down). `on_move`
+/// gets the pointer's x in CSS pixels.
+fn drag_listener(
+    on_move: impl Fn(f32, &mut Window, &mut App) + 'static,
+    on_end: impl Fn(&mut App) + 'static,
+) -> impl IntoElement {
+    gpui::canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let end = std::rc::Rc::new(on_end);
+            let released = end.clone();
+            window.on_mouse_event(move |ev: &gpui::MouseMoveEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Capture {
+                    return;
+                }
+                if ev.pressed_button == Some(gpui::MouseButton::Left) {
+                    on_move(vrcx_0_native_kit::scale::css(ev.position.x), window, cx);
+                } else {
+                    end(cx);
+                }
+            });
+            window.on_mouse_event(move |ev: &gpui::MouseUpEvent, phase, _, cx| {
+                if phase == gpui::DispatchPhase::Capture && ev.button == gpui::MouseButton::Left {
+                    released(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The startup hosts, once the runtime snapshot is in.
@@ -815,37 +848,38 @@ impl Render for Shell {
             // The side panel resizer's drag: the panel ends at the window's
             // right gutter, so its width follows the pointer.
             .when(self.resizing, |el| {
-                el.cursor_col_resize()
-                    .on_mouse_move(move |ev: &gpui::MouseMoveEvent, window, cx| {
+                el.cursor_col_resize().child(drag_listener(
+                    move |x, window, cx| {
                         let right =
                             vrcx_0_native_kit::scale::css(window.viewport_size().width) - gutter;
-                        let width =
-                            right - vrcx_0_native_kit::scale::css(ev.position.x) - resizer / 2.;
+                        let width = right - x - resizer / 2.;
                         let _ = drag.update(cx, |shell, cx| shell.set_side_width(width, false, cx));
-                    })
-                    .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| {
+                    },
+                    move |cx| {
                         let _ = drop.update(cx, |shell, cx| {
-                            shell.resizing = false;
-                            let width = shell.session.read(cx).right_sidebar_width;
-                            shell.set_side_width(width, true, cx);
+                            if std::mem::take(&mut shell.resizing) {
+                                let width = shell.session.read(cx).right_sidebar_width;
+                                shell.set_side_width(width, true, cx);
+                            }
                         });
-                    })
+                    },
+                ))
             })
             // The nav resize edge's drag: the sidebar ends at the pointer.
             .when(self.nav_resizing, |el| {
-                el.cursor_col_resize()
-                    .on_mouse_move(move |ev: &gpui::MouseMoveEvent, _, cx| {
-                        let width = vrcx_0_native_kit::scale::css(ev.position.x);
-                        let _ =
-                            nav_drag.update(cx, |shell, cx| shell.set_nav_width(width, false, cx));
-                    })
-                    .on_mouse_up(gpui::MouseButton::Left, move |_, _, cx| {
+                el.cursor_col_resize().child(drag_listener(
+                    move |x, _, cx| {
+                        let _ = nav_drag.update(cx, |shell, cx| shell.set_nav_width(x, false, cx));
+                    },
+                    move |cx| {
                         let _ = nav_drop.update(cx, |shell, cx| {
-                            shell.nav_resizing = false;
-                            let width = shell.session.read(cx).nav_width;
-                            shell.set_nav_width(width, true, cx);
+                            if std::mem::take(&mut shell.nav_resizing) {
+                                let width = shell.session.read(cx).nav_width;
+                                shell.set_nav_width(width, true, cx);
+                            }
                         });
-                    })
+                    },
+                ))
             })
             // The global shortcuts (`useGlobalKeyboardShortcuts`).
             .on_key_down(move |ev: &gpui::KeyDownEvent, window, cx| {

@@ -51,8 +51,9 @@ use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 
 use self::logic::{
-    controls_accent, controls_theme_mode, normalize_custom_theme_color, normalize_theme_color,
-    resolve_active_source, ThemeFilter, ThemeSource, DEFAULT_CUSTOM_THEME_COLOR,
+    controls_accent, controls_theme_mode, editor_follows_saved, normalize_custom_theme_color,
+    normalize_theme_color, resolve_active_source, ThemeFilter, ThemeSource,
+    DEFAULT_CUSTOM_THEME_COLOR,
 };
 use crate::backend::Backend;
 use crate::entity::actions::toast;
@@ -321,8 +322,15 @@ impl ThemesPage {
             return;
         };
         let css = projection.override_css.clone();
+        // Unsaved CSS stays in the editor; otherwise it follows the saved one.
+        let follows = editor_follows_saved(
+            self.css.read(cx).value().as_ref(),
+            self.projection
+                .as_ref()
+                .map_or("", |p| p.override_css.as_str()),
+        );
         self.projection = Some(projection);
-        if self.css.read(cx).value().as_ref() != css.as_str() {
+        if follows && self.css.read(cx).value().as_ref() != css.as_str() {
             self.css.update(cx, |i, cx| i.set_value(css, window, cx));
         }
         if self.override_css_length() > 0 {
@@ -497,6 +505,9 @@ impl ThemesPage {
         let Some(backend) = self.begin_request(cx) else {
             return;
         };
+        // Saving or clearing the override settles the draft it started from.
+        let settles = matches!(input, CommunityThemeConfigureInput::SetOverride { .. })
+            .then(|| self.css.read(cx).value().to_string());
         cx.spawn_in(window, async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
@@ -509,7 +520,11 @@ impl ThemesPage {
                 page.loading = false;
                 match result {
                     Some(Ok(projection)) => {
+                        let css = projection.override_css.clone();
                         page.apply_projection(Some(projection), window, cx);
+                        if settles.is_some_and(|sent| page.css.read(cx).value().as_ref() == sent) {
+                            page.css.update(cx, |i, cx| i.set_value(css, window, cx));
+                        }
                         if let Some(key) = success {
                             toast(ToastKind::Success, t(key, cx), cx);
                         }

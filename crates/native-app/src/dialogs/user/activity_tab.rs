@@ -710,6 +710,8 @@ fn heatmap(
         return chart.into_any_element();
     }
     let mut plot = div().flex().flex_col().flex_1().min_h_0();
+    let rows = display_days.len().clamp(1, 7);
+    let cell_height = (CHART_HEIGHT - GRID_TOP - GRID_BOTTOM) / rows as f32;
     for (display, day_name) in display_days.iter().enumerate().take(7) {
         let original = (display + week_starts_on) % 7;
         let mut row = div().flex().flex_1().min_h_0().items_center().child(
@@ -728,18 +730,20 @@ fn heatmap(
             let slot = original * 24 + hour;
             let value = heat.normalized.get(slot).copied().unwrap_or(0.);
             let minutes = heat.raw.get(slot).copied().unwrap_or(0.).round() as i64;
-            let cell = div().flex_1().h_full().min_w_0().p(px(0.75)).child(
+            // The tooltip's wrapper has no height for `h_full` to resolve.
+            let cell = div().w_full().h(px(cell_height)).p(px(0.75)).child(
                 div()
                     .size_full()
                     .rounded(px(2.))
                     .bg(piece_color(value, empty, &scale))
                     .hover(|s| s.opacity(0.92)),
             );
-            cells = cells.child(hint_tooltip(
+            // The column is flexed here: the tooltip's wrapper takes no styles.
+            cells = cells.child(div().flex_1().min_w_0().child(hint_tooltip(
                 (id, display * 24 + hour),
                 cell,
                 format!("{day_name} {hour_name}\n{minutes} {unit}"),
-            ));
+            )));
         }
         row = row.child(cells);
         plot = plot.child(row);
