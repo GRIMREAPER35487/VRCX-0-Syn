@@ -1,7 +1,7 @@
 //! `WorldSidebarPinButton`: pins the world's rooms as a tab of the side
 //! panel (`pinWorldRoomsTab` / `unpinWorldRoomsTab`). The tab layout is the
-//! `sidebarTabLayout` config, read and written here directly; an open side
-//! panel picks the change up the next time it loads the layout.
+//! `sidebarTabLayout` config, written through [`sidepanel_tabs::write_layout`]
+//! so the side panel shows the change at once.
 
 use gpui::{prelude::*, AnyElement, App, Entity};
 use vrcx_0_native_kit::i18n::t;
@@ -64,6 +64,10 @@ pub(super) fn remove(layout: &[TabItem], world_id: &str) -> Vec<TabItem> {
 
 /// `hydrateSidebarTabLayout`: reads the layout, then `pinned`.
 pub(super) fn load(d: &mut WorldDialog, cx: &mut gpui::Context<WorldDialog>) {
+    if let Some(layout) = sidepanel_tabs::written_layout(cx) {
+        d.pinned = Some(is_pinned(&layout, &d.profile_id));
+        return;
+    }
     let world_id = d.profile_id.clone();
     d.run(
         cx,
@@ -72,10 +76,21 @@ pub(super) fn load(d: &mut WorldDialog, cx: &mut gpui::Context<WorldDialog>) {
             is_pinned(&sidepanel_tabs::normalize_str(&stored), &world_id)
         },
         |d, pinned, cx| {
-            d.pinned = Some(pinned);
+            // A layout written while this was read is newer.
+            d.pinned = Some(match sidepanel_tabs::written_layout(cx) {
+                Some(layout) => is_pinned(&layout, &d.profile_id),
+                None => pinned,
+            });
             cx.notify();
         },
     );
+}
+
+/// The layout was written elsewhere (the side panel's tabs).
+pub(super) fn sync(d: &mut WorldDialog, cx: &App) {
+    if let Some(layout) = sidepanel_tabs::written_layout(cx) {
+        d.pinned = Some(is_pinned(&layout, &d.profile_id));
+    }
 }
 
 /// The toolbar button's click.
@@ -93,18 +108,11 @@ fn toggle(this: &Entity<WorldDialog>, cx: &mut App) {
     };
     let this = this.clone();
     cx.spawn(async move |cx| {
-        let next = backend
-            .call(move |h| {
-                let layout = sidepanel_tabs::normalize_str(&h.config_string(LAYOUT_KEY, ""));
-                if pinned {
-                    remove(&layout, &world_id)
-                } else {
-                    upsert(&layout, &world_id, &name)
-                }
-            })
+        let stored = backend
+            .call(|h| sidepanel_tabs::normalize_str(&h.config_string(LAYOUT_KEY, "")))
             .await;
         cx.update(|cx| {
-            let Some(next) = next else {
+            let Some(stored) = stored else {
                 let key = if pinned {
                     "dialog.world.instances.unpin_from_sidebar_failed"
                 } else {
@@ -112,9 +120,13 @@ fn toggle(this: &Entity<WorldDialog>, cx: &mut App) {
                 };
                 return toast(ToastKind::Error, t(key, cx), cx);
             };
-            session.update(cx, |s, cx| {
-                s.set_config(vec![(LAYOUT_KEY, sidepanel_tabs::serialize(&next))], cx)
-            });
+            let layout = sidepanel_tabs::written_layout(cx).unwrap_or(stored);
+            let next = if pinned {
+                remove(&layout, &world_id)
+            } else {
+                upsert(&layout, &world_id, &name)
+            };
+            sidepanel_tabs::write_layout(&session, &next, cx);
             this.update(cx, |d, cx| {
                 d.pinned = Some(!pinned);
                 cx.notify();

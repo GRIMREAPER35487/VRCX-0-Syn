@@ -135,6 +135,9 @@ impl InviteMessages {
     /// `save`: `saveInviteMessage` (`vrchatToolsRepository.editInviteMessage`,
     /// the VRChat API's message edit), then a reload. `done` gets the
     /// outcome. Only a user's own click on Save reaches this.
+    ///
+    /// `done` never runs inside this call: the caller is in its own update,
+    /// and `done` updates it again.
     pub fn save(
         &mut self,
         row: &InviteMessageRow,
@@ -149,12 +152,12 @@ impl InviteMessages {
                     "dialog.edit_invite_messages.description.slot_must_be_number",
                     cx,
                 );
-                done(Err(text.to_string()), cx);
+                cx.defer(move |cx| done(Err(text.to_string()), cx));
                 return;
             }
             SaveCheck::Unchanged => {
                 self.reload(cx);
-                done(Ok(()), cx);
+                cx.defer(move |cx| done(Ok(()), cx));
                 return;
             }
             SaveCheck::Send => {}
@@ -164,7 +167,7 @@ impl InviteMessages {
                 "dialog.edit_invite_messages.error.failed_to_update_template",
                 cx,
             );
-            done(Err(text.to_string()), cx);
+            cx.defer(move |cx| done(Err(text.to_string()), cx));
             return;
         };
         let (message_type, row) = (self.message_type, row.clone());

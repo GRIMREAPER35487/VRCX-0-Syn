@@ -43,6 +43,7 @@ mod palette_names;
 mod platform;
 mod player_list;
 mod privacy_lock;
+mod revisions;
 mod roster;
 mod route_params;
 mod saved_groups;

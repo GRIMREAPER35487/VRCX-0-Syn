@@ -34,6 +34,7 @@ use vrcx_0_native_kit::sortable::{DragEnd, SortableState, Strategy};
 use self::defs::{Action, AppApi, Capabilities, Capability, CapabilityState};
 use self::status::{Raw, ToggleAction};
 use crate::entity::actions::{self, toast};
+use crate::revisions::{self, ConfigSeen, Seen, Topic};
 use crate::session::Session;
 
 /// A page left unrendered for this long counts as unmounted: the TSX
@@ -144,6 +145,10 @@ pub struct ToolsPage {
     capabilities: Capabilities,
     /// `useToolsQuickAccessState`.
     quick_access: Vec<String>,
+    /// The other instance (dashboard panel) writes the list too.
+    quick_seen: ConfigSeen,
+    /// A tool's dialog saved what a status card shows.
+    status_seen: Seen,
     editing: bool,
     /// `useRecentTools`.
     recent: Vec<String>,
@@ -198,6 +203,8 @@ impl ToolsPage {
             query: String::new(),
             capabilities: host_capabilities(),
             quick_access: Vec::new(),
+            quick_seen: ConfigSeen::new(&[defs::QUICK_ACCESS_CONFIG_KEY]),
+            status_seen: Seen::new(Topic::ToolsStatus),
             editing: false,
             recent: Vec::new(),
             raw: Raw::default(),
@@ -216,11 +223,22 @@ impl ToolsPage {
 
     /// The first reads, once the backend is up.
     fn load_initial(&mut self, cx: &mut Context<Self>) {
+        if self.session.read(cx).backend.is_none() {
+            return;
+        }
+        self.loaded = true;
+        self.quick_seen.mark();
+        self.status_seen.mark();
+        self.refresh_quick_access(cx);
+        self.refresh_recent(cx);
+        self.refresh_statuses(cx);
+    }
+
+    /// `useToolsQuickAccessState`.
+    fn refresh_quick_access(&mut self, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
-        self.loaded = true;
-        // `useToolsQuickAccessState`.
         cx.spawn(async move |this, cx| {
             let stored = backend
                 .call(|h| h.config_string(defs::QUICK_ACCESS_CONFIG_KEY, "[]"))
@@ -234,8 +252,6 @@ impl ToolsPage {
             });
         })
         .detach();
-        self.refresh_recent(cx);
-        self.refresh_statuses(cx);
     }
 
     /// `loadRecentTools`.
@@ -286,6 +302,7 @@ impl ToolsPage {
         self.session.update(cx, |session, cx| {
             session.set_config(vec![(defs::QUICK_ACCESS_CONFIG_KEY, value)], cx)
         });
+        self.quick_seen.mark();
         cx.notify();
     }
 
@@ -390,7 +407,10 @@ impl ToolsPage {
         if action == ToggleAction::ProfileBackup {
             let skip_sync = status::recorder_is_caught_up(self.raw.offline_probe.as_ref());
             backup::set_auto_backup(&self.session, enabled, skip_sync, window, cx, move |cx| {
-                let _ = page.update(cx, |page, cx| page.refresh_statuses(cx));
+                let _ = page.update(cx, |page, cx| {
+                    page.status_seen.mark();
+                    page.refresh_statuses(cx);
+                });
             });
             return;
         }
@@ -400,8 +420,12 @@ impl ToolsPage {
         cx.spawn(async move |this, cx| {
             let result = status::set_enabled(backend, action, enabled).await;
             let _ = this.update(cx, |this, cx| {
-                if let Err(error) = result {
-                    toast(ToastKind::Error, error, cx);
+                match result {
+                    Ok(()) => {
+                        revisions::bump(Topic::ToolsStatus, cx);
+                        this.status_seen.mark();
+                    }
+                    Err(error) => toast(ToastKind::Error, error, cx),
                 }
                 this.refresh_statuses(cx);
             });
@@ -430,12 +454,20 @@ impl Render for ToolsPage {
         let now = Instant::now();
         if !self.loaded {
             self.load_initial(cx);
-        } else if self
-            .last_render
-            .is_some_and(|last| now.duration_since(last) > REMOUNT_AFTER)
-        {
-            self.refresh_recent(cx);
-            self.refresh_statuses(cx);
+        } else {
+            if self.quick_seen.changed() {
+                self.refresh_quick_access(cx);
+            }
+            let saved = self.status_seen.changed();
+            let remounted = self
+                .last_render
+                .is_some_and(|last| now.duration_since(last) > REMOUNT_AFTER);
+            if remounted {
+                self.refresh_recent(cx);
+            }
+            if remounted || saved {
+                self.refresh_statuses(cx);
+            }
         }
         self.last_render = Some(now);
         self.view(window, cx)

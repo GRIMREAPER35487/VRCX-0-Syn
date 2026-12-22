@@ -59,6 +59,17 @@ impl DesktopRuntimeHostState {
         Ok(result?)
     }
 
+    /// Drops the cached `users/{id}` answer after a change made here.
+    pub async fn invalidate_user_query_cache(&self, user_id: &str) {
+        self.runtime
+            .realtime_runtime()
+            .invalidate_user_query_cache(
+                vrcx_0_core::vrchat_endpoints::VRCHAT_API_DEFAULT_ENDPOINT,
+                user_id,
+            )
+            .await;
+    }
+
     pub fn group_ban_import_start(
         &self,
         input: GroupBanImportStartInput,

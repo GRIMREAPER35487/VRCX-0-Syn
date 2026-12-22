@@ -3,6 +3,28 @@
 use serde_json::Value;
 use vrcx_0_native_kit::dates::parse_date;
 
+/// `String.length`: UTF-16 code units.
+pub fn js_length(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// `value.slice(0, max)` for a field over its limit, on a character
+/// boundary; `None` when it fits (nothing to write back).
+pub fn over_limit(text: &str, max: usize) -> Option<String> {
+    if js_length(text) <= max {
+        return None;
+    }
+    let mut units = 0;
+    Some(
+        text.chars()
+            .take_while(|c| {
+                units += c.len_utf16();
+                units <= max
+            })
+            .collect(),
+    )
+}
+
 /// `Number.parseInt(text, 10)`: leading whitespace, a sign, then the leading
 /// digits; `None` (`NaN`) when there are none.
 pub fn parse_int(text: &str) -> Option<i64> {

@@ -38,6 +38,8 @@ pub(super) enum Kind {
     MarkSeen,
     /// `clear-from-drawer` (a group change in the drawer).
     ClearFromDrawer,
+    /// `open-moderation`: the join request's group in group moderation.
+    OpenModeration(String),
 }
 
 /// `NotificationRowAction`.
@@ -50,9 +52,10 @@ pub(super) struct Action {
 }
 
 impl Action {
-    /// `scope: 'local'`: acts on this app only (the drawer clear).
+    /// `scope: 'local'`: acts on this app only (the drawer clear and
+    /// opening moderation).
     pub fn is_local(&self) -> bool {
-        matches!(self.kind, Kind::ClearFromDrawer)
+        matches!(self.kind, Kind::ClearFromDrawer | Kind::OpenModeration(_))
     }
 }
 
@@ -123,6 +126,17 @@ pub(super) fn ordered_actions(
         return Vec::new();
     }
     let mut out = Vec::new();
+    if kind == "group.joinRequest" {
+        let group_id = model::notification_group_id(row);
+        if model::has_group_prefix(&group_id) {
+            out.push(Action {
+                key: "open-moderation".into(),
+                label: t("view.notification.actions.open_moderation", cx).to_string(),
+                icon: "shield",
+                kind: Kind::OpenModeration(group_id),
+            });
+        }
+    }
     if kind == "friendRequest" {
         out.push(Action {
             key: "accept".into(),
@@ -230,6 +244,7 @@ pub(super) fn perform(kind: &Kind, page: &Page, row: Rc<Row>, window: &mut Windo
         Kind::Hide => actions::hide_notification(page, row, false, window, cx),
         Kind::MarkSeen => actions::mark_seen(page, row, cx),
         Kind::ClearFromDrawer => actions::clear_from_drawer(page, row, cx),
+        Kind::OpenModeration(group_id) => actions::open_group_moderation(group_id, window, cx),
     }
 }
 
@@ -549,9 +564,15 @@ impl NotificationsPage {
 
         // Inline actions, revealed on hover.
         let inline_el = (!inline.is_empty()).then(|| {
-            let scope = t("view.notification.action_scope.vrchat", cx);
+            let scope_vrchat = t("view.notification.action_scope.vrchat", cx);
+            let scope_local = t("view.notification.action_scope.local", cx);
             let buttons = inline.iter().map(|action| {
                 let (page, row, kind) = (page.clone(), row.clone(), action.kind.clone());
+                let scope = if action.is_local() {
+                    scope_local.clone()
+                } else {
+                    scope_vrchat.clone()
+                };
                 hint_tooltip(
                     SharedString::from(format!("nrow-act-tip-{id}-{}", action.key)),
                     Button::new(
@@ -562,7 +583,7 @@ impl NotificationsPage {
                     .size(ButtonSize::Xs)
                     .disabled(pending)
                     .on_click(move |_, window, cx| perform(&kind, &page, row.clone(), window, cx)),
-                    scope.clone(),
+                    scope,
                 )
             });
             div()
@@ -643,16 +664,21 @@ impl NotificationsPage {
                 menu = menu.entry(
                     MenuItem::new(t("view.notification.action.mark_seen", cx))
                         .icon("check-check")
-                        .trailing_text(scope_vrchat.clone())
+                        .subtext(scope_vrchat.clone())
                         .on_select(move |_, cx| actions::mark_seen(&page, row.clone(), cx)),
                 );
             }
             for action in &overflow {
                 let (page, row, kind) = (page.clone(), row.clone(), action.kind.clone());
+                let scope = if action.is_local() {
+                    scope_local.clone()
+                } else {
+                    scope_vrchat.clone()
+                };
                 menu = menu.entry(
                     MenuItem::new(action.label.clone())
                         .icon(action.icon)
-                        .trailing_text(scope_vrchat.clone())
+                        .subtext(scope)
                         .on_select(move |window, cx| {
                             perform(&kind, &page, row.clone(), window, cx)
                         }),
@@ -667,7 +693,7 @@ impl NotificationsPage {
                     MenuItem::new(t("view.notification.actions.delete_log", cx))
                         .icon("trash-2")
                         .destructive()
-                        .trailing_text(scope_local)
+                        .subtext(scope_local)
                         .on_select(move |window, cx| {
                             let skip = window.modifiers().shift;
                             actions::delete_notification(&page, row.clone(), skip, window, cx)
@@ -792,6 +818,7 @@ impl NotificationsPage {
         cx: &App,
     ) -> AnyElement {
         let p = theme(cx).palette();
+        let foreground = p.get("foreground");
         let color = if has_headline {
             p.get("muted-foreground")
         } else {
@@ -824,7 +851,7 @@ impl NotificationsPage {
                             .id(SharedString::from(format!("nrow-manager-{}", row.id)))
                             .cursor_pointer()
                             .font_weight(FontWeight::MEDIUM)
-                            .hover(|s| s.text_color(gpui::white()))
+                            .hover(move |s| s.text_color(foreground))
                             .child(name)
                             .on_click(move |_, window, cx| {
                                 crate::entity::actions::open_user(

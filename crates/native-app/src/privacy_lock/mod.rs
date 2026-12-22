@@ -21,6 +21,7 @@ use gpui::{
 };
 use vrcx_0_native_kit::components::spinner;
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::theme;
 use vrcx_0_runtime_host_desktop::PrivacyLockSnapshot;
 
@@ -178,8 +179,11 @@ impl PrivacyLockHost {
     /// `openPrivacyLockDialog`.
     fn open_setup(&mut self, engage_after_setup: bool, cx: &mut Context<Self>) {
         let (session, host, window) = (self.session.clone(), cx.entity(), self.window);
-        let _ = window.update(cx, |_, window, cx| {
-            password_dialog::open(&session, &host, engage_after_setup, window, cx);
+        // `open` updates this host, which is in its own update here.
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                password_dialog::open(&session, &host, engage_after_setup, window, cx);
+            });
         });
     }
 
@@ -201,11 +205,13 @@ impl Render for PrivacyLockHost {
         let p = theme(cx).palette().clone();
         let content: AnyElement = if phase == Phase::Locked {
             if self.screen.is_none() {
+                // Queued ahead of `LockScreen`'s own focus of the code field
+                // (deferred calls run in order), which must win.
+                let focus = self.focus.clone();
+                window.defer(cx, move |window, cx| window.focus(&focus, cx));
                 let (session, host) = (self.session.clone(), cx.weak_entity());
                 self.screen = Some(cx.new(|cx| LockScreen::new(&session, host, window, cx)));
                 self.refresh_saved_password(cx);
-                let focus = self.focus.clone();
-                window.defer(cx, move |window, cx| window.focus(&focus, cx));
             }
             div().children(self.screen.clone()).into_any_element()
         } else {
@@ -231,12 +237,14 @@ impl Render for PrivacyLockHost {
                     .w(viewport.width)
                     .h(viewport.height - px(TITLE_BAR))
                     .flex()
+                    .flex_col()
+                    // `overflow-y-auto`: centred by the child's auto margins,
+                    // so a short window scrolls from the top, not clipped.
+                    .smooth_scroll_y(window, cx)
                     .items_center()
-                    .justify_center()
-                    .overflow_hidden()
                     .p(px(24.))
                     .bg(cover)
-                    .child(content),
+                    .child(div().flex_none().my_auto().child(content)),
             ),
         )
         // `z-[10000]`: over the app's dialogs and prompts.

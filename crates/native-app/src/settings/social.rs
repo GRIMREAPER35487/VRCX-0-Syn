@@ -25,7 +25,9 @@ use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
-use super::fields::{self, card, options, reset_to, select_row, switch_row, tab_page, Row};
+use super::fields::{
+    self, card, clip_label, options, reset_to, select_row, switch_row, tab_page, Row,
+};
 use super::state::Prefs;
 use super::TabEnv;
 use crate::entity::format::parse_int;
@@ -292,7 +294,8 @@ impl SocialTab {
                 })
                 .filter(|(id, name)| {
                     query.is_empty()
-                        || name.to_lowercase().contains(&query)
+                        || crate::confusables::to_search_key(name)
+                            .contains(&crate::confusables::to_search_key(&query))
                         || id.to_lowercase().contains(&query)
                 })
                 .collect();
@@ -495,7 +498,7 @@ impl SocialTab {
             if names.is_empty() {
                 placeholder.clone()
             } else {
-                names.join(", ").into()
+                clip_label(&names.join(", "), 28).into()
             }
         };
         let mut menu = DropdownMenu::new(

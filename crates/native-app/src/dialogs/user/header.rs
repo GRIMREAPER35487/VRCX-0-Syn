@@ -1377,22 +1377,26 @@ fn title_row(
             .child(title)
             .into_any_element()
     } else {
-        hint_tooltip(
-            "user-dialog-name-tip",
-            div()
-                .id("user-dialog-name")
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .cursor_pointer()
-                .text_size(px(font))
-                .on_click(move |_, _, cx| {
-                    actions::copy_user_text(&copyable, "dialog.user.info.display_name", cx)
-                })
-                .child(title),
-            t("common.actions.copy", cx),
-        )
-        .into_any_element()
+        // The tooltip's own root does not shrink: a box that may holds it.
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .child(hint_tooltip(
+                "user-dialog-name-tip",
+                div()
+                    .id("user-dialog-name")
+                    .min_w_0()
+                    .truncate()
+                    .cursor_pointer()
+                    .text_size(px(font))
+                    .on_click(move |_, _, cx| {
+                        actions::copy_user_text(&copyable, "dialog.user.info.display_name", cx)
+                    })
+                    .child(title),
+                t("common.actions.copy", cx),
+            ))
+            .into_any_element()
     };
     let gem = (d.user_id == OWNER_USER_ID).then(|| {
         hint_tooltip(
@@ -1483,6 +1487,15 @@ fn preference_row(
     )
 }
 
+/// The `ageVerificationStatus` a click saves (`toggleSelfAgeVerification`).
+fn next_age_verification(current: &str) -> &'static str {
+    if current == "18+" {
+        "hidden"
+    } else {
+        "18+"
+    }
+}
+
 /// `profile.isBoopingEnabled !== false`.
 fn booping_on(profile: Option<&Value>) -> bool {
     profile
@@ -1562,6 +1575,21 @@ fn facts(d: &UserDialog, this: &Entity<UserDialog>, cx: &App) -> AnyElement {
                 "dialog.user.toast.failed_to_update_shared_connections_setting",
                 cx,
             ))
+            // `toggleSelfAgeVerification`, for age-verified accounts only.
+            .children(b(profile, "ageVerified").then(|| {
+                let shown = s(profile, "ageVerificationStatus");
+                self_toggle(
+                    d,
+                    this,
+                    "user-dialog-pref-age-verification",
+                    "dialog.user.info.show_age_verification",
+                    shown == "18+",
+                    json!({ "ageVerificationStatus": next_age_verification(shown) }),
+                    "dialog.user.success.age_verification_setting_updated",
+                    "dialog.user.toast.failed_to_update_age_verification_setting",
+                    cx,
+                )
+            }))
             .child(self_toggle(
                 d,
                 this,
@@ -1787,18 +1815,22 @@ pub(super) fn header(
         let mut parts: Vec<AnyElement> = Vec::new();
         if !pronouns.is_empty() {
             parts.push(
-                hint_tooltip(
-                    "user-dialog-pronouns",
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(row_icon("user-round", muted))
-                        .child(div().min_w_0().truncate().child(pronouns.clone())),
-                    t("dialog.user.pronouns", cx),
-                )
-                .into_any_element(),
+                // As for the name: the box shrinks, the tooltip's root cannot.
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(hint_tooltip(
+                        "user-dialog-pronouns",
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(row_icon("user-round", muted))
+                            .child(div().min_w_0().truncate().child(pronouns.clone())),
+                        t("dialog.user.pronouns", cx),
+                    ))
+                    .into_any_element(),
             );
         }
         parts.extend(previous_names_badge(names, cx));
@@ -1869,4 +1901,15 @@ pub(super) fn header(
     }
     card = card.child(facts(d, this, cx));
     card.into_any_element()
+}
+
+#[cfg(test)]
+mod age_verification_tests {
+    use super::next_age_verification;
+
+    #[test]
+    fn the_age_verification_toggle_switches_both_ways() {
+        assert_eq!(next_age_verification("18+"), "hidden");
+        assert_eq!(next_age_verification("hidden"), "18+");
+    }
 }

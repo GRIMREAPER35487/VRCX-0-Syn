@@ -72,7 +72,8 @@ impl InventoryPage {
             .justify_between()
             .gap(px(8.))
             .py(px(8.))
-            .child(div().flex().min_w_0().flex_1().child(leading))
+            // Its own width, so the actions wrap under it when they do not fit.
+            .child(div().flex().child(leading))
             .child(
                 div()
                     .flex()

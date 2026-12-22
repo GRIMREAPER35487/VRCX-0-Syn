@@ -18,6 +18,7 @@ use super::messages::InviteMessages;
 use super::model::{cooldown_label, js_length, InviteMessageRow, MESSAGE_MAX_LENGTH};
 use super::translator::{Translator, TranslatorProps};
 use crate::entity::actions::{error_text, toast};
+use crate::entity::format::over_limit;
 use crate::session::Session;
 
 type SelectFn = Rc<dyn Fn(&InviteMessageRow, &mut Window, &mut App)>;
@@ -87,8 +88,7 @@ impl InviteList {
             |_: &mut InviteList, draft, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
                     let value = draft.read(cx).value().to_string();
-                    if js_length(&value) > MESSAGE_MAX_LENGTH {
-                        let cut = truncate_units(&value, MESSAGE_MAX_LENGTH);
+                    if let Some(cut) = over_limit(&value, MESSAGE_MAX_LENGTH) {
                         draft.update(cx, |d, cx| d.set_value(cut, window, cx));
                     }
                     cx.notify();
@@ -178,18 +178,6 @@ impl InviteList {
             );
         });
     }
-}
-
-/// The text cut to `max` UTF-16 units, on a character boundary.
-fn truncate_units(value: &str, max: usize) -> String {
-    let mut units = 0;
-    value
-        .chars()
-        .take_while(|c| {
-            units += c.len_utf16();
-            units <= max
-        })
-        .collect()
 }
 
 /// `Alert variant="destructive"` with only an `AlertDescription`.
@@ -520,14 +508,15 @@ impl InviteList {
 
 #[cfg(test)]
 mod tests {
-    use super::truncate_units;
+    use crate::entity::format::over_limit;
 
     #[test]
     fn the_draft_is_cut_to_the_limit_in_utf16_units() {
-        assert_eq!(truncate_units("abcdef", 4), "abcd");
-        assert_eq!(truncate_units("ab", 4), "ab");
+        assert_eq!(over_limit("abcdef", 4).as_deref(), Some("abcd"));
+        assert_eq!(over_limit("ab", 4), None);
+        assert_eq!(over_limit("abcd", 4), None);
         // An astral character takes two units and is not split.
-        assert_eq!(truncate_units("ab😀c", 3), "ab");
-        assert_eq!(truncate_units("ab😀c", 4), "ab😀");
+        assert_eq!(over_limit("ab😀c", 3).as_deref(), Some("ab"));
+        assert_eq!(over_limit("ab😀c", 4).as_deref(), Some("ab😀"));
     }
 }

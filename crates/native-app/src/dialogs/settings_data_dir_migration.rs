@@ -19,6 +19,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::chrome::{band, width_lg};
 use super::host;
+use super::settings_integration_ui::open_backup_tool;
 use crate::entity::actions::toast;
 use crate::session::Session;
 use crate::settings::advanced_ops;
@@ -589,9 +590,7 @@ impl Render for MigrationDialog {
                         ),
                 )
                 .child(
-                    // `closeDialog` + `setSystemHostOpen('profileBackupOpen')`:
-                    // the profile backup tool has no native dialog yet, so
-                    // this only closes.
+                    // `closeDialog` + `setSystemHostOpen('profileBackupOpen')`.
                     Button::new(
                         "data-dir-backup",
                         t("data_dir_migration.create_backup_first", cx),
@@ -599,7 +598,10 @@ impl Render for MigrationDialog {
                     .variant(ButtonVariant::Link)
                     .size(ButtonSize::Sm)
                     .text_color(p.get("muted-foreground"))
-                    .on_click(|_, window, cx| host::close(DIALOG, window, cx)),
+                    .on_click(|_, window, cx| {
+                        host::close(DIALOG, window, cx);
+                        open_backup_tool(window, cx);
+                    }),
                 );
             body = body.child(details);
         }

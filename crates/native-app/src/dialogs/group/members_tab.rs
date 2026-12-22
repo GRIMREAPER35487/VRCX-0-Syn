@@ -94,6 +94,8 @@ pub(super) struct MembersState {
     /// `toggled`: `<viewMode>:<bucket key>`.
     toggled: HashSet<String>,
     exporting: bool,
+    /// A role changed and the list has not been read again.
+    roles_changed: bool,
 }
 
 // ------------------------------------------------------------ Rows
@@ -472,6 +474,22 @@ fn refresh(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
     load_first_page(d, cx);
 }
 
+/// A role changed; [`reload_after_role_change`] reads the list again.
+pub(super) fn roles_changed(d: &mut GroupDialog) {
+    d.members.roles_changed = true;
+}
+
+/// After the group reload that follows a role change: a list already loaded
+/// reads its rows, role buckets and search again.
+pub(super) fn reload_after_role_change(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
+    if !std::mem::take(&mut d.members.roles_changed) || !d.members.started {
+        return;
+    }
+    refresh(d, cx);
+    let query = std::mem::take(&mut d.members.query);
+    set_query(d, query, cx);
+}
+
 /// `setQuery`, with the search effect: a request after `SEARCH_DEBOUNCE`.
 fn set_query(d: &mut GroupDialog, value: String, cx: &mut Context<GroupDialog>) {
     let previous = d.members.query.trim().to_string();
@@ -481,6 +499,7 @@ fn set_query(d: &mut GroupDialog, value: String, cx: &mut Context<GroupDialog>) 
     if previous == trimmed {
         return;
     }
+    d.members.search_error.clear();
     d.members.search_request += 1;
     let request = d.members.search_request;
     if trimmed.is_empty() {
@@ -508,6 +527,7 @@ fn set_query(d: &mut GroupDialog, value: String, cx: &mut Context<GroupDialog>) 
                         Ok(rows) => {
                             m.search_rows = rows;
                             m.search_status = Status::Ready;
+                            m.search_error.clear();
                         }
                         Err(e) => {
                             m.search_rows.clear();

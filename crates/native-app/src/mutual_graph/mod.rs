@@ -35,13 +35,15 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    canvas, div, prelude::*, App, Context, Entity, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ScrollEvent, SharedString, Subscription, Window,
+    canvas, div, prelude::*, App, Context, Entity, FocusHandle, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ScrollEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use serde_json::Value;
+use serde_json::{json, Value};
+use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::input_state;
+use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::theme;
@@ -124,6 +126,9 @@ struct LayoutKeyed {
 pub struct MutualGraphPage {
     session: Entity<Session>,
     user_id: String,
+    /// `useMutualFriendsSharing`'s `optedOut` and `isEnabling`.
+    sharing_off: bool,
+    enabling_sharing: bool,
     // The snapshot.
     snapshot: Snapshot,
     status: SnapshotStatus,
@@ -164,6 +169,8 @@ pub struct MutualGraphPage {
     exclude_search: Entity<InputState>,
     exclude_query: String,
     settings_open: bool,
+    /// Focused while the settings panel is open, for Escape.
+    settings_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -199,6 +206,8 @@ impl MutualGraphPage {
         let mut page = Self {
             session,
             user_id: String::new(),
+            sharing_off: false,
+            enabling_sharing: false,
             snapshot: Snapshot::default(),
             status: SnapshotStatus::Idle,
             detail: String::new(),
@@ -232,6 +241,7 @@ impl MutualGraphPage {
             exclude_search,
             exclude_query: String::new(),
             settings_open: false,
+            settings_focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         page.sync_session(cx);
@@ -243,7 +253,7 @@ impl MutualGraphPage {
     /// Follows the session: the account, the roster's names, the stored
     /// settings and the runtime's fetch status.
     fn sync_session(&mut self, cx: &mut Context<Self>) {
-        let (user_id, has_backend, revision, status) = {
+        let (user_id, has_backend, revision, status, sharing_off) = {
             let s = self.session.read(cx);
             (
                 s.user_id.to_string(),
@@ -252,8 +262,17 @@ impl MutualGraphPage {
                 s.ancillary
                     .get("mutualGraphFetchStatus")
                     .and_then(FetchStatus::from_value),
+                opted_out_of_sharing(&s.current_user),
             )
         };
+        if sharing_off != self.sharing_off {
+            self.sharing_off = sharing_off;
+            if sharing_off {
+                self.settings_open = false;
+                self.stage.hovered = None;
+            }
+            cx.notify();
+        }
         if has_backend && !self.config_loaded {
             self.config_loaded = true;
             self.load_config(cx);
@@ -417,6 +436,9 @@ impl MutualGraphPage {
         // The same structure: the new names and communities on the
         // positions it already has.
         if self.layout_keyed.as_ref() == Some(&keyed) && self.rebuild_scene() {
+            // A layout still running is for a graph that is no longer shown.
+            self.layout_generation += 1;
+            self.layout_running = false;
             cx.notify();
             return;
         }
@@ -424,12 +446,16 @@ impl MutualGraphPage {
     }
 
     /// Rebuilds the scene on the positions it already has; false without a
-    /// scene.
+    /// scene, or when they were laid out for other nodes (the layout then
+    /// running applies the current settings as it lands).
     fn rebuild_scene(&mut self) -> bool {
-        let Some(scene) = &self.scene else {
+        let Some(base_positions) = self
+            .scene
+            .as_ref()
+            .and_then(|scene| scene.positions_for(&self.filtered))
+        else {
             return false;
         };
-        let base_positions = scene.base_positions.clone();
         self.scene = Some(Rc::new(Scene::new(
             self.filtered.clone(),
             &self.assignment,
@@ -669,7 +695,11 @@ impl MutualGraphPage {
     /// `handleFetchGraph`: the Start/Fetch Again button (or the empty
     /// state's link). The runtime paces the requests.
     fn fetch_graph(&mut self, cx: &mut Context<Self>) {
-        if self.user_id.is_empty() || self.fetch_status.is_active() || self.starting {
+        if self.user_id.is_empty()
+            || self.fetch_status.is_active()
+            || self.starting
+            || self.sharing_off
+        {
             return;
         }
         // The player list is checking a room's mutual friends.
@@ -727,6 +757,53 @@ impl MutualGraphPage {
             });
         })
         .detach();
+    }
+
+    /// `useMutualFriendsSharing`'s `enableSharing`: writes to the VRChat
+    /// account; only the empty state's button calls this.
+    fn enable_sharing(&mut self, cx: &mut Context<Self>) {
+        if self.user_id.is_empty() || self.enabling_sharing {
+            return;
+        }
+        self.enabling_sharing = true;
+        cx.notify();
+        let task = crate::dialogs::social_status::save_user(
+            &self.session,
+            json!({ "hasSharedConnectionsOptOut": false }),
+            "dialog.user.success.shared_connections_setting_updated",
+            "dialog.user.toast.failed_to_update_shared_connections_setting",
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let _ = task.await;
+            let _ = this.update(cx, |page, cx| {
+                page.enabling_sharing = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// `MutualFriendsSharingOffState`.
+    fn sharing_off_state(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .max_w(px(448.))
+            .child(
+                Empty::new(t("empty_state.mutual_friends_sharing_off_title", cx))
+                    .icon("eye-off")
+                    .description(t("empty_state.mutual_friends_sharing_off_description", cx))
+                    .child(
+                        Button::new(
+                            "mf-enable-sharing",
+                            t("empty_state.turn_on_mutual_friends_sharing", cx),
+                        )
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .disabled(self.enabling_sharing)
+                        .on_click(cx.listener(|this, _, _, cx| this.enable_sharing(cx))),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// `handleCancelFetch`.
@@ -1304,6 +1381,22 @@ impl Render for MutualGraphPage {
             self.fetch_graph(cx);
         }
         let p = theme(cx).palette().clone();
+        // Sharing off replaces the graph and its controls.
+        if self.sharing_off {
+            return div()
+                .id("mutual-friends-page")
+                .size_full()
+                .min_h_0()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .overflow_hidden()
+                .bg(p.get("background"))
+                .text_color(p.get("foreground"))
+                .child(self.sharing_off_state(cx))
+                .into_any_element();
+        }
         let stage = self.stage(window, cx);
         div()
             .id("mutual-friends-page")
@@ -1321,7 +1414,16 @@ impl Render for MutualGraphPage {
             .children(self.node_card(cx))
             .children(self.stage_overlay(cx))
             .children(self.settings_panel(window, cx))
+            .into_any_element()
     }
+}
+
+/// `currentUserSnapshot.hasSharedConnectionsOptOut === true`.
+fn opted_out_of_sharing(current_user: &Value) -> bool {
+    current_user
+        .get("hasSharedConnectionsOptOut")
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 /// `MUTUAL_GRAPH_AUTO_FETCH_PARAM` is `fetch`, and `1` asks for the fetch.
@@ -1332,6 +1434,17 @@ fn wants_auto_fetch(params: &HashMap<String, String>) -> bool {
 #[cfg(test)]
 mod route_param_tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_opt_out_turns_the_graph_off() {
+        assert!(opted_out_of_sharing(
+            &json!({ "hasSharedConnectionsOptOut": true })
+        ));
+        assert!(!opted_out_of_sharing(
+            &json!({ "hasSharedConnectionsOptOut": false })
+        ));
+        assert!(!opted_out_of_sharing(&Value::Null));
+    }
 
     #[test]
     fn fetch_param_must_be_one() {

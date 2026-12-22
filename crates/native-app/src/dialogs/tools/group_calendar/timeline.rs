@@ -538,6 +538,8 @@ pub(super) fn timeline(
         })
         .collect();
     let panel = div()
+        // Bars scrolled under it take no hover or click; the wheel still scrolls.
+        .block_mouse_except_scroll()
         .absolute()
         .left_0()
         .top_0()
@@ -584,6 +586,8 @@ pub(super) fn timeline(
         })
         .collect();
     let header = div()
+        // Bars scrolled under it take no hover or click; the wheel still scrolls.
+        .block_mouse_except_scroll()
         .absolute()
         .top_0()
         .left(px(LABEL_W))
@@ -896,11 +900,11 @@ fn bar_element(
         .unwrap_or_else(|| event.resource_id.clone());
     let profiles: &HashMap<String, Value> = &d.group_profiles;
     let profile = profiles.get(&event.resource_id).cloned();
+    // An explicit height and no flexing of its own: the hover card's wrapper
+    // takes no styles, so the bar's block slot below sizes it.
     let content = div()
         .flex()
-        .flex_1()
-        .min_w_0()
-        .h_full()
+        .h(px(LANE_H))
         .items_center()
         .gap(px(4.))
         .px(px(4.))
@@ -949,7 +953,6 @@ fn bar_element(
         .top(px(ROW_PAD + bar.lane as f32 * (LANE_H + LANE_GAP)))
         .w(px(bar.w))
         .h(px(LANE_H))
-        .flex()
         .child(card)
         .into_any_element()
 }

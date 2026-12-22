@@ -34,7 +34,7 @@ use super::super::host;
 use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::json::truthy;
-use crate::entity::modal::{confirm, Confirm};
+use crate::entity::modal::{confirm, confirm_with_alternative, Confirm, ConfirmChoice};
 use crate::session::Session;
 
 const DIALOG: &str = "tools-vrchat-config";
@@ -467,7 +467,7 @@ fn save(dialog: &Entity<ConfigDialog>, window: &mut Window, cx: &mut App) {
 }
 
 /// The cache-location confirm: clean the old cache, keep it, or cancel.
-/// The alert has two buttons, so "keep" and "cancel" are a second confirm.
+/// Escape cancels, which saves nothing.
 fn ask_cleanup(
     dialog: &Entity<ConfigDialog>,
     backend: Backend,
@@ -476,54 +476,32 @@ fn ask_cleanup(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let title = t("dialog.config_json.cache_location_changed", cx).to_string();
-    let description = t_with(
-        "dialog.config_json.old_cache_cleanup_description",
-        &[("size", dialog.read(cx).cache_size_text.clone())],
-        cx,
-    )
-    .to_string();
-    let keep = Confirm {
+    let options = Confirm {
         details: String::new(),
-        title: title.clone(),
-        description: description.clone(),
-        confirm_text: t("dialog.config_json.keep_old_cache", cx).to_string(),
-        cancel_text: t("dialog.config_json.cancel", cx).to_string(),
-        destructive: false,
-    };
-    let clean = Confirm {
-        details: String::new(),
-        title,
-        description,
+        title: t("dialog.config_json.cache_location_changed", cx).to_string(),
+        description: t_with(
+            "dialog.config_json.old_cache_cleanup_description",
+            &[("size", dialog.read(cx).cache_size_text.clone())],
+            cx,
+        )
+        .to_string(),
         confirm_text: t("dialog.config_json.clean_old_cache", cx).to_string(),
-        cancel_text: t("dialog.config_json.keep_old_cache", cx).to_string(),
+        cancel_text: t("dialog.config_json.cancel", cx).to_string(),
         destructive: true,
     };
+    let keep = t("dialog.config_json.keep_old_cache", cx).to_string();
     let dialog = dialog.clone();
-    confirm(
-        clean,
-        move |ok, window, cx| {
-            if ok {
-                if dialog.read(cx).game_running(cx) {
-                    close_vrchat_first(cx);
-                    dialog.update(cx, |d, cx| d.set_loading(false, cx));
-                    return;
-                }
-                return write(&dialog, backend, json, true, handle, cx);
+    confirm_with_alternative(
+        options,
+        Some(keep),
+        move |choice, _, cx| match choice {
+            ConfirmChoice::Ok if dialog.read(cx).game_running(cx) => {
+                close_vrchat_first(cx);
+                dialog.update(cx, |d, cx| d.set_loading(false, cx));
             }
-            let next = dialog.clone();
-            confirm(
-                keep,
-                move |ok, _, cx| {
-                    if ok {
-                        write(&next, backend, json, false, handle, cx);
-                    } else {
-                        next.update(cx, |d, cx| d.set_loading(false, cx));
-                    }
-                },
-                window,
-                cx,
-            );
+            ConfirmChoice::Ok => write(&dialog, backend, json, true, handle, cx),
+            ConfirmChoice::Alternative => write(&dialog, backend, json, false, handle, cx),
+            ConfirmChoice::Cancel => dialog.update(cx, |d, cx| d.set_loading(false, cx)),
         },
         window,
         cx,

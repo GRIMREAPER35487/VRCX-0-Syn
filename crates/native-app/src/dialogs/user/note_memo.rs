@@ -18,6 +18,7 @@ use vrcx_0_native_kit::theme::text;
 use super::parts::{call, footer, header, response_ok};
 use crate::entity::actions::toast;
 use crate::entity::AppSession;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG_ID: &str = "user-note-memo-dialog";
@@ -109,10 +110,16 @@ impl NoteMemoDialog {
             // `Promise.allSettled([noteSave, memoSave])`.
             let result = call(backend, move |h| async move {
                 let note: Result<(), String> = if note_changed {
-                    match h.vrchat_remote().save_user_note(note_user, note_text).await {
+                    let target = note_user.clone();
+                    let saved = match h.vrchat_remote().save_user_note(note_user, note_text).await {
                         Ok(response) => response_ok(response.status, &response.data),
                         Err(e) => Err(e.to_string()),
+                    };
+                    if saved.is_ok() {
+                        // The cached user still holds the old note.
+                        h.invalidate_user_query_cache(&target).await;
                     }
+                    saved
                 } else {
                     Ok(())
                 };
@@ -140,6 +147,9 @@ impl NoteMemoDialog {
                 let error = note_result
                     .err()
                     .or_else(|| memo_result.as_ref().err().cloned());
+                if saved_note.is_some() || saved_memo.is_some() {
+                    revisions::bump(Topic::Notes, cx);
+                }
                 (d.on_saved)(&user_id, saved_note, saved_memo.clone(), cx);
                 if succeeded {
                     let memo = saved_memo.unwrap_or_default();

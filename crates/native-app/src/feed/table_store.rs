@@ -68,6 +68,13 @@ impl TableStore {
         self
     }
 
+    /// Watches this table's stored layout and the config `keys`, to read
+    /// them again when another view of the same table changed them. Mark it
+    /// after each [`Self::changed`].
+    pub fn seen(&self, keys: &[&str]) -> crate::revisions::ConfigSeen {
+        crate::revisions::ConfigSeen::new(keys).storage(&table_storage_key(&self.id))
+    }
+
     /// The stored object (`readPersistedTableState`); `Null` when there is
     /// none. `None` while the session has no backend.
     pub fn read(
@@ -77,13 +84,19 @@ impl TableStore {
     ) -> Option<impl Future<Output = Value> + 'static> {
         let backend = session.read(cx).backend.clone()?;
         let key = table_storage_key(&self.id);
+        // Another view's write may still be waiting out the delay.
+        let pending = cx
+            .try_global::<Pending>()
+            .and_then(|p| p.0.get(&self.id))
+            .map(|(patch, _)| patch.clone());
         Some(async move {
-            backend
+            let stored = backend
                 .call(move |h| h.storage_get(&key))
                 .await
                 .flatten()
                 .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-                .unwrap_or(Value::Null)
+                .unwrap_or(Value::Null);
+            overlay(stored, pending)
         })
     }
 
@@ -100,18 +113,30 @@ impl TableStore {
         let mut layout = TableLayout::from_value(saved);
         let stored_size = layout.page_size.take();
         layout.apply(state);
+        // Sorting and page size go back to the first page, so a second
+        // read leaves alone what has not changed.
         if let Some((id, desc)) = saved_sorting(saved, &self.sort_ids) {
             if let Some(c) = state.column_ids().iter().position(|c| **c == *id) {
-                state.set_sort(c, Some(if desc { Sort::Desc } else { Sort::Asc }));
+                if sort_of(state) != Some((id, desc)) {
+                    state.set_sort(c, Some(if desc { Sort::Desc } else { Sort::Asc }));
+                }
             }
+        } else if self.loaded
+            && state.sorting().is_some()
+            && saved.get("sorting").is_some_and(Value::is_array)
+        {
+            state.set_sort(0, None);
         }
-        state.set_page_size(resolve_page_size(
+        let size = resolve_page_size(
             stored_size
                 .filter(|_| self.keep_page_size)
                 .map(|n| n as i64),
             page_sizes,
             fallback,
-        ));
+        );
+        if size != state.rows_per_page() {
+            state.set_page_size(size);
+        }
         self.version = state.layout_version();
         self.sorting = sort_of(state);
         self.page_size = state.rows_per_page();
@@ -199,6 +224,19 @@ pub fn resolve_page_size(candidate: Option<i64>, sizes: &[usize], fallback: usiz
     table_prefs::resolve_page_size_or(candidate, sizes, fallback, fallback.max(1))
 }
 
+/// The stored object with a waiting write over it.
+fn overlay(stored: Value, patch: Option<Map<String, Value>>) -> Value {
+    let Some(patch) = patch else {
+        return stored;
+    };
+    let mut base = match stored {
+        Value::Object(map) => map,
+        _ => Map::new(),
+    };
+    base.extend(patch);
+    Value::Object(base)
+}
+
 /// `writePersistedTableState`: the patch over the stored object, with
 /// `updatedAt`.
 fn merge(existing: Option<&str>, patch: Map<String, Value>, now_ms: i64) -> String {
@@ -228,6 +266,7 @@ fn schedule(session: &Entity<Session>, id: &str, patch: Map<String, Value>, cx: 
         .unwrap_or_default();
     merged.extend(patch);
     let key = table_storage_key(id);
+    crate::revisions::storage_written(&key);
     let owner = id.to_string();
     let task = cx.spawn(async move |cx| {
         cx.background_executor()
@@ -287,6 +326,18 @@ mod tests {
             json!([{ "id": "created", "desc": true }])
         );
         assert_eq!(sorting_value(None), json!([]));
+    }
+
+    #[test]
+    fn a_waiting_write_reads_over_the_stored_object() {
+        let mut patch = Map::new();
+        patch.insert("a".into(), json!(2));
+        assert_eq!(
+            overlay(json!({ "a": 1, "b": 1 }), Some(patch.clone())),
+            json!({ "a": 2, "b": 1 })
+        );
+        assert_eq!(overlay(Value::Null, Some(patch)), json!({ "a": 2 }));
+        assert_eq!(overlay(Value::Null, None), Value::Null);
     }
 
     #[test]

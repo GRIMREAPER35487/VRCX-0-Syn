@@ -56,6 +56,9 @@
         "mutual_friends_title": "看看你的好友彼此如何相连",
         "mutual_friends_description": "加载共同好友后，就能用关系图查看好友列表中的不同圈子。",
         "load_mutual_friends": "加载共同好友",
+        "mutual_friends_sharing_off_title": "共同好友分享已关闭",
+        "mutual_friends_sharing_off_description": "关系图需要开启共同好友分享。开启后，其他人也能看到你们的共同好友。",
+        "turn_on_mutual_friends_sharing": "开启分享",
         "gallery_images_title": "这里还没有图片",
         "gallery_images_description": "你上传到 VRChat 的图片会显示在这里。",
         "inventory_title": "库存里还没有内容",
@@ -891,6 +894,7 @@
         "confirm": "开启",
         "close": "收起",
         "turn_off": "关闭隔离模式",
+        "switch_to_account": "切换到 {name}",
         "toast_on": "已开启隔离模式",
         "toast_off": "已关闭隔离模式",
         "toast_off_running": "已关闭隔离模式 · 下次进房起恢复记录",
@@ -1408,6 +1412,7 @@
         "notification_center": {
             "title": "通知中心",
             "view_more": "查看更多",
+            "view_history": "查看通知历史",
             "mark_all_read": "全部标记已读",
             "marking_all_read": "正在标记已读…",
             "mark_read_failed": "未能同步到 VRChat",
@@ -1752,7 +1757,8 @@
                 "self": "自己",
                 "date_range": "日期范围",
                 "start": "开始",
-                "end": "结束"
+                "end": "结束",
+                "last_seen": "最近见到：{date}"
             },
             "action": {
                 "open_full": "打开完整房间历史"
@@ -2142,7 +2148,8 @@
                 "decline": "拒绝",
                 "ignore": "忽略",
                 "delete_log": "删除通知",
-                "decline_with_message": "拒绝并回复"
+                "decline_with_message": "拒绝并回复",
+                "open_moderation": "打开群组管理"
             },
             "filters": {
                 "requestInvite": "申请加入",
@@ -3085,6 +3092,9 @@
                 "heart_rate": {
                     "title": "心率",
                     "connect": "连接",
+                    "source": "心率来源",
+                    "source_bluetooth": "蓝牙",
+                    "source_pulsoid": "Pulsoid",
                     "off": "未连接",
                     "unavailable": "未检测到蓝牙，或蓝牙已关闭",
                     "waiting": "正在等待 {device}…",
@@ -3093,12 +3103,25 @@
                     "no_reading": "已连接 {device} · 没有读数",
                     "incompatible": "该设备不提供心率，重新连接即可换一台设备",
                     "permission_denied": "蓝牙权限被拒绝，请在系统设置中允许后重新连接",
+                    "pulsoid_unauthorized": "Pulsoid 登录已失效，请重新登录",
                     "device": "心率设备",
                     "hint": "要在 Chatbox 中显示心率，请在状态行中插入 {variable}。",
                     "save_failed": "无法保存心率设置。",
                     "send_parameters": "发送到模型参数",
                     "send_parameters_hint": "默认发送 HR、isHRBeat（Pulsoid、Booth 上的多数预制件）和 VRCOSC 的 VRCOSC/Heartrate 系列。仅在“发送到 VRChat”打开时发送。",
                     "devices": "支持标准蓝牙心率设备，如心率带、臂带、Garmin、COROS、华为、Amazfit、小米手环 10 等，需在设备上开启心率广播。部分设备只能连接一台，手机 App 可能会断开。",
+                    "pulsoid_devices": "通过 Pulsoid 读取心率，Pulsoid App 支持的设备都能用，包括 Apple Watch 和 Galaxy Watch。请保持 Pulsoid 打开并在推送心率。",
+                    "pulsoid_account": "Pulsoid 账号",
+                    "pulsoid_sign_in": "登录 Pulsoid",
+                    "pulsoid_sign_in_again": "重新登录",
+                    "pulsoid_sign_in_hint": "登录后在浏览器中允许访问，之后会自动连接心率。",
+                    "pulsoid_signed_in_hint": "已登录，重新登录可切换账号。",
+                    "pulsoid_signing_in": "请在浏览器的 Pulsoid 页面上允许访问…",
+                    "pulsoid_sign_in_denied": "未允许访问 Pulsoid",
+                    "pulsoid_sign_in_expired": "Pulsoid 登录已超时，请重试",
+                    "pulsoid_sign_in_failed": "无法登录 Pulsoid",
+                    "pulsoid_open_again": "重新打开页面",
+                    "pulsoid_sign_out": "退出登录",
                     "parameters": {
                         "title": "模型参数",
                         "description": "设置心率发送到哪些模型参数。多个名称用逗号分隔，留空则不发送。",
@@ -3620,6 +3643,8 @@
                         "notification_filters": "桌面通知筛选器",
                         "desktop_notification_while_afk": "当处于 AFK 状态时显示桌面通知",
                         "notification_sound": "通知音",
+                        "queue_ready_sound_follows_notification_sound": "房间排队就绪提示音跟随通知音",
+                        "queue_ready_sound_follows_notification_sound_description": "关闭后，房间排队就绪的通知总会播放专用提示音。",
                         "friend_icons": "显示好友头像"
                     },
                     "desktop_widget": {
@@ -4745,6 +4770,7 @@
             "run_error_failed": "应用启动失败。",
             "stop_locked_steam": "由 Steam 启动，VRCX-0 无法关闭。",
             "stop_locked_admin": "以管理员身份运行，VRCX-0 无法关闭。",
+            "stop_locked_macos_app": "由 macOS 打开，VRCX-0 无法关闭。",
             "remove_app": "移除应用",
             "remove_confirm": "从应用启动器中移除 {name}？",
             "name_required": "名称不能为空",
@@ -4891,6 +4917,7 @@
                 "instance_age_restricted": "年龄限制",
                 "instance_age_restricted_tooltip": "位于年龄限制房间",
                 "show_mutual_friends": "是否允许查看共同好友",
+                "show_age_verification": "是否允许查看年龄验证状态",
                 "show_discord_connections": "是否允许查看绑定的 Discord 账号信息"
             },
             "groups": {
@@ -5055,6 +5082,7 @@
                 "avatar_cloning_setting_updated": "模型克隆设置已更新",
                 "booping_setting_updated": "戳一戳设置已更新",
                 "shared_connections_setting_updated": "共享连接设置已更新",
+                "age_verification_setting_updated": "年龄验证设置已更新",
                 "discord_connections_setting_updated": "Discord 连接设置已更新",
                 "report_sent": "举报已发送",
                 "profile_details_updated": "个人资料详情已更新",
@@ -5097,6 +5125,7 @@
                 "failed_to_update_avatar_cloning_setting": "更新模型克隆设置失败",
                 "failed_to_update_booping_setting": "更新戳一戳设置失败",
                 "failed_to_update_shared_connections_setting": "更新共同好友设置失败",
+                "failed_to_update_age_verification_setting": "更新年龄验证设置失败",
                 "failed_to_update_discord_connections_setting": "更新 Discord 连接设置失败",
                 "failed_to_update_badge": "更新徽章失败",
                 "failed_to_unfriend_user": "移除好友失败",
@@ -5295,6 +5324,8 @@
                 "copy_vrcx_url": "复制分享链接",
                 "youtube_preview": "YouTube 预览链接",
                 "author_tags": "作者添加的标签",
+                "ai_tags": "AI 标签",
+                "ai_disclosure": "AI 说明",
                 "players": "地图内总在线人数",
                 "favorites": "收藏人数",
                 "visits": "总游玩人次",
@@ -5973,6 +6004,8 @@
             "pronouns_placeholder": "请输入你的人称代词（例如武装直升机）"
         },
         "new_instance": {
+            "details": "房间详情",
+            "details_empty": "未设置",
             "header": "新房间",
             "access_type": "房间类型",
             "access_type_public": "公开",
@@ -6348,6 +6381,58 @@
             "upload": "上传图片"
         },
         "screenshot_metadata": {
+            "backfill": {
+                "title": "补全在场玩家",
+                "description": "用本地游戏历史，为没有玩家名单的图片补上名单。",
+                "progress": "第 {current} 步，共 {total} 步",
+                "setup_title": "选择图片",
+                "setup_description": "按拍摄时间匹配游戏历史。确认之前不会改动任何文件。",
+                "folder": "文件夹",
+                "browse": "浏览…",
+                "main": "主截图目录",
+                "external": "外部文件夹",
+                "subfolders": "包含子文件夹",
+                "subfolders_hint": "同时检查这个文件夹里的子文件夹。",
+                "cloud": "云盘目录处理很慢，可能遗漏文件或中途中断，建议使用本地目录。",
+                "account": "拍摄账号",
+                "author": "没有作者信息的图片会用这个账号查历史，并记为这个账号拍摄。",
+                "author_single": "没有作者信息的图片会记为 {name} 拍摄。",
+                "none": "没有可用的本地账号。",
+                "check": "检查图片",
+                "checking": "正在检查…",
+                "checking_label": "已检查",
+                "review_ready_other": "可以补全 {count} 张图片",
+                "review_none": "没有需要补全的图片",
+                "review_checked_other": "共检查了 {count} 张图片。",
+                "skipped": "已跳过",
+                "noHistory": "该时间没有游戏历史",
+                "missingTime": "无法确定拍摄时间",
+                "hasPlayers": "已有玩家名单",
+                "unknownAuthor": "拍摄账号不在这台电脑上",
+                "unsupported": "不是 PNG 图片",
+                "damaged": "元数据损坏或无法读取",
+                "historyHint": "只有拍摄时 VRCX 正在运行，或导入过原版 VRCX 的历史，才有记录可查。",
+                "privacy": "这会修改原始 PNG 文件。以后分享原文件时，也会分享在场玩家信息。",
+                "write_other": "补全 {count} 张图片",
+                "writing_title": "正在补全",
+                "writing_description": "每张图片处理完立即保存。停止后，已补全的图片会保留。",
+                "writing_label": "已处理",
+                "stop": "停止",
+                "cancelling": "处理完当前这张后停止…",
+                "done_title_other": "已补全 {count} 张图片",
+                "done_none": "没有补全任何图片",
+                "done_description": "截图库会自动刷新。",
+                "failed": "补全失败",
+                "remaining": "停止后未处理",
+                "back": "返回",
+                "cancel": "取消",
+                "close": "关闭",
+                "restore_hint": "之前在这里更新过的图片：{count}。可以完全恢复到更新前的状态。",
+                "restore": "恢复图片",
+                "restoring": "已恢复",
+                "restore_result": "已恢复：{restored}。无法恢复：{failed}。",
+                "inferred": "根据历史记录推测"
+            },
             "header": "截图",
             "drag": "拖放图片到这里",
             "browse": "选择文件",
@@ -6403,6 +6488,7 @@
             "loading_gallery_description": "正在读取已索引的截图列表。",
             "gallery_load_failed": "加载图库失败",
             "scan_failed": "扫描截图图库失败",
+            "cache_unavailable": "此平台无法读取截图。",
             "external_directories": {
                 "title": "外部文件夹",
                 "on_demand_hint": "如果文件夹由 OneDrive 等网盘同步，扫描会把其中的照片全部下载到本机。",
@@ -6710,6 +6796,9 @@
             "filter_type": "筛选",
             "date_range": "日期范围",
             "clear_user_filter": "清除用户筛选",
+            "clear_moderator_filter": "清除管理员筛选",
+            "filter_moderator": "管理员",
+            "show_moderator_actions": "只看 {value} 的操作",
             "group_history": "查看群组记录",
             "members": "成员",
             "bans": "封禁列表",
@@ -7372,7 +7461,7 @@
             "message_updated": "邀请消息已更新"
         },
         "launch": {
-            "invalid_path": "无效路径，你必须输入 VRChat 文件夹所在的路径或 “launch.exe” 所在的路径"
+            "invalid_path": "无效路径，请选择 {{file}} 或它所在的文件夹"
         },
         "gallery": {
             "uploaded": "图片已成功上传到相册",
@@ -7994,7 +8083,10 @@
                 "select_a_group_title": "选择群组",
                 "select_a_group_description": "从列表中选择一个群组，以管理成员、封禁、邀请与加入申请。",
                 "moderator_hint": "你在此群组拥有管理权限",
-                "member_online_count": "{members} 名成员 · 在线 {online}"
+                "member_online_count": "{members} 名成员 · 在线 {online}",
+                "join_request_count": "待处理的加入申请：{value}",
+                "refresh_join_request_counts": "刷新加入申请数量",
+                "feedback_hint": "群组管理的不少功能来自管理员的建议。缺什么或哪里不顺手，欢迎告诉我们。"
             }
         }
     },

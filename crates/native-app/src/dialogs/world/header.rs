@@ -641,6 +641,7 @@ pub(super) fn header(
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
+    let foreground = p.get("foreground");
     let world = d.world.as_ref();
     let endpoint = d.session.read(cx).endpoint.clone();
     let name = s(world, "name").to_string();
@@ -706,20 +707,23 @@ pub(super) fn header(
         div().min_w_0().child(title).into_any_element()
     } else {
         let copy = name;
-        hint_tooltip(
-            "world-dialog-name-tip",
-            div()
-                .id("world-dialog-name")
-                .flex_1()
-                .min_w_0()
-                .cursor_pointer()
-                .child(title)
-                .on_click(move |_, _, cx| {
-                    actions::copy_world_text(&copy, "dialog.world.info.name", cx)
-                }),
-            t("common.actions.copy", cx),
-        )
-        .into_any_element()
+        // The tooltip's wrapper does not shrink: a box that may holds it.
+        div()
+            .min_w_0()
+            .overflow_hidden()
+            .child(hint_tooltip(
+                "world-dialog-name-tip",
+                div()
+                    .id("world-dialog-name")
+                    .min_w_0()
+                    .cursor_pointer()
+                    .child(title)
+                    .on_click(move |_, _, cx| {
+                        actions::copy_world_text(&copy, "dialog.world.info.name", cx)
+                    }),
+                t("common.actions.copy", cx),
+            ))
+            .into_any_element()
     };
     let title_block = div()
         .flex()
@@ -761,7 +765,7 @@ pub(super) fn header(
                     .text_color(muted)
                     .when(!id.is_empty(), |el| {
                         el.cursor_pointer()
-                            .hover(|s| s.text_color(gpui::white()))
+                            .hover(move |s| s.text_color(foreground))
                             .on_click({
                                 let label = label.clone();
                                 move |_, window, cx| {

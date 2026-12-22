@@ -851,7 +851,7 @@ impl NotificationsPage {
                 menu = menu.entry(
                     MenuItem::new(t("side_panel.notification_center.mark_as_read", cx))
                         .icon("check-check")
-                        .trailing_text(scope_vrchat.clone())
+                        .subtext(scope_vrchat.clone())
                         .on_select(move |_, cx| actions::mark_seen(&page, row.clone(), cx)),
                 );
             }
@@ -865,7 +865,7 @@ impl NotificationsPage {
                 menu = menu.entry(
                     MenuItem::new(action.label.clone())
                         .icon(action.icon)
-                        .trailing_text(scope)
+                        .subtext(scope)
                         .on_select(move |window, cx| {
                             perform(&kind, &page, row.clone(), window, cx)
                         }),
@@ -880,7 +880,7 @@ impl NotificationsPage {
                     MenuItem::new(t("view.notification.actions.delete_log", cx))
                         .icon("trash-2")
                         .destructive()
-                        .trailing_text(scope_local)
+                        .subtext(scope_local)
                         .on_select(move |window, cx| {
                             let skip = window.modifiers().shift;
                             actions::delete_notification(&page, row.clone(), skip, window, cx)
@@ -1562,8 +1562,8 @@ impl NotificationsPage {
             .into_any_element()
     }
 
-    /// `SheetHeader`: the title with the unseen count, mark all read,
-    /// refresh and close.
+    /// `SheetHeader`: the title with the unseen count, mark all read, the
+    /// overflow menu (refresh, history) and close.
     fn drawer_header(&self, unseen: usize, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let page = cx.entity().downgrade();
@@ -1591,36 +1591,60 @@ impl NotificationsPage {
             },
             cx,
         );
-        let mark_all = {
+        // Shown only when there is something to mark; its label is the
+        // progress while marking.
+        let mark_all = (self.can_mark_all || self.marking_all).then(|| {
             let page = page.clone();
-            Tooltip::new(
-                "ncenter-mark-all-tip",
-                Button::new("ncenter-mark-all", "")
+            let label = match &mark_progress {
+                Some(progress) if self.marking_all => {
+                    SharedString::from(format!("{} / {}", progress.done, progress.total))
+                }
+                _ => mark_label,
+            };
+            div().mr(px(4.)).child(
+                Button::new("ncenter-mark-all", label)
                     .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::IconSm)
+                    .size(ButtonSize::Sm)
                     .icon("check-check")
                     .loading(self.marking_all)
-                    .disabled(!self.can_mark_all || self.marking_all)
+                    .disabled(self.marking_all)
                     .on_click(move |_, _, cx| {
                         let _ = page.update(cx, |p, cx| p.mark_all_seen(cx));
                     }),
-                mark_label,
             )
-        };
-        let refresh = {
-            let page = page;
-            Tooltip::new(
-                "ncenter-refresh-tip",
-                Button::new("ncenter-refresh", "")
+        });
+        let loading = self.load == Load::Running;
+        let more = {
+            let page = page.clone();
+            DropdownMenu::new(
+                "ncenter-more",
+                Button::new("ncenter-more-button", "")
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::IconSm)
+                    .icon(if loading {
+                        "loader-circle"
+                    } else {
+                        "more-horizontal"
+                    })
+                    .title(t("side_panel.notification_center.more_actions", cx)),
+            )
+            .align(Align::End)
+            .min_width(192.)
+            .entry(
+                MenuItem::new(t("common.actions.refresh", cx))
                     .icon("refresh-cw")
-                    .loading(self.load == Load::Running)
-                    .disabled(self.load == Load::Running)
-                    .on_click(move |_, _, cx| {
+                    .disabled(loading)
+                    .on_select(move |_, cx| {
                         let _ = page.update(cx, |p, cx| p.refresh(cx));
                     }),
-                t("view.notification.refresh_tooltip", cx),
+            )
+            .entry(
+                MenuItem::new(t("side_panel.notification_center.view_history", cx))
+                    .icon("history")
+                    .on_select(|window, cx| {
+                        set_open(false, cx);
+                        entity_actions::navigate("notification".to_string(), window, cx);
+                    }),
             )
         };
         let close = Button::new("ncenter-close", "")
@@ -1630,13 +1654,27 @@ impl NotificationsPage {
             .title(t("common.actions.close", cx))
             .on_click(|_, _, cx| set_open(false, cx));
         let detail = (!self.detail.is_empty()).then(|| {
+            let retry = (self.load == Load::Error).then(|| {
+                let page = page.clone();
+                Button::new("ncenter-retry", t("common.action.retry", cx))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .on_click(move |_, _, cx| {
+                        let _ = page.update(cx, |p, cx| p.refresh(cx));
+                    })
+            });
             div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_x(px(4.))
                 .text_size(px(text::XS))
                 .text_color(muted)
                 .child(user_facing_error(
                     &self.detail,
                     &t("view.notifications.toast.failed_to_load_notifications", cx),
                 ))
+                .children(retry)
         });
         div()
             .relative()
@@ -1690,18 +1728,8 @@ impl NotificationsPage {
                             .flex()
                             .items_center()
                             .gap(px(2.))
-                            .children(mark_progress.map(|pr| {
-                                div()
-                                    .mr(px(4.))
-                                    .text_size(px(text::XS))
-                                    .text_color(muted)
-                                    .font_features(vrcx_0_native_kit::theme::text_features(&[
-                                        "tnum",
-                                    ]))
-                                    .child(format!("{} / {}", pr.done, pr.total))
-                            }))
-                            .child(mark_all)
-                            .child(refresh)
+                            .children(mark_all)
+                            .child(more)
                             .child(close),
                     ),
             )

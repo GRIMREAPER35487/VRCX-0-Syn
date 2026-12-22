@@ -480,18 +480,20 @@ impl ActivityPage {
                 hour,
                 value / 60.
             );
-            let cell = div().flex_1().h_full().flex().items_end().child(
+            // An explicit height: the tooltip's wrapper gives `h_full` none.
+            let cell = div().h(px(48.)).flex().items_end().child(
                 div()
                     .w_full()
                     .h(relative(fill as f32))
                     .rounded(px(2.))
                     .bg(act.heat_step(*value, top)),
             );
-            columns = columns.child(hint_tooltip(
+            // The column is flexed here: the tooltip's wrapper takes no styles.
+            columns = columns.child(div().flex_1().min_w_0().child(hint_tooltip(
                 SharedString::from(format!("act-hour-{hour}")),
                 cell,
                 label,
-            ));
+            )));
         }
         let axis = div()
             .mt(px(8.))

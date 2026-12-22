@@ -47,7 +47,7 @@ impl FriendListPage {
         }
         if !self.layout_requested {
             self.layout_requested = true;
-            self.read_layout(cx);
+            self.read_layout(false, cx);
         }
         let current = self.user_and_endpoint(cx);
         self.shared.borrow_mut().can_unfriend = current.is_some();
@@ -55,12 +55,23 @@ impl FriendListPage {
         if user != self.loaded_user {
             self.loaded_user = user.clone();
             self.stats_key.clear();
+            self.stats_names.clear();
             self.sources.stats.clear();
             self.sources.bios.clear();
             self.memos.clear();
             self.notes.clear();
             if !user.is_empty() {
-                self.load_local_data(user, cx);
+                self.load_local_data(user.clone(), cx);
+                self.load_bios(user.clone(), cx);
+            }
+        }
+        // `isFriendProfileLoadActive`: the stored bios are read again when
+        // loading friend details starts and when it ends.
+        let loading = super::profile_load::progress_of(self.profile_status(cx).as_ref()).active;
+        if loading != self.profile_load_active {
+            self.profile_load_active = loading;
+            if !user.is_empty() {
+                self.load_bios(user, cx);
             }
         }
         // `useFriendListFilters`: no favourites filter before they load.
@@ -201,12 +212,30 @@ impl FriendListPage {
         .1
     }
 
-    /// The saved layout (`readPersistedFriendListState`) and the page size
-    /// preference.
-    fn read_layout(&mut self, cx: &mut Context<Self>) {
-        let size = self.start_page_size(cx);
-        self.page_size = size;
-        self.table.update(cx, |t, _| t.set_page_size(size));
+    /// What another view changed since the page was last drawn.
+    pub(super) fn reload_changed(&mut self, cx: &mut Context<Self>) {
+        if self.notes_seen.changed() && !self.loaded_user.is_empty() {
+            self.load_local_data(self.loaded_user.clone(), cx);
+        }
+        if self.game_log_seen.changed() && !self.loaded_user.is_empty() {
+            // With no friend's stats known, all are read again.
+            self.stats_key.clear();
+            self.stats_names.clear();
+            self.refresh_stats(cx);
+        }
+        if self.layout_seen.changed() && self.layout_requested {
+            self.read_layout(true, cx);
+        }
+    }
+
+    /// The saved layout (`readPersistedFriendListState`) and, the first
+    /// time, the page size preference. A `reread` starts from the default
+    /// layout, so that a reset elsewhere shows.
+    fn read_layout(&mut self, reread: bool, cx: &mut Context<Self>) {
+        if !reread {
+            let size = self.start_page_size(cx);
+            self.table.update(cx, |t, _| t.set_page_size(size));
+        }
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -215,7 +244,13 @@ impl FriendListPage {
             let raw = table_prefs::config_value(&values, LAYOUT_KEY);
             let _ = this.update(cx, |page, cx| {
                 let layout = raw.map(|r| SavedLayout::parse(&r)).unwrap_or_default();
+                let bulk = page.shared.borrow().bulk;
                 page.table.update(cx, |t, _| {
+                    if reread {
+                        t.reset_layout();
+                        // The checkbox column follows the bulk mode.
+                        t.set_hidden(1, !bulk);
+                    }
                     for (c, id) in COLUMN_IDS.iter().enumerate() {
                         if state::HIDEABLE.contains(id) {
                             t.set_hidden(c, layout.hidden.iter().any(|h| h == id));
@@ -273,12 +308,12 @@ impl FriendListPage {
         self.saved_layout = Some(now);
         self.session
             .update(cx, |s, cx| s.set_config(vec![(LAYOUT_KEY, json)], cx));
+        self.layout_seen.mark();
     }
 
     // ----------------------------------------------------- Local data
 
-    /// The memos, VRChat notes and profile bios (`useFriendListRows`'
-    /// effects).
+    /// The memos and VRChat notes (`useFriendListRows`' first effect).
     fn load_local_data(&mut self, user: String, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
@@ -293,36 +328,55 @@ impl FriendListPage {
                         .map(|rows| rows.into_iter().map(|r| (r.user_id, r.memo)).collect())
                         .unwrap_or_default();
                     let notes: Vec<(String, String)> = d
-                        .memo_list_user_notes(OwnerId::new(owner.clone()))
+                        .memo_list_user_notes(OwnerId::new(owner))
                         .map(|rows| rows.into_iter().map(|r| (r.user_id, r.note)).collect())
                         .unwrap_or_default();
-                    let bios: Vec<(String, Bio)> = d
-                        .profile_bio_list(OwnerId::new(owner))
-                        .map(|rows| {
-                            rows.into_iter()
-                                .map(|r| {
-                                    (
-                                        r.user_id,
-                                        Bio {
-                                            bio: r.bio,
-                                            bio_links: r.bio_links,
-                                        },
-                                    )
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    (memos, notes, bios)
+                    (memos, notes)
                 })
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if page.loaded_user != user {
                     return;
                 }
-                if let Some((memos, notes, bios)) = data {
+                if let Some((memos, notes)) = data {
                     page.memos = by_normalized_id(memos);
                     page.notes = by_normalized_id(notes);
-                    page.sources.bios = bios.into_iter().collect();
+                    page.rebuild_rows(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The stored profile bios (`appFriendProfileBioList`).
+    fn load_bios(&mut self, user: String, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let owner = user.clone();
+        cx.spawn(async move |this, cx| {
+            let bios = backend
+                .call(move |h| h.local_data().profile_bio_list(OwnerId::new(owner)).ok())
+                .await
+                .flatten();
+            let _ = this.update(cx, |page, cx| {
+                if page.loaded_user != user {
+                    return;
+                }
+                if let Some(rows) = bios {
+                    page.sources.bios = rows
+                        .into_iter()
+                        .map(|r| {
+                            (
+                                r.user_id,
+                                Bio {
+                                    bio: r.bio,
+                                    bio_links: r.bio_links,
+                                },
+                            )
+                        })
+                        .collect();
                     page.rebuild_rows(cx);
                     cx.notify();
                 }
@@ -342,8 +396,9 @@ impl FriendListPage {
             .collect()
     }
 
-    /// `useFriendStatsHydration`: the stats are read again when the set of
-    /// friends or a name changes (debounced).
+    /// `useFriendStatsHydration`: when the set of friends or a name changes
+    /// (debounced), the stats of the added and renamed friends are read and
+    /// those of removed friends dropped.
     fn refresh_stats(&mut self, cx: &mut Context<Self>) {
         let mut friends = self.roster_friends(cx);
         let mut key_parts: Vec<String> = friends
@@ -356,6 +411,18 @@ impl FriendListPage {
             return;
         }
         self.stats_key = key.clone();
+        let (changed, removed) = changed_stats(&friends, &self.stats_names);
+        if !removed.is_empty() {
+            for id in &removed {
+                self.stats_names.remove(id);
+                self.sources.stats.remove(id);
+            }
+            self.rebuild_rows(cx);
+        }
+        if changed.is_empty() {
+            return;
+        }
+        friends = changed;
         self.stats_request += 1;
         let request = self.stats_request;
         let user = self.loaded_user.clone();
@@ -399,7 +466,7 @@ impl FriendListPage {
                 }
                 if let Some((rows, mutual)) = loaded {
                     let aggregated = aggregate_user_stats(&rows, &friends);
-                    page.sources.stats = friends
+                    let read: Vec<(String, Stats)> = friends
                         .iter()
                         .map(|(id, _)| {
                             let user_stats = aggregated.get(id).cloned().unwrap_or_default();
@@ -415,6 +482,8 @@ impl FriendListPage {
                             (id.clone(), stats)
                         })
                         .collect();
+                    page.sources.stats.extend(read);
+                    page.stats_names.extend(friends.iter().cloned());
                     page.rebuild_rows(cx);
                     cx.notify();
                 }
@@ -561,6 +630,26 @@ fn newest_status(event: Option<&Value>, local: Option<&Value>) -> Option<Value> 
     }
 }
 
+/// The friends (id, name) whose stats are not loaded under that name, and
+/// the loaded ids that are no longer friends.
+fn changed_stats(
+    friends: &[(String, String)],
+    loaded: &HashMap<String, String>,
+) -> (Vec<(String, String)>, Vec<String>) {
+    let changed = friends
+        .iter()
+        .filter(|(id, name)| loaded.get(id) != Some(name))
+        .cloned()
+        .collect();
+    let current: HashSet<&str> = friends.iter().map(|(id, _)| id.as_str()).collect();
+    let removed = loaded
+        .keys()
+        .filter(|id| !current.contains(id.as_str()))
+        .cloned()
+        .collect();
+    (changed, removed)
+}
+
 type Loaded = (Vec<UserStatsRow>, HashMap<String, (i64, bool)>);
 
 /// `loadFriendStats`: the game-log stats of the friends and their mutual
@@ -624,4 +713,26 @@ fn load_stats(
         })
         .collect();
     Some((rows, mutual))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use super::changed_stats;
+
+    #[test]
+    fn stats_are_read_for_renamed_and_added_friends_and_dropped_for_removed() {
+        let pair = |id: &str, name: &str| (id.to_string(), name.to_string());
+        let loaded = HashMap::from([pair("usr_a", "Alice"), pair("usr_b", "Bob")]);
+        let (changed, removed) = changed_stats(
+            &[pair("usr_a", "Renamed"), pair("usr_c", "Charlie")],
+            &loaded,
+        );
+        assert_eq!(
+            changed,
+            [pair("usr_a", "Renamed"), pair("usr_c", "Charlie")]
+        );
+        assert_eq!(removed, ["usr_b"]);
+    }
 }

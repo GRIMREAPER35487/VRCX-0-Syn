@@ -18,6 +18,7 @@ use crate::entity::compare::extract_file_id;
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::memo::SaveMemo;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 
 /// `<FavoriteActionMenu kind="world" entityId={world.id} entity={world} iconOnly />`
 /// (`WorldDialogHeaderSection`): the dialog's menu, created once with the
@@ -452,7 +453,9 @@ pub(super) fn publish(this: &Entity<WorldDialog>, next: bool, window: &mut Windo
                         h.worlds().unpublish(world_id).await
                     }
                     .map_err(|e| e.to_string())?;
-                    response_json(&response, "VRChat world request failed")
+                    let world = response_json(&response, "VRChat world request failed")?;
+                    h.refresh_favorite_world_card(&world).await;
+                    Ok(world)
                 },
                 move |d, result: Result<Value, String>, cx| {
                     finish(d, cx);
@@ -465,6 +468,7 @@ pub(super) fn publish(this: &Entity<WorldDialog>, next: bool, window: &mut Windo
                                 vrcx_0_core::entity_profile::shape_world_profile(object);
                                 d.world = Some(json);
                             }
+                            revisions::bump(Topic::Worlds, cx);
                             toast(
                                 ToastKind::Success,
                                 t(
@@ -591,17 +595,21 @@ pub(super) fn delete_world(this: &Entity<WorldDialog>, window: &mut Window, cx: 
             run_here(
                 &this,
                 move |h| async move {
+                    let deleted = world_id.clone();
                     let response = h
                         .worlds()
                         .delete(world_id)
                         .await
                         .map_err(|e| e.to_string())?;
-                    response_json(&response, "VRChat world request failed").map(|_| ())
+                    response_json(&response, "VRChat world request failed")?;
+                    h.mark_favorite_world_card_deleted(&deleted).await;
+                    Ok(())
                 },
                 move |d, result: Result<(), String>, cx| {
                     finish(d, cx);
                     match result {
                         Ok(()) => {
+                            revisions::bump(Topic::Worlds, cx);
                             toast(
                                 ToastKind::Success,
                                 t("dialog.world.success.world_deleted", cx),

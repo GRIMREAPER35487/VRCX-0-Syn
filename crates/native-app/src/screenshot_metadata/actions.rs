@@ -24,6 +24,7 @@ use crate::dialogs::screenshot_share::{copy_saved_print, open_print};
 use crate::entity::actions::{toast, EntityActions};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, Topic};
 
 /// `useScreenshotBulkDelete`'s upload limit counterpart: files over this
 /// many bytes are not uploaded.
@@ -315,6 +316,7 @@ impl ScreenshotMetadataPage {
             GridKind::Results => self.open_search_result(path, cx),
             GridKind::Gallery => {
                 self.reset_search_results(false);
+                self.focus_page = true;
                 self.open_detail_path(path, true, cx);
             }
         }
@@ -324,6 +326,7 @@ impl ScreenshotMetadataPage {
     pub(super) fn open_search_result(&mut self, path: &str, cx: &mut Context<Self>) {
         self.selected_path = path.to_string();
         self.view_mode = ViewMode::Detail;
+        self.focus_page = true;
         self.open_detail_path(path, true, cx);
     }
 
@@ -765,7 +768,7 @@ impl ScreenshotMetadataPage {
 
     fn run_delete_file(&mut self, path: String, cx: &mut Context<Self>) {
         let (prev, next) = self.nav_targets();
-        let neighbor = next.or(prev);
+        let neighbor = super::values::neighbor_after_delete(prev, next, &path);
         let fallback = if neighbor.is_some() {
             None
         } else {
@@ -1126,7 +1129,10 @@ impl ScreenshotMetadataPage {
             |page, result: Result<(), String>, cx| {
                 page.uploading = false;
                 match result {
-                    Ok(()) => toast(ToastKind::Success, t("message.gallery.uploaded", cx), cx),
+                    Ok(()) => {
+                        revisions::bump(Topic::Gallery, cx);
+                        toast(ToastKind::Success, t("message.gallery.uploaded", cx), cx);
+                    }
                     Err(error) => {
                         let message =
                             error_or(error, || t("message.gallery.failed", cx).to_string());

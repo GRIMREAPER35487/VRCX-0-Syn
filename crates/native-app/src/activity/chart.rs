@@ -159,9 +159,8 @@ pub(super) fn series_chart(
         let mark = act.mark;
         let slot = div()
             .id(SharedString::from(format!("{id}-slot-{index}")))
-            .flex_1()
-            .min_w_0()
-            .h_full()
+            // The tooltip's wrapper has no height for `h_full` to resolve.
+            .h(px(plot_height))
             .flex()
             .items_end()
             .justify_center()
@@ -180,11 +179,12 @@ pub(super) fn series_chart(
                     .rounded_tr(px(3.))
                     .bg(mark),
             );
-        slots = slots.child(hint_tooltip(
+        // The column is flexed here: the tooltip's wrapper takes no styles.
+        slots = slots.child(div().flex_1().min_w_0().child(hint_tooltip(
             SharedString::from(format!("{id}-tip-{index}")),
             slot,
             tip,
-        ));
+        )));
         labels = labels.child(
             div()
                 .flex_1()

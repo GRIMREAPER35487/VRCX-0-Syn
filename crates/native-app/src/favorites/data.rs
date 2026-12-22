@@ -11,6 +11,7 @@ use super::model::{
     SortValue, Source,
 };
 use super::Kind;
+use crate::confusables::to_search_key;
 use crate::entity::format::number_or_zero as number;
 use crate::entity::user::image_url;
 use crate::roster::Friend;
@@ -772,6 +773,7 @@ pub fn search_items(all: &[Item], kind: Kind, tag_mode: bool, query: &str) -> Ve
     if needle.chars().count() < 3 {
         return Vec::new();
     }
+    let name_needle = to_search_key(&needle);
     all.iter()
         .filter(|item| {
             if kind == Kind::World && tag_mode {
@@ -780,21 +782,22 @@ pub fn search_items(all: &[Item], kind: Kind, tag_mode: bool, query: &str) -> Ve
                         .is_some_and(|rest| rest.to_lowercase().contains(&needle))
                 });
             }
-            [
-                item.title.as_str(),
-                item.subtitle.as_str(),
-                item.description.as_str(),
-                item.id.as_str(),
-                item.group_label.as_str(),
-                item.status_label.as_str(),
-            ]
-            .iter()
-            .filter(|s| !s.is_empty())
-            .copied()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-            .contains(&needle)
+            to_search_key(&item.title).contains(&name_needle)
+                || [
+                    item.title.as_str(),
+                    item.subtitle.as_str(),
+                    item.description.as_str(),
+                    item.id.as_str(),
+                    item.group_label.as_str(),
+                    item.status_label.as_str(),
+                ]
+                .iter()
+                .filter(|s| !s.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+                .contains(&needle)
         })
         .cloned()
         .collect()

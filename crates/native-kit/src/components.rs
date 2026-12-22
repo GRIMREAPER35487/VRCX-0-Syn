@@ -341,6 +341,7 @@ pub struct Button {
     hover_fg: Option<Hsla>,
     geometry: Option<(f32, f32, f32)>,
     loading: bool,
+    truncate: bool,
     title: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
@@ -373,6 +374,7 @@ impl Button {
             hover_fg: None,
             geometry: None,
             loading: false,
+            truncate: false,
             title: None,
             on_click: None,
         }
@@ -386,6 +388,11 @@ impl Button {
     /// (`PageBackButton`: `size="sm"` with `h-8 px-1.5 gap-1.5`).
     pub fn geometry(mut self, height: f32, padding_x: f32, gap: f32) -> Self {
         self.geometry = Some((height, padding_x, gap));
+        self
+    }
+    /// Lets the button shrink to its parent, a long label ending in `…`.
+    pub fn truncate(mut self) -> Self {
+        self.truncate = true;
         self
     }
     /// A spinner in place of the icon, and disabled (`ToolbarIconButton
@@ -445,7 +452,7 @@ impl Button {
 const BUTTON_GROUP: &str = "kit-button";
 
 fn button_icon(name: &str, size: f32, color: Hsla, hover: Option<Hsla>) -> gpui::Svg {
-    let svg = icon(name, size, color);
+    let svg = icon(name, size, color).flex_none();
     match hover {
         Some(c) => svg.group_hover(BUTTON_GROUP, move |s| s.text_color(c)),
         None => svg,
@@ -660,7 +667,16 @@ impl RenderOnce for Button {
                     el.child(button_icon(&name, size, fg, icon_hover))
                 }
             })
-            .when(!self.label.is_empty(), |el| el.child(self.label))
+            .when(!self.label.is_empty(), |el| {
+                if self.truncate {
+                    el.min_w_0()
+                        .max_w_full()
+                        .flex_shrink(1.)
+                        .child(div().min_w_0().truncate().child(self.label))
+                } else {
+                    el.child(self.label)
+                }
+            })
             .when_some(self.icon_end, |el, name| {
                 el.pr(px((pad - 2.).max(0.)))
                     .child(button_icon(&name, 16., fg, icon_hover))
@@ -1166,6 +1182,7 @@ pub struct ToggleGroup {
     variant: ToggleGroupVariant,
     separators: bool,
     icon_only: bool,
+    wrap: bool,
     on_select: Option<SelectHandler>,
 }
 
@@ -1184,8 +1201,15 @@ impl ToggleGroup {
             variant: ToggleGroupVariant::Outline,
             separators: false,
             icon_only: false,
+            wrap: false,
             on_select: None,
         }
+    }
+    /// Items that do not fit the parent's width go on to the next line
+    /// instead of running past its edge.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
     }
     /// A `size-4` icon before each item's label (`data-icon="inline-start"`);
     /// items with an empty label show the icon alone. An empty name skips
@@ -1259,8 +1283,14 @@ impl RenderOnce for ToggleGroup {
         let mut group = div()
             .id(self.id)
             .flex()
-            .flex_none()
-            .when(!outline, |el| el.gap(px(2.)));
+            .map(|el| {
+                if self.wrap {
+                    el.min_w_0().max_w_full().flex_wrap().gap_y(px(4.))
+                } else {
+                    el.flex_none()
+                }
+            })
+            .when(!outline, |el| el.gap_x(px(2.)));
         for (index, label) in self.items.into_iter().enumerate() {
             let first = index == 0;
             let end = index == last;
@@ -1775,7 +1805,7 @@ impl RenderOnce for SelectTrigger {
             self.leading_icon
                 .map(|name| icon(&name, 16., p.get("muted-foreground")).flex_none()),
         )
-        .child(div().flex_1().child(self.value))
+        .child(div().flex_1().min_w_0().truncate().child(self.value))
         .child(icon("chevron-down", 16., p.get("muted-foreground")));
         if self.disabled {
             // A disabled button takes no pointer or keyboard input.

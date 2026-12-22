@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    anchored, canvas, deferred, div, prelude::*, AnyElement, App, ElementId, Entity, KeyDownEvent,
-    SharedString,
+    anchored, canvas, deferred, div, prelude::*, AnyElement, App, Bounds, ElementId, Entity,
+    KeyDownEvent, Pixels, SharedString,
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
@@ -235,6 +235,8 @@ pub(super) struct AvatarSwitch {
     pub loaded_at: Option<Instant>,
     /// The trigger's width, measured while painting.
     pub width: Rc<Cell<f32>>,
+    /// The trigger's bounds, measured with `width`.
+    pub trigger: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl AvatarSwitch {
@@ -250,6 +252,7 @@ impl AvatarSwitch {
             fetching: false,
             loaded_at: None,
             width: Rc::new(Cell::new(DEFAULT_WIDTH)),
+            trigger: Default::default(),
         }
     }
 
@@ -459,10 +462,19 @@ pub(super) fn render(
             .into_any_element(),
     };
     let width = switch.width.clone();
+    let bounds = switch.trigger.clone();
     let measure = {
-        canvas(move |b, _, _| width.set(css(b.size.width)), |_, _, _, _| {})
-            .absolute()
-            .size_full()
+        canvas(
+            move |b, _, _| {
+                width.set(css(b.size.width));
+                bounds.set(b);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
     };
     let press_dialog = dialog.clone();
     let combo_trigger = div()
@@ -609,6 +621,7 @@ pub(super) fn render(
                 })
         });
         let close_dialog = dialog.clone();
+        let trigger_bounds = switch.trigger.clone();
         div().absolute().top_full().left_0().child(
             deferred(
                 anchored().child(
@@ -623,7 +636,17 @@ pub(super) fn render(
                         .bg(dp.get("popover"))
                         .text_color(dp.get("popover-foreground"))
                         .shadow(ring_shadow_md(&dp, true))
-                        .on_mouse_down_out(move |_, _, cx| {
+                        .on_mouse_down_out(move |event, _, cx| {
+                            // A press on the trigger is left to its click,
+                            // which closes; closing here would reopen it.
+                            // Dilated by the trigger's border.
+                            if trigger_bounds
+                                .get()
+                                .dilate(px(1.))
+                                .contains(&event.position)
+                            {
+                                return;
+                            }
                             close_dialog.update(cx, |d, cx| d.close_picker(cx));
                         })
                         .child(div().m(px(4.)).mb_0().child(TextInput::new(&switch.query)))

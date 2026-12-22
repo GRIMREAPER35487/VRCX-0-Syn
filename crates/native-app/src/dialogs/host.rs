@@ -140,11 +140,48 @@ pub fn open(
         focus: focus.clone(),
         restore,
     });
+    vrcx_0_native_kit::overlay::dismiss_hover_cards();
     focus.focus(window, cx);
     window.refresh();
 }
 
-/// Closes dialog `id`, if it is open.
+/// Brings an open dialog that another one covers to the top, its view and
+/// state untouched, and focuses it. `false` when there was nothing to move:
+/// it is not open, or already on top.
+pub fn raise(id: &'static str, window: &mut Window, cx: &mut App) -> bool {
+    let focused = window.focused(cx).map(|f| f.downgrade());
+    let Some(i) = cx.try_global::<AppDialogs>().and_then(|d| {
+        let i = d.stack.iter().position(|e| e.id == id)?;
+        (i + 1 < d.stack.len()).then_some(i)
+    }) else {
+        return false;
+    };
+    let stack = &mut cx.global_mut::<AppDialogs>().stack;
+    raise_at(stack, i, focused, |e| &mut e.restore);
+    let focus = stack[stack.len() - 1].focus.clone();
+    focus.focus(window, cx);
+    window.refresh();
+    true
+}
+
+/// Moves entry `i` (not the last) to the end and keeps the chain of focus
+/// targets: the entry above it restores to what it restored to, and it
+/// restores to what has focus now.
+fn raise_at<E, F>(
+    stack: &mut Vec<E>,
+    i: usize,
+    focused: Option<F>,
+    restore: fn(&mut E) -> &mut Option<F>,
+) {
+    let mut entry = stack.remove(i);
+    let below = std::mem::replace(restore(&mut entry), focused);
+    *restore(&mut stack[i]) = below;
+    stack.push(entry);
+}
+
+/// Closes dialog `id`, if it is open. Its `on_close` runs once the current
+/// update ends: a dialog often closes itself from inside its own update, and
+/// `on_close` updates it again.
 pub fn close(id: &'static str, window: &mut Window, cx: &mut App) {
     let was_top = cx
         .try_global::<AppDialogs>()
@@ -154,7 +191,7 @@ pub fn close(id: &'static str, window: &mut Window, cx: &mut App) {
         return;
     };
     if let Some(on_close) = entry.on_close.take() {
-        on_close(window, cx);
+        window.defer(cx, move |window, cx| on_close(window, cx));
     }
     if was_top {
         if let Some(prev) = entry.restore.as_ref().and_then(|f| f.upgrade()) {
@@ -445,4 +482,28 @@ pub fn entity_dialog_width(viewport: Size<Pixels>) -> f32 {
 /// `max-h-[90vh]`, as a fixed height.
 pub fn entity_dialog_height(viewport: Size<Pixels>) -> f32 {
     (f32::from(viewport.height) * 0.9).max(200.)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::raise_at;
+
+    #[test]
+    fn raising_keeps_the_focus_restore_chain() {
+        // (dialog, what it restores focus to)
+        let mut stack = vec![
+            ('a', Some("page")),
+            ('b', Some("in a")),
+            ('c', Some("in b")),
+        ];
+        raise_at(&mut stack, 0, Some("in c"), |e| &mut e.1);
+        assert_eq!(
+            stack,
+            [
+                ('b', Some("page")),
+                ('c', Some("in b")),
+                ('a', Some("in c"))
+            ]
+        );
+    }
 }

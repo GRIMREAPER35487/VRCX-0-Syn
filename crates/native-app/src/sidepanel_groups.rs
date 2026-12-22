@@ -319,6 +319,8 @@ pub struct GroupsTab {
     saved: Vec<SavedCollection>,
     /// The user the saved collections were requested for.
     saved_for: Option<String>,
+    /// [`crate::saved_groups::revision`] they were requested at.
+    saved_revision: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -345,6 +347,7 @@ impl GroupsTab {
             collapsed: HashSet::new(),
             saved: Vec::new(),
             saved_for: None,
+            saved_revision: crate::saved_groups::revision(),
             _subs: subs,
         }
     }
@@ -365,6 +368,7 @@ impl GroupsTab {
             return;
         };
         self.saved_for = Some(user);
+        self.saved_revision = crate::saved_groups::revision();
         cx.spawn(async move |this, cx| {
             let loaded = backend
                 .call(|h| {
@@ -404,7 +408,7 @@ impl GroupsTab {
 
     /// `virtualRows`.
     fn build_rows(&self, query: &str, cx: &mut Context<Self>) -> Vec<GRow> {
-        let query = query.trim().to_lowercase();
+        let query = crate::roster::normalize_query(query);
         let session = self.session.clone();
         let (instances, order, status, error, age_visible) = {
             let s = session.read(cx);
@@ -437,7 +441,9 @@ impl GroupsTab {
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| group_name(by_id.get(id).and_then(|r| r.first()), id))
         };
-        let matches = |name: &str| query.is_empty() || name.to_lowercase().contains(&query);
+        let matches = |name: &str| {
+            query.is_empty() || crate::confusables::to_search_key(name).contains(&query)
+        };
 
         let mut collections = Vec::new();
         for collection in &self.saved {
@@ -708,14 +714,15 @@ fn instance_row(
                 .min_w(px(0.))
                 .child(
                     div()
-                        .truncate()
+                        .flex()
                         .text_size(px(text::SM))
                         .line_height(px(20.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(name)
+                        .child(div().min_w(px(0.)).truncate().child(name))
                         .when_some(counts, |el, counts| {
                             el.child(
                                 div()
+                                    .flex_none()
                                     .ml(px(4.))
                                     .font_weight(FontWeight::NORMAL)
                                     .child(counts),
@@ -755,9 +762,12 @@ fn instance_row(
 
 impl Render for GroupsTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // `loadSavedGroups` follows the signed-in user.
+        // `loadSavedGroups` follows the signed-in user and the changes made
+        // in the group dialog and the Saved Groups page.
         let user = self.session.read(cx).user_id.to_string();
-        if self.saved_for.as_deref() != Some(user.as_str()) {
+        if self.saved_for.as_deref() != Some(user.as_str())
+            || self.saved_revision != crate::saved_groups::revision()
+        {
             self.load_saved(cx);
         }
         let query = self.filter.read(cx).value().to_string();

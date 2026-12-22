@@ -38,6 +38,12 @@ fn is_invalid_launch_path(path: &str) -> bool {
     !path.is_empty() && path.ends_with(".exe") && !path.ends_with("launch.exe")
 }
 
+/// `message.launch.invalid_path` with the launcher's name. The locale files
+/// write it `{{file}}`, which the kit's `{name}` interpolation does not fill.
+fn invalid_path_message(template: &str) -> String {
+    template.replace("{{file}}", "launch.exe")
+}
+
 /// The stored path as the field shows it: the legacy `'null'` is empty.
 fn loaded_path(stored: &str) -> &str {
     if stored.is_empty() || stored == "null" {
@@ -154,7 +160,8 @@ fn save(dialog: &Entity<LaunchDialog>, window: &mut Window, cx: &mut App) {
     let normalized = normalize_arguments(arguments_state.read(cx).value().as_ref());
     let path = path_state.read(cx).value().to_string();
     if is_invalid_launch_path(&path) {
-        return toast(ToastKind::Error, t("message.launch.invalid_path", cx), cx);
+        let message = invalid_path_message(&t("message.launch.invalid_path", cx));
+        return toast(ToastKind::Error, message, cx);
     }
     session.update(cx, |s, cx| {
         s.set_config_or(
@@ -313,6 +320,14 @@ impl Render for LaunchDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_path_names_the_launcher() {
+        assert_eq!(
+            invalid_path_message("Please select {{file}} or its folder."),
+            "Please select launch.exe or its folder."
+        );
+    }
 
     #[test]
     fn arguments_collapse_whitespace_and_trim() {

@@ -85,6 +85,8 @@ impl Render for ThemeDetail {
             .into_iter()
             .find(|e| e.id == self.theme_id);
         let Some(entry) = entry else {
+            // Deleted from here and not in the catalog: nothing left to show.
+            window.defer(cx, |window, cx| host::close(DIALOG_ID, window, cx));
             return div().into_any_element();
         };
         let loading = page.read(cx).loading;

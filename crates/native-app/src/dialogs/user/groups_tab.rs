@@ -631,6 +631,8 @@ pub(super) struct GroupsTab {
     loaded: bool,
     limits: Limits,
     generation: u64,
+    /// [`crate::my_groups::revision`] as of the last load.
+    revision: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -660,6 +662,7 @@ impl GroupsTab {
             loaded: false,
             limits: Limits::default(),
             generation: 0,
+            revision: 0,
             _subs: vec![sub],
         };
         this.load(cx);
@@ -701,6 +704,7 @@ impl GroupsTab {
 
     /// `loadTab('groups', { force: true })`.
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.revision = crate::my_groups::revision();
         self.generation += 1;
         let generation = self.generation;
         let Some(backend) = self.session.read(cx).backend.clone() else {
@@ -859,10 +863,10 @@ impl Render for GroupsTab {
                     false,
                     false,
                     false,
-                    // `navigate('/tools/my-groups')` has no hook in the native
-                    // shell yet, so this only closes the dialog.
+                    // `closeDialog(); navigate('/tools/my-groups')`.
                     |_, window, cx| {
                         crate::dialogs::host::close(super::DIALOG_ID, window, cx);
+                        crate::entity::actions::navigate("tool-my-groups".to_string(), window, cx);
                     },
                 )
                 .into_any_element(),
@@ -1011,6 +1015,13 @@ pub(super) fn groups_tab(
     });
     // `profile` stands in until the first load lands.
     let profile = d.profile.clone().unwrap_or(Value::Null);
-    tab.update(cx, |tab, _| tab.fallback = vec![profile]);
+    tab.update(cx, |tab, cx| {
+        tab.fallback = vec![profile];
+        // You joined, left or represented a group since the list was read.
+        let revision = crate::my_groups::revision();
+        if tab.is_me && tab.revision != revision {
+            tab.load(cx);
+        }
+    });
     tab.into_any_element()
 }

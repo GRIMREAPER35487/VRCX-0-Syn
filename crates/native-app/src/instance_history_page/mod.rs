@@ -28,6 +28,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
+use vrcx_0_contracts::social_aggregates::ResolvedUserRow;
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_native_kit::calendar::{CalendarState, Selection};
 use vrcx_0_native_kit::components::{spinner_sized, Button, ButtonSize, ButtonVariant};
@@ -51,10 +52,13 @@ use crate::dialogs::instance_history::UserNames;
 use crate::entity::actions::toast;
 use crate::entity::modal::Confirm;
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, Seen, Topic};
 use crate::roster::Place;
 use crate::session::{now_ms, Session};
 use vrcx_0_native_kit::panels::ToastKind;
 
+/// The page's route id.
+const ROUTE: &str = "instance-history";
 /// `VRCX_InstanceActivitySoloInstanceVisible`.
 const SOLO_KEY: &str = "VRCX_InstanceActivitySoloInstanceVisible";
 /// `VRCX_InstanceActivityNoFriendInstanceVisible`.
@@ -67,6 +71,10 @@ const BAR_WIDTH_KEY: &str = "VRCX_0_InstanceActivityBarWidth";
 const DEFAULT_BAR_WIDTH: f32 = 25.;
 /// `CHART_LOADING_INDICATOR_DELAY_MS`.
 const CHART_LOADING_DELAY: Duration = Duration::from_millis(150);
+/// `SEEN_PLAYER_SEARCH_DELAY_MS`.
+const SEEN_PLAYER_SEARCH_DELAY: Duration = Duration::from_millis(250);
+/// `SEEN_PLAYER_SEARCH_LIMIT`.
+const SEEN_PLAYER_SEARCH_LIMIT: i64 = 25;
 
 /// `LoadStatus`.
 #[derive(Clone, Debug, PartialEq)]
@@ -135,6 +143,14 @@ pub struct InstanceHistoryPage {
     query: String,
     target_search: Entity<InputState>,
     target_query: String,
+    /// `seenPlayerQuery`: the picker's text once typing pauses.
+    seen_query: String,
+    /// The players the game log last found (`seenPlayersQuery.data`) and the
+    /// account they belong to.
+    seen_players: (String, Vec<ResolvedUserRow>),
+    seen_generation: u64,
+    /// `pickedSeenPlayer`: the id and name of the row last picked.
+    picked_player: Option<(String, String)>,
     range: RangeState,
     sort_key: SortKey,
     sort_desc: bool,
@@ -184,10 +200,18 @@ pub struct InstanceHistoryPage {
 
     list: ListState,
     list_keys: Vec<String>,
+    /// What the list's scroll position belongs to.
+    list_context: String,
     /// A visit to bring into view once the list has it.
     scroll_to: Option<u64>,
     calendar: Entity<CalendarState>,
     users: UserNames,
+    /// The last game log time the rows were loaded at, and whether newer
+    /// data is there for the next visit.
+    rows_log_ms: f64,
+    stale: bool,
+    /// Records deleted or imported.
+    log_seen: Seen,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -211,7 +235,10 @@ impl InstanceHistoryPage {
         let calendar =
             cx.new(|cx| CalendarState::new(today, 1, today, Selection::Single(None), cx));
         let subscriptions = vec![
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            cx.observe(&session, |page: &mut Self, _, cx| {
+                page.note_newer_log(cx);
+                cx.notify();
+            }),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.query = input.read(cx).value().to_string();
@@ -224,6 +251,7 @@ impl InstanceHistoryPage {
                 |this, input, event: &InputEvent, _, cx| {
                     if matches!(event, InputEvent::Change) {
                         this.target_query = input.read(cx).value().to_string();
+                        this.search_seen_players(cx);
                         cx.notify();
                     }
                 },
@@ -237,6 +265,10 @@ impl InstanceHistoryPage {
             query: String::new(),
             target_search,
             target_query: String::new(),
+            seen_query: String::new(),
+            seen_players: (String::new(), Vec::new()),
+            seen_generation: 0,
+            picked_player: None,
             range: RangeState::none(),
             sort_key: SortKey::Date,
             sort_desc: true,
@@ -269,9 +301,13 @@ impl InstanceHistoryPage {
             show_chart_loading: false,
             list: ListState::new(0, gpui::ListAlignment::Top, px(360.)),
             list_keys: Vec::new(),
+            list_context: String::new(),
             scroll_to: None,
             calendar,
             users: UserNames::default(),
+            rows_log_ms: 0.,
+            stale: false,
+            log_seen: Seen::new(Topic::GameLog),
             _subscriptions: subscriptions,
         };
         page.load_settings(cx);
@@ -300,6 +336,52 @@ impl InstanceHistoryPage {
             self.pending_visit = request.visit.filter(|(location, _)| !location.is_empty());
         }
         cx.notify();
+    }
+
+    // ------------------------------------------------------------ Players
+
+    /// `seenPlayersQuery` (`appSeenPlayersSearch`): players met in the game
+    /// log, searched once the typing pauses. The previous results stay until
+    /// the new ones arrive (`keepPreviousData`).
+    fn search_seen_players(&mut self, cx: &mut Context<Self>) {
+        self.seen_generation += 1;
+        let generation = self.seen_generation;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(SEEN_PLAYER_SEARCH_DELAY)
+                .await;
+            let Ok(Some((backend, owner, query))) = this.update(cx, |s, cx| {
+                if s.seen_generation != generation {
+                    return None;
+                }
+                s.seen_query = s.target_query.trim().to_string();
+                cx.notify();
+                if s.seen_query.is_empty() {
+                    return None;
+                }
+                let session = s.session.read(cx);
+                let owner = session.user_id.trim().to_string();
+                Some((session.backend.clone()?, owner, s.seen_query.clone()))
+            }) else {
+                return;
+            };
+            let rows = backend
+                .call(move |h| {
+                    h.local_data()
+                        .seen_players_search(query, SEEN_PLAYER_SEARCH_LIMIT)
+                        .map_err(|error| tracing::warn!("seen players search failed: {error}"))
+                        .unwrap_or_default()
+                })
+                .await
+                .unwrap_or_default();
+            let _ = this.update(cx, |s, cx| {
+                if s.seen_generation == generation {
+                    s.seen_players = (owner, rows);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     // ------------------------------------------------------------ Settings
@@ -473,6 +555,23 @@ impl InstanceHistoryPage {
         cx.notify();
     }
 
+    /// The web remounts the page, so a visit to it shows the newest
+    /// records: game log data that arrived by the time it was left marks
+    /// the rows stale.
+    fn note_newer_log(&mut self, cx: &mut Context<Self>) {
+        if self.stale
+            || self.rows_key.is_empty()
+            || self.session.read(cx).status.last_game_log_ms == self.rows_log_ms
+        {
+            return;
+        }
+        let route = cx
+            .try_global::<crate::platform::main_window::RouteReader>()
+            .map(|reader| reader.0.clone())
+            .and_then(|read| read(cx));
+        self.stale = route.is_some_and(|route| route != ROUTE);
+    }
+
     // ------------------------------------------------------------ Sync
 
     /// Starts the loads whose keys changed (the web's effects).
@@ -606,6 +705,7 @@ impl InstanceHistoryPage {
     }
 
     fn load_rows(&mut self, key: String, user: String, range: Range, cx: &mut Context<Self>) {
+        self.rows_log_ms = self.session.read(cx).status.last_game_log_ms;
         let Some(backend) = self.session.read(cx).backend.clone() else {
             self.rows_status = Status::Idle;
             return;
@@ -910,6 +1010,8 @@ impl InstanceHistoryPage {
                                 if s.mode == Mode::Day {
                                     s.reload_token += 1;
                                 }
+                                revisions::bump(Topic::GameLog, cx);
+                                s.log_seen.mark();
                                 cx.notify();
                             });
                             toast(
@@ -1112,8 +1214,13 @@ impl InstanceHistoryPage {
 impl Render for InstanceHistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Route params (`navigate_with("instance-history", ..)`), read once.
-        if let Some(params) = crate::route_params::take("instance-history", cx) {
+        if let Some(params) = crate::route_params::take(ROUTE, cx) {
             self.show(Show::from_params(&params), window, cx);
+        }
+        // Shown again after newer records, or records changed elsewhere.
+        let changed = self.log_seen.changed();
+        if std::mem::take(&mut self.stale) || changed {
+            self.refresh(cx);
         }
         self.sync(cx);
         let scope = self.scope(cx);

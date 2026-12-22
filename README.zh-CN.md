@@ -62,7 +62,7 @@ VRCX 的其他功能，VRCX-0 也基本都有。
 
 #### 游戏中
 
-- **Chatbox** — 内置类似 [VRCOSC](https://github.com/VolcanicArts/VRCOSC) 的 Chatbox 功能，无需另开软件：轮播状态和正在播放的歌曲；通过电脑蓝牙直连手环或心率带显示心率；发送的消息可自动翻译
+- **Chatbox** — 内置类似 [VRCOSC](https://github.com/VolcanicArts/VRCOSC) 的 Chatbox 功能，无需另开软件：轮播状态和正在播放的歌曲；通过电脑蓝牙直连手环或心率带显示心率，Apple Watch、Galaxy Watch 等手表也能通过 [Pulsoid](https://pulsoid.net/) 接入（预计 2.38.0 发布）；发送的消息可自动翻译
 - **把世界固定到侧边栏** — 随时查看它的公开房间和好友所在房间，直接加入
 
 #### 桌面
@@ -139,6 +139,7 @@ VRCX-0 支持 Windows、macOS（Apple Silicon 和 Intel）和 Linux。大部分�
 
 - 交流与提问：[Discord](https://discord.gg/fehKP3SVPN)
 - 问题反馈与功能建议：[GitHub Issues](https://github.com/Map1en/VRCX-0/issues)
+- 参与贡献：VRCX-0 由社区一起建设，欢迎修复 bug 和贡献新功能，详见 [CONTRIBUTING.md](CONTRIBUTING.md)
 - 开发博客：[blog.vrcx-0.dev](https://blog.vrcx-0.dev/zh/)
 
 ## 技术架构
@@ -148,8 +149,8 @@ VRCX-0 支持 Windows、macOS（Apple Silicon 和 Intel）和 Linux。大部分�
 - Rust 与界面之间的 IPC 全程有类型约束，TypeScript 绑定由 Rust 自动生成
 - CI 里的架构测试守住分层边界
 - VR 悬浮层原生渲染，同时支持 OpenVR 和 OpenXR
-- 两个解析器也单独发布，供其他 Rust 项目使用：VRChat 日志解析 [vrchat-output-log](https://crates.io/crates/vrchat-output-log)、房间位置（location）解析 [vrchat-location](https://crates.io/crates/vrchat-location)
-  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location)
+- 两个解析器也单独发布，供其他 Rust 项目使用：VRChat 日志解析 [vrchat-output-log](https://crates.io/crates/vrchat-output-log)、房间位置（location）解析 [vrchat-location](https://crates.io/crates/vrchat-location)；日志解析也发布到了 npm，供 Node.js 使用：[vrchat-output-log](https://www.npmjs.com/package/vrchat-output-log)
+  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location) [![vrchat-output-log on npm](https://img.shields.io/npm/v/vrchat-output-log?style=flat&label=npm%20vrchat-output-log&color=4c566a&labelColor=1f2328)](https://www.npmjs.com/package/vrchat-output-log)
 
 完整说明见 [ARCHITECTURE.md](ARCHITECTURE.md)（英文）。
 
@@ -184,7 +185,7 @@ npm run tauri:build -- --no-sign --no-bundle
 
 VRCX-0 采用 GNU General Public License v3.0（GPLv3）授权。
 
-其中 [crates/vrchat-output-log](crates/vrchat-output-log) 下的 `vrchat-output-log` crate 和 [crates/vrchat-location](crates/vrchat-location) 下的 `vrchat-location` crate 单独采用 MIT 或 Apache-2.0 授权。
+其中 [crates/vrchat-output-log](crates/vrchat-output-log) 下的 `vrchat-output-log` crate、[crates/vrchat-location](crates/vrchat-location) 下的 `vrchat-location` crate，以及由 [crates/vrchat-output-log-js](crates/vrchat-output-log-js) 构建的 npm 包 `vrchat-output-log`，单独采用 MIT 或 Apache-2.0 授权。
 
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FMap1en%2FVRCX-0.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FMap1en%2FVRCX-0?ref=badge_large)
 

@@ -795,7 +795,19 @@ impl Render for LineEditor {
             .flex_1()
             .min_w_0()
             .gap(px(4.))
-            .child(area)
+            // A click on something that takes no focus does not blur the
+            // field, so it saves here too; `commit` skips an unchanged draft
+            // and a deleted line.
+            .child(
+                div()
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                        if this.area.read(cx).focus_handle(cx).is_focused(window) {
+                            let draft = this.area.read(cx).value().to_string();
+                            this.commit(draft, cx);
+                        }
+                    }))
+                    .child(area),
+            )
             .child(toolbar)
             .children(formats)
             .into_any_element()

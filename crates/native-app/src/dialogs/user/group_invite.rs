@@ -9,7 +9,7 @@ use vrcx_0_application::social::{UserGroupsOverviewInput, VrchatGroupUserInput};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::{Combobox, ComboboxState, ToastKind};
-use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::parts::{call, footer, header, response_failure};
@@ -324,11 +324,16 @@ impl Render for GroupInviteDialog {
                     .when(self.loading || self.sending, |el| el.opacity(0.5))
                     .child(
                         Combobox::new("user-group-invite-combo", &self.combo)
-                            .width(DIALOG_WIDTH - 32.)
+                            // The dialog narrows with the window.
+                            .width(dialog_width(css_size(window.viewport_size())) - 32.)
                             .empty_text(empty),
                     ),
             )
     }
+}
+
+fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
+    DIALOG_WIDTH.min(f32::from(viewport.width) - 32.)
 }
 
 fn dialog_footer(state: &Entity<GroupInviteDialog>, cx: &App) -> AnyElement {
@@ -365,10 +370,8 @@ pub(crate) fn open(target_id: String, target_label: String, window: &mut Window,
     super::super::host::open(
         DIALOG_ID,
         state,
-        super::super::host::DialogSpec::popover(|viewport| {
-            DIALOG_WIDTH.min(f32::from(viewport.width) - 32.)
-        })
-        .footer(move |_, cx| dialog_footer(&footer_state, cx)),
+        super::super::host::DialogSpec::popover(dialog_width)
+            .footer(move |_, cx| dialog_footer(&footer_state, cx)),
         window,
         cx,
     );

@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, FontWeight, SharedString,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FocusHandle, FontWeight, Global,
+    SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -25,13 +25,14 @@ use vrcx_0_native_kit::sidebar_list::{
 use vrcx_0_native_kit::theme::{radius_lg, text, theme, Palette};
 use vrcx_0_native_kit::virtual_list::VirtualListState;
 
+use crate::confusables::to_search_key;
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::friend_actions::{can_invite_self, friend_ids};
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::image_url;
 use crate::roster::{
-    compare_active_status as compare_active, locale_compare, matches_query,
-    sorted_by as sort_by_prefs, Friend, Kind, Place, Prefs, Roster, Row,
+    locale_compare, matches_query, normalize_query, sorted_active, sorted_by as sort_by_prefs,
+    sorted_offline, Friend, Kind, Place, Prefs, Roster, Row,
 };
 use crate::session::{instance_location_key, Session};
 use crate::sidepanel_groups::launch_entries;
@@ -391,6 +392,50 @@ pub fn visible_tabs(layout: &[TabItem]) -> Vec<TabItem> {
         .collect()
 }
 
+/// The layout last written in this run. Config writes land off the UI, so a
+/// read right after one could still return the older layout.
+struct Written(Vec<TabItem>);
+impl Global for Written {}
+
+/// The layout written since the app started, if any: newer than the config.
+pub fn written_layout(cx: &App) -> Option<Vec<TabItem>> {
+    cx.try_global::<Written>().map(|w| w.0.clone())
+}
+
+/// `saveSidebarTabLayout`: the only way the layout is written.
+pub fn write_layout(session: &Entity<Session>, layout: &[TabItem], cx: &mut App) {
+    let layout = normalize(layout);
+    let json = serialize(&layout);
+    cx.set_global(Written(layout));
+    session.update(cx, |s, cx| s.set_config(vec![(LAYOUT_KEY, json)], cx));
+    // The side panel and the world dialog's pin draw it.
+    cx.refresh_windows();
+}
+
+/// The tab editor's `draft`, opened on `base`, saved over `current`: tabs
+/// added or removed elsewhere meanwhile stay added or removed, and a tab
+/// the editor left alone keeps its current form.
+pub fn merge_layout(base: &[TabItem], draft: &[TabItem], current: &[TabItem]) -> Vec<TabItem> {
+    let find = |layout: &[TabItem], id: &str| layout.iter().find(|i| i.id == id).cloned();
+    let mut merged: Vec<TabItem> = draft
+        .iter()
+        .filter_map(
+            |item| match (find(base, &item.id), find(current, &item.id)) {
+                (Some(_), None) => None,
+                (Some(old), Some(new)) if old == *item => Some(new),
+                _ => Some(item.clone()),
+            },
+        )
+        .collect();
+    let added: Vec<TabItem> = current
+        .iter()
+        .filter(|i| find(base, &i.id).is_none() && find(&merged, &i.id).is_none())
+        .cloned()
+        .collect();
+    merged.extend(added);
+    normalize(&merged)
+}
+
 /// `createFavoriteCollectionTab`.
 pub fn new_favorite_collection(existing: &[TabItem], label: &str) -> TabItem {
     let ids: HashSet<&str> = existing.iter().map(|t| t.id.as_str()).collect();
@@ -528,7 +573,7 @@ pub fn collection_rows<'a>(
     current_location: &str,
 ) -> (Vec<Row>, usize) {
     let ids = collection_ids(sources, roster);
-    let query = query.trim().to_lowercase();
+    let query = normalize_query(query);
     let [online, active, offline] = roster.ordering();
     let (online, active, offline) = (
         keep_ids(online, &ids, &query),
@@ -563,9 +608,8 @@ pub fn collection_rows<'a>(
     };
     let rest = |list: Vec<&'a Friend>| drop_ids(list, &same_ids);
     let online_rows = sorted(rest(online));
-    let mut active_rows = sorted(rest(active));
-    active_rows.sort_by(|a, b| compare_active(a, b));
-    let offline_rows = sorted(rest(offline));
+    let active_rows = sorted_active(rest(active), roster, prefs);
+    let offline_rows = sorted_offline(rest(offline), roster, prefs);
 
     let mut rows = Vec::new();
     let friends = |rows: &mut Vec<Row>, section: &'static str, list: &[&Friend], grouped: bool| {
@@ -913,15 +957,12 @@ fn filter_rooms(rooms: Vec<RoomRow>, query: &str, roster: &Roster) -> Vec<RoomRo
     rooms
         .into_iter()
         .filter(|r| {
-            Place::parse(&r.location)
-                .instance_name
-                .to_lowercase()
-                .contains(query)
+            to_search_key(&Place::parse(&r.location).instance_name).contains(query)
                 || r.friends.iter().any(|id| {
                     roster
                         .friends
                         .get(id)
-                        .is_some_and(|f| f.display_name.to_lowercase().contains(query))
+                        .is_some_and(|f| to_search_key(&f.display_name).contains(query))
                 })
         })
         .collect()
@@ -1051,8 +1092,6 @@ fn room_friends(
     });
     let more = friends.len().saturating_sub(3);
     let trigger = div()
-        .ml_auto()
-        .flex_none()
         .flex()
         .items_center()
         .pl(px(8.))
@@ -1065,13 +1104,17 @@ fn room_friends(
                     .child(format!("+{more}")),
             )
         });
+    // The tooltip's wrapper takes no styles: a box takes the row's free space.
     Some(
-        Tooltip::new(
-            SharedString::from(format!("room-friends-{key}")),
-            trigger,
-            SharedString::from(names),
-        )
-        .into_any_element(),
+        div()
+            .ml_auto()
+            .flex_none()
+            .child(Tooltip::new(
+                SharedString::from(format!("room-friends-{key}")),
+                trigger,
+                SharedString::from(names),
+            ))
+            .into_any_element(),
     )
 }
 
@@ -1291,7 +1334,7 @@ fn room_item(
 
 impl Render for WorldRoomsTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let query = self.filter.read(cx).value().trim().to_lowercase();
+        let query = normalize_query(&self.filter.read(cx).value());
         let slot = self.store.get(&self.world_id, &self.session, cx);
         let rows = {
             let s = self.session.read(cx);
@@ -1373,6 +1416,33 @@ impl Render for WorldRoomsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saving_the_editor_keeps_changes_made_elsewhere() {
+        let rooms = |id: &str| TabItem {
+            id: id.into(),
+            kind: TabKind::WorldRooms {
+                world_id: format!("wrld_{id}"),
+                name: id.into(),
+            },
+            icon: String::new(),
+            visible: true,
+        };
+        let mut base = default_layout();
+        base.push(rooms("old"));
+        // The editor hid Groups; meanwhile `old` was unpinned and `new`
+        // pinned.
+        let mut draft = base.clone();
+        draft[1].visible = false;
+        let mut current = default_layout();
+        current.push(rooms("new"));
+        let merged = merge_layout(&base, &draft, &current);
+        let ids: Vec<&str> = merged.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, [FRIENDS, GROUPS, "new"]);
+        assert!(!merged[1].visible);
+        // Nothing changed elsewhere: the draft as it is.
+        assert_eq!(merge_layout(&base, &draft, &base), draft);
+    }
 
     #[test]
     fn layout_is_normalized_like_the_tsx() {

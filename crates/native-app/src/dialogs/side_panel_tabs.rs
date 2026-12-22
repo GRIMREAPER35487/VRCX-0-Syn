@@ -588,8 +588,12 @@ impl TabsDialog {
                 .child(t("side_panel.settings.custom_tabs.no_favorite_groups", cx))
                 .into_any_element();
         }
-        let (smooth_scroll, smooth_glide) =
-            vrcx_0_native_kit::smooth_scroll::smooth_parts("sources-list", window, cx);
+        let (smooth_scroll, smooth_glide) = vrcx_0_native_kit::smooth_scroll::smooth_parts(
+            // Each tab's list keeps its own position.
+            SharedString::from(format!("sources-list-{id}")),
+            window,
+            cx,
+        );
         let section = |title_key: &str, local: bool| -> Option<AnyElement> {
             let groups: Vec<&Group> = self
                 .groups

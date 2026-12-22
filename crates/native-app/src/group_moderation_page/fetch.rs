@@ -191,6 +191,23 @@ pub async fn fetch_log_types(h: Host, group_id: String) -> Result<Vec<String>, S
         .unwrap_or_default())
 }
 
+/// `STAFF_ROLE_FETCH_LIMIT`.
+const STAFF_ROLE_FETCH_LIMIT: usize = 4;
+
+/// `fetchGroupStaffRows`: the first page of members of each staff role; a
+/// role that fails is left out.
+pub async fn fetch_staff_rows(h: Host, group_id: String, role_ids: Vec<String>) -> Vec<Value> {
+    let mut rows = Vec::new();
+    for role_id in role_ids.into_iter().take(STAFF_ROLE_FETCH_LIMIT) {
+        let page =
+            fetch_member_page(h.clone(), group_id.clone(), String::new(), true, role_id, 0).await;
+        if let Ok(page) = page {
+            rows.extend(page);
+        }
+    }
+    rows
+}
+
 /// The filters of `getAllGroupLogs`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LogFilters {
@@ -198,6 +215,7 @@ pub struct LogFilters {
     pub start_date: String,
     pub end_date: String,
     pub target_ids: Vec<String>,
+    pub actor_ids: Vec<String>,
 }
 
 /// `getAllGroupLogs`: up to 50 pages, rows deduped by id.
@@ -217,6 +235,7 @@ pub async fn fetch_logs(
             "startDate": filters.start_date,
             "endDate": filters.end_date,
             "targetIds": filters.target_ids.join(","),
+            "actorIds": filters.actor_ids.join(","),
         }))
         .map_err(err)?;
         let response = h.groups().logs(input).await.map_err(err)?;

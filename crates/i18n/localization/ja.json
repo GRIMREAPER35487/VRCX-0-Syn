@@ -56,6 +56,9 @@
         "mutual_friends_title": "フレンド同士のつながりを見てみましょう",
         "mutual_friends_description": "共通のフレンドを読み込むと、フレンドリスト内のコミュニティをマップで確認できます。",
         "load_mutual_friends": "共通のフレンドを読み込む",
+        "mutual_friends_sharing_off_title": "共通のフレンドを非公開にしています",
+        "mutual_friends_sharing_off_description": "マップを表示するには、共通のフレンドの公開が必要です。公開すると、ほかのユーザーからもあなたとの共通のフレンドが見えるようになります。",
+        "turn_on_mutual_friends_sharing": "共通のフレンドを公開",
         "gallery_images_title": "画像はまだありません",
         "gallery_images_description": "VRChat にアップロードした画像がここに表示されます。",
         "inventory_title": "インベントリアイテムはまだありません",
@@ -887,6 +890,7 @@
         "confirm": "オンにする",
         "close": "閉じる",
         "turn_off": "ゲーム分離モードを解除",
+        "switch_to_account": "{name} に切り替え",
         "toast_on": "ゲーム分離モードをオンにしました",
         "toast_off": "ゲーム分離モードを解除しました",
         "toast_off_running": "ゲーム分離モードを解除しました · 次のルームから記録を再開します",
@@ -1381,7 +1385,7 @@
                 "display_icon_only": "アイコンのみ",
                 "tab_layout": "タブ",
                 "tab_name": "タブ名",
-                "visible": "表示範囲: 全員",
+                "visible": "表示中",
                 "hide_tab": "タブを非表示",
                 "hide_groups": "グループを非表示",
                 "add_favorite_tab": "お気に入りタブを追加",
@@ -1404,6 +1408,7 @@
         "notification_center": {
             "title": "通知センター",
             "view_more": "さらに表示",
+            "view_history": "通知履歴を見る",
             "mark_all_read": "すべて既読にする",
             "marking_all_read": "既読にしています…",
             "mark_read_failed": "VRChat に同期できませんでした",
@@ -1727,7 +1732,7 @@
                 "delete_game_log_row": "ゲームログ項目を削除しますか？"
             },
             "dynamic": {
-                "no_user_id_was_found_for_value": "{value} のユーザー ID が見つかりません"
+                "no_user_id_was_found_for_value": "{value} のユーザーID が見つかりません"
             }
         },
         "instance_history": {
@@ -1748,7 +1753,8 @@
                 "self": "自分",
                 "date_range": "日付範囲",
                 "start": "開始",
-                "end": "終了"
+                "end": "終了",
+                "last_seen": "最後に会った日：{date}"
             },
             "action": {
                 "open_full": "インスタンス履歴をすべて表示"
@@ -2138,7 +2144,8 @@
                 "decline": "断る",
                 "ignore": "無視",
                 "delete_log": "通知を削除",
-                "decline_with_message": "メッセージを添えて断る"
+                "decline_with_message": "メッセージを添えて断る",
+                "open_moderation": "グループの管理を開く"
             },
             "filters": {
                 "requestInvite": "招待リクエスト",
@@ -2912,10 +2919,10 @@
                 "models_clear": "選択を解除",
                 "models_remove": "{model} を削除",
                 "models_no_matches": "一致するモデルはありません。",
-                "models_manual": "モデル ID を手動で追加",
+                "models_manual": "モデルID を手動で追加",
                 "models_manual_hint": "複数の ID はカンマで区切ります。Enter キーか「追加」で追加できます。そのまま保存しても構いません。",
                 "models_add": "追加",
-                "models_empty": "モデルを検出するか、モデル ID を手動で追加してください。",
+                "models_empty": "モデルを検出するか、モデルID を手動で追加してください。",
                 "unusable": "モデルがないため、このエンドポイントはまだ使えません。",
                 "key_saved": "保存済み",
                 "key_empty": "未設定",
@@ -3078,20 +3085,36 @@
                 "heart_rate": {
                     "title": "心拍数",
                     "connect": "接続",
+                    "source": "取得元",
+                    "source_bluetooth": "Bluetooth",
+                    "source_pulsoid": "Pulsoid",
                     "off": "未接続",
-                    "unavailable": "Bluetoothが見つからないか、オフになっています",
-                    "waiting": "{device}を待っています…",
-                    "connected": "{device}に接続中",
+                    "unavailable": "Bluetooth が見つからないか、オフになっています",
+                    "waiting": "{device} を待っています…",
+                    "connected": "{device} に接続中",
                     "bpm_unit": "bpm",
-                    "no_reading": "{device}に接続中 · 測定値なし",
+                    "no_reading": "{device} に接続中 · 測定値なし",
                     "incompatible": "このデバイスは心拍数に対応していません。もう一度接続すると別のデバイスを選びます",
-                    "permission_denied": "Bluetoothへのアクセスが許可されていません。システム設定で許可してから、もう一度接続してください",
+                    "permission_denied": "Bluetooth へのアクセスが許可されていません。システム設定で許可してから、もう一度接続してください",
+                    "pulsoid_unauthorized": "Pulsoid のログインが無効になりました。ログインし直してください",
                     "device": "心拍計",
-                    "hint": "Chatbox に表示するには、ステータスの行に{variable}を入れてください。",
+                    "hint": "Chatbox に表示するには、ステータスの行に {variable} を入れてください。",
                     "save_failed": "心拍数の設定を保存できませんでした。",
                     "send_parameters": "アバターパラメーターに送信",
                     "send_parameters_hint": "既定では HR・isHRBeat（Pulsoid や BOOTH の多くのプレハブ）と VRCOSC の VRCOSC/Heartrate 系を送信します。「VRChat に送信」がオンのときだけ送ります。",
-                    "devices": "標準のBluetooth心拍計に対応しています。胸ベルト・アームバンド、Garmin、COROS、Huawei、Amazfit、Xiaomi Smart Band 10 など。デバイス側で心拍数のブロードキャストをオンにしてください。同時に1台しかつながらないデバイスでは、スマホのアプリが切断されることがあります。",
+                    "devices": "標準の Bluetooth 心拍計に対応しています。胸ベルト・アームバンド、Garmin、COROS、Huawei、Amazfit、Xiaomi Smart Band 10 など。デバイス側で心拍数のブロードキャストをオンにしてください。同時に1台しかつながらないデバイスでは、スマホのアプリが切断されることがあります。",
+                    "pulsoid_devices": "Pulsoid から心拍数を受け取るので、Apple Watch や Galaxy Watch など Pulsoid アプリが対応するデバイスが使えます。Pulsoid を起動したまま、心拍数を送信し続けてください。",
+                    "pulsoid_account": "Pulsoid アカウント",
+                    "pulsoid_sign_in": "Pulsoid にログイン",
+                    "pulsoid_sign_in_again": "ログインし直す",
+                    "pulsoid_sign_in_hint": "ログインしてブラウザでアクセスを許可すると、自動で心拍数に接続します。",
+                    "pulsoid_signed_in_hint": "ログイン済みです。ログインし直すとアカウントを切り替えられます。",
+                    "pulsoid_signing_in": "ブラウザで開いた Pulsoid のページでアクセスを許可してください…",
+                    "pulsoid_sign_in_denied": "Pulsoid へのアクセスが許可されませんでした",
+                    "pulsoid_sign_in_expired": "Pulsoid のログインがタイムアウトしました。もう一度お試しください",
+                    "pulsoid_sign_in_failed": "Pulsoid にログインできませんでした",
+                    "pulsoid_open_again": "ページをもう一度開く",
+                    "pulsoid_sign_out": "ログアウト",
                     "parameters": {
                         "title": "アバターパラメーター",
                         "description": "心拍数を送るアバターパラメーターを設定します。複数の名前はカンマで区切り、空欄にすると送信しません。",
@@ -3613,6 +3636,8 @@
                         "notification_filters": "デスクトップ通知フィルター",
                         "desktop_notification_while_afk": "AFK 中でもデスクトップに通知",
                         "notification_sound": "通知音",
+                        "queue_ready_sound_follows_notification_sound": "インスタンスキュー準備完了の音を通知音に合わせる",
+                        "queue_ready_sound_follows_notification_sound_description": "オフにすると、インスタンスキュー準備完了の通知では常に専用の音が鳴ります。",
                         "friend_icons": "フレンドのアイコン画像を表示"
                     },
                     "desktop_widget": {
@@ -3706,7 +3731,7 @@
                 "discord_presence": {
                     "header": "Discord でのゲームステータス表示",
                     "enable": "有効化する",
-                    "enable_tooltip": "競合を防ぐため、VRChat 側の Discord Rich Presence を無効化します。",
+                    "enable_tooltip": "競合を防ぐため、VRChat 側の Discord Rich Presence を無効にしてください。",
                     "instance_type_player_count": "インスタンスタイプ",
                     "join_button": "Join ボタン",
                     "join_button_description": "パブリックインスタンスでのみ表示されます。",
@@ -3880,7 +3905,7 @@
                         "description_tooltip": "残念ながら、Windows は PNG メタデータの表示をサポートしていません。表示するには ExifTool や、PNG インスペクター等を使用してください。",
                         "enable": "メタデータを追加する",
                         "modify_filename": "ファイル名を変更",
-                        "modify_filename_tooltip": "ファイルのメタデータに加えて、スクリーンショットのファイル名にもワールド ID を追加します。",
+                        "modify_filename_tooltip": "ファイルのメタデータに加えて、スクリーンショットのファイル名にもワールドID を追加します。",
                         "copy_to_clipboard": "クリップボードにコピー"
                     },
                     "data_directory": {
@@ -4039,7 +4064,7 @@
                 "notifications": "通知",
                 "panel_not_configured": "パネル未設定",
                 "sign_in_before_the_dashboard_can_query_feed_rows": "このダッシュボードでフィードのアクティビティを表示するにはログインしてください",
-                "recent_rows": "最近行",
+                "recent_rows": "最近の行",
                 "type_column_enabled": "タイプ列が有効です",
                 "favorite": "お気に入り",
                 "sign_in_before_the_dashboard_can_query_game_log_rows": "このダッシュボードでゲームログのアクティビティを表示するにはログインしてください",
@@ -4116,7 +4141,7 @@
             "group_roles": {
                 "automatic": "現在のインスタンスのグループ（自動）",
                 "group": "ロールを表示するグループ",
-                "placeholder": "グループを検索、またはグループ ID を入力",
+                "placeholder": "グループを検索、またはグループID を入力",
                 "refresh": "グループロールを更新"
             },
             "success": {
@@ -4738,6 +4763,7 @@
             "run_error_failed": "アプリを起動できませんでした。",
             "stop_locked_steam": "Steam が起動するため VRCX-0 からは閉じられません。",
             "stop_locked_admin": "管理者として実行中のため VRCX-0 からは閉じられません。",
+            "stop_locked_macos_app": "macOS が開くため VRCX-0 からは閉じられません。",
             "remove_app": "アプリを削除",
             "remove_confirm": "{name} をアプリランチャーから削除しますか？",
             "name_required": "名前を入力してください",
@@ -4884,6 +4910,7 @@
                 "instance_age_restricted": "年齢制限あり",
                 "instance_age_restricted_tooltip": "年齢制限のあるインスタンス",
                 "show_mutual_friends": "共通のフレンドを公開",
+                "show_age_verification": "年齢確認を公開",
                 "show_discord_connections": "連携した Discord を公開"
             },
             "groups": {
@@ -5048,6 +5075,7 @@
                 "avatar_cloning_setting_updated": "アバタークローン設定を更新しました",
                 "booping_setting_updated": "つっつき設定を更新しました",
                 "shared_connections_setting_updated": "共通のフレンドの公開設定を更新しました",
+                "age_verification_setting_updated": "年齢確認の公開設定を更新しました",
                 "discord_connections_setting_updated": "Discord 連携の公開設定を更新しました",
                 "report_sent": "通報を送信しました",
                 "profile_details_updated": "プロフィール詳細を更新しました",
@@ -5090,6 +5118,7 @@
                 "failed_to_update_avatar_cloning_setting": "アバタークローン設定を更新できませんでした",
                 "failed_to_update_booping_setting": "つっつき設定を更新できませんでした",
                 "failed_to_update_shared_connections_setting": "共通のフレンドの公開設定を更新できませんでした",
+                "failed_to_update_age_verification_setting": "年齢確認の公開設定を更新できませんでした",
                 "failed_to_update_discord_connections_setting": "Discord 連携の公開設定を更新できませんでした",
                 "failed_to_update_badge": "バッジを更新できませんでした",
                 "failed_to_unfriend_user": "ユーザーのフレンド解除に失敗しました",
@@ -5121,7 +5150,7 @@
                 "send_invite": "招待を送信しますか？",
                 "request_invite": "招待をリクエストしますか？",
                 "send": "送信",
-                "enter_the_vrchat_group_id_to_invite_this_user_to": "このユーザーを招待する VRChat グループ ID を入力してください",
+                "enter_the_vrchat_group_id_to_invite_this_user_to": "このユーザーを招待する VRChat グループID を入力してください",
                 "leave_group": "グループを退出",
                 "leave": "退出",
                 "leave_selected_groups": "選択したグループを退出",
@@ -5215,8 +5244,8 @@
                 "content_violence": "写実的な暴力",
                 "content_adult": "成人向けの言葉やテーマ",
                 "content_sex": "性的なものを思わせる",
-                "pedestals": "台座",
-                "emoji_disabled": "エモジ無効",
+                "pedestals": "ペデスタル",
+                "emoji_disabled": "絵文字無効",
                 "stickers_disabled": "ステッカー無効",
                 "pedestals_disabled": "ペデスタル無効",
                 "prints_disabled": "プリント無効",
@@ -5288,6 +5317,8 @@
                 "copy_vrcx_url": "共有リンクをコピー",
                 "youtube_preview": "YouTube プレビュー動画",
                 "author_tags": "作者タグ",
+                "ai_tags": "AI タグ",
+                "ai_disclosure": "AI 使用についての説明",
                 "players": "プレイヤー数",
                 "favorites": "お気に入り数",
                 "visits": "総参加回数",
@@ -5333,7 +5364,7 @@
             "label": {
                 "access": "アクセス",
                 "world": "ワールド",
-                "role_ids": "ロール ID",
+                "role_ids": "ロールID",
                 "queue_enabled": "キュー有効",
                 "age_gate": "年齢制限",
                 "user_id": "ユーザーID",
@@ -5378,7 +5409,7 @@
                 "world_profile_unavailable": "ワールドプロフィールを取得できません",
                 "unable_to_open_this_instance_in_vrchat": "このインスタンスを VRChat で開けませんでした",
                 "world_cache_location_unavailable": "ワールドキャッシュの場所を利用できません",
-                "group_id_is_required_for_group_instances": "グループインスタンスにはグループ ID が必要です",
+                "group_id_is_required_for_group_instances": "グループインスタンスにはグループID が必要です",
                 "cannot_self_invite_location_is_not_a_concrete_instance": "自分を招待できません: 参加可能なインスタンスにいません",
                 "cannot_open_in_vrchat_location_is_not_a_concrete_instance": "VRChat で開けません: 参加可能なインスタンスにいません",
                 "failed_open_instance_in_vrchat_falling_back_to_self_invite": "VRChat でインスタンスを開けなかったため、自分への招待に切り替えます",
@@ -5396,7 +5427,7 @@
                 "world_deleted": "ワールドを削除しました",
                 "instance_created": "インスタンスを作成しました",
                 "instance_created_and_self_invite_sent": "インスタンスを作成し、自分への招待を送信しました",
-                "instance_url_copied": "インスタンス URL をコピーしました",
+                "instance_url_copied": "インスタンスURL をコピーしました",
                 "world_details_updated": "ワールド詳細を更新しました",
                 "world_image_updated": "ワールド画像を更新しました",
                 "world_description_updated": "ワールド説明を更新しました",
@@ -5753,7 +5784,7 @@
                 "links": "リンク",
                 "name": "グループ名",
                 "id": "グループID",
-                "url": "グループ URL",
+                "url": "グループURL",
                 "id_tooltip": "ID をコピー",
                 "roles": "ロール",
                 "role": "ロール:",
@@ -5902,7 +5933,7 @@
             "modal": {
                 "leave_group": "グループを退出しますか？",
                 "leave": "退出",
-                "enter_the_vrchat_user_id_to_invite": "招待する VRChat ユーザー ID を入力してください",
+                "enter_the_vrchat_user_id_to_invite": "招待する VRChat ユーザーID を入力してください",
                 "delete_group_post": "グループ投稿を削除しますか？",
                 "block_group": "グループをブロックしますか？",
                 "unblock_group": "グループのブロックを解除しますか？",
@@ -5946,7 +5977,7 @@
                     "inactive": "未参加",
                     "requested": "申請中",
                     "invited": "招待済み",
-                    "banned": "BAN済み",
+                    "banned": "BAN 済み",
                     "userblocked": "ブロック中"
                 }
             }
@@ -5966,6 +5997,8 @@
             "pronouns_placeholder": "代名詞を入力してください。"
         },
         "new_instance": {
+            "details": "インスタンスの詳細",
+            "details_empty": "未設定",
             "header": "新しいインスタンス",
             "access_type": "アクセスタイプ",
             "access_type_public": "パブリック",
@@ -6071,7 +6104,7 @@
             },
             "copy": {
                 "vrchat_link": "VRChat リンク",
-                "instance_id": "インスタンス ID",
+                "instance_id": "インスタンスID",
                 "failed": "コピーできませんでした"
             }
         },
@@ -6318,6 +6351,58 @@
             "upload": "画像をアップロード"
         },
         "screenshot_metadata": {
+            "backfill": {
+                "title": "その場にいたプレイヤーを補完",
+                "description": "プレイヤー一覧のない写真に、ローカルのゲーム履歴から一覧を書き込みます。",
+                "progress": "ステップ {current}/{total}",
+                "setup_title": "写真を選ぶ",
+                "setup_description": "撮影時刻でゲーム履歴と照らし合わせます。確定するまでファイルは変更しません。",
+                "folder": "フォルダー",
+                "browse": "参照…",
+                "main": "メインのスクリーンショットフォルダー",
+                "external": "外部フォルダー",
+                "subfolders": "サブフォルダーも含める",
+                "subfolders_hint": "このフォルダー内のフォルダーにある写真もチェックします。",
+                "cloud": "クラウドのフォルダーは処理がとても遅く、ファイルの見落としや途中での中断が起きることがあります。できればローカルのフォルダーを使ってください。",
+                "account": "撮影したアカウント",
+                "author": "撮影者の情報がない写真は、このアカウントで履歴を調べ、このアカウントが撮影したものとして記録します。",
+                "author_single": "撮影者の情報がない写真は、{name} が撮影したものとして記録します。",
+                "none": "使えるローカルアカウントがありません。",
+                "check": "写真をチェック",
+                "checking": "チェック中…",
+                "checking_label": "チェック済み",
+                "review_ready_other": "{count} 枚を補完できます",
+                "review_none": "補完できる写真はありません",
+                "review_checked_other": "{count} 枚をチェックしました。",
+                "skipped": "スキップ",
+                "noHistory": "その時刻のゲーム履歴がない",
+                "missingTime": "撮影時刻がわからない",
+                "hasPlayers": "プレイヤー一覧あり",
+                "unknownAuthor": "この PC にないアカウントで撮影",
+                "unsupported": "PNG 画像ではない",
+                "damaged": "メタデータが壊れているか読み取れない",
+                "historyHint": "撮影時に VRCX が起動していたか、元の VRCX の履歴を取り込んでいる場合にだけ履歴があります。",
+                "privacy": "元の PNG ファイルを書き換えます。ファイルを共有すると、プレイヤー情報も一緒に共有されます。",
+                "write_other": "{count} 枚を補完",
+                "writing_title": "補完中",
+                "writing_description": "1 枚ごとに処理が終わるとすぐ保存します。途中で止めても、補完済みの写真はそのまま残ります。",
+                "writing_label": "処理済み",
+                "stop": "停止",
+                "cancelling": "この写真の処理が終わったら停止します…",
+                "done_title_other": "{count} 枚を補完しました",
+                "done_none": "補完した写真はありません",
+                "done_description": "スクリーンショットライブラリは自動で更新されます。",
+                "failed": "補完できなかった",
+                "remaining": "停止したため未処理",
+                "back": "戻る",
+                "cancel": "キャンセル",
+                "close": "閉じる",
+                "restore_hint": "以前ここで更新した写真: {count}。更新前の状態に完全に戻せます。",
+                "restore": "写真を元に戻す",
+                "restoring": "元に戻した写真",
+                "restore_result": "元に戻した写真: {restored}。戻せなかった写真: {failed}。",
+                "inferred": "履歴から推定"
+            },
             "header": "スクリーンショット",
             "drag": "画像をここにドラッグ",
             "browse": "参照",
@@ -6373,6 +6458,7 @@
             "loading_gallery_description": "インデックス済みのスクリーンショット一覧を読み込んでいます。",
             "gallery_load_failed": "スクリーンショットギャラリーの読み込みに失敗しました",
             "scan_failed": "スクリーンショットライブラリのスキャンに失敗しました",
+            "cache_unavailable": "このプラットフォームではスクリーンショットを読み込めません。",
             "external_directories": {
                 "title": "外部フォルダー",
                 "on_demand_hint": "OneDrive などのクラウドストレージと同期しているフォルダーは、スキャン時に写真がすべてこのコンピューターにダウンロードされます。",
@@ -6680,6 +6766,9 @@
             "filter_type": "種類でフィルタリング",
             "date_range": "期間",
             "clear_user_filter": "ユーザーの絞り込みを解除",
+            "clear_moderator_filter": "モデレーターの絞り込みを解除",
+            "filter_moderator": "モデレーター",
+            "show_moderator_actions": "{value} の操作だけを表示",
             "group_history": "このグループでの履歴を表示",
             "members": "メンバー",
             "bans": "BAN",
@@ -6880,7 +6969,7 @@
             "event_card": {
                 "export_to_calendar": "カレンダーにエクスポート",
                 "download_ics": ".ics ファイルをダウンロード",
-                "copied_event_link": "イベント URL をクリップボードにコピーしました",
+                "copied_event_link": "イベントURL をクリップボードにコピーしました",
                 "untitled_event": "無題のイベント"
             },
             "featured_events": "注目のイベント",
@@ -6946,13 +7035,13 @@
         },
         "open_source": {
             "header": "オープンソースライセンス",
-            "loading": "サードパーティーの通知を読み込んでいます",
-            "unavailable": "サードパーティーの通知を読み込めませんでした。プロダクションのビルドを行い、再生成してください。",
+            "loading": "オープンソースライセンスを読み込んでいます",
+            "unavailable": "オープンソースライセンスを読み込めませんでした。プロダクションのビルドを行い、再生成してください。",
             "search_placeholder": "パッケージ、ライセンス、またはバージョンで検索",
             "notice_location_prefix": "完全なライセンス通知ファイルは、アプリのインストールディレクトリにあります:",
             "open_project": "プロジェクトを開く",
             "open_license_url": "ライセンスURL を開く",
-            "notice_unavailable": "この項目にはローカルのライセンステキストがありません。完全な通知ファイルでこのパッケージのライセンス表記を確認できます。",
+            "notice_unavailable": "この項目にはローカルのライセンステキストがありません。完全なライセンス表記ファイルでこのパッケージのライセンス表記を確認できます。",
             "select_package": "詳細を表示するパッケージを選択",
             "no_results": "一致するパッケージが見つかりません。",
             "no_version": "バージョン不明"
@@ -7342,7 +7431,7 @@
             "message_updated": "招待メッセージが更新されました"
         },
         "launch": {
-            "invalid_path": "無効なパスです。VRChat フォルダまたは launch.exe を指定してください"
+            "invalid_path": "無効なパスです。{{file}} またはそれがあるフォルダを指定してください"
         },
         "gallery": {
             "uploaded": "ギャラリー画像がアップロードされました",
@@ -7563,7 +7652,7 @@
             "type": "種類",
             "user": "ユーザー",
             "group": "グループ",
-            "photo": "画像",
+            "photo": "写真",
             "message": "メッセージ",
             "action": "アクション"
         },
@@ -7687,7 +7776,7 @@
             "desktop_widget_right_click": "最前面表示やクリック透過など",
             "background_mode": "バックグラウンドモード",
             "background_mode_description": "ウィンドウを閉じてバックグラウンドで動作し、メモリ使用量を約10分の1に抑えます。戻したときに一部の画面がリセットされることがあります。",
-            "game_isolation_description": "このPCのゲームに別のアカウントでログインしているときに使います。ローカルのゲームに関するログ・ステータス・自動化との連携を止めます。",
+            "game_isolation_description": "この PC のゲームに別のアカウントでログインしているときに使います。ローカルのゲームに関するログ・ステータス・自動化との連携を止めます。",
             "game_isolation_click": "説明を見てオンにする",
             "game_isolation_right_click": "説明を表示",
             "proxy_click": "プロキシ設定を変更",
@@ -7964,7 +8053,10 @@
                 "select_a_group_title": "グループを選択",
                 "select_a_group_description": "リストからグループを選択して、メンバー・BAN・招待・参加リクエストを管理します。",
                 "moderator_hint": "このグループの管理権限があります",
-                "member_online_count": "メンバー {members} 人・オンライン {online} 人"
+                "member_online_count": "メンバー {members} 人・オンライン {online} 人",
+                "join_request_count": "未対応の参加リクエスト：{value}",
+                "refresh_join_request_counts": "参加リクエスト数を更新",
+                "feedback_hint": "グループの管理の機能の多くは、管理者からの提案をもとに作られています。足りない機能や使いにくい点があれば、ぜひ教えてください。"
             }
         }
     },

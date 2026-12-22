@@ -7,7 +7,7 @@ use gpui::{
     div, prelude::*, AnyElement, Context, Focusable as _, FontWeight, KeyDownEvent, MouseButton,
     SharedString, Window,
 };
-use gpui_component::input::Textarea;
+use gpui_component::input::{Enter, InputState, MoveDown, MoveUp, Textarea};
 use vrcx_0_assistant::PlaybookMode;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
@@ -31,6 +31,15 @@ const MODES: [(PlaybookMode, &str); 3] = [
     ),
     (PlaybookMode::Open, "assistant.settings.playbook_mode_open"),
 ];
+
+/// The next highlighted row of an `n`-row menu, wrapping at both ends.
+fn step_index(index: usize, n: usize, down: bool) -> usize {
+    if down {
+        (index + 1) % n
+    } else {
+        (index + n - 1) % n
+    }
+}
 
 /// The `@query` being typed: where it starts and the text after the `@`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -173,6 +182,38 @@ impl AssistantDialog {
         self.replace_range(caret, end, &format!("{spacer}@"), window, cx);
     }
 
+    /// Moves the mention menu's highlight. `false` when the menu is closed,
+    /// so the field keeps its caret movement.
+    fn step_mention(&mut self, down: bool, cx: &mut Context<Self>) -> bool {
+        let n = self.mention_candidates(cx).len();
+        if n == 0 {
+            return false;
+        }
+        self.mention_index = step_index(self.mention_index, n, down);
+        cx.notify();
+        true
+    }
+
+    /// Picks the highlighted friend. `false` when the menu is closed.
+    fn pick_highlighted_mention(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let candidates = self.mention_candidates(cx);
+        if candidates.is_empty() {
+            return false;
+        }
+        if let Some(friend) = candidates.get(self.mention_index) {
+            self.pick_friend(friend, window, cx);
+        }
+        true
+    }
+
+    /// Whether another of the dialog's text fields has the keyboard.
+    fn other_field_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        let focused =
+            |input: &gpui::Entity<InputState>| input.read(cx).focus_handle(cx).is_focused(window);
+        (self.menu == Some(Menu::Model) && focused(&self.model_search))
+            || self.renaming.as_ref().is_some_and(|r| focused(&r.input))
+    }
+
     /// `submit`.
     pub(super) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.input.read(cx).value().to_string();
@@ -189,7 +230,7 @@ impl AssistantDialog {
     }
 
     /// The composer's key handling, ahead of the field: the mention menu's
-    /// arrows, Enter, Tab and Escape, Escape in the open menus and the title
+    /// Tab and Escape (its arrows and Enter are the field's actions), Escape in the open menus and the title
     /// editor, and `1`-`4` for the follow-up prompts. `true` when handled.
     pub(super) fn handle_key(
         &mut self,
@@ -214,23 +255,7 @@ impl AssistantDialog {
         let candidates = self.mention_candidates(cx);
         if !candidates.is_empty() {
             match key {
-                "down" | "up" => {
-                    let n = candidates.len();
-                    self.mention_index = if key == "down" {
-                        (self.mention_index + 1) % n
-                    } else {
-                        (self.mention_index + n - 1) % n
-                    };
-                    cx.notify();
-                    return true;
-                }
-                "enter" | "tab" if !m.shift => {
-                    if let Some(friend) = candidates.get(self.mention_index) {
-                        let friend = friend.clone();
-                        self.pick_friend(&friend, window, cx);
-                    }
-                    return true;
-                }
+                "tab" if !m.shift => return self.pick_highlighted_mention(window, cx),
                 "escape" => {
                     self.mention_dismissed = self.mention.as_ref().map(|q| q.start);
                     cx.notify();
@@ -241,7 +266,10 @@ impl AssistantDialog {
         }
         if !m.control && !m.platform && !m.alt && !m.shift {
             if let Ok(digit) = key.parse::<usize>() {
-                if digit >= 1 && self.input.read(cx).value().is_empty() {
+                if digit >= 1
+                    && self.input.read(cx).value().is_empty()
+                    && !self.other_field_focused(window, cx)
+                {
                     if let Some((_, text)) = self.follow_up_prompts(cx).into_iter().nth(digit - 1) {
                         self.send(text, window, cx);
                         return true;
@@ -401,6 +429,26 @@ impl AssistantDialog {
                     .px(px(14.))
                     .pt(px(12.))
                     .max_h(px(192.))
+                    // The field consumes these actions before any key
+                    // listener, so the open mention menu takes them first.
+                    .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                        if this.step_mention(false, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                        if this.step_mention(true, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, action: &Enter, window, cx| {
+                        if !action.shift
+                            && !this.input.read(cx).is_composing()
+                            && this.pick_highlighted_mention(window, cx)
+                        {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .child(
                         Textarea::new(&self.input)
                             .w_full()
@@ -839,4 +887,16 @@ fn radio_row(
         .when(selected, |el| {
             el.child(icon("check", 16., p.get("foreground")))
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::step_index;
+
+    #[test]
+    fn mention_highlight_wraps() {
+        assert_eq!(step_index(0, 3, false), 2);
+        assert_eq!(step_index(2, 3, true), 0);
+        assert_eq!(step_index(1, 3, true), 2);
+    }
 }

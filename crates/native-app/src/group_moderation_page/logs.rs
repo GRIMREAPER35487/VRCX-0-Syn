@@ -1,6 +1,7 @@
 //! `GroupModerationLogsPanel.tsx` and `GroupModerationLogsExportDialog.tsx`:
-//! the audit logs of the group with type, date and user filters, a JSON
-//! download and the CSV export.
+//! the audit logs of the group with type, date, moderator and user filters,
+//! a JSON download and the CSV export.
+//! `GroupModerationLogsContextMenu.tsx` is the row menu.
 
 use std::rc::Rc;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
@@ -19,16 +20,16 @@ use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::dates::{to_iso_range_end, to_iso_range_start, DateFilter};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::EmptyVariant;
-use vrcx_0_native_kit::overlay::{DropdownMenu, MenuItem};
+use vrcx_0_native_kit::overlay::{DropdownMenu, MenuEntry, MenuItem};
 use vrcx_0_native_kit::page::{empty_state, loading_state, ToolbarSearch};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
-use super::fetch::{fetch_log_types, fetch_logs, LogFilters};
+use super::fetch::{fetch_log_types, fetch_logs, fetch_staff_rows, LogFilters};
 use super::files::save_json;
 use super::rows::{
     build_audit_log_csv, describe_log_diff, filter_logs, format_log_data, format_log_type_name,
-    log_target_user_id, log_user_name, toggle_log_type, EXPORT_COLUMNS,
+    log_target_user_id, log_user_name, staff_moderators, toggle_log_type, EXPORT_COLUMNS,
 };
 use crate::dialogs::host;
 use crate::entity::actions::{self, copy_text};
@@ -75,6 +76,12 @@ pub struct LogsPanel {
     date_from: String,
     date_to: String,
     target: Option<HistoryUser>,
+    /// The moderator whose actions are shown (`actorUser`).
+    actor: Option<HistoryUser>,
+    staff_role_ids: Vec<String>,
+    /// The group's staff, offered in the moderator filter.
+    moderators: Vec<HistoryUser>,
+    moderators_request: u64,
     search: Entity<InputState>,
     query: String,
     table: Entity<DataTableState<Value>>,
@@ -89,6 +96,7 @@ impl LogsPanel {
         session: Entity<Session>,
         group_id: String,
         group_name: String,
+        staff_role_ids: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -102,7 +110,11 @@ impl LogsPanel {
         );
         let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
         let columns = Self::columns(&session, cx);
-        let table = cx.new(|_| DataTableState::new(columns, Vec::new()));
+        let table = cx.new(|_| {
+            DataTableState::new(columns, Vec::new()).same_row(|a: &Value, b: &Value| {
+                a.get("id").is_some_and(|id| Some(id) == b.get("id"))
+            })
+        });
         table.update(cx, |t, _| t.set_page_size(super::table::DEFAULT_PAGE_SIZE));
         let preferred = super::table::apply_preferred_page_size(&session, vec![table.clone()], cx);
         let store = {
@@ -163,6 +175,10 @@ impl LogsPanel {
             date_from: String::new(),
             date_to: String::new(),
             target: None,
+            actor: None,
+            staff_role_ids,
+            moderators: Vec::new(),
+            moderators_request: 0,
             search,
             query: String::new(),
             table,
@@ -348,6 +364,7 @@ impl LogsPanel {
             start_date: to_iso_range_start(&self.date_from),
             end_date: to_iso_range_end(&self.date_to),
             target_ids: self.target.iter().map(|(id, _)| id.clone()).collect(),
+            actor_ids: self.actor.iter().map(|(id, _)| id.clone()).collect(),
         }
     }
 
@@ -441,8 +458,42 @@ impl LogsPanel {
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active != active {
             self.active = active;
+            if active {
+                // The web's effect depends on `active`: each visit reads
+                // the logs again (a kick or ban elsewhere adds to them).
+                self.loaded = None;
+                self.load_moderators(cx);
+            }
             self.ensure_loaded(cx);
         }
+    }
+
+    /// The staff of the group, read each time the tab is shown.
+    fn load_moderators(&mut self, cx: &mut Context<Self>) {
+        if self.group_id.is_empty() || self.staff_role_ids.is_empty() {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.moderators_request += 1;
+        let request = self.moderators_request;
+        let (group_id, role_ids) = (self.group_id.clone(), self.staff_role_ids.clone());
+        cx.spawn(async move |this, cx| {
+            let Some(rows) = backend
+                .call_async(move |h| async move { fetch_staff_rows(h, group_id, role_ids).await })
+                .await
+            else {
+                return;
+            };
+            let _ = this.update(cx, |panel, cx| {
+                if panel.moderators_request == request {
+                    panel.moderators = staff_moderators(&rows);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The reload token: refetch with the same filters.
@@ -454,6 +505,16 @@ impl LogsPanel {
     /// `setLogsTargetUser`.
     pub fn set_target(&mut self, target: Option<HistoryUser>, cx: &mut Context<Self>) {
         self.target = target;
+        self.ensure_loaded(cx);
+        cx.notify();
+    }
+
+    /// `onActorUserChange`.
+    pub fn set_actor(&mut self, actor: Option<HistoryUser>, cx: &mut Context<Self>) {
+        if self.actor.as_ref().map(|a| &a.0) == actor.as_ref().map(|a| &a.0) {
+            return;
+        }
+        self.actor = actor;
         self.ensure_loaded(cx);
         cx.notify();
     }
@@ -501,6 +562,36 @@ impl LogsPanel {
         menu.into_any_element()
     }
 
+    fn moderator_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut menu = DropdownMenu::new(
+            "gm-logs-moderators",
+            Button::new(
+                "gm-logs-moderators-button",
+                t("dialog.group_member_moderation.filter_moderator", cx),
+            )
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .icon("shield-user")
+            .disabled(self.loading),
+        )
+        .width(224.)
+        .max_height(320.);
+        let selected = self.actor.as_ref().map(|(id, _)| id.as_str());
+        for moderator in &self.moderators {
+            let page = cx.weak_entity();
+            let user = moderator.clone();
+            menu = menu.entry(
+                MenuItem::new(moderator.1.clone())
+                    .checked(selected == Some(moderator.0.as_str()))
+                    .on_select(move |_, cx| {
+                        let user = user.clone();
+                        let _ = page.update(cx, |panel, cx| panel.set_actor(Some(user), cx));
+                    }),
+            );
+        }
+        menu.into_any_element()
+    }
+
     fn open_export(&self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.rows.clone();
         let dialog = cx.new(|_| ExportDialog {
@@ -518,8 +609,8 @@ impl LogsPanel {
 
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
-        let (reload_page, export_page, clear_page, range_page) =
-            (page.clone(), page.clone(), page.clone(), page);
+        let (reload_page, export_page, clear_page, range_page, actor_page) =
+            (page.clone(), page.clone(), page.clone(), page.clone(), page);
         let no_rows = self.rows.is_empty();
         let file = format!("{}_logs.json", self.group_id);
         let rows_for_json = self.rows.clone();
@@ -566,6 +657,22 @@ impl LogsPanel {
                 }),
             )
             .children((!self.types.is_empty()).then(|| self.type_menu(cx)))
+            .children((!self.moderators.is_empty()).then(|| self.moderator_menu(cx)))
+            .children(self.actor.as_ref().map(|(_, name)| {
+                Button::new("gm-logs-actor", short_name(name))
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Sm)
+                    .icon("shield-user")
+                    .icon_end("x")
+                    .disabled(self.loading)
+                    .title(t(
+                        "dialog.group_member_moderation.clear_moderator_filter",
+                        cx,
+                    ))
+                    .on_click(move |_, _, cx| {
+                        let _ = actor_page.update(cx, |panel, cx| panel.set_actor(None, cx));
+                    })
+            }))
             .children(self.target.as_ref().map(|(_, name)| {
                 Button::new("gm-logs-target", name.clone())
                     .variant(ButtonVariant::Secondary)
@@ -626,7 +733,7 @@ impl LogsPanel {
     fn table_view(&self, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.weak_entity();
         let rows_for_menu = self.rows.clone();
-        let (user_page, type_page) = (page.clone(), page);
+        let (user_page, type_page, actor_page) = (page.clone(), page.clone(), page);
         let commands = LogFilterCommands {
             only_user: Some(Rc::new(move |user, _, cx| {
                 let _ = user_page.update(cx, |panel, cx| panel.set_target(Some(user), cx));
@@ -653,7 +760,36 @@ impl LogsPanel {
                     kind,
                     ..Default::default()
                 };
-                log_filter_entries(&target, &commands, cx)
+                let mut entries = log_filter_entries(&target, &commands, cx);
+                let actor_id = field(row, "actorId").trim().to_string();
+                if !actor_id.is_empty() {
+                    let name = field(row, "actorDisplayName").trim();
+                    let name = if name.is_empty() {
+                        actor_id.clone()
+                    } else {
+                        name.to_string()
+                    };
+                    if entries.is_empty() {
+                        entries.push(MenuEntry::Label(t("table.filter_action.label", cx)));
+                    }
+                    let label = t_with(
+                        "dialog.group_member_moderation.show_moderator_actions",
+                        &[("value", name.clone())],
+                        cx,
+                    );
+                    let page = actor_page.clone();
+                    entries.insert(
+                        1,
+                        MenuItem::new(label)
+                            .on_select(move |_, cx| {
+                                let user = (actor_id.clone(), name.clone());
+                                let _ =
+                                    page.update(cx, |panel, cx| panel.set_actor(Some(user), cx));
+                            })
+                            .into(),
+                    );
+                }
+                entries
             })
             .size_full()
             .into_any_element()
@@ -692,6 +828,16 @@ impl Render for LogsPanel {
             .pt(px(16.))
             .child(toolbar)
             .child(div().flex_1().min_h_0().child(body))
+    }
+}
+
+/// The filter chip's `max-w-40 truncate`: a long name cut short.
+fn short_name(name: &str) -> String {
+    const MAX: usize = 24;
+    if name.chars().count() <= MAX {
+        name.to_string()
+    } else {
+        name.chars().take(MAX - 1).chain(['\u{2026}']).collect()
     }
 }
 

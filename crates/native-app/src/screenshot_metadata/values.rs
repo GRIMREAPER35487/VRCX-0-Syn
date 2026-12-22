@@ -312,6 +312,8 @@ pub struct NormalizedMetadata {
     pub author_id: String,
     pub author_name: String,
     pub players: Vec<(String, String)>,
+    /// `inferredFromHistory`: the players came from the game history.
+    pub inferred_from_history: bool,
     pub note: String,
     pub application: String,
 }
@@ -435,6 +437,8 @@ pub fn normalize_metadata(metadata: &Value, extra: &Value) -> NormalizedMetadata
         author_id: field(author, "id"),
         author_name: field(author, "displayName"),
         players,
+        inferred_from_history: source.get("inferredFromHistory").and_then(Value::as_bool)
+            == Some(true),
         note: string_value(source.get("note")),
         application: string_value(source.get("application")),
     }
@@ -1061,6 +1065,18 @@ fn list_target(path: Option<&String>) -> Option<NavTarget> {
     })
 }
 
+/// Where the viewer goes when `deleted` is removed: the next target, else the
+/// previous. Both are `deleted` itself when it was the only search result.
+pub fn neighbor_after_delete(
+    prev: Option<NavTarget>,
+    next: Option<NavTarget>,
+    deleted: &str,
+) -> Option<NavTarget> {
+    next.into_iter()
+        .chain(prev)
+        .find(|target| target.path != deleted)
+}
+
 /// `useScreenshotMetadataNavigation`'s previous and next targets.
 pub fn navigation_targets(
     browse_paths: &[String],
@@ -1113,6 +1129,18 @@ pub fn navigation_targets(
 // ------------------------------------------------------------ Filmstrip
 
 const FILMSTRIP_CHUNK_SIZE: usize = 40;
+/// A thumbnail's width, the gap between two and the strip's side padding.
+pub const FILM_WIDTH: f32 = 100.;
+pub const FILM_GAP: f32 = 6.;
+pub const FILM_PADDING: f32 = 12.;
+
+/// How far the strip of `count` thumbnails scrolls to centre the one at
+/// `index`, as far as its ends allow.
+pub fn centred_offset(index: usize, count: usize, viewport: f32) -> f32 {
+    let left = |index: usize| FILM_PADDING + index as f32 * (FILM_WIDTH + FILM_GAP);
+    let end = left(count) - FILM_GAP + FILM_PADDING;
+    (left(index) + (FILM_WIDTH - viewport) / 2.).clamp(0., (end - viewport).max(0.))
+}
 
 /// `resolveFilmstripWindow`: the chunk of the current image and the ones
 /// around it.

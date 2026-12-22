@@ -179,7 +179,9 @@ pub fn activity_chart(spec: ChartSpec, cx: &mut App) -> AnyElement {
         let target = row.clone();
         let bar = div()
             .id(SharedString::from(format!("ih-bar-{index}")))
-            .size_full()
+            .w_full()
+            // The tooltip's wrapper has no height for `h_full` to resolve.
+            .h(px(spec.bar_width))
             .rounded(px(3.))
             .bg(color)
             .cursor_pointer()

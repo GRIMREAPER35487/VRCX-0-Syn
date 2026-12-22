@@ -444,6 +444,16 @@ fn navigates_within_search_and_browse_lists() {
 }
 
 #[test]
+fn centres_the_current_thumbnail() {
+    assert_eq!(centred_offset(0, 40, 800.), 0.);
+    // 12 + 20 * 106 + 50 is the middle of the 21st thumbnail.
+    assert_eq!(centred_offset(20, 40, 800.), 2182. - 400.);
+    // The strip is 12 + 40 * 106 - 6 + 12 wide.
+    assert_eq!(centred_offset(39, 40, 800.), 4258. - 800.);
+    assert_eq!(centred_offset(1, 2, 800.), 0.);
+}
+
+#[test]
 fn windows_the_filmstrip() {
     assert_eq!(filmstrip_window(0, 10), (0, 10));
     assert_eq!(filmstrip_window(100, 500), (40, 160));
@@ -575,4 +585,23 @@ fn finds_the_external_folder_of_a_path() {
     let active = active_external_directories(&all);
     assert_eq!(active.len(), 1);
     assert_eq!(active[0].path, "F:\\");
+}
+
+#[test]
+fn marks_players_inferred_from_history() {
+    let m = normalize_metadata(&json!({ "inferredFromHistory": true }), &json!({}));
+    assert!(m.inferred_from_history);
+    let m = normalize_metadata(&json!({ "inferredFromHistory": "true" }), &json!({}));
+    assert!(!m.inferred_from_history);
+}
+
+#[test]
+fn deleting_the_only_search_result_has_no_neighbor_to_open() {
+    let only = ["a".to_string()];
+    let (prev, next) = navigation_targets(&[], false, None, false, &only, "a");
+    assert_eq!(neighbor_after_delete(prev, next, "a"), None);
+    let two = ["a".to_string(), "b".to_string()];
+    let (prev, next) = navigation_targets(&[], false, None, false, &two, "b");
+    let neighbor = neighbor_after_delete(prev, next, "b");
+    assert_eq!(neighbor.map(|t| t.path).as_deref(), Some("a"));
 }

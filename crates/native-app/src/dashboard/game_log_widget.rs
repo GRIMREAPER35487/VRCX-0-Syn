@@ -17,6 +17,7 @@ use super::widget::{self, filter_strings, Updater};
 use crate::entity::actions;
 use crate::entity::location::Location;
 use crate::entity::user::affinity_badge;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// `GAME_LOG_WIDGET_MAX_ROWS`.
@@ -63,6 +64,8 @@ pub struct GameLogWidget {
     last_log_ms: f64,
     live_pending: bool,
     request: u64,
+    /// Records deleted or imported.
+    log_seen: Seen,
     _session: Subscription,
 }
 
@@ -144,6 +147,7 @@ impl GameLogWidget {
             last_log_ms,
             live_pending: false,
             request: 0,
+            log_seen: Seen::new(Topic::GameLog),
             _session: sub,
         };
         widget.on_session(cx);
@@ -488,6 +492,9 @@ fn entry_content(
 
 impl Render for GameLogWidget {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.log_seen.changed() {
+            self.reload(cx);
+        }
         let id = self.id.to_string();
         let user_ready = !self.session.read(cx).user_id.is_empty();
         let show_detail = show_detail(&self.config);

@@ -4,10 +4,13 @@
 //! `VRCX_avatarRemoteDatabaseProviderList` (a JSON string array) and
 //! `VRCX_avatarRemoteDatabaseProvider` (the selected provider).
 //!
-//! [`AvatarProviderModel`] is the shared state: the Integrations tab's
-//! "Remote database" card and this dialog both read and write it.
+//! [`AvatarProviderModel`] is the shared state: the Search page, the
+//! Integrations tab's "Remote database" card and this dialog all read and
+//! write the one instance [`AvatarProviderModel::shared`] returns.
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
+use gpui::{
+    div, prelude::*, AnyElement, App, Context, Entity, EntityId, Global, Subscription, Window,
+};
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::json;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
@@ -20,6 +23,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 use super::host;
 use super::settings_integration_ui::{field, footer, header, width_lg};
 use crate::entity::actions::toast;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "settings-avatar-provider";
@@ -66,7 +70,29 @@ pub struct AvatarProviderModel {
     pub selected: String,
 }
 
+/// The session's model.
+struct Shared(EntityId, Entity<AvatarProviderModel>);
+
+impl Global for Shared {}
+
 impl AvatarProviderModel {
+    /// The one model of `session`, created on first use.
+    pub fn shared(session: Entity<Session>, cx: &mut App) -> Entity<Self> {
+        if let Some(Shared(id, model)) = cx.try_global::<Shared>() {
+            if *id == session.entity_id() {
+                return model.clone();
+            }
+        }
+        let id = session.entity_id();
+        // Without a backend nothing can be loaded: do not keep that one.
+        let loads = session.read(cx).backend.is_some();
+        let model = cx.new(|cx| Self::new(session, cx));
+        if loads {
+            cx.set_global(Shared(id, model.clone()));
+        }
+        model
+    }
+
     /// Creates the model with the repository's defaults and loads the stored
     /// config (`getConfig`).
     pub fn new(session: Entity<Session>, cx: &mut Context<Self>) -> Self {
@@ -169,6 +195,7 @@ impl AvatarProviderModel {
         self.enabled = enabled;
         self.providers = providers;
         self.selected = selected;
+        revisions::bump(Topic::AvatarProviders, cx);
         cx.notify();
         Ok(())
     }
@@ -182,8 +209,16 @@ impl AvatarProviderModel {
     }
 }
 
+/// Whether closing has something to save: a field edited but not committed
+/// by blur, or an entry the list would not keep.
+fn unsaved_on_close(edited: bool, providers: &[String]) -> bool {
+    edited || normalize_providers(providers) != providers
+}
+
 struct AvatarDialog {
     model: Entity<AvatarProviderModel>,
+    /// A field changed since the last save.
+    edited: bool,
     inputs: Vec<Entity<InputState>>,
     _model_watch: Subscription,
     _input_subscriptions: Vec<Subscription>,
@@ -196,6 +231,7 @@ pub fn open(model: &Entity<AvatarProviderModel>, window: &mut Window, cx: &mut A
         let watch = cx.observe(&model, |_, _, cx| cx.notify());
         let mut dialog = AvatarDialog {
             model,
+            edited: false,
             inputs: Vec::new(),
             _model_watch: watch,
             _input_subscriptions: Vec::new(),
@@ -203,23 +239,23 @@ pub fn open(model: &Entity<AvatarProviderModel>, window: &mut Window, cx: &mut A
         dialog.rebuild(window, cx);
         dialog
     });
-    host::open(
-        DIALOG,
-        dialog,
-        host::DialogSpec::popover(width_lg).footer(move |_, cx| {
-            footer(
-                vec![
-                    Button::new("avatar-provider-ok", t("dialog.alertdialog.ok", cx))
-                        .variant(ButtonVariant::Outline)
-                        .on_click(|_, window, cx| host::close(DIALOG, window, cx))
-                        .into_any_element(),
-                ],
-                cx,
-            )
-        }),
-        window,
-        cx,
-    );
+    let mut spec = host::DialogSpec::popover(width_lg).footer(move |_, cx| {
+        footer(
+            vec![
+                Button::new("avatar-provider-ok", t("dialog.alertdialog.ok", cx))
+                    .variant(ButtonVariant::Outline)
+                    .on_click(|_, window, cx| host::close(DIALOG, window, cx))
+                    .into_any_element(),
+            ],
+            cx,
+        )
+    });
+    // A dialog closed with the field still focused gets no blur.
+    let closing = dialog.clone();
+    spec.on_close = Some(Box::new(move |_, cx| {
+        closing.update(cx, |dialog, cx| dialog.save_on_close(cx));
+    }));
+    host::open(DIALOG, dialog, spec, window, cx);
 }
 
 impl AvatarDialog {
@@ -237,6 +273,7 @@ impl AvatarDialog {
                     // `updateAvatarProvider`.
                     InputEvent::Change => {
                         let text = input.read(cx).value().to_string();
+                        this.edited = true;
                         this.model.update(cx, |m, _| {
                             if let Some(p) = m.providers.get_mut(index) {
                                 *p = text;
@@ -266,6 +303,7 @@ impl AvatarDialog {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.edited = false;
         let result = self
             .model
             .update(cx, |m, cx| m.save(enabled, &providers, cx));
@@ -279,6 +317,24 @@ impl AvatarDialog {
             .collect();
         if shown != self.model.read(cx).providers {
             self.rebuild(window, cx);
+        }
+    }
+
+    /// The save a blur would have made.
+    fn save_on_close(&mut self, cx: &mut Context<Self>) {
+        let (providers, enabled) = {
+            let m = self.model.read(cx);
+            (m.providers.clone(), m.enabled)
+        };
+        if !unsaved_on_close(std::mem::take(&mut self.edited), &providers) {
+            return;
+        }
+        let enabled = enabled && providers.iter().any(|p| !p.trim().is_empty());
+        let result = self
+            .model
+            .update(cx, |m, cx| m.save(enabled, &providers, cx));
+        if let Err(message) = result {
+            toast(ToastKind::Error, message, cx);
         }
     }
 
@@ -420,5 +476,18 @@ impl Render for AvatarDialog {
                 ),
                 cx,
             ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closing_saves_only_what_blur_would_have_changed() {
+        let stored = vec![DEFAULT_PROVIDER.to_string()];
+        assert!(!unsaved_on_close(false, &stored));
+        assert!(unsaved_on_close(true, &stored));
+        assert!(unsaved_on_close(false, &[String::new()]));
     }
 }

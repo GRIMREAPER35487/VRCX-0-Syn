@@ -806,7 +806,8 @@ impl NotificationsTab {
         let w = format!("{P}webhook.");
         let enabled = p.bool("webhookEnabled", cx);
         let controls = enabled || p.bool("webhookAuthEventsEnabled", cx);
-        let url_set = !p.string("webhookUrl", cx).trim().is_empty();
+        // The field's text, so the test is available before Enter or blur.
+        let url_set = !self.webhook_url.read(cx).value().trim().is_empty();
 
         let url_row = Row::new(
             p,
@@ -876,7 +877,11 @@ impl NotificationsTab {
                 .variant(ButtonVariant::Outline)
                 .disabled(!controls || !url_set)
                 .on_click(move |_, _, cx| {
-                    let _ = this.update(cx, |t, cx| t.send_test_webhook(cx));
+                    let _ = this.update(cx, |t, cx| {
+                        let url = t.webhook_url.read(cx).value().to_string();
+                        t.prefs.set_string("webhookUrl", &url, cx);
+                        t.send_test_webhook(cx)
+                    });
                 }),
             )
         };

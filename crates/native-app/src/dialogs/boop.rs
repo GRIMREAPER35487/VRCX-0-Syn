@@ -951,15 +951,17 @@ fn footer(state: &Entity<BoopDialog>, cx: &App) -> impl IntoElement {
     let send_state = state.clone();
     crate::dialogs::chrome::band(cx)
         .child(
-            // `navigate('/tools/inventory')` has no hook in the native shell
-            // yet, so this only closes the dialog.
+            // `closeDialog(); navigate('/tools/inventory')`.
             Button::new(
                 "boop-emoji-manager",
                 t("dialog.boop_dialog.emoji_manager", cx),
             )
             .variant(ButtonVariant::Outline)
             .disabled(sending)
-            .on_click(|_, window, cx| super::host::close(DIALOG_ID, window, cx)),
+            .on_click(|_, window, cx| {
+                super::host::close(DIALOG_ID, window, cx);
+                crate::entity::actions::navigate("tool-inventory".to_string(), window, cx);
+            }),
         )
         .child(div().flex_1())
         .child(

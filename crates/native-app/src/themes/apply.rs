@@ -817,6 +817,8 @@ struct ThemeRuntime {
     wallpaper_mode: Option<Mode>,
     /// A re-evaluation is queued ([`sync_viewport`]).
     sync_pending: bool,
+    /// The window whose appearance is observed ([`sync_viewport`]).
+    watched_window: Option<gpui::WindowId>,
 }
 
 impl Global for ThemeRuntime {}
@@ -853,6 +855,23 @@ fn resolve_mode(pref: &str, cx: &App) -> Mode {
             _ => Mode::Dark,
         },
     }
+}
+
+/// Whether a saved `ThemeMode` takes the OS appearance.
+fn follows_os(pref: &str) -> bool {
+    !matches!(pref, "dark" | "midnight" | "light")
+}
+
+/// The OS switched light/dark: applies it while the saved mode is `system`
+/// and nothing forces a mode.
+fn on_os_appearance(cx: &mut App) {
+    let rt = cx.global::<ThemeRuntime>();
+    if !rt.loaded || rt.forced.is_some() || !follows_os(&rt.mode_pref) {
+        return;
+    }
+    let mode = resolve_mode(&rt.mode_pref, cx);
+    set_mode(mode, None, cx);
+    cx.refresh_windows();
 }
 
 /// Starts following the session: loads the saved appearance once the
@@ -1087,6 +1106,12 @@ fn sync_viewport(window: &Window, cx: &mut App) {
     if !cx.has_global::<ThemeRuntime>() {
         return;
     }
+    let id = window.window_handle().window_id();
+    if cx.global_mut::<ThemeRuntime>().watched_window.replace(id) != Some(id) {
+        window
+            .observe_window_appearance(|_, cx| on_os_appearance(cx))
+            .detach();
+    }
     let viewport = view_css(window);
     let mode = theme(cx).mode;
     let os_dark = matches!(
@@ -1181,11 +1206,41 @@ pub fn set_decoration(url: &str, cx: &mut App) {
     update_and_apply(cx, |rt| rt.decoration = url.trim().to_string());
 }
 
-/// The saved `ThemeMode` changed (the mode itself is the caller's to set
-/// unless [`mode_forced`]).
-pub fn set_theme_mode(mode: &str, cx: &mut App) {
+/// `setThemeModePreference`: stores `ThemeMode` / `lastDarkTheme` and the
+/// kit's mode follows (the OS appearance for `system`). A community theme
+/// that owns the mode leaves everything as is.
+pub fn set_theme_mode(
+    mode: &str,
+    session: &gpui::Entity<Session>,
+    window: &mut Window,
+    cx: &mut App,
+) {
     ensure(cx);
+    let safe = crate::dialogs::shortcuts::theme_safe_mode(cx);
+    let community_owns_mode = !safe
+        && community_input(&cx.global::<ThemeRuntime>().community).is_some_and(|c| c.controls_mode);
+    if community_owns_mode {
+        return;
+    }
     cx.global_mut::<ThemeRuntime>().mode_pref = mode.to_string();
+    let mut entries = vec![(CONFIG_THEME_MODE, mode.to_string())];
+    if mode != "system" && mode != "light" {
+        entries.push(("lastDarkTheme", mode.to_string()));
+    }
+    session.update(cx, |s, cx| s.set_config(entries, cx));
+    // A background image fixes dark: the saved mode comes back with it.
+    if !mode_forced(cx) {
+        let resolved = resolve_mode(mode, cx);
+        set_mode(resolved, Some(window), cx);
+    }
+    cx.refresh_windows();
+}
+
+/// The saved `ThemeMode`, once it is known.
+pub fn saved_mode(cx: &App) -> Option<&str> {
+    cx.try_global::<ThemeRuntime>()
+        .map(|rt| rt.mode_pref.as_str())
+        .filter(|mode| !mode.is_empty())
 }
 
 /// A community theme or the background image fixes light/dark right now.
@@ -1460,6 +1515,15 @@ pub fn frost_layer(
 mod tests {
     use super::super::css::{cascade, Col};
     use super::*;
+
+    #[test]
+    fn only_the_system_mode_follows_the_os() {
+        assert!(follows_os("system"));
+        assert!(follows_os(""));
+        assert!(!follows_os("light"));
+        assert!(!follows_os("dark"));
+        assert!(!follows_os("midnight"));
+    }
     use serde_json::json;
     use vrcx_0_native_kit::theme::KitTheme;
 

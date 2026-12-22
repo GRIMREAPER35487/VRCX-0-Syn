@@ -12,12 +12,14 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem, Tooltip};
 use vrcx_0_native_kit::page::{empty_state, toolbar_icon_button};
-use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::results::loading_empty;
-use super::values::{filmstrip_window, format_bytes};
+use super::values::{
+    centred_offset, filmstrip_window, format_bytes, FILM_GAP, FILM_PADDING, FILM_WIDTH,
+};
 use super::{ScreenshotMetadataPage, Thumb};
 use crate::entity::actions::{open_user, open_world, WorldTarget};
 use crate::entity::json::is_vrc_plus;
@@ -451,13 +453,28 @@ impl ScreenshotMetadataPage {
         }
         let p = theme(cx).palette().clone();
         let (start, end) = filmstrip_window(index, images.len());
-        let handle = window
-            .use_keyed_state("screenshot-filmstrip-scroll", cx, |_, _| {
-                ScrollHandle::new()
-            })
-            .read(cx)
-            .clone();
-        let mut row = div().flex().gap(px(6.)).px(px(12.)).py(px(8.));
+        let state = window.use_keyed_state("screenshot-filmstrip-scroll", cx, |_, _| {
+            (ScrollHandle::new(), None::<(String, usize)>)
+        });
+        // `scrollIntoView` when the current screenshot changes, and only then,
+        // so the wheel can scroll away from it.
+        let shown = Some((current.clone(), start));
+        let handle = state.update(cx, |(handle, scrolled), _| {
+            let viewport = handle.bounds().size.width;
+            if *scrolled != shown {
+                if viewport > px(0.) {
+                    // `inline: 'center'`.
+                    let x = centred_offset(index - start, end - start, css(viewport));
+                    handle.set_offset(point(px(-x), px(0.)));
+                    *scrolled = shown;
+                } else {
+                    // Not laid out yet: centred on the next frame.
+                    window.request_animation_frame();
+                }
+            }
+            handle.clone()
+        });
+        let mut thumbnails = Vec::with_capacity(end - start);
         for image in &images[start..end] {
             self.request_thumbnail(&image.path, cx);
             let is_current = image.path == current;
@@ -474,12 +491,12 @@ impl ScreenshotMetadataPage {
                 .clone()
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| image.file_name.clone());
-            row = row.child(Tooltip::new(
+            thumbnails.push(Tooltip::new(
                 SharedString::from(format!("filmstrip-tip-{}", image.path)),
                 div()
                     .id(SharedString::from(format!("filmstrip-{}", image.path)))
                     .flex_none()
-                    .w(px(100.))
+                    .w(px(FILM_WIDTH))
                     .h(px(56.))
                     .overflow_hidden()
                     .rounded(radius_md())
@@ -504,6 +521,10 @@ impl ScreenshotMetadataPage {
             div()
                 .id("screenshot-filmstrip")
                 .flex_none()
+                .flex()
+                .gap(px(FILM_GAP))
+                .px(px(FILM_PADDING))
+                .py(px(8.))
                 .overflow_x_scroll()
                 .track_scroll(&handle)
                 .on_scroll(move |event, _, cx| {
@@ -516,7 +537,7 @@ impl ScreenshotMetadataPage {
                         cx.stop_propagation();
                     }
                 })
-                .child(row)
+                .children(thumbnails)
                 .into_any_element(),
         )
     }
@@ -583,6 +604,7 @@ impl ScreenshotMetadataPage {
                     .overflow_hidden()
                     .child(
                         Button::new("screenshot-detail-world", world_name)
+                            .truncate()
                             .variant(ButtonVariant::Link)
                             .size(ButtonSize::Sm)
                             .icon("globe")
@@ -619,6 +641,7 @@ impl ScreenshotMetadataPage {
                     },
                 );
                 Button::new("screenshot-detail-author", name.clone())
+                    .truncate()
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
                     .icon("camera")
@@ -674,6 +697,14 @@ impl ScreenshotMetadataPage {
                 .flex()
                 .flex_col()
                 .gap(px(20.))
+                .when(m.inferred_from_history, |col| {
+                    col.child(
+                        div()
+                            .text_size(px(text::XS))
+                            .text_color(muted)
+                            .child(t("dialog.screenshot_metadata.backfill.inferred", cx)),
+                    )
+                })
                 .child(
                     section()
                         .child(heading(

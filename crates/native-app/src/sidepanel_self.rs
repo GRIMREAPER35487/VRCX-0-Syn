@@ -165,6 +165,7 @@ impl SelfHeader {
                         input.update(cx, |s, cx| s.set_value(cut, window, cx));
                     }
                 }
+                InputEvent::PressEnter { .. } if input.read(cx).is_composing() => {}
                 InputEvent::PressEnter { .. } => this.commit(cx),
                 InputEvent::Focus => {
                     if let Some(edit) = this.edit.as_mut() {
@@ -442,6 +443,23 @@ fn activate(session: &Entity<Session>, account: &Account, window: &mut Window, c
         }
     })
     .detach();
+}
+
+/// `activateSavedAccount` for a saved account known by its id, offered only
+/// when its password is saved (`GameIsolationToggle`'s switch button).
+pub(crate) fn activate_saved_account(
+    session: &Entity<Session>,
+    user_id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let account = Account {
+        id: user_id.to_string(),
+        name: String::new(),
+        username: String::new(),
+        has_login_credentials: true,
+    };
+    activate(session, &account, window, cx);
 }
 
 /// `requestPrivacyLock`: engages the lock when a password is set, else

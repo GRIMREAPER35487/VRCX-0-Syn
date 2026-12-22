@@ -31,6 +31,7 @@ use super::TabEnv;
 use crate::dialogs::settings_llm_endpoints::{self, assistant_call};
 use crate::dialogs::settings_mcp_connect::{self, mcp_call};
 use crate::entity::actions::toast;
+use crate::revisions::{Seen, Topic};
 
 const MCP: &str = "view.settings.integrations.mcp_server";
 
@@ -99,6 +100,8 @@ struct AiTab {
     endpoints: Vec<LlmEndpointDto>,
     /// `endpointsLoaded`.
     loaded: bool,
+    /// The endpoints are also edited from Tools and the translation dialog.
+    endpoints_seen: Seen,
     selection: AssistantRuntimeSelection,
     follow_proxy: bool,
     proxy_busy: bool,
@@ -163,6 +166,7 @@ impl AiTab {
             prefs,
             endpoints: Vec::new(),
             loaded: false,
+            endpoints_seen: Seen::new(Topic::LlmEndpoints),
             selection: AssistantRuntimeSelection::default(),
             follow_proxy: true,
             proxy_busy: false,
@@ -294,10 +298,14 @@ impl AiTab {
                     .map_err(|e| e.to_string())
             })
             .await;
-            let _ = this.update_in(cx, |this, _, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 match result {
                     Ok(selection) => this.selection = selection,
-                    Err(error) => toast(ToastKind::Error, error, cx),
+                    Err(error) => {
+                        toast(ToastKind::Error, error, cx);
+                        // Put the stored selection back.
+                        this.load(window, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -465,7 +473,10 @@ fn outline_button(id: &'static str, label: impl Into<gpui::SharedString>) -> But
 }
 
 impl Render for AiTab {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.endpoints_seen.changed() {
+            self.load(window, cx);
+        }
         let prefs = &self.prefs;
         let tab: WeakEntity<Self> = cx.entity().downgrade();
         let muted = theme(cx).palette().get("muted-foreground");

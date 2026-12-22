@@ -30,11 +30,13 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
+use crate::confusables::to_search_key;
 use crate::entity::actions;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs;
 use crate::entity::text::TimestampText;
 use crate::feed::table_store::TableStore;
+use crate::revisions::{self, ConfigSeen, Seen, Topic};
 use crate::session::Session;
 
 /// `moderationTypes` (`shared/constants/moderation.ts`).
@@ -119,12 +121,12 @@ impl ModerationRow {
 
 /// `matchesModerationSearch`.
 fn matches_search(row: &ModerationRow, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
+    let query = to_search_key(query.trim());
     if query.is_empty() {
         return true;
     }
-    row.source_display_name.to_lowercase().contains(&query)
-        || row.target_display_name.to_lowercase().contains(&query)
+    to_search_key(&row.source_display_name).contains(&query)
+        || to_search_key(&row.target_display_name).contains(&query)
 }
 
 /// `normalizeModerationSelectedTypes`.
@@ -221,6 +223,11 @@ pub struct ModerationPage {
     deleting: Rc<RefCell<String>>,
     /// The saved column layout and sorting (`readModerationPersistedState`).
     store: TableStore,
+    /// Writes of the types and the layout by the other instance of this
+    /// page.
+    config_seen: ConfigSeen,
+    /// Blocks, mutes and the like changed elsewhere.
+    moderation_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -233,12 +240,14 @@ impl ModerationPage {
             DataTableState::new(columns, Vec::new())
                 .sort_by("created", true)
                 .order_lock(false)
+                .same_row(|a, b| a.id == b.id)
         });
         let store = TableStore::new(TABLE_ID, &SORT_IDS, table.read(cx));
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.observe(&table, |page, table, cx| {
                 page.store.changed(&table, &page.session, cx);
+                page.config_seen.mark();
                 cx.notify()
             }),
             cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
@@ -252,6 +261,7 @@ impl ModerationPage {
                 }
             }),
         ];
+        let config_seen = store.seen(&[TYPE_FILTERS_KEY]);
         let mut page = Self {
             session,
             search,
@@ -266,6 +276,8 @@ impl ModerationPage {
             query: String::new(),
             deleting,
             store,
+            config_seen,
+            moderation_seen: Seen::new(Topic::Moderation),
             _subs: subs,
         };
         page.on_session(cx);
@@ -467,13 +479,14 @@ impl ModerationPage {
         .detach();
     }
 
-    fn save_types(&self, cx: &mut Context<Self>) {
+    fn save_types(&mut self, cx: &mut Context<Self>) {
         if !self.filters_ready {
             return;
         }
         let json = serde_json::to_string(&self.selected_types).unwrap_or_else(|_| "[]".into());
         self.session
             .update(cx, |s, cx| s.set_config(vec![(TYPE_FILTERS_KEY, json)], cx));
+        self.config_seen.mark();
     }
 
     /// `toggle` of `ModerationTypeFilterDropdown`.
@@ -632,10 +645,20 @@ impl ModerationPage {
                         .moderation_update(input)
                         .await
                         .map_err(|e| e.to_string())?;
-                    refresh_rows(&h, user, ep).await
+                    Ok::<_, String>(refresh_rows(&h, user, ep).await)
                 })
                 .await;
+            // The delete went through, whether or not the rows read back.
+            let deleted = matches!(result, Some(Ok(_)));
+            let result = result.map(|r| r.and_then(std::convert::identity));
             let _ = this.update(cx, |page, cx| {
+                if deleted {
+                    revisions::bump(Topic::Moderation, cx);
+                    // The rows below are read after the delete.
+                    if matches!(result, Some(Ok(_))) {
+                        page.moderation_seen.mark();
+                    }
+                }
                 {
                     let mut deleting = page.deleting.borrow_mut();
                     if *deleting == key {
@@ -844,6 +867,12 @@ impl ModerationPage {
 
 impl Render for ModerationPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.filters_ready && self.config_seen.changed() {
+            self.read_saved_state(cx);
+        }
+        if self.moderation_seen.changed() && self.loaded_for.is_some() {
+            self.refresh(cx);
+        }
         let toolbar = self.toolbar(cx);
         let is_loading = self.load == Load::Running && self.rows.is_empty();
         let is_error = self.load == Load::Error && self.rows.is_empty();

@@ -41,6 +41,7 @@ use vrcx_0_native_kit::theme::{radius_md, radius_sm, text, theme};
 use vrcx_0_native_kit::tile::TileShell;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
+use crate::confusables::to_search_key;
 use crate::entity::actions::{self, toast};
 use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
@@ -57,6 +58,11 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 /// the page reloads its collections when it is next drawn.
 pub fn notify_changed() {
     REVISION.fetch_add(1, Ordering::AcqRel);
+}
+
+/// How often the collections changed, for other views that list them.
+pub(crate) fn revision() -> u64 {
+    REVISION.load(Ordering::Acquire)
 }
 
 /// The group cards' minimum width and gap (`minmax(min(280px,100%),1fr)`,
@@ -85,13 +91,14 @@ fn visible_group_ids(
     if query.is_empty() {
         return group_ids.to_vec();
     }
+    let name_query = to_search_key(&query);
     group_ids
         .iter()
         .filter(|id| {
             id.to_lowercase().contains(&query)
                 || names
                     .get(id.as_str())
-                    .is_some_and(|name| name.to_lowercase().contains(&query))
+                    .is_some_and(|name| to_search_key(name).contains(&name_query))
         })
         .cloned()
         .collect()
@@ -188,7 +195,8 @@ impl SavedGroupsPage {
             cx.subscribe_in(
                 &new_name,
                 window,
-                |page, _, event: &InputEvent, _, cx| match event {
+                |page, input, event: &InputEvent, _, cx| match event {
+                    InputEvent::PressEnter { .. } if input.read(cx).is_composing() => {}
                     InputEvent::PressEnter { .. } => {
                         page.skip_blur = true;
                         page.create_collection(cx);
@@ -856,7 +864,8 @@ impl SavedGroupsPage {
                             )
                             .child(member_badge),
                     )
-                    .children(code_badge)
+                    // In a row, the badge is as wide as its code.
+                    .children(code_badge.map(|badge| div().flex().min_w_0().child(badge)))
                     .when(!description.is_empty(), |el| {
                         el.child(
                             div()

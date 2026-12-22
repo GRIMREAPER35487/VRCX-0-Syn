@@ -62,7 +62,7 @@ VRCX의 나머지 기능도 VRCX-0에 대부분 있습니다.
 
 #### 플레이 중
 
-- **채팅박스** — [VRCOSC](https://github.com/VolcanicArts/VRCOSC) 같은 채팅박스 기능을 내장해 별도 앱 없이 사용. 상태와 재생 중인 곡을 번갈아 표시하고, PC 블루투스로 밴드나 가슴 스트랩을 바로 연결해 심박수도 표시. 보내는 메시지 자동 번역 지원
+- **채팅박스** — [VRCOSC](https://github.com/VolcanicArts/VRCOSC) 같은 채팅박스 기능을 내장해 별도 앱 없이 사용. 상태와 재생 중인 곡을 번갈아 표시하고, PC 블루투스로 밴드나 가슴 스트랩을 바로 연결해 심박수도 표시. Apple Watch나 Galaxy Watch도 [Pulsoid](https://pulsoid.net/)로 연결 가능(2.38.0 지원 예정). 보내는 메시지 자동 번역 지원
 - **월드 사이드바 고정** — 해당 월드의 공개 인스턴스와 친구가 있는 인스턴스를 언제든 확인하고 바로 참가
 
 #### 데스크톱
@@ -139,6 +139,7 @@ VRCX-0을 설치하면 VRCX 데이터베이스와 설정을 자동으로 가져�
 
 - 질문 및 소통: [Discord](https://discord.gg/fehKP3SVPN)
 - 버그 제보 및 기능 요청: [GitHub Issues](https://github.com/Map1en/VRCX-0/issues)
+- 기여하기: VRCX-0은 커뮤니티와 함께 만들어 갑니다. 버그 수정과 새 기능 모두 환영하며, 자세한 내용은 [CONTRIBUTING.md](CONTRIBUTING.md)를 확인하세요
 - 개발 블로그: [blog.vrcx-0.dev](https://blog.vrcx-0.dev/en/)
 
 ## 기술 구조
@@ -148,8 +149,8 @@ VRCX-0을 설치하면 VRCX 데이터베이스와 설정을 자동으로 가져�
 - Rust와 화면 사이의 IPC는 모두 타입이 지정되어 있으며, TypeScript 바인딩은 Rust에서 자동 생성됩니다
 - 레이어 간 경계는 CI의 아키텍처 테스트로 보장합니다
 - VR 오버레이는 네이티브로 렌더링하며 OpenVR와 OpenXR을 모두 지원합니다
-- VRChat 로그 파서와 인스턴스 위치(location) 파서도 각각 [vrchat-output-log](https://crates.io/crates/vrchat-output-log), [vrchat-location](https://crates.io/crates/vrchat-location)으로 따로 공개되어 다른 Rust 프로젝트에서도 사용할 수 있습니다
-  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location)
+- VRChat 로그 파서와 인스턴스 위치(location) 파서도 각각 [vrchat-output-log](https://crates.io/crates/vrchat-output-log), [vrchat-location](https://crates.io/crates/vrchat-location)으로 따로 공개되어 다른 Rust 프로젝트에서도 사용할 수 있습니다. 로그 파서는 npm 패키지 [vrchat-output-log](https://www.npmjs.com/package/vrchat-output-log)로도 공개되어 Node.js에서도 사용할 수 있습니다
+  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location) [![vrchat-output-log on npm](https://img.shields.io/npm/v/vrchat-output-log?style=flat&label=npm%20vrchat-output-log&color=4c566a&labelColor=1f2328)](https://www.npmjs.com/package/vrchat-output-log)
 
 자세한 내용은 [ARCHITECTURE.md](ARCHITECTURE.md)(영어)를 참고하세요.
 
@@ -184,7 +185,7 @@ npm run tauri:build -- --no-sign --no-bundle
 
 VRCX-0은 GNU General Public License v3.0 (GPLv3)에 따라 배포됩니다.
 
-[crates/vrchat-output-log](crates/vrchat-output-log)의 `vrchat-output-log` crate와 [crates/vrchat-location](crates/vrchat-location)의 `vrchat-location` crate는 별도로 MIT 또는 Apache-2.0 라이선스로 배포됩니다.
+[crates/vrchat-output-log](crates/vrchat-output-log)의 `vrchat-output-log` crate, [crates/vrchat-location](crates/vrchat-location)의 `vrchat-location` crate, [crates/vrchat-output-log-js](crates/vrchat-output-log-js)에서 빌드하는 npm 패키지 `vrchat-output-log`는 별도로 MIT 또는 Apache-2.0 라이선스로 배포됩니다.
 
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FMap1en%2FVRCX-0.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FMap1en%2FVRCX-0?ref=badge_large)
 

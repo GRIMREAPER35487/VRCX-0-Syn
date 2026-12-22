@@ -8,7 +8,9 @@
 use std::collections::HashSet;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Div, FontWeight, SharedString, Window};
+use gpui::{
+    div, prelude::*, AnyElement, App, Context, Div, FontWeight, KeyDownEvent, SharedString, Window,
+};
 use vrcx_0_native_kit::components::{
     icon, separator, spinner_sized, Button, ButtonSize, ButtonVariant,
 };
@@ -117,6 +119,8 @@ impl MutualGraphPage {
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.search
                                 .update(cx, |input, cx| input.set_value("", window, cx));
+                            // `set_value` emits no change event.
+                            this.set_search_query(String::new(), cx);
                         })),
                 );
             }
@@ -198,8 +202,10 @@ impl MutualGraphPage {
         let settings = Tooltip::new(
             "mf-settings-tip",
             icon_button("mf-settings", "settings-2", ButtonVariant::Ghost).on_click(cx.listener(
-                |this, _, _, cx| {
+                |this, _, window, cx| {
                     this.settings_open = true;
+                    // So Escape reaches the panel.
+                    window.focus(&this.settings_focus, cx);
                     cx.notify();
                 },
             )),
@@ -1214,55 +1220,82 @@ impl MutualGraphPage {
                     ),
             );
 
+        let panel = div()
+            .id("mf-settings")
+            .track_focus(&self.settings_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.close_settings(cx);
+                }
+            }))
+            .occlude()
+            .absolute()
+            .top(px(8.))
+            .right(px(8.))
+            .bottom(px(8.))
+            .w(px(360.))
+            .flex()
+            .flex_col()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(p.get("border"))
+            .bg(p.get("popover"))
+            .text_color(p.get("popover-foreground"))
+            .shadow_lg()
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(px(16.))
+                    .py(px(14.))
+                    .border_b_1()
+                    .border_color(p.alpha("border", 60.))
+                    .child(
+                        div()
+                            .text_size(px(16.))
+                            .line_height(px(20.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(t("view.charts.mutual_friend.settings.title", cx)),
+                    )
+                    .child(
+                        Button::new("mf-settings-close", "")
+                            .icon("x")
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::IconSm)
+                            .title(t("common.actions.close", cx))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.close_settings(cx);
+                            })),
+                    ),
+            )
+            .child(body);
+        // The web's sheet closes on a press outside it. The backdrop takes
+        // that press, so it does not also reach what is underneath.
+        let backdrop = div()
+            .id("mf-settings-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
+            .on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.close_settings(cx);
+            }));
         Some(
             div()
-                .id("mf-settings")
-                .occlude()
                 .absolute()
-                .top(px(8.))
-                .right(px(8.))
-                .bottom(px(8.))
-                .w(px(360.))
-                .flex()
-                .flex_col()
-                .rounded(px(12.))
-                .border_1()
-                .border_color(p.get("border"))
-                .bg(p.get("popover"))
-                .text_color(p.get("popover-foreground"))
-                .shadow_lg()
-                .child(
-                    div()
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .px(px(16.))
-                        .py(px(14.))
-                        .border_b_1()
-                        .border_color(p.alpha("border", 60.))
-                        .child(
-                            div()
-                                .text_size(px(16.))
-                                .line_height(px(20.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(t("view.charts.mutual_friend.settings.title", cx)),
-                        )
-                        .child(
-                            Button::new("mf-settings-close", "")
-                                .icon("x")
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::IconSm)
-                                .title(t("common.actions.close", cx))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.settings_open = false;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .child(body)
+                .inset_0()
+                .child(backdrop)
+                .child(panel)
                 .into_any_element(),
         )
+    }
+
+    fn close_settings(&mut self, cx: &mut Context<Self>) {
+        self.settings_open = false;
+        cx.notify();
     }
 }
 

@@ -12,7 +12,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, RemoteImage};
 use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::panels::{Combobox, ComboboxState, ToastKind};
-use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_xl, text, theme};
 
 use super::parts::call;
@@ -630,7 +630,7 @@ impl GroupModerationDialog {
             .into_any_element()
     }
 
-    fn ban_section(&self, this: &Entity<Self>, cx: &App) -> AnyElement {
+    fn ban_section(&self, this: &Entity<Self>, width: f32, cx: &App) -> AnyElement {
         let p = theme(cx).palette().clone();
         let can_use = self.status == Status::Ready;
         let retry = reload_handler(this);
@@ -730,7 +730,7 @@ impl GroupModerationDialog {
                             .relative()
                             .child(
                                 Combobox::new("user-group-ban-combo", &self.ban_combo)
-                                    .width(MAX_WIDTH - 48.)
+                                    .width(width)
                                     .empty_text(t("dialog.user.empty.no_results", cx)),
                             ),
                     )
@@ -837,9 +837,17 @@ impl Render for GroupModerationDialog {
                 .mx(px(-16.))
                 .py(px(20.))
                 .child(kick)
-                .child(self.ban_section(&this, cx)),
+                .child(self.ban_section(
+                    &this,
+                    dialog_width(css_size(window.viewport_size())) - 48.,
+                    cx,
+                )),
         )
     }
+}
+
+fn dialog_width(viewport: gpui::Size<gpui::Pixels>) -> f32 {
+    MAX_WIDTH.min(f32::from(viewport.width) * 0.92)
 }
 
 /// The band under the body (`bg-muted/40 border-t px-6 py-4`): Detailed
@@ -897,10 +905,8 @@ pub(crate) fn open(
         GroupModerationDialog::new(session, target_id, target_label, target_image, window, cx)
     });
     let footer_state = state.clone();
-    let mut spec = super::super::host::DialogSpec::popover(|viewport| {
-        MAX_WIDTH.min(f32::from(viewport.width) * 0.92)
-    })
-    .footer(move |_, cx| dialog_footer(&footer_state, cx));
+    let mut spec = super::super::host::DialogSpec::popover(dialog_width)
+        .footer(move |_, cx| dialog_footer(&footer_state, cx));
     // `showCloseButton={false}`: the header has its own.
     spec.close_button = false;
     super::super::host::open(DIALOG_ID, state, spec, window, cx);

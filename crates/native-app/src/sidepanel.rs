@@ -34,6 +34,7 @@ use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::{image_url, status_dot, trust_color, UserStatusAvatar};
 use crate::entity::UserHoverCard;
+use crate::revisions::ConfigSeen;
 use crate::roster::{self, Friend, Kind, Place, Prefs, Row};
 use crate::session::Session;
 use crate::sidepanel_groups::GroupsTab;
@@ -105,9 +106,9 @@ impl Default for Extra {
         Self {
             divide_by_group: false,
             sorts: [
+                "Sort Private to Bottom".into(),
                 "Sort by Status".into(),
                 "Sort Alphabetically".into(),
-                String::new(),
             ],
             group_order: Vec::new(),
         }
@@ -164,6 +165,8 @@ pub struct SidePanel {
     /// `sidebarTabLayout` (the config key), once read.
     layout: Vec<TabItem>,
     layout_requested: bool,
+    /// Writes of the layout by others (the world dialog's pin).
+    layout_seen: ConfigSeen,
     /// The Groups tab and the world-rooms tabs (made on first use), and the
     /// world profiles they and the rail read.
     groups: Option<Entity<GroupsTab>>,
@@ -205,6 +208,7 @@ impl SidePanel {
             active_tab: tabs::FRIENDS.into(),
             layout: tabs::default_layout(),
             layout_requested: false,
+            layout_seen: ConfigSeen::new(&[tabs::LAYOUT_KEY]),
             groups: None,
             world_tabs: Default::default(),
             world_rooms: WorldRooms::default(),
@@ -247,7 +251,7 @@ impl SidePanel {
                     let mut prefs = Prefs {
                         group_by_instance: h.config_bool("sidebarGroupByInstance", true),
                         hide_friends_in_same_instance: h
-                            .config_bool("isHideFriendsInSameInstance", true),
+                            .config_bool("isHideFriendsInSameInstance", false),
                         same_instance_above_favorites: h
                             .config_bool("isSameInstanceAboveFavorites", false),
                         compact_rows: h.config_bool("sidebarCompactRows", false),
@@ -354,7 +358,8 @@ impl SidePanel {
                 .await;
             if let Some(stored) = stored {
                 let _ = this.update(cx, |panel, cx| {
-                    panel.layout = tabs::normalize_str(&stored);
+                    panel.layout =
+                        tabs::written_layout(cx).unwrap_or_else(|| tabs::normalize_str(&stored));
                     cx.notify();
                 });
             }
@@ -362,18 +367,28 @@ impl SidePanel {
         .detach();
     }
 
+    /// Takes the layout another view wrote. Call it before changing
+    /// `self.layout`, so an older copy is never stored over a newer one.
+    fn sync_layout(&mut self, cx: &App) {
+        if self.layout_seen.changed() {
+            if let Some(layout) = tabs::written_layout(cx) {
+                self.layout = layout;
+            }
+        }
+    }
+
     /// `saveSidebarTabLayout`.
     fn save_layout(&mut self, layout: Vec<TabItem>, cx: &mut Context<Self>) {
         self.layout = tabs::normalize(&layout);
-        let json = tabs::serialize(&self.layout);
-        self.session
-            .update(cx, |s, cx| s.set_config(vec![(tabs::LAYOUT_KEY, json)], cx));
+        tabs::write_layout(&self.session, &self.layout, cx);
+        self.layout_seen.mark();
         cx.notify();
     }
 
     /// `setTabVisibilityFromMenu`: Friends stays visible; Groups and the
     /// custom tabs follow `visible`.
     fn set_tab_visible(&mut self, id: &str, visible: bool, cx: &mut Context<Self>) {
+        self.sync_layout(cx);
         let layout = self
             .layout
             .iter()
@@ -435,7 +450,10 @@ impl SidePanel {
     }
 
     /// `onOpenCustomTabsDialog`.
-    fn open_custom_tabs(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_custom_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_layout(cx);
+        // What the dialog's draft started from.
+        let base = self.layout.clone();
         let groups = self.session.read(cx).favorite_group_items.clone();
         let panel = cx.entity().downgrade();
         crate::dialogs::side_panel_tabs::open(
@@ -444,7 +462,11 @@ impl SidePanel {
             self.session.clone(),
             self.world_rooms.clone(),
             Rc::new(move |layout, cx| {
-                let _ = panel.update(cx, |panel, cx| panel.save_layout(layout, cx));
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.sync_layout(cx);
+                    let layout = tabs::merge_layout(&base, &layout, &panel.layout);
+                    panel.save_layout(layout, cx);
+                });
             }),
             window,
             cx,
@@ -1700,6 +1722,7 @@ fn rail_content(glyph: AnyElement, count: Option<String>) -> AnyElement {
 impl Render for SidePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_layout(cx);
+        self.sync_layout(cx);
         // The first visible tab when the active one is hidden or gone.
         let visible = self.visible_tabs();
         if !visible.iter().any(|t| t.id == self.active_tab) {

@@ -8,6 +8,7 @@ use std::cmp::Ordering;
 
 use serde_json::Value;
 
+use crate::confusables::to_search_key;
 use crate::entity::json::{first_text_of as first_text, text_of as text};
 
 /// `GroupMemberVisibility`.
@@ -138,7 +139,8 @@ pub fn matches_search(group: &GroupRow, query: &str) -> bool {
     if needle.is_empty() {
         return true;
     }
-    group.name.to_lowercase().contains(&needle) || group.short_code.to_lowercase().contains(&needle)
+    to_search_key(&group.name).contains(&to_search_key(&needle))
+        || group.short_code.to_lowercase().contains(&needle)
 }
 
 /// `UserDialogGroupSort`.

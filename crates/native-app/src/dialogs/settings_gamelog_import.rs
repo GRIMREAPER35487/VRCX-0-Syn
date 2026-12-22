@@ -16,8 +16,9 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::host;
-use super::settings_integration_ui::{footer as footer_band, header, width_lg};
+use super::settings_integration_ui::{footer as footer_band, header, open_backup_tool, width_lg};
 use crate::entity::actions::toast;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 use crate::settings::advanced_ops;
 
@@ -167,6 +168,9 @@ fn run_import(dialog: &Entity<ImportDialog>, cx: &mut App) {
                 }
                 cx.notify();
             });
+            if failed.is_none() {
+                revisions::bump(Topic::GameLog, cx);
+            }
             if let Some(error) = failed {
                 toast(
                     ToastKind::Error,
@@ -304,8 +308,7 @@ impl Render for ImportDialog {
                     .text_color(p.get("muted-foreground"))
                     .child(t(&format!("{PREFIX}.backup_notice"), cx))
                     .child(
-                        // `openBackup`: closes this dialog; the profile
-                        // backup tool has no native dialog to open yet.
+                        // `openBackup`: this dialog gives way to the backup tool.
                         Button::new(
                             "gamelog-import-backup",
                             t(&format!("{PREFIX}.open_backup"), cx),
@@ -314,7 +317,10 @@ impl Render for ImportDialog {
                         .size(ButtonSize::Sm)
                         .text_color(p.get("muted-foreground"))
                         .disabled(running)
-                        .on_click(|_, window, cx| host::close(DIALOG, window, cx)),
+                        .on_click(|_, window, cx| {
+                            host::close(DIALOG, window, cx);
+                            open_backup_tool(window, cx);
+                        }),
                     ),
             );
         }

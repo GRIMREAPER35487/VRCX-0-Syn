@@ -37,6 +37,8 @@ pub(super) struct FeedTab {
     target_id: String,
     rows: Vec<FeedRowOutput>,
     status: Status,
+    /// A query is out.
+    loading: bool,
     generation: u64,
     /// The feed revision the rows were read at, to reload on new rows.
     revision: u64,
@@ -55,6 +57,7 @@ impl FeedTab {
             target_id,
             rows: Vec::new(),
             status: Status::Running,
+            loading: false,
             generation: 0,
             revision: 0,
             dialog,
@@ -76,7 +79,9 @@ impl FeedTab {
             self.status = Status::Ready;
             return;
         }
-        self.status = Status::Running;
+        // Only the first load shows the spinner (the status it starts with):
+        // a reload keeps the rows and the scroll until the new ones arrive.
+        self.loading = true;
         let input = FeedLatestQueryInput {
             user_id,
             filters: Vec::new(),
@@ -99,20 +104,24 @@ impl FeedTab {
                 if tab.generation != generation {
                     return;
                 }
-                match result {
-                    Ok(rows) => {
-                        tab.rows = rows;
-                        tab.status = Status::Ready;
-                    }
-                    Err(_) => {
-                        tab.rows = Vec::new();
-                        tab.status = Status::Error;
-                    }
-                }
+                tab.loading = false;
+                settle(&mut tab.rows, &mut tab.status, result);
                 cx.notify();
             });
         })
         .detach();
+    }
+}
+
+/// Takes a finished query. A failed reload keeps what is shown.
+fn settle<R>(rows: &mut Vec<R>, status: &mut Status, result: Result<Vec<R>, String>) {
+    match result {
+        Ok(new) => {
+            *rows = new;
+            *status = Status::Ready;
+        }
+        Err(_) if *status == Status::Ready => {}
+        Err(_) => *status = Status::Error,
     }
 }
 
@@ -121,7 +130,7 @@ impl Render for FeedTab {
         // `mergeFeedRowsWithLiveEntries`: new rows land in the database
         // first, so a newer feed revision reloads the list.
         let revision = self.session.read(cx).feed_revision;
-        if revision != self.revision && self.status != Status::Running {
+        if revision != self.revision && !self.loading {
             self.load(cx);
         }
         let p = theme(cx).palette().clone();
@@ -330,4 +339,20 @@ pub(super) fn feed_tab(
     window
         .use_keyed_state(key, cx, |_, cx| FeedTab::new(session, user_id, dialog, cx))
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{settle, Status};
+
+    #[test]
+    fn a_failed_reload_keeps_the_rows() {
+        let (mut rows, mut status) = (Vec::new(), Status::Running);
+        settle::<u8>(&mut rows, &mut status, Err("x".into()));
+        assert_eq!(status, Status::Error);
+        settle(&mut rows, &mut status, Ok(vec![1]));
+        assert_eq!((rows.as_slice(), &status), ([1].as_slice(), &Status::Ready));
+        settle(&mut rows, &mut status, Err("x".into()));
+        assert_eq!((rows.as_slice(), &status), ([1].as_slice(), &Status::Ready));
+    }
 }

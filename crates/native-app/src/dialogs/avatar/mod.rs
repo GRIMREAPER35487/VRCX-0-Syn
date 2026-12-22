@@ -36,6 +36,7 @@ pub(crate) use super::user::provider_search;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{json, Value};
+use vrcx_0_contracts::browse_history::BrowseHistoryEntityKind;
 use vrcx_0_native_kit::components::{icon, spinner};
 use vrcx_0_native_kit::entity_dialog::{
     entity_dialog_scaffold, entity_dialog_tab_content, EntityDialogTabs,
@@ -50,6 +51,14 @@ use crate::entity::hover_card::AppSession;
 use crate::entity::json::first_text;
 pub(super) use crate::entity::json::{s, strings};
 use crate::session::Session;
+
+/// `historyImageKeys.avatar`.
+fn history_image(avatar: Option<&Value>) -> &str {
+    match s(avatar, "thumbnailImageUrl") {
+        "" => s(avatar, "imageUrl"),
+        url => url,
+    }
+}
 
 /// What an editor calls with the avatar VRChat saved (`onSavedCurrentAvatar`).
 pub(crate) type Saved = std::rc::Rc<dyn Fn(Value, &mut App)>;
@@ -104,10 +113,34 @@ pub fn open(target: AvatarTarget, window: &mut Window, cx: &mut App) {
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
+    // `openEntityDialog`: the same avatar again keeps the open dialog, raised
+    // if covered.
+    if super::host::is_open(DIALOG_ID, cx)
+        && cx
+            .try_global::<ActiveAvatar>()
+            .is_some_and(|active| active.0 == avatar_id)
+    {
+        super::host::raise(DIALOG_ID, window, cx);
+        return;
+    }
     let target = AvatarTarget {
         avatar_id: avatar_id.clone(),
         ..target
     };
+    let title = if target.title.trim() == avatar_id {
+        ""
+    } else {
+        target.title.as_str()
+    };
+    crate::browse_history::record(
+        &session,
+        BrowseHistoryEntityKind::Avatar,
+        &avatar_id,
+        title,
+        history_image(target.seed.as_ref()),
+        true,
+        cx,
+    );
     let view = cx.new(|cx| AvatarDialog::new(target, session, cx));
     let id = avatar_id.clone();
     let mut spec = super::host::DialogSpec::panel(
@@ -467,6 +500,16 @@ impl AvatarDialog {
                         d.avatar = Some(avatar);
                         d.read_cache();
                         d.load_owned(cx);
+                        let avatar = d.avatar.as_ref();
+                        crate::browse_history::record(
+                            &d.session,
+                            BrowseHistoryEntityKind::Avatar,
+                            &d.avatar_id,
+                            s(avatar, "name"),
+                            history_image(avatar),
+                            false,
+                            cx,
+                        );
                         let menu = d.favorite.clone();
                         actions::sync_favorite_menu(&menu, &d.avatar_id, d.avatar.as_ref(), cx);
                         d.load = Load::Ready;

@@ -5,10 +5,13 @@
 use std::rc::Rc;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
-use gpui::{canvas, div, list, prelude::*, AnyElement, Context, FontWeight, SharedString, Window};
+use gpui::{
+    canvas, div, list, prelude::*, AnyElement, Context, FontWeight, ListOffset, SharedString,
+    Window,
+};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{skeleton, Button, ButtonSize, ButtonVariant};
-use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::{
     popover_header, Align, DropdownMenu, MenuEntry, MenuItem, Popover,
@@ -23,7 +26,7 @@ use super::card::{favorite_card, CardEnv};
 use super::density::{self, Config};
 use super::model::{GroupView, Source};
 use super::transfer::{is_over_capacity, Mode};
-use super::{act, FavoritesPage, Kind, LoadStatus};
+use super::{act, kept_top, FavoritesPage, Kind, LoadStatus};
 
 /// Width used before the grid has been measured.
 const DEFAULT_WIDTH: f32 = 880.;
@@ -350,15 +353,39 @@ impl FavoritesPage {
     ) -> AnyElement {
         let gap = config.grid_gap();
         let rows = self.content.len().div_ceil(cols);
-        let mut keys: Vec<String> = vec![
-            format!("cols:{cols}:{}", col_w.round()),
-            format!("density:{}", self.density.key()),
-            format!("label:{}", self.search_active()),
-        ];
-        keys.extend(self.content.iter().map(|i| i.key.clone()));
-        if keys != self.list_keys {
+        // A change to any of these starts from the top.
+        let context = format!(
+            "{cols}|{}|{:?}|{:?}|{}|{}|{}|{}",
+            self.density.key(),
+            self.sort,
+            self.source,
+            self.group_key,
+            self.search_active(),
+            self.tag_mode,
+            self.query,
+        );
+        let keys: Vec<String> = self.content.iter().map(|i| i.key.clone()).collect();
+        let same = context == self.list_context;
+        if !same || keys != self.list_keys || col_w.round() != self.list_col_w {
+            let top = self.list.logical_scroll_top();
             self.list.reset(rows);
+            // The card that led the top row keeps its row. At the very top
+            // the view stays there, so that new cards show.
+            if same && (top.item_ix > 0 || top.offset_in_item > gpui::px(0.)) {
+                if let Some((index, found)) = kept_top(&self.list_keys, &keys, top.item_ix * cols) {
+                    self.list.scroll_to(ListOffset {
+                        item_ix: index / cols,
+                        offset_in_item: if found {
+                            top.offset_in_item
+                        } else {
+                            gpui::px(0.)
+                        },
+                    });
+                }
+            }
+            self.list_context = context;
             self.list_keys = keys;
+            self.list_col_w = col_w.round();
         }
         let env = Rc::new(self.card_env(*config, col_w, cx));
         let items = self.content.clone();
@@ -552,8 +579,9 @@ impl FavoritesPage {
             .shadow_md()
             .px(px(8.))
             .py(px(4.))
-            .child(div().px(px(8.)).text_size(px(text::SM)).child(t_with(
+            .child(div().px(px(8.)).text_size(px(text::SM)).child(t_count(
                 "view.favorite.selection.count",
+                count as i64,
                 &[("count", count.to_string())],
                 cx,
             )))

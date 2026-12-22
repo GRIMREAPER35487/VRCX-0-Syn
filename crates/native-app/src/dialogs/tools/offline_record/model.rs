@@ -271,6 +271,35 @@ pub fn resolve_health(probe: Option<&Probe>, current_user_id: &str) -> Option<He
     }
 }
 
+/// Orders the status reads: an answer is taken only if nothing newer was.
+#[derive(Default)]
+pub struct ProbeOrder {
+    issued: u64,
+    applied: u64,
+}
+
+impl ProbeOrder {
+    /// A read starting now.
+    pub fn start(&mut self) -> u64 {
+        self.issued += 1;
+        self.issued
+    }
+
+    /// Whether the read's answer is still the newest.
+    pub fn accept(&mut self, ticket: u64) -> bool {
+        let newer = ticket > self.applied;
+        if newer {
+            self.applied = ticket;
+        }
+        newer
+    }
+
+    /// A status known as of now: every read still running is stale.
+    pub fn supersede(&mut self) {
+        self.applied = self.start();
+    }
+}
+
 /// `ERROR_KEYS[code]` of `offlineRecordErrorMessage`.
 pub fn error_key(code: &str) -> Option<&'static str> {
     Some(match code {
@@ -312,6 +341,19 @@ mod tests {
             base.extend(extra.clone());
         }
         serde_json::from_value(base).unwrap()
+    }
+
+    #[test]
+    fn a_late_status_does_not_replace_a_newer_one() {
+        let mut order = ProbeOrder::default();
+        let (first, second) = (order.start(), order.start());
+        assert!(order.accept(second));
+        assert!(!order.accept(first));
+        let third = order.start();
+        order.supersede();
+        assert!(!order.accept(third));
+        let fourth = order.start();
+        assert!(order.accept(fourth));
     }
 
     #[test]

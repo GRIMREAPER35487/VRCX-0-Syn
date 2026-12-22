@@ -25,6 +25,7 @@ use crate::dialogs::settings_integration_ui::{footer, header};
 use crate::entity::actions::toast;
 use crate::entity::hover_card::AppSession;
 use crate::entity::user::image_url;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const ID: &str = "avatar-content-tags-dialog";
@@ -362,6 +363,13 @@ impl ContentTagsDialog {
                 return;
             }
         };
+        // Some avatars stay changed.
+        if matches!(
+            outcome(&result),
+            Outcome::Success | Outcome::RollbackFailed { .. }
+        ) {
+            revisions::bump(Topic::Avatars, cx);
+        }
         let entity = result
             .get("items")
             .and_then(Value::as_array)

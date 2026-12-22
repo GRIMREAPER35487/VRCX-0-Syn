@@ -34,10 +34,7 @@ pub mod wallpaper;
 
 pub use apply::{background_layer, frost_layer, main_content_background_layer, surface};
 
-use gpui::{
-    div, prelude::*, AnyElement, Context, Entity, FocusHandle, Subscription, Window,
-    WindowAppearance,
-};
+use gpui::{div, prelude::*, AnyElement, Context, Entity, FocusHandle, Subscription, Window};
 use gpui_component::input::{InputState, TextareaState};
 use vrcx_0_application::profile::{
     BackgroundImageMode, BackgroundImageProjection, CommunityThemeConfigureInput,
@@ -52,11 +49,11 @@ use vrcx_0_native_kit::page::{
 };
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::theme::{set_mode, Mode};
 
 use self::logic::{
-    controls_accent, controls_theme_mode, normalize_custom_theme_color, normalize_theme_color,
-    resolve_active_source, ThemeFilter, ThemeSource, DEFAULT_CUSTOM_THEME_COLOR,
+    controls_accent, controls_theme_mode, editor_follows_saved, normalize_custom_theme_color,
+    normalize_theme_color, resolve_active_source, ThemeFilter, ThemeSource,
+    DEFAULT_CUSTOM_THEME_COLOR,
 };
 use crate::backend::Backend;
 use crate::entity::actions::toast;
@@ -325,8 +322,15 @@ impl ThemesPage {
             return;
         };
         let css = projection.override_css.clone();
+        // Unsaved CSS stays in the editor; otherwise it follows the saved one.
+        let follows = editor_follows_saved(
+            self.css.read(cx).value().as_ref(),
+            self.projection
+                .as_ref()
+                .map_or("", |p| p.override_css.as_str()),
+        );
         self.projection = Some(projection);
-        if self.css.read(cx).value().as_ref() != css.as_str() {
+        if follows && self.css.read(cx).value().as_ref() != css.as_str() {
             self.css.update(cx, |i, cx| i.set_value(css, window, cx));
         }
         if self.override_css_length() > 0 {
@@ -380,24 +384,7 @@ impl ThemesPage {
             return;
         }
         self.theme_mode = mode.to_string();
-        apply::set_theme_mode(mode, cx);
-        let mut entries = vec![(CONFIG_THEME_MODE, mode.to_string())];
-        if mode != "system" && mode != "light" {
-            entries.push(("lastDarkTheme", mode.to_string()));
-        }
-        self.session.update(cx, |s, cx| s.set_config(entries, cx));
-        let resolved = match mode {
-            "dark" | "midnight" => Mode::Dark,
-            "light" => Mode::Light,
-            _ => match cx.window_appearance() {
-                WindowAppearance::Light | WindowAppearance::VibrantLight => Mode::Light,
-                _ => Mode::Dark,
-            },
-        };
-        // A background image fixes dark: the saved mode comes back with it.
-        if !apply::mode_forced(cx) {
-            set_mode(resolved, Some(window), cx);
-        }
+        apply::set_theme_mode(mode, &self.session, window, cx);
         cx.notify();
     }
 
@@ -518,6 +505,9 @@ impl ThemesPage {
         let Some(backend) = self.begin_request(cx) else {
             return;
         };
+        // Saving or clearing the override settles the draft it started from.
+        let settles = matches!(input, CommunityThemeConfigureInput::SetOverride { .. })
+            .then(|| self.css.read(cx).value().to_string());
         cx.spawn_in(window, async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
@@ -530,7 +520,11 @@ impl ThemesPage {
                 page.loading = false;
                 match result {
                     Some(Ok(projection)) => {
+                        let css = projection.override_css.clone();
                         page.apply_projection(Some(projection), window, cx);
+                        if settles.is_some_and(|sent| page.css.read(cx).value().as_ref() == sent) {
+                            page.css.update(cx, |i, cx| i.set_value(css, window, cx));
+                        }
                         if let Some(key) = success {
                             toast(ToastKind::Success, t(key, cx), cx);
                         }
@@ -917,6 +911,10 @@ impl Render for ThemesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.started {
             self.start(window, cx);
+        }
+        // The title bar's toggle changes the mode too.
+        if let Some(mode) = apply::saved_mode(cx).filter(|mode| *mode != self.theme_mode) {
+            self.theme_mode = mode.to_string();
         }
         let source = self.visible_source();
         let mut sections: Vec<AnyElement> = vec![self.source_selector(window, cx)];

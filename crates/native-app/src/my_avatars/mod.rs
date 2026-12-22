@@ -40,6 +40,7 @@ use self::model::{
 };
 use self::parts::Dispatch;
 use crate::entity::table_prefs;
+use crate::revisions::{self, ConfigSeen, Seen, Topic};
 use crate::session::Session;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -142,6 +143,10 @@ pub struct MyAvatarsPage {
     /// The layout as last stored (or read).
     saved_layout: Option<String>,
     save_task: Option<Task<()>>,
+    /// Writes of the saved state by the other instance of this page.
+    config_seen: ConfigSeen,
+    /// Avatars edited or deleted elsewhere.
+    avatars_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -217,6 +222,8 @@ impl MyAvatarsPage {
             page_size: initial,
             saved_layout: None,
             save_task: None,
+            config_seen: ConfigSeen::new(&[VIEW_MODE_KEY, DENSITY_KEY, TABLE_KEY]),
+            avatars_seen: Seen::new(Topic::Avatars),
             _subs: subs,
         };
         page.on_session(cx);
@@ -228,6 +235,20 @@ impl MyAvatarsPage {
     /// `tablePageSizes` and the starting size (`tablePageSize`).
     fn configured_page_sizes(session: &Entity<Session>, cx: &App) -> (Vec<usize>, usize) {
         table_prefs::page_sizes_and_size(&session.read(cx).preferences, |_| 20)
+    }
+
+    /// Takes a changed `tablePageSizes` preference.
+    fn sync_page_sizes(&mut self, cx: &mut Context<Self>) {
+        let sizes = table_prefs::configured_page_sizes(&self.session.read(cx).preferences);
+        if sizes == self.page_sizes {
+            return;
+        }
+        self.page_size =
+            table_prefs::resolve_page_size(Some(self.page_size as i64), &sizes, self.page_size);
+        self.page_sizes = sizes;
+        let size = self.page_size;
+        self.table.update(cx, |t, _| t.set_page_size(size));
+        cx.notify();
     }
 
     /// The signed-in user and endpoint.
@@ -274,6 +295,7 @@ impl MyAvatarsPage {
             }
             return;
         }
+        self.sync_page_sizes(cx);
         if !self.state_requested {
             self.read_saved_state(cx);
             return;
@@ -441,6 +463,7 @@ impl MyAvatarsPage {
             let _ = this.update(cx, |page, cx| {
                 page.session
                     .update(cx, |s, cx| s.set_config(vec![(TABLE_KEY, now)], cx));
+                page.config_seen.mark();
             });
         }));
     }
@@ -637,6 +660,28 @@ impl MyAvatarsPage {
         self.load(key, cx);
     }
 
+    /// Tells the other views of your avatars about a change this page
+    /// already shows.
+    fn publish_change(&mut self, cx: &mut Context<Self>) {
+        // A change from elsewhere not yet loaded still loads.
+        let pending = self.avatars_seen.changed();
+        revisions::bump(Topic::Avatars, cx);
+        if !pending {
+            self.avatars_seen.mark();
+        }
+    }
+
+    /// Loads the own avatars again after a change elsewhere. The licensed
+    /// ones are other people's (many pages), so they stay.
+    fn follow_avatar_changes(&mut self, cx: &mut Context<Self>) {
+        if !self.avatars_seen.changed() || self.source != Source::Own || self.loaded_key.is_none() {
+            return;
+        }
+        self.refresh_token += 1;
+        let key = self.load_key(cx);
+        self.load(key, cx);
+    }
+
     fn clear_filters(&mut self, cx: &mut Context<Self>) {
         self.release = ReleaseFilter::All;
         self.platform = PlatformFilter::All;
@@ -653,6 +698,7 @@ impl MyAvatarsPage {
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(VIEW_MODE_KEY, mode.key().to_string())], cx)
         });
+        self.config_seen.mark();
         cx.notify();
     }
 
@@ -664,6 +710,7 @@ impl MyAvatarsPage {
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(DENSITY_KEY, density.key().to_string())], cx)
         });
+        self.config_seen.mark();
         cx.notify();
     }
 
@@ -739,6 +786,10 @@ async fn fetch_licensed(h: Host) -> Result<Vec<Avatar>, String> {
 
 impl Render for MyAvatarsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.state_requested && self.config_seen.changed() {
+            self.read_saved_state(cx);
+        }
+        self.follow_avatar_changes(cx);
         let toolbar = self.toolbar(cx);
         let has_avatars = !self.avatars.is_empty();
         let has_rows = !self.table.read(cx).rows().is_empty();
@@ -787,6 +838,8 @@ impl Render for MyAvatarsPage {
                 let search = page.upgrade().map(|p| p.read(cx).search.clone());
                 let _ = page.update(cx, |p, cx| {
                     if has_avatars {
+                        // `set_value` below emits no change event.
+                        p.query.clear();
                         p.clear_filters(cx);
                     } else {
                         p.refresh(cx);

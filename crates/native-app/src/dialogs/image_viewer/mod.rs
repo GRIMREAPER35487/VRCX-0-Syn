@@ -697,15 +697,6 @@ impl ImageViewer {
         let button = div()
             .id(id)
             .occlude()
-            .absolute()
-            .top(px(area_height / 2. - 18.))
-            .map(|el| {
-                if prev {
-                    el.left(px(12.))
-                } else {
-                    el.right(px(12.))
-                }
-            })
             .size(px(36.))
             .flex()
             .items_center()
@@ -722,8 +713,26 @@ impl ImageViewer {
             })
             .child(icon(name, 16., p.get("secondary-foreground")));
         let label = t(label_key, cx);
+        // Placed by a wrapper: the tooltip's own root would be what an
+        // `absolute` button is placed against.
         Some(
-            hint_tooltip(SharedString::from(format!("{id}-tip")), button, label).into_any_element(),
+            div()
+                .absolute()
+                .top(px(area_height / 2. - 18.))
+                .map(|el| {
+                    if prev {
+                        el.left(px(12.))
+                    } else {
+                        el.right(px(12.))
+                    }
+                })
+                .size(px(36.))
+                .child(hint_tooltip(
+                    SharedString::from(format!("{id}-tip")),
+                    button,
+                    label,
+                ))
+                .into_any_element(),
         )
     }
 }

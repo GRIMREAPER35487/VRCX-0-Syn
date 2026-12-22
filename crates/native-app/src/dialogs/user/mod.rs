@@ -48,6 +48,7 @@ mod worlds_tab;
 pub(super) use crate::entity::json::s;
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{json, Value};
+use vrcx_0_contracts::browse_history::BrowseHistoryEntityKind;
 use vrcx_0_native_kit::components::{icon, spinner};
 use vrcx_0_native_kit::entity_dialog::{
     entity_dialog_scaffold, entity_dialog_tab_content, EntityDialogTabs,
@@ -60,6 +61,7 @@ use vrcx_0_native_kit::theme::theme;
 pub(crate) use avatars_tab::provider_search;
 
 use crate::entity::hover_card::AppSession;
+use crate::revisions::{Seen, Topic};
 use crate::roster::{Friend, Kind, Place, Presence};
 use crate::session::Session;
 
@@ -80,17 +82,34 @@ pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut Ap
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
-    // `openEntityDialog`: the same user again is not reopened.
+    // `openEntityDialog`: the same user again is not reopened; a dialog that
+    // covers theirs gives way to it.
     if super::host::is_open(DIALOG_ID, cx)
         && cx
             .try_global::<ActiveUser>()
             .is_some_and(|active| active.0 == user_id)
     {
-        let text = t("dialog.user.toast.already_viewing_user", cx);
-        crate::entity::actions::toast(vrcx_0_native_kit::panels::ToastKind::Info, text, cx);
+        if !super::host::raise(DIALOG_ID, window, cx) {
+            let text = t("dialog.user.toast.already_viewing_user", cx);
+            crate::entity::actions::toast(vrcx_0_native_kit::panels::ToastKind::Info, text, cx);
+        }
         return;
     }
     let active = user_id.clone();
+    let history_title = if title.trim() == user_id {
+        ""
+    } else {
+        title.as_str()
+    };
+    crate::browse_history::record(
+        &session,
+        BrowseHistoryEntityKind::User,
+        &user_id,
+        history_title,
+        "",
+        true,
+        cx,
+    );
     let view = cx.new(|cx| UserDialog::new(user_id, title, session, cx));
     let id = active.clone();
     let mut spec = super::host::DialogSpec::panel(
@@ -191,6 +210,12 @@ pub struct UserDialog {
     pub(super) owner_user: Option<Value>,
     /// The profile's current avatar was already looked up.
     avatar_hydrated: bool,
+    /// The signed-in user's record as last seen, on your own dialog.
+    current_seen: Value,
+    /// [`crate::my_groups::revision`] of the represented group.
+    groups_revision: u64,
+    /// Game log deletes and imports, for the play stats.
+    game_log_seen: Seen,
     _session: Subscription,
 }
 
@@ -274,6 +299,26 @@ fn merge_profile_endpoint_fields(profile: &mut Value, appearance: &Value) {
     }
 }
 
+/// Copies onto `profile` the fields whose value differs between `before` and
+/// `after`, and returns their keys. Nothing without all three records.
+fn copy_changed(profile: &mut Value, before: &Value, after: &Value) -> Vec<String> {
+    let (Some(profile), Some(before), Some(after)) = (
+        profile.as_object_mut(),
+        before.as_object(),
+        after.as_object(),
+    ) else {
+        return Vec::new();
+    };
+    let mut changed = Vec::new();
+    for (key, value) in after {
+        if before.get(key) != Some(value) {
+            profile.insert(key.clone(), value.clone());
+            changed.push(key.clone());
+        }
+    }
+    changed
+}
+
 /// `isOfflineLikeValue`.
 pub(super) fn offline_like(value: &str) -> bool {
     let v = value.trim().to_lowercase();
@@ -287,7 +332,11 @@ impl UserDialog {
         session: Entity<Session>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.observe(&session, |_, _, cx| cx.notify());
+        let sub = cx.observe(&session, |d, _, cx| {
+            d.follow_current_user(cx);
+            cx.notify();
+        });
+        let current_seen = session.read(cx).current_user.clone();
         let mut this = Self {
             session,
             user_id,
@@ -319,6 +368,9 @@ impl UserDialog {
             owner_id: String::new(),
             owner_user: None,
             avatar_hydrated: false,
+            current_seen,
+            groups_revision: crate::my_groups::revision(),
+            game_log_seen: Seen::new(Topic::GameLog),
             _session: sub,
         };
         // Only balances that arrive after the dialog opens apply to it.
@@ -329,6 +381,84 @@ impl UserDialog {
 
     pub(super) fn is_current_user(&self, cx: &App) -> bool {
         self.user_id == self.session.read(cx).user_id.as_ref()
+    }
+
+    /// `applyCurrentUserSnapshot`: your own dialog takes what changes on the
+    /// signed-in user. Only the changed fields, since the loaded profile can
+    /// hold fresher appearance fields.
+    fn follow_current_user(&mut self, cx: &mut Context<Self>) {
+        if !self.is_current_user(cx) {
+            return;
+        }
+        let current = &self.session.read(cx).current_user;
+        if *current == self.current_seen || s(Some(current), "id") != self.user_id {
+            return;
+        }
+        let before = std::mem::replace(&mut self.current_seen, current.clone());
+        let Some(profile) = self.profile.as_mut() else {
+            return;
+        };
+        let changed = copy_changed(profile, &before, &self.current_seen);
+        if changed.iter().any(|k| k == "currentAvatar") {
+            // The names read for the avatar worn before.
+            if let Some(map) = profile.as_object_mut() {
+                for key in ["currentAvatarName", "avatarName"] {
+                    if !changed.iter().any(|k| k == key) {
+                        map.remove(key);
+                    }
+                }
+            }
+            self.avatar_hydrated = false;
+            self.hydrate_current_avatar(self.generation, cx);
+        }
+    }
+
+    /// `enrichEntityDialogHistory` once the profile has a name.
+    fn enrich_history(&self, cx: &mut Context<Self>) {
+        let p = self.profile.as_ref();
+        let title = [s(p, "displayName"), s(p, "username")]
+            .into_iter()
+            .find(|v| !v.is_empty());
+        let Some(title) = title.filter(|_| !s(p, "id").is_empty()) else {
+            return;
+        };
+        crate::browse_history::record(
+            &self.session,
+            BrowseHistoryEntityKind::User,
+            &self.user_id,
+            title,
+            s(p, "iconUrl"),
+            false,
+            cx,
+        );
+    }
+
+    /// The represented group (`representedGroup`).
+    fn load_represented(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let (generation, id) = (self.generation, self.user_id.clone());
+        cx.spawn(async move |this, cx| {
+            let group = backend
+                .call_async(move |h| async move {
+                    h.vrchat_remote()
+                        .user_represented_group(id)
+                        .await
+                        .ok()
+                        .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
+                })
+                .await
+                .flatten()
+                .filter(Value::is_object);
+            let _ = this.update(cx, |d, cx| {
+                if d.generation == generation {
+                    d.represented = Represented::Ready(group);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn friend<'a>(&self, cx: &'a App) -> Option<&'a Friend> {
@@ -496,6 +626,7 @@ impl UserDialog {
                         d.detail.clear();
                         d.load_stats(cx);
                         d.hydrate_current_avatar(generation, cx);
+                        d.enrich_history(cx);
                     }
                     Ok(_) => {
                         d.load = Load::Error;
@@ -540,6 +671,7 @@ impl UserDialog {
                     merge_profile_endpoint_fields(profile, &appearance);
                 }
                 d.appearance = Some(appearance);
+                d.enrich_history(cx);
                 cx.notify();
             });
         })
@@ -567,28 +699,7 @@ impl UserDialog {
         })
         .detach();
 
-        // Represented group.
-        let (bk, id) = (backend.clone(), uid.clone());
-        cx.spawn(async move |this, cx| {
-            let group = bk
-                .call_async(move |h| async move {
-                    h.vrchat_remote()
-                        .user_represented_group(id)
-                        .await
-                        .ok()
-                        .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
-                })
-                .await
-                .flatten()
-                .filter(Value::is_object);
-            let _ = this.update(cx, |d, cx| {
-                if d.generation == generation {
-                    d.represented = Represented::Ready(group);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
+        self.load_represented(cx);
 
         if is_me || owner.is_empty() {
             self.moderation = Moderation::default();
@@ -951,6 +1062,33 @@ impl UserDialog {
 
 impl Render for UserDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Your represented group changed with your groups.
+        let groups = crate::my_groups::revision();
+        if self.groups_revision != groups {
+            self.groups_revision = groups;
+            if self.is_current_user(cx) {
+                self.load_represented(cx);
+            }
+        }
+        if self.game_log_seen.changed() && self.profile.is_some() {
+            self.load_stats(cx);
+        }
         self.body(window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_changed_fields_are_copied_onto_the_profile() {
+        let mut profile = json!({ "bio": "fresh", "status": "active", "currentAvatar": "a" });
+        let before = json!({ "bio": "stale", "status": "active", "currentAvatar": "a" });
+        let after = json!({ "bio": "stale", "status": "busy", "currentAvatar": "a" });
+        assert_eq!(copy_changed(&mut profile, &before, &after), ["status"]);
+        assert_eq!(profile["bio"], "fresh");
+        assert_eq!(profile["status"], "busy");
+        assert!(copy_changed(&mut profile, &Value::Null, &after).is_empty());
     }
 }

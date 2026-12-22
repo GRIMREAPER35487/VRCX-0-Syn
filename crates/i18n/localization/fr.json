@@ -5696,6 +5696,7 @@
             "loading_gallery_description": "Lecture de la liste indexée des captures d'écran.",
             "gallery_load_failed": "Échec du chargement de la galerie de captures d'écran",
             "scan_failed": "Échec de l'analyse de la bibliothèque de captures d'écran",
+            "cache_unavailable": "Les captures d'écran ne peuvent pas être lues sur cette plateforme.",
             "thumbnail_failed": "Miniature indisponible",
             "hide_details": "Masquer les informations",
             "show_details": "Afficher les informations",

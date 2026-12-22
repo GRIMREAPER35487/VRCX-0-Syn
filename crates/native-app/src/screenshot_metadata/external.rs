@@ -117,6 +117,7 @@ impl ScreenshotMetadataPage {
         Button::new("screenshot-external-directories-open", t(&key("title"), cx))
             .variant(ButtonVariant::Outline)
             .size(ButtonSize::Sm)
+            .icon("folder-plus")
             .on_click(move |_, window, cx| open(page.clone(), window, cx))
             .into_any_element()
     }

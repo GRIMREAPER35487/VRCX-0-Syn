@@ -13,6 +13,7 @@ use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVar
 use vrcx_0_native_kit::dates::{format_pattern, local, parse_date};
 use vrcx_0_native_kit::i18n::{current_locale, t, t_count, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_xl, text, theme};
 
@@ -389,7 +390,7 @@ impl Rows {
             card = card.child(self.backup_notice(&kind, cx));
         }
         if let Some(preview) = &approval.favorite_move {
-            card = card.child(favorite_move_list(preview, moving, cx));
+            card = card.child(favorite_move_list(&approval.id, preview, moving, cx));
         } else if !approval.fields.is_empty() {
             let rows = approval.fields.iter().map(|field| {
                 div()
@@ -887,7 +888,12 @@ fn group_label(group: &super::store::FavoriteGroup) -> String {
     }
 }
 
-fn favorite_move_list(preview: &FavoriteMovePreview, moving: usize, cx: &App) -> AnyElement {
+fn favorite_move_list(
+    id: &str,
+    preview: &FavoriteMovePreview,
+    moving: usize,
+    cx: &App,
+) -> AnyElement {
     let p = theme(cx).palette().clone();
     let note = |item: &FavoriteMoveItem| -> Option<String> {
         match item.status.as_str() {
@@ -943,13 +949,9 @@ fn favorite_move_list(preview: &FavoriteMovePreview, moving: usize, cx: &App) ->
             cx,
         )))
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
+            ScrollArea::new(SharedString::from(format!("favorite-move-{id}")))
                 .max_h(px(224.))
-                .overflow_hidden()
-                .children(rows),
+                .child(div().flex().flex_col().gap(px(4.)).children(rows)),
         )
         .into_any_element()
 }

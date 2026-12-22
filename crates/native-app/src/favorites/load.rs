@@ -74,15 +74,16 @@ impl FavoritesPage {
     }
 
     /// Stores the sort (`usePersistedPreference`).
-    pub(crate) fn persist_sort(&self, cx: &mut Context<Self>) {
+    pub(crate) fn persist_sort(&mut self, cx: &mut Context<Self>) {
         let value = self.sort.key().to_string();
         let key = self.kind.sort_config_key();
         self.session
             .update(cx, |s, cx| s.set_config(vec![(key, value)], cx));
+        self.saved_seen.mark();
     }
 
     /// Stores the selected group once the stored one is dealt with.
-    pub(crate) fn persist_group(&self, cx: &mut Context<Self>) {
+    pub(crate) fn persist_group(&mut self, cx: &mut Context<Self>) {
         if self.restore_pending || self.group_key.is_empty() {
             return;
         }
@@ -90,6 +91,7 @@ impl FavoritesPage {
         let key = self.kind.group_config_key();
         self.session
             .update(cx, |s, cx| s.set_config(vec![(key, value)], cx));
+        self.saved_seen.mark();
     }
 
     /// Marks the share coachmark as seen.
@@ -98,6 +100,7 @@ impl FavoritesPage {
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(COACHMARK_CONFIG_KEY, "true".to_string())], cx)
         });
+        self.saved_seen.mark();
         cx.notify();
     }
 

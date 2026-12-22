@@ -54,9 +54,23 @@ pub fn remove_confusables(text: &str) -> String {
     out
 }
 
+/// `toSearchKey`: what names and name queries are compared by, so a plain
+/// query finds a fancy-font name.
+pub fn to_search_key(text: &str) -> String {
+    remove_confusables(text).to_lowercase()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::remove_confusables;
+    use super::{remove_confusables, to_search_key};
+
+    #[test]
+    fn builds_the_same_search_key_for_fancy_font_names_and_plain_queries() {
+        assert_eq!(
+            to_search_key("\u{1d4dc}\u{1d4ea}\u{1d4f9}\u{1d4ea} \u{1d1c}\u{455}\u{1d07}\u{280}"),
+            to_search_key("Mapa user")
+        );
+    }
 
     #[test]
     fn folds_look_alikes_and_drops_whitespace() {

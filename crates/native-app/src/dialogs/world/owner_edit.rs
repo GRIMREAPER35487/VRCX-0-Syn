@@ -35,6 +35,7 @@ use crate::dialogs::settings_integration_ui::{field, footer, header};
 use crate::entity::actions::toast;
 use crate::entity::format::parse_int;
 use crate::entity::json::first_text;
+use crate::revisions::{self, Topic};
 
 const DETAILS_ID: &str = "world-details-dialog";
 const TAGS_ID: &str = "world-tags-dialog";
@@ -441,7 +442,9 @@ fn save_patch(
                     .save(id, params)
                     .await
                     .map_err(|e| e.to_string())?;
-                response_json(&response, "VRChat world request failed")
+                let world = response_json(&response, "VRChat world request failed")?;
+                h.refresh_favorite_world_card(&world).await;
+                Ok(world)
             })
             .await
             .unwrap_or_else(|| Err("runtime stopped".into()));
@@ -472,6 +475,10 @@ fn save_patch(
                                 if next.is_some() {
                                     d.world = next;
                                 }
+                                let world = d.world.as_ref();
+                                let names = d.session.read(cx).names.clone();
+                                names.set_world(super::s(world, "id"), super::s(world, "name"), cx);
+                                revisions::bump(Topic::Worlds, cx);
                                 toast(ToastKind::Success, t(success_key, cx), cx);
                             }
                             Err(e) => {
@@ -1359,7 +1366,11 @@ fn upload(this: &Entity<WorldDialog>, world: Value, bytes: Vec<u8>, done: Done, 
                     .await
                     .map_err(|_| "Upload timed out".to_string())?
                     .map_err(|e| e.to_string())?;
-                Ok(serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null))
+                let payload = serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null);
+                if let Some(world) = payload.get("world") {
+                    h.refresh_favorite_world_card(world).await;
+                }
+                Ok(payload)
             })
             .await
             .unwrap_or_else(|| Err("runtime stopped".into()));
@@ -1371,6 +1382,7 @@ fn upload(this: &Entity<WorldDialog>, world: Value, bytes: Vec<u8>, done: Done, 
                     let current = d.world_id() == world_id;
                     match result {
                         Ok(payload) => {
+                            revisions::bump(Topic::Worlds, cx);
                             if current {
                                 if let Some(Value::Object(mut object)) =
                                     payload.get("world").cloned()

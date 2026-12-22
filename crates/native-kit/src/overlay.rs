@@ -6,7 +6,6 @@
 //! Not drawn: backdrop blur (`backdrop-blur-*`) and the open/close
 //! animations.
 
-use crate::smooth_scroll::SmoothScroll;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -942,8 +941,25 @@ impl HoverCard {
     }
 }
 
+thread_local! {
+    static HOVER_CARD_EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Closes every hover card, open or about to open: something opened over the
+/// page while the pointer rested on a trigger. A card stays shut until the
+/// pointer leaves its trigger.
+pub fn dismiss_hover_cards() {
+    HOVER_CARD_EPOCH.with(|epoch| epoch.set(epoch.get() + 1));
+}
+
+fn hover_card_epoch() -> u64 {
+    HOVER_CARD_EPOCH.with(Cell::get)
+}
+
 #[derive(Default)]
 struct HoverCardState {
+    /// The epoch the pointer entered in ([`dismiss_hover_cards`]).
+    epoch: u64,
     trigger_bounds: Option<Bounds<Pixels>>,
     trigger_hovered: bool,
     popup_hovered: bool,
@@ -967,7 +983,10 @@ impl HoverCardState {
                     cx.background_executor().timer(open_delay).await;
                     let _ = this.update(cx, |s, cx| {
                         s.timer = None;
-                        if (s.trigger_hovered || s.popup_hovered) && !s.suppressed {
+                        if (s.trigger_hovered || s.popup_hovered)
+                            && !s.suppressed
+                            && s.epoch == hover_card_epoch()
+                        {
                             s.open = true;
                             cx.notify();
                         }
@@ -1003,10 +1022,14 @@ impl RenderOnce for HoverCard {
         });
         let (open_delay, close_delay) = (self.open_delay, self.close_delay);
         let s = state.read(cx);
-        let open = self.open || s.open;
+        let open = self.open || (s.open && s.epoch == hover_card_epoch());
         let trigger_bounds = s.trigger_bounds;
+        // `min-w-0` and the parent's width: a truncating trigger ends in `…`
+        // instead of sizing the card to its whole text.
         let root = div()
             .id(self.id.clone())
+            .min_w_0()
+            .max_w_full()
             .child(self.trigger)
             .child(
                 canvas(
@@ -1036,6 +1059,9 @@ impl RenderOnce for HoverCard {
                     let hovered = *hovered;
                     state.update(cx, |s, cx| {
                         s.trigger_hovered = hovered;
+                        if hovered && !s.open {
+                            s.epoch = hover_card_epoch();
+                        }
                         if !hovered {
                             s.suppressed = false;
                         }
@@ -1134,6 +1160,7 @@ pub enum MenuEntry {
 /// `DropdownMenuItem` / `DropdownMenuCheckboxItem`.
 pub struct MenuItem {
     label: SharedString,
+    subtext: Option<SharedString>,
     shortcut: Option<SharedString>,
     checked: Option<bool>,
     destructive: bool,
@@ -1158,6 +1185,7 @@ impl MenuItem {
     pub fn new(label: impl Into<SharedString>) -> Self {
         Self {
             label: label.into(),
+            subtext: None,
             shortcut: None,
             checked: None,
             destructive: false,
@@ -1172,6 +1200,11 @@ impl MenuItem {
     /// A muted `size-3.5` icon at the row's right end.
     pub fn trailing_icon(mut self, name: impl Into<SharedString>) -> Self {
         self.trailing = Some(Trailing::Icon(name.into()));
+        self
+    }
+    /// A muted `text-xs` line under the label (`NotificationActionMenuText`).
+    pub fn subtext(mut self, text: impl Into<SharedString>) -> Self {
+        self.subtext = Some(text.into());
         self
     }
     /// Muted `text-xs tabular-nums` text at the row's right end.
@@ -1493,9 +1526,20 @@ fn menu_surface(
         back,
     } = layout;
     let is_sub = back.is_some();
-    let state = window.use_keyed_state((id.clone(), "menu"), cx, move |_, _| MenuState {
-        highlighted: initial,
-        ..Default::default()
+    // A list taller than the window scrolls; the smooth canvas is child 0,
+    // so entry `i` is child `i + 1`.
+    let max_height = menu_max_height(window);
+    let (scroll, glide) =
+        crate::smooth_scroll::smooth_parts((id.clone(), "menu-scroll"), window, cx);
+    let first_scroll = scroll.clone();
+    let state = window.use_keyed_state((id.clone(), "menu"), cx, move |_, _| {
+        if let Some(i) = initial {
+            first_scroll.scroll_to_item(i + 1);
+        }
+        MenuState {
+            highlighted: initial,
+            ..Default::default()
+        }
     });
     let highlighted = state.read(cx).highlighted;
     let open = state
@@ -1523,6 +1567,7 @@ fn menu_surface(
                 .child(label.clone())
                 .into_any_element(),
             MenuEntry::Separator => div()
+                .flex_none()
                 .mx(px(-4.))
                 .my(px(4.))
                 .h(px(1.))
@@ -1645,7 +1690,27 @@ fn menu_surface(
                     })
                     .when(item.disabled, |el| el.opacity(0.5)))
                 .when_some(item.icon.clone(), |el, name| el.child(icon(&name, 16., fg)))
-                .child(div().flex_grow(1.).min_w_0().child(item.label.clone()))
+                .child({
+                    let side_text =
+                        item.shortcut.is_some() || matches!(item.trailing, Some(Trailing::Text(_)));
+                    div()
+                        .flex_grow(1.)
+                        .min_w_0()
+                        .child(
+                            // Text beside the label must widen the menu, not
+                            // squeeze the label to a letter a line.
+                            div()
+                                .when(side_text, |el| el.truncate())
+                                .child(item.label.clone()),
+                        )
+                        .when_some(item.subtext.clone(), |el, text| {
+                            el.child(
+                                text_xs(div())
+                                    .text_color(p.get("muted-foreground"))
+                                    .child(text),
+                            )
+                        })
+                })
                 .when_some(item.shortcut.clone(), |el, keys| {
                     el.child(if compact {
                         text_xs(div())
@@ -1733,13 +1798,20 @@ fn menu_surface(
                 });
             }
         })
+        .max_h(max_height)
+        .overflow_y_scroll()
+        .track_scroll(&scroll)
         .on_key_down({
             let entries = entries;
+            let scroll = scroll.clone();
             move |event: &KeyDownEvent, window, cx| {
                 let current = key_state.read(cx).highlighted;
                 match event.keystroke.key.as_str() {
                     "down" | "up" => {
                         let next = step(&entries, current, event.keystroke.key == "down");
+                        if let Some(i) = next {
+                            scroll.scroll_to_item(i + 1);
+                        }
                         key_state.update(cx, |s, cx| {
                             s.highlighted = next;
                             cx.notify();
@@ -1769,7 +1841,13 @@ fn menu_surface(
                 cx.stop_propagation();
             }
         })
+        .child(glide)
         .children(rows)
+}
+
+/// The tallest a menu gets: the window, 8px clear of each edge.
+fn menu_max_height(window: &Window) -> Pixels {
+    window.viewport_size().height - px(16.)
 }
 
 fn menu_focus(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
@@ -1926,7 +2004,7 @@ impl RenderOnce for DropdownMenu {
                     cx,
                 )
                 .when_some(max_height, |el, h| {
-                    el.max_h(px(h)).smooth_scroll_y(window, cx)
+                    el.max_h(px(h).min(menu_max_height(window)))
                 })
             })
     }
@@ -2251,6 +2329,14 @@ impl Select {
 
 const SELECT_ROW: f32 = 28.;
 
+/// How far above the trigger's bottom the list starts, so the chosen row is
+/// centred on the trigger. In a list scrolled to show a far row, that row
+/// sits at the bottom of the `visible` height.
+fn select_lift(trigger_h: f32, selected: Option<usize>, visible: f32) -> f32 {
+    let row_top = selected.unwrap_or(0) as f32 * SELECT_ROW;
+    trigger_h - (trigger_h - SELECT_ROW) / 2. + row_top.min((visible - SELECT_ROW).max(0.))
+}
+
 impl RenderOnce for Select {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let chosen = self.options.get(self.selected).cloned();
@@ -2300,8 +2386,8 @@ impl RenderOnce for Select {
         let id = self.id.clone();
         // Lift the list so the chosen row is centred on the trigger (the
         // first row, with nothing chosen).
-        let lift = trigger_h - (trigger_h - SELECT_ROW) / 2.
-            + if has_value { selected } else { 0 } as f32 * SELECT_ROW;
+        let visible = crate::scale::css(menu_max_height(window));
+        let lift = select_lift(trigger_h, has_value.then_some(selected), visible);
         BasePopover::new(self.id)
             .anchor(Anchor::TopLeft)
             .offset(px(-lift))
@@ -2460,7 +2546,20 @@ impl RenderOnce for Dialog {
                     .child(self.title),
             )
             .when_some(self.description, |el, text| {
-                el.child(div().text_color(p.get("muted-foreground")).child(text))
+                // A text that could outgrow the window scrolls, so that the
+                // buttons under it stay on screen.
+                let long = text.len() > 600 || text.lines().count() > 10;
+                let text = div().text_color(p.get("muted-foreground")).child(text);
+                if long {
+                    let max = (crate::scale::css(window.viewport_size().height) - 320.).max(96.);
+                    el.child(
+                        crate::layout::ScrollArea::new("kit-dialog-description")
+                            .max_h(px(max))
+                            .child(text.pr(px(12.))),
+                    )
+                } else {
+                    el.child(text)
+                }
             });
         let footer = (!self.footer.is_empty()).then(|| {
             div()
@@ -2520,6 +2619,14 @@ impl RenderOnce for Dialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_select_lifts_by_where_its_chosen_row_shows() {
+        assert_eq!(select_lift(32., None, 600.), 30.);
+        assert_eq!(select_lift(32., Some(3), 600.), 30. + 84.);
+        // Past the window: the row is at the bottom of the scrolled list.
+        assert_eq!(select_lift(32., Some(59), 600.), 30. + 572.);
+    }
 
     #[test]
     fn menus_flip_to_the_side_with_room() {

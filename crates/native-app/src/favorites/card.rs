@@ -462,7 +462,15 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
 
     let title_el = |el: gpui::Div| -> AnyElement {
         if is_friend && !item.is_non_friend {
-            UserHoverCard::new(format!("fav-hover-{}", item.key), item.id.clone(), el)
+            // The hover card's wrapper does not shrink: a box that may holds it.
+            div()
+                .min_w_0()
+                .overflow_hidden()
+                .child(UserHoverCard::new(
+                    format!("fav-hover-{}", item.key),
+                    item.id.clone(),
+                    el,
+                ))
                 .into_any_element()
         } else {
             el.into_any_element()

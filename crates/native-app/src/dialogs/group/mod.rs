@@ -32,6 +32,7 @@ mod history_tab;
 mod info_tab;
 mod instances;
 mod instances_tab;
+mod limits;
 mod members_tab;
 mod photos_tab;
 mod post_editor;
@@ -49,6 +50,7 @@ use std::sync::Mutex;
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
 use serde_json::Value;
 use vrcx_0_application::social::VrchatGroupProfileInput;
+use vrcx_0_contracts::browse_history::BrowseHistoryEntityKind;
 use vrcx_0_contracts::game_log::GameLogPreviousInstanceGroupOutput;
 use vrcx_0_native_kit::components::{icon, spinner};
 use vrcx_0_native_kit::entity_dialog::{
@@ -61,6 +63,7 @@ use vrcx_0_native_kit::theme::theme;
 
 use crate::entity::hover_card::AppSession;
 pub(super) use crate::entity::json::{response_json, s, strings};
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// The group dialog's id on the dialog stack. A newer `openGroupDialog`
@@ -91,7 +94,32 @@ pub fn open_seeded(
     let Some(session) = cx.try_global::<AppSession>().map(|s| s.0.clone()) else {
         return;
     };
+    // `openEntityDialog`: the same group again keeps the open dialog, raised
+    // if covered.
+    if super::host::is_open(DIALOG_ID, cx)
+        && cx
+            .try_global::<ActiveGroup>()
+            .is_some_and(|active| active.0 == id)
+    {
+        super::host::raise(DIALOG_ID, window, cx);
+        return;
+    }
     let seed = seed.filter(Value::is_object);
+    let active = id.clone();
+    let history_title = if title.trim() == id {
+        ""
+    } else {
+        title.as_str()
+    };
+    crate::browse_history::record(
+        &session,
+        BrowseHistoryEntityKind::Group,
+        &id,
+        history_title,
+        history_image(seed.as_ref()),
+        true,
+        cx,
+    );
     let view = cx.new(|cx| {
         let mut dialog = GroupDialog::new(id, title, session, cx);
         dialog.group = seed.clone();
@@ -108,9 +136,23 @@ pub fn open_seeded(
         window,
         cx,
     );
+    cx.set_global(ActiveGroup(active));
 }
 
+/// The id of the group dialog opened last.
+struct ActiveGroup(String);
+
+impl gpui::Global for ActiveGroup {}
+
 // ------------------------------------------------------------ Helpers
+
+/// The group's image in the browse history.
+fn history_image(group: Option<&Value>) -> &str {
+    match s(group, "iconUrl") {
+        "" => s(group, "bannerUrl"),
+        icon => icon,
+    }
+}
 
 pub(super) fn b(v: Option<&Value>, k: &str) -> bool {
     v.and_then(|v| v.get(k))
@@ -282,6 +324,8 @@ pub struct GroupDialog {
     /// `actionStatus`: `idle` or the running action.
     pub(super) action_status: String,
     pub(super) previous: Vec<GameLogPreviousInstanceGroupOutput>,
+    /// Visit records deleted or imported (`previous`).
+    game_log_seen: Seen,
     /// `useGroupOwnerProfile`: the owner's display name, when fetched.
     pub(super) owner_profile_name: String,
     pub(super) saved: Vec<Collection>,
@@ -325,6 +369,7 @@ impl GroupDialog {
             tab,
             action_status: "idle".into(),
             previous: Vec::new(),
+            game_log_seen: Seen::new(Topic::GameLog),
             owner_profile_name: String::new(),
             saved: Vec::new(),
             saved_busy: false,
@@ -372,8 +417,13 @@ impl GroupDialog {
     /// instances effects, plus the saved collections.
     fn load_all(&mut self, cx: &mut Context<Self>) {
         self.load_group(cx);
+        self.load_previous(cx);
+        actions::load_saved(self, cx);
+    }
+
+    /// `gameLogRepository.getPreviousInstancesByGroupId`.
+    fn load_previous(&mut self, cx: &mut Context<Self>) {
         let id = self.group_id.clone();
-        // `gameLogRepository.getPreviousInstancesByGroupId`.
         self.run(
             cx,
             move |h| async move {
@@ -382,11 +432,13 @@ impl GroupDialog {
                     .unwrap_or_default()
             },
             |d, rows, cx| {
+                if let Some(view) = &d.history.view {
+                    view.update(cx, |view, cx| view.set_visits(rows.clone(), cx));
+                }
                 d.previous = rows;
                 cx.notify();
             },
         );
-        actions::load_saved(self, cx);
     }
 
     /// A failed refresh with a seed: the seed stays, with the reason.
@@ -416,6 +468,7 @@ impl GroupDialog {
                 if d.group_id != wanted {
                     return;
                 }
+                members_tab::reload_after_role_change(d, cx);
                 match result {
                     Ok(group) if group.is_object() => {
                         d.group = Some(group);
@@ -443,6 +496,7 @@ impl GroupDialog {
     /// `useGroupOwnerProfile`: the owner's profile, only when neither the
     /// group nor the friends roster names the owner.
     pub(super) fn after_group(&mut self, cx: &mut Context<Self>) {
+        self.note_group(cx);
         let group = self.group.as_ref();
         let owner_id = s(group, "ownerId").to_string();
         let known = !s(group, "ownerDisplayName").is_empty()
@@ -476,6 +530,27 @@ impl GroupDialog {
                     cx.notify();
                 }
             },
+        );
+    }
+
+    /// A group profile arrived: its name replaces the cached one (a rename),
+    /// and the browse history takes its name and image.
+    pub(super) fn note_group(&self, cx: &mut Context<Self>) {
+        let group = self.group.as_ref();
+        let name = s(group, "name");
+        if s(group, "id").is_empty() || name.is_empty() {
+            return;
+        }
+        let names = self.session.read(cx).names.clone();
+        names.set_group(&self.group_id, name, cx);
+        crate::browse_history::record(
+            &self.session,
+            BrowseHistoryEntityKind::Group,
+            &self.group_id,
+            name,
+            history_image(group),
+            false,
+            cx,
         );
     }
 
@@ -554,11 +629,7 @@ impl GroupDialog {
     }
 
     pub(super) fn set_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
-        let tab = if self.tabs(cx).iter().any(|(v, _)| *v == tab) {
-            tab.to_string()
-        } else {
-            "overview".to_string()
-        };
+        let tab = resolve_tab(&self.tabs(cx), tab, "overview");
         if let Ok(mut last) = LAST_TAB.lock() {
             *last = tab.clone();
         }
@@ -676,6 +747,11 @@ impl GroupDialog {
         if self.tab == "instances" && self.active_instance_count(cx) == 0 {
             self.tab = "overview".into();
         }
+        // A remembered tab this group does not have. `LAST_TAB` is kept for
+        // the next one that does.
+        if self.load == Load::Ready {
+            self.tab = resolve_tab(&self.tabs(cx), &self.tab, "overview");
+        }
         let rail = header::header(self, &this, window, cx);
         let mut tabs = EntityDialogTabs::new("group-dialog-tabs", self.tab.clone()).on_change({
             let this = this.clone();
@@ -705,8 +781,21 @@ impl GroupDialog {
     }
 }
 
+/// `resolveGroupDialogTab` / `resolveWorldDialogTab`: `preferred` if the
+/// strip lists it, else `fallback`.
+pub(crate) fn resolve_tab(tabs: &[(&str, &str)], preferred: &str, fallback: &str) -> String {
+    if tabs.iter().any(|(v, _)| *v == preferred) {
+        preferred.to_string()
+    } else {
+        fallback.to_string()
+    }
+}
+
 impl Render for GroupDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.game_log_seen.changed() {
+            self.load_previous(cx);
+        }
         self.body(window, cx)
     }
 }
@@ -715,6 +804,13 @@ impl Render for GroupDialog {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_tab_the_strip_lacks_falls_back() {
+        let tabs = [("overview", ""), ("store", "")];
+        assert_eq!(resolve_tab(&tabs, "store", "overview"), "store");
+        assert_eq!(resolve_tab(&tabs[..1], "store", "overview"), "overview");
+    }
 
     #[test]
     fn language_keys_dedupe_and_strip_prefix() {

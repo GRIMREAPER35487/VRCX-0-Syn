@@ -196,7 +196,7 @@ impl SettingsPage {
                         let text = input.read(cx).value().to_string();
                         this.set_query(text, cx);
                     }
-                    InputEvent::PressEnter { .. } => {
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
                         if let Some(first) = this.results.first().copied() {
                             this.open_setting(first, window, cx);
                         }

@@ -5,7 +5,6 @@
 use std::collections::HashMap;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, ElementId, Entity, SharedString, Window};
-use vrcx_0_application::discovery::{TranslationDispatch, TranslationTranslateInput};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{format_date_filter, DateFilter, DatePrefs, DateValue};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -13,6 +12,7 @@ use vrcx_0_native_kit::overlay::{Side, Tooltip};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
+use crate::chatbox::translate::translate;
 use crate::session::Session;
 
 // ------------------------------------------------------------ Timestamp
@@ -244,31 +244,12 @@ impl Translation {
         cx.notify();
         let source = self.source.clone();
         cx.spawn(async move |this, cx| {
-            let text = source.clone();
-            let result = backend
-                .call_async(move |h| async move {
-                    let dispatch = h
-                        .translate_dispatch(TranslationTranslateInput {
-                            text,
-                            target_language: Some(target),
-                            overrides: None,
-                        })
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    match dispatch {
-                        TranslationDispatch::Completed(result) => Ok(Translated {
-                            text: result.text,
-                            detected: result.detected_source_language,
-                        }),
-                        // The OpenAI provider runs through the assistant
-                        // runtime, which the native app does not host yet.
-                        TranslationDispatch::OpenAi(_) => {
-                            Err("translation provider unsupported".to_string())
-                        }
-                    }
-                })
+            let result = translate(backend, source.clone(), target, None)
                 .await
-                .unwrap_or_else(|| Err("network unavailable".to_string()));
+                .map(|done| Translated {
+                    text: done.text,
+                    detected: done.detected,
+                });
             let _ = this.update(cx, |state, cx| {
                 if state.source != source {
                     return;

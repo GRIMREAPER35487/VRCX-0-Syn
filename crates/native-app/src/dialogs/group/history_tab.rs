@@ -13,9 +13,9 @@ use crate::dialogs::instance_history::InstanceHistory;
 /// This tab's state, kept on the dialog (`GroupDialog::history`).
 #[derive(Default)]
 pub(super) struct HistoryState {
-    /// The embedded list, and how many rows it was built from (the rows
-    /// load after the dialog opens).
-    view: Option<(usize, Entity<InstanceHistory>)>,
+    /// The embedded list, made on first draw; rows loaded later are passed
+    /// to it.
+    pub(super) view: Option<Entity<InstanceHistory>>,
 }
 
 /// `GroupDialogTabPanels`' `instance-history` tab.
@@ -25,13 +25,12 @@ pub(super) fn history_tab(
     window: &mut Window,
     cx: &mut Context<GroupDialog>,
 ) -> AnyElement {
-    let count = d.previous.len();
     let view = match &d.history.view {
-        Some((built, view)) if *built == count => view.clone(),
-        _ => {
+        Some(view) => view.clone(),
+        None => {
             let view =
                 InstanceHistory::embedded_group(d.session.clone(), d.previous.clone(), window, cx);
-            d.history.view = Some((count, view.clone()));
+            d.history.view = Some(view.clone());
             view
         }
     };

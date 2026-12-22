@@ -10,11 +10,13 @@ use vrcx_0_contracts::TranslationProvider;
 use crate::backend::Backend;
 use crate::dialogs::settings_llm_endpoints::assistant_call;
 
-/// `TranslationResult`: the text and whether an LLM produced it.
+/// `TranslationResult`: the text, whether an LLM produced it and the source
+/// language a standard provider detected.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Translated {
     pub text: String,
     pub openai: bool,
+    pub detected: Option<String>,
 }
 
 /// What the runtime's first step answers: a finished translation, or the
@@ -56,6 +58,7 @@ pub async fn translate(
                 TranslationDispatch::Completed(result) => Ok(Step::Done(Translated {
                     text: result.text,
                     openai: result.provider == TranslationProvider::OpenAi,
+                    detected: result.detected_source_language,
                 })),
                 TranslationDispatch::OpenAi(request) => Ok(Step::OpenAi(request)),
             }
@@ -95,7 +98,11 @@ pub async fn translate(
             .map_err(|e| e.to_string())
     })
     .await?;
-    Ok(Translated { text, openai: true })
+    Ok(Translated {
+        text,
+        openai: true,
+        detected: None,
+    })
 }
 
 #[cfg(test)]

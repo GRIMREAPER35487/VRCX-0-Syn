@@ -37,6 +37,9 @@ impl ScreenshotMetadataPage {
     /// The first scan status (`getCurrentScreenshotLibraryScanStatus`): a
     /// running scan is followed, otherwise a normal scan starts.
     pub(super) fn init_gallery(&mut self, cx: &mut Context<Self>) {
+        // Loading until the first tree read ends, so the empty state does not
+        // show while the scan starts.
+        self.tree_loading = true;
         self.run(
             cx,
             |h| h.screenshots().scan_status(),
@@ -57,6 +60,9 @@ impl ScreenshotMetadataPage {
         self.scan_error.clear();
         self.tree_error.clear();
         self.images_error.clear();
+        // A refresh tries the failed thumbnails again.
+        self.thumbs
+            .retain(|_, thumb| !matches!(thumb, super::Thumb::Failed));
         self.run(
             cx,
             move |h| h.start_screenshot_library_scan(force),
@@ -75,7 +81,7 @@ impl ScreenshotMetadataPage {
 
     /// Polls the scan until it ends (`subscribeScreenshotLibraryScanStatus`),
     /// then reads the tree again and the facets and favorites.
-    fn follow_scan(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_scan(&mut self, cx: &mut Context<Self>) {
         if self.scan_task.is_some() {
             return;
         }

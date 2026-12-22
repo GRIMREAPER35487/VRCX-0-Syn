@@ -24,9 +24,10 @@ use vrcx_0_native_kit::layout::user_facing_error;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
-use vrcx_0_native_kit::theme::{radius_md, text, theme};
+use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
+use super::limits::{fetch_config, group_config_limits};
 use super::role_rules::*;
 use super::{response_json, s, GroupDialog};
 use crate::dialogs::chrome::width_5xl;
@@ -69,6 +70,8 @@ struct RolesDialog {
     is_member: bool,
     group_name: String,
     request: u64,
+    /// `groupConfigLimits(...).roles`.
+    max_roles: usize,
 }
 
 impl RolesDialog {
@@ -107,9 +110,27 @@ impl RolesDialog {
             is_member,
             group_name,
             request: 0,
+            max_roles: group_config_limits(None).roles,
         };
+        this.load_limits(cx);
         this.load(cx);
         this
+    }
+
+    /// The role limit from the VRChat config.
+    fn load_limits(&mut self, cx: &mut Context<Self>) {
+        let backend = self.group.read(cx).session.read(cx).backend.clone();
+        let Some(backend) = backend.filter(|_| self.can_manage) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let config = backend.call_async(fetch_config).await.flatten();
+            let _ = this.update(cx, |d, cx| {
+                d.max_roles = group_config_limits(config.as_ref()).roles;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn can_edit_roles(&self) -> bool {
@@ -242,7 +263,11 @@ impl RolesDialog {
                     Ok(json) => {
                         done(d, json, cx);
                         d.load(cx);
-                        d.group.update(cx, |g, cx| g.load_group(cx));
+                        d.group.update(cx, |g, cx| {
+                            // Members reread once the group has its new roles.
+                            super::members_tab::roles_changed(g);
+                            g.load_group(cx);
+                        });
                     }
                     Err(message) => {
                         let fallback = t(&format!("{I18N}.{failure_key}"), cx);
@@ -671,10 +696,17 @@ impl Render for RolesDialog {
                         .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
                         .icon("plus")
-                        .disabled(loading || saving)
+                        .disabled(loading || saving || self.roles.len() >= self.max_roles)
                         .on_click(move |_, window, cx| {
                             new_this.update(cx, |d, cx| d.select(NEW_ROLE, window, cx))
                         }),
+                )
+                .child(
+                    div()
+                        .text_size(px(text::XS))
+                        .text_color(p.get("muted-foreground"))
+                        .font_features(text_features(&["tnum"]))
+                        .child(format!("{}/{}", self.roles.len(), self.max_roles)),
                 )
             })
             .child(div().ml_auto().child(hint_tooltip(
@@ -723,7 +755,7 @@ impl Render for RolesDialog {
         let description_area = text_area(&self.description, window, cx);
         let editor: Option<AnyElement> = (creating || selected_role.is_some()).then(|| {
             let (smooth_scroll, smooth_glide) =
-                vrcx_0_native_kit::smooth_scroll::smooth_parts("group-roles-list", window, cx);
+                vrcx_0_native_kit::smooth_scroll::smooth_parts("group-role-editor", window, cx);
             let counted = |name: SharedString, count: String| {
                 div()
                     .flex()

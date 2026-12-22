@@ -14,7 +14,10 @@ use std::collections::{HashMap, HashSet};
 
 use vrcx_0_native_kit::i18n::interpolate;
 
-use crate::roster::{compare_active_status, locale_compare, sort_friends, Friend, Place};
+use crate::confusables::to_search_key;
+use crate::roster::{
+    compare_active_status, locale_compare, sort_friends, stable_sort_methods, Friend, Place,
+};
 
 /// `t(key, params)` for the text of a section, or a plain function.
 pub type Tr<'a> = &'a dyn Fn(&str, &[(&str, String)]) -> String;
@@ -284,6 +287,13 @@ pub fn friend_group_name(_friend: Option<&Friend>) -> String {
     String::new()
 }
 
+/// The names already known for world and group ids. Neither asks for one.
+#[derive(Clone, Copy)]
+pub struct KnownNames<'a> {
+    pub world: &'a dyn Fn(&str) -> Option<String>,
+    pub group: &'a dyn Fn(&str) -> Option<String>,
+}
+
 /// `uniqueFriendsById`: the first of each id.
 pub fn unique_friends_by_id(friends: Vec<Friend>) -> Vec<Friend> {
     let mut seen = HashSet::new();
@@ -461,7 +471,12 @@ pub fn is_same_instance_location(left: &str, right: &str) -> bool {
 // ------------------------------------------------------------ Search
 
 /// `matchesFriendLocationSearch`.
-pub fn matches_search(friend: &Friend, query: &str, favorite_ids: &HashSet<String>) -> bool {
+pub fn matches_search(
+    friend: &Friend,
+    query: &str,
+    favorite_ids: &HashSet<String>,
+    names: KnownNames,
+) -> bool {
     if query.is_empty() {
         return true;
     }
@@ -472,12 +487,16 @@ pub fn matches_search(friend: &Friend, query: &str, favorite_ids: &HashSet<Strin
     let location = resolve_location_summary(friend, None);
     let target = friend_location_target(friend, "");
     let has = |text: &str| text.to_lowercase().contains(&query);
-    has(&friend.display_name)
+    let name_query = to_search_key(&query);
+    let has_name = |text: &str| to_search_key(text).contains(&name_query);
+    has_name(&friend.display_name)
         || has(&friend.username)
         || has(&friend.status_description)
         || has(&target.world_id)
         || has(&target.raw_location)
-        || has(&location.label)
+        || has_name(&location.label)
+        || (names.world)(&target.world_id).is_some_and(|name| has_name(&name))
+        || (names.group)(&target.group_id).is_some_and(|name| has_name(&name))
         || has(&location.meta)
         || (query == "favorite" && favorite_ids.contains(friend.id.trim()))
 }
@@ -649,6 +668,27 @@ pub fn sort_active_by_prefs(
     let mut sorted = sort_by_prefs(friends, methods, stay_since);
     sorted.sort_by(compare_active_status);
     sorted
+}
+
+/// `sortActiveSectionFriendsBySidebarPrefs`: the Active section's friends
+/// stay in place when a profile fetch updates them.
+pub fn sort_active_section_by_prefs(
+    friends: &[Friend],
+    methods: &[String],
+    stay_since: &dyn Fn(&str) -> Option<f64>,
+) -> Vec<Friend> {
+    let methods = stable_sort_methods(methods, crate::roster::Section::Active);
+    sort_active_by_prefs(friends, &methods, stay_since)
+}
+
+/// `sortOfflineFriendsBySidebarPrefs`.
+pub fn sort_offline_by_prefs(
+    friends: &[Friend],
+    methods: &[String],
+    stay_since: &dyn Fn(&str) -> Option<f64>,
+) -> Vec<Friend> {
+    let methods = stable_sort_methods(methods, crate::roster::Section::Offline);
+    sort_by_prefs(friends, &methods, stay_since)
 }
 
 /// `resolveFavoriteGroupLabels`.
@@ -885,6 +925,7 @@ pub fn build_friend_world_groups(
     friends: &[Friend],
     current_location: &str,
     local_location_of: &dyn Fn(&str) -> String,
+    names: KnownNames,
 ) -> Vec<WorldGroup> {
     let mut groups: Vec<WorldGroup> = Vec::new();
     for friend in friends {
@@ -911,7 +952,7 @@ pub fn build_friend_world_groups(
         };
         let group = &mut groups[gi];
         if group.name_hint.is_empty() {
-            group.name_hint = friend_world_name(Some(friend));
+            group.name_hint = (names.world)(&group.world_id).unwrap_or_default();
         }
         group.friend_count += 1;
         let ii = match group.instances.iter().position(|i| i.location == location) {
@@ -919,19 +960,15 @@ pub fn build_friend_world_groups(
             None => {
                 group.instances.push(WorldInstance {
                     location: location.clone(),
-                    group_id: target.group_id,
-                    group_name: friend_group_name(Some(friend)),
+                    group_id: target.group_id.clone(),
+                    group_name: (names.group)(&target.group_id).unwrap_or_default(),
                     is_current: is_same_instance_location(&location, current_location),
                     friends: Vec::new(),
                 });
                 group.instances.len() - 1
             }
         };
-        let instance = &mut group.instances[ii];
-        if instance.group_name.is_empty() {
-            instance.group_name = friend_group_name(Some(friend));
-        }
-        instance.friends.push(friend.clone());
+        group.instances[ii].friends.push(friend.clone());
     }
     for group in &mut groups {
         group.instances.sort_by(|l, r| {
@@ -964,6 +1001,16 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::{json, Value};
     use vrcx_0_core::location::parse_location;
+
+    fn no_name(_: &str) -> Option<String> {
+        None
+    }
+
+    /// Nothing cached yet.
+    pub(crate) const NO_NAMES: KnownNames<'static> = KnownNames {
+        world: &no_name,
+        group: &no_name,
+    };
 
     /// A roster patch for one friend, as the roster's own tests build them.
     pub(crate) fn patch(id: &str, name: &str, status: &str, kind: &str, tag: &str) -> Value {
@@ -1031,14 +1078,33 @@ pub(crate) mod tests {
         maple.display_name = "Maple".into();
         maple.username = "maple_user".into();
         maple.status_description = "At the club".into();
-        assert!(matches_search(&maple, "maple", &favorites));
-        assert!(matches_search(&maple, "  CLUB ", &favorites));
-        assert!(matches_search(&maple, "favorite", &favorites));
-        assert!(!matches_search(&maple, "missing", &favorites));
-        assert!(matches_search(&maple, "", &favorites));
+        assert!(matches_search(&maple, "maple", &favorites, NO_NAMES));
+        assert!(matches_search(&maple, "  CLUB ", &favorites, NO_NAMES));
+        assert!(matches_search(&maple, "favorite", &favorites, NO_NAMES));
+        assert!(!matches_search(&maple, "missing", &favorites, NO_NAMES));
+        assert!(matches_search(&maple, "", &favorites, NO_NAMES));
         let here = friend("usr_2", "online", "wrld_123:456");
-        assert!(matches_search(&here, "wrld_123", &favorites));
-        assert!(matches_search(&here, "456", &favorites));
+        assert!(matches_search(&here, "wrld_123", &favorites, NO_NAMES));
+        assert!(matches_search(&here, "456", &favorites, NO_NAMES));
+    }
+
+    #[test]
+    fn cached_names_are_searched_and_name_the_worlds() {
+        let world = |id: &str| (id == "wrld_123").then(|| "Black Cat".to_string());
+        let names = KnownNames {
+            world: &world,
+            group: &no_name,
+        };
+        let here = friend("usr_2", "online", "wrld_123:456");
+        assert!(matches_search(&here, "black cat", &HashSet::new(), names));
+        assert!(!matches_search(
+            &here,
+            "black cat",
+            &HashSet::new(),
+            NO_NAMES
+        ));
+        let groups = build_friend_world_groups(&[here], "", &|_| String::new(), names);
+        assert_eq!(groups[0].name_hint, "Black Cat");
     }
 
     #[test]
@@ -1274,7 +1340,7 @@ pub(crate) mod tests {
             friend("f", "offline", ""),
             friend("g", "online", ""),
         ];
-        let groups = build_friend_world_groups(&friends, "", &|_| String::new());
+        let groups = build_friend_world_groups(&friends, "", &|_| String::new(), NO_NAMES);
         assert_eq!(world_ids(&groups), ["wrld_hot", "wrld_quiet"]);
         assert_eq!(groups[0].friend_count, 3);
         let hot: Vec<(&str, Vec<&str>)> = groups[0]
@@ -1299,7 +1365,8 @@ pub(crate) mod tests {
             friend("c", "online", "wrld_here:5"),
             friend("d", "online", "wrld_here:6"),
         ];
-        let groups = build_friend_world_groups(&friends, "wrld_here:6", &|_| String::new());
+        let groups =
+            build_friend_world_groups(&friends, "wrld_here:6", &|_| String::new(), NO_NAMES);
         assert_eq!(world_ids(&groups), ["wrld_here", "wrld_hot"]);
         let here: Vec<(&str, bool)> = groups[0]
             .instances
@@ -1315,7 +1382,7 @@ pub(crate) mod tests {
             friend("a", "traveling", "wrld_dest:3"),
             friend("b", "online", "wrld_dest:3"),
         ];
-        let groups = build_friend_world_groups(&friends, "", &|_| String::new());
+        let groups = build_friend_world_groups(&friends, "", &|_| String::new(), NO_NAMES);
         assert_eq!(groups.len(), 1);
         assert_eq!(ids(&groups[0].instances[0].friends), ["a", "b"]);
     }
@@ -1326,13 +1393,14 @@ pub(crate) mod tests {
             friend("a", "online", "wrld_here:5"),
             friend("b", "online", "private"),
         ];
-        let groups = build_friend_world_groups(&friends, "", &|id| {
+        let local = |id: &str| {
             if id == "b" {
                 "wrld_here:5".into()
             } else {
                 String::new()
             }
-        });
+        };
+        let groups = build_friend_world_groups(&friends, "", &local, NO_NAMES);
         assert_eq!(groups.len(), 1);
         assert_eq!(ids(&groups[0].instances[0].friends), ["a", "b"]);
     }

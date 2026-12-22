@@ -23,7 +23,8 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use super::derive::Texts;
 use super::model::{
     friend_group_name, friend_location_target, location_target, resolve_location_summary,
-    summarize_location, world_dialog_target, CardLayout, ContentMode, DensityConfig, Tr,
+    summarize_location, world_dialog_target, CardLayout, ContentMode, DensityConfig, KnownNames,
+    Tr,
 };
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
@@ -75,7 +76,12 @@ pub struct CardLocation {
 }
 
 /// The card's location model.
-pub fn card_location(friend: &Friend, time: Option<&LocationTime>, tr: Option<Tr>) -> CardLocation {
+pub fn card_location(
+    friend: &Friend,
+    time: Option<&LocationTime>,
+    tr: Option<Tr>,
+    names: KnownNames,
+) -> CardLocation {
     let local = time
         .filter(|t| t.source == "gameLog")
         .map(|t| t.location.trim().to_string())
@@ -114,7 +120,11 @@ pub fn card_location(friend: &Friend, time: Option<&LocationTime>, tr: Option<Tr
         })
         .and_then(|t| t.since_ms);
     CardLocation {
-        label: summary.label,
+        label: if summary.label.is_empty() {
+            (names.world)(&target.world_id).unwrap_or_default()
+        } else {
+            summary.label
+        },
         raw: target.raw_location.clone(),
         world_id: target.world_id,
         group_hint: if local.is_empty() {
@@ -400,16 +410,25 @@ pub fn friend_card(
     let id = SharedString::from(format!("{row_key}:{}", friend.id));
 
     // The location.
-    let (time, endpoint, recently) = {
+    let (time, endpoint, recently, names) = {
         let s = ctx.session.read(cx);
         (
             s.roster.location_times.get(&friend.id).cloned(),
             s.endpoint.clone(),
             s.recently_online(&friend.id),
+            s.names.clone(),
         )
     };
     let tr_fn = |key: &str, params: &[(&str, String)]| ctx.texts.get(key, params);
-    let location = card_location(friend, time.as_ref(), Some(&tr_fn));
+    let location = card_location(
+        friend,
+        time.as_ref(),
+        Some(&tr_fn),
+        KnownNames {
+            world: &|id| names.known_world(id),
+            group: &|id| names.known_group(id),
+        },
+    );
     let is_current = friend.id.trim() == ctx.current_user_id.trim();
 
     // Capabilities (`FriendsLocationCardItem`).
@@ -515,20 +534,25 @@ pub fn friend_card(
         .min_w(px(0.))
         .when(dense, |el| el.items_center().gap(px(8.)))
         .when(!dense, |el| el.flex_col().items_start())
-        .child(UserHoverCard::new(
-            SharedString::from(format!("{id}-title-hover")),
-            friend.id.clone(),
+        // The hover card's wrapper does not shrink: a box that may holds it.
+        .child(
             div()
                 .min_w(px(0.))
-                .truncate()
-                .text_size(px(density.title_font_size))
-                .line_height(px(20.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(foreground)
-                .when(dense, |el| el.flex_1())
-                .when(!dense, |el| el.w_full())
-                .child(friend.display_name.clone()),
-        ))
+                .max_w_full()
+                .overflow_hidden()
+                .child(UserHoverCard::new(
+                    SharedString::from(format!("{id}-title-hover")),
+                    friend.id.clone(),
+                    div()
+                        .min_w(px(0.))
+                        .truncate()
+                        .text_size(px(density.title_font_size))
+                        .line_height(px(20.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(foreground)
+                        .child(friend.display_name.clone()),
+                )),
+        )
         .children(location.epoch.map(|epoch| {
             let labels = TimeUnitLabels {
                 y: t("common.time_units_short.y", cx).to_string(),
@@ -778,7 +802,7 @@ pub fn friend_card(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::friends_locations::model::tests::friend;
+    use crate::friends_locations::model::tests::{friend, NO_NAMES};
 
     fn time(location: &str, since: f64, source: &str) -> LocationTime {
         LocationTime {
@@ -792,7 +816,7 @@ mod tests {
     fn a_game_log_location_beats_the_presence() {
         let f = friend("usr_a", "online", "private");
         let t = time("wrld_1:2", 5., "gameLog");
-        let loc = card_location(&f, Some(&t), None);
+        let loc = card_location(&f, Some(&t), None, NO_NAMES);
         assert_eq!(loc.local, "wrld_1:2");
         assert_eq!(loc.value, "wrld_1:2");
         assert_eq!(loc.world_id, "wrld_1");
@@ -804,7 +828,7 @@ mod tests {
     #[test]
     fn a_traveling_friend_shows_the_destination() {
         let f = friend("usr_a", "traveling", "wrld_9:3");
-        let loc = card_location(&f, None, None);
+        let loc = card_location(&f, None, None, NO_NAMES);
         assert_eq!(loc.value, "traveling");
         assert_eq!(loc.traveling_to.as_deref(), Some("wrld_9:3"));
         assert!(loc.is_traveling);
@@ -815,16 +839,19 @@ mod tests {
     #[test]
     fn active_friends_have_no_location_value() {
         let f = friend("usr_a", "active", "");
-        assert_eq!(card_location(&f, None, None).value, "");
+        assert_eq!(card_location(&f, None, None, NO_NAMES).value, "");
     }
 
     #[test]
     fn the_timer_needs_a_live_entry() {
         let f = friend("usr_a", "active", "");
         let t = time("wrld_1:2", 5., "realtime");
-        assert_eq!(card_location(&f, Some(&t), None).epoch, None);
+        assert_eq!(card_location(&f, Some(&t), None, NO_NAMES).epoch, None);
         let online = friend("usr_a", "online", "wrld_1:2");
-        assert_eq!(card_location(&online, Some(&t), None).epoch, Some(5.));
+        assert_eq!(
+            card_location(&online, Some(&t), None, NO_NAMES).epoch,
+            Some(5.)
+        );
     }
 
     #[test]

@@ -82,6 +82,10 @@ pub struct Session {
     /// A remote change came without its details (`requiresRefresh`): the
     /// favorites page refetches the baseline (`pendingRemote`).
     pub favorites_remote_refresh_pending: bool,
+    /// A local friend favorite or group changed: the baseline's copy is read
+    /// again (`refreshLocalFavoritesForKinds`), by the latest request only.
+    local_friends_stale: bool,
+    local_friends_request: u64,
     /// `gameLog.currentLocation`: the instance the game is in.
     pub current_location: String,
     /// `groupInstances.instances.length` (the Groups tab count).
@@ -662,6 +666,8 @@ impl Session {
         if flag("requiresRefresh") && (flag("remote") || unknown) {
             self.favorites_remote_refresh_pending = true;
         }
+        self.local_friends_stale |= flag("local")
+            && (unknown || payload.get("kind").and_then(Value::as_str) == Some("friend"));
         let Some(changes) = payload.get("changes").and_then(Value::as_array) else {
             return;
         };
@@ -681,6 +687,77 @@ impl Session {
             let snapshot = snapshot.clone();
             self.apply_favorites_snapshot(&snapshot);
         }
+    }
+
+    /// Reads the local friend favorites again after one changed.
+    fn refresh_local_friends(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.local_friends_stale) {
+            return;
+        }
+        let Some(backend) = self.backend.clone() else {
+            return;
+        };
+        self.local_friends_request += 1;
+        let request = self.local_friends_request;
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(|h| {
+                    h.local_data()
+                        .favorite_snapshot(vrcx_0_core::FavoriteEntityKind::Friend)
+                })
+                .await;
+            let local = match result {
+                Some(Ok(local)) => local,
+                Some(Err(error)) => {
+                    tracing::warn!("local friend favorites refresh failed: {error}");
+                    return;
+                }
+                None => return,
+            };
+            let _ = this.update(cx, |s, cx| {
+                if s.local_friends_request == request {
+                    s.set_local_friends(&local);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// `setLocalFavoritesForKind('friend', …)`: the local groups and their
+    /// members (newest first) replace those of the favourites baseline.
+    fn set_local_friends(&mut self, local: &vrcx_0_application::favorites::LocalFavoriteSnapshot) {
+        let Some(snapshot) = self
+            .phase_snapshot
+            .pointer_mut("/favoritesBaseline/snapshot")
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        let mut members: serde_json::Map<String, Value> = local
+            .groups
+            .iter()
+            .map(|group| (group.id.to_string(), Value::Array(Vec::new())))
+            .collect();
+        for row in &local.favorites {
+            let id = row.user_id.as_deref().unwrap_or_default().trim();
+            let bucket = members
+                .get_mut(&row.group_id.to_string())
+                .and_then(Value::as_array_mut);
+            if let Some(bucket) = bucket.filter(|_| !id.is_empty()) {
+                if !bucket.iter().any(|member| member == id) {
+                    bucket.insert(0, id.into());
+                }
+            }
+        }
+        snapshot.insert("localFriendFavorites".into(), Value::Object(members));
+        snapshot.insert(
+            "localFriendFavoriteGroups".into(),
+            serde_json::to_value(&local.groups).unwrap_or_default(),
+        );
+        let snapshot = Value::Object(snapshot.clone());
+        self.apply_favorites_snapshot(&snapshot);
+        self.favorites_revision += 1;
     }
 
     pub fn apply_favorites_snapshot(&mut self, snapshot: &Value) {
@@ -813,6 +890,9 @@ impl Session {
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        for (key, _) in &entries {
+            crate::revisions::config_written(key);
+        }
         let entries: Vec<ConfigWriteEntry> = entries
             .into_iter()
             .map(|(key, value)| ConfigWriteEntry {
@@ -1362,6 +1442,8 @@ impl Session {
         self.phase_snapshot = Value::Null;
         self.favorites_baseline_raw = Value::Null;
         self.favorites_remote_refresh_pending = false;
+        self.local_friends_stale = false;
+        self.local_friends_request += 1;
         self.current_user = Value::Null;
         self.ws_connected = false;
         self.auto_login = false;
@@ -1566,6 +1648,7 @@ impl Session {
                         "friendProfileLoadStatus" => s.friend_profile_toast(&payload, cx),
                         "integrationApiStartFailed" => s.integration_failure_toast(&payload, cx),
                         "favoritesChanged" => {
+                            s.refresh_local_friends(cx);
                             // `invalidateQuickSearchWorkingSet`: the palette's
                             // remote rows are rebuilt on the next search.
                             if let Some(backend) = s.backend.clone() {
@@ -1692,6 +1775,7 @@ impl Session {
             | "heartRateState"
             | "noteExportStatus"
             | "screenshotExportProgress"
+            | "screenshotBackfillProgress"
             | "realtimeEconomyBalance"
             | "appLauncherSnapshot"
             | "profileBackupStatus"
@@ -1952,6 +2036,47 @@ mod event_tests {
         // The runtime sends its unchanged (stale) baseline again.
         s.apply_phase(&phase_with_world_favorite());
         assert_eq!(ids(&s), json!([]));
+    }
+
+    #[test]
+    fn local_friend_favorites_replace_the_baseline_copy() {
+        use vrcx_0_contracts::{FavoriteRow, LocalFavoriteGroup};
+        use vrcx_0_core::FavoriteEntityKind;
+        let mut s = Session::default();
+        s.apply_phase(&phase_with_world_favorite());
+        s.apply(
+            "favoritesChanged",
+            &json!({
+                "ownerUserId": "usr_me", "endpoint": "", "kind": "friend",
+                "local": true, "remote": false, "requiresRefresh": false,
+                "changes": [{ "type": "localAdded", "kind": "friend",
+                    "entityId": "usr_a", "groupId": 1 }]
+            }),
+        );
+        assert!(s.local_friends_stale);
+        let row = |id: &str| {
+            let kind = FavoriteEntityKind::Friend;
+            FavoriteRow::new(kind, String::new(), id.into(), 1, "Pals".into())
+        };
+        let revision = s.favorites_revision;
+        s.set_local_friends(&vrcx_0_application::favorites::LocalFavoriteSnapshot {
+            favorites: vec![row("usr_a"), row("usr_b")],
+            groups: vec![LocalFavoriteGroup {
+                id: 1,
+                kind: FavoriteEntityKind::Friend,
+                name: "Pals".into(),
+                shared: false,
+            }],
+        });
+        assert_eq!(s.roster.local_favorites["1"], ["usr_b", "usr_a"]);
+        assert!(s.roster.favorites.contains("usr_a"));
+        assert!(s
+            .favorite_group_items
+            .contains(&("local:1".to_string(), "Pals".to_string())));
+        assert!(s.favorites_revision > revision);
+        // A repeated phase keeps them.
+        s.apply_phase(&phase_with_world_favorite());
+        assert!(s.roster.favorites.contains("usr_a"));
     }
 
     #[test]

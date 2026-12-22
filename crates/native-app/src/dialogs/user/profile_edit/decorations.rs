@@ -196,6 +196,17 @@ impl Decorations {
                 d.pending.clear();
                 match result {
                     Ok(()) => {
+                        // The decoration fields are the profile endpoint's,
+                        // and it leaves an empty slot out.
+                        if !equip {
+                            d.session.update(cx, |s, cx| {
+                                if let Some(user) = s.current_user.as_object_mut() {
+                                    user.insert(SLOTS[slot].into(), json!(""));
+                                }
+                                cx.notify();
+                            });
+                        }
+                        service::refresh_appearance(&d.session, |_, _| {}, cx);
                         let key = if equip {
                             "dialog.inventory.equipped_success"
                         } else {

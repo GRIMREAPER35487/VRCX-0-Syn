@@ -117,7 +117,7 @@ impl PresenceDialog {
                     .into_any_element(),
             ),
         };
-        split_layout(list, editor_panel(title, description, body, cx))
+        split_layout(list, editor_panel(title, description, body, cx), window)
     }
 
     fn schedule_editor(&self, rule: &Rule, this: &Entity<Self>, cx: &gpui::App) -> AnyElement {

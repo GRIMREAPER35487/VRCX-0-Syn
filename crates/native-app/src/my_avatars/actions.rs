@@ -78,11 +78,21 @@ impl MyAvatarsPage {
 
     /// `applyAvatarUpdate` and `setDetail` for an editor's saved avatar, as
     /// the avatar editors call it.
-    fn editor_saved(&self, detail_key: Option<&'static str>, cx: &Context<Self>) -> Saved {
+    fn editor_saved(
+        &self,
+        detail_key: Option<&'static str>,
+        only_this: bool,
+        cx: &Context<Self>,
+    ) -> Saved {
         let page = cx.weak_entity();
         Rc::new(move |avatar: Value, cx: &mut App| {
             let _ = page.update(cx, |p, cx| {
                 p.apply_avatar_update(&avatar, cx);
+                // The editor bumped just before; with only this avatar
+                // changed, the patched row is current.
+                if only_this {
+                    p.avatars_seen.mark();
+                }
                 if let Some(key) = detail_key {
                     p.detail = t(key, cx).to_string();
                 }
@@ -106,13 +116,18 @@ impl MyAvatarsPage {
         avatar_dialog::close_active(&avatar.id, window, cx);
         match editor {
             Editor::Details => {
-                let saved =
-                    self.editor_saved(Some("dialog.avatar.success.avatar_details_updated"), cx);
+                let saved = self.editor_saved(
+                    Some("dialog.avatar.success.avatar_details_updated"),
+                    true,
+                    cx,
+                );
                 avatar_dialog::open_details(avatar.raw.clone(), saved, window, cx);
             }
             Editor::ContentTags => {
+                // The tag editor can change other avatars too: load again.
                 let saved = self.editor_saved(
                     Some("dialog.avatar.success.avatar_content_tags_updated"),
+                    false,
                     cx,
                 );
                 avatar_dialog::open_content_tags(avatar.raw.clone(), saved, window, cx);
@@ -154,6 +169,7 @@ impl MyAvatarsPage {
                 let _ = page.update(cx, |p, cx| {
                     if p.auth_target(cx).as_ref() == Some(&target) {
                         p.apply_avatar_update(&avatar, cx);
+                        p.avatars_seen.mark();
                     }
                 });
             })
@@ -290,6 +306,7 @@ impl MyAvatarsPage {
                 match result {
                     Ok(saved) => {
                         page.apply_avatar_update(&saved, cx);
+                        page.publish_change(cx);
                         let message = t(success_key, cx).to_string();
                         page.announce(ToastKind::Success, message, cx);
                     }
@@ -419,6 +436,7 @@ impl MyAvatarsPage {
                 }
                 match result {
                     Ok(()) => {
+                        page.publish_change(cx);
                         let message =
                             t("view.my_avatars.label.impostor_queued_for_creation", cx).to_string();
                         page.announce(ToastKind::Success, message, cx);
@@ -492,6 +510,7 @@ impl MyAvatarsPage {
                             }
                         }
                         page.sync_table(cx);
+                        page.publish_change(cx);
                         page.detail = t_with(
                             "view.my_avatars.dynamic.updated_local_tags_for_value",
                             &[(

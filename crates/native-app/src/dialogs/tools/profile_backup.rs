@@ -12,6 +12,7 @@
 //! user presses its button.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -41,15 +42,13 @@ use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "tool-profile-backup";
 const RESTORE_DIALOG: &str = "tool-profile-restore";
 const BACKUP_EXTENSION: &str = "vrcx0backup";
 const POLL: Duration = Duration::from_secs(1);
-/// The wait after the last edit of a number before it is saved (the web
-/// saves when the field commits).
-const COMMIT_DELAY: Duration = Duration::from_millis(700);
 
 // ------------------------------------------------------------ Pure helpers
 
@@ -156,6 +155,29 @@ pub fn clamp_integer(value: &str, min: i64, max: i64) -> i64 {
     trimmed[..end]
         .parse::<i64>()
         .map_or(min, |parsed| parsed.clamp(min, max))
+}
+
+/// `commitNumericDraft`: the text the field then shows and the change to
+/// save, if any. While a save runs the stored value is about to change, so
+/// the commit is always saved.
+fn commit_numeric(
+    interval: bool,
+    draft: &str,
+    settings: &Settings,
+    saving: bool,
+) -> (String, Option<Change>) {
+    if interval {
+        let days = clamp_integer(draft, 1, 30) as u8;
+        let change =
+            (saving || days != settings.interval_days).then_some(Change::IntervalDays(days));
+        (days.to_string(), change)
+    } else {
+        let count = clamp_integer(draft, 2, 30) as u8;
+        let extra = count - 1;
+        let change =
+            (saving || extra != settings.retain_extra).then_some(Change::RetainExtra(extra));
+        (count.to_string(), change)
+    }
 }
 
 /// `with_fixed_extension` of the shell's save dialog.
@@ -279,6 +301,7 @@ impl ActionOutcome {
 }
 
 /// What a settings change does.
+#[derive(Debug, PartialEq)]
 enum Change {
     AutoEnabled(bool),
     EnableWithFolder(String),
@@ -302,8 +325,10 @@ pub struct ProfileBackupDialog {
     cleanup_running: bool,
     interval: Entity<InputState>,
     keep: Entity<InputState>,
-    /// Bumped by every edit of a number, so only the last one is saved.
-    edit_generation: u64,
+    /// The interval and keep fields hold an edit that is not committed.
+    dirty: [bool; 2],
+    /// Changes made while a save ran, saved after it in order.
+    queued: VecDeque<Change>,
     /// Bumped when the dialog closes, which stops its tasks.
     generation: u64,
     notified_revision: u64,
@@ -319,9 +344,16 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             subscriptions.push(cx.subscribe_in(
                 field,
                 window,
+                // The web commits on blur, Enter and the stepper (the field
+                // raises `Blur` for a stepper click).
                 move |d: &mut ProfileBackupDialog, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        d.schedule_commit(is_interval, window, cx);
+                    let ix = usize::from(!is_interval);
+                    match event {
+                        InputEvent::Change => d.dirty[ix] = true,
+                        InputEvent::Blur | InputEvent::PressEnter { .. } if d.dirty[ix] => {
+                            d.commit_number(is_interval, window, cx);
+                        }
+                        _ => {}
                     }
                 },
             ));
@@ -340,7 +372,8 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             cleanup_running: false,
             interval: interval.clone(),
             keep: keep.clone(),
-            edit_generation: 0,
+            dirty: [false; 2],
+            queued: VecDeque::new(),
             generation: 0,
             notified_revision: 0,
             _subscriptions: subscriptions,
@@ -348,8 +381,16 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     });
     let closing = dialog.clone();
     let mut spec = host::DialogSpec::popover(width_3xl);
-    spec.on_close = Some(Box::new(move |_, cx| {
-        closing.update(cx, |d, _| d.generation += 1);
+    spec.on_close = Some(Box::new(move |window, cx| {
+        closing.update(cx, |d, cx| {
+            // An edit still in a field is saved.
+            for (ix, interval) in [(0, true), (1, false)] {
+                if d.dirty[ix] {
+                    d.commit_number(interval, window, cx);
+                }
+            }
+            d.generation += 1;
+        });
     }));
     host::open(DIALOG, dialog.clone(), spec, window, cx);
     dialog.update(cx, |d, cx| d.load(window, cx));
@@ -472,38 +513,26 @@ impl ProfileBackupDialog {
         .detach();
     }
 
-    /// The number fields show the saved values (`numericDraftValue`).
+    /// The number fields show the saved values (`numericDraftValue`), but
+    /// for one still being edited.
     fn sync_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(settings) = self.settings.clone() else {
             return;
         };
+        if self.saving {
+            return;
+        }
         let interval = settings.interval_days.to_string();
         let keep = (u32::from(settings.retain_extra) + 1).to_string();
-        self.interval
-            .update(cx, |s, cx| s.set_value(interval, window, cx));
-        self.keep.update(cx, |s, cx| s.set_value(keep, window, cx));
+        for (ix, field, text) in [(0, &self.interval, interval), (1, &self.keep, keep)] {
+            if !self.dirty[ix] {
+                field.update(cx, |s, cx| s.set_value(text, window, cx));
+            }
+        }
     }
 
     fn disabled(&self) -> bool {
         self.loading || self.saving || self.settings.is_none() || self.status.running()
-    }
-
-    /// `setNumericDraft` and the commit: saves a moment after the last edit.
-    fn schedule_commit(&mut self, interval: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.is_none() {
-            return;
-        }
-        self.edit_generation += 1;
-        let edit = self.edit_generation;
-        cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(COMMIT_DELAY).await;
-            let _ = this.update_in(cx, |d, window, cx| {
-                if d.edit_generation == edit {
-                    d.commit_number(interval, window, cx);
-                }
-            });
-        })
-        .detach();
     }
 
     /// `commitNumericDraft`.
@@ -511,36 +540,33 @@ impl ProfileBackupDialog {
         let Some(settings) = self.settings.clone() else {
             return;
         };
-        if self.saving {
-            return;
+        self.dirty[usize::from(!interval)] = false;
+        let field = if interval { &self.interval } else { &self.keep };
+        let draft = field.read(cx).value().to_string();
+        let (text, change) = commit_numeric(interval, &draft, &settings, self.saving);
+        if text != draft {
+            field.update(cx, |s, cx| s.set_value(text, window, cx));
         }
-        let draft = if interval { &self.interval } else { &self.keep };
-        let draft = draft.read(cx).value().to_string();
-        let change = if interval {
-            let days = clamp_integer(&draft, 1, 30) as u8;
-            if days == settings.interval_days {
-                return self.sync_fields(window, cx);
-            }
-            Change::IntervalDays(days)
-        } else {
-            let extra = (clamp_integer(&draft, 2, 30) - 1) as u8;
-            if extra == settings.retain_extra {
-                return self.sync_fields(window, cx);
-            }
-            Change::RetainExtra(extra)
-        };
-        self.persist(change, window, cx);
+        if let Some(change) = change {
+            self.persist(change, window, cx);
+        }
     }
 
     /// `persistSettings`: the new settings are shown while saving and put
     /// back when saving fails.
     fn persist(&mut self, change: Change, window: &mut Window, cx: &mut Context<Self>) {
+        if self.saving {
+            self.queued.push_back(change);
+            return;
+        }
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
         let previous = self.settings.clone();
         self.saving = true;
         cx.notify();
+        // Held, so a save and those queued behind it finish after a close.
+        let dialog = cx.entity();
         cx.spawn_in(window, async move |this, cx| {
             let result = backend
                 .call(move |h| {
@@ -567,6 +593,7 @@ impl ProfileBackupDialog {
                 match result {
                     Some(Ok(saved)) => {
                         d.settings = Settings::parse(&saved).or(previous);
+                        revisions::bump(Topic::ToolsStatus, cx);
                     }
                     _ => {
                         d.settings = previous;
@@ -574,9 +601,13 @@ impl ProfileBackupDialog {
                         toast(ToastKind::Error, title, cx);
                     }
                 }
-                d.sync_fields(window, cx);
+                match d.queued.pop_front() {
+                    Some(next) => d.persist(next, window, cx),
+                    None => d.sync_fields(window, cx),
+                }
                 cx.notify();
             });
+            drop(dialog);
         })
         .detach();
     }
@@ -1347,6 +1378,10 @@ impl Render for ProfileBackupDialog {
                     }),
             );
 
+        // A number edited while a save runs is queued, so the save does not
+        // disable its field.
+        let numbers_disabled = self.loading || self.settings.is_none() || self.status.running();
+
         let numbers = div()
             .flex()
             .gap(px(12.))
@@ -1367,7 +1402,7 @@ impl Render for ProfileBackupDialog {
                                     .min(1.)
                                     .max(30.)
                                     .width(160.)
-                                    .disabled(disabled),
+                                    .disabled(numbers_disabled),
                             )
                             .child(
                                 div()
@@ -1389,7 +1424,7 @@ impl Render for ProfileBackupDialog {
                             .min(2.)
                             .max(30.)
                             .width(160.)
-                            .disabled(disabled),
+                            .disabled(numbers_disabled),
                     ),
             );
 
@@ -2058,6 +2093,33 @@ mod tests {
         assert_eq!(
             profile_restore_failure_key("other"),
             "profile_backup.error.unknown"
+        );
+    }
+
+    #[test]
+    fn a_committed_number_is_clamped_and_saved_when_it_differs() {
+        let settings = Settings {
+            auto_enabled: true,
+            interval_days: 7,
+            retain_extra: 2,
+            target_dir: String::new(),
+            last_auto_at: None,
+        };
+        let commit = |interval, draft, saving| commit_numeric(interval, draft, &settings, saving);
+        assert_eq!(commit(true, "7", false), ("7".into(), None));
+        assert_eq!(
+            commit(true, "99", false),
+            ("30".into(), Some(Change::IntervalDays(30)))
+        );
+        assert_eq!(commit(false, "3", false), ("3".into(), None));
+        assert_eq!(
+            commit(false, "", false),
+            ("2".into(), Some(Change::RetainExtra(1)))
+        );
+        // Back to the stored value while another value is being saved.
+        assert_eq!(
+            commit(true, "7", true),
+            ("7".into(), Some(Change::IntervalDays(7)))
         );
     }
 

@@ -44,11 +44,12 @@ use vrcx_0_native_kit::virtual_list::VirtualListState;
 
 use self::card::{friend_card, CardCtx};
 use self::derive::{derive, grid_columns, Derived, Input, Texts, VRow};
-use self::model::{parse_config_array, Density, Segment, ViewMode, WorldGroup};
+use self::model::{parse_config_array, Density, KnownNames, Segment, ViewMode, WorldGroup};
 use self::parts::{empty, group_header, section_header, Callback};
 use self::worlds::{friend_chips, world_section, Populations, WorldCtx};
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::friend_actions;
+use crate::revisions::ConfigSeen;
 use crate::roster::Friend;
 use crate::session::Session;
 
@@ -82,6 +83,8 @@ struct BuildKey {
     columns: usize,
     location: String,
     me: Option<Friend>,
+    /// `Names::known_count` while searching.
+    names: usize,
 }
 
 pub struct FriendsLocationsPage {
@@ -111,6 +114,9 @@ pub struct FriendsLocationsPage {
     texts: Rc<Texts>,
     friend_ids: Rc<HashSet<String>>,
     populations: Populations,
+    /// The page's own preferences, which the other friends locations view
+    /// writes too.
+    saved_seen: ConfigSeen,
     _subs: Vec<Subscription>,
 }
 
@@ -122,7 +128,7 @@ impl FriendsLocationsPage {
             cx.observe(&session, |page, _, cx| {
                 // The backend may come up after the page.
                 if !page.prefs_requested {
-                    page.load_prefs(cx);
+                    page.load_prefs(false, cx);
                 }
                 cx.notify();
             }),
@@ -161,9 +167,15 @@ impl FriendsLocationsPage {
             texts: Rc::new(Texts::load(cx)),
             friend_ids: Rc::default(),
             populations: Populations::default(),
+            saved_seen: ConfigSeen::new(&[
+                "FriendLocationShowSameInstance",
+                "FriendLocationShowFavoritesInOnline",
+                "FriendLocationViewMode",
+                DENSITY_KEY,
+            ]),
             _subs: subs,
         };
-        page.load_prefs(cx);
+        page.load_prefs(false, cx);
         // `FriendInstanceTimer`: the elapsed times move in 30s steps.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
@@ -179,22 +191,22 @@ impl FriendsLocationsPage {
 
     // ------------------------------------------------------------ Preferences
 
-    /// `useFriendsLocationsPreferences`: the page's own preferences once,
-    /// the sidebar's whenever asked.
-    fn load_prefs(&mut self, cx: &mut Context<Self>) {
+    /// `useFriendsLocationsPreferences`: the page's own preferences once
+    /// (and when `reread`), the sidebar's whenever asked.
+    fn load_prefs(&mut self, reread: bool, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
         self.prefs_requested = true;
         self.prefs_read_at = Some(Instant::now());
-        let first = !self.ready;
+        let own = reread || !self.ready;
         cx.spawn(async move |this, cx| {
             let loaded = backend
                 .call(|h| {
                     let sorts: Vec<String> = [
-                        ("sidebarSortMethod1", "Sort by Status"),
-                        ("sidebarSortMethod2", "Sort Alphabetically"),
-                        ("sidebarSortMethod3", ""),
+                        ("sidebarSortMethod1", "Sort Private to Bottom"),
+                        ("sidebarSortMethod2", "Sort by Status"),
+                        ("sidebarSortMethod3", "Sort Alphabetically"),
                     ]
                     .into_iter()
                     .map(|(key, fallback)| h.config_string(key, fallback))
@@ -220,7 +232,7 @@ impl FriendsLocationsPage {
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if let Some((same, favs, mode, density, sidebar)) = loaded {
-                    if first {
+                    if own {
                         page.show_same = same;
                         page.show_favs = favs;
                         page.view_mode = ViewMode::sanitize(&mode);
@@ -245,13 +257,14 @@ impl FriendsLocationsPage {
                 .prefs_read_at
                 .is_some_and(|at| at.elapsed() > PREFS_REFRESH)
         {
-            self.load_prefs(cx);
+            self.load_prefs(false, cx);
         }
     }
 
-    fn store(&self, key: &str, value: String, cx: &mut Context<Self>) {
+    fn store(&mut self, key: &str, value: String, cx: &mut Context<Self>) {
         self.session
             .update(cx, |s, cx| s.set_config(vec![(key, value)], cx));
+        self.saved_seen.mark();
     }
 
     fn set_view_mode(&mut self, mode: ViewMode, cx: &mut Context<Self>) {
@@ -317,7 +330,30 @@ impl FriendsLocationsPage {
         };
         let mut collapsed: Vec<String> = self.collapsed.iter().cloned().collect();
         collapsed.sort();
+        // A search also matches world and group names, so it asks for those
+        // no card has shown yet.
+        if self.search_text.trim().chars().count() > 1 {
+            let (names, worlds, groups) = {
+                let s = self.session.read(cx);
+                let (worlds, groups): (Vec<_>, Vec<_>) = s
+                    .roster
+                    .friends
+                    .values()
+                    .map(|friend| self::model::friend_location_target(friend, ""))
+                    .map(|target| (target.world_id, target.group_id))
+                    .unzip();
+                (s.names.clone(), worlds, groups)
+            };
+            names.fetch_unknown(&worlds, &groups, &self.session, cx);
+        }
+        // Names that arrive while searching can add matches.
+        let names = if self.search_text.trim().is_empty() {
+            0
+        } else {
+            self.session.read(cx).names.known_count()
+        };
         let key = BuildKey {
+            names,
             revision,
             prefs_rev: self.prefs_rev,
             segment: self.segment,
@@ -337,7 +373,12 @@ impl FriendsLocationsPage {
         let texts = Texts::load(cx);
         let derived: Derived = {
             let s = self.session.read(cx);
+            let names = s.names.clone();
             derive(&Input {
+                names: KnownNames {
+                    world: &|id| names.known_world(id),
+                    group: &|id| names.known_group(id),
+                },
                 roster: &s.roster,
                 segment: self.segment,
                 search: &self.search_text,
@@ -768,6 +809,9 @@ fn world_row(
 
 impl Render for FriendsLocationsPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.ready && self.saved_seen.changed() {
+            self.load_prefs(true, cx);
+        }
         self.refresh_prefs(cx);
         self.sync_rows(cx);
         let page = cx.weak_entity();

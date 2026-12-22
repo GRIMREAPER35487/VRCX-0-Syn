@@ -4,9 +4,10 @@
 //! the typing indicator (`appChatboxTypingSet`) and the Up / Down history.
 
 use gpui::{
-    div, prelude::*, AnyElement, Context, Entity, KeyDownEvent, SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, Context, Entity, Focusable as _, SharedString, Subscription,
+    Window,
 };
-use gpui_component::input::{InputEvent, TextareaState};
+use gpui_component::input::{InputEvent, MoveDown, MoveUp, TextareaState};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Switch};
 use vrcx_0_native_kit::i18n::{t, t_with, LOCALES};
 use vrcx_0_native_kit::input::text_area;
@@ -144,9 +145,14 @@ impl Composer {
             cx.subscribe_in(
                 &input,
                 window,
-                |this, _, event: &InputEvent, _, cx| match event {
+                |this, input, event: &InputEvent, _, cx| match event {
                     InputEvent::Change => this.after_edit(cx),
-                    InputEvent::PressEnter { shift: false, .. } => this.submit(cx),
+                    // An Enter that ends an IME composition is not a send.
+                    InputEvent::PressEnter { shift: false, .. }
+                        if !input.read(cx).is_composing() =>
+                    {
+                        this.submit(cx)
+                    }
                     _ => {}
                 },
             ),
@@ -257,20 +263,20 @@ impl Composer {
     }
 
     /// Up at the start of the text and Down at its end walk the history.
-    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let m = &event.keystroke.modifiers;
-        if m.control || m.alt || m.shift || m.platform {
+    /// Elsewhere the field moves the caret; on its first or last row, where
+    /// it would stay put, the caret goes to the start or end as in a browser.
+    fn on_arrow(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (focused, len, range) = {
+            let input = self.input.read(cx);
+            (
+                input.focus_handle(cx).is_focused(window),
+                input.value().len(),
+                input.selected_range(),
+            )
+        };
+        if !focused {
             return;
         }
-        let down = match event.keystroke.key.as_str() {
-            "up" => false,
-            "down" => true,
-            _ => return,
-        };
-        let (len, range) = {
-            let input = self.input.read(cx);
-            (input.value().len(), input.selected_range())
-        };
         let handled = if down {
             range.start == len && self.history.browsing() && self.recall_history(1, window, cx)
         } else {
@@ -278,7 +284,19 @@ impl Composer {
         };
         if handled {
             cx.stop_propagation();
+            return;
         }
+        if !range.is_empty() {
+            return;
+        }
+        cx.defer_in(window, move |this, _, cx| {
+            this.input.update(cx, |input, cx| {
+                if input.cursor() == range.start {
+                    let edge = if down { input.value().len() } else { 0 };
+                    input.set_selected_range(edge..edge, cx);
+                }
+            });
+        });
     }
 
     fn save_phrase(&mut self, cx: &mut Context<Self>) {
@@ -392,7 +410,7 @@ impl Composer {
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match result {
-                    Ok(Translated { text, openai }) => {
+                    Ok(Translated { text, openai, .. }) => {
                         this.translation = Some(Translation {
                             source,
                             text,
@@ -510,15 +528,22 @@ impl Render for Composer {
         let translation_enabled = self.translation_enabled;
 
         // The header: title, translation controls and the options popover.
-        let mut header = div().flex().items_center().gap(px(8.)).px(px(12.)).child(
-            div()
-                .flex_1()
-                .whitespace_nowrap()
-                .text_size(px(text::SM))
-                .line_height(px(19.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .child(t("view.tools.chatbox.composer.title", cx)),
-        );
+        // The controls wrap under the title in a narrow panel.
+        let mut header = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .whitespace_nowrap()
+                    .text_size(px(text::SM))
+                    .line_height(px(19.))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .child(t("view.tools.chatbox.composer.title", cx)),
+            );
         if translation_enabled {
             let toggle = {
                 let this = this.clone();
@@ -645,7 +670,7 @@ impl Render for Composer {
                 body
             })
         };
-        header = header.child(options);
+        header = header.child(div().ml_auto().child(options));
 
         // The field, its hint, the count and the send button.
         let hint = match pause {
@@ -901,10 +926,15 @@ impl Render for Composer {
         });
 
         let field = text_area(&self.input, window, cx);
-        let key_this = this;
+        let up_this = this.clone();
+        let down_this = this;
         card_sm(cx)
-            .capture_key_down(move |event: &KeyDownEvent, window, cx| {
-                key_this.update(cx, |this, cx| this.on_key(event, window, cx));
+            // The field consumes these actions before any key listener.
+            .capture_action(move |_: &MoveUp, window, cx| {
+                up_this.update(cx, |this, cx| this.on_arrow(false, window, cx));
+            })
+            .capture_action(move |_: &MoveDown, window, cx| {
+                down_this.update(cx, |this, cx| this.on_arrow(true, window, cx));
             })
             .child(header)
             .child(

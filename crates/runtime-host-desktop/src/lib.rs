@@ -77,6 +77,7 @@ pub use game_client::{GameClientHostRuntime, GameClientHostRuntimeDeps};
 pub use game_isolation::{GameIsolationRuntime, GameIsolationSnapshot, LocalGameAccount};
 pub use game_log::{GameLogHostRuntime, GameLogHostRuntimeDeps};
 pub use group::DesktopGroupRuntime;
+pub use heart_rate::{PulsoidSignInOutcome, PulsoidSignInStart};
 pub use host_actions::{RuntimeHost, RuntimeHostActions};
 pub use host_file_access::{ensure_vrchat_launch_path_allowed, HostFileAccess};
 pub use integration_api::DesktopIntegrationApiRuntime;
@@ -99,7 +100,9 @@ pub use profile_backup::{
 pub use proxy_connectivity::test_proxy_connectivity;
 pub use recap_audio::RecapAudioRuntime;
 pub use registry_backup::HostRegistryBackupActions;
-pub use screenshot::DesktopScreenshotRuntime;
+pub use screenshot::{
+    DesktopScreenshotRuntime, ScreenshotBackfillReport, ScreenshotBackfillRestore,
+};
 pub use social::DesktopSocialRuntime;
 pub use startup_bootstrap::{system_culture, system_language, StartupBootstrapSnapshot};
 pub use state::{

@@ -238,7 +238,8 @@ pub fn on_search_commit<V: 'static>(
         window,
         move |view, input, event: &InputEvent, window, cx| {
             let commit_now = match event {
-                InputEvent::PressEnter { .. } => true,
+                // An Enter that ends an IME composition is not a commit.
+                InputEvent::PressEnter { .. } => !input.read(cx).is_composing(),
                 InputEvent::Blur => commit_on_blur,
                 _ => false,
             };
@@ -253,8 +254,9 @@ pub fn on_search_commit<V: 'static>(
 /// `ToolbarSearch`: a `w-40 sm:w-64` search field on the toolbar surface
 /// (`vrcx-0-toolbar-control`), a search icon, and a clear button once it
 /// has text, then `trailing` (scope and date-range triggers). The clear
-/// button empties the field and calls [`on_clear`](Self::on_clear): setting
-/// the text does not raise `InputEvent::Change`.
+/// button empties the field and calls [`on_clear`](Self::on_clear), or
+/// without one raises `InputEvent::Change` (setting the text alone does
+/// not).
 #[derive(IntoElement)]
 pub struct ToolbarSearch {
     id: ElementId,
@@ -320,7 +322,12 @@ impl RenderOnce for ToolbarSearch {
                     .title(t("common.actions.clear", cx))
                     .disabled(self.disabled)
                     .on_click(move |_, window, cx| {
-                        state.update(cx, |s, cx| s.set_value("", window, cx));
+                        state.update(cx, |s, cx| {
+                            s.set_value("", window, cx);
+                            if on_clear.is_none() {
+                                cx.emit(InputEvent::Change);
+                            }
+                        });
                         if let Some(f) = &on_clear {
                             f(window, cx);
                         }

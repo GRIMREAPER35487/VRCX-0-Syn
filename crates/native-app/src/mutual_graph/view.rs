@@ -122,6 +122,21 @@ impl Scene {
         scene
     }
 
+    /// The base positions, only for a graph with the same nodes in the same
+    /// order as the one they were laid out for: a scene built from any other
+    /// graph would misplace names or index past the positions.
+    pub fn positions_for(&self, graph: &Graph) -> Option<Vec<(f64, f64)>> {
+        let same = self.base_positions.len() == graph.nodes.len()
+            && self.graph.nodes.len() == graph.nodes.len()
+            && self
+                .graph
+                .nodes
+                .iter()
+                .zip(&graph.nodes)
+                .all(|(a, b)| a.id == b.id);
+        same.then(|| self.base_positions.clone())
+    }
+
     /// `applyMutualFriendsCommunitySeparation` (live, without a new layout).
     pub fn apply_separation(&mut self, settings: &LayoutSettings) {
         self.positions = separate_communities(&self.base_positions, &self.community, settings);
@@ -677,6 +692,23 @@ mod tests {
             degree,
             mutual_count: degree,
         }
+    }
+
+    #[test]
+    fn positions_are_only_reused_for_the_nodes_they_were_laid_out_for() {
+        let scene = scene();
+        let graph = |ids: &[&str]| Graph {
+            nodes: ids.iter().map(|id| node(id, 1)).collect(),
+            links: Vec::new(),
+        };
+        assert_eq!(
+            scene.positions_for(&graph(&["a", "b", "c"])),
+            Some(scene.base_positions.clone())
+        );
+        assert_eq!(scene.positions_for(&graph(&["a", "b"])), None);
+        assert_eq!(scene.positions_for(&graph(&["a", "b", "c", "d"])), None);
+        assert_eq!(scene.positions_for(&graph(&["a", "c", "b"])), None);
+        assert_eq!(scene.positions_for(&graph(&["a", "b", "d"])), None);
     }
 
     fn scene() -> Scene {

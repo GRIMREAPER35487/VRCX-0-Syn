@@ -140,6 +140,7 @@ impl NotificationsPage {
                 page.pending_read.remove(&id);
                 match result {
                     Some(Ok(batch)) => {
+                        super::notify_changed(&page.session, cx);
                         if batch
                             .items
                             .iter()
@@ -218,6 +219,9 @@ impl NotificationsPage {
                     cx.notify();
                 });
                 page.finish_mark_all_bar(cx);
+                if matches!(result, Some(Ok(_))) {
+                    super::notify_changed(&page.session, cx);
+                }
                 match result {
                     Some(Ok(done)) if !done.failed_ids.is_empty() => toast(
                         ToastKind::Warning,
@@ -260,6 +264,7 @@ impl NotificationsPage {
             },
             |page, result, cx| match result {
                 Some(Ok(())) => {
+                    super::notify_changed(&page.session, cx);
                     page.reload(cx);
                     toast(
                         ToastKind::Success,
@@ -307,6 +312,7 @@ impl NotificationsPage {
             },
             move |page, result, cx| match or_stopped(result) {
                 Ok(()) => {
+                    super::notify_changed(&page.session, cx);
                     page.reload(cx);
                     toast(
                         ToastKind::Success,
@@ -351,6 +357,7 @@ impl NotificationsPage {
             },
             |page, result, cx| match result {
                 Some(Ok(output)) => {
+                    super::notify_changed(&page.session, cx);
                     page.reload(cx);
                     if output.status == SocialFriendRequestNotificationAcceptStatus::NotFound {
                         return;
@@ -418,6 +425,7 @@ impl NotificationsPage {
             },
             |page, result, cx| match or_stopped(result) {
                 Ok(()) => {
+                    super::notify_changed(&page.session, cx);
                     page.reload(cx);
                     toast(ToastKind::Success, t("message.invite.sent", cx), cx);
                 }
@@ -463,11 +471,14 @@ impl NotificationsPage {
                 // `await reload()` on both paths.
                 page.reload(cx);
                 match or_stopped(result) {
-                    Ok(()) => toast(
-                        ToastKind::Success,
-                        t("view.notification.success.notification_response_sent", cx),
-                        cx,
-                    ),
+                    Ok(()) => {
+                        super::notify_changed(&page.session, cx);
+                        toast(
+                            ToastKind::Success,
+                            t("view.notification.success.notification_response_sent", cx),
+                            cx,
+                        );
+                    }
                     Err(message) => toast(
                         ToastKind::Error,
                         error_text(
@@ -511,6 +522,19 @@ fn confirm_options(
 /// `markSeen`.
 pub(super) fn mark_seen(page: &Page, row: Rc<Row>, cx: &mut App) {
     let _ = page.update(cx, |p, cx| p.mark_seen(&row, cx));
+}
+
+/// `onOpenGroupModeration`: closes the center, marks the group's join
+/// request count stale and opens its moderation page.
+pub(super) fn open_group_moderation(group_id: &str, window: &mut Window, cx: &mut App) {
+    super::center::set_open(false, cx);
+    crate::group_moderation_page::join_counts::invalidate_group(group_id, cx);
+    crate::route_params::navigate_with(
+        "tool-group-moderation",
+        &[("groupId", group_id)],
+        window,
+        cx,
+    );
 }
 
 /// `hideVrcNotificationsFromDrawer(notification.id)`: the row leaves the
@@ -799,7 +823,10 @@ pub(super) fn send_invite_response_with_message(
                 let sent = result.is_ok();
                 cx.update(|cx| {
                     if sent {
-                        let _ = page.update(cx, |p, cx| p.reload(cx));
+                        let _ = page.update(cx, |p, cx| {
+                            super::notify_changed(&p.session, cx);
+                            p.reload(cx);
+                        });
                         let key = if sent_photo {
                             "view.notifications.toast.invite_response_photo_sent"
                         } else {

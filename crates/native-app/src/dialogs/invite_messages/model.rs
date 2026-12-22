@@ -259,10 +259,7 @@ impl Translation {
     }
 }
 
-/// `String.length`.
-pub(crate) fn js_length(text: &str) -> usize {
-    text.encode_utf16().count()
-}
+pub(crate) use crate::entity::format::js_length;
 
 #[cfg(test)]
 mod tests {

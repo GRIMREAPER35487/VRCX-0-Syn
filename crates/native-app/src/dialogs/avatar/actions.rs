@@ -16,6 +16,7 @@ pub(super) use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 
 pub(super) type Host = Arc<DesktopRuntimeHostState>;
 pub(super) type Done<T> =
@@ -45,6 +46,31 @@ where
     F: FnOnce(Host) -> Fut + Send + 'static,
     Fut: Future<Output = Result<T, String>> + Send + 'static,
 {
+    run_then(this, f, done, false, cx);
+}
+
+/// [`run`] for a call that changes your avatars: bumps [`Topic::Avatars`]
+/// when it succeeds, also when the dialog was closed meanwhile.
+fn run_change<T, F, Fut>(this: &Entity<AvatarDialog>, f: F, done: Done<T>, cx: &mut App)
+where
+    T: Send + 'static,
+    F: FnOnce(Host) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, String>> + Send + 'static,
+{
+    run_then(this, f, done, true, cx);
+}
+
+fn run_then<T, F, Fut>(
+    this: &Entity<AvatarDialog>,
+    f: F,
+    done: Done<T>,
+    changes: bool,
+    cx: &mut App,
+) where
+    T: Send + 'static,
+    F: FnOnce(Host) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, String>> + Send + 'static,
+{
     let backend = this.read(cx).session.read(cx).backend.clone();
     let weak = this.downgrade();
     cx.spawn(async move |cx| {
@@ -55,6 +81,9 @@ where
                 .unwrap_or_else(|| Err("runtime stopped".into())),
             None => Err("not signed in".into()),
         };
+        if changes && result.is_ok() {
+            cx.update(|cx| revisions::bump(Topic::Avatars, cx));
+        }
         let _ = weak.update(cx, |d, cx| done(result, d, cx));
     })
     .detach();
@@ -248,7 +277,7 @@ pub(super) fn select_fallback(this: &Entity<AvatarDialog>, window: &mut Window, 
         this,
         options,
         move |this, _, cx| {
-            run(
+            run_change(
                 this,
                 move |h| select_call(h, id, true),
                 Box::new(|result, d, cx| {
@@ -318,7 +347,7 @@ pub(super) fn release_status(
         this,
         options,
         move |this, _, cx| {
-            run::<Value, _, _>(
+            run_change::<Value, _, _>(
                 this,
                 move |h| async move {
                     let params = serde_json::from_value(json!({
@@ -511,7 +540,7 @@ pub(super) fn imposter(
         this,
         options,
         move |this, _, cx| {
-            run(
+            run_change(
                 this,
                 move |h| async move {
                     let avatars = h.avatars();
@@ -594,7 +623,7 @@ pub(super) fn delete(this: &Entity<AvatarDialog>, window: &mut Window, cx: &mut 
                 return;
             }
             let handle = window.window_handle();
-            run(
+            run_change(
                 &this,
                 move |h| async move {
                     h.avatars()

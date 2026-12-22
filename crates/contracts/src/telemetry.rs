@@ -48,7 +48,6 @@ impl TelemetryOfflineRecord {
 pub struct TelemetryConfigSnapshot {
     pub theme_mode: String,
     pub db_size_bucket: String,
-    pub feed_rows_bucket: String,
     pub friend_count_bucket: String,
     pub vrcx_origin: TelemetryVrcxOrigin,
     pub offline_record: TelemetryOfflineRecord,
@@ -132,6 +131,7 @@ pub struct LongFrameEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dialog: Option<String>,
     pub game_running: bool,
+    pub script_ms: u32,
     #[serde(flatten)]
     pub stats: SlowDurationStats,
 }

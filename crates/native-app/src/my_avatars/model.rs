@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Map, Value};
 
+use crate::confusables::to_search_key;
 use crate::entity::compare::locale_compare_lowercased;
 
 // ------------------------------------------------------------ Types
@@ -402,6 +403,7 @@ pub struct Filters<'a> {
 /// `filterMyAvatars`.
 pub fn filter_avatars(avatars: &[Avatar], filters: &Filters) -> Vec<Avatar> {
     let search = filters.search.trim().to_lowercase();
+    let name_search = to_search_key(&search);
     avatars
         .iter()
         .filter(|avatar| {
@@ -425,7 +427,7 @@ pub fn filter_avatars(avatars: &[Avatar], filters: &Filters) -> Vec<Avatar> {
             if search.is_empty() {
                 return true;
             }
-            avatar.name.to_lowercase().contains(&search)
+            to_search_key(&avatar.name).contains(&name_search)
                 || avatar.description.to_lowercase().contains(&search)
                 || avatar
                     .tags

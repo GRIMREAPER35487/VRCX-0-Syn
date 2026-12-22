@@ -55,6 +55,7 @@ use self::rows::{
 };
 use crate::entity::actions::{self, toast};
 use crate::mutual_graph::context::GraphContext;
+use crate::revisions::{ConfigSeen, Seen, Topic};
 use crate::roster::{locale_compare, Place};
 use crate::session::{now_ms, Session};
 
@@ -192,6 +193,11 @@ pub struct PlayerListPage {
     profile_inflight: usize,
     moderation: HashMap<String, (bool, bool)>,
     moderation_for: String,
+    /// Blocks and mutes changed elsewhere.
+    moderation_seen: Seen,
+    /// Stored profile links by user id, and the load they were read for.
+    bio_links: HashMap<String, Vec<String>>,
+    bio_links_for: String,
     clock_now: f64,
     // The rows.
     all_rows: Vec<Row>,
@@ -216,6 +222,8 @@ pub struct PlayerListPage {
     layout_saved: Option<Layout>,
     layout_requested: bool,
     layout_gen: u64,
+    /// Writes of the layout by the other instance of this page.
+    config_seen: ConfigSeen,
     /// The search field is emptied on the next frame (it needs the window).
     clear_search: bool,
     _subs: Vec<Subscription>,
@@ -229,7 +237,8 @@ impl PlayerListPage {
         let table = cx.new(|_| {
             let mut state = DataTableState::new(columns, Vec::new())
                 .sort_by("timer", true)
-                .order_lock(false);
+                .order_lock(false)
+                .same_row(|a, b| a.key == b.key);
             // `sanitizePlayerListColumnVisibility({})`: group roles are off.
             state.set_hidden(COL_GROUP_ROLES, true);
             // The mutual-friends column joins the table with the scan.
@@ -279,6 +288,9 @@ impl PlayerListPage {
             profile_inflight: 0,
             moderation: HashMap::new(),
             moderation_for: String::new(),
+            moderation_seen: Seen::new(Topic::Moderation),
+            bio_links: HashMap::new(),
+            bio_links_for: String::new(),
             clock_now: now_ms(),
             all_rows: Vec::new(),
             shown_rows: Vec::new(),
@@ -298,6 +310,7 @@ impl PlayerListPage {
             layout_saved: None,
             layout_requested: false,
             layout_gen: 0,
+            config_seen: ConfigSeen::new(&[LAYOUT_KEY]),
             clear_search: false,
             _subs: subs,
         };
@@ -551,6 +564,7 @@ impl PlayerListPage {
             self.reload_roster(&rt, cx);
         }
         self.load_moderation(&rt, cx);
+        self.load_bio_links(&rt, cx);
         self.ensure_header(&rt, cx);
         self.rebuild(cx);
     }
@@ -769,6 +783,50 @@ impl PlayerListPage {
         .detach();
     }
 
+    /// `usePlayerListProfileData`'s `bioLinksByUserId`. The WebView reads
+    /// them again on each visit; this page stays alive, so each new roster
+    /// load reads them again.
+    fn load_bio_links(&mut self, rt: &Runtime, cx: &mut Context<Self>) {
+        if rt.user_id.is_empty() {
+            self.bio_links.clear();
+            self.bio_links_for.clear();
+            return;
+        }
+        let key = format!("{}|{}", rt.user_id, self.request);
+        if self.bio_links_for == key {
+            return;
+        }
+        self.bio_links_for = key;
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let owner = rt.user_id.clone();
+        let user = owner.clone();
+        cx.spawn(async move |this, cx| {
+            let rows = backend
+                .call(move |h| {
+                    h.local_data()
+                        .profile_bio_list(vrcx_0_core::OwnerId::new(owner))
+                        .ok()
+                })
+                .await
+                .flatten();
+            let Some(rows) = rows else {
+                return;
+            };
+            let map: HashMap<String, Vec<String>> =
+                rows.into_iter().map(|r| (r.user_id, r.bio_links)).collect();
+            let _ = this.update(cx, |page, cx| {
+                let current = page.bio_links_for.split('|').next() == Some(user.as_str());
+                if current && page.bio_links != map {
+                    page.bio_links = map;
+                    page.rebuild(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     // -------------------------------------------------------- Header
 
     /// The roster's location, or the page's own while the roster has none.
@@ -892,6 +950,7 @@ impl PlayerListPage {
                     endpoint: &rt.endpoint,
                     profiles: &self.profiles,
                     moderation: &self.moderation,
+                    bio_links: &self.bio_links,
                 },
             )
         };
@@ -1342,6 +1401,7 @@ impl PlayerListPage {
             })
             .to_string();
             session.update(cx, |s, cx| s.set_config(vec![(LAYOUT_KEY, json)], cx));
+            let _ = this.update(cx, |page, _| page.config_seen.mark());
         })
         .detach();
     }
@@ -1680,7 +1740,14 @@ impl Render for PlayerListPage {
         if std::mem::take(&mut self.clear_search) {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        if self.layout_saved.is_some() && self.config_seen.changed() {
+            self.read_layout(cx);
+        }
         let rt = self.runtime(cx);
+        if self.moderation_seen.changed() {
+            self.moderation_for.clear();
+            self.load_moderation(&rt, cx);
+        }
         let page = cx.entity().downgrade();
         let header = world_header(
             HeaderInput {

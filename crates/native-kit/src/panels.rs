@@ -13,10 +13,10 @@ use std::time::{Duration, Instant};
 
 use crate::scale::px;
 use gpui::{
-    anchored, canvas, deferred, div, point, prelude::*, AnyElement, App, Axis, BoxShadow, Context,
-    CursorStyle, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Radians, SharedString,
-    StyleRefinement, Subscription, Task, Transformation, Window,
+    anchored, canvas, deferred, div, point, prelude::*, AnyElement, App, Axis, Bounds, BoxShadow,
+    Context, CursorStyle, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight, Hsla,
+    KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Radians,
+    ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Transformation, Window,
 };
 use gpui_base::{DialogHandle, MotionReveal};
 use gpui_component::input::{InputEvent, InputState};
@@ -2444,6 +2444,9 @@ pub struct ComboboxState {
     /// Sample text drawn after each value, in the value's own font
     /// (`ComboboxItem`'s `Aa 中 あ 한` of the custom font dialog).
     preview: Option<SharedString>,
+    /// The list's scroll; the smooth canvas is child 0, so row `i` is
+    /// child `i + 1`.
+    scroll: ScrollHandle,
     _input: Subscription,
 }
 
@@ -2465,6 +2468,7 @@ impl ComboboxState {
                 this.filter = Some(input.read(cx).value().to_string());
                 this.open = true;
                 this.highlighted = (!this.matches().is_empty()).then_some(0);
+                this.scroll.scroll_to_item(1);
                 cx.notify();
             }
         });
@@ -2477,6 +2481,7 @@ impl ComboboxState {
             input,
             on_change: None,
             preview: None,
+            scroll: ScrollHandle::new(),
             _input: sub,
         }
     }
@@ -2504,6 +2509,23 @@ impl ComboboxState {
         self.open = open;
         self.filter = None;
         self.highlighted = None;
+    }
+
+    /// Closes the list and puts the chosen value back in the field, over
+    /// whatever was typed to filter.
+    fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_open(false);
+        let label = self
+            .selected
+            .and_then(|i| self.items.get(i))
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        self.input.update(cx, |s, cx| {
+            if s.value().as_ref() != label {
+                s.set_value(label, window, cx);
+            }
+        });
+        cx.notify();
     }
 
     /// Indices of the values the list shows.
@@ -2537,6 +2559,9 @@ impl ComboboxState {
             (Some(i), true) => (i + 1) % n,
             (Some(i), false) => (i + n - 1) % n,
         });
+        if let Some(i) = self.highlighted {
+            self.scroll.scroll_to_item(i + 1);
+        }
     }
 }
 
@@ -2573,11 +2598,22 @@ impl Combobox {
 
 impl RenderOnce for Combobox {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let list_scroll = self.state.read(cx).scroll.clone();
+        let list_glide = crate::smooth_scroll::smooth_child(
+            (self.id.clone(), "list-glide"),
+            list_scroll.clone(),
+            window,
+            cx,
+        );
+        let field_bounds = window
+            .use_keyed_state((self.id.clone(), "field-bounds"), cx, |_, _| {
+                Rc::new(Cell::new(Bounds::<Pixels>::default()))
+            })
+            .read(cx)
+            .clone();
         let t = theme(cx);
         let p = t.palette().clone();
         let dp = t.dark_palette().clone();
-        let (list_scroll, list_glide) =
-            crate::smooth_scroll::smooth_parts((self.id.clone(), "list-scroll"), window, cx);
         let s = self.state.read(cx);
         let (open, input) = (s.open, s.input.clone());
         let toggle = self.state.clone();
@@ -2591,9 +2627,12 @@ impl RenderOnce for Combobox {
         .text_color(p.get("muted-foreground"))
         .on_click(move |_, window, cx| {
             toggle.update(cx, |s, cx| {
-                let open = !s.open;
-                s.set_open(open);
-                cx.notify();
+                if s.open {
+                    s.dismiss(window, cx);
+                } else {
+                    s.set_open(true);
+                    cx.notify();
+                }
             });
             let focus = toggle.read(cx).input.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
@@ -2683,6 +2722,7 @@ impl RenderOnce for Combobox {
                     .child(self.empty.clone())
             });
             let close = self.state.clone();
+            let field_bounds = field_bounds.clone();
             div().absolute().top_full().left_0().child(
                 deferred(
                     anchored().child(
@@ -2703,11 +2743,12 @@ impl RenderOnce for Combobox {
                             .bg(dp.get("popover"))
                             .text_color(dp.get("popover-foreground"))
                             .shadow(crate::overlay::ring_shadow_md(&dp, true))
-                            .on_mouse_down_out(move |_, _, cx| {
-                                close.update(cx, |s, cx| {
-                                    s.set_open(false);
-                                    cx.notify();
-                                })
+                            .on_mouse_down_out(move |event, window, cx| {
+                                // The field's own presses (the chevron
+                                // toggles) are not outside ones.
+                                if !field_bounds.get().contains(&event.position) {
+                                    close.update(cx, |s, cx| s.dismiss(window, cx));
+                                }
                             })
                             .children(rows)
                             .children(empty),
@@ -2749,16 +2790,28 @@ impl RenderOnce for Combobox {
                         }
                     }
                     "escape" if keys.read(cx).open => {
-                        keys.update(cx, |s, cx| {
-                            s.set_open(false);
-                            cx.notify();
-                        });
+                        keys.update(cx, |s, cx| s.dismiss(window, cx));
+                    }
+                    // Tabbing away closes the list; the key moves on.
+                    "tab" if keys.read(cx).open => {
+                        keys.update(cx, |s, cx| s.dismiss(window, cx));
+                        return;
                     }
                     _ => return,
                 }
                 cx.stop_propagation();
             })
             .child(field)
+            .child(
+                canvas(
+                    move |bounds, _, _| field_bounds.set(bounds),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            )
             .children(popup)
     }
 }

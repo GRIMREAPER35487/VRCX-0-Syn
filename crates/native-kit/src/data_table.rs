@@ -325,6 +325,8 @@ impl LineFade {
     }
 }
 
+type SameRow<T> = Box<dyn Fn(&T, &T) -> bool>;
+
 /// Rows, columns and the table's view of them.
 pub struct DataTableState<T> {
     columns: Rc<Vec<Column<T>>>,
@@ -341,6 +343,8 @@ pub struct DataTableState<T> {
     column_order: Vec<usize>,
     /// Expanded rows (indices into `rows`).
     expanded: HashSet<usize>,
+    /// Whether two rows are the same record (see [`Self::same_row`]).
+    same_row: Option<SameRow<T>>,
     page: usize,
     page_size: usize,
     /// A resize drag: column, pointer x and width when it began.
@@ -383,6 +387,7 @@ impl<T: 'static> DataTableState<T> {
             hidden,
             column_order,
             expanded: HashSet::new(),
+            same_row: None,
             page: 0,
             page_size: 10,
             resizing: None,
@@ -461,10 +466,40 @@ impl<T: 'static> DataTableState<T> {
         self
     }
 
+    /// Tells rows apart across [`Self::set_rows`] (TanStack's `getRowId`):
+    /// `f` is true for the old and new copy of one row. With it, expanded
+    /// rows stay open and the virtual list stays on the row at its top;
+    /// without it, rows close and the list keeps its position.
+    pub fn same_row(mut self, f: impl Fn(&T, &T) -> bool + 'static) -> Self {
+        self.same_row = Some(Box::new(f));
+        self
+    }
+
     pub fn set_rows(&mut self, rows: Vec<T>) {
-        self.rows = Rc::new(rows);
-        self.expanded.clear();
+        let top = self.list.logical_scroll_top();
+        // The row at the top once scrolled; at the very top, new rows show.
+        let anchor = (top.item_ix > 0 || top.offset_in_item > gpui::px(0.))
+            .then(|| self.order.get(top.item_ix).copied());
+        let old = std::mem::replace(&mut self.rows, Rc::new(rows));
+        let rows = &self.rows;
+        let mut anchored = None;
+        if let Some(same) = &self.same_row {
+            let find = |was: usize| rows.iter().position(|row| same(&old[was], row));
+            self.expanded = self.expanded.iter().filter_map(|&i| find(i)).collect();
+            anchored = anchor.flatten().and_then(find);
+        } else {
+            self.expanded.clear();
+        }
         self.reorder();
+        if anchor.is_some() {
+            let item_ix = anchored
+                .and_then(|row| self.order.iter().position(|&r| r == row))
+                .unwrap_or(top.item_ix);
+            self.list.scroll_to(gpui::ListOffset {
+                item_ix,
+                offset_in_item: top.offset_in_item,
+            });
+        }
         self.page = self.page.min(self.page_count() - 1);
     }
 
@@ -960,6 +995,7 @@ pub struct DataTable<T: 'static> {
     page_sizes: Vec<usize>,
     virtualized: bool,
     paginated: bool,
+    pages_unknown: bool,
     look: RowLook<T>,
     empty: SharedString,
     empty_content: Option<AnyElement>,
@@ -978,6 +1014,7 @@ impl<T: 'static> DataTable<T> {
             page_sizes: vec![10, 25, 50, 100],
             virtualized: false,
             paginated: true,
+            pages_unknown: false,
             look: RowLook {
                 on_click: None,
                 selected: None,
@@ -1055,6 +1092,12 @@ impl<T: 'static> DataTable<T> {
     /// Every row, without the pagination row (`DataTableView`).
     pub fn unpaginated(mut self) -> Self {
         self.paginated = false;
+        self
+    }
+    /// More rows may still load (`totalPagesKnown={false}`): the pager
+    /// shows "Page N" without a total.
+    pub fn pages_unknown(mut self, unknown: bool) -> Self {
+        self.pages_unknown = unknown;
         self
     }
     /// Runs on a click on a row (`cursor-pointer`).
@@ -2184,7 +2227,8 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             .child(surface)
             .child(tracker);
         root.style().refine(&self.style);
-        let pager = paged.then(|| pagination(&id, &entity, &self.page_sizes, cx));
+        let pager =
+            paged.then(|| pagination(&id, &entity, &self.page_sizes, self.pages_unknown, cx));
         match self.footer_start {
             Some(start) => {
                 root = root.child(
@@ -3119,6 +3163,7 @@ fn pagination<T: 'static>(
     table: &ElementId,
     state: &Entity<DataTableState<T>>,
     sizes: &[usize],
+    pages_unknown: bool,
     cx: &App,
 ) -> impl IntoElement {
     let s = state.read(cx);
@@ -3146,6 +3191,7 @@ fn pagination<T: 'static>(
         })
         .on_previous(step(false))
         .on_next(step(true))
+        .pages_unknown(pages_unknown)
 }
 
 type PageSizeChange = Rc<dyn Fn(usize, &mut Window, &mut App)>;
@@ -3159,6 +3205,7 @@ pub struct Pagination {
     id: ElementId,
     page: usize,
     pages: usize,
+    pages_unknown: bool,
     size: Option<(usize, Vec<usize>, PageSizeChange)>,
     previous: Option<Activate>,
     next: Option<Activate>,
@@ -3166,12 +3213,18 @@ pub struct Pagination {
 }
 
 impl Pagination {
+    /// The total page count is not known yet.
+    pub fn pages_unknown(mut self, unknown: bool) -> Self {
+        self.pages_unknown = unknown;
+        self
+    }
     /// `page` counts from 0; `pages` is at least 1.
     pub fn new(id: impl Into<ElementId>, page: usize, pages: usize) -> Self {
         Self {
             id: id.into(),
             page,
             pages: pages.max(1),
+            pages_unknown: false,
             size: None,
             previous: None,
             next: None,
@@ -3284,7 +3337,16 @@ impl RenderOnce for Pagination {
                             .mx(px(4.))
                             .text_color(p.get("content-secondary"))
                             .font_weight(FontWeight::MEDIUM)
-                            .child(format!("{} / {}", self.page + 1, self.pages)),
+                            .child(if self.pages_unknown {
+                                crate::i18n::t_with(
+                                    "table.pagination.page_number",
+                                    &[("page", (self.page + 1).to_string())],
+                                    cx,
+                                )
+                                .to_string()
+                            } else {
+                                format!("{} / {}", self.page + 1, self.pages)
+                            }),
                     )
                     .child(next),
             )
@@ -3715,6 +3777,22 @@ mod tests {
         let slides = t.slides.borrow();
         assert!(!slides.contains_key(&0));
         assert!(slides.contains_key(&1));
+    }
+
+    #[test]
+    fn new_rows_keep_the_open_row_and_the_scroll_position() {
+        let mut t = table().same_row(|a, b| a == b);
+        t.toggle_expanded(2);
+        t.list.scroll_to(gpui::ListOffset {
+            item_ix: 2,
+            offset_in_item: gpui::px(5.),
+        });
+        t.set_rows(vec![(4, "d"), (3, "c"), (1, "a"), (2, "b"), (10, "a")]);
+        assert!(t.is_expanded(3) && !t.is_expanded(2));
+        assert_eq!(t.list.logical_scroll_top().item_ix, 3);
+        // Sorting goes back to the top.
+        t.cycle_sort(0);
+        assert_eq!(t.list.logical_scroll_top().item_ix, 0);
     }
 
     #[test]

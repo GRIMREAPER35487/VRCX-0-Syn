@@ -117,6 +117,7 @@ pub fn confirm_with_alternative(
     let alternative = alternative_text
         .filter(|text| !text.is_empty())
         .map(SharedString::from);
+    vrcx_0_native_kit::overlay::dismiss_hover_cards();
     let replaced = host.update(cx, |m, cx| {
         cx.notify();
         m.confirm
@@ -166,6 +167,7 @@ fn prompt_checked(
     let Some(host) = cx.try_global::<ModalHost>().map(|h| h.0.clone()) else {
         return done(None, window, cx);
     };
+    vrcx_0_native_kit::overlay::dismiss_hover_cards();
     let replaced = host.update(cx, |m, cx| {
         cx.notify();
         m.prompt

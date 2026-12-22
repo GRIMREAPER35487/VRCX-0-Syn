@@ -15,6 +15,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use vrcx_0_native_kit::forms::{NumberField, Slider};
 use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
@@ -25,6 +26,7 @@ use super::fields::{
 use super::state::Prefs;
 use super::TabEnv;
 use crate::dialogs::settings_activity_filters::{self, FilterSurface};
+use crate::entity::actions::toast;
 use crate::entity::format::parse_int;
 
 pub fn view(env: &TabEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -526,9 +528,11 @@ impl VrTab {
                     let saved = backend
                         .call(move |h| h.set_vr_overlay_enabled(value).map(|s| s.enabled))
                         .await;
-                    if let Some(Ok(enabled)) = saved {
-                        cx.update(|cx| prefs.set_bool("wristOverlayEnabled", enabled, cx));
-                    }
+                    cx.update(|cx| match saved {
+                        Some(Ok(enabled)) => prefs.set_bool("wristOverlayEnabled", enabled, cx),
+                        Some(Err(error)) => toast(ToastKind::Error, error.to_string(), cx),
+                        None => {}
+                    });
                 })
                 .detach();
             },
@@ -650,8 +654,10 @@ impl VrTab {
                             .call(move |h| h.set_vr_overlay_test_mode(value).map(|s| s.test_mode))
                             .await;
                         let _ = this.update(cx, |tab, cx| {
-                            if let Some(Ok(mode)) = result {
-                                tab.test_mode = mode;
+                            match result {
+                                Some(Ok(mode)) => tab.test_mode = mode,
+                                Some(Err(error)) => toast(ToastKind::Error, error.to_string(), cx),
+                                None => {}
                             }
                             tab.test_pending = false;
                             cx.notify();

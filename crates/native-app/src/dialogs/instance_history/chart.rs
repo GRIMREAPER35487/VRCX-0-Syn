@@ -181,8 +181,10 @@ pub fn timeline(
             };
             let tip = Tooltip::new(
                 SharedString::from(format!("ih-chart-bar-{index}-{n}")),
+                // The tooltip's wrapper has no height for `h_full` to resolve.
                 div()
-                    .size_full()
+                    .w_full()
+                    .h(px(BAR_WIDTH))
                     .rounded(px(3.))
                     .bg(color)
                     .hover(|s| s.opacity(0.85)),
@@ -324,7 +326,9 @@ fn avatar_lane_row(
             let body = div()
                 .id(("ih-wear-lane-open", i))
                 .relative()
-                .size_full()
+                .w_full()
+                // The tooltip's wrapper has no height for `h_full` to resolve.
+                .h(px(AVATAR_LANE_HEIGHT))
                 .cursor_pointer()
                 .on_click(move |_, window, cx| open_wear_avatar(&open, window, cx))
                 .child(stretch)

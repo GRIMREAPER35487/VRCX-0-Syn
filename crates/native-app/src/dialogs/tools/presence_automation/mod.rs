@@ -38,6 +38,7 @@ use super::super::host;
 use super::export_lists::{dialog_header, max_width};
 use crate::dialogs::invite_messages::InviteMessagePicker;
 use crate::entity::actions::toast;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const TIME_RULES_KEY: &str = "presenceAutomationTimeRules";
@@ -179,13 +180,16 @@ pub fn open(session: &Entity<Session>, key: &str, window: &mut Window, cx: &mut 
         Tab::Rooms => rooms_width,
         Tab::Invite => invite_width,
     };
-    host::open(
-        tab.dialog_id(),
-        dialog.clone(),
-        host::DialogSpec::popover(width),
-        window,
-        cx,
-    );
+    let mut spec = host::DialogSpec::popover(width);
+    let closing = dialog.clone();
+    spec.on_close = Some(Box::new(move |window, cx| {
+        // A time still being typed.
+        closing.update(cx, |d, cx| {
+            d.settle_time(Field::Start, window, cx);
+            d.settle_time(Field::End, window, cx);
+        });
+    }));
+    host::open(tab.dialog_id(), dialog.clone(), spec, window, cx);
     dialog.update(cx, |d, cx| d.load(window, cx));
 }
 
@@ -248,11 +252,15 @@ impl PresenceDialog {
             subscriptions.push(cx.subscribe_in(
                 state,
                 window,
-                move |d: &mut PresenceDialog, input, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Change) {
+                move |d: &mut PresenceDialog, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => {
                         let value = input.read(cx).value().to_string();
                         d.field_changed(field, value, window, cx);
                     }
+                    InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                        d.settle_time(field, window, cx);
+                    }
+                    _ => {}
                 },
             ));
         }
@@ -487,6 +495,8 @@ impl PresenceDialog {
             return;
         };
         self.writing.insert(key);
+        // Held, so a value queued behind this write is saved after a close.
+        let dialog = cx.entity();
         cx.spawn(async move |this, cx| {
             let entry = ConfigWriteEntry {
                 key: resolve_config_key(key),
@@ -496,12 +506,20 @@ impl PresenceDialog {
                 .call(move |h| h.config_set_values(vec![entry]).map_err(|e| e.to_string()))
                 .await;
             let _ = this.update(cx, |d, cx| {
-                if let Some(Err(message)) = result {
-                    let fallback = t(&format!("{I18N_ROOT}.{failed_key}"), cx);
-                    toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
+                match result {
+                    Some(Ok(_)) => {
+                        revisions::config_written(key);
+                        revisions::bump(Topic::ToolsStatus, cx);
+                    }
+                    Some(Err(message)) => {
+                        let fallback = t(&format!("{I18N_ROOT}.{failed_key}"), cx);
+                        toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
+                    }
+                    None => {}
                 }
                 d.flush(key, cx);
             });
+            drop(dialog);
         })
         .detach();
     }
@@ -749,6 +767,36 @@ impl PresenceDialog {
         }
     }
 
+    /// Leaving a time field: what was typed is saved if the `type="time"`
+    /// input would take it, and the field then shows the time in effect.
+    fn settle_time(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab != Tab::Schedule
+            || !matches!(field, Field::Start | Field::End)
+            || self.selected.as_deref() != Some(self.fields_for.as_str())
+        {
+            return;
+        }
+        let state = if field == Field::Start {
+            self.start.clone()
+        } else {
+            self.end.clone()
+        };
+        let typed = state.read(cx).value();
+        if let Some(time) = normalize_time(&typed) {
+            self.field_changed(field, time, window, cx);
+        }
+        let Some(rule) = self.selected_rule() else {
+            return;
+        };
+        let current = model::get_time_window(rule);
+        let shown = if field == Field::Start {
+            current.start
+        } else {
+            current.end
+        };
+        set_text(&state, &shown, window, cx);
+    }
+
     /// The filter field of a check list, made on first use.
     fn filter_state(
         &mut self,
@@ -823,6 +871,17 @@ fn set_text(state: &Entity<InputState>, value: &str, window: &mut Window, cx: &m
     }
     let value = value.to_string();
     state.update(cx, |s, cx| s.set_value(value, window, cx));
+}
+
+/// Typed text as a `type="time"` input takes it: `9:5` is `09:05`.
+fn normalize_time(value: &str) -> Option<String> {
+    let (h, m) = value.trim().split_once(':')?;
+    let part = |s: &str| (1..=2).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !part(h) || !part(m) {
+        return None;
+    }
+    let time = format!("{h:0>2}:{m:0>2}");
+    valid_time(&time).then_some(time)
 }
 
 /// The `type="time"` input's value: `HH:MM`.
@@ -914,6 +973,16 @@ mod tests {
         assert!(!valid_time("9:00"));
         assert!(!valid_time("12:60"));
         assert!(!valid_time(""));
+    }
+
+    #[test]
+    fn typed_times_are_padded_or_refused() {
+        assert_eq!(normalize_time("9:00").as_deref(), Some("09:00"));
+        assert_eq!(normalize_time(" 21:5 ").as_deref(), Some("21:05"));
+        assert_eq!(normalize_time("24:00"), None);
+        assert_eq!(normalize_time("9:"), None);
+        assert_eq!(normalize_time("900"), None);
+        assert_eq!(normalize_time("+9:00"), None);
     }
 
     #[test]

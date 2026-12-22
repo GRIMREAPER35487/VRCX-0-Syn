@@ -37,6 +37,7 @@ use super::chrome::width;
 use super::host;
 use crate::backend::Backend;
 use crate::entity::actions::toast;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "settings-llm-endpoints";
@@ -306,8 +307,10 @@ impl EndpointsDialog {
             cx.subscribe_in(
                 &manual,
                 window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.add_manual_models(window, cx),
+                |this, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                        this.add_manual_models(window, cx)
+                    }
                     InputEvent::Change => cx.notify(),
                     _ => {}
                 },
@@ -633,6 +636,8 @@ impl EndpointsDialog {
                             None => this.endpoints.push(saved),
                         }
                         let usable = !models.is_empty();
+                        revisions::bump(Topic::LlmEndpoints, cx);
+                        revisions::bump(Topic::ToolsStatus, cx);
                         toast(
                             if usable {
                                 ToastKind::Success
@@ -678,6 +683,8 @@ impl EndpointsDialog {
                 match result {
                     Ok(()) => {
                         this.endpoints.retain(|e| e.id != id);
+                        revisions::bump(Topic::LlmEndpoints, cx);
+                        revisions::bump(Topic::ToolsStatus, cx);
                         toast(
                             ToastKind::Success,
                             t("view.tools.llm_endpoints.deleted", cx),

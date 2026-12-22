@@ -43,6 +43,7 @@ use self::helpers::{
     SEARCH_DEBOUNCE_MS, TAIL_LIMIT,
 };
 use crate::entity::actions;
+use crate::revisions::ConfigSeen;
 use crate::session::Session;
 
 /// How long a page may go unpainted before the follow tick treats it as
@@ -139,6 +140,8 @@ pub struct VrchatLogPage {
     tail_busy: bool,
     last_paint: Instant,
     list: ListState,
+    /// The saved viewer state, which the other log view writes too.
+    saved_seen: ConfigSeen,
     _subs: Vec<Subscription>,
 }
 
@@ -192,6 +195,7 @@ impl VrchatLogPage {
             tail_busy: false,
             last_paint: Instant::now(),
             list: ListState::new(0, gpui::ListAlignment::Top, px(LOG_ROW_HEIGHT * 18.)),
+            saved_seen: ConfigSeen::new(&[PREFS_KEY]),
             _subs: subs,
         };
         page.spawn_follow_loop(cx);
@@ -223,6 +227,11 @@ impl VrchatLogPage {
                 .and_then(|e| serde_json::from_str(&e.value).ok());
             let _ = this.update_in(cx, |page, window, cx| {
                 let prefs = normalize_prefs(saved.as_ref());
+                // Read again, and nothing to change: keep the rows and the
+                // place in them.
+                if page.prefs_loaded && prefs == page.prefs() {
+                    return;
+                }
                 page.levels = prefs.levels;
                 page.selected_categories = prefs.categories;
                 page.search_query = prefs.search_query.clone();
@@ -240,11 +249,19 @@ impl VrchatLogPage {
     }
 
     /// `useVrchatLogController`'s prefs effect: the saved viewer state.
-    fn save_prefs(&self, cx: &mut Context<Self>) {
+    fn save_prefs(&mut self, cx: &mut Context<Self>) {
         if !self.prefs_loaded {
             return;
         }
-        let json = prefs_json(&Prefs {
+        let json = prefs_json(&self.prefs());
+        self.session
+            .update(cx, |s, cx| s.set_config(vec![(PREFS_KEY, json)], cx));
+        self.saved_seen.mark();
+    }
+
+    /// The viewer state as saved.
+    fn prefs(&self) -> Prefs {
+        Prefs {
             levels: self.levels.clone(),
             categories: self.selected_categories.clone(),
             search_query: self.search_query.clone(),
@@ -252,9 +269,7 @@ impl VrchatLogPage {
             regex: self.regex,
             follow_latest: self.follow_latest,
             recent_file_name: self.selected_file.clone(),
-        });
-        self.session
-            .update(cx, |s, cx| s.set_config(vec![(PREFS_KEY, json)], cx));
+        }
     }
 
     // -------------------------------------------------------- Files
@@ -974,6 +989,10 @@ fn read_tail(
 impl Render for VrchatLogPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_paint = Instant::now();
+        // The other log view wrote the saved state: read it again.
+        if self.prefs_loaded && self.saved_seen.changed() {
+            self.started = false;
+        }
         self.start(window, cx);
         let header = self.header(cx);
 

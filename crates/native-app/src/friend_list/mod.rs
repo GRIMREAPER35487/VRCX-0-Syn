@@ -36,6 +36,7 @@ use self::rows::{FriendRow, Sources};
 use self::state::{COLUMN_IDS, HIDEABLE};
 use crate::entity::actions as entity_actions;
 use crate::entity::table_prefs;
+use crate::revisions::{ConfigSeen, Seen, Topic};
 use crate::session::Session;
 
 /// The saved table layout. The WebView keeps it in localStorage; the
@@ -78,6 +79,10 @@ pub struct FriendListPage {
     loaded_user: String,
     /// The friends the stats were requested for (`friendsKey`).
     stats_key: String,
+    /// The friends whose stats are loaded, with the name they had.
+    stats_names: HashMap<String, String>,
+    /// `isFriendProfileLoadActive`.
+    profile_load_active: bool,
     stats_request: u64,
     /// `isBulkDeleting` and the run guarding `bulkUnfriendSelected`.
     bulk_deleting: bool,
@@ -90,9 +95,14 @@ pub struct FriendListPage {
     profile_local: Option<Value>,
     handled_mutual_run: u64,
     /// `useFriendListTableState`.
-    page_size: usize,
     layout_requested: bool,
     saved_layout: Option<state::SavedLayout>,
+    /// The layout saved by another instance of the page.
+    layout_seen: ConfigSeen,
+    /// Memos and notes saved elsewhere.
+    notes_seen: Seen,
+    /// Game log records deleted or imported: the visit stats change.
+    game_log_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -143,6 +153,8 @@ impl FriendListPage {
             extras_sig: (usize::MAX, String::new()),
             loaded_user: String::new(),
             stats_key: String::new(),
+            stats_names: HashMap::new(),
+            profile_load_active: false,
             stats_request: 0,
             bulk_deleting: false,
             bulk_run: 0,
@@ -150,9 +162,11 @@ impl FriendListPage {
             mutual_local: None,
             profile_local: None,
             handled_mutual_run: 0,
-            page_size: state::DEFAULT_PAGE_SIZES[1],
             layout_requested: false,
             saved_layout: None,
+            layout_seen: ConfigSeen::new(&[LAYOUT_KEY]),
+            notes_seen: Seen::new(Topic::Notes),
+            game_log_seen: Seen::new(Topic::GameLog),
             _subs: subs,
         };
         page.on_session(cx);
@@ -398,16 +412,8 @@ impl FriendListPage {
     fn summary(&self, cx: &mut Context<Self>) -> AnyElement {
         let total = self.filtered;
         let shown = {
-            // The table keeps its page size private: a single page shows
-            // every row, otherwise the size the page last set.
             let t = self.table.read(cx);
-            if t.page_count() <= 1 {
-                total
-            } else {
-                total
-                    .saturating_sub(t.page() * self.page_size)
-                    .min(self.page_size)
-            }
+            shown_on_page(total, t.page(), t.rows_per_page())
         };
         let p = theme(cx).palette().clone();
         let summary = t_count(
@@ -445,6 +451,7 @@ impl FriendListPage {
 
 impl Render for FriendListPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reload_changed(cx);
         let toolbar = self.toolbar(cx);
         let (loaded, roster_error) = {
             let s = self.session.read(cx);
@@ -503,6 +510,11 @@ impl Render for FriendListPage {
     }
 }
 
+/// How many of `total` rows page `page` (from 0) shows.
+fn shown_on_page(total: usize, page: usize, size: usize) -> usize {
+    total.saturating_sub(page * size).min(size)
+}
+
 /// The ids of the columns in the column menu, for the saved layout.
 fn hidden_columns(table: &DataTableState<FriendRow>) -> Vec<String> {
     COLUMN_IDS
@@ -523,4 +535,17 @@ fn sort_of(table: &DataTableState<FriendRow>) -> Option<(String, bool)> {
 /// `t_with` for a count of friends in a toast.
 fn friends_text(key: &str, count: usize, cx: &gpui::App) -> String {
     t_with(key, &[("value", count.to_string())], cx).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown_on_page;
+
+    #[test]
+    fn the_summary_counts_the_rows_of_the_page() {
+        assert_eq!(shown_on_page(200, 0, 100), 100);
+        assert_eq!(shown_on_page(45, 2, 20), 5);
+        assert_eq!(shown_on_page(12, 0, 20), 12);
+        assert_eq!(shown_on_page(0, 0, 20), 0);
+    }
 }

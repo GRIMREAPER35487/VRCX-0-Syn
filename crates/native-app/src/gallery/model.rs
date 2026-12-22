@@ -528,6 +528,35 @@ pub fn merge_current_user_media_fields(user: &mut Value, profile: &Value) {
     }
 }
 
+/// Puts the current user's icon and banner that changed since `seen` (an
+/// edit made outside the page) into the page's media profile. A snapshot
+/// without the field says nothing.
+pub fn follow_current_media(
+    seen: &mut [Option<String>; 2],
+    user: &Value,
+    profile: Option<&mut Value>,
+) -> bool {
+    let mut profile = profile.and_then(Value::as_object_mut);
+    let mut changed = false;
+    for (seen, field) in seen
+        .iter_mut()
+        .zip([ProfileField::Banner, ProfileField::UserIcon])
+    {
+        let Some(value) = user.get(field.url_field()).and_then(Value::as_str) else {
+            continue;
+        };
+        if seen.as_deref() == Some(value) {
+            continue;
+        }
+        *seen = Some(value.to_string());
+        if let Some(profile) = profile.as_mut() {
+            profile.insert(field.url_field().into(), json!(value));
+            changed = true;
+        }
+    }
+    changed
+}
+
 // ------------------------------------------------------------ Prints
 
 /// `PrintFavoriteFilter`.
@@ -884,6 +913,34 @@ mod tests {
             ProfileField::UserIcon,
             &json!({"tags": []})
         ));
+    }
+
+    #[test]
+    fn the_profile_follows_media_changed_elsewhere() {
+        let mut seen = [None, None];
+        let mut profile = json!({ "userIcon": "a" });
+        assert!(!follow_current_media(
+            &mut seen,
+            &json!({ "userIcon": "a" }),
+            None
+        ));
+        assert!(!follow_current_media(
+            &mut seen,
+            &json!({ "userIcon": "a" }),
+            Some(&mut profile)
+        ));
+        assert!(follow_current_media(
+            &mut seen,
+            &json!({ "userIcon": "b" }),
+            Some(&mut profile)
+        ));
+        assert_eq!(profile["userIcon"], "b");
+        assert!(!follow_current_media(
+            &mut seen,
+            &json!({}),
+            Some(&mut profile)
+        ));
+        assert_eq!(profile["userIcon"], "b");
     }
 
     #[test]

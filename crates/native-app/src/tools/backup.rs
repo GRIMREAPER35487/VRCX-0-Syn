@@ -14,6 +14,7 @@ use crate::backend::Backend;
 use crate::dialogs::tools::offline_record::toast_action_failed;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 /// `disablingBackup`: a second switch-off while the first asks is ignored.
@@ -44,9 +45,13 @@ pub fn set_auto_backup(
                     runtime.set_settings(settings).map(drop)
                 })
                 .await;
-            if let Some(Err(error)) = saved {
-                let message = error.to_string();
-                cx.update(|cx| toast(ToastKind::Error, message, cx));
+            match saved {
+                Some(Ok(())) => cx.update(|cx| revisions::bump(Topic::ToolsStatus, cx)),
+                Some(Err(error)) => {
+                    let message = error.to_string();
+                    cx.update(|cx| toast(ToastKind::Error, message, cx));
+                }
+                None => {}
             }
         }
         cx.update(done);
