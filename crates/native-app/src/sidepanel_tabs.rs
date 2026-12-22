@@ -32,7 +32,7 @@ use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::image_url;
 use crate::roster::{
     locale_compare, matches_query, normalize_query, sorted_active, sorted_by as sort_by_prefs,
-    sorted_offline, Friend, Kind, Place, Prefs, Roster, Row,
+    Friend, Kind, Place, Prefs, Roster, Row,
 };
 use crate::session::{instance_location_key, Session};
 use crate::sidepanel_groups::launch_entries;
@@ -609,7 +609,7 @@ pub fn collection_rows<'a>(
     let rest = |list: Vec<&'a Friend>| drop_ids(list, &same_ids);
     let online_rows = sorted(rest(online));
     let active_rows = sorted_active(rest(active), roster, prefs);
-    let offline_rows = sorted_offline(rest(offline), roster, prefs);
+    let offline_rows = sort_by_prefs(rest(offline), roster, prefs);
 
     let mut rows = Vec::new();
     let friends = |rows: &mut Vec<Row>, section: &'static str, list: &[&Friend], grouped: bool| {

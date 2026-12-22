@@ -499,9 +499,7 @@ mod tests {
     fn online() -> Presence {
         Presence {
             kind: Kind::Online,
-            location: None,
-            traveling_to: None,
-            online_since_ms: None,
+            ..Presence::OFFLINE
         }
     }
 

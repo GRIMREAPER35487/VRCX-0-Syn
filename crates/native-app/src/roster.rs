@@ -5,6 +5,7 @@
 //! `sameInstanceFriends.ts`, the comparators in `shared/utils/compare.ts`
 //! and `friend.ts`).
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
@@ -86,6 +87,8 @@ pub struct Presence {
     pub location: Option<Place>,
     pub traveling_to: Option<Place>,
     pub online_since_ms: Option<f64>,
+    /// When we saw an offline friend leave (`sinceMs`).
+    pub offline_since_ms: Option<i64>,
 }
 
 impl Presence {
@@ -94,6 +97,7 @@ impl Presence {
         location: None,
         traveling_to: None,
         online_since_ms: None,
+        offline_since_ms: None,
     };
 
     pub fn from_view(view: &Value) -> Self {
@@ -113,6 +117,9 @@ impl Presence {
                 .and_then(|p| p.get("travelingTo"))
                 .and_then(Place::from_value),
             online_since_ms: view.get("onlineSinceMs").and_then(Value::as_f64),
+            offline_since_ms: (kind == Kind::Offline)
+                .then(|| view.get("sinceMs").and_then(Value::as_i64))
+                .flatten(),
         }
     }
 
@@ -414,21 +421,6 @@ fn compare_activity_ms(a: f64, b: f64) -> Ordering {
     }
 }
 
-/// `stableSortMethods`: the active and offline sections skip the fields a
-/// profile fetch updates, so friends stay in place (`PROFILE_FETCH_SORT_METHODS`).
-pub fn stable_sort_methods(methods: &[String], section: Section) -> Vec<String> {
-    let excluded: &[&str] = match section {
-        Section::Online => &[],
-        Section::Active => &["Sort by Last Active"],
-        Section::Offline => &["Sort by Last Active", "Sort by Status"],
-    };
-    methods
-        .iter()
-        .filter(|m| !excluded.contains(&m.as_str()))
-        .cloned()
-        .collect()
-}
-
 /// The comparator `getFriendsSortFunction(methods, context)` builds.
 pub fn sort_friends(
     rows: &mut [&Friend],
@@ -451,6 +443,17 @@ pub fn sort_friends(
 
 fn is_online(f: &Friend) -> bool {
     f.presence.section() == Section::Online
+}
+
+/// `lastActiveValue`: when we saw an offline friend leave, else the
+/// profile's `last_activity`, which every profile fetch updates.
+fn last_active(f: &Friend) -> Cow<'_, str> {
+    f.presence
+        .offline_since_ms
+        .and_then(chrono::DateTime::from_timestamp_millis)
+        .map_or(Cow::Borrowed(&f.last_activity), |left| {
+            Cow::Owned(left.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        })
 }
 
 fn compare_by(
@@ -488,7 +491,7 @@ fn compare_by(
                 }
                 return compare_activity_ms(x, y);
             }
-            compare_activity(&a.last_activity, &b.last_activity)
+            compare_activity(&last_active(a), &last_active(b))
         }
         // `lastSeen` comes from the friend log; without it every friend
         // ties, as the WebView does before that loads.
@@ -872,28 +875,10 @@ pub fn sorted_by<'a>(mut list: Vec<&'a Friend>, roster: &Roster, prefs: &Prefs) 
     list
 }
 
-/// `sortActiveRows`: the stable methods, then by active status.
-pub fn sorted_active<'a>(
-    mut list: Vec<&'a Friend>,
-    roster: &Roster,
-    prefs: &Prefs,
-) -> Vec<&'a Friend> {
-    let stay = |id: &str| roster.location_times.get(id).and_then(|t| t.since_ms);
-    let methods = stable_sort_methods(&prefs.sort_methods, Section::Active);
-    sort_friends(&mut list, &methods, &stay);
+/// `sortActiveRows`: the chosen methods, then by active status.
+pub fn sorted_active<'a>(list: Vec<&'a Friend>, roster: &Roster, prefs: &Prefs) -> Vec<&'a Friend> {
+    let mut list = sorted_by(list, roster, prefs);
     list.sort_by(|a, b| compare_active_status(a, b));
-    list
-}
-
-/// `sortOfflineRows`.
-pub fn sorted_offline<'a>(
-    mut list: Vec<&'a Friend>,
-    roster: &Roster,
-    prefs: &Prefs,
-) -> Vec<&'a Friend> {
-    let stay = |id: &str| roster.location_times.get(id).and_then(|t| t.since_ms);
-    let methods = stable_sort_methods(&prefs.sort_methods, Section::Offline);
-    sort_friends(&mut list, &methods, &stay);
     list
 }
 
@@ -975,7 +960,7 @@ pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location:
         roster,
         prefs,
     );
-    let offline_rows = sorted_offline(
+    let offline_rows = sorted_by(
         offline.into_iter().filter(|f| !hidden(f)).collect(),
         roster,
         prefs,
@@ -1265,37 +1250,31 @@ mod tests {
     }
 
     #[test]
-    fn profile_fetch_fields_do_not_move_active_or_offline_friends() {
-        let mut roster = Roster::default();
-        let with_activity = |id: &str, name: &str, status: &str, at: &str, kind: &str| {
-            let mut patch = friend(id, name, status, kind, "");
+    fn offline_friends_sort_by_when_they_were_seen_leaving() {
+        let offline = |id: &str, status: &str, left: Option<i64>, at: &str| {
+            let mut patch = friend(id, id, status, "offline", "");
             patch["record"]["last_activity"] = json!(at);
+            patch["presence"]["view"]["sinceMs"] = json!(left);
             patch
         };
+        // 2024-01-05 and 2024-01-04, both 00:00 UTC.
+        let (late, early) = (Some(1_704_412_800_000), Some(1_704_326_400_000));
+        let mut roster = Roster::default();
         roster.apply_projection(&json!({ "patches": [
-            with_activity("usr_zed", "Zed", "active", "2026-06-01T00:00:00Z", "offline"),
-            with_activity("usr_amy", "Amy", "offline", "2026-01-01T00:00:00Z", "offline"),
-            with_activity("usr_zoe", "Zoe", "active", "2026-06-01T00:00:00Z", "active"),
-            with_activity("usr_ann", "Ann", "active", "2026-01-01T00:00:00Z", "active"),
+            offline("usr_startup", "join me", None, "2024-01-02T00:00:00.000Z"),
+            offline("usr_earlier", "active", early, "2024-01-06T00:00:00.000Z"),
+            offline("usr_just_left", "busy", late, "2024-01-01T00:00:00.000Z"),
         ]}));
         let prefs = Prefs {
-            sort_methods: vec![
-                "Sort by Status".into(),
-                "Sort by Last Active".into(),
-                "Sort Alphabetically".into(),
-            ],
+            sort_methods: vec!["Sort by Status".into(), "Sort by Last Active".into()],
             ..Prefs::default()
         };
-        let [_, active, offline] = roster.ordering();
-        let ids = |list: Vec<&Friend>| list.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
-        assert_eq!(
-            ids(sorted_offline(offline, &roster, &prefs)),
-            ["usr_amy", "usr_zed"]
-        );
-        assert_eq!(
-            ids(sorted_active(active, &roster, &prefs)),
-            ["usr_ann", "usr_zoe"]
-        );
+        let [_, _, offline] = roster.ordering();
+        let ids: Vec<String> = sorted_by(offline, &roster, &prefs)
+            .iter()
+            .map(|f| f.id.clone())
+            .collect();
+        assert_eq!(ids, ["usr_just_left", "usr_earlier", "usr_startup"]);
     }
 
     #[test]
