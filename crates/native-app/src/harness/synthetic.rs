@@ -79,7 +79,7 @@ fn active() -> Value {
 
 /// `PresenceView::Offline`.
 fn offline() -> Value {
-    json!({ "kind": "offline" })
+    json!({ "kind": "offline", "sinceMs": null })
 }
 
 /// A `PresenceEntry`.

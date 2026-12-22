@@ -520,8 +520,7 @@ impl UserDialog {
         Presence {
             kind,
             location: (!location.is_empty()).then(|| Place::parse(location)),
-            traveling_to: None,
-            online_since_ms: None,
+            ..Presence::OFFLINE
         }
     }
 

@@ -24,7 +24,7 @@ fn section(view: &PresenceView) -> usize {
     match view {
         PresenceView::Online { .. } | PresenceView::PendingOffline { .. } => 0,
         PresenceView::Active { .. } => 1,
-        PresenceView::Offline => 2,
+        PresenceView::Offline { .. } => 2,
     }
 }
 
@@ -118,7 +118,7 @@ pub(crate) fn snapshot_ordering(
         let view = presence_by_id
             .get(user_id)
             .map(|entry| entry.view.clone())
-            .unwrap_or(PresenceView::Offline);
+            .unwrap_or(PresenceView::Offline { since_ms: None });
         (user_id.as_str(), record, view)
     }))
 }
@@ -144,9 +144,9 @@ mod tests {
         let d = record("usr_d", "carl", None);
         let e = record("usr_e", "", None);
         let ordering = build_ordering([
-            ("usr_a", &a, PresenceView::Offline),
-            ("usr_b", &b, PresenceView::Offline),
-            ("usr_c", &c, PresenceView::Offline),
+            ("usr_a", &a, PresenceView::Offline { since_ms: None }),
+            ("usr_b", &b, PresenceView::Offline { since_ms: None }),
+            ("usr_c", &c, PresenceView::Offline { since_ms: None }),
             (
                 "usr_d",
                 &d,
@@ -154,7 +154,7 @@ mod tests {
                     platform: "standalonewindows".into(),
                 },
             ),
-            ("usr_e", &e, PresenceView::Offline),
+            ("usr_e", &e, PresenceView::Offline { since_ms: None }),
         ]);
         assert_eq!(ordering.online_ids, Vec::<String>::new());
         assert_eq!(ordering.active_ids, ["usr_d"]);
@@ -167,8 +167,8 @@ mod tests {
         let a = record("usr_b", "Same", None);
         let b = record("usr_a", "same", None);
         let ordering = build_ordering([
-            ("usr_b", &a, PresenceView::Offline),
-            ("usr_a", &b, PresenceView::Offline),
+            ("usr_b", &a, PresenceView::Offline { since_ms: None }),
+            ("usr_a", &b, PresenceView::Offline { since_ms: None }),
         ]);
         assert_eq!(ordering.offline_ids, ["usr_a", "usr_b"]);
     }
@@ -181,9 +181,13 @@ mod tests {
             .collect();
         let ordering = build_ordering_with(
             &collator_for(locale),
-            records
-                .iter()
-                .map(|record| (record.id.as_str(), record, PresenceView::Offline)),
+            records.iter().map(|record| {
+                (
+                    record.id.as_str(),
+                    record,
+                    PresenceView::Offline { since_ms: None },
+                )
+            }),
         );
         ordering
             .offline_ids
@@ -237,8 +241,8 @@ mod tests {
         let mut b = record("usr_b", "a", None);
         b.extra.insert("friendNumber".into(), json!("7"));
         let ordering = build_ordering([
-            ("usr_a", &a, PresenceView::Offline),
-            ("usr_b", &b, PresenceView::Offline),
+            ("usr_a", &a, PresenceView::Offline { since_ms: None }),
+            ("usr_b", &b, PresenceView::Offline { since_ms: None }),
         ]);
         assert_eq!(ordering.offline_ids, ["usr_b", "usr_a"]);
     }

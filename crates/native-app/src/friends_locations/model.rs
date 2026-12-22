@@ -15,9 +15,7 @@ use std::collections::{HashMap, HashSet};
 use vrcx_0_native_kit::i18n::interpolate;
 
 use crate::confusables::to_search_key;
-use crate::roster::{
-    compare_active_status, locale_compare, sort_friends, stable_sort_methods, Friend, Place,
-};
+use crate::roster::{compare_active_status, locale_compare, sort_friends, Friend, Place};
 
 /// `t(key, params)` for the text of a section, or a plain function.
 pub type Tr<'a> = &'a dyn Fn(&str, &[(&str, String)]) -> String;
@@ -668,27 +666,6 @@ pub fn sort_active_by_prefs(
     let mut sorted = sort_by_prefs(friends, methods, stay_since);
     sorted.sort_by(compare_active_status);
     sorted
-}
-
-/// `sortActiveSectionFriendsBySidebarPrefs`: the Active section's friends
-/// stay in place when a profile fetch updates them.
-pub fn sort_active_section_by_prefs(
-    friends: &[Friend],
-    methods: &[String],
-    stay_since: &dyn Fn(&str) -> Option<f64>,
-) -> Vec<Friend> {
-    let methods = stable_sort_methods(methods, crate::roster::Section::Active);
-    sort_active_by_prefs(friends, &methods, stay_since)
-}
-
-/// `sortOfflineFriendsBySidebarPrefs`.
-pub fn sort_offline_by_prefs(
-    friends: &[Friend],
-    methods: &[String],
-    stay_since: &dyn Fn(&str) -> Option<f64>,
-) -> Vec<Friend> {
-    let methods = stable_sort_methods(methods, crate::roster::Section::Offline);
-    sort_by_prefs(friends, &methods, stay_since)
 }
 
 /// `resolveFavoriteGroupLabels`.

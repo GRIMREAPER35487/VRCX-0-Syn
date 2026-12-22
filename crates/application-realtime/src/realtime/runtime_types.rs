@@ -34,7 +34,7 @@ pub struct RealtimeFriendSnapshot {
 
 impl RealtimeFriendSnapshot {
     pub(crate) fn to_roster_snapshot(&self) -> FriendRosterSnapshot {
-        let offline = PresenceView::Offline;
+        let offline = PresenceView::Offline { since_ms: None };
         let friends_by_id = self
             .friends_by_id
             .iter()

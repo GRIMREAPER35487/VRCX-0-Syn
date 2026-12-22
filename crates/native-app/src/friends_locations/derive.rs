@@ -14,9 +14,9 @@ use vrcx_0_native_kit::i18n::{interpolate, t};
 use super::model::{
     build_favorite_group_labels, build_friend_sections, build_friend_world_groups,
     build_same_instance_sections, card_row_height, compare_favorite_groups, matches_search,
-    partition_by_private_location, sort_active_by_prefs, sort_active_section_by_prefs,
-    sort_by_prefs, sort_offline_by_prefs, unique_friends_by_id, ContentMode, DensityConfig,
-    FavoriteLabels, Grouping, KnownNames, Section, SectionKind, Segment, Tr, ViewMode, WorldGroup,
+    partition_by_private_location, sort_active_by_prefs, sort_by_prefs, unique_friends_by_id,
+    ContentMode, DensityConfig, FavoriteLabels, Grouping, KnownNames, Section, SectionKind,
+    Segment, Tr, ViewMode, WorldGroup,
 };
 use crate::entity::table_prefs::grid_column_count;
 use crate::roster::{Friend, Kind, Place, Roster};
@@ -395,12 +395,12 @@ pub fn derive(input: &Input) -> Derived {
     let online_friends = ctx.sort(&owned(online_raw));
     let need_all = search_active;
     let active_friends = if need_all || input.segment == Segment::Active {
-        sort_active_section_by_prefs(&owned(active_raw), input.sort_methods, &stay)
+        sort_active_by_prefs(&owned(active_raw), input.sort_methods, &stay)
     } else {
         owned(active_raw)
     };
     let offline_friends = if need_all || input.segment == Segment::Offline {
-        sort_offline_by_prefs(&owned(offline_raw), input.sort_methods, &stay)
+        ctx.sort(&owned(offline_raw))
     } else {
         owned(offline_raw)
     };

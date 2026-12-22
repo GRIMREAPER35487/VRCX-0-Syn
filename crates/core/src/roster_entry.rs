@@ -15,7 +15,7 @@ fn presence_platform(view: &PresenceView) -> &str {
         PresenceView::Online { platform, .. }
         | PresenceView::PendingOffline { platform, .. }
         | PresenceView::Active { platform } => platform,
-        PresenceView::Offline => "",
+        PresenceView::Offline { .. } => "",
     }
 }
 
@@ -120,7 +120,7 @@ mod tests {
         assert_eq!(entry["$platform"], "android");
         assert_eq!(entry["last_platform"], "android");
         assert_eq!(
-            finished(friend, "usr_a", &PresenceView::Offline)["$platform"],
+            finished(friend, "usr_a", &PresenceView::Offline { since_ms: None })["$platform"],
             "android"
         );
     }
@@ -130,7 +130,7 @@ mod tests {
         let entry = finished(
             json!({ "username": "name", "$friendNumber": "12" }),
             "usr_b",
-            &PresenceView::Offline,
+            &PresenceView::Offline { since_ms: None },
         );
         assert_eq!(entry["id"], "usr_b");
         assert_eq!(entry["displayName"], "name");
@@ -153,7 +153,7 @@ mod tests {
                 "$friendNumber": 3
             }),
             "usr_c",
-            &PresenceView::Offline,
+            &PresenceView::Offline { since_ms: None },
         );
         assert_eq!(entry["$trustLevel"], "Trusted User");
         assert_eq!(entry["$trustClass"], "x-tag-veteran");
