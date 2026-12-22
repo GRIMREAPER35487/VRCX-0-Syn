@@ -907,15 +907,13 @@ impl GameLogPage {
                     return;
                 }
                 page.loading_older = false;
-                match result {
-                    Some(Ok(out)) => {
-                        page.has_more = out.next_cursor.is_some();
-                        page.search_cursor = out.next_cursor;
-                        append_unique_rows(&mut page.rows, out.rows);
-                        let rows = page.rows.clone();
-                        page.table.update(cx, |t, _| t.set_rows(rows));
-                    }
-                    _ => page.has_more = false,
+                // After a failure `has_more` stays: turning the page asks again.
+                if let Some(Ok(out)) = result {
+                    page.has_more = out.next_cursor.is_some();
+                    page.search_cursor = out.next_cursor;
+                    append_unique_rows(&mut page.rows, out.rows);
+                    let rows = page.rows.clone();
+                    page.table.update(cx, |t, _| t.set_rows(rows));
                 }
                 cx.notify();
             });

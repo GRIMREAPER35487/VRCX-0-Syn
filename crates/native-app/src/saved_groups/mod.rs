@@ -195,7 +195,8 @@ impl SavedGroupsPage {
             cx.subscribe_in(
                 &new_name,
                 window,
-                |page, _, event: &InputEvent, _, cx| match event {
+                |page, input, event: &InputEvent, _, cx| match event {
+                    InputEvent::PressEnter { .. } if input.read(cx).is_composing() => {}
                     InputEvent::PressEnter { .. } => {
                         page.skip_blur = true;
                         page.create_collection(cx);
@@ -863,7 +864,8 @@ impl SavedGroupsPage {
                             )
                             .child(member_badge),
                     )
-                    .children(code_badge)
+                    // In a row, the badge is as wide as its code.
+                    .children(code_badge.map(|badge| div().flex().min_w_0().child(badge)))
                     .when(!description.is_empty(), |el| {
                         el.child(
                             div()

@@ -101,6 +101,8 @@ pub struct FriendListPage {
     layout_seen: ConfigSeen,
     /// Memos and notes saved elsewhere.
     notes_seen: Seen,
+    /// Game log records deleted or imported: the visit stats change.
+    game_log_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -164,6 +166,7 @@ impl FriendListPage {
             saved_layout: None,
             layout_seen: ConfigSeen::new(&[LAYOUT_KEY]),
             notes_seen: Seen::new(Topic::Notes),
+            game_log_seen: Seen::new(Topic::GameLog),
             _subs: subs,
         };
         page.on_session(cx);

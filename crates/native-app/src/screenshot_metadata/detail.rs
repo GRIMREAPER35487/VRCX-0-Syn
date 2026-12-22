@@ -12,12 +12,14 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem, Tooltip};
 use vrcx_0_native_kit::page::{empty_state, toolbar_icon_button};
-use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::results::loading_empty;
-use super::values::{filmstrip_window, format_bytes};
+use super::values::{
+    centred_offset, filmstrip_window, format_bytes, FILM_GAP, FILM_PADDING, FILM_WIDTH,
+};
 use super::{ScreenshotMetadataPage, Thumb};
 use crate::entity::actions::{open_user, open_world, WorldTarget};
 use crate::entity::json::is_vrc_plus;
@@ -458,14 +460,20 @@ impl ScreenshotMetadataPage {
         // so the wheel can scroll away from it.
         let shown = Some((current.clone(), start));
         let handle = state.update(cx, |(handle, scrolled), _| {
+            let viewport = handle.bounds().size.width;
             if *scrolled != shown {
-                handle.scroll_to_item(index - start);
-                *scrolled = shown;
+                if viewport > px(0.) {
+                    // `inline: 'center'`.
+                    let x = centred_offset(index - start, end - start, css(viewport));
+                    handle.set_offset(point(px(-x), px(0.)));
+                    *scrolled = shown;
+                } else {
+                    // Not laid out yet: centred on the next frame.
+                    window.request_animation_frame();
+                }
             }
             handle.clone()
         });
-        // The thumbnails are the scroll container's own children, which
-        // `scroll_to_item` counts.
         let mut thumbnails = Vec::with_capacity(end - start);
         for image in &images[start..end] {
             self.request_thumbnail(&image.path, cx);
@@ -488,7 +496,7 @@ impl ScreenshotMetadataPage {
                 div()
                     .id(SharedString::from(format!("filmstrip-{}", image.path)))
                     .flex_none()
-                    .w(px(100.))
+                    .w(px(FILM_WIDTH))
                     .h(px(56.))
                     .overflow_hidden()
                     .rounded(radius_md())
@@ -514,8 +522,8 @@ impl ScreenshotMetadataPage {
                 .id("screenshot-filmstrip")
                 .flex_none()
                 .flex()
-                .gap(px(6.))
-                .px(px(12.))
+                .gap(px(FILM_GAP))
+                .px(px(FILM_PADDING))
                 .py(px(8.))
                 .overflow_x_scroll()
                 .track_scroll(&handle)

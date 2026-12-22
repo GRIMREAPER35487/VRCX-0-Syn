@@ -193,3 +193,47 @@ fn latin1_description_chunk_is_unsupported_not_damaged() {
     drop(file);
     assert_eq!(Candidate::inspect(path), Err(Skip::Unsupported));
 }
+
+#[test]
+fn a_written_photo_is_restored_to_the_byte() {
+    for chunks in [
+        vec![],
+        vec![("XML:com.adobe.xmp", XML)],
+        vec![
+            ("Description", r#"{"application":"VRCX","players":[]}"#),
+            ("XML:com.adobe.xmp", XML),
+        ],
+        vec![
+            ("XML:com.adobe.xmp", XML),
+            ("Description", r#"{"application":"VRCX","players":[]}"#),
+        ],
+    ] {
+        let Fixture(ref path) = Fixture::new(NAME, &chunks);
+        let before = fs::read(path).unwrap();
+        let modified = path.metadata().unwrap().modified().unwrap();
+        let candidate = Candidate::inspect(path).unwrap();
+        let original = candidate.original(path).unwrap();
+        let original = Original::from_json(&original.to_json()).unwrap();
+        // Nothing written yet: nothing to do.
+        original.restore(path).unwrap();
+        candidate.write(path, metadata()).unwrap();
+        assert_ne!(fs::read(path).unwrap(), before);
+        original.restore(path).unwrap();
+        assert_eq!(fs::read(path).unwrap(), before);
+        assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
+    }
+}
+
+#[test]
+fn a_photo_changed_after_the_write_is_not_restored() {
+    let Fixture(ref path) = Fixture::new(NAME, &[]);
+    let candidate = Candidate::inspect(path).unwrap();
+    let original = candidate.original(path).unwrap();
+    candidate.write(path, metadata()).unwrap();
+    let mut edited = fs::read(path).unwrap();
+    let last = edited.len() - 20;
+    edited[last] ^= 0xff;
+    fs::write(path, &edited).unwrap();
+    assert!(original.restore(path).is_err());
+    assert_eq!(fs::read(path).unwrap(), edited);
+}

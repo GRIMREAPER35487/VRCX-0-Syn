@@ -6339,6 +6339,10 @@
                 "back": "뒤로",
                 "cancel": "취소",
                 "close": "닫기",
+                "restore_hint": "이전에 여기서 업데이트한 사진: {count}. 업데이트 전 상태로 그대로 되돌릴 수 있습니다.",
+                "restore": "사진 되돌리기",
+                "restoring": "되돌린 사진",
+                "restore_result": "되돌린 사진: {restored}. 되돌리지 못한 사진: {failed}.",
                 "inferred": "기록으로 추정"
             },
             "header": "스크린샷 메타데이터",
@@ -6396,6 +6400,7 @@
             "loading_gallery_description": "색인이 생성된 스크린샷 목록을 읽는 중입니다.",
             "gallery_load_failed": "스크린샷 갤러리를 불러오지 못했습니다.",
             "scan_failed": "스크린샷 라이브러리를 스캔하지 못했습니다.",
+            "cache_unavailable": "이 플랫폼에서는 스크린샷을 읽을 수 없습니다.",
             "external_directories": {
                 "title": "외부 폴더",
                 "on_demand_hint": "OneDrive 등 클라우드 드라이브와 동기화되는 폴더는 스캔할 때 사진이 모두 이 컴퓨터로 다운로드됩니다.",

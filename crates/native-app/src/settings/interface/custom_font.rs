@@ -562,9 +562,13 @@ pub(super) fn open(prefs: &Prefs, window: &mut Window, cx: &mut App) {
         let subscription = cx.subscribe_in(
             &over_state,
             window,
-            |this: &mut FontDialog, _, ev: &InputEvent, window, cx| match ev {
+            |this: &mut FontDialog, input, ev: &InputEvent, window, cx| match ev {
                 InputEvent::Change => cx.notify(),
-                InputEvent::PressEnter { .. } if this.mode == Mode::Css && this.save(cx) => {
+                InputEvent::PressEnter { .. }
+                    if !input.read(cx).is_composing()
+                        && this.mode == Mode::Css
+                        && this.save(cx) =>
+                {
                     host::close(FONT_DIALOG, window, cx);
                 }
                 _ => {}

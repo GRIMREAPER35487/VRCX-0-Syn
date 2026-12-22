@@ -145,9 +145,14 @@ impl Composer {
             cx.subscribe_in(
                 &input,
                 window,
-                |this, _, event: &InputEvent, _, cx| match event {
+                |this, input, event: &InputEvent, _, cx| match event {
                     InputEvent::Change => this.after_edit(cx),
-                    InputEvent::PressEnter { shift: false, .. } => this.submit(cx),
+                    // An Enter that ends an IME composition is not a send.
+                    InputEvent::PressEnter { shift: false, .. }
+                        if !input.read(cx).is_composing() =>
+                    {
+                        this.submit(cx)
+                    }
                     _ => {}
                 },
             ),

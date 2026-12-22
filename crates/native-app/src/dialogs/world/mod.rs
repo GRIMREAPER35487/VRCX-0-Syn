@@ -492,8 +492,10 @@ impl WorldDialog {
             },
             |d, rows, cx| {
                 if d.previous != rows {
+                    if let Some(view) = &d.visit_view {
+                        view.update(cx, |view, cx| view.set_visits(rows.clone(), cx));
+                    }
                     d.previous = rows;
-                    d.visit_view = None;
                     cx.notify();
                 }
             },

@@ -26,6 +26,8 @@ pub enum Topic {
     Notifications,
     /// Game log records: deleted or imported.
     GameLog,
+    /// Friend log records: deleted.
+    FriendLog,
     /// The avatar search providers.
     AvatarProviders,
     /// The saved LLM endpoints.

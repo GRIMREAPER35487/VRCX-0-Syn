@@ -6424,6 +6424,7 @@
             "loading_gallery_description": "Čte se indexovaný seznam snímků obrazovky.",
             "gallery_load_failed": "Nepodařilo se načíst galerii snímků obrazovky",
             "scan_failed": "Nepodařilo se prohledat knihovnu snímků obrazovky",
+            "cache_unavailable": "Snímky obrazovky nelze na této platformě načíst.",
             "external_directories": {
                 "title": "Externí složky",
                 "on_demand_hint": "Pokud se složka synchronizuje s OneDrive nebo jiným cloudovým úložištěm, skenování stáhne všechny její fotografie do tohoto počítače.",

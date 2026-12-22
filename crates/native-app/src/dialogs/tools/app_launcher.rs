@@ -286,7 +286,9 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
                         cx.notify();
                     }
                     InputEvent::Blur => d.commit_current(window, cx),
-                    InputEvent::PressEnter { .. } => d.commit_current(window, cx),
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                        d.commit_current(window, cx)
+                    }
                     _ => {}
                 },
             ));

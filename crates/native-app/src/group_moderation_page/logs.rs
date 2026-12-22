@@ -110,7 +110,11 @@ impl LogsPanel {
         );
         let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
         let columns = Self::columns(&session, cx);
-        let table = cx.new(|_| DataTableState::new(columns, Vec::new()));
+        let table = cx.new(|_| {
+            DataTableState::new(columns, Vec::new()).same_row(|a: &Value, b: &Value| {
+                a.get("id").is_some_and(|id| Some(id) == b.get("id"))
+            })
+        });
         table.update(cx, |t, _| t.set_page_size(super::table::DEFAULT_PAGE_SIZE));
         let preferred = super::table::apply_preferred_page_size(&session, vec![table.clone()], cx);
         let store = {

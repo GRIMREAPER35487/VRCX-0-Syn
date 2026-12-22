@@ -307,8 +307,10 @@ impl EndpointsDialog {
             cx.subscribe_in(
                 &manual,
                 window,
-                |this, _, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => this.add_manual_models(window, cx),
+                |this, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                        this.add_manual_models(window, cx)
+                    }
                     InputEvent::Change => cx.notify(),
                     _ => {}
                 },

@@ -227,8 +227,10 @@ impl FavoritesPage {
             cx.subscribe_in(
                 &new_group,
                 window,
-                |page, _input, event: &InputEvent, window, cx| match event {
-                    InputEvent::PressEnter { .. } => page.confirm_create_group(window, cx),
+                |page, input, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                        page.confirm_create_group(window, cx)
+                    }
                     InputEvent::Blur => page.blur_create_group(window, cx),
                     _ => {}
                 },

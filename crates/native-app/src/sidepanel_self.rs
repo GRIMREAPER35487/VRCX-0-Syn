@@ -165,6 +165,7 @@ impl SelfHeader {
                         input.update(cx, |s, cx| s.set_value(cut, window, cx));
                     }
                 }
+                InputEvent::PressEnter { .. } if input.read(cx).is_composing() => {}
                 InputEvent::PressEnter { .. } => this.commit(cx),
                 InputEvent::Focus => {
                     if let Some(edit) = this.edit.as_mut() {

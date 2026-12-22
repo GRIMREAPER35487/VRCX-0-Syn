@@ -781,7 +781,7 @@ impl ScreenshotMetadataPage {
 
     fn unavailable(&self, reason: String, cx: &mut Context<Self>) -> AnyElement {
         let message = if reason.is_empty() {
-            "Screenshot cache is unavailable on this platform.".to_string()
+            t("dialog.screenshot_metadata.cache_unavailable", cx).to_string()
         } else {
             reason
         };

@@ -6389,6 +6389,7 @@
             "loading_gallery_description": "Lendo a lista indexada de capturas de tela.",
             "gallery_load_failed": "Falha ao carregar a galeria de capturas de tela",
             "scan_failed": "Falha ao verificar a biblioteca de capturas de tela",
+            "cache_unavailable": "As capturas de tela não podem ser lidas nesta plataforma.",
             "external_directories": {
                 "title": "Pastas externas",
                 "on_demand_hint": "Se a pasta for sincronizada com o OneDrive ou outro serviço de nuvem, a verificação baixará todas as fotos dela para este computador.",

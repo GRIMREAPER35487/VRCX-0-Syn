@@ -1129,6 +1129,18 @@ pub fn navigation_targets(
 // ------------------------------------------------------------ Filmstrip
 
 const FILMSTRIP_CHUNK_SIZE: usize = 40;
+/// A thumbnail's width, the gap between two and the strip's side padding.
+pub const FILM_WIDTH: f32 = 100.;
+pub const FILM_GAP: f32 = 6.;
+pub const FILM_PADDING: f32 = 12.;
+
+/// How far the strip of `count` thumbnails scrolls to centre the one at
+/// `index`, as far as its ends allow.
+pub fn centred_offset(index: usize, count: usize, viewport: f32) -> f32 {
+    let left = |index: usize| FILM_PADDING + index as f32 * (FILM_WIDTH + FILM_GAP);
+    let end = left(count) - FILM_GAP + FILM_PADDING;
+    (left(index) + (FILM_WIDTH - viewport) / 2.).clamp(0., (end - viewport).max(0.))
+}
 
 /// `resolveFilmstripWindow`: the chunk of the current image and the ones
 /// around it.

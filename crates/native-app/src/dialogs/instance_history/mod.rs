@@ -131,7 +131,7 @@ fn show_exact_instance_info(
         session,
         "Instance Details".into(),
         vec![row],
-        true,
+        None,
         window,
         cx,
     );
@@ -178,7 +178,7 @@ fn show_previous_instances(
                     });
                     let rows = with_current(current, visits.into_iter().map(Into::into).collect());
                     let title = format!("Instance History - {shown}");
-                    show(&session, title, rows, false, window, cx);
+                    show(&session, title, rows, Some(world_id), window, cx);
                 }
                 Err(error) => {
                     let title = error_title(
@@ -216,12 +216,18 @@ fn show(
     session: &Entity<Session>,
     title: String,
     rows: Vec<InstanceRow>,
-    details_only: bool,
+    // `None`: the one row's details only.
+    world_id: Option<String>,
     window: &mut Window,
     cx: &mut App,
 ) {
     let session = session.clone();
-    let view = cx.new(|cx| InstanceHistory::new(session, title, rows, details_only, window, cx));
+    let view = cx.new(|cx| {
+        let details_only = world_id.is_none();
+        let mut view = InstanceHistory::new(session, title, rows, details_only, window, cx);
+        view.world_id = world_id.unwrap_or_default();
+        view
+    });
     super::host::open(
         DIALOG_ID,
         view,
@@ -578,6 +584,10 @@ pub struct InstanceHistory {
     /// `variant="group"`: the location column is the world, as a static
     /// `Location`.
     group_variant: bool,
+    /// The world whose visits are listed, to load them again even when there
+    /// were none. Empty for one instance's details and in a tab, whose
+    /// dialog passes new visits to [`Self::set_visits`].
+    world_id: String,
     /// Records deleted or imported.
     log_seen: Seen,
     _subscriptions: Vec<Subscription>,
@@ -658,6 +668,7 @@ impl InstanceHistory {
             users,
             embedded: false,
             group_variant: false,
+            world_id: String::new(),
             log_seen: Seen::new(Topic::GameLog),
             _subscriptions: subscriptions,
         }
@@ -773,21 +784,9 @@ impl InstanceHistory {
         );
     }
 
-    /// Records were deleted or imported elsewhere: the world's or group's
-    /// visits again.
+    /// Records were deleted or imported elsewhere: the world's visits again.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        let Some(first) = self.rows.first() else {
-            return;
-        };
-        if self.details_only {
-            return;
-        }
-        let group = self.group_variant;
-        let id = if group {
-            first.owner_group_id()
-        } else {
-            first.place().world_id
-        };
+        let id = self.world_id.clone();
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -795,38 +794,41 @@ impl InstanceHistory {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let result: Option<Result<Vec<InstanceRow>, String>> = backend
+            let result = backend
                 .call(move |h| {
-                    let data = h.local_data();
-                    let rows = if group {
-                        data.previous_instances_by_group_id(id)
-                            .map(|rows| rows.into_iter().map(InstanceRow::from).collect())
-                    } else {
-                        data.previous_instances_by_world_id(id)
-                            .map(|rows| rows.into_iter().map(InstanceRow::from).collect())
-                    };
-                    rows.map_err(|e| e.to_string())
+                    h.local_data()
+                        .previous_instances_by_world_id(id)
+                        .map_err(|e| e.to_string())
                 })
                 .await;
             let Some(Ok(visits)) = result else {
                 return;
             };
-            let _ = this.update(cx, |s, cx| {
-                // The instance the popover was opened on stays on top.
-                let current = (!s.embedded)
-                    .then(|| s.rows.iter().find(|r| r.created_at.is_empty()).cloned())
-                    .flatten();
-                s.rows = with_current(current, visits);
-                if s.detail
-                    .as_ref()
-                    .is_some_and(|(row, _)| !s.rows.contains(row))
-                {
-                    s.detail = None;
-                }
-                cx.notify();
-            });
+            let _ = this.update(cx, |s, cx| s.set_visits(visits, cx));
         })
         .detach();
+    }
+
+    /// Shows these visits, keeping the search text and, while its visit is
+    /// still there, the open details.
+    pub(crate) fn set_visits<V: Into<InstanceRow>>(
+        &mut self,
+        visits: Vec<V>,
+        cx: &mut Context<Self>,
+    ) {
+        // The instance the popover was opened on stays on top.
+        let current = (!self.embedded)
+            .then(|| self.rows.iter().find(|r| r.created_at.is_empty()).cloned())
+            .flatten();
+        self.rows = with_current(current, visits.into_iter().map(Into::into).collect());
+        if self
+            .detail
+            .as_ref()
+            .is_some_and(|(row, _)| !self.rows.contains(row))
+        {
+            self.detail = None;
+        }
+        cx.notify();
     }
 
     /// One `InstanceHistoryListRow`.

@@ -168,7 +168,7 @@ impl LoginPage {
             subs.push(cx.subscribe_in(
                 state,
                 window,
-                move |this, _, event: &InputEvent, window, cx| match event {
+                move |this, input, event: &InputEvent, window, cx| match event {
                     InputEvent::Change => {
                         // `onCancelAutoLogin`: typing stops the countdown.
                         auto_login::cancel_pending(cx);
@@ -180,7 +180,9 @@ impl LoginPage {
                         }
                         cx.notify();
                     }
-                    InputEvent::PressEnter { .. } => this.submit(window, cx),
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
+                        this.submit(window, cx)
+                    }
                     _ => {}
                 },
             ));

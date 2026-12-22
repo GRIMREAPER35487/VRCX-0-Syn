@@ -56,7 +56,7 @@ use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs;
 use crate::entity::text::TimestampText;
 use crate::feed::table_store::TableStore;
-use crate::revisions::ConfigSeen;
+use crate::revisions::{self, ConfigSeen, Seen, Topic};
 use crate::session::Session;
 
 /// The saved type filters (`friendLogTableFilters`).
@@ -132,6 +132,8 @@ pub struct FriendLogPage {
     /// The saved types and layout, which the other friend log view writes
     /// too.
     saved_seen: ConfigSeen,
+    /// Records deleted in the other friend log view.
+    log_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -200,6 +202,7 @@ impl FriendLogPage {
             roster_sig: None,
             store,
             saved_seen,
+            log_seen: Seen::new(Topic::FriendLog),
             _subs: subs,
         };
         page.on_session(cx);
@@ -954,6 +957,8 @@ impl FriendLogPage {
                             page.rows.retain(|r| r.row_id != row.row_id);
                             page.detail = "Deleted one friend history row.".to_string();
                             page.rebuild(cx);
+                            revisions::bump(Topic::FriendLog, cx);
+                            page.log_seen.mark();
                         }
                         Some(Ok(_)) => {
                             page.detail =
@@ -1375,6 +1380,9 @@ impl Render for FriendLogPage {
         // The other friend log view wrote the saved types or layout.
         if self.hydrated && self.saved_seen.changed() {
             self.read_saved_state(cx);
+        }
+        if self.log_seen.changed() && self.loaded_key.is_some() {
+            self.load(false, cx);
         }
         let commands = self.commands(cx);
         let toolbar = self.toolbar(cx);

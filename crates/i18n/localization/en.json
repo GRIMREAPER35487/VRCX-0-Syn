@@ -6444,6 +6444,10 @@
                 "back": "Back",
                 "cancel": "Cancel",
                 "close": "Close",
+                "restore_hint": "Photos updated here before: {count}. They can be put back exactly as they were.",
+                "restore": "Restore photos",
+                "restoring": "Restored",
+                "restore_result": "Restored: {restored}. Couldn't restore: {failed}.",
                 "inferred": "Inferred from history"
             },
             "header": "Screenshot",
@@ -6501,6 +6505,7 @@
             "loading_gallery_description": "Reading the indexed screenshot list.",
             "gallery_load_failed": "Failed to load screenshot gallery",
             "scan_failed": "Failed to scan screenshot library",
+            "cache_unavailable": "Screenshots can't be read on this platform.",
             "external_directories": {
                 "title": "External folders",
                 "on_demand_hint": "If this folder syncs with OneDrive or another cloud drive, scanning downloads all of its photos to this computer.",

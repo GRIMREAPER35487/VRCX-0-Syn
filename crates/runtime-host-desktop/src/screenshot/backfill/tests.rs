@@ -67,6 +67,7 @@ fn screenshot_backfill_scopes_history_and_isolates_failures() -> Result<()> {
         accounts.insert("usr_other".into(), "Other".into());
         DesktopScreenshotRuntime::plan_backfill(
             &store,
+            dir.join("undo.jsonl"),
             folder.clone(),
             include_subfolders,
             accounts,
@@ -90,6 +91,7 @@ fn screenshot_backfill_scopes_history_and_isolates_failures() -> Result<()> {
     let preview = plan(false, false, &|_, _| {})?.unwrap();
     fs::remove_file(&preview.files[0].0)?;
     let good = preview.files[1].0.clone();
+    let before = fs::read(&good)?;
     let progress = std::cell::RefCell::new(Vec::new());
     let result = preview.execute(&AtomicBool::new(false), |processed| {
         progress.borrow_mut().push(processed)
@@ -104,6 +106,12 @@ fn screenshot_backfill_scopes_history_and_isolates_failures() -> Result<()> {
         plan(false, false, &|_, _| {})?.unwrap().report.has_players,
         2
     );
+    let log = dir.join("undo.jsonl");
+    let restored = undo::restore(&log, |_, _| {})?;
+    assert_eq!((restored.restored, restored.failed), (2, 0));
+    assert_eq!(fs::read(&good)?, before);
+    assert!(!log.exists());
+    assert_eq!(undo::restore(&log, |_, _| {})?, Default::default());
     drop(store);
     drop(db);
     let _ = fs::remove_dir_all(dir);

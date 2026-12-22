@@ -140,6 +140,7 @@ pub fn open(
         focus: focus.clone(),
         restore,
     });
+    vrcx_0_native_kit::overlay::dismiss_hover_cards();
     focus.focus(window, cx);
     window.refresh();
 }

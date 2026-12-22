@@ -941,8 +941,25 @@ impl HoverCard {
     }
 }
 
+thread_local! {
+    static HOVER_CARD_EPOCH: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Closes every hover card, open or about to open: something opened over the
+/// page while the pointer rested on a trigger. A card stays shut until the
+/// pointer leaves its trigger.
+pub fn dismiss_hover_cards() {
+    HOVER_CARD_EPOCH.with(|epoch| epoch.set(epoch.get() + 1));
+}
+
+fn hover_card_epoch() -> u64 {
+    HOVER_CARD_EPOCH.with(Cell::get)
+}
+
 #[derive(Default)]
 struct HoverCardState {
+    /// The epoch the pointer entered in ([`dismiss_hover_cards`]).
+    epoch: u64,
     trigger_bounds: Option<Bounds<Pixels>>,
     trigger_hovered: bool,
     popup_hovered: bool,
@@ -966,7 +983,10 @@ impl HoverCardState {
                     cx.background_executor().timer(open_delay).await;
                     let _ = this.update(cx, |s, cx| {
                         s.timer = None;
-                        if (s.trigger_hovered || s.popup_hovered) && !s.suppressed {
+                        if (s.trigger_hovered || s.popup_hovered)
+                            && !s.suppressed
+                            && s.epoch == hover_card_epoch()
+                        {
                             s.open = true;
                             cx.notify();
                         }
@@ -1002,7 +1022,7 @@ impl RenderOnce for HoverCard {
         });
         let (open_delay, close_delay) = (self.open_delay, self.close_delay);
         let s = state.read(cx);
-        let open = self.open || s.open;
+        let open = self.open || (s.open && s.epoch == hover_card_epoch());
         let trigger_bounds = s.trigger_bounds;
         // `min-w-0` and the parent's width: a truncating trigger ends in `…`
         // instead of sizing the card to its whole text.
@@ -1039,6 +1059,9 @@ impl RenderOnce for HoverCard {
                     let hovered = *hovered;
                     state.update(cx, |s, cx| {
                         s.trigger_hovered = hovered;
+                        if hovered && !s.open {
+                            s.epoch = hover_card_epoch();
+                        }
                         if !hovered {
                             s.suppressed = false;
                         }
@@ -2523,7 +2546,20 @@ impl RenderOnce for Dialog {
                     .child(self.title),
             )
             .when_some(self.description, |el, text| {
-                el.child(div().text_color(p.get("muted-foreground")).child(text))
+                // A text that could outgrow the window scrolls, so that the
+                // buttons under it stay on screen.
+                let long = text.len() > 600 || text.lines().count() > 10;
+                let text = div().text_color(p.get("muted-foreground")).child(text);
+                if long {
+                    let max = (crate::scale::css(window.viewport_size().height) - 320.).max(96.);
+                    el.child(
+                        crate::layout::ScrollArea::new("kit-dialog-description")
+                            .max_h(px(max))
+                            .child(text.pr(px(12.))),
+                    )
+                } else {
+                    el.child(text)
+                }
             });
         let footer = (!self.footer.is_empty()).then(|| {
             div()

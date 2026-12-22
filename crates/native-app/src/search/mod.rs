@@ -208,7 +208,7 @@ impl SearchPage {
                         cx.notify();
                     }
                     // `ToolbarSearch commitOnBlur={false}`: Enter only.
-                    InputEvent::PressEnter { .. } => {
+                    InputEvent::PressEnter { .. } if !input.read(cx).is_composing() => {
                         this.search_text = input.read(cx).value().to_string();
                         this.handle_search(window, cx);
                     }

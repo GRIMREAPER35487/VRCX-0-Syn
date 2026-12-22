@@ -6397,6 +6397,10 @@
                 "back": "戻る",
                 "cancel": "キャンセル",
                 "close": "閉じる",
+                "restore_hint": "以前ここで更新した写真: {count}。更新前の状態に完全に戻せます。",
+                "restore": "写真を元に戻す",
+                "restoring": "元に戻した写真",
+                "restore_result": "元に戻した写真: {restored}。戻せなかった写真: {failed}。",
                 "inferred": "履歴から推定"
             },
             "header": "スクリーンショット",
@@ -6454,6 +6458,7 @@
             "loading_gallery_description": "インデックス済みのスクリーンショット一覧を読み込んでいます。",
             "gallery_load_failed": "スクリーンショットギャラリーの読み込みに失敗しました",
             "scan_failed": "スクリーンショットライブラリのスキャンに失敗しました",
+            "cache_unavailable": "このプラットフォームではスクリーンショットを読み込めません。",
             "external_directories": {
                 "title": "外部フォルダー",
                 "on_demand_hint": "OneDrive などのクラウドストレージと同期しているフォルダーは、スキャン時に写真がすべてこのコンピューターにダウンロードされます。",

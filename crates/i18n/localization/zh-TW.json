@@ -6418,6 +6418,10 @@
                 "back": "返回",
                 "cancel": "取消",
                 "close": "關閉",
+                "restore_hint": "之前在這裡更新過的照片：{count}。可以完全還原到更新前的狀態。",
+                "restore": "還原照片",
+                "restoring": "已還原",
+                "restore_result": "已還原：{restored}。無法還原：{failed}。",
                 "inferred": "根據歷史紀錄推測"
             },
             "header": "螢幕截圖",
@@ -6475,6 +6479,7 @@
             "loading_gallery_description": "正在讀取已索引的螢幕截圖列表。",
             "gallery_load_failed": "載入螢幕截圖圖庫失敗",
             "scan_failed": "掃描螢幕截圖圖庫失敗",
+            "cache_unavailable": "此平台無法讀取螢幕截圖。",
             "external_directories": {
                 "title": "外部資料夾",
                 "on_demand_hint": "如果資料夾由 OneDrive 等雲端硬碟同步，掃描會把其中的照片全部下載到本機。",

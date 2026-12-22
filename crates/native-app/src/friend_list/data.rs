@@ -217,6 +217,12 @@ impl FriendListPage {
         if self.notes_seen.changed() && !self.loaded_user.is_empty() {
             self.load_local_data(self.loaded_user.clone(), cx);
         }
+        if self.game_log_seen.changed() && !self.loaded_user.is_empty() {
+            // With no friend's stats known, all are read again.
+            self.stats_key.clear();
+            self.stats_names.clear();
+            self.refresh_stats(cx);
+        }
         if self.layout_seen.changed() && self.layout_requested {
             self.read_layout(true, cx);
         }

@@ -32,7 +32,7 @@ use vrcx_0_application_core::WebClient;
 use crate::{HostFileAccess, Result};
 
 mod backfill;
-pub use backfill::ScreenshotBackfillReport;
+pub use backfill::{ScreenshotBackfillReport, ScreenshotBackfillRestore};
 
 pub struct ScreenshotExportPlan {
     pub entries: Vec<ScreenshotZipEntry>,

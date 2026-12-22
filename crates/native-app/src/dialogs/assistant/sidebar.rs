@@ -62,6 +62,8 @@ impl AssistantDialog {
             &input,
             window,
             |this, input, event: &InputEvent, window, cx| match event {
+                // An Enter that ends an IME composition is not a commit.
+                InputEvent::PressEnter { .. } if input.read(cx).is_composing() => {}
                 InputEvent::PressEnter { .. } | InputEvent::Blur => {
                     this.finish_rename(true, window, cx)
                 }

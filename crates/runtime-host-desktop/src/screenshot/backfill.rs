@@ -28,8 +28,13 @@ pub struct ScreenshotBackfillReport {
     remaining: u32,
 }
 
+mod undo;
+pub use undo::ScreenshotBackfillRestore;
+
 struct Plan {
     report: ScreenshotBackfillReport,
+    /// Where each photo's original is recorded before it is written.
+    undo_log: PathBuf,
     files: Vec<(PathBuf, Candidate, serde_json::Value)>,
 }
 
@@ -52,7 +57,10 @@ impl Plan {
             if cancelled.load(Ordering::Acquire) {
                 break;
             }
-            if candidate.write(&path, metadata).is_ok() {
+            // A photo that could not be restored is not written.
+            let written = undo::record(&self.undo_log, &path, &candidate)
+                .and_then(|()| candidate.write(&path, metadata));
+            if written.is_ok() {
                 self.report.written += 1;
             } else {
                 self.report.failed += 1;
@@ -96,6 +104,7 @@ impl DesktopScreenshotRuntime {
         *self.backfill.checking.lock().unwrap() = Arc::clone(&cancelled);
         let Some(mut plan) = Self::plan_backfill(
             &store,
+            self.undo_log(),
             directory,
             include_subfolders,
             accounts,
@@ -126,8 +135,10 @@ impl DesktopScreenshotRuntime {
             .store(true, Ordering::Release);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn plan_backfill(
         store: &dyn GameLogLocationQueries,
+        undo_log: PathBuf,
         directory: PathBuf,
         include_subfolders: bool,
         accounts: BTreeMap<String, String>,
@@ -199,7 +210,11 @@ impl DesktopScreenshotRuntime {
             + report.missing_time
             + report.unknown_author
             + report.no_history;
-        Ok(Some(Plan { report, files }))
+        Ok(Some(Plan {
+            report,
+            undo_log,
+            files,
+        }))
     }
 
     pub fn run_backfill(&self, id: u32) -> Result<ScreenshotBackfillReport> {

@@ -628,6 +628,30 @@ fn drag_listener(
     .size_0()
 }
 
+/// A press on something that takes no focus takes it from a text field, as
+/// in a browser, so that the field commits what was typed. Drawn first, it
+/// hears a press after everything else; a press on a popup or dialog, which
+/// block what is under them, is theirs.
+fn blur_listener() -> impl IntoElement {
+    gpui::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal),
+        |_, hitbox, window, _| {
+            window.on_mouse_event(move |ev: &gpui::MouseDownEvent, phase, window, cx| {
+                if phase == gpui::DispatchPhase::Bubble
+                    && ev.button == gpui::MouseButton::Left
+                    && !window.default_prevented()
+                    && hitbox.is_hovered(window)
+                    && in_text_entry(window)
+                {
+                    window.blur(cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The startup hosts, once the runtime snapshot is in.
@@ -845,6 +869,7 @@ impl Render for Shell {
             .size_full()
             // `appIdleService`'s activity events.
             .child(vrcx_0_native_kit::idle::activity_listener())
+            .child(blur_listener())
             // The side panel resizer's drag: the panel ends at the window's
             // right gutter, so its width follows the pointer.
             .when(self.resizing, |el| {

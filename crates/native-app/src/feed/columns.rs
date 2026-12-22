@@ -567,6 +567,7 @@ struct Pane {
     load: Load,
     has_more: bool,
     loading_older: bool,
+    load_older_failed: bool,
     cursor: Option<FeedCursorInput>,
     /// The query generation: bumped by every fresh load.
     request: u64,
@@ -593,6 +594,7 @@ impl Pane {
             load: Load::Idle,
             has_more: false,
             loading_older: false,
+            load_older_failed: false,
             cursor: None,
             request: 0,
             live_request: 0,
@@ -1003,6 +1005,7 @@ impl FeedColumns {
                 pane.cursor = None;
                 pane.has_more = false;
                 pane.loading_older = false;
+                pane.load_older_failed = false;
                 pane.live_in_flight = false;
                 pane.live_stale = false;
                 pane.new_count = 0;
@@ -1179,6 +1182,7 @@ impl FeedColumns {
             cursor: Some(cursor),
         };
         pane.loading_older = true;
+        pane.load_older_failed = false;
         // A re-query in flight does not know about this page: run it after.
         if pane.live_in_flight {
             pane.live_request += 1;
@@ -1207,7 +1211,7 @@ impl FeedColumns {
                         append_unique(&mut all, rows);
                         pane.set_rows(&id, all, false);
                     }
-                    _ => pane.has_more = false,
+                    _ => pane.load_older_failed = true,
                 }
                 if pane.live_stale {
                     columns.schedule_requery(cx);
@@ -1678,7 +1682,12 @@ impl FeedColumns {
                 .filter(|t| *t < 1.);
             item(&row, &row_session, &style, arrival, cx)
         })
-        .footer(if pane.loading_older {
+        .footer(if pane.load_older_failed {
+            let (columns, id) = (older.clone(), id.clone());
+            super::load_older_retry(format!("feed-col-retry-{id}"), cx, move |cx| {
+                let _ = columns.update(cx, |c, cx| c.load_older(&id, cx));
+            })
+        } else if pane.loading_older {
             div()
                 .flex()
                 .items_center()
@@ -1691,10 +1700,14 @@ impl FeedColumns {
             div().into_any_element()
         })
         .empty(empty)
-        .load_older(pane.has_more, pane.loading_older, move |_, cx| {
-            let id = older_id.clone();
-            let _ = older.update(cx, |c, cx| c.load_older(&id, cx));
-        })
+        .load_older(
+            pane.has_more && !pane.load_older_failed,
+            pane.loading_older,
+            move |_, cx| {
+                let id = older_id.clone();
+                let _ = older.update(cx, |c, cx| c.load_older(&id, cx));
+            },
+        )
         .latest(t("view.feed.columns.latest", cx), pane.new_count, false);
 
         div()

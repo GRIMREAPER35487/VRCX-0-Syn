@@ -6427,6 +6427,10 @@
                 "back": "返回",
                 "cancel": "取消",
                 "close": "关闭",
+                "restore_hint": "之前在这里更新过的图片：{count}。可以完全恢复到更新前的状态。",
+                "restore": "恢复图片",
+                "restoring": "已恢复",
+                "restore_result": "已恢复：{restored}。无法恢复：{failed}。",
                 "inferred": "根据历史记录推测"
             },
             "header": "截图",
@@ -6484,6 +6488,7 @@
             "loading_gallery_description": "正在读取已索引的截图列表。",
             "gallery_load_failed": "加载图库失败",
             "scan_failed": "扫描截图图库失败",
+            "cache_unavailable": "此平台无法读取截图。",
             "external_directories": {
                 "title": "外部文件夹",
                 "on_demand_hint": "如果文件夹由 OneDrive 等网盘同步，扫描会把其中的照片全部下载到本机。",

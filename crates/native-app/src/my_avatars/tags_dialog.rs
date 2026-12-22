@@ -52,8 +52,9 @@ pub(super) fn open(
         let subscription = cx.subscribe_in(
             &input,
             window,
-            |this: &mut TagsDialog, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
+            |this: &mut TagsDialog, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing()
+                {
                     this.add_tag(window, cx);
                 }
             },

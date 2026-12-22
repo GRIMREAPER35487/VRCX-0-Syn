@@ -59,6 +59,25 @@ use crate::session::Session;
 use self::table_store::TableStore;
 use crate::friend_log::logic::iso_range;
 
+/// A list's footer after older rows failed to load: the message and a retry.
+fn load_older_retry(
+    id: impl Into<gpui::ElementId>,
+    cx: &App,
+    retry: impl Fn(&mut App) + 'static,
+) -> AnyElement {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(t("view.friend_log.load_older_failed", cx))
+        .child(
+            Button::new(id, t("common.action.retry", cx))
+                .variant(ButtonVariant::Link)
+                .on_click(move |_, _, cx| retry(cx)),
+        )
+        .into_any_element()
+}
+
 /// `FEED_PAGE_SIZE`.
 const PAGE_SIZE: usize = 80;
 /// `searchLimit`'s default.
@@ -145,6 +164,7 @@ pub struct FeedPage {
     load: Load,
     has_more: bool,
     loading_older: bool,
+    load_older_failed: bool,
     cursor: Option<FeedCursorInput>,
     /// The query generation: bumped by every fresh load.
     request: u64,
@@ -267,6 +287,7 @@ impl FeedPage {
             load: Load::Idle,
             has_more: false,
             loading_older: false,
+            load_older_failed: false,
             cursor: None,
             request: 0,
             live_request: 0,
@@ -581,6 +602,7 @@ impl FeedPage {
         self.cursor = None;
         self.has_more = false;
         self.loading_older = false;
+        self.load_older_failed = false;
         self.live_in_flight = false;
         self.live_stale = false;
         self.new_count = 0;
@@ -838,6 +860,7 @@ impl FeedPage {
         };
         let request = self.request;
         self.loading_older = true;
+        self.load_older_failed = false;
         // A re-query in flight does not know about this page: run it after.
         if self.live_in_flight {
             self.live_request += 1;
@@ -861,7 +884,7 @@ impl FeedPage {
                         append_unique(&mut all, rows);
                         page.set_rows(all, false);
                     }
-                    _ => page.has_more = false,
+                    _ => page.load_older_failed = true,
                 }
                 if std::mem::take(&mut page.live_stale) {
                     page.schedule_requery(cx);
@@ -1752,7 +1775,12 @@ impl FeedPage {
         .header(header_h, header)
         .striped(striped)
         .min_width(min_width)
-        .footer(if self.loading_older {
+        .footer(if self.load_older_failed {
+            let page = page.clone();
+            load_older_retry("feed-older-retry", cx, move |cx| {
+                let _ = page.update(cx, |page, cx| page.load_older(cx));
+            })
+        } else if self.loading_older {
             div()
                 .flex()
                 .items_center()
@@ -1773,9 +1801,13 @@ impl FeedPage {
                 .into_any_element()
         })
         .empty(self.empty(cx))
-        .load_older(self.has_more, self.loading_older, move |_, cx| {
-            let _ = page.update(cx, |page, cx| page.load_older(cx));
-        })
+        .load_older(
+            self.has_more && !self.load_older_failed,
+            self.loading_older,
+            move |_, cx| {
+                let _ = page.update(cx, |page, cx| page.load_older(cx));
+            },
+        )
         .latest(t("view.feed.columns.latest", cx), self.new_count, false);
         div()
             .flex_1()

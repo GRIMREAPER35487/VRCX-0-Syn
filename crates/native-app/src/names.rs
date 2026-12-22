@@ -108,6 +108,33 @@ impl Names {
         self.known(Kind::Group, group_id)
     }
 
+    /// Asks for the names not asked for yet, a few at a time: each answer
+    /// notifies the session, whose observers then ask for the next.
+    pub fn fetch_unknown(
+        &self,
+        worlds: &[String],
+        groups: &[String],
+        session: &Entity<Session>,
+        cx: &mut App,
+    ) {
+        const AT_ONCE: usize = 2;
+        let pending = |found: &&Lookup| **found == Lookup::Pending;
+        let mut running = self.0.borrow().values().filter(pending).count();
+        let wanted = worlds
+            .iter()
+            .map(|id| (Kind::World, id))
+            .chain(groups.iter().map(|id| (Kind::Group, id)));
+        for (kind, id) in wanted {
+            if running >= AT_ONCE {
+                return;
+            }
+            if !id.is_empty() && !self.0.borrow().contains_key(&(kind as u8, id.clone())) {
+                self.lookup(kind, id, session, cx);
+                running += 1;
+            }
+        }
+    }
+
     /// How many names are cached: grows as answers arrive.
     pub fn known_count(&self) -> usize {
         self.0

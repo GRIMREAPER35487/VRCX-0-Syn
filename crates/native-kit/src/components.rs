@@ -1182,6 +1182,7 @@ pub struct ToggleGroup {
     variant: ToggleGroupVariant,
     separators: bool,
     icon_only: bool,
+    wrap: bool,
     on_select: Option<SelectHandler>,
 }
 
@@ -1200,8 +1201,15 @@ impl ToggleGroup {
             variant: ToggleGroupVariant::Outline,
             separators: false,
             icon_only: false,
+            wrap: false,
             on_select: None,
         }
+    }
+    /// Items that do not fit the parent's width go on to the next line
+    /// instead of running past its edge.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
     }
     /// A `size-4` icon before each item's label (`data-icon="inline-start"`);
     /// items with an empty label show the icon alone. An empty name skips
@@ -1275,8 +1283,14 @@ impl RenderOnce for ToggleGroup {
         let mut group = div()
             .id(self.id)
             .flex()
-            .flex_none()
-            .when(!outline, |el| el.gap(px(2.)));
+            .map(|el| {
+                if self.wrap {
+                    el.min_w_0().max_w_full().flex_wrap().gap_y(px(4.))
+                } else {
+                    el.flex_none()
+                }
+            })
+            .when(!outline, |el| el.gap_x(px(2.)));
         for (index, label) in self.items.into_iter().enumerate() {
             let first = index == 0;
             let end = index == last;

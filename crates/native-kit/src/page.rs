@@ -238,7 +238,8 @@ pub fn on_search_commit<V: 'static>(
         window,
         move |view, input, event: &InputEvent, window, cx| {
             let commit_now = match event {
-                InputEvent::PressEnter { .. } => true,
+                // An Enter that ends an IME composition is not a commit.
+                InputEvent::PressEnter { .. } => !input.read(cx).is_composing(),
                 InputEvent::Blur => commit_on_blur,
                 _ => false,
             };

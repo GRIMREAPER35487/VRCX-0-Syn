@@ -129,8 +129,8 @@ impl Row {
         self.control_width = width;
         self
     }
-    /// Lets a wide window's control column grow to a control that cannot
-    /// shrink (a toggle group with long labels).
+    /// Lets the control column grow to a control with long labels (a toggle
+    /// group), up to the row's width.
     fn fit_control(mut self) -> Self {
         self.fit_control = true;
         self
@@ -220,8 +220,13 @@ impl RenderOnce for Row {
             .when(wide, |d| d.justify_end().ml_auto())
             .gap(px(8.))
             .map(|d| {
-                if wide && self.fit_control {
-                    d.min_w(px(self.control_width))
+                if self.fit_control {
+                    // Stacked, the control has the row's whole width.
+                    if wide {
+                        d.min_w(px(self.control_width))
+                    } else {
+                        d.w_full()
+                    }
                 } else {
                     d.w(px(self.control_width))
                 }
@@ -404,6 +409,7 @@ pub fn segmented_row(
             ToggleGroup::new(control_id(setting_id), labels)
                 .selected(selected)
                 .separators()
+                .wrap()
                 .on_select(move |index, window, cx| {
                     if let Some(value) = values.get(index) {
                         on_change(value, window, cx);
@@ -443,6 +449,7 @@ pub fn multi_toggle_row(
             ToggleGroup::new(control_id(setting_id), labels)
                 .selected_many(checked)
                 .separators()
+                .wrap()
                 .on_select(move |index, window, cx| {
                     if let (Some(action), Some(was)) = (actions.get(index), states.get(index)) {
                         action(!*was, window, cx);

@@ -6384,6 +6384,7 @@
             "loading_gallery_description": "Die indizierte Screenshot-Liste wird gelesen.",
             "gallery_load_failed": "Screenshot-Galerie konnte nicht geladen werden",
             "scan_failed": "Screenshot-Bibliothek konnte nicht gescannt werden",
+            "cache_unavailable": "Screenshots können auf dieser Plattform nicht gelesen werden.",
             "external_directories": {
                 "title": "Externe Ordner",
                 "on_demand_hint": "Wird der Ordner mit OneDrive oder einem anderen Cloud-Speicher synchronisiert, lädt der Scan alle Fotos darin auf diesen Computer herunter.",

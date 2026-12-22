@@ -330,6 +330,22 @@ impl FriendsLocationsPage {
         };
         let mut collapsed: Vec<String> = self.collapsed.iter().cloned().collect();
         collapsed.sort();
+        // A search also matches world and group names, so it asks for those
+        // no card has shown yet.
+        if self.search_text.trim().chars().count() > 1 {
+            let (names, worlds, groups) = {
+                let s = self.session.read(cx);
+                let (worlds, groups): (Vec<_>, Vec<_>) = s
+                    .roster
+                    .friends
+                    .values()
+                    .map(|friend| self::model::friend_location_target(friend, ""))
+                    .map(|target| (target.world_id, target.group_id))
+                    .unzip();
+                (s.names.clone(), worlds, groups)
+            };
+            names.fetch_unknown(&worlds, &groups, &self.session, cx);
+        }
         // Names that arrive while searching can add matches.
         let names = if self.search_text.trim().is_empty() {
             0

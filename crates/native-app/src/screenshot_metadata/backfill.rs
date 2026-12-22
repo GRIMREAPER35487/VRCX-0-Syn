@@ -6,7 +6,9 @@
 //! It rewrites the user's photo files, so the order is fixed: a check that
 //! only reads, a review with the counts, then a write the user confirms.
 //! Every photo is written by the backend to a temporary file, verified and
-//! renamed over the original; no copy of the original is kept.
+//! renamed over the original. The backend records what it replaced, from
+//! which the setup step's "Restore photos" (native only) puts every photo
+//! back to the byte.
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FontWeight, PathPromptOptions, SharedString,
@@ -21,7 +23,7 @@ use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::scale::{css_size, px};
 use vrcx_0_native_kit::theme::{radius_lg, text, theme};
-use vrcx_0_runtime_host_desktop::ScreenshotBackfillReport;
+use vrcx_0_runtime_host_desktop::{ScreenshotBackfillReport, ScreenshotBackfillRestore};
 
 use super::ScreenshotMetadataPage;
 use crate::backend::Backend;
@@ -200,6 +202,11 @@ struct BackfillDialog {
     /// `checkRun`.
     check_run: u64,
     stopping: bool,
+    /// How many photos an earlier write changed that can be put back.
+    restorable: u32,
+    restoring: bool,
+    /// The last restore's outcome.
+    restored: Option<ScreenshotBackfillRestore>,
     error: String,
     _subs: Vec<Subscription>,
 }
@@ -245,6 +252,9 @@ pub(super) fn open(page: WeakEntity<ScreenshotMetadataPage>, window: &mut Window
             checking: false,
             check_run: 0,
             stopping: false,
+            restorable: 0,
+            restoring: false,
+            restored: None,
             error: String::new(),
             _subs: subs,
         }
@@ -293,13 +303,15 @@ impl BackfillDialog {
                         .screenshots()
                         .backfill_accounts()
                         .map_err(|e| e.to_string());
-                    Ok::<_, String>((root, accounts))
+                    let restorable = h.screenshots().restorable_backfill().unwrap_or(0);
+                    Ok::<_, String>((root, accounts, restorable))
                 })
                 .await;
             let _ = this.update(cx, |d, cx| {
                 d.busy = false;
                 match result {
-                    Some(Ok((root, accounts))) => {
+                    Some(Ok((root, accounts, restorable))) => {
+                        d.restorable = restorable;
                         d.root_path = root.clone();
                         d.folder = root;
                         match accounts {
@@ -373,7 +385,7 @@ impl BackfillDialog {
     }
 
     fn read_progress(&mut self, cx: &mut Context<Self>) {
-        if !self.checking && self.step != Step::Writing {
+        if !self.checking && !self.restoring && self.step != Step::Writing {
             return;
         }
         let latest = self.session.read(cx).ancillary.get(PROGRESS_EVENT).cloned();
@@ -387,7 +399,7 @@ impl BackfillDialog {
             return;
         };
         let report_id = self.report.as_ref().map(|r| r.id);
-        if accepts_progress(self.checking, report_id, value.id) {
+        if accepts_progress(self.checking || self.restoring, report_id, value.id) {
             self.progress = Some(value);
             cx.notify();
         }
@@ -573,6 +585,104 @@ impl BackfillDialog {
             });
         })
         .detach();
+    }
+
+    /// Puts the photos earlier writes changed back as they were.
+    fn restore(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        self.watch_progress(cx);
+        self.restoring = true;
+        self.restored = None;
+        host::set_busy(DIALOG, true, cx);
+        self.start(cx);
+        let backend = self.backend.clone();
+        let page = self.page.clone();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(move |h| {
+                    let outcome = h
+                        .screenshots()
+                        .restore_backfill()
+                        .map_err(|e| e.to_string())?;
+                    let left = h.screenshots().restorable_backfill().unwrap_or(0);
+                    let scan =
+                        (outcome.restored > 0).then(|| h.start_screenshot_library_scan(false));
+                    Ok::<_, String>((outcome, left, scan))
+                })
+                .await;
+            cx.update(|cx| host::set_busy(DIALOG, false, cx));
+            if let Some(Ok((_, _, Some(status)))) = &result {
+                let status = status.clone();
+                let _ = page.update(cx, |page, cx| page.follow_backfill_scan(status, cx));
+            }
+            let _ = this.update(cx, |d, cx| {
+                d.busy = false;
+                d.restoring = false;
+                match result {
+                    Some(Ok((outcome, left, _))) => {
+                        d.restored = Some(outcome);
+                        d.restorable = left;
+                    }
+                    failed => d.fail(failed.and_then(Result::err), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The setup step's restore block: the photos that can be put back, the
+    /// running restore's progress, then its outcome.
+    fn restore_block(&self, width: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.restoring {
+            let value = self
+                .progress
+                .as_ref()
+                .map(|p| format!("{} / {}", p.processed, p.total))
+                .unwrap_or_default();
+            let done = percent(self.progress.as_ref());
+            return Some(progress_row("restoring", value, done, width, cx));
+        }
+        if self.restorable == 0 && self.restored.is_none() {
+            return None;
+        }
+        let outcome = self.restored.map(|outcome| {
+            let counts = [
+                ("restored", outcome.restored.to_string()),
+                ("failed", outcome.failed.to_string()),
+            ];
+            small_text(t_with(&key("restore_result"), &counts, cx), cx)
+        });
+        let offer = (self.restorable > 0).then(|| {
+            let count = [("count", self.restorable.to_string())];
+            let restore = button(
+                "screenshot-backfill-restore",
+                t(&key("restore"), cx),
+                true,
+                self.busy,
+                act(cx, |d, cx| d.restore(cx)),
+            );
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(small_text(t_with(&key("restore_hint"), &count, cx), cx).flex_1())
+                .child(div().flex_none().child(restore))
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .rounded(radius_lg())
+                .bg(theme(cx).palette().alpha("muted", 50.))
+                .p(px(12.))
+                .children(outcome)
+                .children(offer)
+                .into_any_element(),
+        )
     }
 
     /// `stop`: the photo being written is finished, the rest are left.
@@ -936,11 +1046,13 @@ impl BackfillDialog {
             ));
         }
 
+        content.extend(self.restore_block(width, cx));
+
         let cancel = button(
             "screenshot-backfill-cancel",
             t(&key("cancel"), cx),
             true,
-            false,
+            self.restoring,
             {
                 let checking = self.checking;
                 let cancel = act(cx, |d, cx| d.cancel_check(cx));
@@ -1124,7 +1236,7 @@ impl Render for BackfillDialog {
                         t(&key("description"), cx),
                         cx,
                     )))
-                    .when(self.step != Step::Writing, |el| {
+                    .when(self.step != Step::Writing && !self.restoring, |el| {
                         el.child(
                             div()
                                 .id("screenshot-backfill-x")

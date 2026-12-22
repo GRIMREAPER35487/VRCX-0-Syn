@@ -444,6 +444,16 @@ fn navigates_within_search_and_browse_lists() {
 }
 
 #[test]
+fn centres_the_current_thumbnail() {
+    assert_eq!(centred_offset(0, 40, 800.), 0.);
+    // 12 + 20 * 106 + 50 is the middle of the 21st thumbnail.
+    assert_eq!(centred_offset(20, 40, 800.), 2182. - 400.);
+    // The strip is 12 + 40 * 106 - 6 + 12 wide.
+    assert_eq!(centred_offset(39, 40, 800.), 4258. - 800.);
+    assert_eq!(centred_offset(1, 2, 800.), 0.);
+}
+
+#[test]
 fn windows_the_filmstrip() {
     assert_eq!(filmstrip_window(0, 10), (0, 10));
     assert_eq!(filmstrip_window(100, 500), (40, 160));

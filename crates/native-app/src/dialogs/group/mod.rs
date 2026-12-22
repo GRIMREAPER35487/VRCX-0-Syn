@@ -63,6 +63,7 @@ use vrcx_0_native_kit::theme::theme;
 
 use crate::entity::hover_card::AppSession;
 pub(super) use crate::entity::json::{response_json, s, strings};
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// The group dialog's id on the dialog stack. A newer `openGroupDialog`
@@ -323,6 +324,8 @@ pub struct GroupDialog {
     /// `actionStatus`: `idle` or the running action.
     pub(super) action_status: String,
     pub(super) previous: Vec<GameLogPreviousInstanceGroupOutput>,
+    /// Visit records deleted or imported (`previous`).
+    game_log_seen: Seen,
     /// `useGroupOwnerProfile`: the owner's display name, when fetched.
     pub(super) owner_profile_name: String,
     pub(super) saved: Vec<Collection>,
@@ -366,6 +369,7 @@ impl GroupDialog {
             tab,
             action_status: "idle".into(),
             previous: Vec::new(),
+            game_log_seen: Seen::new(Topic::GameLog),
             owner_profile_name: String::new(),
             saved: Vec::new(),
             saved_busy: false,
@@ -413,8 +417,13 @@ impl GroupDialog {
     /// instances effects, plus the saved collections.
     fn load_all(&mut self, cx: &mut Context<Self>) {
         self.load_group(cx);
+        self.load_previous(cx);
+        actions::load_saved(self, cx);
+    }
+
+    /// `gameLogRepository.getPreviousInstancesByGroupId`.
+    fn load_previous(&mut self, cx: &mut Context<Self>) {
         let id = self.group_id.clone();
-        // `gameLogRepository.getPreviousInstancesByGroupId`.
         self.run(
             cx,
             move |h| async move {
@@ -423,11 +432,13 @@ impl GroupDialog {
                     .unwrap_or_default()
             },
             |d, rows, cx| {
+                if let Some(view) = &d.history.view {
+                    view.update(cx, |view, cx| view.set_visits(rows.clone(), cx));
+                }
                 d.previous = rows;
                 cx.notify();
             },
         );
-        actions::load_saved(self, cx);
     }
 
     /// A failed refresh with a seed: the seed stays, with the reason.
@@ -782,6 +793,9 @@ pub(crate) fn resolve_tab(tabs: &[(&str, &str)], preferred: &str, fallback: &str
 
 impl Render for GroupDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.game_log_seen.changed() {
+            self.load_previous(cx);
+        }
         self.body(window, cx)
     }
 }

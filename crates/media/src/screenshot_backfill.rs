@@ -13,6 +13,9 @@ use vrcx_0_core::screenshots::{
     checked_vrc_image, parse_lfs_picture, screenshot_capture_time, ScreenshotMetadata,
 };
 
+mod undo;
+pub use undo::Original;
+
 #[derive(Debug, PartialEq)]
 pub enum Skip {
     Unsupported,
@@ -250,12 +253,11 @@ impl Candidate {
             {
                 return Err(io::Error::other("screenshot verification failed"));
             }
-            let times = FileTimes::new().set_modified(self.modified);
             #[cfg(any(windows, target_os = "macos"))]
-            let times = self
-                .created
-                .map_or(times, |created| times.set_created(created));
-            output.set_times(times)?;
+            let created = self.created;
+            #[cfg(not(any(windows, target_os = "macos")))]
+            let created = None;
+            output.set_times(file_times(self.modified, created))?;
             drop(output);
             if Self::inspect(path).as_ref() != Ok(self) {
                 return Err(io::Error::other("screenshot changed"));
@@ -267,6 +269,16 @@ impl Candidate {
         }
         result
     }
+}
+
+/// The times to put on a rewritten file. Linux cannot set the created time.
+fn file_times(modified: SystemTime, created: Option<SystemTime>) -> FileTimes {
+    let times = FileTimes::new().set_modified(modified);
+    #[cfg(any(windows, target_os = "macos"))]
+    let times = created.map_or(times, |created| times.set_created(created));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = created;
+    times
 }
 
 fn fill(target: &mut Value, value: Value) {

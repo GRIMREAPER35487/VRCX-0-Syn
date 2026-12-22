@@ -6437,6 +6437,7 @@
             "loading_gallery_description": "Leyendo la lista de capturas indexadas.",
             "gallery_load_failed": "No se pudo cargar la galería de capturas",
             "scan_failed": "No se pudo escanear la biblioteca de capturas",
+            "cache_unavailable": "Las capturas de pantalla no se pueden leer en esta plataforma.",
             "external_directories": {
                 "title": "Carpetas externas",
                 "on_demand_hint": "Si la carpeta se sincroniza con OneDrive u otro servicio en la nube, el escaneo descargará todas sus fotos a este equipo.",

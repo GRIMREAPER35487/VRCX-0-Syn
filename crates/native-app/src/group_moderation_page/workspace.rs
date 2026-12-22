@@ -124,7 +124,12 @@ impl Workspace {
         let mut stores = HashMap::new();
         for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
             let cols = columns(tab, selectable(tab), tab != Tab::Members, &ws, &shared, cx);
-            let table = cx.new(|_| DataTableState::new(cols, Vec::new()));
+            let table = cx.new(|_| {
+                DataTableState::new(cols, Vec::new()).same_row(|a: &Value, b: &Value| {
+                    let key = member_key(a);
+                    !key.is_empty() && key == member_key(b)
+                })
+            });
             table.update(cx, |t, _| t.set_page_size(super::table::DEFAULT_PAGE_SIZE));
             let state = table.read(cx);
             stores.insert(
