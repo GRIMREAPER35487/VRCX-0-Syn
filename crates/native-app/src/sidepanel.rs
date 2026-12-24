@@ -609,6 +609,7 @@ fn location_timer(since_ms: Option<f64>, traveling: bool, p: &Palette) -> AnyEle
 /// description).
 #[allow(clippy::too_many_arguments)]
 fn friend_row(
+    row_id: SharedString,
     friend: &Friend,
     grouped: bool,
     compact: bool,
@@ -684,7 +685,6 @@ fn friend_row(
     };
     // `useDecorationHover`, `useRecentlyOnline`: decorations play while the
     // row is hovered, for 3s after the friend comes online, or traveling.
-    let row_id = SharedString::from(format!("friend-{}", friend.id));
     let hovered = window.use_keyed_state(
         SharedString::from(format!("{row_id}-deco-hover")),
         cx,
@@ -1787,7 +1787,10 @@ impl Render for SidePanel {
                     grouped,
                     section,
                 } => {
-                    let focus = list_state.row_focus(&format!("friend:{section}:{id}"), cx);
+                    // The section is part of the id: a favourite in a shared
+                    // instance has a row in both.
+                    let row_id = SharedString::from(format!("friend:{section}:{id}"));
+                    let focus = list_state.row_focus(&row_id, cx);
                     let s = session.read(cx);
                     let Some(friend) = s.roster.friends.get(&id).cloned() else {
                         return div().into_any_element();
@@ -1799,7 +1802,8 @@ impl Render for SidePanel {
                         .map(|t| t.location.clone())
                         .unwrap_or_default();
                     friend_row(
-                        &friend, grouped, compact, since, &local, focus, &session, window, cx,
+                        row_id, &friend, grouped, compact, since, &local, focus, &session, window,
+                        cx,
                     )
                 }
                 Row::Skeleton => sidebar_skeleton(

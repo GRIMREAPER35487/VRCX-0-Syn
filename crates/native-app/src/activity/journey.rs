@@ -3,14 +3,13 @@
 //! strangers met there and the screenshots taken during it. Days are read
 //! first, then seven days of visits at a time as the list is scrolled.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use std::time::Duration;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
-use gpui::{
-    div, prelude::*, AnyElement, App, Context, FontWeight, Hsla, ScrollHandle, SharedString, Window,
-};
-use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
+use gpui::{div, prelude::*, AnyElement, App, Context, FontWeight, Hsla, SharedString, Window};
 use vrcx_0_contracts::activity_page::ActivityJourneyDaysInput;
 use vrcx_0_contracts::activity_page::{ActivityJourneyDayInput, ActivityJourneyVisit};
 use vrcx_0_core::screenshots::{
@@ -26,9 +25,10 @@ use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, HoverCard, Side};
 use vrcx_0_native_kit::page::empty_state;
-use vrcx_0_native_kit::scale::{css, px};
-use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
+use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::sidebar_list::SidebarList;
 use vrcx_0_native_kit::theme::{text, text_features, theme};
+use vrcx_0_native_kit::virtual_list::VirtualListState;
 
 use super::journey_model::{
     build_visit_view, day_bounds, days_in_range, group_by_day, merge_visits, page_window,
@@ -49,9 +49,9 @@ use vrcx_0_native_kit::layout::EmptyVariant;
 
 /// `MAX_ACTIVE_THUMBNAIL_REQUESTS`.
 const MAX_ACTIVE_THUMBNAILS: usize = 2;
-/// How near the end of the list (px) the next days start to load; the web
-/// view's `rootMargin: '600px'`.
-const LOAD_MARGIN: f32 = 600.;
+/// A row's height before it is measured. The list draws eight of these past
+/// the viewport, which is how near the end the next days start to load.
+const ESTIMATED_ROW: f32 = 90.;
 
 /// One screenshot thumbnail's request.
 #[derive(Clone, Debug)]
@@ -61,8 +61,89 @@ enum Thumb {
     Failed,
 }
 
+/// One row of the list, built once per change of what it shows.
+enum JourneyRow {
+    Day {
+        day_key: String,
+        worlds: usize,
+        friends: usize,
+        photos: i64,
+    },
+    Visit {
+        view: Box<VisitView>,
+        day_start: i64,
+        /// The day's last visit.
+        last: bool,
+    },
+    /// The spinner after the rows; drawing it asks for the next days.
+    More,
+}
+
+impl JourneyRow {
+    fn key(&self, loaded_days: usize) -> SharedString {
+        match self {
+            JourneyRow::Day { day_key, .. } => format!("day:{day_key}"),
+            JourneyRow::Visit { view, .. } => format!("visit:{}", view.key),
+            // Measured again after each page, so it is drawn (and asks for
+            // the next page) as soon as it is near the viewport.
+            JourneyRow::More => format!("more:{loaded_days}"),
+        }
+        .into()
+    }
+}
+
+/// What the rows were built from.
+#[derive(PartialEq)]
+struct RowsKey {
+    revision: u64,
+    density: Density,
+    favorites: HashSet<String>,
+    home: String,
+}
+
+/// The days' headers and visits, then the spinner row.
+fn build_rows(
+    visits: &[ActivityJourneyVisit],
+    photos: &HashMap<String, ScreenshotWindowImages>,
+    favorites: &HashSet<String>,
+    home: &str,
+    limits: DensityLimits,
+) -> Vec<JourneyRow> {
+    let photo_total =
+        |visit: &ActivityJourneyVisit| photos.get(&visit_key(visit)).map_or(0, |p| p.total);
+    let mut rows = Vec::with_capacity(visits.len() + 1);
+    for (day_key, visits) in group_by_day(visits) {
+        let day_start = day_bounds(&day_key).0;
+        let (worlds, friends) = summarize_day(&visits, favorites);
+        rows.push(JourneyRow::Day {
+            day_key,
+            worlds,
+            friends,
+            photos: visits.iter().map(photo_total).sum(),
+        });
+        let last = visits.len() - 1;
+        rows.extend(
+            visits
+                .iter()
+                .enumerate()
+                .map(|(index, visit)| JourneyRow::Visit {
+                    view: Box::new(build_visit_view(
+                        visit,
+                        favorites,
+                        photo_total(visit),
+                        home,
+                        limits,
+                    )),
+                    day_start,
+                    last: index == last,
+                }),
+        );
+    }
+    rows.push(JourneyRow::More);
+    rows
+}
+
 /// `useActivityJourneyFeed`'s state.
-#[derive(Default)]
 pub(crate) struct JourneyState {
     days: Vec<String>,
     days_loaded: bool,
@@ -86,7 +167,42 @@ pub(crate) struct JourneyState {
     thumbs: HashMap<String, Thumb>,
     queue: VecDeque<String>,
     active: usize,
-    scroll: ScrollHandle,
+    /// Bumped by each change of `visits` or `photos`.
+    revision: u64,
+    rows: Rc<Vec<JourneyRow>>,
+    rows_key: Option<RowsKey>,
+    list: VirtualListState,
+    /// Whether [`JourneyRow::More`] was drawn since the last page arrived.
+    more_drawn: Rc<Cell<bool>>,
+}
+
+impl Default for JourneyState {
+    fn default() -> Self {
+        Self {
+            days: Vec::new(),
+            days_loaded: false,
+            days_key: None,
+            days_request: 0,
+            range_key: None,
+            day_list: Vec::new(),
+            visits: Vec::new(),
+            photos: HashMap::new(),
+            loaded_days: 0,
+            loading: false,
+            error: String::new(),
+            generation: 0,
+            nonce: 0,
+            scan_started: false,
+            thumbs: HashMap::new(),
+            queue: VecDeque::new(),
+            active: 0,
+            revision: 0,
+            rows: Rc::default(),
+            rows_key: None,
+            list: VirtualListState::new(ESTIMATED_ROW),
+            more_drawn: Rc::default(),
+        }
+    }
 }
 
 impl JourneyState {
@@ -219,6 +335,8 @@ impl ActivityPage {
         self.journey.generation += 1;
         self.journey.visits.clear();
         self.journey.photos.clear();
+        self.journey.revision += 1;
+        self.journey.more_drawn.set(false);
         self.journey.loaded_days = 0;
         self.journey.error.clear();
         self.journey.loading = false;
@@ -285,6 +403,8 @@ impl ActivityPage {
                     }
                     p.journey.visits = merge_visits(&p.journey.visits, &page);
                     p.journey.loaded_days = start + PAGE_DAYS;
+                    p.journey.revision += 1;
+                    p.journey.more_drawn.set(false);
                     p.after_journey_visits(cx);
                     cx.notify();
                     true
@@ -312,6 +432,7 @@ impl ActivityPage {
                     return;
                 }
                 p.journey.photos.extend(photo_map(&kept, photos));
+                p.journey.revision += 1;
                 p.journey.loading = false;
                 cx.notify();
             });
@@ -395,6 +516,7 @@ impl ActivityPage {
             let _ = this.update(cx, |p, cx| {
                 if p.journey.generation == generation {
                     p.journey.photos = photo_map(&visits, photos);
+                    p.journey.revision += 1;
                     cx.notify();
                 }
             });
@@ -403,7 +525,7 @@ impl ActivityPage {
     }
 
     /// The infinite scroll: `IntersectionObserver` on a sentinel 600px
-    /// below the list becomes a check of the scroll position.
+    /// below the list becomes a check of whether the last row was drawn.
     pub(super) fn watch_journey_scroll(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
@@ -424,15 +546,11 @@ impl ActivityPage {
             || !self.journey.days_loaded
             || self.journey.loading
             || !self.journey.has_more()
+            || !self.journey.more_drawn.get()
         {
             return;
         }
-        let handle = &self.journey.scroll;
-        let max = css(handle.max_offset().y);
-        let top = -css(handle.offset().y);
-        if max - top < LOAD_MARGIN {
-            self.load_more(cx);
-        }
+        self.load_more(cx);
     }
 
     // -------------------------------------------------------- Thumbnails
@@ -477,11 +595,7 @@ impl ActivityPage {
     // -------------------------------------------------------- Body
 
     /// `ActivityJourneyView`.
-    pub(super) fn journey_body(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn journey_body(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let loading_now = self.journey.is_loading(&self.owner);
         let has_visits = !self.journey.visits.is_empty();
         if !self.journey.error.is_empty() && !has_visits {
@@ -521,129 +635,151 @@ impl ActivityPage {
             };
         }
 
-        let limits = self.density.limits();
-        // Thumbnails of the photos the visits show.
-        let paths: Vec<String> = self
-            .journey
-            .photos
-            .values()
-            .flat_map(|p| p.images.iter().take(limits.photos).map(|i| i.path.clone()))
-            .collect();
-        for path in paths {
-            self.request_thumb(&path, cx);
-        }
-
-        let favorites: HashSet<String> = self.session.read(cx).roster.favorites.clone();
-        let home = self.home_world_id(cx);
+        self.sync_rows(cx);
         let act = Act::new(cx);
-        let (prefs, show_frame, show_plate) = {
+        let (prefs, decorations) = {
             let s = self.session.read(cx);
             (
                 date_prefs(s),
-                s.pref_bool("showActivityJourneyAvatarFrame", true),
-                s.pref_bool("showActivityJourneyNameplate", true),
+                (
+                    s.pref_bool("showActivityJourneyAvatarFrame", true),
+                    s.pref_bool("showActivityJourneyNameplate", true),
+                ),
             )
         };
-        let groups = group_by_day(&self.journey.visits);
-        let mut list = div().flex().flex_col().w_full().max_w(px(1920.)).px(px(4.));
-        for (day_key, visits) in &groups {
-            let day = self.journey_day(
-                day_key,
-                visits,
-                &favorites,
-                &home,
-                &prefs,
-                (show_frame, show_plate),
-                &act,
-                window,
-                cx,
-            );
-            list = list.child(day);
-        }
-        let more = div()
-            .flex()
-            .justify_center()
-            .py(px(16.))
-            .children(loading_now.then(|| spinner("act-journey-spin", cx)));
-
-        let handle = self.journey.scroll.clone();
-        let thumb_color = theme(cx).palette().get("border");
+        let (rows, page) = (self.journey.rows.clone(), cx.entity());
+        let list = SidebarList::new("act-journey", &self.journey.list, move |ix, window, cx| {
+            let Some(row) = rows.get(ix) else {
+                return div().into_any_element();
+            };
+            // The list draws its rows after the page's own render.
+            page.update(cx, |page, cx| {
+                page.journey_row(row, &prefs, decorations, &act, window, cx)
+            })
+        })
+        .padding(0., 4., 0.);
         div()
-            .id("act-journey")
-            .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .child(
-                div()
-                    .id("act-journey-viewport")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&handle)
-                    .child(list.child(more)),
-            )
-            .child(smooth_wheel(
-                "act-journey-smooth",
-                ScrollTarget::Handle(handle.clone()),
-                window,
-                cx,
-            ))
-            .child(
-                div().absolute().inset_0().child(
-                    Scrollbar::new(&handle)
-                        .axis(ScrollbarAxis::Vertical)
-                        .id("act-journey-bar")
-                        .mode(ScrollbarMode::Always)
-                        .viewport_from_layout()
-                        .styles(move |s| {
-                            let t = move |t: gpui_component::scroll::ScrollbarThumbStyle| {
-                                t.bg(thumb_color)
-                                    .width(px(7.))
-                                    .inset(px(1.))
-                                    .radius(px(3.5))
-                            };
-                            s.track(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .track_hover(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .track_active(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .thumb(t)
-                                .thumb_hover(t)
-                                .thumb_active(t)
-                        }),
-                ),
-            )
+            .child(list)
             .into_any_element()
     }
 
-    /// How many screenshots were taken during `visit`.
-    fn photo_total(&self, visit: &ActivityJourneyVisit) -> i64 {
-        self.journey
-            .photos
-            .get(&visit_key(visit))
-            .map_or(0, |p| p.total)
+    /// Builds the rows again when what they show has changed. Drawing a
+    /// frame must not: a busy instance holds over a hundred people.
+    fn sync_rows(&mut self, cx: &App) {
+        let home = self.home_world_id(cx);
+        let favorites = &self.session.read(cx).roster.favorites;
+        let journey = &mut self.journey;
+        if journey.rows_key.as_ref().is_some_and(|key| {
+            key.revision == journey.revision
+                && key.density == self.density
+                && key.home == home
+                && key.favorites == *favorites
+        }) {
+            return;
+        }
+        let rows = build_rows(
+            &journey.visits,
+            &journey.photos,
+            favorites,
+            &home,
+            self.density.limits(),
+        );
+        journey.list.set_rows(
+            rows.iter().map(|r| r.key(journey.loaded_days)).collect(),
+            format!("{}:{}", journey.generation, self.density.name()),
+        );
+        journey.rows = Rc::new(rows);
+        journey.rows_key = Some(RowsKey {
+            revision: journey.revision,
+            density: self.density,
+            favorites: favorites.clone(),
+            home,
+        });
     }
 
-    /// `JourneyDay`: the sticky header (a plain one here) and the timeline.
-    #[allow(clippy::too_many_arguments)]
-    fn journey_day(
-        &self,
-        day_key: &str,
-        visits: &[ActivityJourneyVisit],
-        favorites: &HashSet<String>,
-        home: &str,
+    fn journey_row(
+        &mut self,
+        row: &JourneyRow,
         prefs: &DatePrefs,
         decorations: (bool, bool),
         act: &Act,
         window: &mut Window,
-        cx: &mut App,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let limits = self.density.limits();
-        let day_start = day_bounds(day_key).0;
-        let views: Vec<VisitView> = visits
-            .iter()
-            .map(|visit| build_visit_view(visit, favorites, self.photo_total(visit), home, limits))
+        let content = match row {
+            JourneyRow::Day {
+                day_key,
+                worlds,
+                friends,
+                photos,
+            } => Self::day_header(day_key, *worlds, *friends, *photos, prefs, act, cx),
+            JourneyRow::Visit {
+                view,
+                day_start,
+                last,
+            } => {
+                self.request_visit_thumbs(&view.key, cx);
+                let item = if view.brief {
+                    self.brief_item(view, *last, *day_start, prefs, act, cx)
+                } else {
+                    self.visit_item(view, *last, *day_start, prefs, decorations, act, window, cx)
+                };
+                div()
+                    .w_full()
+                    .when(*last, |el| el.pb(px(24.)))
+                    .child(item)
+                    .into_any_element()
+            }
+            JourneyRow::More => {
+                self.journey.more_drawn.set(true);
+                let loading = self.journey.is_loading(&self.owner);
+                div()
+                    .flex()
+                    .justify_center()
+                    .py(px(16.))
+                    .children(loading.then(|| spinner("act-journey-spin", cx)))
+                    .into_any_element()
+            }
+        };
+        div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(1920.))
+            .child(content)
+            .into_any_element()
+    }
+
+    /// Asks for the thumbnails of the photos a drawn visit shows.
+    fn request_visit_thumbs(&mut self, key: &str, cx: &mut Context<Self>) {
+        let limit = self.density.limits().photos;
+        let missing: Vec<String> = self
+            .journey
+            .photos
+            .get(key)
+            .into_iter()
+            .flat_map(|p| p.images.iter().take(limit))
+            .filter(|image| !self.journey.thumbs.contains_key(&image.path))
+            .map(|image| image.path.clone())
             .collect();
-        let (worlds, friends) = summarize_day(visits, favorites);
-        let photo_count: i64 = visits.iter().map(|v| self.photo_total(v)).sum();
+        for path in missing {
+            self.request_thumb(&path, cx);
+        }
+    }
+
+    /// `JourneyDay`'s sticky header (a plain one here).
+    fn day_header(
+        day_key: &str,
+        worlds: usize,
+        friends: usize,
+        photo_count: i64,
+        prefs: &DatePrefs,
+        act: &Act,
+        cx: &App,
+    ) -> AnyElement {
         let mut parts = vec![t_count(
             "view.activity.journey.world_count",
             worlds as i64,
@@ -675,7 +811,7 @@ impl ActivityPage {
         }
         let p = theme(cx).palette().clone();
         let (foreground, muted) = (p.get("foreground"), p.get("muted-foreground"));
-        let header = div()
+        div()
             .flex()
             .items_start()
             .gap(px(12.))
@@ -701,35 +837,7 @@ impl ActivityPage {
                     .line_height(px(text::XS_LINE))
                     .text_color(muted)
                     .child(parts.join(" · ")),
-            );
-
-        let mut timeline = div().flex().flex_col().w_full();
-        let last = views.len().saturating_sub(1);
-        for (index, view) in views.iter().enumerate() {
-            let item = if view.brief {
-                self.brief_item(view, index == last, day_start, prefs, act, cx)
-            } else {
-                self.visit_item(
-                    view,
-                    index == last,
-                    day_start,
-                    prefs,
-                    decorations,
-                    act,
-                    window,
-                    cx,
-                )
-            };
-            timeline = timeline.child(item);
-        }
-        div()
-            .id(SharedString::from(format!("act-day-{day_key}")))
-            .flex()
-            .flex_col()
-            .w_full()
-            .pb(px(24.))
-            .child(header)
-            .child(timeline)
+            )
             .into_any_element()
     }
 
@@ -1464,4 +1572,74 @@ fn other_people(visit_key: &str, people: &[Person], act: &Act, cx: &App) -> AnyE
         list
     })
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: i64 = 86_400_000;
+
+    fn visit(location: &str, start_ms: i64) -> ActivityJourneyVisit {
+        ActivityJourneyVisit {
+            location: location.into(),
+            world_id: location.into(),
+            start_ms,
+            end_ms: start_ms + 3_600_000,
+            ..ActivityJourneyVisit::default()
+        }
+    }
+
+    #[test]
+    fn rows_are_day_headers_visits_and_the_spinner() {
+        let noon = day_bounds("2024-03-05").0 + DAY / 2;
+        let visits = [
+            visit("wrld_c", noon),
+            visit("wrld_b", noon - 7_200_000),
+            visit("wrld_a", noon - DAY),
+        ];
+        let photos = HashMap::from([(
+            visit_key(&visits[0]),
+            ScreenshotWindowImages {
+                total: 3,
+                ..Default::default()
+            },
+        )]);
+        let rows = build_rows(
+            &visits,
+            &photos,
+            &HashSet::new(),
+            "",
+            Density::Standard.limits(),
+        );
+        let shown: Vec<String> = rows
+            .iter()
+            .map(|row| match row {
+                JourneyRow::Day {
+                    day_key,
+                    worlds,
+                    photos,
+                    ..
+                } => format!("{day_key} {worlds} {photos}"),
+                JourneyRow::Visit { view, last, .. } => {
+                    format!("{} {last}", view.visit.location)
+                }
+                JourneyRow::More => "more".into(),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                "2024-03-05 2 3",
+                "wrld_c false",
+                "wrld_b true",
+                "2024-03-04 1 0",
+                "wrld_a true",
+                "more"
+            ]
+        );
+        let keys: HashSet<SharedString> = rows.iter().map(|r| r.key(7)).collect();
+        assert_eq!(keys.len(), rows.len());
+        assert_ne!(rows[5].key(7), rows[5].key(14));
+    }
 }

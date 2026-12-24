@@ -521,7 +521,7 @@ impl Render for ActivityPage {
         let body: AnyElement = match self.mode {
             None => div().into_any_element(),
             Some(PageMode::Overview) => self.overview_body(window, cx),
-            Some(PageMode::Journey) => self.journey_body(window, cx),
+            Some(PageMode::Journey) => self.journey_body(cx),
         };
         page_scaffold(false)
             .track_focus(&self.focus)
