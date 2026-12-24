@@ -683,7 +683,8 @@ impl RenderOnce for Button {
             })
             .when_some(self.title, |el, title| el.tooltip(title_tip(title)));
         if disabled {
-            el = el.opacity(0.5);
+            // Still the button's click, not the row's or card's behind it.
+            el = el.opacity(0.5).on_click(|_, _, cx| cx.stop_propagation());
         } else {
             let hover_bg = look.hover_bg;
             let underline = look.hover_underline;

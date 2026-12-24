@@ -253,6 +253,10 @@ impl SavedGroupsPage {
         let user = self.user_id(cx);
         if user != self.loaded_for {
             self.loaded_for = user;
+            // A failed load must not leave the other account's list.
+            self.collections.clear();
+            self.profiles.clear();
+            self.selected.clear();
             self.load(cx);
         }
     }

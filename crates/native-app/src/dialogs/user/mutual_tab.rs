@@ -9,7 +9,9 @@
 //! `UserDialogMutualGraph`, the ego graph of the shown rows
 //! (`mutual_graph::ego`), with the "build the graph" hint.
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
@@ -27,8 +29,8 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::activity_tab::select_control;
-use super::worlds_tab::auto_grid;
 use super::UserDialog;
+use crate::dialogs::group::{cached, windowed_grid};
 use crate::entity::actions::open_user;
 use crate::entity::user::{image_url, status_dot, trust_color, UserListItem};
 use crate::mutual_graph::ego::{EgoGraph, EgoRow, NODE_IMAGE_RESOLUTION};
@@ -134,6 +136,10 @@ pub struct MutualTab {
     /// `$friendNumber` of the friends, from the runtime's roster snapshot.
     friend_numbers: HashMap<String, f64>,
     generation: u64,
+    /// Bumped by each change of `rows` or `friend_numbers`.
+    data_revision: u64,
+    /// The rows as shown, and what they were built from.
+    shown: Option<(ViewKey, Rc<Shown>)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -198,6 +204,8 @@ impl MutualTab {
             search,
             friend_numbers: HashMap::new(),
             generation: 0,
+            data_revision: 0,
+            shown: None,
             _subscriptions: subscriptions,
         };
         tab.load(cx);
@@ -292,6 +300,7 @@ impl MutualTab {
                             .map(|a| a.iter().filter(|r| is_row(r)).cloned().collect())
                             .unwrap_or_default();
                         t.friend_numbers = numbers;
+                        t.data_revision += 1;
                         t.status = Status::Ready;
                         t.error.clear();
                     }
@@ -582,6 +591,23 @@ fn row_subtitle(row: &Row, now_ms: f64, cx: &App) -> String {
 
 // ------------------------------------------------------------ View
 
+/// Everything [`Shown`] is built from.
+#[derive(PartialEq)]
+struct ViewKey {
+    /// `MutualTab::data_revision`.
+    data: u64,
+    /// The session's, for the friends' records.
+    roster: u64,
+    query: String,
+    sort: Sort,
+}
+
+/// The rows hydrated, filtered and sorted.
+struct Shown {
+    total: usize,
+    visible: Vec<Rc<Row>>,
+}
+
 /// `FriendLocationTimer`'s timer for a traveling friend.
 fn timer(since_ms: f64, p: &vrcx_0_native_kit::theme::Palette) -> AnyElement {
     let elapsed = (now_ms() as f64 - since_ms).max(0.);
@@ -614,24 +640,34 @@ impl Render for MutualTab {
         let now_ms = now_ms() as f64;
 
         // `hydrateMutualFriendRows`, `filterRows`, `sortMutualFriendRows`.
-        let (rows, endpoint, prefs) = {
-            let s = self.session.read(cx);
-            let rows: Vec<Row> = self
+        let query = self.query.trim().to_lowercase();
+        let sort = self.sort;
+        let session = self.session.read(cx);
+        let key = ViewKey {
+            data: self.data_revision,
+            roster: session.roster_revision,
+            query: query.clone(),
+            sort,
+        };
+        let mut slot = self.shown.take();
+        let shown = cached(&mut slot, key, |key| {
+            let mut visible: Vec<Rc<Row>> = self
                 .rows
                 .iter()
-                .map(|r| hydrate(r, s, &self.friend_numbers))
+                .map(|r| hydrate(r, session, &self.friend_numbers))
+                .filter(|r| key.query.is_empty() || r.matches(&key.query))
+                .map(Rc::new)
                 .collect();
-            (rows, s.endpoint.clone(), s.preferences.clone())
-        };
-        let total = rows.len();
-        let query = self.query.trim().to_lowercase();
-        let mut visible: Vec<std::rc::Rc<Row>> = rows
-            .into_iter()
-            .filter(|r| query.is_empty() || r.matches(&query))
-            .map(std::rc::Rc::new)
-            .collect();
-        let sort = self.sort;
-        stable_sort(&mut visible, &|a, b| compare(sort, a, b));
+            stable_sort(&mut visible, &|a, b| compare(key.sort, a, b));
+            Shown {
+                total: self.rows.len(),
+                visible,
+            }
+        });
+        self.shown = slot;
+        let (endpoint, prefs) = (session.endpoint.clone(), session.preferences.clone());
+        let total = shown.total;
+        let visible = &shown.visible;
 
         // The toolbar (`UserDialogSearchHeader`).
         let sort_options: Vec<SharedString> = Sort::ALL.iter().map(|s| t(s.key(), cx)).collect();
@@ -742,10 +778,9 @@ impl Render for MutualTab {
                 None => {
                     let session = self.session.clone();
                     // `onBeforeNavigate={closeDialog}`.
-                    let before: crate::entity::location::WindowAction =
-                        std::rc::Rc::new(|window, cx| {
-                            crate::dialogs::host::close(super::DIALOG_ID, window, cx)
-                        });
+                    let before: crate::entity::location::WindowAction = Rc::new(|window, cx| {
+                        crate::dialogs::host::close(super::DIALOG_ID, window, cx)
+                    });
                     let graph = cx.new(|cx| EgoGraph::new(session, ego_rows, before, cx));
                     self.graph = Some(graph.clone());
                     graph
@@ -802,14 +837,25 @@ impl Render for MutualTab {
                     .into_any_element()
             }
         } else {
-            let items: Vec<AnyElement> = visible
-                .iter()
-                .enumerate()
-                .map(|(index, row)| {
-                    user_item(index, row, &endpoint, &prefs, now_ms, &self.session, cx)
-                })
-                .collect();
-            auto_grid("user-mutual-grid", 176., 4., items, window, cx)
+            let (rows, session) = (shown.clone(), self.session.clone());
+            windowed_grid(
+                "user-mutual-grid",
+                visible.len(),
+                Rc::new(Cell::new(false)),
+                move |index, _, cx| {
+                    user_item(
+                        index,
+                        &rows.visible[index],
+                        &endpoint,
+                        &prefs,
+                        now_ms,
+                        &session,
+                        cx,
+                    )
+                },
+                window,
+                cx,
+            )
         };
 
         div()

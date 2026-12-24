@@ -58,8 +58,11 @@ impl Plan {
                 break;
             }
             // A photo that could not be restored is not written.
-            let written = undo::record(&self.undo_log, &path, &candidate)
-                .and_then(|()| candidate.write(&path, metadata));
+            let written = undo::record(&self.undo_log, &path, &candidate).and_then(|entry| {
+                candidate
+                    .write(&path, metadata)
+                    .inspect_err(|_| entry.discard_if_untouched(&self.undo_log, &path))
+            });
             if written.is_ok() {
                 self.report.written += 1;
             } else {

@@ -1487,6 +1487,8 @@ fn body_item<T: 'static>(
                 Some(entries) => ContextMenu::new(("row-menu", index), line)
                     .width(224.)
                     .entries(entries)
+                    // Another row may be at `index` before one is chosen.
+                    .keep_entries()
                     .into_any_element(),
                 None => line.into_any_element(),
             }

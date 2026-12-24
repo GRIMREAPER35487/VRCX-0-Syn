@@ -215,10 +215,12 @@ fn a_written_photo_is_restored_to_the_byte() {
         let original = candidate.original(path).unwrap();
         let original = Original::from_json(&original.to_json()).unwrap();
         // Nothing written yet: nothing to do.
-        original.restore(path).unwrap();
+        assert!(original.is_in_place(path).unwrap());
+        assert!(!original.restore(path).unwrap());
         candidate.write(path, metadata()).unwrap();
         assert_ne!(fs::read(path).unwrap(), before);
-        original.restore(path).unwrap();
+        assert!(!original.is_in_place(path).unwrap());
+        assert!(original.restore(path).unwrap());
         assert_eq!(fs::read(path).unwrap(), before);
         assert_eq!(path.metadata().unwrap().modified().unwrap(), modified);
     }

@@ -1009,26 +1009,26 @@ pub fn selection_range_keys(keys: &[String], from: usize, to: usize) -> Vec<Stri
 // ------------------------------------------------------------ People
 
 /// `groupScreenshotPeople`: friends, former friends and others, without the
-/// current user.
+/// current user, as indices into `facets`.
 pub fn group_people(
     facets: &[ScreenshotFacet],
     current_user_id: &str,
-    friend_ids: &HashSet<String>,
+    is_friend: impl Fn(&str) -> bool,
     unfriended_ids: &HashSet<String>,
-) -> [Vec<ScreenshotFacet>; 3] {
-    let mut groups: [Vec<ScreenshotFacet>; 3] = Default::default();
-    for facet in facets {
+) -> [Vec<usize>; 3] {
+    let mut groups: [Vec<usize>; 3] = Default::default();
+    for (index, facet) in facets.iter().enumerate() {
         if facet.id == current_user_id {
             continue;
         }
-        let slot = if friend_ids.contains(&facet.id) {
+        let slot = if is_friend(&facet.id) {
             0
         } else if unfriended_ids.contains(&facet.id) {
             1
         } else {
             2
         };
-        groups[slot].push(facet.clone());
+        groups[slot].push(index);
     }
     groups
 }

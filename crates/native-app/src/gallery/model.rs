@@ -760,6 +760,50 @@ where
     }
 }
 
+// ------------------------------------------------------------ List requests
+
+/// One tab's list requests: only the newest one's reply counts, and not one
+/// asked for before a local change to the rows.
+#[derive(Debug, Default)]
+pub struct ListRequests {
+    latest: u64,
+    outdated: bool,
+}
+
+/// What to do with a list reply.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListReply {
+    /// A newer request is out: drop the reply.
+    Superseded,
+    /// The rows changed here since it was asked for: ask again.
+    Outdated,
+    Apply,
+}
+
+impl ListRequests {
+    /// A new request.
+    pub fn begin(&mut self) -> u64 {
+        self.latest += 1;
+        self.outdated = false;
+        self.latest
+    }
+
+    /// A row was added or removed here.
+    pub fn rows_changed(&mut self) {
+        self.outdated = true;
+    }
+
+    pub fn reply(&self, request: u64) -> ListReply {
+        if request != self.latest {
+            ListReply::Superseded
+        } else if self.outdated {
+            ListReply::Outdated
+        } else {
+            ListReply::Apply
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
@@ -768,6 +812,20 @@ mod tests {
     use std::task::{Context, Poll, Waker};
 
     use super::*;
+
+    #[test]
+    fn list_replies_older_than_the_rows_are_not_applied() {
+        let mut requests = ListRequests::default();
+        let first = requests.begin();
+        let second = requests.begin();
+        assert_eq!(requests.reply(first), ListReply::Superseded);
+        assert_eq!(requests.reply(second), ListReply::Apply);
+        requests.rows_changed();
+        assert_eq!(requests.reply(first), ListReply::Superseded);
+        assert_eq!(requests.reply(second), ListReply::Outdated);
+        let third = requests.begin();
+        assert_eq!(requests.reply(third), ListReply::Apply);
+    }
 
     #[test]
     fn route_tab_is_sanitized() {

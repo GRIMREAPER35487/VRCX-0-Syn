@@ -31,7 +31,9 @@ use vrcx_0_native_kit::page::{
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
-use self::model::{is_vrc_plus, Density, PrintFilter, Selection, Tab, DENSITY_OPTIONS};
+use self::model::{
+    is_vrc_plus, Density, ListRequests, PrintFilter, Selection, Tab, DENSITY_OPTIONS,
+};
 use self::tiles::TileGrid;
 use crate::entity::actions::navigate;
 use crate::entity::table_prefs;
@@ -82,6 +84,7 @@ pub struct GalleryPage {
     assets: [Vec<serde_json::Value>; 3],
     /// `loadingByTab`.
     loading: [bool; 3],
+    list_requests: [ListRequests; 3],
     uploading: Option<Tab>,
     /// A file is being read, or a print's note asked for.
     upload_pending: bool,
@@ -118,6 +121,7 @@ impl GalleryPage {
             tab: Tab::Gallery,
             assets: Default::default(),
             loading: [false; 3],
+            list_requests: Default::default(),
             uploading: None,
             upload_pending: false,
             clipboard_pasting: false,

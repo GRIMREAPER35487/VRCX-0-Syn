@@ -1062,59 +1062,52 @@ impl NotificationsPage {
             .into_any_element()
     }
 
-    /// `NotificationGroupBranch` (page variant): the expanded rows with the
-    /// tree line down their left side.
-    pub(super) fn render_group_branch(
+    /// One row of `NotificationGroupBranch` (page variant): an expanded row
+    /// with its piece of the tree line down the left side.
+    pub(super) fn render_branch_row(
         &self,
-        rows: &[Rc<Row>],
+        row: &Rc<Row>,
+        last: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let border = theme(cx).palette().get("border");
-        let last = rows.len().saturating_sub(1);
-        let items: Vec<AnyElement> = rows
-            .iter()
-            .enumerate()
-            .map(|(i, row)| {
-                let inner = self.render_row(row, true, cx);
-                let mut wrap = div().relative().pl(px(40.));
-                if i == last {
-                    // The elbow: `h-7 w-3.5 rounded-bl-md border-b border-l`.
-                    wrap = wrap.child(
-                        div()
-                            .absolute()
-                            .top(px(0.))
-                            .left(px(46.))
-                            .h(px(28.))
-                            .w(px(14.))
-                            .rounded_bl(px(6.))
-                            .border_b_1()
-                            .border_l_1()
-                            .border_color(border),
-                    );
-                } else {
-                    wrap = wrap
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(0.))
-                                .bottom(px(0.))
-                                .left(px(46.))
-                                .w(px(1.))
-                                .bg(border),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(28.))
-                                .left(px(46.))
-                                .h(px(1.))
-                                .w(px(14.))
-                                .bg(border),
-                        );
-                }
-                wrap.child(inner).into_any_element()
-            })
-            .collect();
-        div().flex().flex_col().children(items).into_any_element()
+        let inner = self.render_row(row, true, cx);
+        let mut wrap = div().relative().pl(px(40.));
+        if last {
+            // The elbow: `h-7 w-3.5 rounded-bl-md border-b border-l`.
+            wrap = wrap.child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(46.))
+                    .h(px(28.))
+                    .w(px(14.))
+                    .rounded_bl(px(6.))
+                    .border_b_1()
+                    .border_l_1()
+                    .border_color(border),
+            );
+        } else {
+            wrap = wrap
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(0.))
+                        .bottom(px(0.))
+                        .left(px(46.))
+                        .w(px(1.))
+                        .bg(border),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(28.))
+                        .left(px(46.))
+                        .h(px(1.))
+                        .w(px(14.))
+                        .bg(border),
+                );
+        }
+        wrap.child(inner).into_any_element()
     }
 }

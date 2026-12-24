@@ -2085,6 +2085,8 @@ pub struct ContextMenu {
     child: AnyElement,
     entries: Vec<MenuEntry>,
     build: Option<BuildEntries>,
+    /// See [`ContextMenu::keep_entries`].
+    keep: bool,
     /// `None`: as wide as the widest row, at least `min-w-36`.
     width: Option<f32>,
     min_width: f32,
@@ -2101,10 +2103,18 @@ impl ContextMenu {
             child: child.into_any_element(),
             entries: Vec::new(),
             build: None,
+            keep: false,
             width: None,
             min_width: 144.,
             fill: false,
         }
+    }
+    /// While it is open, the menu keeps the entries it was opened with: for a
+    /// trigger whose id can come to stand for something else (a table row
+    /// known by its position).
+    pub fn keep_entries(mut self) -> Self {
+        self.keep = true;
+        self
     }
     /// The trigger area fills its parent (a tile in a grid cell), as the
     /// web's `render={child}` puts the menu on the child itself.
@@ -2162,8 +2172,12 @@ impl ContextMenu {
 impl RenderOnce for ContextMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = menu_focus(&self.id, window, cx);
-        let at = window.use_keyed_state((self.id.clone(), "at"), cx, |_, _| None::<Point<Pixels>>);
-        let position = *at.read(cx);
+        // Where it opened, and the entries it keeps ([`ContextMenu::keep_entries`]).
+        type Opened = Option<(Point<Pixels>, Option<Rc<Vec<MenuEntry>>>)>;
+        let at = window.use_keyed_state((self.id.clone(), "at"), cx, |_, _| Opened::None);
+        let opened = at.read(cx).clone();
+        let entries = Rc::new(self.entries);
+        let kept = self.keep.then(|| entries.clone());
         let open_at = at.clone();
         let open_focus = focus.clone();
         // `min-w-0`: in a flex row the trigger may shrink below its
@@ -2175,13 +2189,13 @@ impl RenderOnce for ContextMenu {
             .child(self.child)
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 open_at.update(cx, |p, cx| {
-                    *p = Some(event.position);
+                    *p = Some((event.position, kept.clone()));
                     cx.notify();
                 });
                 open_focus.focus(window, cx);
                 cx.stop_propagation();
             });
-        if let Some(position) = position {
+        if let Some((position, kept)) = opened {
             let close_at = at;
             let close: Action = Rc::new(move |_, cx| {
                 close_at.update(cx, |p, cx| {
@@ -2202,10 +2216,10 @@ impl RenderOnce for ContextMenu {
                     min_width: Some(px(self.min_width)),
                     ..MenuLayout::new(4., self.width.map(px))
                 },
-                Rc::new(match &self.build {
-                    Some(build) => build(window, cx),
-                    None => self.entries,
-                }),
+                match &self.build {
+                    Some(build) => Rc::new(build(window, cx)),
+                    None => kept.unwrap_or(entries),
+                },
                 focus,
                 close,
                 window,
@@ -2683,5 +2697,113 @@ mod tests {
         let entries = vec![MenuEntry::Label("Empty".into()), MenuEntry::Separator];
         assert_eq!(step(&entries, None, true), None);
         assert_eq!(step(&[], None, true), None);
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use std::cell::RefCell;
+
+    use gpui::{
+        Context, Entity, Modifiers, MouseDownEvent, Render, TestAppContext, VisualTestContext,
+    };
+
+    use super::*;
+    use crate::components::Button;
+    use crate::theme::Mode;
+
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// Rows known by their position, each with a menu that names its row,
+    /// and a disabled button inside a clickable card.
+    struct Page {
+        rows: Vec<&'static str>,
+        log: Log,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rows = self.rows.iter().enumerate().map(|(index, name)| {
+                let log = self.log.clone();
+                let name = *name;
+                ContextMenu::new(
+                    ("menu", index),
+                    div()
+                        .debug_selector(|| format!("row-{index}"))
+                        .w(gpui::px(300.))
+                        .h(gpui::px(30.)),
+                )
+                .width(200.)
+                .entry(MenuItem::new("Pick").on_select(move |_, _| {
+                    log.borrow_mut().push(name.into());
+                }))
+                .keep_entries()
+            });
+            let log = self.log.clone();
+            div().size_full().children(rows).child(
+                div()
+                    .id("card")
+                    .on_click(move |_, _, _| log.borrow_mut().push("card".into()))
+                    .child(
+                        div().debug_selector(|| "disabled".into()).child(
+                            Button::new("disabled", "Disabled")
+                                .disabled(true)
+                                .on_click(|_, _, _| {}),
+                        ),
+                    ),
+            )
+        }
+    }
+
+    fn frame(cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    fn page(cx: &mut TestAppContext) -> (Entity<Page>, Log, &mut VisualTestContext) {
+        cx.update(|cx| crate::init(Mode::Dark, cx));
+        let log = Log::default();
+        let rows = log.clone();
+        let (page, cx) = cx.add_window_view(move |_, _| Page {
+            rows: vec!["first", "second"],
+            log: rows,
+        });
+        frame(cx);
+        (page, log, cx)
+    }
+
+    #[gpui::test]
+    fn an_open_menu_stays_with_the_row_it_was_opened_on(cx: &mut TestAppContext) {
+        let (page, log, cx) = page(cx);
+        let at = cx.debug_bounds("row-0").expect("row drawn").center();
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            button: MouseButton::Right,
+            click_count: 1,
+            ..Default::default()
+        });
+        frame(cx);
+        page.update(cx, |page, cx| {
+            page.rows.insert(0, "new");
+            cx.notify();
+        });
+        frame(cx);
+        cx.simulate_click(at + point(px(20.), px(18.)), Modifiers::default());
+        frame(cx);
+        assert_eq!(*log.borrow(), ["first"]);
+    }
+
+    #[gpui::test]
+    fn a_disabled_button_does_not_click_what_is_behind_it(cx: &mut TestAppContext) {
+        let (_, log, cx) = page(cx);
+        let at = cx.debug_bounds("disabled").expect("button drawn");
+        cx.simulate_click(at.origin + point(px(12.), px(12.)), Modifiers::default());
+        frame(cx);
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
     }
 }

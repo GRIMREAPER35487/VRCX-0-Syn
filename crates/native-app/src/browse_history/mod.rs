@@ -6,6 +6,7 @@
 //! (`appBrowseHistoryQuery`).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use chrono::{Local, NaiveDateTime, TimeZone};
@@ -226,6 +227,34 @@ fn build_rows(items: &[BrowseHistoryItemOutput], columns: usize) -> (Vec<Positio
     (positioned, top)
 }
 
+/// What the positioned rows were built from.
+#[derive(Clone, PartialEq, Eq)]
+struct RowsKey {
+    /// The entries' revision.
+    revision: u64,
+    columns: usize,
+    /// The local day, whose keys group the rows.
+    today: String,
+}
+
+/// The positioned rows and their total height.
+type Built = Rc<(Vec<Positioned>, f32)>;
+
+/// [`build_rows`], kept until `key` changes: a scroll must not parse every
+/// entry's time again.
+fn cached_rows(
+    cache: &mut Option<(RowsKey, Built)>,
+    key: RowsKey,
+    items: &[BrowseHistoryItemOutput],
+) -> Built {
+    if let Some((_, built)) = cache.as_ref().filter(|(k, _)| *k == key) {
+        return built.clone();
+    }
+    let built = Rc::new(build_rows(items, key.columns));
+    *cache = Some((key, built.clone()));
+    built
+}
+
 /// `dateRange.from?.toISOString()`: a local wall time as UTC ISO text.
 fn iso(time: Option<NaiveDateTime>) -> String {
     time.and_then(|t| Local.from_local_datetime(&t).earliest())
@@ -245,6 +274,10 @@ pub struct BrowseHistoryPage {
     query: String,
     date_range: DateTimeRangeValue,
     items: Vec<BrowseHistoryItemOutput>,
+    /// Bumped by every change of `items`.
+    revision: u64,
+    /// The rows last built from `items`.
+    rows: Option<(RowsKey, Built)>,
     cursor: Option<BrowseHistoryCursor>,
     loading: bool,
     refreshing: bool,
@@ -291,6 +324,8 @@ impl BrowseHistoryPage {
             query: String::new(),
             date_range: DateTimeRangeValue::default(),
             items: Vec::new(),
+            revision: 0,
+            rows: None,
             cursor: None,
             loading: true,
             refreshing: false,
@@ -323,6 +358,10 @@ impl BrowseHistoryPage {
         if self.started_for.as_deref() != Some(owner.as_str()) && !owner.is_empty() {
             self.reload(cx);
         }
+    }
+
+    fn items_changed(&mut self) {
+        self.revision += 1;
     }
 
     fn entity_kind(&self) -> Option<BrowseHistoryEntityKind> {
@@ -358,6 +397,7 @@ impl BrowseHistoryPage {
         self.more_for = None;
         let Some(backend) = backend.filter(|_| !owner.is_empty()) else {
             self.items.clear();
+            self.items_changed();
             self.cursor = None;
             self.loading = false;
             cx.notify();
@@ -367,6 +407,7 @@ impl BrowseHistoryPage {
             self.refreshing = true;
         } else {
             self.items.clear();
+            self.items_changed();
             self.loading = true;
         }
         self.load_error = false;
@@ -393,6 +434,7 @@ impl BrowseHistoryPage {
                         page.load_error = true;
                     }
                 }
+                page.items_changed();
                 page.loaded_owner = owner;
                 page.loading = false;
                 page.refreshing = false;
@@ -439,6 +481,7 @@ impl BrowseHistoryPage {
                     page.items = out.items;
                     page.cursor = out.next_cursor;
                 }
+                page.items_changed();
                 page.load_error = false;
                 cx.notify();
             });
@@ -488,6 +531,7 @@ impl BrowseHistoryPage {
                     match result {
                         Some(Ok(out)) => {
                             page.items.extend(out.items);
+                            page.items_changed();
                             page.cursor = out.next_cursor;
                         }
                         _ => {
@@ -547,9 +591,11 @@ impl BrowseHistoryPage {
             let _ = this.update(cx, |page, cx| {
                 page.removing.remove(&key);
                 match result {
-                    Some(Ok(_)) => page
-                        .items
-                        .retain(|c| kind_name(c.entity_kind) != key.0 || c.entity_id != key.1),
+                    Some(Ok(_)) => {
+                        page.items
+                            .retain(|c| kind_name(c.entity_kind) != key.0 || c.entity_id != key.1);
+                        page.items_changed();
+                    }
                     _ => {
                         actions::toast(ToastKind::Error, t("browse_history.remove_failed", cx), cx)
                     }
@@ -597,6 +643,7 @@ impl BrowseHistoryPage {
                         match result {
                             Some(Ok(_)) => {
                                 page.items.clear();
+                                page.items_changed();
                                 page.cursor = None;
                             }
                             _ => actions::toast(
@@ -909,7 +956,14 @@ impl BrowseHistoryPage {
             self.columns = columns;
             cx.notify();
         }
-        let (rows, total) = build_rows(&self.items, columns);
+        let today = local_day_key(DateValue::Millis(crate::session::now_ms()));
+        let key = RowsKey {
+            revision: self.revision,
+            columns,
+            today: today.clone(),
+        };
+        let built = cached_rows(&mut self.rows, key, &self.items);
+        let (rows, total) = (&built.0, built.1);
 
         // Older pages as the end nears.
         let remaining = total - scroll_top - viewport;
@@ -921,7 +975,6 @@ impl BrowseHistoryPage {
         let overscan = 520f32.max(viewport);
         let start = (scroll_top - overscan).max(0.);
         let end = scroll_top + viewport + overscan;
-        let today = local_day_key(DateValue::Millis(crate::session::now_ms()));
         let yesterday = local_day_key(DateValue::Millis(crate::session::now_ms() - 86_400_000.));
         let prefs = date_prefs(self.session.read(cx));
         let muted = p.get("muted-foreground");
@@ -1143,6 +1196,41 @@ mod tests {
         );
         let ids: Vec<&str> = items.iter().map(|i| i.entity_id.as_str()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn rows_are_built_again_only_when_their_key_changes() {
+        let items = vec![item("a", "2026-12-05T12:00:00Z")];
+        let key = RowsKey {
+            revision: 1,
+            columns: 2,
+            today: "2026-12-05".into(),
+        };
+        let mut cache = None;
+        let first = cached_rows(&mut cache, key.clone(), &items);
+        assert!(Rc::ptr_eq(
+            &first,
+            &cached_rows(&mut cache, key.clone(), &items)
+        ));
+        let mut last = first;
+        for next in [
+            RowsKey {
+                revision: 2,
+                ..key.clone()
+            },
+            RowsKey {
+                columns: 3,
+                ..key.clone()
+            },
+            RowsKey {
+                today: "2026-12-06".into(),
+                ..key.clone()
+            },
+        ] {
+            let built = cached_rows(&mut cache, next, &items);
+            assert!(!Rc::ptr_eq(&last, &built));
+            last = built;
+        }
     }
 
     #[test]

@@ -15,6 +15,7 @@
 //! follow the same `notifications_revision`); this file only draws it as the
 //! drawer.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -22,7 +23,6 @@ use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FontWeight, Global, SharedString,
     Subscription, Task, Window,
 };
-use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
     format_date_filter, format_relative_time, parse_date, DateFilter, MinUnit, RelativeStyle,
@@ -35,12 +35,13 @@ use vrcx_0_native_kit::overlay::{
 };
 use vrcx_0_native_kit::panels::Sheet;
 use vrcx_0_native_kit::scale::px;
-use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
+use vrcx_0_native_kit::sidebar_list::SidebarList;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::actions::{self, sender_name};
-use super::center_model::{self, Entry, Groups};
-use super::model::{self, field, Actor, Bucket, EmojiKind, Fold, Row, Template};
+use super::center_model;
+use super::feed::{self, DrawerEntry};
+use super::model::{self, field, Actor, Bucket, EmojiKind, Row, Template};
 use super::rows::perform;
 use super::{Load, NotificationsPage};
 use crate::entity::actions::{self as entity_actions, WorldTarget};
@@ -219,9 +220,9 @@ impl Drawer {
 }
 
 impl gpui::Render for Drawer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.page.clone();
-        let (header, list, ticking) = page.update(cx, |page, pcx| page.render_drawer(window, pcx));
+        let (header, list, ticking) = page.update(cx, |page, pcx| page.render_drawer(pcx));
         self.ticking = ticking;
 
         // `SheetContent variant="inset" showCloseButton={false}
@@ -233,6 +234,23 @@ impl gpui::Render for Drawer {
             .header(header)
             .content(div().flex().flex_col().flex_1().min_h(px(0.)).child(list))
     }
+}
+
+// -------------------------------------------------------------- Derived
+
+/// The drawer's list and counts, kept until what they come from changes: the
+/// per-second countdown redraws only work them out again for that.
+pub(super) struct DrawerDerived {
+    revision: u64,
+    /// The cleared ids they were worked out with.
+    hidden: HashSet<String>,
+    expanded: HashSet<String>,
+    /// When the next row leaves the past day.
+    valid_until: i64,
+    unseen: usize,
+    /// A queue-ready countdown is among the actions.
+    ticking: bool,
+    entries: Vec<DrawerEntry>,
 }
 
 // ----------------------------------------------------------------- Rows
@@ -1318,180 +1336,123 @@ impl NotificationsPage {
             .into_any_element()
     }
 
-    /// `NotificationGroupBranch` (drawer variant): `pl-12`, the tree line at
-    /// 54px, a 16px elbow and ticks 30px down.
-    fn render_drawer_branch(&self, items: Vec<AnyElement>, cx: &App) -> AnyElement {
+    /// One row of `NotificationGroupBranch` (drawer variant): `pl-12`, the
+    /// tree line at 54px, a 16px elbow and ticks 30px down.
+    fn render_drawer_branch(&self, inner: AnyElement, last: bool, cx: &App) -> gpui::Div {
         let border = theme(cx).palette().get("border");
-        let last = items.len().saturating_sub(1);
-        let wrapped: Vec<AnyElement> = items
-            .into_iter()
-            .enumerate()
-            .map(|(i, inner)| {
-                let mut wrap = div().relative().pl(px(48.));
-                if i == last {
-                    wrap = wrap.child(
-                        div()
-                            .absolute()
-                            .top(px(0.))
-                            .left(px(54.))
-                            .h(px(30.))
-                            .w(px(16.))
-                            .rounded_bl(px(6.))
-                            .border_b_1()
-                            .border_l_1()
-                            .border_color(border),
-                    );
-                } else {
-                    wrap = wrap
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(0.))
-                                .bottom(px(0.))
-                                .left(px(54.))
-                                .w(px(1.))
-                                .bg(border),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(30.))
-                                .left(px(54.))
-                                .h(px(1.))
-                                .w(px(16.))
-                                .bg(border),
-                        );
-                }
-                wrap.child(inner).into_any_element()
-            })
-            .collect();
-        div().flex().flex_col().children(wrapped).into_any_element()
+        let mut wrap = div().relative().pl(px(48.));
+        if last {
+            wrap = wrap.child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(54.))
+                    .h(px(30.))
+                    .w(px(16.))
+                    .rounded_bl(px(6.))
+                    .border_b_1()
+                    .border_l_1()
+                    .border_color(border),
+            );
+        } else {
+            wrap = wrap
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(0.))
+                        .bottom(px(0.))
+                        .left(px(54.))
+                        .w(px(1.))
+                        .bg(border),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(30.))
+                        .left(px(54.))
+                        .h(px(1.))
+                        .w(px(16.))
+                        .bg(border),
+                );
+        }
+        wrap.child(inner)
     }
 
-    /// `NotificationDrawerList`.
-    fn drawer_list(
-        &mut self,
-        groups: &Groups,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    /// One row of the drawer's list.
+    fn drawer_entry(&mut self, entry: &DrawerEntry, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
-        let mut children: Vec<AnyElement> = Vec::new();
-        if groups.is_empty() {
-            children.push(
+        match entry {
+            DrawerEntry::Empty => div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p(px(32.))
+                .text_size(px(text::SM))
+                .text_color(muted)
+                .child(t("side_panel.notification_center.no_new_notifications", cx))
+                .into_any_element(),
+            DrawerEntry::Header { bucket, count } => {
+                let label = t(
+                    match bucket {
+                        Bucket::Action => "side_panel.notification_center.group_action",
+                        Bucket::Activity => "side_panel.notification_center.group_activity",
+                        Bucket::System => "side_panel.notification_center.group_system",
+                    },
+                    cx,
+                );
                 div()
                     .flex()
                     .items_center()
-                    .justify_center()
-                    .p(px(32.))
-                    .text_size(px(text::SM))
+                    .gap(px(6.))
+                    .px(px(16.))
+                    .py(px(6.))
+                    .text_size(px(text::XS))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(muted)
-                    .child(t("side_panel.notification_center.no_new_notifications", cx))
-                    .into_any_element(),
-            );
-        }
-        for bucket in center_model::ORDER {
-            let entries = groups.get(bucket);
-            if entries.is_empty() {
-                continue;
+                    .child(label)
+                    .child(format!("({count})"))
+                    .into_any_element()
             }
-            let label = t(
-                match bucket {
-                    Bucket::Action => "side_panel.notification_center.group_action",
-                    Bucket::Activity => "side_panel.notification_center.group_activity",
-                    Bucket::System => "side_panel.notification_center.group_system",
-                },
-                cx,
-            );
-            let keys: Vec<(String, String, bool)> = entries
-                .iter()
-                .map(|e| {
-                    let row = &self.source[e.ix];
-                    (
-                        row.group_key.clone().unwrap_or_default(),
-                        row.id.clone(),
-                        e.unseen,
-                    )
-                })
-                .collect();
-            let folds = center_model::fold_gathering(&keys);
-            let count = folds.len();
-            let mut section: Vec<AnyElement> = Vec::new();
-            for (n, fold) in folds.into_iter().enumerate() {
-                match fold {
-                    Fold::Single(pos) => {
-                        let Entry { ix, unseen } = entries[pos];
-                        let row = self.source[ix].clone();
-                        section.push(self.render_drawer_row(
-                            &row,
-                            unseen,
-                            false,
-                            n + 1 < count,
-                            cx,
-                        ));
-                    }
-                    Fold::Group { run_key, items } => {
-                        let rows: Vec<Rc<Row>> = items
-                            .iter()
-                            .map(|&pos| self.source[entries[pos].ix].clone())
-                            .collect();
-                        let any_unseen = items.iter().any(|&pos| entries[pos].unseen);
-                        let open = self.expanded.contains(&run_key);
-                        let mut group: Vec<AnyElement> =
-                            vec![self.render_drawer_group_summary(
-                                &rows, any_unseen, &run_key, open, cx,
-                            )];
-                        if open {
-                            let nested: Vec<AnyElement> = items
-                                .iter()
-                                .map(|&pos| {
-                                    let row = self.source[entries[pos].ix].clone();
-                                    self.render_drawer_row(
-                                        &row,
-                                        entries[pos].unseen,
-                                        true,
-                                        false,
-                                        cx,
-                                    )
-                                })
-                                .collect();
-                            group.push(self.render_drawer_branch(nested, cx));
-                        }
-                        section.push(
-                            div()
-                                .when(open, |el| {
-                                    el.border_b_1().border_color(p.alpha("border", 50.))
-                                })
-                                .children(group)
-                                .into_any_element(),
-                        );
-                    }
+            DrawerEntry::Single {
+                ix, unseen, border, ..
+            } => match self.source.get(*ix).cloned() {
+                Some(row) => self.render_drawer_row(&row, *unseen, false, *border, cx),
+                None => div().into_any_element(),
+            },
+            DrawerEntry::Summary {
+                run_key,
+                items,
+                unseen,
+                open,
+                ..
+            } => {
+                let rows: Vec<Rc<Row>> = items
+                    .iter()
+                    .filter_map(|&i| self.source.get(i).cloned())
+                    .collect();
+                if rows.is_empty() {
+                    return div().into_any_element();
                 }
+                self.render_drawer_group_summary(&rows, *unseen, run_key, *open, cx)
             }
-            children.push(
-                div()
-                    .mb(px(8.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .px(px(16.))
-                            .py(px(6.))
-                            .text_size(px(text::XS))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(muted)
-                            .child(label)
-                            .child(format!("({})", entries.len())),
-                    )
-                    .children(section)
-                    .into_any_element(),
-            );
-        }
-        // `onNavigateToTable`.
-        children.push(
-            div()
+            DrawerEntry::Branch {
+                ix, unseen, last, ..
+            } => match self.source.get(*ix).cloned() {
+                Some(row) => {
+                    let inner = self.render_drawer_row(&row, *unseen, true, false, cx);
+                    // The open group's bottom border is under its last row.
+                    self.render_drawer_branch(inner, *last, cx)
+                        .when(*last, |el| {
+                            el.border_b_1().border_color(p.alpha("border", 50.))
+                        })
+                        .into_any_element()
+                }
+                None => div().into_any_element(),
+            },
+            DrawerEntry::Gap(_) => div().h(px(8.)).into_any_element(),
+            // `onNavigateToTable`.
+            DrawerEntry::ViewMore => div()
                 .id("ncenter-view-more")
                 .flex()
                 .items_center()
@@ -1516,50 +1477,76 @@ impl NotificationsPage {
                     entity_actions::navigate("notification".to_string(), window, cx);
                 })
                 .into_any_element(),
-        );
+        }
+    }
 
-        let handle = self.scroll.clone();
-        let thumb = p.get("border");
+    /// `NotificationDrawerList`.
+    fn drawer_list(&self, shown: &Rc<DrawerDerived>, cx: &mut Context<Self>) -> AnyElement {
+        let (entity, derived) = (cx.entity(), shown.clone());
+        let list = SidebarList::new("ncenter-list", &self.list, move |ix, _, cx| {
+            let Some(entry) = derived.entries.get(ix) else {
+                return div().into_any_element();
+            };
+            // The list draws its rows after the drawer's own render.
+            entity.update(cx, |page, cx| {
+                let el = page.drawer_entry(entry, cx);
+                page.flush_lookups(cx);
+                el
+            })
+        })
+        .padding(8., 0., 8.);
         div()
             .relative()
             .flex_1()
             .min_h(px(0.))
-            .child(
-                div()
-                    .id("ncenter-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&handle)
-                    .py(px(8.))
-                    .children(children),
-            )
-            .child(smooth_wheel(
-                "ncenter-smooth",
-                ScrollTarget::Handle(handle.clone()),
-                window,
-                cx,
-            ))
-            .child(
-                div().absolute().inset_0().child(
-                    Scrollbar::new(&handle)
-                        .axis(ScrollbarAxis::Vertical)
-                        .id("ncenter-bar")
-                        .mode(ScrollbarMode::Always)
-                        .viewport_from_layout()
-                        .styles(|s| {
-                            let t = move |t: gpui_component::scroll::ScrollbarThumbStyle| {
-                                t.bg(thumb).width(px(7.)).inset(px(1.)).radius(px(3.5))
-                            };
-                            s.track(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .track_hover(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .track_active(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .thumb(t)
-                                .thumb_hover(t)
-                                .thumb_active(t)
-                        }),
-                ),
-            )
+            .child(list)
             .into_any_element()
+    }
+
+    /// The drawer's groups and list rows, worked out again only when what
+    /// they come from has changed.
+    fn derive_drawer(&mut self, cx: &App) -> Rc<DrawerDerived> {
+        let now_ms = vrcx_0_native_kit::dates::now_ms();
+        let owner = self.session.read(cx).user_id.to_string();
+        let (derived, fresh) = super::with_drawer_hidden(&owner, cx, |hidden| {
+            if let Some(derived) = self.drawer_derived.as_ref().filter(|d| {
+                d.revision == self.revision
+                    && d.hidden == *hidden
+                    && d.expanded == self.expanded
+                    && now_ms < d.valid_until
+            }) {
+                return (derived.clone(), false);
+            }
+            let groups = center_model::groups(&self.source, hidden, now_ms);
+            let valid_until = [&groups.action, &groups.activity, &groups.system]
+                .into_iter()
+                .flatten()
+                .filter(|e| !e.unseen)
+                .map(|e| model::timestamp_ms(&self.source[e.ix]) + center_model::RECENT_WINDOW_MS)
+                .min()
+                .unwrap_or(i64::MAX);
+            let derived = Rc::new(DrawerDerived {
+                revision: self.revision,
+                hidden: hidden.clone(),
+                expanded: self.expanded.clone(),
+                valid_until,
+                unseen: self.source.iter().filter(|r| model::is_unseen(r)).count(),
+                ticking: groups
+                    .action
+                    .iter()
+                    .any(|e| self.source[e.ix].r#type == "group.queueReady"),
+                entries: feed::drawer_entries(&self.source, &groups, &self.expanded),
+            });
+            (derived, true)
+        });
+        if fresh {
+            self.list.set_rows(
+                derived.entries.iter().map(DrawerEntry::key).collect(),
+                format!("drawer:{owner}"),
+            );
+            self.drawer_derived = Some(derived.clone());
+        }
+        derived
     }
 
     /// `SheetHeader`: the title with the unseen count, mark all read, the
@@ -1752,32 +1739,14 @@ impl NotificationsPage {
     /// The drawer's contents (`SheetContent`): the header, the list and
     /// whether a queue-ready countdown is showing, which needs a
     /// redraw every second.
-    fn render_drawer(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, AnyElement, bool) {
+    fn render_drawer(&mut self, cx: &mut Context<Self>) -> (AnyElement, AnyElement, bool) {
         self.last_render = Instant::now();
         self.sync_revision(cx);
         self.missing.borrow_mut().clear();
         self.media.begin_frame();
-        let now_ms = vrcx_0_native_kit::dates::now_ms();
-        let owner = self.session.read(cx).user_id.to_string();
-        let groups = super::with_drawer_hidden(&owner, cx, |hidden| {
-            center_model::groups(&self.source, hidden, now_ms)
-        });
-        let unseen = self.source.iter().filter(|r| model::is_unseen(r)).count();
-        let ticking = groups
-            .action
-            .iter()
-            .any(|e| self.source[e.ix].r#type == "group.queueReady");
-        let header = self.drawer_header(unseen, cx);
-        let list = self.drawer_list(&groups, window, cx);
-        let missing = std::mem::take(&mut *self.missing.borrow_mut());
-        if !missing.is_empty() {
-            self.fetch_profiles(missing, cx);
-        }
-        self.fetch_media(cx);
-        (header, list, ticking)
+        let shown = self.derive_drawer(cx);
+        let header = self.drawer_header(shown.unseen, cx);
+        let list = self.drawer_list(&shown, cx);
+        (header, list, shown.ticking)
     }
 }

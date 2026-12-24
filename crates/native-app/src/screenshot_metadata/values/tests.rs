@@ -372,10 +372,10 @@ fn groups_people_in_order() {
     let groups = group_people(
         &facets,
         "usr_me",
-        &HashSet::from(["usr_a".to_string()]),
+        |id| id == "usr_a",
         &HashSet::from(["usr_b".to_string()]),
     );
-    let ids = |g: &Vec<ScreenshotFacet>| g.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+    let ids = |g: &Vec<usize>| g.iter().map(|&i| facets[i].id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&groups[0]), ["usr_a"]);
     assert_eq!(ids(&groups[1]), ["usr_b"]);
     assert_eq!(ids(&groups[2]), ["usr_c"]);

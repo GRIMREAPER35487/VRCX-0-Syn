@@ -20,6 +20,7 @@ mod list;
 mod toolbar;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -43,11 +44,12 @@ use self::data::{
     activity_for_row, activity_row_key, available_days, build_chart_rows, build_detail_groups,
     day_bounds, filter_and_sort, filter_groups, group_keys, iso_of, local_day_range,
     refresh_default, resolve_cleared, resolve_scoped, row_for_activity, row_for_visit,
-    rows_for_day, select_default_day, ActivityRaw, ChartRow, HistoryRow, Mode, Range, RangeState,
-    SortKey, Source,
+    rows_for_day, select_default_day, ActivityRaw, ChartCache, ChartInputs, ChartRow, FilterKey,
+    HistoryRow, Mode, Range, RangeState, SortKey, Source,
 };
+use self::list::{Listing, ListingKey};
 use crate::dialogs::instance_history::details::DetailsPanel;
-use crate::dialogs::instance_history::rows::{duration_text, InstanceRow};
+use crate::dialogs::instance_history::rows::{duration_text, InstanceRow, Memo, Tracked};
 use crate::dialogs::instance_history::UserNames;
 use crate::entity::actions::toast;
 use crate::entity::modal::Confirm;
@@ -134,6 +136,23 @@ struct Entry {
     last_ts: i64,
 }
 
+/// Data derived from the loaded rows and activity, kept between draws.
+#[derive(Default)]
+struct Derived {
+    /// The days the rows were left on, by rows revision.
+    days: Memo<u64, Vec<String>>,
+    /// Day mode's rows, by rows revision and day.
+    day_rows: Memo<(u64, String), Vec<HistoryRow>>,
+    /// Search mode's rows.
+    filtered: Memo<FilterKey, Vec<HistoryRow>>,
+    /// The list's entries.
+    listing: Memo<ListingKey, Listing>,
+    /// The activity's worlds the database has no name for, by activity
+    /// revision.
+    unnamed_worlds: Memo<u64, Vec<String>>,
+    chart: Option<ChartCache>,
+}
+
 pub struct InstanceHistoryPage {
     session: Entity<Session>,
     mode: Mode,
@@ -162,7 +181,8 @@ pub struct InstanceHistoryPage {
     pending_visit: Option<(String, f64)>,
 
     /// The loaded visits and the query they answer.
-    rows: Vec<HistoryRow>,
+    rows: Tracked<HistoryRow>,
+    derived: Derived,
     rows_key: String,
     rows_status: Status,
     next_uid: u64,
@@ -179,7 +199,7 @@ pub struct InstanceHistoryPage {
     dates_status: Status,
     dates_error: String,
     /// `rawRows` and the world names of the selected day.
-    activity: Vec<ActivityRaw>,
+    activity: Tracked<ActivityRaw>,
     worlds: HashMap<String, String>,
     activity_key: String,
     activity_status: Status,
@@ -199,7 +219,7 @@ pub struct InstanceHistoryPage {
     show_chart_loading: bool,
 
     list: ListState,
-    list_keys: Vec<String>,
+    list_keys: Rc<Vec<String>>,
     /// What the list's scroll position belongs to.
     list_context: String,
     /// A visit to bring into view once the list has it.
@@ -275,7 +295,8 @@ impl InstanceHistoryPage {
             reload_token: 0,
             selected_day: String::new(),
             pending_visit: None,
-            rows: Vec::new(),
+            rows: Vec::new().into(),
+            derived: Derived::default(),
             rows_key: String::new(),
             rows_status: Status::Idle,
             next_uid: 1,
@@ -286,7 +307,7 @@ impl InstanceHistoryPage {
             dates_key: String::new(),
             dates_status: Status::Idle,
             dates_error: String::new(),
-            activity: Vec::new(),
+            activity: Vec::new().into(),
             worlds: HashMap::new(),
             activity_key: String::new(),
             activity_status: Status::Idle,
@@ -300,7 +321,7 @@ impl InstanceHistoryPage {
             displayed_online: 0.,
             show_chart_loading: false,
             list: ListState::new(0, gpui::ListAlignment::Top, px(360.)),
-            list_keys: Vec::new(),
+            list_keys: Rc::default(),
             list_context: String::new(),
             scroll_to: None,
             calendar,
@@ -634,7 +655,7 @@ impl InstanceHistoryPage {
         };
         if activity_key != self.activity_key {
             self.activity_key = activity_key.clone();
-            self.activity.clear();
+            self.activity.set(Vec::new());
             self.worlds.clear();
             self.activity_error.clear();
             if activity_key.is_empty() {
@@ -652,15 +673,15 @@ impl InstanceHistoryPage {
             "{}\0{}\0{:?}\0{}",
             scope.endpoint, scope.active_user, self.mode, self.reload_token
         );
-        let fallback_days = if self.rows_key.starts_with(&format!("{scope_key}\0")) {
-            available_days(&self.rows)
+        let days = if !self.dates.is_empty() {
+            self.dates.clone()
+        } else if self.rows_key.starts_with(&format!("{scope_key}\0")) {
+            self.derived
+                .days
+                .get(self.rows.rev(), |_| available_days(&self.rows))
+                .to_vec()
         } else {
             Vec::new()
-        };
-        let days = if self.dates.is_empty() {
-            fallback_days
-        } else {
-            self.dates.clone()
         };
         let resolved = select_default_day(&self.selected_day, &days);
         self.view_days = days;
@@ -689,13 +710,13 @@ impl InstanceHistoryPage {
         );
         if !ready {
             if !self.rows_key.is_empty() || self.rows_status != Status::Idle {
-                self.rows.clear();
+                self.rows.set(Vec::new());
                 self.rows_key.clear();
                 self.rows_status = Status::Idle;
                 self.detail = None;
             }
         } else if query_key != self.rows_key {
-            self.rows.clear();
+            self.rows.set(Vec::new());
             self.rows_key = query_key.clone();
             self.rows_status = Status::Running;
             self.detail = None;
@@ -747,7 +768,7 @@ impl InstanceHistoryPage {
                 }
                 match result {
                     Ok(entries) => {
-                        s.rows = entries
+                        let rows = entries
                             .into_iter()
                             .map(|e| {
                                 let uid = s.next_uid;
@@ -768,10 +789,11 @@ impl InstanceHistoryPage {
                                 }
                             })
                             .collect();
+                        s.rows.set(rows);
                         s.rows_status = Status::Ready;
                     }
                     Err(error) => {
-                        s.rows.clear();
+                        s.rows.set(Vec::new());
                         s.rows_status = Status::Error(if error.trim().is_empty() {
                             t(
                                 "view.instance_history.toast.failed_to_load_instance_history",
@@ -901,12 +923,12 @@ impl InstanceHistoryPage {
                 s.show_chart_loading = false;
                 match result {
                     Ok((rows, names)) => {
-                        s.activity = rows;
+                        s.activity.set(rows);
                         s.worlds = names;
                         s.activity_status = Status::Ready;
                     }
                     Err(error) => {
-                        s.activity.clear();
+                        s.activity.set(Vec::new());
                         s.worlds.clear();
                         s.activity_error = error.clone();
                         s.activity_status = Status::Error(error);
@@ -1228,9 +1250,12 @@ impl Render for InstanceHistoryPage {
 
         // The day's rows, chart and online time (Day mode).
         let day_rows = if is_day {
-            rows_for_day(&self.rows, &self.view_day)
+            let key = (self.rows.rev(), self.view_day.clone());
+            self.derived
+                .day_rows
+                .get(key, |(_, day)| rows_for_day(&self.rows, day))
         } else {
-            Vec::new()
+            Rc::default()
         };
         if let Some((location, left_at)) = self.pending_visit.clone() {
             if !day_rows.is_empty() {
@@ -1243,7 +1268,7 @@ impl Render for InstanceHistoryPage {
         let (chart_rows, total_online) = if is_day {
             self.chart_data(&scope, cx)
         } else {
-            (Vec::new(), 0.)
+            (Rc::default(), 0.)
         };
         if self.activity_status != Status::Running {
             self.displayed_online = total_online;
@@ -1259,16 +1284,19 @@ impl Render for InstanceHistoryPage {
             .map(|row| row.activity_key.clone())
             .unwrap_or_default();
 
-        let filtered: Vec<HistoryRow> = if is_day {
+        let filtered = if is_day {
             day_rows.clone()
         } else {
-            filter_and_sort(
-                &self.rows,
-                &self.query,
-                self.range.range,
-                self.sort_key,
-                self.sort_desc,
-            )
+            let key = FilterKey {
+                rows_rev: self.rows.rev(),
+                query: self.query.trim().to_string(),
+                range: self.range.range,
+                sort_key: self.sort_key,
+                desc: self.sort_desc,
+            };
+            self.derived.filtered.get(key, |key| {
+                filter_and_sort(&self.rows, &key.query, key.range, key.sort_key, key.desc)
+            })
         };
         let total = if is_day {
             day_rows.len()
@@ -1278,7 +1306,7 @@ impl Render for InstanceHistoryPage {
 
         let toolbar = self.toolbar(&scope, window, cx);
         let day_panel = is_day.then(|| self.day_panel(&chart_rows, &selected_key, cx));
-        let list = self.history_list(&filtered, total, detail_row.as_ref(), window, cx);
+        let list = self.history_list(filtered, total, detail_row.as_ref(), window, cx);
 
         let panel = match &self.detail {
             Some((_, panel)) => panel.clone(),
@@ -1327,47 +1355,56 @@ impl Render for InstanceHistoryPage {
 
 impl InstanceHistoryPage {
     /// `rawChartRows`, `detailGroups`, `visibleDetailGroups`, `chartRows`
-    /// and `totalOnlineTime`.
-    fn chart_data(&mut self, scope: &Scope, cx: &mut Context<Self>) -> (Vec<ChartRow>, f64) {
+    /// and `totalOnlineTime`, built again only when an input changed.
+    fn chart_data(&mut self, scope: &Scope, cx: &mut Context<Self>) -> (Rc<Vec<ChartRow>>, f64) {
         // `getWorldSummariesByIds`, then `loadMissingWorldProfiles`: the
         // names the database lacks come from the world lookups.
-        let mut worlds = self.worlds.clone();
+        let unnamed = self.derived.unnamed_worlds.get(self.activity.rev(), |_| {
+            let mut seen: HashSet<String> = HashSet::new();
+            self.activity
+                .iter()
+                .map(|row| Place::parse(&row.location).world_id)
+                .filter(|id| {
+                    !id.is_empty() && !self.worlds.contains_key(id) && seen.insert(id.clone())
+                })
+                .collect()
+        });
         let names = self.session.read(cx).names.clone();
         let session = self.session.clone();
-        let mut seen: HashSet<String> = HashSet::new();
-        for row in &self.activity {
-            let world_id = Place::parse(&row.location).world_id;
-            if world_id.is_empty()
-                || worlds.contains_key(&world_id)
-                || !seen.insert(world_id.clone())
-            {
-                continue;
-            }
-            if let Some(name) = names.world(&world_id, &session, cx) {
+        let mut extra: Vec<(String, String)> = Vec::new();
+        for world_id in unnamed.iter() {
+            if let Some(name) = names.world(world_id, &session, cx) {
                 if !name.trim().is_empty() {
-                    worlds.insert(world_id, name);
+                    extra.push((world_id.clone(), name));
                 }
             }
         }
+        let s = self.session.read(cx);
+        let inputs = ChartInputs {
+            activity_rev: self.activity.rev(),
+            day: &self.view_day,
+            user: &scope.active_user,
+            extra_worlds: &extra,
+            solo_visible: self.solo_visible,
+            no_friend_visible: self.no_friend_visible,
+            collapsed: self.chart_collapsed,
+            friends: &s.roster.friends,
+            favorites: &s.roster.favorites,
+        };
+        if let Some(cache) = self.derived.chart.as_ref().filter(|c| c.matches(&inputs)) {
+            return (cache.rows.clone(), cache.total);
+        }
+        let mut worlds = self.worlds.clone();
+        worlds.extend(extra.iter().cloned());
         let raw_chart =
             build_chart_rows(&self.activity, &self.view_day, &scope.active_user, &worlds);
-        let (friends, favorites) = {
-            let s = self.session.read(cx);
-            (
-                s.roster
-                    .friends
-                    .keys()
-                    .cloned()
-                    .collect::<HashSet<String>>(),
-                s.roster.favorites.clone(),
-            )
-        };
+        let friends: HashSet<String> = s.roster.friends.keys().cloned().collect();
         let groups = build_detail_groups(
             &self.activity,
             &raw_chart,
             &scope.active_user,
             &friends,
-            &favorites,
+            &s.roster.favorites,
         );
         let visible = filter_groups(&groups, self.solo_visible, self.no_friend_visible);
         let visible_keys: HashSet<String> = visible
@@ -1385,7 +1422,10 @@ impl InstanceHistoryPage {
                 .filter(|row| visible_keys.contains(&activity_row_key(row)))
                 .collect()
         };
-        (chart_rows, total)
+        let cache = ChartCache::new(&inputs, chart_rows, total);
+        let out = (cache.rows.clone(), cache.total);
+        self.derived.chart = Some(cache);
+        out
     }
 }
 

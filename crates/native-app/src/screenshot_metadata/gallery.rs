@@ -3,13 +3,17 @@
 //! and settings menu, the grid, the world and people albums and the
 //! selection bar.
 
+use std::ops::Range;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use gpui::{
-    canvas, div, list, prelude::*, AnyElement, Context, FontWeight, ListOffset, ScrollHandle,
-    SharedString, Window,
+    canvas, div, list, prelude::*, AnyElement, Context, Entity, EntityId, FontWeight, ListOffset,
+    ScrollHandle, SharedString, Window,
 };
 use vrcx_0_core::screenshots::ScreenshotFacet;
 use vrcx_0_native_kit::components::{icon, skeleton, spinner, Button, ButtonSize, ButtonVariant};
-use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::i18n::{current_locale, t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem};
@@ -36,6 +40,56 @@ const ALBUM_MIN_WIDTH: f32 = 180.;
 const ALBUM_GAP: f32 = 12.;
 const ALBUM_CAPTION_HEIGHT: f32 = 60.;
 const ALBUM_SECTION_HEIGHT: f32 = 40.;
+
+/// Bumped when the facets or the unfriended ids change.
+static ALBUM_REVISION: AtomicU64 = AtomicU64::new(0);
+
+/// The cached album sections are stale.
+pub(super) fn albums_changed() {
+    ALBUM_REVISION.fetch_add(1, Ordering::Relaxed);
+}
+
+/// What the album sections are built from.
+#[derive(PartialEq)]
+struct AlbumsKey {
+    page: EntityId,
+    world: bool,
+    revision: u64,
+    roster: u64,
+    user: SharedString,
+    locale: &'static str,
+}
+
+/// One section of an album list: its label and its facets, as indices into
+/// the world or people facets.
+pub(super) struct AlbumSection {
+    pub label: SharedString,
+    pub items: Vec<usize>,
+}
+
+/// The album list's sections and rows, kept between frames.
+#[derive(Default)]
+struct Albums {
+    key: Option<AlbumsKey>,
+    sections: Rc<Vec<AlbumSection>>,
+    /// The rows of `sections` and the column count they were built for.
+    rows: Option<(usize, Rc<Vec<AlbumRow>>)>,
+}
+
+/// The rows: a header per labelled section, then runs of `columns` tiles.
+fn album_rows(sections: &[AlbumSection], columns: usize) -> Vec<AlbumRow> {
+    let mut rows = Vec::new();
+    for (section, AlbumSection { label, items }) in sections.iter().enumerate() {
+        if !label.is_empty() {
+            rows.push(AlbumRow::Header(section));
+        }
+        for start in (0..items.len()).step_by(columns.max(1)) {
+            let range = start..(start + columns.max(1)).min(items.len());
+            rows.push(AlbumRow::Tiles { section, range });
+        }
+    }
+    rows
+}
 
 /// `FolderTreeNode` / `VirtualFolderButton`'s row: `ghost sm`, full width.
 #[allow(clippy::too_many_arguments)]
@@ -265,7 +319,11 @@ impl ScreenshotMetadataPage {
                 .into_any_element()
         } else if !roots.is_empty() {
             let mut rows: Vec<AnyElement> = Vec::new();
-            let people_count = self.people_sections(cx).len() as u32;
+            let people_count = if self.selected_folder == PEOPLE_FOLDER {
+                self.albums(window, cx).1.len() as u32
+            } else {
+                0
+            };
             let virtual_row = |id: &'static str,
                                glyph: &'static str,
                                key: &str,
@@ -429,12 +487,10 @@ impl ScreenshotMetadataPage {
             subtitle = t("dialog.screenshot_metadata.people_description", cx).to_string();
         }
 
-        let sections = if album {
-            self.album_sections(cx)
-        } else {
-            Vec::new()
-        };
-        let album_count: usize = sections.iter().map(|(_, items)| items.len()).sum();
+        let albums = album.then(|| self.albums(window, cx));
+        let album_count: usize = albums.as_ref().map_or(0, |(_, sections)| {
+            sections.iter().map(|s| s.items.len()).sum()
+        });
         let count_label = if album {
             t_with(
                 if folder == WORLDS_FOLDER {
@@ -523,10 +579,9 @@ impl ScreenshotMetadataPage {
             )
             .child(actions);
 
-        let body: AnyElement = if album {
-            self.album_grid(sections, window, cx)
-        } else {
-            self.browse_body(window, cx)
+        let body: AnyElement = match albums {
+            Some((state, sections)) => self.album_grid(state, sections, window, cx),
+            None => self.browse_body(window, cx),
         };
         div()
             .relative()
@@ -841,22 +896,59 @@ impl ScreenshotMetadataPage {
 
     /// The sections of the album list: the worlds in one, the people in
     /// friends, former friends and others.
-    fn album_sections(&self, cx: &gpui::App) -> Vec<(String, Vec<ScreenshotFacet>)> {
-        if self.selected_folder == WORLDS_FOLDER {
-            vec![(String::new(), self.world_facets.clone())]
+    fn albums(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> (Entity<Albums>, Rc<Vec<AlbumSection>>) {
+        let state = window.use_keyed_state("screenshot-albums", cx, |_, _| Albums::default());
+        let world = self.selected_folder == WORLDS_FOLDER;
+        let session = self.session.read(cx);
+        let key = AlbumsKey {
+            page: cx.entity_id(),
+            world,
+            revision: ALBUM_REVISION.load(Ordering::Relaxed),
+            roster: session.roster_revision,
+            user: session.user_id.clone(),
+            locale: current_locale(cx),
+        };
+        if state.read(cx).key.as_ref() != Some(&key) {
+            let sections = if world {
+                vec![AlbumSection {
+                    label: SharedString::default(),
+                    items: (0..self.world_facets.len()).collect(),
+                }]
+            } else {
+                self.people_sections(cx)
+            };
+            state.update(cx, |albums, _| {
+                albums.key = Some(key);
+                albums.sections = Rc::new(sections);
+                albums.rows = None;
+            });
+        }
+        let sections = state.read(cx).sections.clone();
+        (state, sections)
+    }
+
+    /// The facets an album list's indices point into.
+    fn album_facets(&self, world: bool) -> &[ScreenshotFacet] {
+        if world {
+            &self.world_facets
         } else {
-            self.people_sections(cx)
+            &self.people_facets
         }
     }
 
     /// `ScreenshotAlbumGrid`.
     fn album_grid(
         &mut self,
-        sections: Vec<(String, Vec<ScreenshotFacet>)>,
+        albums: Entity<Albums>,
+        sections: Rc<Vec<AlbumSection>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if !sections.iter().any(|(_, items)| !items.is_empty()) {
+        if !sections.iter().any(|s| !s.items.is_empty()) {
             return empty_state(
                 t("dialog.screenshot_metadata.empty_albums", cx),
                 Some(&t(
@@ -878,16 +970,17 @@ impl ScreenshotMetadataPage {
         let cover_height = (tile_width * 9. / 16.).round();
         let row_height = cover_height + ALBUM_CAPTION_HEIGHT + ALBUM_GAP;
 
-        // The rows: a header per labelled section, then runs of tiles.
-        let mut rows: Vec<AlbumRow> = Vec::new();
-        for (label, items) in &sections {
-            if !label.is_empty() {
-                rows.push(AlbumRow::Header(label.clone(), items.len()));
-            }
-            for chunk in items.chunks(columns) {
-                rows.push(AlbumRow::Tiles(chunk.to_vec()));
-            }
-        }
+        let cached = albums
+            .read(cx)
+            .rows
+            .as_ref()
+            .filter(|(built_for, _)| *built_for == columns)
+            .map(|(_, rows)| rows.clone());
+        let rows = cached.unwrap_or_else(|| {
+            let rows = Rc::new(album_rows(&sections, columns));
+            albums.update(cx, |albums, _| albums.rows = Some((columns, rows.clone())));
+            rows
+        });
         let key = format!("{}:{columns}:{}", self.selected_folder, rows.len());
         if self.album_key != key {
             let old = self.album_list.item_count();
@@ -900,14 +993,16 @@ impl ScreenshotMetadataPage {
             }
             self.album_key = key;
         }
-        let rows = std::rc::Rc::new(rows);
-        let folder = self.selected_folder.clone();
+        let world = self.selected_folder == WORLDS_FOLDER;
         let state = self.album_list.clone();
         let rows_list = list(
             state.clone(),
             cx.processor(move |this, ix: usize, _window, cx| match rows.get(ix) {
                 None => div().into_any_element(),
-                Some(AlbumRow::Header(label, count)) => {
+                Some(AlbumRow::Header(section)) => {
+                    let Some(AlbumSection { label, items }) = sections.get(*section) else {
+                        return div().into_any_element();
+                    };
                     let muted = theme(cx).palette().get("muted-foreground");
                     div()
                         .flex()
@@ -925,24 +1020,36 @@ impl ScreenshotMetadataPage {
                             div()
                                 .text_size(px(text::XS))
                                 .text_color(muted)
-                                .child(count.to_string()),
+                                .child(items.len().to_string()),
                         )
                         .into_any_element()
                 }
-                Some(AlbumRow::Tiles(facets)) => {
-                    for facet in facets {
-                        this.request_thumbnail(&facet.cover_path, cx);
+                Some(AlbumRow::Tiles { section, range }) => {
+                    let items = sections
+                        .get(*section)
+                        .and_then(|s| s.items.get(range.clone()))
+                        .unwrap_or_default();
+                    for &index in items {
+                        let wanted = this
+                            .album_facets(world)
+                            .get(index)
+                            .filter(|f| this.thumb(&f.cover_path).is_none())
+                            .map(|f| f.cover_path.clone());
+                        if let Some(path) = wanted {
+                            this.request_thumbnail(&path, cx);
+                        }
                     }
-                    let world = folder == WORLDS_FOLDER;
+                    let page: &Self = this;
+                    let facets = page.album_facets(world);
                     div()
                         .flex()
                         .gap(px(ALBUM_GAP))
                         .w_full()
                         .h(px(row_height))
                         .pb(px(ALBUM_GAP))
-                        .children(facets.iter().map(|facet| {
+                        .children(items.iter().filter_map(|&i| facets.get(i)).map(|facet| {
                             div().flex_none().w(px(tile_width)).child(album_card(
-                                this,
+                                page,
                                 facet,
                                 tile_width,
                                 cover_height,
@@ -1005,9 +1112,11 @@ impl ScreenshotMetadataPage {
     }
 }
 
+/// A row of the album list, by section index.
+#[derive(Debug, PartialEq)]
 enum AlbumRow {
-    Header(String, usize),
-    Tiles(Vec<ScreenshotFacet>),
+    Header(usize),
+    Tiles { section: usize, range: Range<usize> },
 }
 
 /// `ScreenshotAlbumCard`.
@@ -1079,4 +1188,41 @@ fn album_card(
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod album_tests {
+    use super::*;
+
+    #[test]
+    fn rows_head_labelled_sections_and_chunk_their_tiles() {
+        let sections = [
+            AlbumSection {
+                label: SharedString::default(),
+                items: vec![4, 2, 0],
+            },
+            AlbumSection {
+                label: "Friends".into(),
+                items: vec![1],
+            },
+        ];
+        assert_eq!(
+            album_rows(&sections, 2),
+            [
+                AlbumRow::Tiles {
+                    section: 0,
+                    range: 0..2
+                },
+                AlbumRow::Tiles {
+                    section: 0,
+                    range: 2..3
+                },
+                AlbumRow::Header(1),
+                AlbumRow::Tiles {
+                    section: 1,
+                    range: 0..1
+                },
+            ]
+        );
+    }
 }

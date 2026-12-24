@@ -19,7 +19,7 @@ pub(crate) mod details;
 pub(crate) mod rows;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -30,7 +30,7 @@ use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
-    format_date_filter, format_date_time, DateFilter, DateOptions, MonthStyle, Numeric,
+    format_date_filter, format_date_time, DateFilter, DateOptions, DatePrefs, MonthStyle, Numeric,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
@@ -41,7 +41,9 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use self::details::DetailsPanel;
-use self::rows::{format_count, matches_search, sort_by_date_desc, with_current, InstanceRow};
+use self::rows::{
+    format_count, matches_search, sort_by_date_desc, with_current, InstanceRow, Memo, Tracked,
+};
 use crate::entity::actions::{self, copy_text, toast};
 use crate::entity::instance::{InstanceActionBar, InstanceTarget};
 use crate::entity::location::{
@@ -565,6 +567,35 @@ pub fn instance_details_summary(row: &InstanceRow, session: &Session, cx: &App) 
     }
 }
 
+// ---------------------------------------------------------------- Search
+
+/// Everything the matches of a search are built from.
+#[derive(PartialEq)]
+struct SearchKey {
+    rows_rev: u64,
+    query: String,
+    prefs: DatePrefs,
+    /// The creators' and groups' names as known now, in [`name_ids`] order.
+    owners: Vec<Option<String>>,
+    groups: Vec<Option<String>>,
+}
+
+/// The rows' creator ids and group ids, each once, in row order.
+fn name_ids(rows: &[InstanceRow]) -> (Vec<String>, Vec<String>) {
+    let mut seen = HashSet::new();
+    let (mut owners, mut groups) = (Vec::new(), Vec::new());
+    for row in rows {
+        let place = row.place();
+        if !place.user_id.is_empty() && seen.insert(place.user_id.clone()) {
+            owners.push(place.user_id);
+        }
+        if !place.group_id.is_empty() && seen.insert(place.group_id.clone()) {
+            groups.push(place.group_id);
+        }
+    }
+    (owners, groups)
+}
+
 // ---------------------------------------------------------------- Dialog
 
 /// `InstanceHistoryDialog` holding `DialogInstanceHistoryList`.
@@ -572,7 +603,12 @@ pub struct InstanceHistory {
     session: Entity<Session>,
     title: String,
     details_only: bool,
-    rows: Vec<InstanceRow>,
+    rows: Tracked<InstanceRow>,
+    /// The rows newest first, their creator and group ids, and the last
+    /// search's matches.
+    sorted: Memo<u64, Vec<InstanceRow>>,
+    ids: Memo<u64, (Vec<String>, Vec<String>)>,
+    found: Memo<SearchKey, Vec<InstanceRow>>,
     search: Entity<InputState>,
     query: String,
     /// The row whose details are open, and their panel.
@@ -661,7 +697,10 @@ impl InstanceHistory {
             session,
             title,
             details_only,
-            rows,
+            rows: rows.into(),
+            sorted: Memo::default(),
+            ids: Memo::default(),
+            found: Memo::default(),
             search,
             query: String::new(),
             detail,
@@ -820,7 +859,10 @@ impl InstanceHistory {
         let current = (!self.embedded)
             .then(|| self.rows.iter().find(|r| r.created_at.is_empty()).cloned())
             .flatten();
-        self.rows = with_current(current, visits.into_iter().map(Into::into).collect());
+        self.rows.set(with_current(
+            current,
+            visits.into_iter().map(Into::into).collect(),
+        ));
         if self
             .detail
             .as_ref()
@@ -966,23 +1008,54 @@ impl InstanceHistory {
             .into_any_element()
     }
 
+    /// The rows matching `query`, newest first.
+    fn matched(&mut self, query: &str, cx: &mut Context<Self>) -> Rc<Vec<InstanceRow>> {
+        let rows_rev = self.rows.rev();
+        let sorted = self.sorted.get(rows_rev, |_| {
+            let mut rows = self.rows.to_vec();
+            sort_by_date_desc(&mut rows);
+            rows
+        });
+        if query.is_empty() {
+            return sorted;
+        }
+        // Looked up on every draw: this starts the fetches, and a name that
+        // arrives or changes makes a new key.
+        let ids = self.ids.get(rows_rev, |_| name_ids(&self.rows));
+        let mut owners = Vec::with_capacity(ids.0.len());
+        for id in &ids.0 {
+            owners.push(self.users.name(id, &self.session, cx));
+        }
+        let names = self.session.read(cx).names.clone();
+        let mut groups = Vec::with_capacity(ids.1.len());
+        for id in &ids.1 {
+            groups.push(names.group(id, &self.session, cx));
+        }
+        let key = SearchKey {
+            rows_rev,
+            query: query.to_string(),
+            prefs: date_prefs(self.session.read(cx)),
+            owners,
+            groups,
+        };
+        let (session, users) = (&self.session, &self.users);
+        self.found.get(key, |key| {
+            sorted
+                .iter()
+                .filter(|row| {
+                    let displayed = displayed_text(row, session, users, cx);
+                    matches_search(row, &key.query, &displayed)
+                })
+                .cloned()
+                .collect()
+        })
+    }
+
     /// `DialogInstanceHistoryList`.
     fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let query = self.query.trim().to_string();
-        let mut matched: Vec<InstanceRow> = if query.is_empty() {
-            self.rows.clone()
-        } else {
-            self.rows
-                .iter()
-                .filter(|row| {
-                    let displayed = displayed_text(row, &self.session, &self.users, cx);
-                    matches_search(row, &query, &displayed)
-                })
-                .cloned()
-                .collect()
-        };
-        sort_by_date_desc(&mut matched);
+        let matched = self.matched(&query, cx);
         let capped = matched.len() > rows::LIMIT;
         let status = if query.is_empty() {
             String::new()

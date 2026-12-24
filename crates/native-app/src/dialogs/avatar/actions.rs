@@ -683,10 +683,11 @@ pub(super) fn save_memo(
             Err(e) => {
                 // The failure toast is this dialog's own
                 // (`dialog.avatar.toast.failed_to_save_memo`).
-                let _ = weak.update(cx, |_, cx| {
+                let shown = weak.update(cx, |_, cx| {
                     toast_failed(&e, "dialog.avatar.toast.failed_to_save_memo", cx);
                 });
-                return Ok(());
+                // A closed dialog leaves it to the memo field.
+                return if shown.is_ok() { Ok(()) } else { Err(e) };
             }
         };
         let _ = weak.update(cx, |d, cx| {

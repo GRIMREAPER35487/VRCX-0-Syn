@@ -46,11 +46,13 @@ use vrcx_0_native_kit::page::{
     at_least, page_body, page_scaffold, page_toolbar, page_toolbar_row, toolbar_actions,
     toolbar_segmented, toolbar_views, LeadingChip, SegmentOption, ToolbarFilterChips, SM,
 };
+use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::virtual_list::{row_content, ColumnHeader, VirtualList, VirtualListState};
 
 use self::cells::{detail_cell, expanded_cell, filter_target, time_cell, type_cell, user_link};
+use crate::entity::actions::toast;
 use crate::entity::table_prefs;
 use crate::entity::text::date_prefs;
 use crate::revisions::ConfigSeen;
@@ -165,6 +167,9 @@ pub struct FeedPage {
     has_more: bool,
     loading_older: bool,
     load_older_failed: bool,
+    /// The search table page an older load failed on: `render` does not
+    /// ask again until the table leaves it.
+    older_failed_page: Option<usize>,
     cursor: Option<FeedCursorInput>,
     /// The query generation: bumped by every fresh load.
     request: u64,
@@ -288,6 +293,7 @@ impl FeedPage {
             has_more: false,
             loading_older: false,
             load_older_failed: false,
+            older_failed_page: None,
             cursor: None,
             request: 0,
             live_request: 0,
@@ -603,6 +609,7 @@ impl FeedPage {
         self.has_more = false;
         self.loading_older = false;
         self.load_older_failed = false;
+        self.older_failed_page = None;
         self.live_in_flight = false;
         self.live_stale = false;
         self.new_count = 0;
@@ -815,7 +822,13 @@ impl FeedPage {
     /// The search table is on its last loaded page: load the next one.
     fn load_next_search_page(&mut self, cx: &mut Context<Self>) {
         let table = self.table.read(cx);
-        let shown = (table.page() + 1) * table.rows_per_page();
+        let page = table.page();
+        let shown = (page + 1) * table.rows_per_page();
+        // Called from `render`: a failed load must not ask again by itself.
+        if self.older_failed_page == Some(page) {
+            return;
+        }
+        self.older_failed_page = None;
         if shown >= self.rows.borrow().len() {
             self.load_older(cx);
         }
@@ -861,6 +874,7 @@ impl FeedPage {
         let request = self.request;
         self.loading_older = true;
         self.load_older_failed = false;
+        self.older_failed_page = None;
         // A re-query in flight does not know about this page: run it after.
         if self.live_in_flight {
             self.live_request += 1;
@@ -884,7 +898,15 @@ impl FeedPage {
                         append_unique(&mut all, rows);
                         page.set_rows(all, false);
                     }
-                    _ => page.load_older_failed = true,
+                    _ => {
+                        page.load_older_failed = true;
+                        page.older_failed_page = Some(page.table.read(cx).page());
+                        // The search table has no footer to say so.
+                        if page.search_mode() && !page.columns.read(cx).active() {
+                            let message = t("view.friend_log.load_older_failed", cx);
+                            toast(ToastKind::Error, message, cx);
+                        }
+                    }
                 }
                 if std::mem::take(&mut page.live_stale) {
                     page.schedule_requery(cx);

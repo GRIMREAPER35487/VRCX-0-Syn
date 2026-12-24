@@ -11,6 +11,7 @@ mod actions;
 mod center;
 mod center_model;
 mod emoji;
+mod feed;
 mod media;
 mod model;
 mod rows;
@@ -27,11 +28,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    div, prelude::*, AnyElement, Context, Entity, FocusHandle, FontWeight, ScrollHandle,
-    SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, Context, Entity, FocusHandle, FontWeight, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
-use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_application::social::plan_mark_all_seen;
 use vrcx_0_contracts::notifications::{NotificationListCursor, NotificationListQueryInput};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
@@ -45,11 +45,13 @@ use vrcx_0_native_kit::page::{
     toolbar_filter_menu, toolbar_icon_button, toolbar_search_state, toolbar_tabs, toolbar_views,
     SegmentOption, ToolbarSearch,
 };
-use vrcx_0_native_kit::scale::{css, px};
-use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
+use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::sidebar_list::SidebarList;
 use vrcx_0_native_kit::theme::{text, theme};
+use vrcx_0_native_kit::virtual_list::VirtualListState;
 
-use self::model::{Fold, Quick, Row};
+use self::feed::{FeedEntry, Held};
+use self::model::{Quick, Row};
 use crate::entity::text::date_prefs;
 use crate::revisions::{self, ConfigSeen, Topic};
 use crate::session::Session;
@@ -60,10 +62,12 @@ const NOTIFICATION_LIST_LOAD_LIMIT: i64 = 500;
 const PROGRESS_FINISH_MS: u64 = 600;
 /// `NOTIFICATION_OLDER_PAGE_SIZE`.
 const NOTIFICATION_OLDER_PAGE_SIZE: i64 = 100;
-/// `NOTIFICATION_RENDER_STEP`.
-const RENDER_STEP: usize = 50;
-/// `NOTIFICATION_SHOW_MORE_THRESHOLD_PX`.
-const SHOW_MORE_THRESHOLD: f32 = 600.;
+/// A list row's height before it is measured. The list measures eight of
+/// these past the viewport, `NOTIFICATION_SHOW_MORE_THRESHOLD_PX` (600px).
+const ESTIMATED_ROW: f32 = 75.;
+/// The rows at the end of the list that ask for older pages once drawn
+/// (about the same 600px).
+const NEAR_END_ROWS: usize = 8;
 /// Safety-net re-read while the page is open. The rows normally follow
 /// `realtimeNotificationProjection` (the session's `notifications_revision`,
 /// like the WebView's store).
@@ -190,30 +194,44 @@ enum Load {
     Error,
 }
 
-/// `heldRef`: what was on screen when the list was scrolled away, so rows
-/// that arrive meanwhile wait behind the "new notifications" pill.
-struct Held {
-    key: String,
-    ids: HashSet<String>,
-    newest: i64,
+/// What [`Derived`] was worked out from.
+#[derive(PartialEq, Eq)]
+struct DeriveKey {
+    revision: u64,
+    types: Vec<String>,
+    query: String,
+    quick: Quick,
+    scrolled_away: bool,
+    has_older: bool,
+    expanded: HashSet<String>,
 }
 
 /// What the filters leave of the loaded rows.
-struct Shown {
-    /// Source indexes of the rows to show (after the hold).
-    rows: Vec<usize>,
+struct Derived {
+    key: DeriveKey,
     /// `quickFilterCounts`: all, action, unread.
     counts: [usize; 3],
     pending: usize,
+    /// How many rows are shown (after the hold).
+    shown: usize,
+    /// The list's rows.
+    entries: Vec<FeedEntry>,
 }
 
 pub struct NotificationsPage {
     session: Entity<Session>,
     focus: FocusHandle,
     search: Entity<InputState>,
-    scroll: ScrollHandle,
+    /// The page's list, or the drawer's on the drawer's copy.
+    list: VirtualListState,
     /// `vrcNotificationStore.rows`.
     source: Vec<Rc<Row>>,
+    /// Bumped by every change of `source`.
+    revision: u64,
+    /// The page's rows as last derived.
+    derived: Option<Rc<Derived>>,
+    /// The drawer's rows as last derived.
+    drawer_derived: Option<Rc<center::DrawerDerived>>,
     older_cursor: Option<NotificationListCursor>,
     loaded_limit: i64,
     load: Load,
@@ -228,8 +246,6 @@ pub struct NotificationsPage {
     filters_ready: bool,
     /// The page and its dashboard panel share the saved filters.
     filters_seen: ConfigSeen,
-    render_count: usize,
-    visible_len: usize,
     loading_older: bool,
     show_more_at: Option<usize>,
     held: Option<Held>,
@@ -284,8 +300,11 @@ impl NotificationsPage {
             session,
             focus: cx.focus_handle(),
             search,
-            scroll: ScrollHandle::new(),
+            list: VirtualListState::new(ESTIMATED_ROW),
             source: Vec::new(),
+            revision: 0,
+            derived: None,
+            drawer_derived: None,
             older_cursor: None,
             loaded_limit: NOTIFICATION_LIST_LOAD_LIMIT,
             load: Load::Idle,
@@ -298,8 +317,6 @@ impl NotificationsPage {
             query: String::new(),
             filters_ready: false,
             filters_seen: ConfigSeen::new(&[TYPES_KEY, QUICK_KEY]),
-            render_count: RENDER_STEP,
-            visible_len: 0,
             loading_older: false,
             show_more_at: None,
             held: None,
@@ -344,6 +361,7 @@ impl NotificationsPage {
         let user = s.user_id.clone();
         if self.loaded_for.as_ref() != Some(&user) {
             self.source.clear();
+            self.source_changed();
             self.fingerprint.clear();
             self.older_cursor = None;
             self.expanded.clear();
@@ -485,6 +503,9 @@ impl NotificationsPage {
         let user = s.user_id.clone();
         let Some(backend) = s.backend.clone().filter(|_| s.ready() && !user.is_empty()) else {
             self.source.clear();
+            self.source_changed();
+            // The same rows must load again after signing back in.
+            self.fingerprint.clear();
             self.load = Load::Idle;
             self.detail = t("view.notifications.toast.no_current_user_session", cx).to_string();
             cx.notify();
@@ -525,6 +546,7 @@ impl NotificationsPage {
                             return;
                         }
                         page.source.clear();
+                        page.source_changed();
                         page.fingerprint.clear();
                         page.load = Load::Error;
                         page.detail = load_failure(other, cx);
@@ -623,7 +645,6 @@ impl NotificationsPage {
                         let mut next = page.source.clone();
                         next.extend(rows.into_iter().map(Rc::new));
                         page.set_source(next, cx);
-                        page.render_count += RENDER_STEP;
                     }
                     other => {
                         let text = load_failure(other, cx);
@@ -640,16 +661,22 @@ impl NotificationsPage {
         .detach();
     }
 
-    /// `showMore`.
-    fn show_more(&mut self, cx: &mut Context<Self>) {
-        if self.render_count < self.visible_len {
-            self.render_count += RENDER_STEP;
-            cx.notify();
+    /// Older rows once the end is near (`showMore`), once per shown length,
+    /// and only when the list scrolls.
+    fn load_near_end(&mut self, cx: &mut Context<Self>) {
+        if self.list.first_visible_index() == 0 && self.list.scroll_top() <= 0. {
             return;
         }
-        if self.older_cursor.is_some() && !self.loading_older {
-            self.load_older(cx);
+        let shown = self.derived.as_ref().map_or(0, |d| d.shown);
+        if self.older_cursor.is_none() || self.loading_older || self.show_more_at == Some(shown) {
+            return;
         }
+        self.show_more_at = Some(shown);
+        self.load_older(cx);
+    }
+
+    fn source_changed(&mut self) {
+        self.revision += 1;
     }
 
     /// `markRowsSeen` over the pending reads, then the store's row-derived
@@ -671,6 +698,7 @@ impl NotificationsPage {
             }
         }
         self.source = rows;
+        self.source_changed();
         self.can_mark_all = self.compute_can_mark_all(cx);
         cx.notify();
     }
@@ -714,6 +742,7 @@ impl NotificationsPage {
                 Rc::make_mut(row).seen = true;
             }
         }
+        self.source_changed();
         self.fingerprint = fingerprint_of(&self.source);
         self.can_mark_all = self.compute_can_mark_all(cx);
         cx.notify();
@@ -768,7 +797,6 @@ impl NotificationsPage {
     }
 
     fn reset_window(&mut self) {
-        self.render_count = RENDER_STEP;
         self.show_more_at = None;
     }
 
@@ -821,9 +849,22 @@ impl NotificationsPage {
         cx.notify();
     }
 
-    /// The rows the filters leave, the quick filter counts and the hold
-    /// (`useNotificationRows`' effect).
-    fn derive(&mut self) -> Shown {
+    /// The rows the filters leave, the quick filter counts, the hold
+    /// (`useNotificationRows`' effect) and the list's rows, worked out again
+    /// only when what they come from has changed.
+    fn derive(&mut self) -> Rc<Derived> {
+        let key = DeriveKey {
+            revision: self.revision,
+            types: self.active_types.clone(),
+            query: self.query.clone(),
+            quick: self.quick,
+            scrolled_away: self.scrolled_away,
+            has_older: self.older_cursor.is_some(),
+            expanded: self.expanded.clone(),
+        };
+        if let Some(derived) = self.derived.as_ref().filter(|d| d.key == key) {
+            return derived.clone();
+        }
         let typed: Vec<usize> = (0..self.source.len())
             .filter(|&i| model::matches_filters(&self.source[i], &self.active_types, &self.query))
             .collect();
@@ -832,29 +873,14 @@ impl NotificationsPage {
             .copied()
             .filter(|&i| model::matches_quick(&self.source[i], self.quick))
             .collect();
-        let key = self.filter_key();
+        let filters = self.filter_key();
         if !self.scrolled_away {
             self.held = None;
-        } else if self.held.as_ref().map(|h| h.key != key).unwrap_or(true) {
-            self.held = Some(Held {
-                key,
-                ids: next.iter().map(|&i| self.source[i].id.clone()).collect(),
-                newest: next
-                    .iter()
-                    .map(|&i| model::timestamp_ms(&self.source[i]))
-                    .max()
-                    .unwrap_or(i64::MIN),
-            });
+        } else if self.held.as_ref().map(|h| h.key != filters).unwrap_or(true) {
+            self.held = Some(Held::new(filters, &self.source, &next));
         }
-        let rows: Vec<usize> = match &self.held {
-            Some(held) => next
-                .iter()
-                .copied()
-                .filter(|&i| {
-                    held.ids.contains(&self.source[i].id)
-                        || model::timestamp_ms(&self.source[i]) < held.newest
-                })
-                .collect(),
+        let rows = match &self.held {
+            Some(held) => held.filter(&self.source, &next),
             None => next.clone(),
         };
         let count = |quick| {
@@ -863,11 +889,30 @@ impl NotificationsPage {
                 .filter(|&&i| model::matches_quick(&self.source[i], quick))
                 .count()
         };
-        Shown {
+        let entries = feed::feed_entries(&self.source, &rows, &key.expanded, key.has_older);
+        let owner = self.loaded_for.as_deref().unwrap_or_default();
+        self.list.set_rows(
+            entries.iter().map(FeedEntry::key).collect(),
+            format!("notifications:{owner}"),
+        );
+        let derived = Rc::new(Derived {
             counts: [typed.len(), count(Quick::Action), count(Quick::Unread)],
             pending: next.len() - rows.len(),
-            rows,
+            shown: rows.len(),
+            entries,
+            key,
+        });
+        self.derived = Some(derived.clone());
+        derived
+    }
+
+    /// Asks for the profiles and pictures the rows just drawn lack.
+    fn flush_lookups(&mut self, cx: &mut Context<Self>) {
+        let missing = std::mem::take(&mut *self.missing.borrow_mut());
+        if !missing.is_empty() {
+            self.fetch_profiles(missing, cx);
         }
+        self.fetch_media(cx);
     }
 }
 
@@ -875,7 +920,7 @@ impl NotificationsPage {
 
 impl NotificationsPage {
     /// `NotificationPageToolbar`.
-    fn toolbar(&self, shown: &Shown, cx: &mut Context<Self>) -> AnyElement {
+    fn toolbar(&self, shown: &Derived, cx: &mut Context<Self>) -> AnyElement {
         let page = cx.entity().downgrade();
         let counts = shown.counts;
         let options = [
@@ -1029,56 +1074,21 @@ impl NotificationsPage {
         .into_any_element()
     }
 
-    /// `NotificationFeed`: the day sections of rows and groups.
-    fn feed(&mut self, shown: &Shown, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = theme(cx).palette().clone();
-        let page = cx.entity().downgrade();
-        let muted = p.get("muted-foreground");
-        let surface = p.get("vrcx-0-main-content-surface");
-
-        // The scroll position: scrolled away holds new rows back, near the
-        // end asks for more.
-        let offset = -css(self.scroll.offset().y);
-        let max = css(self.scroll.max_offset().y);
-        let scrolled_away = offset > 8.;
-        self.scrolled_away = scrolled_away;
-        self.visible_len = shown.rows.len();
-        let has_more = self.render_count < shown.rows.len() || self.older_cursor.is_some();
-        if max > 0.
-            && has_more
-            && !self.loading_older
-            && max - offset < SHOW_MORE_THRESHOLD
-            && self.show_more_at != Some(self.render_count.min(shown.rows.len()))
-        {
-            self.show_more_at = Some(self.render_count.min(shown.rows.len()));
-            self.show_more(cx);
-        }
-        let visible: Vec<usize> = shown.rows.iter().copied().take(self.render_count).collect();
-
-        // Day sections (`groupByDay`).
-        let now = vrcx_0_native_kit::dates::now_ms();
-        let (today, yesterday) = (local_day_key(now), local_day_key(now - 86_400_000));
-        let prefs = date_prefs(self.session.read(cx));
-        let mut days: Vec<(String, i64, Vec<usize>)> = Vec::new();
-        for &ix in &visible {
-            let ts = model::timestamp_ms(&self.source[ix]);
-            let key = local_day_key(ts);
-            match days.last_mut() {
-                Some((k, _, rows)) if *k == key => rows.push(ix),
-                _ => days.push((key, ts, vec![ix])),
-            }
-        }
-
-        let mut children: Vec<AnyElement> = Vec::new();
-        for (key, ts, indexes) in &days {
-            let label = if *key == today {
-                t("view.notification.feed.today", cx).to_string()
-            } else if *key == yesterday {
-                t("view.notification.feed.yesterday", cx).to_string()
-            } else {
-                format_date_filter(*ts, DateFilter::Date, &prefs)
-            };
-            children.push(
+    /// One row of the list.
+    fn feed_entry(&mut self, entry: &FeedEntry, cx: &mut Context<Self>) -> AnyElement {
+        match entry {
+            FeedEntry::Day { ts, .. } => {
+                let now = vrcx_0_native_kit::dates::now_ms();
+                let day = local_day_key(*ts);
+                let label = if day == local_day_key(now) {
+                    t("view.notification.feed.today", cx).to_string()
+                } else if day == local_day_key(now - 86_400_000) {
+                    t("view.notification.feed.yesterday", cx).to_string()
+                } else {
+                    let prefs = date_prefs(self.session.read(cx));
+                    format_date_filter(*ts, DateFilter::Date, &prefs)
+                };
+                let muted = theme(cx).palette().get("muted-foreground");
                 div()
                     .px(px(8.))
                     .pt(px(20.))
@@ -1087,31 +1097,33 @@ impl NotificationsPage {
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(muted.opacity(0.7))
                     .child(label)
-                    .into_any_element(),
-            );
-            for fold in model::fold(&self.source, indexes) {
-                match fold {
-                    Fold::Single(ix) => {
-                        let row = self.source[ix].clone();
-                        children.push(self.render_row(&row, false, cx));
-                    }
-                    Fold::Group { run_key, items } => {
-                        let rows: Vec<Rc<Row>> =
-                            items.iter().map(|&i| self.source[i].clone()).collect();
-                        let open = self.expanded.contains(&run_key);
-                        children.push(self.render_group_summary(&rows, &run_key, open, cx));
-                        if open {
-                            children.push(self.render_group_branch(&rows, cx));
-                        }
-                    }
-                }
+                    .into_any_element()
             }
-        }
-        if days.is_empty() {
-            children.push(self.empty(cx));
-        } else if has_more {
-            let page = page.clone();
-            children.push(
+            FeedEntry::Single { ix, .. } => match self.source.get(*ix).cloned() {
+                Some(row) => self.render_row(&row, false, cx),
+                None => div().into_any_element(),
+            },
+            FeedEntry::Summary {
+                run_key,
+                items,
+                open,
+                ..
+            } => {
+                let rows: Vec<Rc<Row>> = items
+                    .iter()
+                    .filter_map(|&i| self.source.get(i).cloned())
+                    .collect();
+                if rows.is_empty() {
+                    return div().into_any_element();
+                }
+                self.render_group_summary(&rows, run_key, *open, cx)
+            }
+            FeedEntry::Branch { ix, last, .. } => match self.source.get(*ix).cloned() {
+                Some(row) => self.render_branch_row(&row, *last, cx),
+                None => div().into_any_element(),
+            },
+            FeedEntry::More => {
+                let page = cx.entity().downgrade();
                 div()
                     .flex()
                     .justify_center()
@@ -1121,60 +1133,56 @@ impl NotificationsPage {
                             .variant(ButtonVariant::Ghost)
                             .loading(self.loading_older)
                             .on_click(move |_, _, cx| {
-                                let _ = page.update(cx, |p, cx| p.show_more(cx));
+                                let _ = page.update(cx, |p, cx| p.load_older(cx));
                             }),
                     )
-                    .into_any_element(),
-            );
+                    .into_any_element()
+            }
         }
+    }
 
-        let handle = self.scroll.clone();
-        let thumb = p.get("border");
-        let scroller = div()
-            .relative()
-            .size_full()
-            .child(
-                div()
-                    .id("notif-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .track_scroll(&handle)
-                    .px(px(8.))
-                    .pb(px(8.))
-                    .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                    .children(children),
-            )
-            .child(smooth_wheel(
-                "notif-smooth",
-                ScrollTarget::Handle(handle.clone()),
-                window,
-                cx,
-            ))
-            .child(
-                div().absolute().inset_0().child(
-                    Scrollbar::new(&handle)
-                        .axis(ScrollbarAxis::Vertical)
-                        .id("notif-bar")
-                        .mode(ScrollbarMode::Always)
-                        .viewport_from_layout()
-                        .styles(|s| {
-                            let t = move |t: gpui_component::scroll::ScrollbarThumbStyle| {
-                                t.bg(thumb).width(px(7.)).inset(px(1.)).radius(px(3.5))
-                            };
-                            s.track(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .track_hover(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .track_active(|t| t.bg(gpui::transparent_black()).width(px(10.)))
-                                .thumb(t)
-                                .thumb_hover(t)
-                                .thumb_active(t)
-                        }),
-                ),
-            );
+    /// `NotificationFeed`: the day sections of rows and groups.
+    fn feed(&mut self, shown: &Rc<Derived>, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let page = cx.entity().downgrade();
+        let muted = p.get("muted-foreground");
+        let surface = p.get("vrcx-0-main-content-surface");
+
+        let scroller = if shown.entries.is_empty() {
+            div()
+                .size_full()
+                .px(px(8.))
+                .pb(px(8.))
+                .child(self.empty(cx))
+                .into_any_element()
+        } else {
+            let (entity, derived) = (cx.entity(), shown.clone());
+            SidebarList::new("notif-list", &self.list, move |ix, window, cx| {
+                let Some(entry) = derived.entries.get(ix) else {
+                    return div().into_any_element();
+                };
+                if ix + NEAR_END_ROWS >= derived.entries.len() {
+                    // The list is being laid out: look at its scroll after.
+                    let page = entity.downgrade();
+                    window.defer(cx, move |_, cx| {
+                        let _ = page.update(cx, |p, cx| p.load_near_end(cx));
+                    });
+                }
+                // The list draws its rows after the page's own render.
+                entity.update(cx, |page, cx| {
+                    let el = page.feed_entry(entry, cx);
+                    page.flush_lookups(cx);
+                    el
+                })
+            })
+            .padding(0., 8., 8.)
+            .into_any_element()
+        };
 
         // `pendingCount`: the pill that scrolls back up and shows the rows
         // that arrived meanwhile.
         let pill = (shown.pending > 0).then(|| {
-            let handle = self.scroll.clone();
+            let list = self.list.clone();
             let page = page.clone();
             div()
                 .absolute()
@@ -1196,10 +1204,11 @@ impl NotificationsPage {
                     .size(ButtonSize::Sm)
                     .icon("arrow-up-to-line")
                     .on_click(move |_, _, cx| {
-                        handle.set_offset(gpui::point(px(0.), px(0.)));
+                        list.scroll_to_start();
                         let _ = page.update(cx, |p, cx| {
                             p.scrolled_away = false;
                             p.held = None;
+                            p.derived = None;
                             cx.notify();
                         });
                     }),
@@ -1245,7 +1254,7 @@ impl NotificationsPage {
 }
 
 impl gpui::Render for NotificationsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.last_render = Instant::now();
         self.sync_revision(cx);
         if self.filters_seen.changed() && self.filters_ready {
@@ -1253,18 +1262,95 @@ impl gpui::Render for NotificationsPage {
         }
         self.missing.borrow_mut().clear();
         self.media.begin_frame();
+        // Scrolled away from the top holds new rows back.
+        self.scrolled_away = self.list.first_visible_index() > 0 || self.list.scroll_top() > 8.;
         let shown = self.derive();
         let toolbar = self.toolbar(&shown, cx);
-        let body = self.feed(&shown, window, cx);
-        let missing = std::mem::take(&mut *self.missing.borrow_mut());
-        if !missing.is_empty() {
-            self.fetch_profiles(missing, cx);
-        }
-        self.fetch_media(cx);
+        let body = self.feed(&shown, cx);
         page_scaffold(false)
             .pb_0()
             .track_focus(&self.focus)
             .child(toolbar)
             .child(page_body().child(body))
+    }
+}
+
+/// The page drawn in a window with made-up notifications.
+#[cfg(test)]
+mod page_tests {
+    use gpui::{point, px, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext};
+
+    use super::feed::tests::{row, NOON};
+    use super::*;
+
+    fn frames(cx: &mut VisualTestContext) {
+        for _ in 0..4 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_list_scrolls_settles_and_holds_new_rows(cx: &mut TestAppContext) {
+        cx.update(|cx| vrcx_0_native_kit::init(vrcx_0_native_kit::theme::Mode::Dark, cx));
+        let session = cx.new(|_| Session::default());
+        let (page, cx) =
+            cx.add_window_view(|window, cx| NotificationsPage::new(session, window, cx));
+        // A page that keeps changing itself redraws for ever.
+        let mut changes = 0;
+        let _watch = cx.update(|_, cx| {
+            cx.observe(&page, move |_, _| {
+                changes += 1;
+                assert!(changes < 200, "the page keeps drawing");
+            })
+        });
+        let mut rows = vec![row("g1", NOON, Some("g")), row("g2", NOON - 1, Some("g"))];
+        rows.extend((0..500).map(|i| row(&format!("n{i}"), NOON - 1000 * (i + 1), None)));
+        page.update(cx, |page, cx| page.set_source(rows.clone(), cx));
+        frames(cx);
+        page.read_with(cx, |page, _| {
+            let shown = page.derived.as_ref().expect("drawn");
+            assert_eq!((shown.shown, shown.pending), (502, 0));
+            assert!(matches!(
+                &shown.entries[1],
+                FeedEntry::Summary { open: false, .. }
+            ));
+            assert_eq!(page.list.first_visible_index(), 0);
+        });
+
+        page.update(cx, |page, cx| {
+            page.expanded.insert("g:g1".into());
+            cx.notify();
+        });
+        frames(cx);
+        page.read_with(cx, |page, _| {
+            let shown = page.derived.as_ref().unwrap();
+            assert!(matches!(
+                shown.entries[3],
+                FeedEntry::Branch { last: true, .. }
+            ));
+        });
+
+        cx.simulate_event(ScrollEvent {
+            position: point(px(300.), px(400.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-3000.))),
+            ..Default::default()
+        });
+        frames(cx);
+        let top = page.read_with(cx, |page, _| page.list.first_visible_index());
+        assert!(top > 5, "scrolled to {top}");
+
+        // A new row waits behind the pill and nothing moves.
+        rows.insert(0, row("new", NOON + 1000, None));
+        page.update(cx, |page, cx| page.set_source(rows, cx));
+        frames(cx);
+        page.read_with(cx, |page, _| {
+            let shown = page.derived.as_ref().unwrap();
+            assert_eq!((shown.shown, shown.pending), (502, 1));
+            assert_eq!(page.list.first_visible_index(), top);
+        });
     }
 }

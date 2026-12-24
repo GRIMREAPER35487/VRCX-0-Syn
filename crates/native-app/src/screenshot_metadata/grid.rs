@@ -287,7 +287,13 @@ impl ScreenshotMetadataPage {
             GridKind::Results => self.search_sel.set.clone(),
         };
         let favorites = self.favorite_paths.clone();
-        let paths: Rc<Vec<String>> = Rc::new(images.iter().map(|i| i.path.clone()).collect());
+        // `keys` is `images`' paths, unless a search row has no image.
+        let keys = self.keys(kind);
+        let paths = if keys.iter().eq(images.iter().map(|i| &i.path)) {
+            keys
+        } else {
+            Rc::new(images.iter().map(|i| i.path.clone()).collect())
+        };
         // The external folders whose screenshots get the badge: in the
         // gallery only the loaded lists (timeline, favorites) mix folders.
         let external = match kind {

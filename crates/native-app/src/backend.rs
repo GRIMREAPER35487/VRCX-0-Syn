@@ -3,7 +3,7 @@
 //! and auto-login, with runtime events sent to the UI over a channel.
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -82,10 +82,14 @@ impl Backend {
             task_executor: executor,
         })
         .map_err(|e| format!("runtime: {e}"))?;
+        let host = Arc::new(host);
 
         let (tx, rx) = mpsc::unbounded_channel();
         host.set_runtime_event_sink(ChannelSink(tx));
-        host.set_runtime_host_actions(NativeHostActions);
+        host.set_runtime_host_actions(NativeHostActions {
+            host: Arc::downgrade(&host),
+            runtime: handle.clone(),
+        });
         host.set_notification_desktop_notifier(Arc::new(
             crate::platform::desktop_notifier::NativeDesktopNotifier,
         ));
@@ -93,7 +97,6 @@ impl Backend {
         host.start_data_services();
         host.start_game_services();
         host.start_desktop_services();
-        let host = Arc::new(host);
         // The installer exits the process: stop the runtime first, as
         // `Backend::shutdown` does on a normal quit.
         let (hook_host, hook_runtime) = (host.clone(), handle.clone());
@@ -250,7 +253,11 @@ impl RuntimeEventSink for ChannelSink {
 }
 
 /// Tray and window actions the runtime asks for, forwarded to `platform`.
-struct NativeHostActions;
+struct NativeHostActions {
+    /// Weak: the host owns these actions.
+    host: Weak<DesktopRuntimeHostState>,
+    runtime: tokio::runtime::Handle,
+}
 
 impl RuntimeHostActions for NativeHostActions {
     fn focus_main_window(&self) {
@@ -261,6 +268,9 @@ impl RuntimeHostActions for NativeHostActions {
     }
     fn vrchat_auth_failed(&self, failure: &RuntimeVrchatAuthFailurePayload) {
         tracing::warn!(?failure, "VRChat authentication failed");
+        if let Some(host) = self.host.upgrade() {
+            crate::platform::auth_failure::handle(&host, &self.runtime, failure);
+        }
     }
     fn refresh_tray_menu(&self) {
         crate::platform::request_tray_refresh();

@@ -2,6 +2,8 @@
 //! track it: auto-login at start, then the runtime's
 //! `authenticatedRuntimePhase` snapshots (friend and favorites baselines).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gpui::{prelude::*, App, Context, Entity, SharedString, WindowAppearance};
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -283,10 +285,25 @@ fn debug_logging_alert(cx: &mut App) {
         description: t("message.gamelog.debug_logging_description", cx).to_string(),
         ..Default::default()
     };
-    if let Some(handle) = cx.active_window() {
-        let _ = handle.update(cx, |_, window, cx| {
-            crate::entity::modal::confirm(options, |_, _, _| {}, window, cx);
-        });
+    // The main window, in front or not: VRChat usually is.
+    let shown = crate::platform::main_window::current(cx).is_some_and(|handle| {
+        handle
+            .update(cx, |_, window, cx| {
+                crate::entity::modal::confirm(options, |_, _, _| {}, window, cx);
+            })
+            .is_ok()
+    });
+    DEBUG_LOGGING_ALERT_PENDING.store(!shown, Ordering::Release);
+}
+
+/// The alert came while background mode had no window.
+static DEBUG_LOGGING_ALERT_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Shows [`debug_logging_alert`] in a main window that was just built, if it
+/// came while there was none.
+pub fn show_pending_debug_logging_alert(cx: &mut App) {
+    if DEBUG_LOGGING_ALERT_PENDING.swap(false, Ordering::AcqRel) {
+        debug_logging_alert(cx);
     }
 }
 

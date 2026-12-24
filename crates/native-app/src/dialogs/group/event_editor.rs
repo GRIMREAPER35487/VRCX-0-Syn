@@ -176,11 +176,9 @@ pub(super) fn delete_event(
 
 /// Closes the editor from a task.
 fn close_editor(cx: &mut App) {
-    if let Some(window) = cx.active_window() {
-        let _ = window.update(cx, |_, window, cx| {
-            super::super::host::close(DIALOG_ID, window, cx)
-        });
-    }
+    crate::dialogs::system::with_window(cx, |window, cx| {
+        super::super::host::close(DIALOG_ID, window, cx)
+    });
 }
 
 pub(super) struct EventEditor {

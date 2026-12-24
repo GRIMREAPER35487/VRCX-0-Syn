@@ -18,6 +18,9 @@ const PROFILE_DATABASE_FILE: &str = "VRCX-0.sqlite3";
 const PROFILE_CONFIG_FILE: &str = "VRCX-0.json";
 const METADATA_CACHE_FILE: &str = "metadataCache.db";
 const SCREENSHOT_THUMBS_DIRECTORY: &str = "ScreenshotThumbs";
+/// The screenshot backfill's record of what each photo was before it was
+/// written, kept in the app data folder.
+pub const SCREENSHOT_BACKFILL_UNDO_LOG_FILE: &str = "screenshot-backfill-undo.jsonl";
 const PURE_CACHE_ENTRIES: [&str; 5] = [
     "ImageCache",
     "ws-events.jsonl",
@@ -55,6 +58,7 @@ pub fn data_dir_migration_required_bytes(source_dir: &Path) -> Result<u64> {
         source_dir.join(format!("{METADATA_CACHE_FILE}-wal")),
         source_dir.join(format!("{METADATA_CACHE_FILE}-shm")),
         source_dir.join(SCREENSHOT_THUMBS_DIRECTORY),
+        source_dir.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE),
     ] {
         total = total
             .checked_add(path_size(&path)?)
@@ -255,6 +259,7 @@ pub fn cleanup_migrated_data(
         freed_bytes: 0,
         skipped: Vec::new(),
     };
+    remove_carried_over_undo_log(&old_dir, current_dir, &mut report);
     remove_cleanup_manifest(&old_dir, &mut report)?;
     if let Some(replaced_dir) = pending.replaced_dir.as_deref() {
         remove_replaced_directory(Path::new(replaced_dir), current_dir, &mut report);
@@ -365,6 +370,7 @@ fn move_existing_profile_to_replaced_directory(target_dir: &Path) -> Result<Opti
         "metadataCache.db-wal",
         "metadataCache.db-shm",
         SCREENSHOT_THUMBS_DIRECTORY,
+        SCREENSHOT_BACKFILL_UNDO_LOG_FILE,
     ] {
         let path = target_dir.join(name);
         if path.exists() {
@@ -394,6 +400,11 @@ fn move_existing_profile_to_replaced_directory(target_dir: &Path) -> Result<Opti
 }
 
 fn copy_gallery_data(source_dir: &Path, target_dir: &Path) -> Result<()> {
+    // First: unlike the caches below, it cannot be rebuilt.
+    copy_optional_file(
+        &source_dir.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE),
+        &target_dir.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE),
+    )?;
     for name in [
         METADATA_CACHE_FILE,
         "metadataCache.db-wal",
@@ -512,6 +523,25 @@ fn remove_cleanup_manifest(old_dir: &Path, report: &mut DataDirCleanupReport) ->
         }
     }
     sync_directory_durable(old_dir)
+}
+
+/// The old folder's undo log goes only when the current one starts with all
+/// of it: it may be the only record of what those photos were.
+fn remove_carried_over_undo_log(
+    old_dir: &Path,
+    current_dir: &Path,
+    report: &mut DataDirCleanupReport,
+) {
+    let old = old_dir.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE);
+    let (Ok(before), Ok(now)) = (
+        fs::read(&old),
+        fs::read(current_dir.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE)),
+    ) else {
+        return;
+    };
+    if now.starts_with(&before) {
+        remove_for_cleanup(&old, report);
+    }
 }
 
 fn remove_replaced_directory(path: &Path, current_dir: &Path, report: &mut DataDirCleanupReport) {

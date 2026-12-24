@@ -353,7 +353,12 @@ impl GroupModerationPage {
                 let body = body.clone();
                 window.on_mouse_event(move |ev: &MouseMoveEvent, _, _, cx| {
                     let _ = moved.update(cx, |page, cx| {
-                        if let Some((start, width)) = page.rail_drag {
+                        // Released outside the window: no mouse up arrives.
+                        if ev.pressed_button != Some(MouseButton::Left) {
+                            if page.rail_drag.take().is_some() {
+                                cx.notify();
+                            }
+                        } else if let Some((start, width)) = page.rail_drag {
                             let next = width + css(ev.position.x) - start;
                             page.rail_width = Self::clamped_rail_width(next, body.get());
                             cx.notify();

@@ -73,10 +73,11 @@ pub(crate) fn alert(
     );
 }
 
-/// Runs `f` on the active window, for a task that has only `cx`.
+/// Runs `f` on the main window (in front or not), for a task that has only
+/// `cx`.
 pub(crate) fn with_window(cx: &mut App, f: impl FnOnce(&mut Window, &mut App)) {
-    let Some(handle) = cx
-        .active_window()
+    let Some(handle) = crate::platform::main_window::current(cx)
+        .or_else(|| cx.active_window())
         .or_else(|| cx.windows().into_iter().next())
     else {
         return;

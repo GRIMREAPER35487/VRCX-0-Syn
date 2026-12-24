@@ -65,6 +65,8 @@ use crate::entity::hover_card::AppSession;
 pub(super) use crate::entity::json::{response_json, s, strings};
 use crate::revisions::{Seen, Topic};
 use crate::session::Session;
+/// The windowed tile grid and cache the user dialog's Mutual tab shares.
+pub(crate) use members_tab::{cached, windowed_grid};
 
 /// The group dialog's id on the dialog stack. A newer `openGroupDialog`
 /// replaces the open one (the web keeps a breadcrumb trail).

@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use gpui::{Context, Window};
 use vrcx_0_contracts::friend_log::FriendLogHistoryQueryInput;
-use vrcx_0_core::screenshots::{ScreenshotFacet, ScreenshotFilter, ScreenshotLibraryImage};
+use vrcx_0_core::screenshots::{ScreenshotFilter, ScreenshotLibraryImage};
 use vrcx_0_native_kit::i18n::{t, t_with};
 
+use super::gallery::{albums_changed, AlbumSection};
 use super::values::{
-    self, resolve_gallery_folder, sort_grid_images, FAVORITES_FOLDER, PEOPLE_FOLDER,
-    TIMELINE_FOLDER,
+    self, resolve_gallery_folder, sort_grid_images, FAVORITES_FOLDER, TIMELINE_FOLDER,
 };
 use super::ScreenshotMetadataPage;
 use crate::entity::modal::{confirm, Confirm};
@@ -413,6 +413,7 @@ impl ScreenshotMetadataPage {
                 if let Some(worlds) = worlds {
                     page.world_facets = worlds;
                 }
+                albums_changed();
                 cx.notify();
             },
         );
@@ -438,22 +439,20 @@ impl ScreenshotMetadataPage {
             },
             |page, rows, cx| {
                 page.unfriended = rows.into_iter().map(|r| r.user_id).collect();
+                albums_changed();
                 cx.notify();
             },
         );
     }
 
-    /// `useScreenshotPeopleSections`: friends, former friends and others.
-    pub(super) fn people_sections(&self, cx: &gpui::App) -> Vec<(String, Vec<ScreenshotFacet>)> {
-        if self.selected_folder != PEOPLE_FOLDER {
-            return Vec::new();
-        }
+    /// `useScreenshotPeopleSections`: friends, former friends and others, as
+    /// indices into `people_facets`.
+    pub(super) fn people_sections(&self, cx: &gpui::App) -> Vec<AlbumSection> {
         let session = self.session.read(cx);
-        let friends: HashSet<String> = session.roster.friends.keys().cloned().collect();
         let [friend, former, others] = values::group_people(
             &self.people_facets,
             session.user_id.as_ref(),
-            &friends,
+            |id| session.roster.friends.contains_key(id),
             &self.unfriended,
         );
         [
@@ -466,7 +465,10 @@ impl ScreenshotMetadataPage {
         ]
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
-        .map(|(key, items)| (t(key, cx).to_string(), items))
+        .map(|(key, items)| AlbumSection {
+            label: t(key, cx),
+            items,
+        })
         .collect()
     }
 }

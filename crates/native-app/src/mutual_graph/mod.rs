@@ -123,6 +123,15 @@ struct LayoutKeyed {
     spacing: u32,
 }
 
+/// What the exclude picker's options are built from.
+#[derive(PartialEq)]
+struct ExcludeKey {
+    snapshot: u64,
+    roster: u64,
+    endpoint: String,
+    user_id: String,
+}
+
 pub struct MutualGraphPage {
     session: Entity<Session>,
     user_id: String,
@@ -131,6 +140,10 @@ pub struct MutualGraphPage {
     enabling_sharing: bool,
     // The snapshot.
     snapshot: Snapshot,
+    /// Bumped whenever `snapshot` is replaced.
+    snapshot_revision: u64,
+    /// The exclude picker's options, kept between frames.
+    exclude_cache: Option<(ExcludeKey, Rc<Vec<PickerOption>>)>,
     status: SnapshotStatus,
     detail: String,
     load_generation: u64,
@@ -209,6 +222,8 @@ impl MutualGraphPage {
             sharing_off: false,
             enabling_sharing: false,
             snapshot: Snapshot::default(),
+            snapshot_revision: 0,
+            exclude_cache: None,
             status: SnapshotStatus::Idle,
             detail: String::new(),
             load_generation: 0,
@@ -365,6 +380,7 @@ impl MutualGraphPage {
             if owner.is_empty() {
                 self.status = SnapshotStatus::Idle;
                 self.snapshot = Snapshot::default();
+                self.snapshot_revision += 1;
                 self.refresh_graph(cx);
             }
             return;
@@ -384,11 +400,13 @@ impl MutualGraphPage {
                 match result {
                     Ok(output) => {
                         page.snapshot = Snapshot::from_output(&output);
+                        page.snapshot_revision += 1;
                         page.status = SnapshotStatus::Ready;
                         page.detail.clear();
                     }
                     Err(error) => {
                         page.snapshot = Snapshot::default();
+                        page.snapshot_revision += 1;
                         page.status = SnapshotStatus::Error;
                         page.detail = error;
                     }
@@ -637,8 +655,19 @@ impl MutualGraphPage {
     }
 
     /// `buildMutualFriendExcludePickerOptions`.
-    fn exclude_options(&self, cx: &App) -> Vec<PickerOption> {
+    fn exclude_options(&mut self, cx: &App) -> Rc<Vec<PickerOption>> {
         let s = self.session.read(cx);
+        let key = ExcludeKey {
+            snapshot: self.snapshot_revision,
+            roster: s.roster_revision,
+            endpoint: s.endpoint.clone(),
+            user_id: self.user_id.clone(),
+        };
+        if let Some((built_for, options)) = &self.exclude_cache {
+            if *built_for == key {
+                return options.clone();
+            }
+        }
         let friends: HashMap<String, FriendInfo> = s
             .roster
             .friends
@@ -654,7 +683,14 @@ impl MutualGraphPage {
                 )
             })
             .collect();
-        build_exclude_picker_options(&self.snapshot, &friends, &self.user_id, locale_compare)
+        let options = Rc::new(build_exclude_picker_options(
+            &self.snapshot,
+            &friends,
+            &self.user_id,
+            locale_compare,
+        ));
+        self.exclude_cache = Some((key, options.clone()));
+        options
     }
 
     // ------------------------------------------------------------ Fetching

@@ -116,5 +116,8 @@ pub fn ensure(cx: &mut App) -> Option<AnyWindowHandle> {
     DESTROYED.store(false, Ordering::Release);
     super::window_control::register_again(handle, cx);
     super::sidebar_mode::set_window(handle, cx);
+    // What was shown while there was no window went nowhere.
+    super::app_update::show_toast_again(cx);
+    crate::session::show_pending_debug_logging_alert(cx);
     Some(handle)
 }

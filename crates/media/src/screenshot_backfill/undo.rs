@@ -60,12 +60,17 @@ impl Original {
         (checksum(&original) == self.sha256).then_some(original)
     }
 
+    /// Whether the file at `path` is this original, byte for byte.
+    pub fn is_in_place(&self, path: &Path) -> io::Result<bool> {
+        Ok(checksum(&fs::read(path)?) == self.sha256)
+    }
+
     /// Restores the photo and keeps its file times. An original still in
-    /// place is left alone; a photo changed since is refused.
-    pub fn restore(&self, path: &Path) -> io::Result<()> {
+    /// place is left alone (`false`); a photo changed since is refused.
+    pub fn restore(&self, path: &Path) -> io::Result<bool> {
         let bytes = fs::read(path)?;
         if checksum(&bytes) == self.sha256 {
-            return Ok(());
+            return Ok(false);
         }
         let original = self.rebuild(&bytes).ok_or_else(changed)?;
         let stat = path.metadata()?;
@@ -85,7 +90,7 @@ impl Original {
         if result.is_err() {
             let _ = fs::remove_file(temp);
         }
-        result
+        result.map(|()| true)
     }
 }
 

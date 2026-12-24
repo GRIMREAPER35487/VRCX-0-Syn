@@ -1221,6 +1221,7 @@ impl FavoritesPage {
         };
         let Some(backend) = backend else { return };
         cx.spawn(async move |this, cx| {
+            let cleared_for = user_id.clone();
             let result = backend
                 .call(move |h| {
                     h.local_data()
@@ -1231,11 +1232,16 @@ impl FavoritesPage {
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = this.update(cx, |page, cx| match result {
                 Ok(()) => {
-                    page.data.avatar_history.clear();
-                    if page.source == Source::History {
-                        page.group_key.clear();
+                    // Not another user's history, if the account changed.
+                    if page.history_is_for(&cleared_for) {
+                        // A load in flight may have read the old entries.
+                        page.drop_history_loads();
+                        page.data.avatar_history.clear();
+                        if page.source == Source::History {
+                            page.group_key.clear();
+                        }
+                        page.rebuild(cx);
                     }
-                    page.rebuild(cx);
                     toast(
                         ToastKind::Success,
                         t("view.favorite.success.avatar_history_cleared", cx),

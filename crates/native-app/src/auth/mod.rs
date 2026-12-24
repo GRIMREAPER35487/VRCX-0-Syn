@@ -354,6 +354,14 @@ impl Render for AuthGate {
         crate::shell::apply_display_prefs(&self.session, window, cx);
         let ready = self.session.read(cx).ready();
         if self.on_login != Some(!ready) {
+            if self.on_login == Some(false) {
+                // Signed out: nothing of that account stays open over the
+                // login page, or into the next account.
+                window.defer(cx, |window, cx| {
+                    crate::entity::modal::dismiss_all(window, cx);
+                    crate::dialogs::host::close_all(window, cx);
+                });
+            }
             self.on_login = Some(!ready);
             if ready {
                 cx.defer(crate::platform::sidebar_mode::restore_after_login);

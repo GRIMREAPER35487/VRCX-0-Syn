@@ -291,6 +291,7 @@ impl GalleryPage {
                         Ok(json) => {
                             match uploaded_record(&json) {
                                 Some(record) => {
+                                    page.list_requests[tab.index()].rows_changed();
                                     prepend_unique(&mut page.assets[tab.index()], record);
                                 }
                                 None => page.refresh_tab(tab, cx),

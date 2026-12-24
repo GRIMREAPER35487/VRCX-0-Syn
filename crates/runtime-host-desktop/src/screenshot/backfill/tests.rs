@@ -112,6 +112,29 @@ fn screenshot_backfill_scopes_history_and_isolates_failures() -> Result<()> {
     assert_eq!(fs::read(&good)?, before);
     assert!(!log.exists());
     assert_eq!(undo::restore(&log, |_, _| {})?, Default::default());
+
+    // A write that fails leaves no entry for the untouched photo.
+    let preview = plan(false, false, &|_, _| {})?.unwrap();
+    assert_eq!(preview.report.eligible, 2);
+    let stale = preview.files[0].0.clone();
+    let untouched = fs::read(&stale)?;
+    fs::File::options()
+        .write(true)
+        .open(&stale)?
+        .set_modified(std::time::SystemTime::UNIX_EPOCH)?;
+    let result = preview.execute(&AtomicBool::new(false), |_| {});
+    assert_eq!((result.failed, result.written), (1, 1));
+    assert_eq!(fs::read(&stale)?, untouched);
+    assert_eq!(fs::read_to_string(&log)?.lines().count(), 1);
+    let restored = undo::restore(&log, |_, _| {})?;
+    assert_eq!((restored.restored, restored.failed), (1, 0));
+
+    // An entry whose write never happened is dropped, not counted.
+    let preview = plan(false, false, &|_, _| {})?.unwrap();
+    let (path, candidate, _) = &preview.files[0];
+    undo::record(&log, path, candidate)?;
+    assert_eq!(undo::restore(&log, |_, _| {})?, Default::default());
+    assert!(!log.exists());
     drop(store);
     drop(db);
     let _ = fs::remove_dir_all(dir);

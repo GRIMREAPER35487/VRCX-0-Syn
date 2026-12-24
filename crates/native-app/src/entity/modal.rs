@@ -223,6 +223,15 @@ fn finish_prompt(host: &Entity<Modals>, ok: bool, window: &mut Window, cx: &mut 
     }
 }
 
+/// Resolves the open confirm and prompt as cancelled (signing out).
+pub fn dismiss_all(window: &mut Window, cx: &mut App) {
+    let Some(host) = cx.try_global::<ModalHost>().map(|h| h.0.clone()) else {
+        return;
+    };
+    finish_confirm(&host, ConfirmChoice::Cancel, window, cx);
+    finish_prompt(&host, false, window, cx);
+}
+
 /// A caller's button text, or the dialog's default translation.
 fn button_text(custom: &str, key: &str, cx: &App) -> SharedString {
     if custom.is_empty() {

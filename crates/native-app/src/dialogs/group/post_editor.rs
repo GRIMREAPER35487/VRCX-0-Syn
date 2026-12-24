@@ -285,11 +285,9 @@ impl PostEditor {
                 match result {
                     Ok(()) => {
                         let group = d.group.clone();
-                        if let Some(window) = cx.active_window() {
-                            let _ = window.update(cx, |_, window, cx| {
-                                super::super::host::close(DIALOG_ID, window, cx)
-                            });
-                        }
+                        crate::dialogs::system::with_window(cx, |window, cx| {
+                            super::super::host::close(DIALOG_ID, window, cx)
+                        });
                         // `loadTab('posts', { force })`, then `onPostsSaved`
                         // (the posts tab).
                         group.update(cx, |g, cx| {

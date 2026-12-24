@@ -130,7 +130,8 @@ pub(super) fn info_tab(
     let mut personal = EntityInfoGrid::new("avatar-dialog-personal").item(
         GridSpan::Full,
         entity_memo_textarea(
-            "avatar-dialog-memo",
+            // Its own field per avatar: a draft is never another's.
+            SharedString::from(format!("avatar-dialog-memo-{}", d.avatar_id)),
             t("dialog.avatar.info.memo", cx),
             &d.memo,
             &t("dialog.avatar.info.memo_placeholder", cx),

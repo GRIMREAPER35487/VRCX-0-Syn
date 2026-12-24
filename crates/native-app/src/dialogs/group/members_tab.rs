@@ -5,17 +5,24 @@
 //! `GroupListState`, over `useGroupDialogMembers` (`useGroupMemberPages`,
 //! the staff-role pages, the debounced search) and `useFriendMemberIds`.
 //!
+//! The merged and bucketed rows are cached ([`ViewKey`]), and the tile grids
+//! ([`windowed_grid`]) draw only the rows near the viewport.
+//!
 //! Export (`exportMembers`) writes the rows to a JSON file picked with the
 //! platform's save dialog. The web's `IntersectionObserver` on the footer
 //! is a check of the footer's bounds against the scroll area's clip in
 //! prepaint.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    canvas, div, prelude::*, AnyElement, App, Context, ElementId, Entity, SharedString,
-    Subscription, Window,
+    canvas, div, point, prelude::*, relative, size, AnyElement, App, AvailableSpace, Bounds,
+    Context, Element, ElementId, Entity, GlobalElementId, InspectorElementId, LayoutId, Pixels,
+    SharedString, Style, Subscription, Window,
 };
 use gpui_component::input::InputEvent;
 use serde_json::{json, Value};
@@ -29,7 +36,7 @@ use vrcx_0_native_kit::page::{
     toolbar_overflow_menu, toolbar_refresh_button, toolbar_search_state, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
-use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::scale::{css, px, zoom};
 use vrcx_0_native_kit::theme::{radius_lg, theme, Palette};
 
 use super::{response_json, GroupDialog};
@@ -51,6 +58,14 @@ const ROLE_CHIP_LIMIT: usize = 2;
 const BASE_BUCKET_KEY: &str = "members";
 /// `AUTO_COLLAPSE_COUNT`.
 const AUTO_COLLAPSE_COUNT: usize = 100;
+/// `MemberTileGrid`'s `minmax(11rem,1fr)` and `gap-1`.
+const TILE_MIN_WIDTH: f32 = 176.;
+const TILE_GAP: f32 = 4.;
+/// A tile row's height before it is drawn: the border, `py-1.5` and the
+/// 40px avatar. Wrapped role chips make a row taller.
+const TILE_ROW_ESTIMATE: f32 = 54.;
+/// How far past the viewport tile rows are still drawn.
+const OVERSCAN: f32 = 400.;
 
 /// `RemoteTabStatus`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -96,6 +111,10 @@ pub(super) struct MembersState {
     exporting: bool,
     /// A role changed and the list has not been read again.
     roles_changed: bool,
+    /// Bumped by each change of `rows`, `staff_rows` or `search_rows`.
+    revision: u64,
+    /// The rows as drawn, and what they were built from.
+    view: Option<(ViewKey, Rc<ViewData>)>,
 }
 
 // ------------------------------------------------------------ Rows
@@ -163,6 +182,7 @@ fn owned_unique(current: &[Value], incoming: Vec<Value>) -> Vec<Value> {
 }
 
 /// A staff role (`StaffRole`).
+#[derive(PartialEq)]
 struct Role {
     id: String,
     name: String,
@@ -227,7 +247,11 @@ struct Bucket<'a> {
 }
 
 /// `bucketRows`.
-fn bucket_rows<'a>(rows: &[&'a Value], roles: &[(Role, String)], cx: &App) -> Vec<Bucket<'a>> {
+fn bucket_rows<'a>(
+    rows: &[&'a Value],
+    roles: &[(Role, String)],
+    everyone: &str,
+) -> Vec<Bucket<'a>> {
     let mut by_role: HashMap<&str, Vec<&'a Value>> = HashMap::new();
     let mut base: Vec<&'a Value> = Vec::new();
     for row in rows {
@@ -253,7 +277,7 @@ fn bucket_rows<'a>(rows: &[&'a Value], roles: &[(Role, String)], cx: &App) -> Ve
     }
     buckets.push(Bucket {
         key: BASE_BUCKET_KEY.to_string(),
-        title: role_label("Everyone", cx),
+        title: everyone.to_string(),
         role_id: None,
         rows: base,
     });
@@ -376,10 +400,12 @@ fn load_first_page(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
                     m.offset = page.len();
                     m.has_more = page.len() >= PAGE_SIZE;
                     m.rows = page;
+                    m.revision += 1;
                     m.status = Status::Ready;
                 }
                 Err(e) => {
                     m.rows.clear();
+                    m.revision += 1;
                     m.has_more = false;
                     m.error = user_facing_error(&e, &t("dialog.group.members.failed_to_load", cx));
                     m.status = Status::Error;
@@ -415,6 +441,7 @@ fn load_more(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
                     m.offset = offset + page.len();
                     m.has_more = page.len() >= PAGE_SIZE;
                     m.rows = owned_unique(&m.rows, page);
+                    m.revision += 1;
                 }
                 Err(e) => {
                     m.error = user_facing_error(&e, &t("dialog.group.members.failed_to_load", cx));
@@ -437,6 +464,7 @@ fn load_staff(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
         .collect();
     if ids.is_empty() {
         d.members.staff_rows.clear();
+        d.members.revision += 1;
         d.members.staff_pending = 0;
         return;
     }
@@ -460,6 +488,7 @@ fn load_staff(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
                         merged = owned_unique(&merged, part.clone());
                     }
                     m.staff_rows = merged;
+                    m.revision += 1;
                     cx.notify();
                 }
             },
@@ -504,6 +533,7 @@ fn set_query(d: &mut GroupDialog, value: String, cx: &mut Context<GroupDialog>) 
     let request = d.members.search_request;
     if trimmed.is_empty() {
         d.members.search_rows.clear();
+        d.members.revision += 1;
         d.members.search_status = Status::Idle;
         return;
     }
@@ -526,11 +556,13 @@ fn set_query(d: &mut GroupDialog, value: String, cx: &mut Context<GroupDialog>) 
                     match result {
                         Ok(rows) => {
                             m.search_rows = rows;
+                            m.revision += 1;
                             m.search_status = Status::Ready;
                             m.search_error.clear();
                         }
                         Err(e) => {
                             m.search_rows.clear();
+                            m.revision += 1;
                             m.search_status = Status::Error;
                             m.search_error = user_facing_error(
                                 &e,
@@ -593,6 +625,7 @@ fn export(d: &mut GroupDialog, all: bool, cx: &mut Context<GroupDialog>) {
                 if d.members.request == request {
                     d.members.offset = rows.len();
                     d.members.rows = rows.clone();
+                    d.members.revision += 1;
                     d.members.has_more = false;
                     cx.notify();
                 }
@@ -681,46 +714,324 @@ fn pill(text: impl Into<SharedString>, height: f32, pad: f32, size: f32, p: &Pal
         .child(text.into())
 }
 
-/// `MemberTileGrid`'s `grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] gap-1`.
-fn grid(id: ElementId, items: Vec<AnyElement>, window: &mut Window, cx: &mut App) -> AnyElement {
-    let width = window.use_keyed_state((id.clone(), "width"), cx, |_, _| 0f32);
-    let columns = auto_fill_columns(*width.read(cx), 176., 4.);
-    let measure = canvas(
-        move |bounds, _, cx| {
-            let w = css(bounds.size.width);
-            if (w - *width.read(cx)).abs() > 0.5 {
-                width.update(cx, |v, cx| {
-                    *v = w;
-                    cx.notify();
-                });
+// ------------------------------------------------------------ Windowing
+
+/// `slot`'s value for `key`, built again only when the key changes.
+pub(crate) fn cached<K: PartialEq, V>(
+    slot: &mut Option<(K, Rc<V>)>,
+    key: K,
+    build: impl FnOnce(&K) -> V,
+) -> Rc<V> {
+    match slot {
+        Some((old, value)) if *old == key => value.clone(),
+        _ => {
+            let value = Rc::new(build(&key));
+            *slot = Some((key, value.clone()));
+            value
+        }
+    }
+}
+
+/// The items in row `row` of `len` items, `columns` to a row.
+fn row_items(row: usize, columns: usize, len: usize) -> Range<usize> {
+    let start = (row * columns).min(len);
+    start..(start + columns).min(len)
+}
+
+/// The height of rows `heights` tall with `gap` between them.
+fn total_height(heights: &[f32], gap: f32) -> f32 {
+    heights.iter().sum::<f32>() + gap * heights.len().saturating_sub(1) as f32
+}
+
+/// Calls `draw(row, top)` for each row that reaches into `lo..=hi` (measured
+/// from the first row's top). `draw` returns the row's real height, which
+/// replaces the one in `heights`; true when any differed.
+fn walk_rows(
+    heights: &mut [f32],
+    gap: f32,
+    lo: f32,
+    hi: f32,
+    mut draw: impl FnMut(usize, f32) -> f32,
+) -> bool {
+    let mut top = 0.;
+    let mut changed = false;
+    for (row, height) in heights.iter_mut().enumerate() {
+        if top > hi {
+            break;
+        }
+        if top + *height >= lo {
+            let measured = draw(row, top);
+            if (measured - *height).abs() > 0.5 {
+                *height = measured;
+                changed = true;
             }
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full();
-    div()
-        .id(id)
-        .relative()
-        .min_w_0()
-        .child(
-            div()
+        }
+        top += *height + gap;
+    }
+    changed
+}
+
+/// A [`windowed_grid`]'s memory between frames.
+#[derive(Default)]
+struct GridState {
+    /// The measured width, in CSS pixels.
+    width: f32,
+    /// The columns, width and zoom `heights` were measured at.
+    measured_at: (u16, u32, u32),
+    /// Each row's height as drawn, else the estimate.
+    heights: Vec<f32>,
+}
+
+type Cells = Box<dyn Fn(usize, &mut Window, &mut App) -> AnyElement>;
+
+struct WindowedGrid {
+    state: Entity<GridState>,
+    len: usize,
+    columns: u16,
+    unsettled: Rc<Cell<bool>>,
+    cell: Cells,
+}
+
+/// `grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] items-start gap-1` of
+/// `len` cells inside a shared scroll area: the full height is laid out, and
+/// only the rows near the clip are built. `unsettled` is set when a row or
+/// the width turned out other than laid out; another frame follows.
+pub(crate) fn windowed_grid(
+    key: impl Into<ElementId>,
+    len: usize,
+    unsettled: Rc<Cell<bool>>,
+    cell: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let state = window.use_keyed_state(key, cx, |_, _| GridState::default());
+    let columns = state.update(cx, |s, _| {
+        let columns = auto_fill_columns(s.width, TILE_MIN_WIDTH, TILE_GAP);
+        let measured_at = (columns, s.width.to_bits(), zoom().to_bits());
+        if s.measured_at != measured_at {
+            s.measured_at = measured_at;
+            s.heights.clear();
+        }
+        s.heights.resize(
+            len.div_ceil(usize::from(columns)),
+            f32::from(px(TILE_ROW_ESTIMATE)),
+        );
+        columns
+    });
+    WindowedGrid {
+        state,
+        len,
+        columns,
+        unsettled,
+        cell: Box::new(cell),
+    }
+    .into_any_element()
+}
+
+impl Element for WindowedGrid {
+    type RequestLayoutState = ();
+    type PrepaintState = Vec<AnyElement>;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let height = total_height(&self.state.read(cx).heights, f32::from(px(TILE_GAP)));
+        let mut style = Style::default();
+        style.size.width = relative(1.).into();
+        style.size.height = gpui::px(height).into();
+        style.flex_shrink = 0.;
+        (window.request_layout(style, None, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let clip = window.content_mask().bounds;
+        let overscan = f32::from(px(OVERSCAN));
+        let lo = f32::from(clip.top() - bounds.top()) - overscan;
+        let hi = f32::from(clip.bottom() - bounds.top()) + overscan;
+        let width = css(bounds.size.width);
+        let (mut heights, resized) = self.state.update(cx, |s, _| {
+            let resized = (s.width - width).abs() > 0.5;
+            if resized {
+                s.width = width;
+            }
+            (std::mem::take(&mut s.heights), resized)
+        });
+        let mut drawn = Vec::new();
+        let gap = f32::from(px(TILE_GAP));
+        let changed = walk_rows(&mut heights, gap, lo, hi, |row, top| {
+            let mut cells = Vec::new();
+            for index in row_items(row, usize::from(self.columns), self.len) {
+                cells.push(div().min_w_0().child((self.cell)(index, window, cx)));
+            }
+            let mut el = div()
+                .w(bounds.size.width)
                 .grid()
-                .grid_cols(columns)
+                .grid_cols(self.columns)
                 .items_start()
-                .gap(px(4.))
-                .children(items.into_iter().map(|item| div().min_w_0().child(item))),
-        )
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .top_0()
-                .bottom_0()
-                .child(measure),
-        )
-        .into_any_element()
+                .gap(px(TILE_GAP))
+                .children(cells)
+                .into_any_element();
+            let available = size(
+                AvailableSpace::Definite(bounds.size.width),
+                AvailableSpace::MinContent,
+            );
+            let measured = el.layout_as_root(available, window, cx);
+            el.prepaint_at(
+                point(bounds.left(), bounds.top() + gpui::px(top)),
+                window,
+                cx,
+            );
+            drawn.push(el);
+            f32::from(measured.height)
+        });
+        self.state.update(cx, |s, _| s.heights = heights);
+        if changed || resized {
+            self.unsettled.set(true);
+            let state = self.state.clone();
+            cx.defer(move |cx| state.update(cx, |_, cx| cx.notify()));
+        }
+        drawn
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        drawn: &mut Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        for row in drawn {
+            row.paint(window, cx);
+        }
+    }
+}
+
+// ------------------------------------------------------------ View rows
+
+/// What a [`tile`] shows of a member row.
+struct MemberTile {
+    label: String,
+    image: String,
+    user_id: String,
+    /// `user.displayName`, the dialog's title on open.
+    title: String,
+    role_ids: Vec<String>,
+    visibility: String,
+    representing: bool,
+    is_friend: bool,
+}
+
+impl MemberTile {
+    fn new(row: &Value, is_friend: bool, endpoint: &str) -> Self {
+        let user = row.get("user").filter(|u| u.is_object());
+        Self {
+            label: row_label(row),
+            image: row_image(row, endpoint),
+            user_id: member_user_id(row).to_string(),
+            title: text(user, "displayName").to_string(),
+            role_ids: strings(row.get("roleIds"))
+                .into_iter()
+                .map(str::to_string)
+                .collect(),
+            visibility: text(Some(row), "visibility").to_string(),
+            representing: row
+                .get("isRepresenting")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            is_friend,
+        }
+    }
+}
+
+/// A role section's rows (a [`Bucket`], owned).
+struct Section {
+    key: String,
+    title: String,
+    role_id: Option<String>,
+    rows: Rc<Vec<MemberTile>>,
+}
+
+/// Everything [`ViewData`] is built from.
+#[derive(PartialEq)]
+struct ViewKey {
+    /// `MembersState::revision`.
+    revision: u64,
+    /// The session's, for who is a friend.
+    roster_revision: u64,
+    query: String,
+    search_status: Status,
+    status: Status,
+    friends_only: bool,
+    endpoint: String,
+    /// The group's ranked roles and their labels.
+    roles: Rc<Vec<(Role, String)>>,
+    everyone: String,
+    /// The group's own `members`, while they stand in for the pages.
+    fallback: Option<Value>,
+}
+
+/// The rows as drawn: the search results, or the role sections.
+#[derive(Default)]
+struct ViewData {
+    search: Rc<Vec<MemberTile>>,
+    /// Staff and member rows together are none (before the friend filter).
+    pool_empty: bool,
+    sections: Vec<Section>,
+}
+
+fn view_data(d: &GroupDialog, key: &ViewKey, cx: &App) -> ViewData {
+    let friends = &d.session.read(cx).roster.friends;
+    let is_friend = |row: &Value| friends.contains_key(member_user_id(row));
+    let member = |row: &Value| MemberTile::new(row, is_friend(row), &key.endpoint);
+    let model_rows = visible_rows(d);
+    if !key.query.is_empty() {
+        return ViewData {
+            search: Rc::new(model_rows.into_iter().map(member).collect()),
+            ..Default::default()
+        };
+    }
+    let mut pool = append_unique(d.members.staff_rows.iter(), model_rows);
+    let pool_empty = pool.is_empty();
+    if key.friends_only {
+        pool.retain(|row| is_friend(row));
+    }
+    let sections = bucket_rows(&pool, &key.roles, &key.everyone)
+        .into_iter()
+        .map(|b| Section {
+            key: b.key,
+            title: b.title,
+            role_id: b.role_id,
+            rows: Rc::new(b.rows.into_iter().map(member).collect()),
+        })
+        .collect();
+    ViewData {
+        search: Rc::default(),
+        pool_empty,
+        sections,
+    }
 }
 
 /// `toggled`'s `<viewMode>:<bucket key>`.
@@ -729,41 +1040,29 @@ fn scoped_key(friends_only: bool, key: &str) -> String {
 }
 
 /// `GroupMemberTile`.
-#[allow(clippy::too_many_arguments)]
 fn tile(
     index: usize,
-    row: &Value,
+    row: &MemberTile,
     roles: &[(Role, String)],
     omit_role: Option<&str>,
-    is_friend: bool,
-    endpoint: &str,
     p: &Palette,
     cx: &App,
 ) -> AnyElement {
-    let label = row_label(row);
-    let image = row_image(row, endpoint);
-    let user = row.get("user").filter(|u| u.is_object());
-    let user_id = member_user_id(row).to_string();
-    let row_roles = strings(row.get("roleIds"));
+    let user_id = row.user_id.clone();
     let notable: Vec<&str> = roles
         .iter()
-        .filter(|(role, _)| {
-            Some(role.id.as_str()) != omit_role && row_roles.contains(&role.id.as_str())
-        })
+        .filter(|(role, _)| Some(role.id.as_str()) != omit_role && row.role_ids.contains(&role.id))
         .map(|(_, label)| label.as_str())
         .collect();
     let visible = &notable[..notable.len().min(ROLE_CHIP_LIMIT)];
     let hidden = &notable[notable.len().min(ROLE_CHIP_LIMIT)..];
-    let visibility = text(Some(row), "visibility");
-    let representing = row
-        .get("isRepresenting")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let hidden_membership = is_friend && !visibility.is_empty() && visibility != "visible";
+    let visibility = row.visibility.as_str();
+    let representing = row.representing;
+    let hidden_membership = row.is_friend && !visibility.is_empty() && visibility != "visible";
     let muted = p.get("muted-foreground");
 
-    let mut item = UserListItem::new(("group-member-tile", index), label)
-        .image(image)
+    let mut item = UserListItem::new(("group-member-tile", index), row.label.clone())
+        .image(row.image.clone())
         .user_id(user_id.clone())
         .disabled(false);
     if representing || hidden_membership {
@@ -822,7 +1121,7 @@ fn tile(
         }
         item = item.subline(chips);
     }
-    let title = text(user, "displayName").to_string();
+    let title = row.title.clone();
     item.on_open(move |_, window, cx| {
         if !user_id.is_empty() {
             open_user((user_id.clone(), title.clone()), window, cx);
@@ -880,31 +1179,44 @@ pub(super) fn members_tab(
     ensure_started(d, window, cx);
     let p = theme(cx).palette().clone();
 
-    // The roster: `useFriendMemberIds`, and the image endpoint.
-    let (endpoint, friend_ids): (String, HashSet<String>) = {
+    // The rows, built again only when what they show changes.
+    let (endpoint, roster_revision) = {
         let session = d.session.read(cx);
-        let ids = d
-            .members
-            .staff_rows
-            .iter()
-            .chain(d.members.rows.iter())
-            .chain(d.members.search_rows.iter())
-            .map(|r| member_user_id(r).to_string())
-            .filter(|id| session.roster.friends.contains_key(id))
-            .collect();
-        (session.endpoint.clone(), ids)
+        (session.endpoint.clone(), session.roster_revision)
     };
-    let is_friend = |row: &Value| friend_ids.contains(member_user_id(row));
-
-    let m = &d.members;
-    let group = d.group.as_ref();
-    let roles: Vec<(Role, String)> = ranked_roles(group)
+    let roles: Vec<(Role, String)> = ranked_roles(d.group.as_ref())
         .into_iter()
         .map(|r| {
             let label = role_label(&r.name, cx);
             (r, label)
         })
         .collect();
+    let m = &d.members;
+    let paged = !m.query.trim().is_empty() || m.status == Status::Ready || !m.rows.is_empty();
+    let key = ViewKey {
+        revision: m.revision,
+        roster_revision,
+        query: m.query.trim().to_string(),
+        search_status: m.search_status,
+        status: m.status,
+        friends_only: m.friends_only,
+        endpoint,
+        roles: Rc::new(roles),
+        everyone: role_label("Everyone", cx),
+        fallback: d
+            .group
+            .as_ref()
+            .filter(|_| !paged)
+            .and_then(|g| g.get("members"))
+            .cloned(),
+    };
+    let roles = key.roles.clone();
+    let mut slot = d.members.view.take();
+    let data = cached(&mut slot, key, |key| view_data(d, key, cx));
+    d.members.view = slot;
+
+    let m = &d.members;
+    let group = d.group.as_ref();
     let member_loaded = m.rows.len();
     let total = group
         .and_then(|g| g.get("memberCount"))
@@ -912,7 +1224,6 @@ pub(super) fn members_tab(
         .map(|n| n.max(0.) as usize);
     let member_total = total.unwrap_or(member_loaded);
     let searching = !m.query.trim().is_empty();
-    let model_rows = visible_rows(d);
     let has_more = !searching && m.has_more;
     let members_busy = m.status == Status::Running;
     let model_error = if m.error.is_empty() {
@@ -920,19 +1231,13 @@ pub(super) fn members_tab(
     } else {
         m.error.clone()
     };
-    let pool = append_unique(m.staff_rows.iter(), model_rows.iter().copied());
-    let visible_pool: Vec<&Value> = if m.friends_only {
-        pool.iter().copied().filter(|r| is_friend(r)).collect()
-    } else {
-        pool.clone()
-    };
-    let all_buckets = bucket_rows(&visible_pool, &roles, cx);
-    let ranked_count: usize = all_buckets
+    let ranked_count: usize = data
+        .sections
         .iter()
         .filter(|b| b.role_id.is_some())
         .map(|b| b.rows.len())
         .sum();
-    let base_loaded = all_buckets.last().map(|b| b.rows.len()).unwrap_or(0);
+    let base_loaded = data.sections.last().map(|b| b.rows.len()).unwrap_or(0);
     let base_count = if m.friends_only {
         base_loaded
     } else {
@@ -942,8 +1247,9 @@ pub(super) fn members_tab(
     let is_open = |toggled: &HashSet<String>, key: &str, count: usize| {
         toggled.contains(&scoped_key(friends_only, key)) == (count > AUTO_COLLAPSE_COUNT)
     };
-    let buckets: Vec<Bucket> = all_buckets
-        .into_iter()
+    let buckets: Vec<&Section> = data
+        .sections
+        .iter()
         .filter(|b| {
             if b.role_id.is_some() {
                 !b.rows.is_empty()
@@ -957,12 +1263,14 @@ pub(super) fn members_tab(
         && (friends_only || is_open(&m.toggled, BASE_BUCKET_KEY, base_count));
 
     let list_busy = if searching {
-        m.search_status == Status::Running && model_rows.is_empty()
+        m.search_status == Status::Running && data.search.is_empty()
     } else {
-        members_busy && pool.is_empty()
+        members_busy && data.pool_empty
     };
     let list_error = !model_error.is_empty() && (searching || member_loaded == 0);
     let list_empty = !searching && !has_more && buckets.is_empty();
+    let unsettled: Rc<Cell<bool>> = Rc::default();
+    let palette = Rc::new(p.clone());
 
     // The toolbar.
     let view_labels = [
@@ -1048,15 +1356,19 @@ pub(super) fn members_tab(
     let body: Option<AnyElement> = if list_busy || list_error {
         Some(list_state(list_busy, &model_error, &p, cx))
     } else if searching {
-        if !model_rows.is_empty() {
-            let items: Vec<AnyElement> = model_rows
-                .iter()
-                .enumerate()
-                .map(|(i, row)| tile(i, row, &roles, None, is_friend(row), &endpoint, &p, cx))
-                .collect();
+        if !data.search.is_empty() {
+            let (rows, roles, p_cell) = (data.search.clone(), roles.clone(), palette.clone());
+            let results = windowed_grid(
+                "group-members-search-grid",
+                rows.len(),
+                unsettled.clone(),
+                move |i, _, cx| tile(i, &rows[i], &roles, None, &p_cell, cx),
+                window,
+                cx,
+            );
             let count = t_with(
                 "dialog.group.members.search_results",
-                &[("count", model_rows.len().to_string())],
+                &[("count", data.search.len().to_string())],
                 cx,
             );
             let footer = div()
@@ -1069,12 +1381,7 @@ pub(super) fn members_tab(
                     .flex()
                     .flex_col()
                     .gap(px(12.))
-                    .child(grid(
-                        ElementId::from("group-members-search-grid"),
-                        items,
-                        window,
-                        cx,
-                    ))
+                    .child(results)
                     .child(footer)
                     .into_any_element(),
             )
@@ -1087,7 +1394,7 @@ pub(super) fn members_tab(
         Some(list_state(false, "", &p, cx))
     } else {
         let mut sections = div().flex().flex_col().gap(px(4.));
-        let mut tile_index = 0usize;
+        let mut tile_offset = 0usize;
         for (index, bucket) in buckets.iter().enumerate() {
             let count = if bucket.role_id.is_some() {
                 bucket.rows.len()
@@ -1144,26 +1451,16 @@ pub(super) fn members_tab(
                 .when(index > 0, |el| el.pt(px(8.)))
                 .child(header);
             if open {
-                let items: Vec<AnyElement> = bucket
-                    .rows
-                    .iter()
-                    .map(|row| {
-                        tile_index += 1;
-                        tile(
-                            tile_index,
-                            row,
-                            &roles,
-                            bucket.role_id.as_deref(),
-                            is_friend(row),
-                            &endpoint,
-                            &p,
-                            cx,
-                        )
-                    })
-                    .collect();
-                section = section.child(grid(
-                    ElementId::from(("group-members-grid", index)),
-                    items,
+                let (rows, roles, p_cell) = (bucket.rows.clone(), roles.clone(), palette.clone());
+                let omit = bucket.role_id.clone();
+                // Tile ids run on across the open sections.
+                let first = tile_offset + 1;
+                tile_offset += rows.len();
+                section = section.child(windowed_grid(
+                    SharedString::from(format!("group-members-grid-{}", bucket.key)),
+                    rows.len(),
+                    unsettled.clone(),
+                    move |i, _, cx| tile(first + i, &rows[i], &roles, omit.as_deref(), &p_cell, cx),
                     window,
                     cx,
                 ));
@@ -1211,7 +1508,10 @@ pub(super) fn members_tab(
                 footer = footer.child(
                     canvas(
                         move |bounds, window, cx| {
-                            if window.content_mask().bounds.intersects(&bounds) {
+                            // Not while the grids above are still
+                            // settling on their heights.
+                            if !unsettled.get() && window.content_mask().bounds.intersects(&bounds)
+                            {
                                 let sentinel = sentinel;
                                 cx.defer(move |cx| {
                                     sentinel.update(cx, load_more);
@@ -1239,4 +1539,176 @@ pub(super) fn members_tab(
                 .children(body),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drawn(heights: &mut [f32], lo: f32, hi: f32) -> Vec<(usize, f32)> {
+        let mut rows = Vec::new();
+        let measured = heights.to_vec();
+        walk_rows(heights, 4., lo, hi, |row, top| {
+            rows.push((row, top));
+            measured[row]
+        });
+        rows
+    }
+
+    #[test]
+    fn an_empty_grid_draws_nothing() {
+        assert_eq!(total_height(&[], 4.), 0.);
+        assert!(drawn(&mut [], -100., 100.).is_empty());
+    }
+
+    #[test]
+    fn only_the_rows_reaching_into_the_window_are_drawn() {
+        // Ten 50px rows, 4px apart: row n starts at 54n.
+        let mut h = [50.; 10];
+        assert_eq!(total_height(&h, 4.), 536.);
+        // First.
+        assert_eq!(drawn(&mut h, -400., 60.), vec![(0, 0.), (1, 54.)]);
+        // Middle, both ends partly visible.
+        assert_eq!(
+            drawn(&mut h, 150., 220.),
+            vec![(2, 108.), (3, 162.), (4, 216.)]
+        );
+        // Last.
+        assert_eq!(drawn(&mut h, 500., 900.), vec![(9, 486.)]);
+        // Wholly above or below the grid.
+        assert!(drawn(&mut h, -900., -100.).is_empty());
+        assert!(drawn(&mut h, 600., 900.).is_empty());
+    }
+
+    #[test]
+    fn a_drawn_row_takes_its_real_height() {
+        let mut h = [50.; 3];
+        let mut tops = Vec::new();
+        let changed = walk_rows(&mut h, 4., 0., 1000., |row, top| {
+            tops.push(top);
+            if row == 0 {
+                70.
+            } else {
+                50.
+            }
+        });
+        assert!(changed);
+        assert_eq!(h, [70., 50., 50.]);
+        assert_eq!(tops, vec![0., 74., 128.]);
+    }
+
+    #[test]
+    fn rows_hold_their_items() {
+        assert_eq!(row_items(0, 3, 7), 0..3);
+        assert_eq!(row_items(2, 3, 7), 6..7);
+        assert_eq!(row_items(0, 3, 0), 0..0);
+    }
+
+    #[test]
+    fn the_cache_builds_again_only_for_a_new_key() {
+        let mut slot = None;
+        let first = cached(&mut slot, (1, "a"), |_| 10);
+        let same = cached(&mut slot, (1, "a"), |_| 20);
+        assert!(Rc::ptr_eq(&first, &same));
+        assert_eq!(*cached(&mut slot, (2, "a"), |_| 30), 30);
+        assert_eq!(*cached(&mut slot, (2, "b"), |_| 40), 40);
+    }
+}
+
+/// The grid drawn in a window, in a scroll area as the tabs have it.
+#[cfg(test)]
+mod grid_tests {
+    use std::cell::RefCell;
+    use std::collections::BTreeSet;
+
+    use gpui::{Render, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext, VisualTestContext};
+
+    use super::*;
+
+    const LEN: usize = 3000;
+
+    struct Page {
+        scroll: ScrollHandle,
+        drawn: Rc<RefCell<BTreeSet<usize>>>,
+        renders: usize,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            // A grid that never settles would draw for ever.
+            assert!(self.renders < 60, "the grid keeps drawing");
+            let drawn = self.drawn.clone();
+            let grid = windowed_grid(
+                "grid",
+                LEN,
+                Rc::default(),
+                move |i, _, _| {
+                    drawn.borrow_mut().insert(i);
+                    // Some tiles are taller than the estimate.
+                    div()
+                        .h(px(if i % 7 == 0 { 80. } else { 54. }))
+                        .into_any_element()
+                },
+                window,
+                cx,
+            );
+            div()
+                .id("scroll")
+                .w(gpui::px(600.))
+                .h(gpui::px(400.))
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(div().flex().flex_col().child(grid))
+        }
+    }
+
+    fn frame(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn only_tiles_near_the_viewport_are_drawn_and_it_settles(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            vrcx_0_native_kit::init(vrcx_0_native_kit::theme::Mode::Dark, cx);
+        });
+        let drawn: Rc<RefCell<BTreeSet<usize>>> = Rc::default();
+        let (scroll, seen) = (ScrollHandle::new(), drawn.clone());
+        let handle = scroll.clone();
+        let (_, cx) = cx.add_window_view(move |_, _| Page {
+            scroll,
+            drawn: seen,
+            renders: 0,
+        });
+        for _ in 0..3 {
+            frame(cx);
+        }
+        drawn.borrow_mut().clear();
+        frame(cx);
+        let top = drawn.borrow().clone();
+        assert!(top.contains(&0));
+        assert!(top.len() < 100, "{} tiles drawn", top.len());
+
+        cx.simulate_event(ScrollEvent {
+            position: point(gpui::px(100.), gpui::px(100.)),
+            delta: ScrollDelta::Pixels(point(gpui::px(0.), gpui::px(-20_000.))),
+            ..Default::default()
+        });
+        for _ in 0..3 {
+            frame(cx);
+        }
+        assert!(handle.offset().y < gpui::px(-10_000.));
+        drawn.borrow_mut().clear();
+        frame(cx);
+        let middle = drawn.borrow().clone();
+        assert!(!middle.is_empty() && middle.len() < 100);
+        assert!(middle.is_disjoint(&top));
+        // Whole rows, with none missing between them.
+        let (first, last) = (*middle.first().unwrap(), *middle.last().unwrap());
+        assert_eq!(middle.len(), last - first + 1);
+    }
 }

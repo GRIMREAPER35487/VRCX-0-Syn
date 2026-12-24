@@ -27,7 +27,8 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, Context, Entity, FocusHandle, Focusable, ListState, Subscription, Window,
+    div, prelude::*, Context, Entity, FocusHandle, Focusable, ListState, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_core::FavoriteEntityKind;
@@ -139,6 +140,10 @@ pub struct FavoritesPage {
     pub(crate) editing_order: bool,
     pub(crate) refreshing: bool,
     pub(crate) history_loading: bool,
+    /// Whose avatar history the page holds.
+    history_user: SharedString,
+    /// The history load generation: replies to older ones are dropped.
+    pub(crate) history_request: u64,
     /// The card being removed.
     pub(crate) removing: Option<String>,
     pub(crate) busy: bool,
@@ -213,6 +218,7 @@ impl FavoritesPage {
         });
         let roster_revision = session.read(cx).roster_revision;
         let favorites_revision = session.read(cx).favorites_revision;
+        let history_user = session.read(cx).user_id.clone();
         let subscriptions = vec![
             cx.subscribe_in(
                 &search,
@@ -236,6 +242,12 @@ impl FavoritesPage {
                 },
             ),
             cx.observe(&session, |page, session, cx| {
+                // Signed in, out or to another account.
+                let user = session.read(cx).user_id.clone();
+                if user != page.history_user {
+                    page.history_user = user;
+                    page.reset_history(cx);
+                }
                 // `handleFavoritesChangedEvent`: another surface changed them.
                 let favorites = session.read(cx).favorites_revision;
                 if favorites != page.favorites_revision {
@@ -274,6 +286,8 @@ impl FavoritesPage {
             editing_order: false,
             refreshing: false,
             history_loading: false,
+            history_user,
+            history_request: 0,
             removing: None,
             busy: false,
             requested_users: HashSet::new(),
@@ -307,6 +321,27 @@ impl FavoritesPage {
         page.load_preferences(cx);
         page.load_all(cx);
         page
+    }
+
+    /// Drops the previous user's avatar history and reads the new one's.
+    fn reset_history(&mut self, cx: &mut Context<Self>) {
+        self.drop_history_loads();
+        self.data.avatar_history.clear();
+        self.rebuild(cx);
+        if self.kind == Kind::Avatar && !self.history_user.is_empty() {
+            self.load_history(cx);
+        }
+    }
+
+    /// Makes an in-flight history load's reply stale.
+    pub(crate) fn drop_history_loads(&mut self) {
+        self.history_request += 1;
+        self.history_loading = false;
+    }
+
+    /// Whether the page still holds `user_id`'s history.
+    pub(crate) fn history_is_for(&self, user_id: &str) -> bool {
+        self.history_user.as_ref() == user_id
     }
 
     /// The text `t(key)` as the data builders take it.

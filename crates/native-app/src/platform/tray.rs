@@ -354,6 +354,13 @@ pub(super) fn start_background_reporting(
             }
             Err(error) => {
                 tracing::warn!(%error, "failed to start background mode");
+                // `show_auth_failure_notification_after_backend_start_error`.
+                if vrcx_0_runtime_host_desktop::auth_failure::should_show_backend_start_auth_notification(
+                    &h.backend_runtime_snapshot(),
+                    &error,
+                ) {
+                    super::auth_failure::notify(&h);
+                }
                 Err(error.to_string())
             }
         }
@@ -372,6 +379,28 @@ pub(super) fn start_background_reporting(
         });
     })
     .detach();
+}
+
+/// `restore_foreground_window_from_background_mode`, for the window that was
+/// just shown: the backend leaves background mode.
+pub(super) fn leave_background(ctx: &Ctx, cx: &mut App) {
+    let after = ctx.clone();
+    call_then(
+        ctx,
+        cx,
+        |h| {
+            let background = h.backend_runtime_snapshot().mode == BackendRuntimeMode::Background;
+            if background {
+                h.set_gui_backend_runtime_mode(GuiRuntimeMode::Foreground);
+            }
+            background
+        },
+        move |changed, cx| {
+            if changed {
+                super::refresh_tray(&after, cx);
+            }
+        },
+    );
 }
 
 /// `tray-toggle-background-mode`: stops background mode when it is running

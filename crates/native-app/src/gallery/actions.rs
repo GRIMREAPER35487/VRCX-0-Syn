@@ -10,7 +10,8 @@ use vrcx_0_native_kit::panels::ToastKind;
 
 use super::model::{
     self, extract_file_id, file_id, file_rows, merge_current_user_media_fields,
-    profile_media_file_url, profile_media_update, run_bulk_delete, sort_prints, ProfileField, Tab,
+    profile_media_file_url, profile_media_update, run_bulk_delete, sort_prints, ListReply,
+    ProfileField, Tab,
 };
 use super::{Favorites, GalleryPage};
 use crate::entity::actions::{error_text, toast};
@@ -57,6 +58,7 @@ impl GalleryPage {
             return;
         };
         self.loading[tab.index()] = true;
+        let request = self.list_requests[tab.index()].begin();
         cx.notify();
         let user_id = target.0.clone();
         cx.spawn(async move |this, cx| {
@@ -94,7 +96,15 @@ impl GalleryPage {
                 if !page.is_current(&target, cx) {
                     return;
                 }
+                let reply = page.list_requests[tab.index()].reply(request);
+                if reply == ListReply::Superseded {
+                    return;
+                }
                 page.loading[tab.index()] = false;
+                if reply == ListReply::Outdated {
+                    page.refresh_tab(tab, cx);
+                    return;
+                }
                 match result {
                     Ok(rows) => {
                         page.assets[tab.index()] = rows;
@@ -829,6 +839,7 @@ impl GalleryPage {
 
     /// `removeAsset`.
     pub(super) fn remove_asset(&mut self, tab: Tab, id: &str) {
+        self.list_requests[tab.index()].rows_changed();
         self.assets[tab.index()].retain(|row| file_id(row) != id);
         self.retain_selection(tab);
     }

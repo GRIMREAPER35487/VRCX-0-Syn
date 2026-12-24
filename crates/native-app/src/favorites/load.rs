@@ -341,6 +341,8 @@ impl FavoritesPage {
             return;
         }
         self.history_loading = true;
+        self.history_request += 1;
+        let request = self.history_request;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let rows = backend
@@ -352,6 +354,10 @@ impl FavoritesPage {
                 })
                 .await;
             let _ = this.update(cx, |page, cx| {
+                // The user changed or the history was cleared meanwhile.
+                if page.history_request != request {
+                    return;
+                }
                 page.history_loading = false;
                 match rows {
                     Some(Ok(Value::Array(rows))) => {

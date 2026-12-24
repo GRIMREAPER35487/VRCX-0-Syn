@@ -265,6 +265,9 @@ pub struct GameLogPage {
     search_cursor: Option<GameLogRowCursor>,
     has_more: bool,
     loading_older: bool,
+    /// The table page the next search page failed to load on: not asked
+    /// for again until the table leaves it.
+    failed_page: Option<usize>,
     /// Deleted rows, so a head re-read does not bring them back
     /// (`removedRowKeysRef`).
     removed: HashSet<String>,
@@ -376,6 +379,7 @@ impl GameLogPage {
             search_cursor: None,
             has_more: false,
             loading_older: false,
+            failed_page: None,
             removed: HashSet::new(),
             load_all: false,
             last_log_ms: 0.,
@@ -870,6 +874,7 @@ impl GameLogPage {
         self.search_cursor = None;
         self.has_more = false;
         self.loading_older = false;
+        self.failed_page = None;
     }
 
     /// The table is on its last loaded page: the next search page.
@@ -878,7 +883,13 @@ impl GameLogPage {
             return;
         }
         let table = self.table.read(cx);
-        let shown = (table.page() + 1) * table.rows_per_page();
+        let page = table.page();
+        let shown = (page + 1) * table.rows_per_page();
+        // Called from `render`: a failed load must not ask again by itself.
+        if self.failed_page == Some(page) {
+            return;
+        }
+        self.failed_page = None;
         if shown >= self.rows.len() {
             self.load_older(cx);
         }
@@ -907,13 +918,22 @@ impl GameLogPage {
                     return;
                 }
                 page.loading_older = false;
-                // After a failure `has_more` stays: turning the page asks again.
-                if let Some(Ok(out)) = result {
-                    page.has_more = out.next_cursor.is_some();
-                    page.search_cursor = out.next_cursor;
-                    append_unique_rows(&mut page.rows, out.rows);
-                    let rows = page.rows.clone();
-                    page.table.update(cx, |t, _| t.set_rows(rows));
+                match result {
+                    Some(Ok(out)) => {
+                        page.has_more = out.next_cursor.is_some();
+                        page.search_cursor = out.next_cursor;
+                        append_unique_rows(&mut page.rows, out.rows);
+                        let rows = page.rows.clone();
+                        page.table.update(cx, |t, _| t.set_rows(rows));
+                    }
+                    // `has_more` stays: coming back to this page asks again.
+                    failed => {
+                        page.failed_page = Some(page.table.read(cx).page());
+                        let error = failed.and_then(Result::err).unwrap_or_default();
+                        let fallback = t("view.game_log.error.game_log_failed_to_load", cx);
+                        let message = user_facing_error(&error, &fallback);
+                        actions::toast(ToastKind::Error, message, cx);
+                    }
                 }
                 cx.notify();
             });
