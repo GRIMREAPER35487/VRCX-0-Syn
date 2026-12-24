@@ -747,6 +747,7 @@ fn friend_row(
     }
     let row = div()
         .id(row_id.clone())
+        .debug_selector(|| row_id.to_string())
         .relative()
         .on_hover(move |over, _, cx| {
             hovered.update(cx, |h, cx| {
@@ -1935,5 +1936,104 @@ impl Render for SidePanel {
                     )
                     .child(self.rail(cx)),
             )
+    }
+}
+
+/// The panel on made-up friends, driven by a simulated mouse in a test
+/// window: no account, backend or real window.
+#[cfg(test)]
+mod row_tests {
+    use std::cell::RefCell;
+
+    use gpui::{point, px, Modifiers, TestAppContext, VisualTestContext};
+    use serde_json::json;
+
+    use super::*;
+    use crate::entity::actions::EntityActions;
+
+    const INSTANCE: &str = "wrld_00000000-0000-4000-8000-00000000a001:12345~region(us)";
+    /// Aria, a favourite, and Bram, both in [`INSTANCE`].
+    const ARIA: &str = "usr_aria";
+    const ARIA_ROWS: [&str; 2] = ["friend:favorites:usr_aria", "friend:sameInstance:usr_aria"];
+
+    fn fake_session() -> Session {
+        let friend = |id: &str, name: &str| {
+            let location = serde_json::to_value(vrcx_0_core::location::parse_location(INSTANCE));
+            json!({
+                "userId": id,
+                "record": { "id": id, "displayName": name, "status": "active" },
+                "presence": { "rev": 1, "view": {
+                    "kind": "online", "platform": "standalonewindows", "onlineSinceMs": null,
+                    "place": { "location": location.unwrap(), "travelingTo": null },
+                } },
+            })
+        };
+        let mut session = Session::default();
+        session.roster.apply_projection(&json!({
+            "patches": [friend(ARIA, "Aria Vale"), friend("usr_bram", "Bram Okoye")],
+        }));
+        session
+            .roster
+            .apply_favorites(&json!({ "favoriteFriendIds": [ARIA] }));
+        session.roster.loaded = true;
+        session
+    }
+
+    fn frame(cx: &mut VisualTestContext) {
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn both_rows_of_a_favourite_in_a_shared_instance_hover_and_click(cx: &mut TestAppContext) {
+        let opened: Rc<RefCell<Vec<String>>> = Rc::default();
+        // Every change of a row's hover state, the panel's only `bool`s.
+        let hovers: Rc<RefCell<Vec<bool>>> = Rc::default();
+        cx.update(|cx| {
+            vrcx_0_native_kit::init(vrcx_0_native_kit::theme::Mode::Dark, cx);
+            let log = opened.clone();
+            cx.set_global(EntityActions {
+                open_user: Some(Rc::new(move |(id, _), _, _| log.borrow_mut().push(id))),
+                ..Default::default()
+            });
+            let log = hovers.clone();
+            cx.observe_new::<bool>(move |_, _, cx| {
+                let log = log.clone();
+                let this = cx.entity();
+                cx.observe(&this, move |over, _, _| {
+                    log.borrow_mut().push(*over);
+                    // Rows that undo each other's state redraw for ever.
+                    assert!(log.borrow().len() < 50, "the highlight flickers");
+                })
+                .detach();
+            })
+            .detach();
+        });
+        let session = cx.new(|_| fake_session());
+        let (_, cx) = cx.add_window_view(|window, cx| SidePanel::new(session, window, cx));
+        frame(cx);
+        frame(cx);
+
+        for row in ARIA_ROWS {
+            let bounds = cx
+                .debug_bounds(row)
+                .unwrap_or_else(|| panic!("{row} is not drawn"));
+            cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+            frame(cx);
+            hovers.borrow_mut().clear();
+            for step in 0..6 {
+                let at = bounds.center() + point(px(step as f32), px(0.));
+                cx.simulate_mouse_move(at, None, Modifiers::default());
+                frame(cx);
+            }
+            assert_eq!(*hovers.borrow(), [true], "{row}: the highlight flickers");
+
+            opened.borrow_mut().clear();
+            cx.simulate_click(bounds.center(), Modifiers::default());
+            assert_eq!(*opened.borrow(), [ARIA], "{row}: the click is lost");
+        }
     }
 }
