@@ -326,3 +326,127 @@ fn failed_friends_keep_their_cached_snapshot_entries() {
     assert_eq!(meta_entries[1].last_fetched_at, "old");
     assert_eq!(meta_entries[1].total_count, Some(3));
 }
+
+/// Records what a run writes: `replaced` counts whole-snapshot commits.
+#[derive(Default)]
+struct RecordingMutualGraphStore {
+    replaced: Mutex<usize>,
+    refreshed: Mutex<Vec<String>>,
+}
+
+impl MutualGraphStore for RecordingMutualGraphStore {
+    fn friend_refresh_commit(
+        &self,
+        _owner_user_id: String,
+        friend_id: String,
+        _mutual_ids: Option<Vec<String>>,
+        _total_count: Option<usize>,
+        _opted_out: bool,
+    ) -> Result<()> {
+        self.refreshed.lock().unwrap().push(friend_id);
+        Ok(())
+    }
+
+    fn snapshot_get(&self, owner_user_id: String) -> Result<MutualGraphSnapshotOutput> {
+        NoopMutualGraphStore.snapshot_get(owner_user_id)
+    }
+
+    fn snapshot_commit(
+        &self,
+        _owner_user_id: String,
+        _entries: Vec<MutualGraphSnapshotEntryInput>,
+        _meta: Vec<MutualGraphMetaInput>,
+    ) -> Result<()> {
+        *self.replaced.lock().unwrap() += 1;
+        Ok(())
+    }
+}
+
+/// Answers with `statuses` in turn, then 200 with no mutuals.
+struct StatusPort {
+    statuses: Mutex<Vec<i32>>,
+    sent: AtomicU64,
+}
+
+impl VrchatRequestPort for StatusPort {
+    fn send(
+        &self,
+        _input: vrcx_0_contracts::vrchat_api::VrchatRequest,
+        _scope: vrcx_0_contracts::vrchat_api::VrchatScope,
+    ) -> crate::remote::VrchatRequestFuture<'_> {
+        self.sent.fetch_add(1, Ordering::AcqRel);
+        let mut statuses = self.statuses.lock().unwrap();
+        let status = if statuses.is_empty() {
+            200
+        } else {
+            statuses.remove(0)
+        };
+        Box::pin(async move {
+            Ok(vrcx_0_contracts::vrchat_api::VrchatResponse {
+                status,
+                data: "[]".into(),
+            })
+        })
+    }
+}
+
+async fn run_job(statuses: Vec<i32>, partial: bool) -> (Arc<RecordingMutualGraphStore>, u64) {
+    let store = Arc::new(RecordingMutualGraphStore::default());
+    let remote = Arc::new(StatusPort {
+        statuses: Mutex::new(statuses),
+        sent: AtomicU64::new(0),
+    });
+    let auth_scope = RuntimeAuthScope::new();
+    let expected_scope = auth_scope.set("usr_owner", "https://api.example.test/api/1");
+    MutualGraphFetchRuntime::new()
+        .run_fetch_job(MutualGraphFetchJob {
+            run_id: 1,
+            owner_user_id: OwnerId::new("usr_owner"),
+            endpoint: expected_scope.endpoint.clone(),
+            friend_ids: vec!["usr_a".into(), "usr_b".into(), "usr_c".into()],
+            store: store.clone(),
+            remote: remote.clone(),
+            auth_scope,
+            expected_scope,
+            cancel_flag: Arc::new(AtomicBool::new(false)),
+            partial,
+        })
+        .await;
+    (store, remote.sent.load(Ordering::Acquire))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_partial_refresh_never_replaces_the_stored_graph() {
+    let (store, _) = run_job(Vec::new(), true).await;
+
+    assert_eq!(*store.replaced.lock().unwrap(), 0);
+    assert_eq!(
+        *store.refreshed.lock().unwrap(),
+        vec!["usr_a", "usr_b", "usr_c"]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_fetch_replaces_the_stored_graph() {
+    let (store, _) = run_job(Vec::new(), false).await;
+
+    assert_eq!(*store.replaced.lock().unwrap(), 1);
+    assert!(store.refreshed.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_401_stops_the_fetch_and_keeps_what_was_fetched() {
+    let (store, sent) = run_job(vec![200, 401], false).await;
+
+    assert_eq!(sent, 2);
+    assert_eq!(*store.replaced.lock().unwrap(), 0);
+    assert_eq!(*store.refreshed.lock().unwrap(), vec!["usr_a"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lasting_429_stops_the_fetch() {
+    let (store, sent) = run_job(vec![429; 5], false).await;
+
+    assert_eq!(sent, 5);
+    assert_eq!(*store.replaced.lock().unwrap(), 0);
+}

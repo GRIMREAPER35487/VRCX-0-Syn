@@ -27,6 +27,7 @@ fn session_outcome_preserves_the_login_state_wire_shape() {
         methods: vec!["totp".into(), "otp".into()],
         mode: "totp".into(),
         error: None,
+        code_refused: false,
     });
 
     assert_eq!(
@@ -36,7 +37,8 @@ fn session_outcome_preserves_the_login_state_wire_shape() {
             "attemptId": "attempt-1",
             "methods": ["totp", "otp"],
             "mode": "totp",
-            "error": null
+            "error": null,
+            "codeRefused": false
         })
     );
 }
@@ -474,6 +476,7 @@ fn session_invalidated_and_missing_credentials_failures_clear_auth_cookies_and_l
 fn two_factor_unavailable_failure_keeps_the_last_user() {
     let (_dir, config, web, _db) = test_env("cleanup-two-factor-unavailable");
     seed_saved_credential(&config, &web, "usr_saved");
+    web.set_cookies("auth=live").unwrap();
 
     let snapshot = apply_failure_cleanup(
         &web,
@@ -484,15 +487,19 @@ fn two_factor_unavailable_failure_keeps_the_last_user() {
     .unwrap();
 
     assert_eq!(snapshot.last_user_logged_in.as_deref(), Some("usr_saved"));
+    assert!(web.get_cookies().is_empty());
 }
 
 #[test]
-fn network_failure_keeps_the_last_user() {
-    let (_dir, config, web, _db) = test_env("cleanup-network");
-    seed_saved_credential(&config, &web, "usr_saved");
+fn unrefused_session_failures_keep_the_cookie_and_the_last_user() {
+    for kind in [LoginFailureKind::Network, LoginFailureKind::Other] {
+        let (_dir, config, web, _db) = test_env("cleanup-network");
+        seed_saved_credential(&config, &web, "usr_saved");
+        web.set_cookies("auth=live").unwrap();
 
-    let snapshot =
-        apply_failure_cleanup(&web, &config, "usr_saved", LoginFailureKind::Network).unwrap();
+        let snapshot = apply_failure_cleanup(&web, &config, "usr_saved", kind).unwrap();
 
-    assert_eq!(snapshot.last_user_logged_in.as_deref(), Some("usr_saved"));
+        assert_eq!(snapshot.last_user_logged_in.as_deref(), Some("usr_saved"));
+        assert_eq!(web.get_cookies(), "auth=live");
+    }
 }

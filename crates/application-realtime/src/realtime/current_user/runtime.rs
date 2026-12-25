@@ -68,6 +68,68 @@ impl RealtimeCurrentUserRuntime {
         }
     }
 
+    /// A transport restart for the same user keeps the live record. `None`
+    /// when there is none; otherwise the deadline of an offline still pending.
+    pub fn restart_preserving_snapshot(
+        &self,
+        current_user_id: &str,
+        generation: u64,
+    ) -> Option<Option<i64>> {
+        let mut state = self.lock_state();
+        if state.current_user_id.is_empty()
+            || state.current_user_id != normalize_user_id(current_user_id)
+        {
+            return None;
+        }
+        state.generation = generation;
+        state.sequence = state.sequence.saturating_add(1);
+        state.presence = None;
+        state.avatar_wear_checkpoint_ms = 0;
+        Some(
+            state
+                .pending_offline
+                .as_ref()
+                .map(|pending| pending.deadline_ms),
+        )
+    }
+
+    /// Applies the `auth/user` reply fetched after a reconnect, status and
+    /// status message included. `before` is the record when it was requested:
+    /// a field that changed since then came from an event, which wins.
+    pub fn apply_reconnect_snapshot(
+        &self,
+        generation: u64,
+        before: &serde_json::Value,
+        snapshot: serde_json::Value,
+        game: LocalGameContextSnapshot,
+    ) -> Option<RealtimeCurrentUserOutput> {
+        let mut state = self.lock_state();
+        if state.generation != generation || state.current_user_id.is_empty() {
+            return None;
+        }
+        let event_user_id = snapshot
+            .get("id")
+            .map(|value| normalize_user_id(&text_of(Some(value))))
+            .unwrap_or_default();
+        if event_user_id != state.current_user_id {
+            return None;
+        }
+        let current = state.snapshot.to_map();
+        let mut patch = snapshot.as_object().cloned().unwrap_or_default();
+        patch.retain(|key, _| {
+            (matches!(key.as_str(), "status" | "statusDescription")
+                || !CURRENT_USER_REFRESH_LOCAL_AUTHORITY_FIELDS.contains(&key.as_str()))
+                && current.get(key) == before.get(key)
+        });
+        apply_current_user_patch(
+            &mut state,
+            patch,
+            &EventTime::now(),
+            &game,
+            CurrentUserPatchOptions::default(),
+        )
+    }
+
     pub fn clear(&self) {
         let mut state = self.lock_state();
         state.generation = state.generation.saturating_add(1);

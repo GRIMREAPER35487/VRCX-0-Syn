@@ -8,7 +8,7 @@ use vrcx_0_vrchat_protocol::auth::login::{
     auth_response_error_message, classify_vrchat_login_failure, cookie_probe_rejection_reason,
     interpret_login_config_response, interpret_login_response,
     interpret_two_factor_current_user_response, interpret_two_factor_verify_response,
-    unsupported_two_factor_method, CookieProbeResult, VrchatLoginStep,
+    two_factor_code_was_refused, unsupported_two_factor_method, CookieProbeResult, VrchatLoginStep,
     VrchatTwoFactorVerifyOutcome,
 };
 
@@ -43,6 +43,7 @@ fn session_state(step: VrchatLoginStep, endpoint: String) -> LoginSessionState {
             methods,
             mode,
             error: None,
+            code_refused: false,
         },
         VrchatLoginStep::Failed { reason, kind } => LoginSessionState::failed(reason, kind.into()),
     }
@@ -275,6 +276,7 @@ pub(super) async fn respond_to_challenge(
                 methods: current_methods,
                 mode: current_mode,
                 error: Some(error),
+                code_refused: two_factor_code_was_refused(&verify_response),
             };
         }
     }

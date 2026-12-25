@@ -19,7 +19,9 @@ use crate::entity::instance::{
 };
 use crate::entity::json::first_text;
 use crate::entity::location::{access_label, region_code_badge, resolve_region};
-use crate::entity::user::{image_url, status_dot, trust_color, AvatarSize, UserListItem};
+use crate::entity::user::{
+    image_url, person_icon, status_dot, trust_color, AvatarSize, UserListItem,
+};
 use crate::names::Lookup;
 use crate::roster::{Kind, Place};
 use crate::session::Session;
@@ -225,7 +227,7 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
                         Tile {
                             icon: friend
                                 .map(|f| f.icon_url.clone())
-                                .unwrap_or_else(|| s(u, "currentAvatarThumbnailImageUrl").into()),
+                                .unwrap_or_else(|| person_icon(user).into()),
                             friend: friend.is_some() || id == me,
                             name: friend.map(|f| f.display_name.clone()).unwrap_or(name),
                             id,
@@ -539,27 +541,15 @@ fn creator_tile(id: &str, row: &Row, d: &WorldDialog, session: &Session) -> Tile
         };
     }
     let seed = creator_seed(id, row, d);
-    let field = |keys: &[&str]| {
-        keys.iter()
-            .map(|k| s(seed.as_ref(), k))
-            .find(|v| !v.is_empty())
-            .unwrap_or_default()
-            .to_string()
-    };
-    let name = field(&["displayName"]);
+    let name = s(seed.as_ref(), "displayName");
     Tile {
         id: id.to_string(),
-        name: if name.is_empty() {
-            id.to_string()
-        } else {
-            name
-        },
-        icon: field(&[
-            "userIcon",
-            "profilePicOverrideThumbnail",
-            "profilePicOverride",
-            "currentAvatarThumbnailImageUrl",
-        ]),
+        name: if name.is_empty() { id } else { name }.to_string(),
+        icon: seed
+            .as_ref()
+            .map(person_icon)
+            .unwrap_or_default()
+            .to_string(),
         friend: false,
     }
 }

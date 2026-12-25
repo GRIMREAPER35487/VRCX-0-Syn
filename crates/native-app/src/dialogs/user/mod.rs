@@ -46,6 +46,8 @@ pub(crate) mod vrchat_account;
 mod worlds_tab;
 
 pub(super) use crate::entity::json::s;
+use std::time::Duration;
+
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
 use serde_json::{json, Value};
 use vrcx_0_contracts::browse_history::BrowseHistoryEntityKind;
@@ -125,6 +127,9 @@ pub fn open((user_id, title): (String, String), window: &mut Window, cx: &mut Ap
     super::host::open(DIALOG_ID, view, spec, window, cx);
     cx.set_global(ActiveUser(active));
 }
+
+/// How long group changes settle before the dialog reads them again.
+const GROUPS_SETTLE: Duration = Duration::from_secs(1);
 
 /// The id of the user the open user dialog shows.
 struct ActiveUser(String);
@@ -226,6 +231,7 @@ pub struct UserDialog {
     friend_seen: Option<bool>,
     /// The newest reload of each, so older replies are dropped.
     pub(super) status_request: u64,
+    pub(super) groups_request: u64,
     notes_request: u64,
     moderation_request: u64,
     _session: Subscription,
@@ -242,6 +248,17 @@ pub(super) struct TabCounts {
 }
 
 impl TabCounts {
+    /// These counts, with `before`'s where a count failed.
+    fn or(self, before: Self) -> Self {
+        Self {
+            mutual: self.mutual.or(before.mutual),
+            groups: self.groups.or(before.groups),
+            worlds: self.worlds.or(before.worlds),
+            favorite_worlds: self.favorite_worlds.or(before.favorite_worlds),
+            avatars: self.avatars.or(before.avatars),
+        }
+    }
+
     /// The count `formatUserDialogTabCount` shows for a tab.
     fn of(&self, tab: &str) -> Option<u32> {
         match tab {
@@ -331,16 +348,42 @@ fn copy_changed(profile: &mut Value, before: &Value, after: &Value) -> Vec<Strin
     changed
 }
 
+/// `null`, `""` or `[]`: what shaping puts where a reply had nothing.
+fn is_blank(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        _ => false,
+    }
+}
+
+/// Gives your own `profile` the fields of the signed-in user's record that it
+/// lacks or holds only a blank default for.
+fn fill_from_current(profile: &mut Value, current: &Value) {
+    let (Some(profile), Some(current)) = (profile.as_object_mut(), current.as_object()) else {
+        return;
+    };
+    for (key, value) in current {
+        if profile
+            .get(key)
+            .is_none_or(|own| is_blank(own) && !is_blank(value))
+        {
+            profile.insert(key.clone(), value.clone());
+        }
+    }
+}
+
 /// What a change of the roster's friendship says, from the last one seen.
 fn friendship_change(before: Option<bool>, now: bool) -> Option<bool> {
     before.filter(|before| *before != now).map(|_| now)
 }
 
-/// Whether a change moves the tab counts: joining or leaving a group (or
-/// kicking the shown user from one), or a change to your own worlds or avatars
-/// on your dialog.
-fn recount_tabs(me: bool, groups: bool, worlds: bool, avatars: bool) -> bool {
-    groups || (me && (worlds || avatars))
+/// Whether a change moves all the tab counts: one to your own worlds or
+/// avatars on your dialog. A group change moves only the group count
+/// ([`UserDialog::reload_groups`]).
+fn recount_tabs(me: bool, worlds: bool, avatars: bool) -> bool {
+    me && (worlds || avatars)
 }
 
 /// The status and status message to show: the live friend's, else the
@@ -415,6 +458,7 @@ impl UserDialog {
             avatars_seen: Seen::new(Topic::Avatars),
             friend_seen: None,
             status_request: 0,
+            groups_request: 0,
             notes_request: 0,
             moderation_request: 0,
             _session: sub,
@@ -667,13 +711,12 @@ impl UserDialog {
         if self.log_seen.changed() {
             self.reload_friendship(cx);
         }
-        let groups = self.groups_seen.changed();
-        if groups {
-            self.load_represented(cx);
+        if self.groups_seen.changed() {
+            self.reload_groups(cx);
         }
         let worlds = self.worlds_seen.changed();
         let avatars = self.avatars_seen.changed();
-        if recount_tabs(me, groups, worlds, avatars) {
+        if recount_tabs(me, worlds, avatars) {
             self.load_tab_counts(self.generation, true, cx);
         }
         if me && avatars {
@@ -724,15 +767,41 @@ impl UserDialog {
                         .user_represented_group(id)
                         .await
                         .ok()
+                        .filter(|r| (200..300).contains(&r.status))
                         .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
                 })
                 .await
                 .flatten()
                 .filter(Value::is_object);
             let _ = this.update(cx, |d, cx| {
-                if d.generation == generation {
+                // A read that fails keeps the group shown.
+                if d.generation == generation
+                    && (group.is_some() || d.represented == Represented::Running)
+                {
                     d.represented = Represented::Ready(group);
                     cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The represented group and the group count again, once for a burst of
+    /// group changes.
+    fn reload_groups(&mut self, cx: &mut Context<Self>) {
+        self.groups_request += 1;
+        let (request, generation) = (self.groups_request, self.generation);
+        let owner = self.session.read(cx).user_id.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(GROUPS_SETTLE).await;
+            let _ = this.update(cx, |d, cx| {
+                // A newer change, a reload or an account change drops this one.
+                if d.groups_request == request
+                    && d.generation == generation
+                    && d.session.read(cx).user_id == owner
+                {
+                    d.load_represented(cx);
+                    d.load_group_count(cx);
                 }
             });
         })
@@ -875,13 +944,7 @@ impl UserDialog {
                     Ok(mut profile) if profile.is_object() => {
                         if is_me {
                             // `currentUserSnapshot` fields the API's user lacks.
-                            if let (Some(p), Some(c)) =
-                                (profile.as_object_mut(), current.as_object())
-                            {
-                                for (k, v) in c {
-                                    p.entry(k.clone()).or_insert_with(|| v.clone());
-                                }
-                            }
+                            fill_from_current(&mut profile, &current);
                         }
                         if let Some(appearance) = &d.appearance {
                             merge_profile_endpoint_fields(&mut profile, appearance);
@@ -1287,12 +1350,62 @@ mod tests {
     }
 
     #[test]
-    fn group_changes_recount_every_dialog_and_own_content_only_yours() {
-        assert!(recount_tabs(false, true, false, false));
-        assert!(recount_tabs(true, false, true, false));
-        assert!(recount_tabs(true, false, false, true));
-        assert!(!recount_tabs(false, false, true, true));
-        assert!(!recount_tabs(true, false, false, false));
+    fn only_your_own_content_recounts_every_tab() {
+        assert!(recount_tabs(true, true, false));
+        assert!(recount_tabs(true, false, true));
+        assert!(!recount_tabs(false, true, true));
+        assert!(!recount_tabs(true, false, false));
+    }
+
+    #[test]
+    fn a_failed_count_keeps_the_one_shown() {
+        let before = TabCounts {
+            groups: Some(3),
+            worlds: Some(5),
+            ..TabCounts::default()
+        };
+        let after = TabCounts {
+            groups: Some(4),
+            ..TabCounts::default()
+        };
+        assert_eq!(
+            after.or(before),
+            TabCounts {
+                groups: Some(4),
+                worlds: Some(5),
+                ..TabCounts::default()
+            }
+        );
+    }
+
+    #[test]
+    fn your_record_fills_missing_and_blank_fields() {
+        let mut profile = json!({
+            "fallbackAvatar": "",
+            "currentAvatarTags": [],
+            "bio": "mine",
+            "note": "",
+        });
+        fill_from_current(
+            &mut profile,
+            &json!({
+                "fallbackAvatar": "avtr_a",
+                "currentAvatarTags": ["content_horror"],
+                "bio": "old",
+                "note": null,
+                "homeLocation": "wrld_a",
+            }),
+        );
+        assert_eq!(
+            profile,
+            json!({
+                "fallbackAvatar": "avtr_a",
+                "currentAvatarTags": ["content_horror"],
+                "bio": "mine",
+                "note": "",
+                "homeLocation": "wrld_a",
+            })
+        );
     }
 
     #[test]

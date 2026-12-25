@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 use vrcx_0_application::social::{
     force_refresh_player_moderations, ModerationSyncDeps, ModerationSyncRefreshInput,
 };
-use vrcx_0_application_core::{BackendRuntime, RuntimeBackgroundJobs, WebClient};
+use vrcx_0_application_core::{bulk_requests, BackendRuntime, RuntimeBackgroundJobs, WebClient};
 use vrcx_0_persistence::DatabaseService;
 
 use crate::RuntimeHostContext;
@@ -42,14 +42,14 @@ pub(in crate::state) async fn run_background_moderation_refresh(
         &runtime_context.auth_scope,
         runtime_context.remote_mutations.as_ref(),
     );
-    match force_refresh_player_moderations(
+    match bulk_requests(force_refresh_player_moderations(
         &runtime_context.moderation_sync,
         deps,
         ModerationSyncRefreshInput {
             user_id: session.current_user_id,
             endpoint: session.endpoint,
         },
-    )
+    ))
     .await
     {
         Ok(output) => {

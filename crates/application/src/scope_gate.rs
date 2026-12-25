@@ -24,11 +24,14 @@ pub(crate) async fn execute_vrchat_mutation(
     let response = remote.send(request, VrchatScope::Vrchat).await?;
     let fallback_payload = Value::String(response.data.clone());
     if !(200..300).contains(&response.status) {
-        return Err(Error::Custom(response_error_message(
-            &serde_json::from_str::<Value>(&response.data).unwrap_or(fallback_payload),
-            response.status,
-            action,
-        )));
+        return Err(Error::VrchatApi {
+            status_code: response.status,
+            message: response_error_message(
+                &serde_json::from_str::<Value>(&response.data).unwrap_or(fallback_payload),
+                response.status,
+                action,
+            ),
+        });
     }
     let payload = if response.data.trim().is_empty() {
         Value::Null

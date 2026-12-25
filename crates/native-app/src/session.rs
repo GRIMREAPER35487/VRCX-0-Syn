@@ -37,6 +37,9 @@ pub struct Session {
     pub vrc_indicator: String,
     /// `transport.websocketConnected`.
     pub ws_connected: bool,
+    /// The transport generation of the socket that connected last (0 before
+    /// the first); a new one means a reconnect.
+    pub realtime_connection: u64,
     /// `gameState.isGameRunning` / `isSteamVRRunning`.
     pub game_running: bool,
     pub steamvr_running: bool,
@@ -1584,6 +1587,7 @@ impl Session {
         self.local_friends_request += 1;
         self.current_user = Value::Null;
         self.ws_connected = false;
+        self.realtime_connection = 0;
         self.auto_login = false;
         self.roster = Roster::default();
         self.roster_error = None;
@@ -2129,6 +2133,9 @@ impl Session {
             "realtimeWsStatus" => match payload.get("status").and_then(Value::as_str) {
                 Some("connected") => {
                     self.ws_connected = true;
+                    if let Some(generation) = payload.get("generation").and_then(Value::as_u64) {
+                        self.realtime_connection = generation;
+                    }
                     let at = payload.get("at").map_or(0., epoch_ms);
                     self.status.last_connected_ms = if at > 0. { at } else { now_ms() };
                 }

@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::time::sleep;
 use vrcx_0_application_realtime::RealtimeHostRuntime;
 use vrcx_0_contracts::vrchat_api::VrchatScope;
 use vrcx_0_core::json::RawJson;
@@ -17,7 +16,8 @@ use super::types::{
 use crate::remote::VrchatRequestPort;
 use crate::scope_gate::ScopeGate;
 use vrcx_0_application_core::{
-    Error, RateLimitBackoff, RequestPacer, Result, RuntimeAuthScope, RuntimeAuthScopeSnapshot,
+    vrchat_cooldown, wait_unless_stopped, Error, RateLimitBackoff, RequestPacer, Result,
+    RuntimeAuthScope, RuntimeAuthScopeSnapshot, RATE_LIMITED_STATUS,
 };
 use vrcx_0_core::OwnerId;
 
@@ -51,6 +51,10 @@ pub(super) enum FriendFetchResult {
     OptedOut,
     Cancelled,
     Failed(String),
+    /// The session is no longer accepted: asking for more friends is pointless.
+    Unauthorized(String),
+    /// Still 429 after every retry: the fetch has to stop.
+    RateLimited(String),
 }
 
 pub async fn refresh_mutual_graph_friend(
@@ -90,7 +94,9 @@ pub async fn refresh_mutual_graph_friend(
             FriendFetchResult::Cancelled => {
                 return Err(FRIEND_REFRESH_GATE.scope_changed_error());
             }
-            FriendFetchResult::Failed(error) => return Err(Error::Custom(error)),
+            FriendFetchResult::Failed(error)
+            | FriendFetchResult::Unauthorized(error)
+            | FriendFetchResult::RateLimited(error) => return Err(Error::Custom(error)),
         };
     MUTUAL_GRAPH_GATE.ensure_matches(deps.auth_scope, &expected_scope)?;
     deps.store.friend_refresh_commit(
@@ -214,6 +220,8 @@ pub(super) async fn fetch_friend_mutuals(
             PageFetchResult::OptedOut => return FriendFetchResult::OptedOut,
             PageFetchResult::Cancelled => return FriendFetchResult::Cancelled,
             PageFetchResult::Failed(error) => return FriendFetchResult::Failed(error),
+            PageFetchResult::Unauthorized(error) => return FriendFetchResult::Unauthorized(error),
+            PageFetchResult::RateLimited(error) => return FriendFetchResult::RateLimited(error),
         }
     }
 }
@@ -223,6 +231,8 @@ enum PageFetchResult {
     OptedOut,
     Cancelled,
     Failed(String),
+    Unauthorized(String),
+    RateLimited(String),
 }
 
 async fn fetch_mutual_page(
@@ -262,7 +272,9 @@ async fn fetch_mutual_page(
             Ok(response) => response,
             Err(error) => {
                 if attempt < MUTUAL_GRAPH_BACKOFF.max_retries() {
-                    sleep(MUTUAL_GRAPH_BACKOFF.delay(attempt)).await;
+                    if wait_before_retry(context, MUTUAL_GRAPH_BACKOFF.delay(attempt)).await {
+                        return PageFetchResult::Cancelled;
+                    }
                     attempt += 1;
                     continue;
                 }
@@ -287,16 +299,39 @@ async fn fetch_mutual_page(
         }
 
         if is_retryable_status(response.status) && attempt < MUTUAL_GRAPH_BACKOFF.max_retries() {
-            sleep(MUTUAL_GRAPH_BACKOFF.delay(attempt)).await;
+            let mut delay = MUTUAL_GRAPH_BACKOFF.delay(attempt);
+            if response.status == RATE_LIMITED_STATUS {
+                delay = delay.max(vrchat_cooldown().remaining().unwrap_or_default());
+            }
+            if wait_before_retry(context, delay).await {
+                return PageFetchResult::Cancelled;
+            }
             attempt += 1;
             continue;
         }
 
-        return PageFetchResult::Failed(format!(
+        let message = format!(
             "VRChat mutual friends request for {friend_id} failed with HTTP {}.",
             response.status
-        ));
+        );
+        return match response.status {
+            401 => PageFetchResult::Unauthorized(message),
+            RATE_LIMITED_STATUS => PageFetchResult::RateLimited(message),
+            _ => PageFetchResult::Failed(message),
+        };
     }
+}
+
+/// Sleeps before a retry; true when the fetch was cancelled meanwhile.
+async fn wait_before_retry(context: &MutualGraphFetchContext<'_>, delay: Duration) -> bool {
+    wait_unless_stopped(delay, || {
+        fetch_should_cancel(
+            context.cancel_flag,
+            context.auth_scope,
+            context.expected_scope,
+        )
+    })
+    .await
 }
 
 enum MutualFriendRowsResult {
@@ -328,7 +363,9 @@ async fn fetch_mutual_friend_rows(
             PageFetchResult::Cancelled => {
                 return Err(MUTUAL_FRIENDS_LIST_GATE.scope_changed_error());
             }
-            PageFetchResult::Failed(error) => return Err(Error::Custom(error)),
+            PageFetchResult::Failed(error)
+            | PageFetchResult::Unauthorized(error)
+            | PageFetchResult::RateLimited(error) => return Err(Error::Custom(error)),
         }
     }
     Ok(MutualFriendRowsResult::Rows {

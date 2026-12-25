@@ -247,6 +247,10 @@ fn create_entry(
                 &now.iso,
             ));
         output.projection.friend_log_changed = true;
+        // The event says nothing about presence, so `users/{id}` supplies it.
+        if evidence.source == Source::Ws {
+            push_profile_refetch_user_id(output, user_id);
+        }
     }
     let record = merge_profile(None, user_id, patch);
     output.joining.extend(joining_feed(

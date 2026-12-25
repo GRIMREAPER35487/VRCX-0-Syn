@@ -1,8 +1,11 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+use std::time::Duration;
 
 use chrono::Utc;
 use futures_util::future::BoxFuture;
 use futures_util::{stream, StreamExt};
+use moka::future::Cache;
 use serde_json::{json, Map, Value};
 use vrcx_0_application_core::BackgroundCapabilitySessionIdentity;
 use vrcx_0_core::{json::RawJson, location::parse_location, vrchat_json::GroupInstanceJson};
@@ -10,6 +13,20 @@ use vrcx_0_core::{json::RawJson, location::parse_location, vrchat_json::GroupIns
 use vrcx_0_application_core::Result;
 
 const GROUP_PROFILE_HYDRATION_CONCURRENCY: usize = 4;
+const GROUP_PROFILE_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+const GROUP_PROFILE_CACHE_CAPACITY: u64 = 500;
+
+/// `(current user, endpoint, group)`.
+type GroupProfileKey = (String, String, String);
+
+/// Fetched group profiles, so a refresh only asks for groups it has not seen
+/// lately. Failed lookups are not kept.
+static GROUP_PROFILES: LazyLock<Cache<GroupProfileKey, Value>> = LazyLock::new(|| {
+    Cache::builder()
+        .max_capacity(GROUP_PROFILE_CACHE_CAPACITY)
+        .time_to_live(GROUP_PROFILE_CACHE_TTL)
+        .build()
+});
 
 pub type BackgroundGroupRemoteFuture<'a, T> = BoxFuture<'a, Result<T>>;
 pub type BackgroundGroupProfileFuture<'a> = BoxFuture<'a, Option<Value>>;
@@ -137,7 +154,7 @@ pub async fn refresh_background_group_instances(
         .group_instances(&session.endpoint, &session.current_user_id)
         .await?;
     let fetched_at = Utc::now().to_rfc3339();
-    let instances = hydrate_background_group_instances(remote, &session.endpoint, instances).await;
+    let instances = hydrate_background_group_instances(remote, session, instances).await;
     Ok(BackgroundGroupInstancesRefresh {
         instances: instances.into_iter().map(RawJson::from).collect(),
         fetched_at,
@@ -160,7 +177,7 @@ pub async fn refresh_background_group_instances_for_group(
 
 async fn hydrate_background_group_instances(
     remote: &dyn BackgroundGroupRemote,
-    endpoint: &str,
+    session: &BackgroundCapabilitySessionIdentity,
     instances: Vec<Value>,
 ) -> Vec<Value> {
     let mut group_ids = Vec::new();
@@ -179,10 +196,17 @@ async fn hydrate_background_group_instances(
     }
 
     let group_fetches = group_ids.into_iter().map(|group_id| async move {
-        remote
-            .group_profile(endpoint, &group_id)
-            .await
-            .map(|group| (group_id, group))
+        let key = (
+            session.current_user_id.clone(),
+            session.endpoint.clone(),
+            group_id.clone(),
+        );
+        if let Some(group) = GROUP_PROFILES.get(&key).await {
+            return Some((group_id, group));
+        }
+        let group = remote.group_profile(&session.endpoint, &group_id).await?;
+        GROUP_PROFILES.insert(key, group.clone()).await;
+        Some((group_id, group))
     });
     let groups_by_id: HashMap<String, Value> = stream::iter(group_fetches)
         .buffer_unordered(GROUP_PROFILE_HYDRATION_CONCURRENCY)

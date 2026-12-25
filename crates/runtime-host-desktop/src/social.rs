@@ -251,9 +251,26 @@ impl DesktopSocialRuntime {
         Ok(result?)
     }
 
+    /// The snapshot, from the half-hour cache when it holds one.
     pub async fn moderation_refresh(
         &self,
         input: ModerationSyncRefreshInput,
+    ) -> Result<ModerationSyncRefreshOutput> {
+        self.moderation_refresh_with(input, false).await
+    }
+
+    /// The snapshot read from VRChat again (an explicit Refresh).
+    pub async fn moderation_force_refresh(
+        &self,
+        input: ModerationSyncRefreshInput,
+    ) -> Result<ModerationSyncRefreshOutput> {
+        self.moderation_refresh_with(input, true).await
+    }
+
+    async fn moderation_refresh_with(
+        &self,
+        input: ModerationSyncRefreshInput,
+        force: bool,
     ) -> Result<ModerationSyncRefreshOutput> {
         let command = "app__moderation_sync_refresh";
         self.diagnostics.record_command(
@@ -261,12 +278,21 @@ impl DesktopSocialRuntime {
             RuntimeOperationStatus::Running,
             "Moderation snapshot refresh started.",
         );
-        let result = application::refresh_player_moderations(
-            &self.moderation_sync,
-            self.moderation_deps(),
-            input,
-        )
-        .await;
+        let result = if force {
+            application::force_refresh_player_moderations(
+                &self.moderation_sync,
+                self.moderation_deps(),
+                input,
+            )
+            .await
+        } else {
+            application::refresh_player_moderations(
+                &self.moderation_sync,
+                self.moderation_deps(),
+                input,
+            )
+            .await
+        };
         match &result {
             Ok(output) => {
                 self.diagnostics.record_command(

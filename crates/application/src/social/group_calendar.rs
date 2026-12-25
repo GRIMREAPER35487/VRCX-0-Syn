@@ -25,8 +25,9 @@ const GATE: ScopeGate = ScopeGate::new("Group calendar");
 const CALENDAR_PAGE_SIZE: i32 = 100;
 const CALENDAR_MAX_PAGES: usize = 50;
 const GROUP_PROFILE_CONCURRENCY: usize = 4;
-const GROUP_PROFILE_CACHE_CAPACITY: u64 = 32;
-const GROUP_PROFILE_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
+/// Holds every group of a busy month, so a reload asks for none of them again.
+const GROUP_PROFILE_CACHE_CAPACITY: u64 = 1_024;
+const GROUP_PROFILE_CACHE_TTL: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Clone)]
 pub struct GroupCalendarDeps {
@@ -407,6 +408,26 @@ mod tests {
 
         assert_eq!(factory_calls.load(Ordering::Relaxed), 1);
         assert_eq!(first, second);
+    }
+
+    #[tokio::test]
+    async fn group_profile_cache_keeps_every_group_of_a_busy_month() {
+        let cache = Cache::builder()
+            .max_capacity(GROUP_PROFILE_CACHE_CAPACITY)
+            .time_to_live(GROUP_PROFILE_CACHE_TTL)
+            .build();
+        let key = |index: usize| GroupProfileCacheKey {
+            auth_scope_generation: 1,
+            group_id: format!("grp_{index}"),
+        };
+        for index in 0..300 {
+            cache.insert(key(index), json!({})).await;
+        }
+        cache.run_pending_tasks().await;
+
+        for index in 0..300 {
+            assert!(cache.get(&key(index)).await.is_some(), "grp_{index}");
+        }
     }
 
     #[test]

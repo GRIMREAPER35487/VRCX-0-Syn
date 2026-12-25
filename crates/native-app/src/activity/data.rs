@@ -16,8 +16,7 @@ use super::journey::JourneyState;
 use super::journey_model::{self, PageMode};
 use super::model::{self, normalize_companion_order, normalize_range, utc_offset_minutes, Range};
 use super::{now_ms, ActivityPage, WorldInfo};
-use crate::dialogs::instance_invite::model::profile_icon;
-use crate::entity::user::image_url;
+use crate::entity::user::{image_url, person_icon};
 use crate::mutual_graph::model::EMPTY_USER_ID;
 
 /// `AVATAR_LIMIT`.
@@ -565,11 +564,11 @@ impl ActivityPage {
                     })
                     .await
                     .flatten();
-                let raw = profile.as_ref().map(profile_icon).unwrap_or_default();
+                let raw = profile.as_ref().map(person_icon).unwrap_or_default();
                 if raw.is_empty() {
                     continue;
                 }
-                let url = image_url(&raw, 128, &endpoint);
+                let url = image_url(raw, 128, &endpoint);
                 let _ = this.update(cx, |page, cx| {
                     page.faces.insert(id, url);
                     cx.notify();

@@ -210,6 +210,9 @@ fn user_responses_are_shaped_and_filled_from_sent_fields() {
     assert_eq!(user["statusDescription"], "from api");
     assert_eq!(user["pronouns"], "they/them");
     assert_eq!(user["$trustLevel"], "Visitor");
+    for key in ["location", "worldId", "instanceId", "platform"] {
+        assert!(user.get(key).is_none(), "{key} was invented");
+    }
 
     let failed = super::runtime::shape_user_response(
         VrchatResponse {

@@ -16,6 +16,7 @@ pub mod ports;
 mod proxy;
 mod rate_limit;
 mod remote_mutation_gate;
+mod request_cooldown;
 mod runtime_lifecycle;
 mod runtime_output;
 mod runtime_status;
@@ -81,6 +82,11 @@ pub use proxy::{
 pub use rate_limit::{RateLimitBackoff, RequestPacer};
 pub use remote_mutation_gate::{
     is_remote_mutation_request, AuthenticatedMutationContext, RemoteMutationGate,
+};
+pub use request_cooldown::{
+    batch_retry_delay, bulk_requests, is_rate_limited, send_batch_request, vrchat_cooldown,
+    wait_unless_stopped, watch_rate_limit, BatchSend, RequestCooldown, BATCH_RATE_LIMIT_BACKOFF,
+    RATE_LIMITED_STATUS, RATE_LIMITED_STOP_MESSAGE,
 };
 pub use runtime_lifecycle::{RuntimeLifecycle, RuntimeLifecycleSnapshot};
 pub use runtime_output::{

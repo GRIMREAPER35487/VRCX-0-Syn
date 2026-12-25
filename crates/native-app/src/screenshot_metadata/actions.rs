@@ -22,6 +22,7 @@ use super::values::{
 use super::{ScreenshotMetadataPage, ViewMode};
 use crate::dialogs::screenshot_share::{copy_saved_print, open_print};
 use crate::entity::actions::{toast, EntityActions};
+use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
 use crate::revisions::{self, Topic};
 
@@ -1147,11 +1148,13 @@ impl ScreenshotMetadataPage {
                     .map_err(|e| e.to_string())?;
                 let body = vrcx_0_host_desktop::shell_actions::file_base64(&path)
                     .map_err(|e| e.to_string())?;
-                h.vrchat_remote()
+                let response = h
+                    .vrchat_remote()
                     .upload_gallery_image(body)
                     .await
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())?;
+                // A refusal is a reply too; empty takes the fallback below.
+                response_json(&response, "").map(|_| ())
             },
             |page, result: Result<(), String>, cx| {
                 page.uploading = false;

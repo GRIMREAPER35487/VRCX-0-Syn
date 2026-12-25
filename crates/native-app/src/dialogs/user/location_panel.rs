@@ -20,7 +20,7 @@ use vrcx_0_native_kit::theme::{radius_md, theme};
 use super::{s, UserDialog};
 use crate::entity::actions::open_user;
 use crate::entity::json::first_text;
-use crate::entity::user::{image_url, status_dot, trust_color, UserListItem};
+use crate::entity::user::{image_url, person_icon, status_dot, trust_color, UserListItem};
 use crate::roster::{trust_of, Friend, Kind, LocationTime, Place, Trust};
 
 /// `hasGroupIdPrefix`.
@@ -77,22 +77,6 @@ pub(super) fn same_instance(a: &str, b: &str) -> bool {
         && a.instance_id == b.instance_id
 }
 
-/// The image fields of a user record, as `userImage` reads them.
-fn record_image(record: &Value) -> String {
-    [
-        "profilePicOverrideThumbnail",
-        "profilePicOverride",
-        "userIcon",
-        "currentAvatarThumbnailImageUrl",
-        "currentAvatarImageUrl",
-    ]
-    .iter()
-    .map(|k| s(Some(record), k))
-    .find(|v| !v.is_empty())
-    .unwrap_or("")
-    .to_string()
-}
-
 /// One user in the list.
 #[derive(Clone)]
 pub(super) struct Member {
@@ -116,7 +100,7 @@ impl Member {
         Self {
             id: id.to_string(),
             name,
-            icon: record_image(record),
+            icon: person_icon(record).to_string(),
             creator,
             friend: false,
             status: s(Some(record), "status").to_string(),

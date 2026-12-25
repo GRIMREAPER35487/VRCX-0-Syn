@@ -96,7 +96,9 @@ async fn execute_vrchat_json_page_request(
     deps: &SocialBaselineDeps,
     request: VrchatRequest,
 ) -> RemoteFetchResult<Value> {
-    let response = deps.web.execute_api(request, VrchatScope::Vrchat).await?;
+    let response =
+        vrcx_0_application_core::bulk_requests(deps.web.execute_api(request, VrchatScope::Vrchat))
+            .await?;
 
     let response = VrchatJsonResponse::from(&response);
     if response.is_failure() {

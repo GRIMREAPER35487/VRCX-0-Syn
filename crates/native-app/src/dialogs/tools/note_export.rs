@@ -4,6 +4,10 @@
 //! `NoteExportRuntime`). Only the Export button starts a run; closing the
 //! dialog cancels an active one.
 //!
+//! The current note of every friend with a memo is read first (`users/{id}`,
+//! one at a time). A note that could not be read is shown as unknown, and its
+//! row is only exported when the user includes it.
+//!
 //! The `noteExportStatus` event is not forwarded to the app session, so the
 //! status is polled while a run is active.
 
@@ -12,11 +16,11 @@ use std::time::Duration;
 
 use gpui::{
     div, list, prelude::*, relative, AnyElement, App, AsyncApp, Context, Entity, FontWeight,
-    ListAlignment, ListState, SharedString, Subscription, Window,
+    ListAlignment, ListState, SharedString, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
-use serde_json::json;
+use serde_json::{json, Value};
 use vrcx_0_application::social::{
     NoteExportItemState, NoteExportItemStatus, NoteExportStartInput, NoteExportState,
     NoteExportStatus,
@@ -51,6 +55,8 @@ const LIMITATION_KEYS: [u32; 6] = [3, 4, 5, 6, 7, 8];
 const VIRTUAL_ROWS: usize = 30;
 /// How often a running export is read.
 const POLL: Duration = Duration::from_millis(500);
+/// Between two reads of a current note.
+const READ_INTERVAL: Duration = Duration::from_millis(500);
 
 /// `normalizeExportMemo`: line breaks become spaces.
 pub fn normalize_export_memo(value: &str) -> String {
@@ -104,6 +110,37 @@ fn counter_level(length: usize) -> Counter {
     } else {
         Counter::Normal
     }
+}
+
+/// What a `users/{id}` reply says about the note.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum NoteRead {
+    Note(String),
+    Unknown,
+    /// 429: no more reads.
+    RateLimited,
+}
+
+fn note_read(reply: Option<(i32, &str)>) -> NoteRead {
+    match reply {
+        Some((429, _)) => NoteRead::RateLimited,
+        Some((200..=299, data)) => serde_json::from_str::<Value>(data)
+            .ok()
+            .and_then(|user| user.get("note")?.as_str().map(str::to_string))
+            .map_or(NoteRead::Unknown, NoteRead::Note),
+        _ => NoteRead::Unknown,
+    }
+}
+
+/// Whether a row is exported: one with a known note unless the user skipped
+/// it, one with an unknown note only when the user included it.
+fn is_included(note_known: bool, toggled: bool) -> bool {
+    note_known != toggled
+}
+
+/// Whether VRChat already holds what `memo` would write.
+fn already_exported(note: &str, memo: &str) -> bool {
+    note == truncate_export_memo(memo)
 }
 
 /// Whether a run is still going.
@@ -165,9 +202,9 @@ struct Row {
     id: String,
     name: String,
     memo: String,
-    /// `ref.iconUrl` and `ref.note`.
+    /// `ref.iconUrl` and `ref.note`; `None` while the note is unknown.
     icon_url: String,
-    remote_note: String,
+    remote_note: Option<String>,
 }
 
 struct NoteExportDialog {
@@ -180,7 +217,15 @@ struct NoteExportDialog {
     loading: bool,
     progress: (u32, u32),
     errors: String,
-    skipped: HashSet<String>,
+    /// The rows whose include button was pressed an odd number of times
+    /// ([`is_included`]).
+    toggled: HashSet<String>,
+    /// The account the rows and `notes` belong to.
+    owner: String,
+    /// The current notes read while the dialog is open.
+    notes: HashMap<String, String>,
+    /// The read of the current notes; dropping it stops it.
+    reading: Option<Task<()>>,
     active_run_id: String,
     terminal_run_id: String,
     /// Bumped on every `refreshRows` (`refreshRequestRef`).
@@ -191,6 +236,7 @@ struct NoteExportDialog {
 
 /// Opens the dialog (`initializeExportDialog`).
 pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+    let owner = current_user_id(session.read(cx));
     let dialog = cx.new(|_| NoteExportDialog {
         session: session.clone(),
         rows: Vec::new(),
@@ -200,7 +246,10 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         loading: false,
         progress: (0, 0),
         errors: String::new(),
-        skipped: HashSet::new(),
+        toggled: HashSet::new(),
+        owner,
+        notes: HashMap::new(),
+        reading: None,
         active_run_id: String::new(),
         terminal_run_id: String::new(),
         refresh_request: 0,
@@ -217,6 +266,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         closing.update(cx, |d, _| {
             d.refresh_request += 1;
             d.poll_generation += 1;
+            d.reading = None;
         });
         if active {
             let s = session.read(cx);
@@ -257,7 +307,9 @@ impl NoteExportDialog {
         };
         self.refresh_request += 1;
         let request = self.refresh_request;
+        self.reading = None;
         self.loading = true;
+        self.progress = (0, 0);
         self.errors.clear();
         cx.notify();
         let (ids, user, friends): (Vec<String>, String, HashMap<String, (String, String)>) = {
@@ -270,61 +322,131 @@ impl NoteExportDialog {
                 .collect();
             (friend_ids(s), current_user_id(s), friends)
         };
+        if user != self.owner {
+            self.owner = user;
+            self.notes.clear();
+        }
         cx.spawn_in(window, async move |this, cx| {
-            let data = backend
-                .call(move |h| {
-                    let memos = memo_map(h);
-                    let notes: Vec<(String, String)> = h
-                        .local_data()
-                        .memo_list_user_notes(OwnerId::new(user))
-                        .map(|rows| rows.into_iter().map(|r| (r.user_id, r.note)).collect())
-                        .unwrap_or_default();
-                    (memos, notes)
-                })
-                .await;
+            let memos = backend.call(memo_map).await;
             let _ = this.update_in(cx, |d, window, cx| {
                 if request != d.refresh_request {
                     return;
                 }
-                let Some((memos, notes)) = data else {
+                let Some(memos) = memos else {
                     d.loading = false;
                     cx.notify();
-                    toast(
-                        ToastKind::Error,
-                        t(
-                            "host.tools_dialogs.toast.failed_to_load_memo_export_rows",
-                            cx,
-                        ),
-                        cx,
-                    );
+                    load_failed(cx);
                     return;
                 };
                 let memos: HashMap<String, String> = memos.into_iter().collect();
-                let notes: HashMap<String, String> = notes.into_iter().collect();
                 let mut rows = Vec::new();
                 for id in &ids {
                     let Some((display_name, icon_url)) = friends.get(id) else {
                         continue;
                     };
                     let memo = normalize_export_memo(memos.get(id).map_or("", String::as_str));
-                    let note = notes.get(id).cloned().unwrap_or_default();
-                    if !memo.is_empty() && note != truncate_export_memo(&memo) {
-                        rows.push(Row {
-                            id: id.clone(),
-                            name: name_or_id(display_name, id),
-                            memo,
-                            icon_url: icon_url.clone(),
-                            remote_note: note.trim().to_string(),
-                        });
+                    let note = d.notes.get(id);
+                    if memo.is_empty() || note.is_some_and(|n| already_exported(n, &memo)) {
+                        continue;
                     }
+                    rows.push(Row {
+                        id: id.clone(),
+                        name: name_or_id(display_name, id),
+                        memo,
+                        icon_url: icon_url.clone(),
+                        remote_note: note.cloned(),
+                    });
                 }
                 d.set_rows(rows, window, cx);
-                d.skipped.clear();
-                d.loading = false;
+                d.toggled.clear();
+                d.read_notes(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Reads the notes still unknown, one at a time, until a 429, another
+    /// account or the dialog's Cancel or close.
+    fn read_notes(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|r| r.remote_note.is_none())
+            .map(|r| r.id.clone())
+            .collect();
+        let backend = self.session.read(cx).backend.clone();
+        let (false, Some(backend)) = (ids.is_empty(), backend) else {
+            self.loading = false;
+            return;
+        };
+        self.progress = (0, ids.len() as u32);
+        self.reading = Some(cx.spawn(async move |this, cx| {
+            for (index, id) in ids.into_iter().enumerate() {
+                if index > 0 {
+                    cx.background_executor().timer(READ_INTERVAL).await;
+                }
+                if !this.update(cx, |d, cx| d.same_account(cx)).unwrap_or(false) {
+                    break;
+                }
+                let target = id.clone();
+                let reply = backend
+                    .call_async(move |h| async move {
+                        h.get_user_via_cache(target, false, true, Some(true))
+                            .await
+                            .ok()
+                    })
+                    .await
+                    .flatten();
+                let read = note_read(reply.as_ref().map(|r| (r.status, r.data.as_str())));
+                if !this
+                    .update(cx, |d, cx| d.apply_note(&id, read, cx))
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |d, cx| {
+                d.loading = false;
+                if d.same_account(cx) && d.rows.iter().any(|r| r.remote_note.is_none()) {
+                    load_failed(cx);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn same_account(&self, cx: &App) -> bool {
+        current_user_id(self.session.read(cx)) == self.owner
+    }
+
+    /// Takes one read, dropping the row when VRChat already holds its memo.
+    /// `false` ends the reading.
+    fn apply_note(&mut self, id: &str, read: NoteRead, cx: &mut Context<Self>) -> bool {
+        let note = match read {
+            NoteRead::Note(note) => note,
+            NoteRead::Unknown => {
+                self.progress.0 += 1;
+                cx.notify();
+                return true;
+            }
+            NoteRead::RateLimited => return false,
+        };
+        self.progress.0 += 1;
+        self.notes.insert(id.to_string(), note.clone());
+        if let Some(ix) = self.rows.iter().position(|r| r.id == id) {
+            if already_exported(&note, &self.rows[ix].memo) {
+                self.rows.remove(ix);
+                self.list.splice(ix..ix + 1, 0);
+                self.inputs.remove(id);
+            } else {
+                self.rows[ix].remote_note = Some(note);
+                // Its height changed.
+                self.list.splice(ix..ix + 1, 1);
+            }
+        }
+        cx.notify();
+        true
     }
 
     /// Replaces the rows and gives each a memo field.
@@ -388,6 +510,11 @@ impl NoteExportDialog {
         if self.active_run_id != status.run_id {
             return;
         }
+        for item in &status.items {
+            if item.state == NoteExportItemState::Succeeded {
+                self.notes.insert(item.user_id.clone(), item.note.clone());
+            }
+        }
         let succeeded: HashSet<&str> = status
             .items
             .iter()
@@ -404,7 +531,7 @@ impl NoteExportDialog {
                     name: name_or_id(&i.display_name, &i.user_id),
                     memo: i.note.clone(),
                     icon_url: String::new(),
-                    remote_note: String::new(),
+                    remote_note: self.notes.get(&i.user_id).cloned(),
                 })
                 .collect();
             self.set_rows(rows, window, cx);
@@ -486,11 +613,16 @@ impl NoteExportDialog {
 
     /// `exportNotes`.
     fn export_notes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The rows of another account are never written.
+        if !self.same_account(cx) {
+            self.refresh_rows(window, cx);
+            return;
+        }
         let snapshot: Vec<Row> = self
             .rows
             .iter()
             .rev()
-            .filter(|r| !self.skipped.contains(&r.id))
+            .filter(|r| self.included(r))
             .cloned()
             .collect();
         if snapshot.is_empty() {
@@ -499,6 +631,7 @@ impl NoteExportDialog {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        self.reading = None;
         self.loading = true;
         self.progress = (0, snapshot.len() as u32);
         self.errors.clear();
@@ -543,6 +676,12 @@ impl NoteExportDialog {
 
     /// `cancelExport`.
     fn cancel_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Cancel while the notes are read stops the reading.
+        if self.reading.take().is_some() {
+            self.loading = false;
+            cx.notify();
+            return;
+        }
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -558,18 +697,28 @@ impl NoteExportDialog {
     }
 
     fn toggle_skip(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.skipped.remove(id) {
-            self.skipped.insert(id.to_string());
+        if !self.toggled.remove(id) {
+            self.toggled.insert(id.to_string());
         }
         cx.notify();
     }
 
-    fn included_count(&self) -> usize {
-        self.rows
-            .iter()
-            .filter(|r| !self.skipped.contains(&r.id))
-            .count()
+    fn included(&self, row: &Row) -> bool {
+        is_included(row.remote_note.is_some(), self.toggled.contains(&row.id))
     }
+
+    fn included_count(&self) -> usize {
+        self.rows.iter().filter(|r| self.included(r)).count()
+    }
+}
+
+/// The toast for memos or notes that could not be read.
+fn load_failed(cx: &mut App) {
+    let text = t(
+        "host.tools_dialogs.toast.failed_to_load_memo_export_rows",
+        cx,
+    );
+    toast(ToastKind::Error, text, cx);
 }
 
 impl NoteExportDialog {
@@ -750,7 +899,7 @@ impl NoteExportDialog {
 
     fn row_card(&self, row: &Row, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let skipped = self.skipped.contains(&row.id);
+        let skipped = !self.included(row);
         let loading = self.loading;
         let endpoint = self.session.read(cx).endpoint.clone();
         let sized = |size| {
@@ -853,7 +1002,12 @@ impl NoteExportDialog {
                     .child(name_button)
                     .child(toggle_button),
             );
-        if !row.remote_note.is_empty() {
+        let current = match &row.remote_note {
+            Some(note) if note.trim().is_empty() => None,
+            Some(note) => Some((SharedString::from(note.trim().to_string()), true)),
+            None => Some((t("view.activity.access.unknown", cx), false)),
+        };
+        if let Some((note, known)) = current {
             column = column.child(
                 div()
                     .flex()
@@ -890,8 +1044,8 @@ impl NoteExportDialog {
                                     .truncate()
                                     .text_size(px(text::XS))
                                     .text_color(p.alpha("destructive", 90.))
-                                    .line_through()
-                                    .child(row.remote_note.clone()),
+                                    .when(known, |el| el.line_through())
+                                    .child(note),
                             ),
                     ),
             );
@@ -1076,6 +1230,37 @@ mod tests {
         let typed = format!("y{long}");
         let (memo, caret) = fit_memo(&long, &typed, 1);
         assert_eq!((memo.len(), caret), (256, 0));
+    }
+
+    #[test]
+    fn a_note_that_was_not_read_is_unknown_not_empty() {
+        assert_eq!(
+            note_read(Some((200, r#"{"note":""}"#))),
+            NoteRead::Note(String::new())
+        );
+        assert_eq!(
+            note_read(Some((200, r#"{"note":"kept"}"#))),
+            NoteRead::Note("kept".into())
+        );
+        for reply in [
+            None,
+            Some((200, "{}")),
+            Some((404, r#"{"note":"x"}"#)),
+            Some((500, "")),
+        ] {
+            assert_eq!(note_read(reply), NoteRead::Unknown);
+        }
+        assert_eq!(note_read(Some((429, "{}"))), NoteRead::RateLimited);
+    }
+
+    #[test]
+    fn an_unknown_note_is_exported_only_when_included_by_hand() {
+        assert!(is_included(true, false));
+        assert!(!is_included(true, true));
+        assert!(!is_included(false, false));
+        assert!(is_included(false, true));
+        assert!(already_exported("a b", "a\nb"));
+        assert!(!already_exported("written in game", "memo"));
     }
 
     #[test]

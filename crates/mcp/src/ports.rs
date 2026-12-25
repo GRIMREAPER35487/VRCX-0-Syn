@@ -196,6 +196,14 @@ pub trait McpFriendLocalDataPort: Send + Sync {
         user_id: String,
     ) -> vrcx_0_application_core::Result<Option<McpLocalModeration>>;
 
+    /// The bio last stored from `user_id`'s profile page: `None` when the
+    /// profile was never stored, empty when no bio text is held.
+    fn stored_profile_bio(
+        &self,
+        owner_user_id: OwnerId,
+        user_id: &str,
+    ) -> vrcx_0_application_core::Result<Option<String>>;
+
     fn friend_current_list(
         &self,
         owner_user_id: OwnerId,
@@ -230,6 +238,7 @@ pub trait McpMutualGraphPort: Send + Sync {
         owner_user_id: OwnerId,
     ) -> vrcx_0_application_core::Result<Vec<McpMutualGraphMeta>>;
 
+    /// Refreshes just these friends and keeps the rest of the stored graph.
     fn start(
         &self,
         input: MutualGraphFetchStartInput,
@@ -252,8 +261,13 @@ pub type McpWorldLookup = Arc<dyn McpWorldLookupPort>;
 /// The signed-in user's own account: the profile the realtime session holds,
 /// and the avatars and worlds they uploaded.
 pub trait McpOwnContentPort: Send + Sync {
-    /// The current user object (`/auth/user`), when signed in.
+    /// The current user object (`/auth/user`), when signed in. It carries no
+    /// bio or bio links.
     fn current_user(&self) -> Option<Value>;
+
+    /// The current user's profile page (`profile/{id}` as self), which holds
+    /// the bio and bio links. An error when it could not be read.
+    fn my_profile(&self, user_id: String) -> McpFuture<'_, vrcx_0_application_core::Result<Value>>;
 
     /// Every avatar the current user uploaded (`getMyAvatars`), any release
     /// status.

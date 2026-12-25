@@ -199,8 +199,8 @@ pub struct FavoritesPage {
     /// The card being removed.
     pub(crate) removing: Option<String>,
     pub(crate) busy: bool,
-    /// The favourite users whose profile was asked for.
-    pub(crate) requested_users: HashSet<String>,
+    /// The avatar favorites whose details were read ([`load::AvatarRead`]).
+    avatar_read: Option<load::AvatarRead>,
     pub(crate) creating_group: bool,
     pub(crate) new_group: Entity<InputState>,
     pub(crate) list: ListState,
@@ -290,6 +290,8 @@ impl FavoritesPage {
         let history_user = session.read(cx).user_id.clone();
         let history_avatar = current_avatar(session.read(cx));
         let subscriptions = vec![
+            // Another favourites view's profile reads.
+            cx.observe_global::<load::Profiles>(|page, cx| page.take_profiles(cx)),
             cx.subscribe_in(
                 &search,
                 window,
@@ -316,6 +318,7 @@ impl FavoritesPage {
                 let user = session.read(cx).user_id.clone();
                 if user != page.history_user {
                     page.history_user = user;
+                    page.avatar_read = None;
                     page.reset_history(cx);
                 }
                 page.follow_current_avatar(cx);
@@ -331,12 +334,8 @@ impl FavoritesPage {
                     page.roster_revision = revision;
                     if page.kind == Kind::Friend {
                         page.rebuild(cx);
-                        // Someone unfriended needs their profile. Not while
-                        // signed out: the empty roster would ask for everyone.
-                        let s = session.read(cx);
-                        if s.roster.loaded && !s.user_id.is_empty() {
-                            page.fetch_unknown_users(cx);
-                        }
+                        // Someone unfriended needs their profile.
+                        page.fetch_unknown_users(cx);
                     }
                 }
                 cx.notify();
@@ -367,7 +366,7 @@ impl FavoritesPage {
             history_request: 0,
             removing: None,
             busy: false,
-            requested_users: HashSet::new(),
+            avatar_read: None,
             creating_group: false,
             new_group,
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(360.)),

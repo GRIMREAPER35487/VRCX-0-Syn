@@ -35,7 +35,7 @@ impl SavedCredential {
         self.login_params
             .password
             .as_deref()
-            .is_some_and(|password| !password.trim().is_empty())
+            .is_some_and(|password| !password.is_empty())
     }
 }
 

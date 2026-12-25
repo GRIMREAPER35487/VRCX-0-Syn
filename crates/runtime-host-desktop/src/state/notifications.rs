@@ -2,6 +2,10 @@ use std::sync::Arc;
 
 use crate::notification::{NotificationDoNotDisturbMode, NotificationDoNotDisturbSnapshot};
 use serde_json::Value;
+use vrcx_0_application_core::{
+    batch_retry_delay, bulk_requests, wait_unless_stopped, watch_rate_limit,
+    BATCH_RATE_LIMIT_BACKOFF,
+};
 use vrcx_0_composition::Result;
 
 use super::DesktopRuntimeHostState;
@@ -90,45 +94,72 @@ impl DesktopRuntimeHostState {
 
         if !plan.read.is_empty() {
             let count = plan.read.len() as u32;
-            let result = self
-                .mark_notifications_seen_batch(NotificationMarkSeenBatchInput { items: plan.read })
-                .await?;
+            let result = bulk_requests(self.mark_notifications_seen_batch(
+                NotificationMarkSeenBatchInput { items: plan.read },
+            ))
+            .await?;
             collect_failures(result, &mut failed_ids);
             progress.done += count;
             event_bus.emit(progress.clone());
         }
 
         let mut fallback = Vec::new();
+        let signed_out = || !self.auth_scope_snapshot().current_user_id.eq(&owner);
+        // Set once VRChat keeps answering 429: nothing more is sent then.
+        let mut rate_limited = false;
         for dismiss in plan.dismiss {
-            let still_signed_in = self.auth_scope_snapshot().current_user_id.eq(&owner);
-            if !still_signed_in {
+            if signed_out() {
                 break;
+            }
+            if rate_limited {
+                failed_ids.push(dismiss.target.id);
+                continue;
             }
             let id = dismiss.target.id.clone();
             progress.active_id = id.clone();
             progress.queued_ids.retain(|queued| queued != &id);
             event_bus.emit(progress.clone());
-            let outcome = self
-                .social()
-                .respond_and_expire_notification(NotificationRespondInput {
-                    owner_user_id: vrcx_0_core::owner::OwnerId::new(owner.clone()),
-                    endpoint: String::new(),
-                    target: dismiss.target.clone(),
-                    response_type: "delete".to_string(),
-                    response_data: dismiss.response_data,
-                })
+            let mut attempt = 0;
+            let failed = loop {
+                let delay = batch_retry_delay(attempt);
+                if !delay.is_zero() && wait_unless_stopped(delay, signed_out).await {
+                    break true;
+                }
+                let (outcome, refused) = watch_rate_limit(
+                    self.social()
+                        .respond_and_expire_notification(NotificationRespondInput {
+                            owner_user_id: vrcx_0_core::owner::OwnerId::new(owner.clone()),
+                            endpoint: String::new(),
+                            target: dismiss.target.clone(),
+                            response_type: "delete".to_string(),
+                            response_data: dismiss.response_data.clone(),
+                        }),
+                )
                 .await;
-            let failed = match outcome {
-                Ok(outcome) => matches!(
-                    outcome.status,
-                    NotificationActionStatus::RemoteFailed
-                        | NotificationActionStatus::RemoteOkLocalFailed
-                ),
-                Err(_) => true,
+                let (failed, remote_failed) = match outcome {
+                    Ok(outcome) => (
+                        matches!(
+                            outcome.status,
+                            NotificationActionStatus::RemoteFailed
+                                | NotificationActionStatus::RemoteOkLocalFailed
+                        ),
+                        outcome.status == NotificationActionStatus::RemoteFailed,
+                    ),
+                    Err(_) => (true, false),
+                };
+                // Only a refused request is safe to send again.
+                if !(remote_failed && refused) {
+                    break failed;
+                }
+                if attempt >= BATCH_RATE_LIMIT_BACKOFF.max_retries() {
+                    rate_limited = true;
+                    break true;
+                }
+                attempt += 1;
             };
             if failed {
                 tracing::warn!(%id, "failed to dismiss notification");
-                if dismiss.unseen {
+                if dismiss.unseen && !rate_limited {
                     fallback.push(vrcx_0_application::social::NotificationMarkSeenBatchItem {
                         id: dismiss.target.id,
                         version: dismiss.target.version,
@@ -142,10 +173,18 @@ impl DesktopRuntimeHostState {
             event_bus.emit(progress.clone());
         }
 
-        if !fallback.is_empty() {
-            let result = self
-                .mark_notifications_seen_batch(NotificationMarkSeenBatchInput { items: fallback })
-                .await?;
+        if rate_limited {
+            progress.queued_ids.clear();
+            progress.done = progress.total;
+            event_bus.emit(progress.clone());
+            failed_ids.extend(fallback.into_iter().map(|item| item.id));
+        } else if !fallback.is_empty() {
+            let result = bulk_requests(
+                self.mark_notifications_seen_batch(NotificationMarkSeenBatchInput {
+                    items: fallback,
+                }),
+            )
+            .await?;
             collect_failures(result, &mut failed_ids);
         }
         self.refresh_tray_notification();

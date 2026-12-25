@@ -2,8 +2,9 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tokio::sync::watch;
-use vrcx_0_application_core::{Error, Result};
+use vrcx_0_application_core::{Error, Result, RuntimeVrchatAuthFailurePayload};
 use vrcx_0_contracts::vrchat_api::VrchatScope;
+use vrcx_0_core::OwnerId;
 
 use crate::realtime::RealtimeCurrentUserOutput;
 
@@ -127,6 +128,35 @@ impl RealtimeHostRuntime {
         true
     }
 
+    /// The transport generation and the live record, taken before the
+    /// `auth/user` request of a reconnect.
+    pub fn capture_current_user_resync(&self) -> Option<(u64, Value)> {
+        let active = self.active_current_user_context()?;
+        let before = self.current_user.snapshot_value()?;
+        Some((active.generation, before))
+    }
+
+    /// Applies that reply unless the connection or the account changed since.
+    pub fn apply_current_user_resync(&self, capture: (u64, Value), snapshot: Value) -> bool {
+        let (generation, before) = capture;
+        if !self
+            .active_current_user_context()
+            .is_some_and(|active| active.generation == generation)
+        {
+            return false;
+        }
+        let Some(output) = self.current_user.apply_reconnect_snapshot(
+            generation,
+            &before,
+            snapshot,
+            self.local_game_context(),
+        ) else {
+            return false;
+        };
+        self.apply_current_user_output(output);
+        true
+    }
+
     pub async fn refresh_current_user_now(self: &Arc<Self>, overlay_patch: Value) -> Result<bool> {
         enum RefreshFlight {
             Leader(watch::Sender<CurrentUserRefreshStatus>),
@@ -189,14 +219,13 @@ impl RealtimeHostRuntime {
                 VrchatScope::Vrchat,
             )
             .await?;
-        if !(200..300).contains(&response.status) {
-            return Err(Error::Custom(format!(
-                "Current user refresh returned HTTP {}.",
-                response.status
-            )));
-        }
-        let snapshot = serde_json::from_str::<Value>(&response.data)
-            .map_err(|error| Error::Custom(format!("current user refresh json: {error}")))?;
+        let snapshot = match current_user_refresh_body(response.status, &response.data) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                self.report_current_user_auth_failure(&active, &error);
+                return Err(error);
+            }
+        };
         Ok(self.apply_current_user_refreshed_snapshot_if_sequence(
             RealtimeCurrentUserRefreshExpectation {
                 generation: active.generation,
@@ -206,6 +235,38 @@ impl RealtimeHostRuntime {
             snapshot,
             overlay_patch,
         ))
+    }
+
+    /// A 401 ends the expired session, if it is still the one that asked.
+    fn report_current_user_auth_failure(&self, active: &ActiveRealtimeContext, error: &Error) {
+        if !matches!(
+            error,
+            Error::VrchatApi {
+                status_code: 401,
+                ..
+            }
+        ) {
+            return;
+        }
+        let scope = self.deps.auth_scope.snapshot();
+        if !scope.active
+            || scope.generation != active.auth_scope_generation
+            || !self.is_session_live(active)
+        {
+            return;
+        }
+        self.deps.auth_scope.report_vrchat_auth_failure(
+            &self.deps.event_bus,
+            RuntimeVrchatAuthFailurePayload {
+                owner_user_id: OwnerId::new(scope.current_user_id),
+                endpoint: scope.endpoint,
+                path: "runtime/current-user-refresh".to_string(),
+                reason: error.to_string(),
+                status_code: 401,
+                auth_scope_generation: scope.generation,
+                realtime_transport: None,
+            },
+        );
     }
 
     pub(super) fn active_current_user_context(&self) -> Option<ActiveRealtimeContext> {
@@ -276,5 +337,81 @@ impl RealtimeHostRuntime {
     ) -> Option<RealtimeCurrentUserOutput> {
         self.current_user
             .interrupt_transport(generation, self.local_game_context())
+    }
+}
+
+/// The record in an `auth/user` reply. A two-factor challenge is a sign-in
+/// that no longer holds, the same as a 401.
+fn current_user_refresh_body(status: i32, data: &str) -> Result<Value> {
+    if !(200..300).contains(&status) {
+        return Err(Error::VrchatApi {
+            status_code: status,
+            message: format!("Current user refresh returned HTTP {status}."),
+        });
+    }
+    let snapshot = serde_json::from_str::<Value>(data)
+        .map_err(|error| Error::Custom(format!("current user refresh json: {error}")))?;
+    if snapshot.get("requiresTwoFactorAuth").is_some() {
+        return Err(Error::VrchatApi {
+            status_code: 401,
+            message: "Current user refresh asked for two-factor authentication.".to_string(),
+        });
+    }
+    Ok(snapshot)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::realtime::service::host::test_support::runtime_with_active_session;
+
+    #[test]
+    fn a_rejected_or_challenged_refresh_is_an_auth_failure() {
+        for (status, data) in [(401, "{}"), (200, r#"{"requiresTwoFactorAuth":["totp"]}"#)] {
+            assert!(matches!(
+                current_user_refresh_body(status, data),
+                Err(Error::VrchatApi {
+                    status_code: 401,
+                    ..
+                })
+            ));
+        }
+        assert!(matches!(
+            current_user_refresh_body(500, "{}"),
+            Err(Error::VrchatApi {
+                status_code: 500,
+                ..
+            })
+        ));
+        assert!(current_user_refresh_body(200, r#"{"id":"usr_self"}"#).is_ok());
+    }
+
+    #[test]
+    fn only_a_401_of_the_current_sign_in_is_reported() -> Result<()> {
+        let (_dir, test_runtime, _session) = runtime_with_active_session("refresh-401")?;
+        let runtime = test_runtime.runtime();
+        let active = runtime.active_current_user_context().expect("active");
+        let failures = || {
+            test_runtime
+                .take_events_for_test()
+                .iter()
+                .filter(|event| event.name == "runtimeVrchatAuthFailure")
+                .count()
+        };
+        let error = |status_code| Error::VrchatApi {
+            status_code,
+            message: "rejected".into(),
+        };
+        failures();
+
+        runtime.report_current_user_auth_failure(&active, &error(500));
+        assert_eq!(failures(), 0);
+        runtime.report_current_user_auth_failure(&active, &error(401));
+        assert_eq!(failures(), 1);
+
+        test_runtime.auth_scope().set("", "");
+        runtime.report_current_user_auth_failure(&active, &error(401));
+        assert_eq!(failures(), 0);
+        Ok(())
     }
 }

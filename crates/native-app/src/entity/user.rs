@@ -22,6 +22,28 @@ use crate::roster::{status_of, Kind, Presence, Trust};
 /// `VRCHAT_API_DEFAULT_ENDPOINT`.
 pub const DEFAULT_ENDPOINT: &str = "https://api.vrchat.cloud/api/1";
 
+/// The fields that can hold a person's picture: `iconUrl`, then the older
+/// ones in the order the web's `userImage` read them.
+const ICON_KEYS: [&str; 7] = [
+    "iconUrl",
+    "userIcon",
+    "profilePicOverrideThumbnail",
+    "profilePicOverride",
+    "thumbnailUrl",
+    "currentAvatarThumbnailImageUrl",
+    "currentAvatarImageUrl",
+];
+
+/// A person's picture from a user record, `""` without one.
+pub fn person_icon(record: &Value) -> &str {
+    ICON_KEYS
+        .iter()
+        .filter_map(|k| record.get(*k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|url| !url.is_empty())
+        .unwrap_or("")
+}
+
 /// `convertFileUrlToImageUrl`: a VRChat `file/<id>/<ver>[/file]` or
 /// `image/<id>/<ver>/<n>` URL as `{endpoint}/image/<id>/<ver>/<resolution>`.
 pub fn image_url(url: &str, resolution: u32, endpoint: &str) -> String {
@@ -679,6 +701,17 @@ pub fn recently_online(online_at_ms: Option<f64>, now_ms: f64) -> Option<Duratio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_icon_is_the_icon_url_before_the_older_fields() {
+        use serde_json::json;
+        let avatar = json!({ "currentAvatarThumbnailImageUrl": "c", "iconUrl": "i" });
+        assert_eq!(person_icon(&avatar), "i");
+        let old = json!({ "iconUrl": "", "profilePicOverride": "p", "userIcon": "u" });
+        assert_eq!(person_icon(&old), "u");
+        assert_eq!(person_icon(&json!({ "currentAvatarImageUrl": "a" })), "a");
+        assert_eq!(person_icon(&json!({})), "");
+    }
 
     #[test]
     fn accessible_shapes_build_at_dot_sizes() {

@@ -2,9 +2,10 @@
 //! favourites baseline, the local groups and custom order, the avatar
 //! history and the world and avatar details.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
 
-use gpui::Context;
+use gpui::{App, Context, Entity, Global, WeakEntity};
 use serde_json::{json, Value};
 use vrcx_0_contracts::resolve_config_key;
 use vrcx_0_native_kit::i18n::t;
@@ -14,7 +15,169 @@ use super::collections;
 use super::data::{has_displayable_detail, DetailsStatus};
 use super::model::{normalize_sort_value, Source};
 use super::{bulk, FavoritesPage, Kind, LoadStatus, COACHMARK_CONFIG_KEY};
+use crate::backend::Backend;
 use crate::entity::actions::{error_text, toast};
+use crate::session::Session;
+
+/// Between two profile reads.
+const PROFILE_SPACING: Duration = Duration::from_millis(500);
+/// How long a 429 stops the profile reads.
+const PROFILE_COOL_DOWN: Duration = Duration::from_secs(60);
+
+/// What a `profile/{id}` reply gave.
+#[derive(Debug, PartialEq)]
+enum ProfileRead {
+    Profile(Value),
+    Failed,
+    RateLimited,
+}
+
+fn profile_read(reply: Option<(i32, &str)>) -> ProfileRead {
+    match reply {
+        Some((429, _)) => ProfileRead::RateLimited,
+        Some((200..=299, data)) => serde_json::from_str::<Value>(data)
+            .ok()
+            .filter(|p| {
+                p.get("displayName")
+                    .and_then(Value::as_str)
+                    .is_some_and(|n| !n.is_empty())
+            })
+            .map_or(ProfileRead::Failed, ProfileRead::Profile),
+        _ => ProfileRead::Failed,
+    }
+}
+
+/// The profiles of the favourite users who are not friends, shared by every
+/// favourites page and panel and read one at a time.
+#[derive(Default)]
+pub(super) struct Profiles {
+    owner: String,
+    /// Bumped for another account, which ends the running reads.
+    generation: u64,
+    known: HashMap<String, Value>,
+    /// Not asked again until the next explicit refresh.
+    failed: HashSet<String>,
+    /// The one being read stays at the front.
+    queue: VecDeque<String>,
+    reading: bool,
+    paused_until: Option<Instant>,
+}
+
+impl Global for Profiles {}
+
+impl Profiles {
+    fn switch_to(&mut self, owner: &str) {
+        if self.owner != owner {
+            *self = Self {
+                owner: owner.to_string(),
+                generation: self.generation + 1,
+                ..Self::default()
+            };
+        }
+    }
+
+    fn enqueue(&mut self, ids: Vec<String>, now: Instant) {
+        if self.paused_until.is_some_and(|until| now < until) {
+            return;
+        }
+        for id in ids {
+            if !self.known.contains_key(&id)
+                && !self.failed.contains(&id)
+                && !self.queue.contains(&id)
+            {
+                self.queue.push_back(id);
+            }
+        }
+    }
+
+    /// Takes the read of the front id. `false` ends the reads: after a 429
+    /// the rest are dropped, to be asked for again later.
+    fn settle(&mut self, read: ProfileRead, now: Instant) -> bool {
+        if read == ProfileRead::RateLimited {
+            self.queue.clear();
+            self.paused_until = Some(now + PROFILE_COOL_DOWN);
+            self.reading = false;
+            return false;
+        }
+        if let Some(id) = self.queue.pop_front() {
+            match read {
+                ProfileRead::Profile(profile) => {
+                    self.known.insert(id, profile);
+                }
+                _ => {
+                    self.failed.insert(id);
+                }
+            }
+        }
+        true
+    }
+
+    /// Lets the failed ones be read again.
+    pub(super) fn retry_failed(cx: &mut App) {
+        let profiles = cx.default_global::<Self>();
+        profiles.failed.clear();
+        profiles.paused_until = None;
+    }
+}
+
+/// The id to read next, or `None` to end these reads.
+fn next_profile(session: &WeakEntity<Session>, generation: u64, cx: &mut App) -> Option<String> {
+    let user = session
+        .upgrade()
+        .map(|s| s.read(cx).user_id.to_string())
+        .unwrap_or_default();
+    let profiles = cx.default_global::<Profiles>();
+    if profiles.generation != generation {
+        return None;
+    }
+    let id = profiles
+        .queue
+        .front()
+        .filter(|_| user == profiles.owner)
+        .cloned();
+    if id.is_none() {
+        profiles.queue.clear();
+        profiles.reading = false;
+    }
+    id
+}
+
+/// Reads the queued profiles.
+fn read_profiles(session: Entity<Session>, backend: Backend, generation: u64, cx: &mut App) {
+    let session = session.downgrade();
+    cx.spawn(async move |cx| {
+        while let Some(id) = cx.update(|cx| next_profile(&session, generation, cx)) {
+            let reply = backend
+                .call_async(
+                    move |h| async move { h.vrchat_remote().user_profile(id, false).await.ok() },
+                )
+                .await
+                .flatten();
+            let read = profile_read(reply.as_ref().map(|r| (r.status, r.data.as_str())));
+            let go_on = cx.update(|cx| {
+                let profiles = cx.default_global::<Profiles>();
+                profiles.generation == generation && profiles.settle(read, Instant::now())
+            });
+            if !go_on {
+                break;
+            }
+            cx.background_executor().timer(PROFILE_SPACING).await;
+        }
+    })
+    .detach();
+}
+
+/// The avatar favorites whose details were read, or are being read.
+pub(super) struct AvatarRead {
+    ids: HashSet<String>,
+    running: bool,
+}
+
+impl AvatarRead {
+    fn covers(&self, favorites: &[String]) -> bool {
+        favorites.iter().all(|id| self.ids.contains(id))
+    }
+}
 
 /// The ids of a local favourite row for `kind`.
 fn row_entity_id(kind: Kind, row: &vrcx_0_contracts::FavoriteRow) -> String {
@@ -198,14 +361,19 @@ impl FavoritesPage {
     }
 
     /// `userProfileRepository.getUserProfile` for the favourite users who
-    /// are neither friends nor known yet, once each.
+    /// are neither friends nor known yet ([`Profiles`]).
     pub(crate) fn fetch_unknown_users(&mut self, cx: &mut Context<Self>) {
         if self.kind != Kind::Friend {
             return;
         }
-        let (backend, me, friends) = {
+        let (session, backend, me, friends) = {
             let s = self.session.read(cx);
+            // An empty roster would ask for everyone.
+            if !s.roster.loaded || s.user_id.is_empty() {
+                return;
+            }
             (
+                self.session.clone(),
                 s.backend.clone(),
                 s.user_id.to_string(),
                 s.roster
@@ -225,44 +393,45 @@ impl FavoritesPage {
         )
         .into_iter()
         .filter(|id| {
-            *id != me
-                && !friends.contains(id)
-                && !self.data.fetched_users.contains_key(id)
-                && !self.requested_users.contains(id)
+            *id != me && !friends.contains(id) && !self.data.fetched_users.contains_key(id)
         })
         .collect();
         if ids.is_empty() {
             return;
         }
-        self.requested_users.extend(ids.iter().cloned());
-        cx.spawn(async move |this, cx| {
-            for id in ids {
-                let key = id.clone();
-                let profile = backend
-                    .call_async(move |h| async move {
-                        h.vrchat_remote()
-                            .user_profile(id, false)
-                            .await
-                            .ok()
-                            .filter(|r| (200..300).contains(&r.status))
-                            .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
-                    })
-                    .await
-                    .flatten()
-                    .filter(|p| {
-                        p.get("displayName")
-                            .and_then(Value::as_str)
-                            .is_some_and(|n| !n.is_empty())
-                    });
-                if let Some(profile) = profile {
-                    let _ = this.update(cx, |page, cx| {
-                        page.data.fetched_users.insert(key, profile);
-                        page.rebuild(cx);
-                    });
-                }
-            }
-        })
-        .detach();
+        let profiles = cx.default_global::<Profiles>();
+        profiles.switch_to(&me);
+        profiles.enqueue(ids, Instant::now());
+        let start = !profiles.reading && !profiles.queue.is_empty();
+        profiles.reading |= start;
+        let generation = profiles.generation;
+        if start {
+            read_profiles(session, backend, generation, cx);
+        }
+        self.take_profiles(cx);
+    }
+
+    /// Copies the profiles read so far into the page.
+    pub(crate) fn take_profiles(&mut self, cx: &mut Context<Self>) {
+        if self.kind != Kind::Friend {
+            return;
+        }
+        let Some(profiles) = cx.try_global::<Profiles>() else {
+            return;
+        };
+        if profiles.owner != self.session.read(cx).user_id.as_ref() {
+            return;
+        }
+        let new: Vec<(String, Value)> = profiles
+            .known
+            .iter()
+            .filter(|(id, _)| !self.data.fetched_users.contains_key(*id))
+            .map(|(id, profile)| (id.clone(), profile.clone()))
+            .collect();
+        if !new.is_empty() {
+            self.data.fetched_users.extend(new);
+            self.rebuild(cx);
+        }
     }
 
     /// Reads the local groups and their members (`loadLocalWorldFavoritesSnapshot`
@@ -450,27 +619,49 @@ impl FavoritesPage {
             out
         };
         let requested = normalize(requested);
-        self.details_seq += 1;
-        let seq = self.details_seq;
-        let local_avatar_ids = collections::avatar_detail_ids(
-            kind,
-            &self.data.favorite_avatar_ids,
-            &self.data.local_members,
-        );
         // Local avatars still resolve from the cache with no VRChat favorite.
-        if requested.is_empty() && local_avatar_ids.is_empty() {
+        if requested.is_empty()
+            && collections::avatar_detail_ids(
+                kind,
+                &self.data.favorite_avatar_ids,
+                &self.data.local_members,
+            )
+            .is_empty()
+        {
+            // Drops the reply of a read still running.
+            self.details_seq += 1;
+            self.avatar_read = None;
             self.data.details_status = DetailsStatus::Ready;
             self.rebuild(cx);
             return;
         }
         let favorite_ids = normalize(favorites);
+        // Removing or moving avatar favorites needs no new read: the details
+        // held still cover them. A refresh (`quiet`) always reads.
+        let held = self
+            .avatar_read
+            .as_ref()
+            .filter(|read| !quiet && read.covers(&favorite_ids));
+        // The running read's reply brings them.
+        if held.is_some_and(|read| read.running) {
+            return;
+        }
+        let covered = held.is_some();
+        self.details_seq += 1;
+        let seq = self.details_seq;
+        if kind == Kind::Avatar && !covered {
+            self.avatar_read = Some(AvatarRead {
+                ids: favorite_ids.iter().cloned().collect(),
+                running: !requested.is_empty(),
+            });
+        }
         let avatar_tags = collections::avatar_tags(kind, &self.data.remote);
         let group_tags = collections::world_group_tags(kind, &self.data.remote, &self.group_key);
-        if !(quiet && self.data.details_status == DetailsStatus::Ready) {
+        if !covered && !(quiet && self.data.details_status == DetailsStatus::Ready) {
             self.data.details_status = DetailsStatus::Running;
             self.rebuild(cx);
         }
-        let nothing_remote = requested.is_empty();
+        let nothing_remote = covered || requested.is_empty();
         cx.spawn(async move |this, cx| {
             let input = json!({
                 "kind": kind.key(),
@@ -498,6 +689,14 @@ impl FavoritesPage {
                     if page.details_seq != seq {
                         return false;
                     }
+                    if kind == Kind::Avatar && !nothing_remote {
+                        if !matches!(hydrated, Some(Ok(_))) {
+                            // Failed: the next change reads again.
+                            page.avatar_read = None;
+                        } else if let Some(read) = &mut page.avatar_read {
+                            read.running = false;
+                        }
+                    }
                     match &hydrated {
                         Some(Ok(output)) => page.apply_details(output),
                         _ => {
@@ -517,6 +716,12 @@ impl FavoritesPage {
             // Avatars VRChat could not show come from the cache.
             let missing = this
                 .update(cx, |page, _| {
+                    // As they are now: the local groups may have loaded since.
+                    let local_avatar_ids = collections::avatar_detail_ids(
+                        kind,
+                        &page.data.favorite_avatar_ids,
+                        &page.data.local_members,
+                    );
                     missing_avatar_details(
                         &local_avatar_ids,
                         &page.data.favorite_avatar_ids,
@@ -604,6 +809,42 @@ mod tests {
 
     fn detail(name: &str) -> Value {
         json!({ "name": name, "thumbnailImageUrl": "https://x/y" })
+    }
+
+    #[test]
+    fn removed_avatar_favorites_need_no_new_read() {
+        let read = AvatarRead {
+            ids: HashSet::from(["avtr_a".to_string(), "avtr_b".to_string()]),
+            running: false,
+        };
+        assert!(read.covers(&["avtr_b".to_string()]));
+        assert!(read.covers(&[]));
+        assert!(!read.covers(&["avtr_c".to_string()]));
+    }
+
+    #[test]
+    fn a_429_drops_the_queued_profiles_and_pauses() {
+        let now = Instant::now();
+        let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
+        let mut profiles = Profiles::default();
+        profiles.switch_to("usr_me");
+        profiles.enqueue(ids(&["usr_a", "usr_b", "usr_a"]), now);
+        assert_eq!(profiles.queue, ["usr_a", "usr_b"]);
+        let read = profile_read(Some((200, r#"{"displayName":"A"}"#)));
+        assert!(profiles.settle(read, now));
+        assert!(!profiles.settle(profile_read(Some((429, "{}"))), now));
+        assert!(profiles.queue.is_empty());
+        assert!(profiles.failed.is_empty());
+        profiles.enqueue(ids(&["usr_a", "usr_b"]), now);
+        assert!(profiles.queue.is_empty(), "paused");
+        profiles.enqueue(ids(&["usr_a", "usr_b"]), now + PROFILE_COOL_DOWN);
+        assert_eq!(profiles.queue, ["usr_b"], "usr_a is known");
+        assert!(profiles.settle(profile_read(Some((404, "{}"))), now));
+        profiles.enqueue(ids(&["usr_b"]), now + PROFILE_COOL_DOWN);
+        assert!(profiles.queue.is_empty(), "failed");
+        let generation = profiles.generation;
+        profiles.switch_to("usr_other");
+        assert!(profiles.known.is_empty() && profiles.generation > generation);
     }
 
     #[test]

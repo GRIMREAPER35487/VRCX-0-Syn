@@ -13,7 +13,7 @@ use super::model::{
 use super::Kind;
 use crate::confusables::to_search_key;
 use crate::entity::format::number_or_zero as number;
-use crate::entity::user::image_url;
+use crate::entity::user::{image_url, person_icon};
 use crate::roster::Friend;
 
 /// How far the remote details have loaded (`useFavoriteRemoteDetails`'s
@@ -415,16 +415,7 @@ fn friend_item(
             if !name.is_empty() {
                 item.title = name;
             }
-            let icon = [
-                "userIcon",
-                "profilePicOverride",
-                "currentAvatarThumbnailImageUrl",
-            ]
-            .iter()
-            .map(|key| text(profile, key))
-            .find(|url| !url.is_empty())
-            .unwrap_or_default();
-            item.image_url = image_url(&icon, 64, ctx.endpoint);
+            item.image_url = image_url(person_icon(profile), 64, ctx.endpoint);
         }
     }
     item.order_index = Some(

@@ -192,16 +192,7 @@ pub fn stranger_ids_of(rows: &[Row]) -> Vec<String> {
 
 /// A mutual friend row's picture (`userImage`).
 fn row_image(row: &Value) -> &str {
-    [
-        "iconUrl",
-        "userIcon",
-        "profilePicOverride",
-        "currentAvatarThumbnailImageUrl",
-    ]
-    .iter()
-    .filter_map(|k| row.get(*k).and_then(Value::as_str))
-    .find(|s| !s.is_empty())
-    .unwrap_or("")
+    crate::entity::user::person_icon(row)
 }
 
 // ----------------------------------------------------------------- State

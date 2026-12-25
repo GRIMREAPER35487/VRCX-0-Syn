@@ -53,7 +53,10 @@ pub fn login_basic_input(
     password_message: &str,
 ) -> Result<(String, VrchatRequest), HttpApiError> {
     let username = require_text(username, username_message)?;
-    let password = require_text(password, password_message)?;
+    // Sent as typed: spaces at either end are part of a password.
+    if password.is_empty() {
+        return Err(HttpApiError::Custom(password_message.to_string()));
+    }
     let credentials = format!(
         "{}:{}",
         encode_uri_component(&username),
@@ -195,7 +198,7 @@ mod tests {
         assert_eq!(request.url, format!("{ENDPOINT}/auth/user"));
         assert_eq!(
             header(&request, "Authorization"),
-            &format!("Basic {}", B64.encode("user%40example.com:p%40%20ss"))
+            &format!("Basic {}", B64.encode("user%40example.com:%20p%40%20ss%20"))
         );
         assert!(request.body.is_none());
     }
@@ -213,7 +216,7 @@ mod tests {
         assert!(login_basic_input(
             ENDPOINT.into(),
             "user".into(),
-            " ".into(),
+            String::new(),
             "username required",
             "password required",
         )

@@ -32,7 +32,9 @@ use crate::entity::actions::{open_user, open_world, WorldTarget};
 use crate::entity::instance::{ActionVariant, InstanceActionBar, InstanceTarget, SummaryOrder};
 use crate::entity::location::{access_label, region_code_badge, resolve_region};
 use crate::entity::text::date_prefs;
-use crate::entity::user::{image_url, status_dot, trust_color, AvatarSize, UserListItem};
+use crate::entity::user::{
+    image_url, person_icon, status_dot, trust_color, AvatarSize, UserListItem,
+};
 use crate::names::Lookup;
 use crate::roster::{Place, Presence};
 use crate::session::{instance_location_key, Session};
@@ -205,13 +207,7 @@ fn tile_of(user: &Value) -> Option<Tile> {
                 user.get("name"),
                 user.pointer("/user/displayName"),
             ]);
-            let icon = first(&[
-                user.get("iconUrl"),
-                user.get("userIcon"),
-                user.get("profilePicOverrideThumbnail"),
-                user.get("profilePicOverride"),
-                user.get("currentAvatarThumbnailImageUrl"),
-            ]);
+            let icon = person_icon(user).to_string();
             (
                 id.clone(),
                 if name.is_empty() { id } else { name },

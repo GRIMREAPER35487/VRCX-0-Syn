@@ -20,7 +20,7 @@ use vrcx_0_native_kit::sortable::{array_move, DragEnd};
 use super::load::error_title;
 use super::model::{group_type, GroupView, Item, SortValue, Source};
 use super::transfer::{self, Mode};
-use super::{bulk, FavoritesPage, Kind};
+use super::{bulk, load, FavoritesPage, Kind};
 use crate::entity::actions::{self, toast, EntityActions};
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
 
@@ -154,6 +154,11 @@ impl FavoritesPage {
         self.refreshing = true;
         cx.notify();
         let kind = self.kind;
+        if !silent {
+            // The refresh button reads details and profiles again.
+            self.avatar_read = None;
+            load::Profiles::retry_failed(cx);
+        }
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {

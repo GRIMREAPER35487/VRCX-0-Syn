@@ -32,6 +32,7 @@ use super::{InstanceHistoryPage, Scope, Status};
 use crate::confusables::to_search_key;
 use crate::dialogs::instance_history::rows::Memo;
 use crate::entity::text::date_prefs;
+use crate::entity::user::person_icon;
 use crate::session::Session;
 
 /// One row of the user picker (`TargetOption`).
@@ -308,20 +309,7 @@ impl InstanceHistoryPage {
 
         let key = {
             let s = self.session.read(cx);
-            let own_icon = [
-                "userIcon",
-                "profilePicOverride",
-                "currentAvatarThumbnailImageUrl",
-            ]
-            .iter()
-            .find_map(|k| {
-                s.current_user
-                    .get(*k)
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|v| !v.is_empty())
-            })
-            .unwrap_or("")
-            .to_string();
+            let own_icon = person_icon(&s.current_user).to_string();
             let add_seen = !self.seen_query.is_empty() && self.seen_players.0 == scope.current_user;
             OptionsKey {
                 roster_revision: s.roster_revision,

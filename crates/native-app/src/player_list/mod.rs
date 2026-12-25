@@ -157,6 +157,16 @@ struct GroupRoles {
     options_for: String,
 }
 
+impl GroupRoles {
+    /// Your groups or one of their rosters changed: reads the group list and
+    /// the roster again. The players' role ids are kept (one request each);
+    /// the group's Refresh reads those.
+    fn groups_changed(&mut self) {
+        self.options_for.clear();
+        self.roster_requested.clear();
+    }
+}
+
 /// What the page reads from the runtime (`usePlayerListRuntime`).
 struct Runtime {
     game_running: bool,
@@ -1111,10 +1121,7 @@ impl PlayerListPage {
             self.profile_queue.clear();
         }
         if groups {
-            self.roles.options_for.clear();
-            self.roles.roster_requested.clear();
-            self.roles.members_requested.clear();
-            self.roles.queue.clear();
+            self.roles.groups_changed();
         }
         if notes || groups {
             cx.defer_in(window, |page, _, cx| page.rebuild(cx));
@@ -1849,5 +1856,23 @@ impl Render for PlayerListPage {
             .track_focus(&self.focus)
             .children(header)
             .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_change_keeps_the_role_ids_already_read() {
+        let key = ("grp_1".to_string(), "usr_1".to_string());
+        let mut roles = GroupRoles::default();
+        roles.roster_requested.insert(key.0.clone());
+        roles.members_requested.insert(key.clone());
+        roles.members.insert(key.clone(), None);
+        roles.groups_changed();
+        assert!(roles.roster_requested.is_empty());
+        assert!(roles.members_requested.contains(&key));
+        assert!(roles.members.contains_key(&key));
     }
 }

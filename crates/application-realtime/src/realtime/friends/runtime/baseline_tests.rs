@@ -4,6 +4,38 @@ mod tests {
     use super::super::*;
 
     #[test]
+    fn a_later_baseline_keeps_the_date_joined_it_never_sends() {
+        let baseline = |date_joined: Option<&str>| FriendRosterBaseline {
+            current_user_id: "usr_self".into(),
+            friends_by_id: [(
+                "usr_friend".to_string(),
+                FriendBaselineEntry {
+                    record: FriendRecord {
+                        id: "usr_friend".into(),
+                        display_name: "Friend".into(),
+                        date_joined: date_joined.map(Into::into).unwrap_or_default(),
+                        ..FriendRecord::default()
+                    },
+                    presence: FriendBaselinePresence::default(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..FriendRosterBaseline::default()
+        };
+        let runtime = RealtimeFriendsRuntime::default();
+        runtime.set_baseline(baseline(Some("2020-01-02")), 1, 0);
+
+        runtime.set_baseline(baseline(None), 2, 0);
+
+        let snapshot = runtime.snapshot().unwrap();
+        assert_eq!(
+            snapshot.friends_by_id["usr_friend"].date_joined.as_str(),
+            Some("2020-01-02")
+        );
+    }
+
+    #[test]
     fn roster_revision_reports_the_baseline_identity() {
         let runtime = RealtimeFriendsRuntime::default();
         assert_eq!(runtime.roster_revision(), None);

@@ -250,6 +250,7 @@ impl RealtimeFriendsRuntime {
                 {
                     record.display_name = entry.record.display_name.clone();
                 }
+                preserve_user_only_fields(&mut record, &entry.record);
             }
             let evidence = Evidence::from_baseline(&reported);
             let presence = match existing_entry {
@@ -770,6 +771,32 @@ pub(crate) fn apply_friend_number(
         .extra
         .insert(derived_keys::FRIEND_NUMBER.into(), Value::from(number));
     true
+}
+
+/// Friend list replies never send these; only `users/{id}` does.
+fn preserve_user_only_fields(incoming: &mut FriendRecord, existing: &FriendRecord) {
+    if incoming
+        .date_joined
+        .as_str()
+        .is_none_or(|value| value.trim().is_empty())
+        && !existing.date_joined.is_missing()
+    {
+        incoming.date_joined = existing.date_joined.clone();
+    }
+    for key in [
+        "pronouns",
+        "allowAvatarCopying",
+        "ageVerified",
+        "ageVerificationStatus",
+        "isEconomyCreator",
+    ] {
+        if let Some(value) = existing.extra.get(key) {
+            incoming
+                .extra
+                .entry(key.to_string())
+                .or_insert_with(|| value.clone());
+        }
+    }
 }
 
 fn preserve_fields_over_placeholder(incoming: &mut FriendRecord, existing: &FriendRecord) {

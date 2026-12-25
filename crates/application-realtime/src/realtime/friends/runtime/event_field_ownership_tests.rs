@@ -838,6 +838,7 @@ mod tests {
             .iter()
             .any(|entry| entry.to_json()["type"] == "Friend"
                 && entry.to_json()["displayName"] == "Added"));
+        assert_eq!(output.profile_refetch_user_ids, vec!["usr_friend"]);
 
         assert_eq!(
             friend_view(&runtime, "usr_friend").section().as_str(),

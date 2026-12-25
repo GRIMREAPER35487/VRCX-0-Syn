@@ -21,13 +21,19 @@ impl VrcxMcpServer {
         annotations(read_only_hint = true)
     )]
     async fn get_my_profile(&self) -> Result<CallToolResult, String> {
-        require_current_user_id(&self.runtime)?;
+        let user_id = require_current_user_id(&self.runtime)?;
         let user = self
             .runtime
             .own_content
             .current_user()
             .ok_or("The current user's profile is not loaded yet.")?;
-        structured_result(profile(&user))
+        let page = self
+            .runtime
+            .own_content
+            .my_profile(user_id.to_string())
+            .await
+            .map_err(map_vrchat_request_error);
+        structured_result(profile(&user, page))
     }
 
     #[tool(
@@ -285,30 +291,57 @@ fn trust_rank(tags: &[String]) -> &'static str {
     }
 }
 
-fn profile(user: &Value) -> MyProfile {
+fn links(value: &Value) -> Option<Vec<String>> {
+    let links = value.get("bioLinks")?.as_array()?;
+    Some(
+        links
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+/// `user` is the `auth/user` object; bio and links come from the profile
+/// `page`. When the page was not read they are left out (unknown) unless
+/// the session already holds them.
+fn profile(user: &Value, page: Result<Value, String>) -> MyProfile {
     let tags = tags(user);
-    let bio_links = user
-        .get("bioLinks")
-        .and_then(Value::as_array)
-        .map(|links| {
-            links
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
+    let page = page.and_then(|page| {
+        if page.get("bio").is_some_and(Value::is_string) {
+            Ok(page)
+        } else {
+            Err("the reply had no bio field".to_string())
+        }
+    });
+    let (bio, bio_links, pronouns, bio_note) = match &page {
+        Ok(page) => (
+            Some(text(page, "bio")),
+            Some(links(page).unwrap_or_default()),
+            opt_text(page, "pronouns").or_else(|| opt_text(user, "pronouns")),
+            None,
+        ),
+        Err(error) => (
+            opt_text(user, "bio"),
+            links(user),
+            opt_text(user, "pronouns"),
+            Some(format!(
+                "The profile page could not be read ({error}). A missing bio or bioLinks is unknown, not empty."
+            )),
+        ),
+    };
     MyProfile {
         user_id: text(user, "id"),
         display_name: text(user, "displayName"),
         username: opt_text(user, "username"),
         status: opt_text(user, "status"),
         status_description: opt_text(user, "statusDescription"),
-        bio: opt_text(user, "bio"),
+        bio,
         bio_links,
-        pronouns: opt_text(user, "pronouns"),
+        bio_note,
+        pronouns,
         trust_rank: trust_rank(&tags).to_string(),
         age_verified: user
             .get("ageVerified")
@@ -384,8 +417,12 @@ struct MyProfile {
     username: Option<String>,
     status: Option<String>,
     status_description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     bio: Option<String>,
-    bio_links: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bio_links: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bio_note: Option<String>,
     pronouns: Option<String>,
     trust_rank: String,
     age_verified: bool,

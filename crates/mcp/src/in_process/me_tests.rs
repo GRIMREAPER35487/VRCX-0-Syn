@@ -12,13 +12,17 @@ fn own_content() -> TestMcpOwnContent {
             "displayName": "Owner",
             "status": "join me",
             "statusDescription": "building worlds",
-            "bio": "hi",
-            "bioLinks": ["https://example.com", ""],
             "pronouns": "they/them",
             "currentAvatar": "avtr_b",
             "tags": ["system_trust_veteran", "language_eng", "system_supporter"],
             "friends": ["usr_a", "usr_b"],
             "date_joined": "2020-01-02"
+        })),
+        profile: Some(json!({
+            "id": "usr_owner",
+            "bio": "hi",
+            "bioLinks": ["https://example.com", ""],
+            "pronouns": "they/them"
         })),
         avatars: vec![
             json!({
@@ -71,9 +75,59 @@ async fn my_profile_projects_the_current_user() {
     assert_eq!(profile["statusDescription"], "building worlds");
     assert_eq!(profile["trustRank"], "Trusted User");
     assert_eq!(profile["languages"], json!(["eng"]));
+    assert_eq!(profile["bio"], "hi");
     assert_eq!(profile["bioLinks"], json!(["https://example.com"]));
+    assert_eq!(profile.get("bioNote"), None);
     assert_eq!(profile["friendCount"], 2);
     assert_eq!(profile["hasVrcPlus"], true);
+}
+
+#[tokio::test]
+async fn my_profile_says_when_the_bio_could_not_be_read() {
+    let (_dir, mut runtime, _db) =
+        test_runtime_with_database("in-process-me-no-page", "usr_owner").unwrap();
+    runtime.own_content = Arc::new(TestMcpOwnContent {
+        profile: None,
+        ..own_content()
+    });
+    let tools = spawn_in_process_tools(runtime).await.unwrap();
+    let outcome = tools
+        .call_tool("get_my_profile", Some(Map::new()))
+        .await
+        .unwrap();
+    let profile = outcome.structured.expect("structured tool result");
+    assert_eq!(profile.get("bio"), None);
+    assert_eq!(profile.get("bioLinks"), None);
+    assert!(profile["bioNote"].as_str().unwrap().contains("unknown"));
+}
+
+#[tokio::test]
+async fn friend_profile_reads_the_stored_bio_without_a_change_in_the_window() {
+    let (_dir, runtime, db) =
+        test_runtime_with_database("in-process-friend-bio", "usr_owner").unwrap();
+    vrcx_0_persistence::profile_bio::profile_bio_upsert(
+        &db,
+        &vrcx_0_core::OwnerId::new("usr_owner"),
+        "usr_friend",
+        &vrcx_0_persistence::profile_bio::ProfileBioRecord {
+            bio: "stored bio".into(),
+            bio_links: Vec::new(),
+            checked_at: "2026-09-18T00:00:00Z".into(),
+        },
+    )
+    .unwrap();
+    let tools = spawn_in_process_tools(runtime).await.unwrap();
+    let arguments: Map<String, Value> = json!({ "user": "usr_friend" })
+        .as_object()
+        .cloned()
+        .unwrap();
+    let outcome = tools
+        .call_tool("get_friend_profile", Some(arguments))
+        .await
+        .unwrap();
+    assert!(!outcome.is_error, "{}", outcome.text);
+    let profile = outcome.structured.expect("structured tool result");
+    assert_eq!(profile["current"]["bio"], "stored bio");
 }
 
 #[tokio::test]

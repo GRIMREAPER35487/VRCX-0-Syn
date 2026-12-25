@@ -1014,3 +1014,73 @@ fn an_avatar_wear_checkpoint_that_was_not_stored_is_counted_again_by_the_next_on
         failed.ended_at_ms - failed.time_spent
     );
 }
+
+#[test]
+fn a_restart_for_the_same_user_keeps_the_live_record() {
+    let runtime = RealtimeCurrentUserRuntime::new();
+    assert!(runtime.restart_preserving_snapshot("usr_self", 7).is_none());
+    runtime.set_snapshot(
+        "usr_self".into(),
+        7,
+        json!({ "id": "usr_self", "status": "busy" }),
+    );
+
+    assert_eq!(
+        runtime.restart_preserving_snapshot("usr_self", 8),
+        Some(None)
+    );
+    assert_eq!(runtime.snapshot_value().unwrap()["status"], "busy");
+    assert!(runtime.snapshot_sequence(8).is_some());
+    assert!(runtime
+        .restart_preserving_snapshot("usr_other", 9)
+        .is_none());
+}
+
+#[test]
+fn a_reconnect_reply_applies_status_but_events_since_the_request_win() {
+    let runtime = RealtimeCurrentUserRuntime::new();
+    runtime.set_snapshot(
+        "usr_self".into(),
+        7,
+        json!({
+            "id": "usr_self",
+            "status": "active",
+            "statusDescription": "old",
+            "location": "wrld_1:1"
+        }),
+    );
+    let before = runtime.snapshot_value().unwrap();
+    runtime.apply_ws_message(
+        7,
+        &RealtimeWsMessagePayload {
+            json: json!({
+                "type": "user-update",
+                "content": {
+                    "userId": "usr_self",
+                    "user": { "id": "usr_self", "statusDescription": "from event" }
+                }
+            }),
+            raw: String::new(),
+            received_at: "2026-05-15T00:00:00Z".into(),
+        },
+        game_not_running(true),
+    );
+    let reply = json!({
+        "id": "usr_self",
+        "status": "join me",
+        "statusDescription": "from reply",
+        "location": "offline"
+    });
+
+    assert!(runtime
+        .apply_reconnect_snapshot(6, &before, reply.clone(), game_not_running(true))
+        .is_none());
+    runtime
+        .apply_reconnect_snapshot(7, &before, reply, game_not_running(true))
+        .expect("reconnect output");
+
+    let record = runtime.snapshot_value().unwrap();
+    assert_eq!(record["status"], "join me");
+    assert_eq!(record["statusDescription"], "from event");
+    assert_eq!(record["location"], "wrld_1:1");
+}

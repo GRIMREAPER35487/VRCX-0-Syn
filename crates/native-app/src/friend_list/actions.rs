@@ -297,7 +297,13 @@ impl FriendListPage {
         cx: &mut Context<Self>,
     ) {
         let mut removed = std::collections::HashSet::new();
+        // One toast for everyone a stopped batch left alone.
+        let mut not_attempted = None;
         for item in items {
+            if item.state == SocialUnfriendBatchItemState::NotAttempted {
+                not_attempted = Some(item.message);
+                continue;
+            }
             if matches!(
                 item.state,
                 SocialUnfriendBatchItemState::Applied
@@ -328,6 +334,9 @@ impl FriendListPage {
             )
             .to_string();
             toast(ToastKind::Error, error_or(item.message, fallback), cx);
+        }
+        if let Some(message) = not_attempted {
+            toast(ToastKind::Error, message, cx);
         }
         if !removed.is_empty() {
             {

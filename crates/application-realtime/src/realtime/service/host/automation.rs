@@ -239,14 +239,16 @@ impl RealtimeHostRuntime {
                 "{mutation_label} authentication scope changed."
             )));
         }
-        let message = match action {
+        let (declined, message) = match action {
             AutoDeclineAction::FriendRequest => {
-                self.hide_automation_notification(&mutation, &facts, log_label)
+                let declined = self
+                    .hide_automation_notification(&mutation, &facts, log_label)
                     .await?;
-                format!(
+                let message = format!(
                     "Auto-declined a friend request from {} who was never met.",
                     facts.sender_user_id
-                )
+                );
+                (declined, message)
             }
             AutoDeclineAction::GroupInvite { decline_data } => {
                 let (_, request) = self.deps.remote_requests.notification_respond(
@@ -255,17 +257,28 @@ impl RealtimeHostRuntime {
                     "decline".into(),
                     decline_data,
                 )?;
-                self.run_automation_notification_request(&mutation, &facts, request, log_label)
+                let declined = self
+                    .run_automation_notification_request(&mutation, &facts, request, log_label)
                     .await?;
-                format!(
+                let message = format!(
                     "Auto-declined a group invite from {}.",
                     facts.sender_user_id
-                )
+                );
+                (declined, message)
             }
         };
-        self.deps
-            .sync
-            .record(operation, RuntimeOperationStatus::Sent, message, 1);
+        if declined {
+            self.deps
+                .sync
+                .record(operation, RuntimeOperationStatus::Sent, message, 1);
+        } else {
+            self.deps.sync.record(
+                operation,
+                RuntimeOperationStatus::Skipped,
+                format!("{mutation_label} skipped: the notification no longer exists."),
+                0,
+            );
+        }
         Ok(())
     }
 
@@ -536,7 +549,7 @@ impl RealtimeHostRuntime {
         mutation: &AuthenticatedMutationContext<'_>,
         facts: &InviteNotificationFacts,
         label: &str,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let (_, request) = self.deps.remote_requests.notification_hide(
             mutation.scope().endpoint.clone(),
             facts.id.clone(),
@@ -554,14 +567,15 @@ impl RealtimeHostRuntime {
         facts: &InviteNotificationFacts,
         request: VrchatRequest,
         label: &str,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let mut request = request;
         mutation.apply_scope_to_request(&mut request);
-        mutation
+        let response = mutation
             .run_after_wait(INVITE_AUTOMATION_REMOTE_MUTATION_INTERVAL, || async {
                 self.web.execute_api(request, VrchatScope::Vrchat).await
             })
             .await?;
+        let done = automation_request_outcome(label, response.status)?;
         let projection = RealtimeNotificationProjection {
             generation: 0,
             expired_ids: vec![facts.id.clone()],
@@ -585,7 +599,7 @@ impl RealtimeHostRuntime {
             notification_type = facts.notification_type,
             "{label} cleaned notification"
         );
-        Ok(())
+        Ok(done)
     }
 
     fn record_invite_automation_skip(&self, reason: InviteAutomationSkipReason) {
@@ -595,6 +609,16 @@ impl RealtimeHostRuntime {
             format!("Invite automation skipped: {}.", reason.as_str()),
             0,
         );
+    }
+}
+
+/// Whether VRChat carried out an automatic decline or hide. A 404 means the
+/// notification is already gone; any other refusal leaves it pending.
+fn automation_request_outcome(label: &str, status: i32) -> Result<bool> {
+    match status {
+        200..=299 => Ok(true),
+        404 => Ok(false),
+        _ => Err(Error::Custom(format!("{label} returned HTTP {status}"))),
     }
 }
 

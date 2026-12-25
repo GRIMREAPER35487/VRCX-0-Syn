@@ -303,6 +303,7 @@ impl FavoriteMutationCoordinator {
             remote: self.remote.as_ref(),
             world_cache: self.world_cache.as_ref(),
             mutation,
+            rate_limited: Default::default(),
         }
     }
 
@@ -340,6 +341,7 @@ impl FavoriteMutationCoordinator {
                 remote: self.remote.as_ref(),
                 world_cache: self.world_cache.as_ref(),
                 mutation,
+                rate_limited: Default::default(),
             },
             input,
         )

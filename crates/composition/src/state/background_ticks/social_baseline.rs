@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use vrcx_0_application::social::refresh_social_baseline;
+use vrcx_0_application_core::bulk_requests;
 
 use super::super::{
     background_capability_session, emit_background_info, emit_background_warning,
@@ -25,11 +26,11 @@ pub(in crate::state) async fn run_background_social_baseline_refresh(
         );
         return;
     };
-    let core = match refresh_social_baseline(
+    let core = match bulk_requests(refresh_social_baseline(
         context.realtime_runtime,
         context.authenticated_runtime,
         &session,
-    )
+    ))
     .await
     {
         Ok(core) => core,

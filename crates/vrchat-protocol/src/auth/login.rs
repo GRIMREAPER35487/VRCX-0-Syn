@@ -140,6 +140,11 @@ pub fn interpret_two_factor_verify_response(
     }
 }
 
+/// Whether a failed 2FA verify says the code was wrong. 429 and 5xx do not.
+pub fn two_factor_code_was_refused(response: &VrchatResponse) -> bool {
+    (400..500).contains(&response.status) && response.status != 429
+}
+
 pub fn interpret_two_factor_current_user_response(response: &VrchatResponse) -> VrchatLoginStep {
     if response.status != 200 {
         return failed(
@@ -385,6 +390,14 @@ mod tests {
                 error: "2FA verification failed with HTTP 400".into()
             }
         );
+    }
+
+    #[test]
+    fn a_rate_limit_or_server_error_does_not_refuse_the_code() {
+        assert!(two_factor_code_was_refused(&response(400, json!({}))));
+        for status in [429, 500, 503] {
+            assert!(!two_factor_code_was_refused(&response(status, json!({}))));
+        }
     }
 
     #[test]

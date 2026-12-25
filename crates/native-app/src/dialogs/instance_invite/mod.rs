@@ -37,7 +37,7 @@ use vrcx_0_runtime_host_desktop::local_data::WorldGetInput;
 
 use self::model::{
     display_name_for_user, favorite_group_items, favorite_group_labels_by_user_id,
-    friends_in_current_instance_ids, group_badge, normalize_id, option_matches, profile_icon,
+    friends_in_current_instance_ids, group_badge, normalize_id, option_matches,
     selectable_user_ids,
 };
 use super::chrome::{band, width_2xl};
@@ -45,7 +45,9 @@ use super::host;
 use crate::entity::actions::{error_text, toast};
 use crate::entity::location::Location;
 use crate::entity::modal::{confirm, Confirm};
-use crate::entity::user::{image_url, user_list_item_text, AvatarSize, UserStatusAvatar};
+use crate::entity::user::{
+    image_url, person_icon, user_list_item_text, AvatarSize, UserStatusAvatar,
+};
 use crate::roster::Place;
 use crate::session::Session;
 
@@ -366,7 +368,7 @@ impl InviteDialog {
                 let label = display_name_for_user(&id, &s.roster, &s.current_user);
                 let icon = match s.roster.friends.get(&id) {
                     Some(f) => f.icon_url.clone(),
-                    None if id == s.user_id.as_ref() => profile_icon(&s.current_user),
+                    None if id == s.user_id.as_ref() => person_icon(&s.current_user).to_string(),
                     None => String::new(),
                 };
                 Choice {

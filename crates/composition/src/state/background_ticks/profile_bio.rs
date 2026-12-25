@@ -6,6 +6,7 @@ use vrcx_0_application::social::{
     ProfileBioScanPacer, BACKGROUND_PROFILE_BIO_SCAN_JOB, PROFILE_BIO_SCAN_CONFIG_KEY,
     PROFILE_BIO_SCAN_INTERVAL, PROFILE_BIO_SCAN_PAUSE,
 };
+use vrcx_0_application_core::bulk_requests;
 use vrcx_0_core::OwnerId;
 
 use super::super::{background_capability_session_identity, emit_background_warning};
@@ -45,7 +46,7 @@ pub(in crate::state) async fn run_background_profile_bio_scan(
         owner: OwnerId::new(session.current_user_id),
         endpoint: session.endpoint,
     };
-    match scan_next_profile_bio(&deps, now).await {
+    match bulk_requests(scan_next_profile_bio(&deps, now)).await {
         Ok(outcome) => {
             context
                 .background_jobs

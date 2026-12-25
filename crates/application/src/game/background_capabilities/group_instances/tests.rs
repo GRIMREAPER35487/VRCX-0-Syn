@@ -120,6 +120,37 @@ async fn semantic_remote_hydrates_each_group_once_and_preserves_instance_order()
 }
 
 #[tokio::test]
+async fn a_second_refresh_reuses_the_fetched_group_profile() {
+    let remote = TestBackgroundGroupRemote {
+        instances: vec![json!({ "id": "instance-a", "groupId": "grp_cached" })],
+        profiles: HashMap::from([(
+            "grp_cached".into(),
+            json!({ "id": "grp_cached", "name": "Cached Group" }),
+        )]),
+        ..Default::default()
+    };
+
+    for _ in 0..2 {
+        let refresh = refresh_background_group_instances(&remote, &test_session())
+            .await
+            .unwrap();
+        assert_eq!(
+            refresh.instances[0].as_value()["group"]["name"],
+            json!("Cached Group")
+        );
+    }
+
+    let profile_calls = remote
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|call| call.starts_with("group-profile:"))
+        .count();
+    assert_eq!(profile_calls, 1);
+}
+
+#[tokio::test]
 async fn unavailable_group_profile_keeps_a_minimal_group_fallback() {
     let remote = TestBackgroundGroupRemote {
         instances: vec![json!({

@@ -1,6 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+use vrcx_0_application_core::{vrchat_cooldown, RATE_LIMITED_STATUS};
 use vrcx_0_contracts::external_api::{
     self, ExternalApiExecuteResponse, ExternalApiScope, ExternalHttpRequestInput,
     ExternalWebExecuteRequest,
@@ -147,16 +148,19 @@ impl WebClient {
     }
 
     pub fn clear_cookies(&self) {
+        vrchat_cooldown().reset();
         self.inner.clear_cookies();
     }
 
     pub fn clear_cookies_everywhere(&self) {
+        vrchat_cooldown().reset();
         self.inner.clear_cookies();
         self.drop_other_machine_cookies
             .store(true, Ordering::Release);
     }
 
     pub fn clear_auth_cookies(&self) {
+        vrchat_cooldown().reset();
         self.inner.clear_auth_cookies();
     }
 
@@ -181,6 +185,7 @@ impl WebClient {
     }
 
     pub fn set_cookies(&self, b64: &str) -> Result<()> {
+        vrchat_cooldown().reset();
         self.inner.set_cookies(b64).map_err(crate::Error::from)
     }
 
@@ -216,7 +221,7 @@ impl WebClient {
         }
         let field_log_context = crate::user_api_field_log::request_context(&input, scope);
         let request = self.build_api_request(input, scope)?;
-        let (status, data) = self.execute(request).await?;
+        let (status, data) = self.send_api(request).await?;
         if let Some(context) = field_log_context {
             crate::user_api_field_log::record(self.db.db_path(), context, status, &data).await;
         }
@@ -227,6 +232,20 @@ impl WebClient {
             }
         }
         Ok(response)
+    }
+
+    /// Sends a VRChat API request behind the shared rate-limit cooldown.
+    async fn send_api(&self, request: WebExecuteRequest) -> Result<(i32, String)> {
+        if !vrchat_cooldown().wait().await {
+            return Err(crate::Error::Custom(
+                "The session changed while waiting for VRChat's rate limit.".into(),
+            ));
+        }
+        let (status, data, retry_after) = self.inner.execute_with_retry_after(request).await?;
+        if status == RATE_LIMITED_STATUS {
+            vrchat_cooldown().start(retry_after);
+        }
+        Ok((status, data))
     }
 
     pub fn vrchat_config_snapshot(&self, endpoint: &str) -> Option<VrchatResponse> {
@@ -244,8 +263,7 @@ impl WebClient {
         let input = vrcx_0_vrchat_protocol::auth::session_get_input(endpoint.to_string());
         let scope = VrchatScope::Vrchat;
         let (pooled_status, pooled_data) = self
-            .inner
-            .execute(self.build_api_request(input.clone(), scope)?)
+            .send_api(self.build_api_request(input.clone(), scope)?)
             .await?;
         if (200..300).contains(&pooled_status) {
             return Ok(vrcx_0_contracts::RealtimeAuthTokenFetch {

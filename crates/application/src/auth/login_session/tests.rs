@@ -268,8 +268,10 @@ async fn a_wrong_code_keeps_the_same_challenge_open_for_a_retry() {
             methods,
             mode,
             error,
+            code_refused,
             ..
         } => {
+            assert!(code_refused);
             assert_eq!(methods, &vec![TwoFactorMethod::Totp, TwoFactorMethod::Otp]);
             assert_eq!(mode, &TwoFactorMethod::Totp);
             assert_eq!(
@@ -298,7 +300,11 @@ async fn two_factor_verification_requires_a_200_response() {
 
         assert!(matches!(
             state,
-            LoginSessionState::Challenge { error: Some(_), .. }
+            LoginSessionState::Challenge {
+                error: Some(_),
+                code_refused: false,
+                ..
+            }
         ));
         assert_eq!(api.call_names().len(), 2);
     }

@@ -27,6 +27,7 @@ use vrcx_0_native_kit::page::{
     toolbar_filter_menu, toolbar_refresh_button, toolbar_search_state, toolbar_status,
     toolbar_views, ToolbarSearch,
 };
+use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
@@ -184,19 +185,22 @@ enum Load {
     Error,
 }
 
-/// `refreshModerationSync` as the backend call: the snapshot's rows.
+/// `refreshModerationSync` as the backend call: the snapshot's rows. `force`
+/// reads VRChat again instead of the snapshot kept for half an hour.
 async fn refresh_rows(
     h: &DesktopRuntimeHostState,
     user_id: String,
     endpoint: String,
+    force: bool,
 ) -> Result<Vec<ModerationRow>, String> {
     let input = serde_json::from_value(json!({ "userId": user_id, "endpoint": endpoint }))
         .map_err(|e| e.to_string())?;
-    let out = h
-        .social()
-        .moderation_refresh(input)
-        .await
-        .map_err(|e| e.to_string())?;
+    let out = if force {
+        h.social().moderation_force_refresh(input).await
+    } else {
+        h.social().moderation_refresh(input).await
+    }
+    .map_err(|e| e.to_string())?;
     Ok(out
         .rows
         .iter()
@@ -450,7 +454,7 @@ impl ModerationPage {
         }
         let current = self.user_and_endpoint(cx);
         if self.loaded_for != current {
-            self.refresh(cx);
+            self.refresh(false, cx);
         }
     }
 
@@ -522,8 +526,9 @@ impl ModerationPage {
         self.table.update(cx, |t, _| t.set_rows(rows));
     }
 
-    /// `useModerationRows`' effect and `refresh`.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    /// `useModerationRows`' effect and `refresh`. `force` is the Refresh
+    /// button.
+    fn refresh(&mut self, force: bool, cx: &mut Context<Self>) {
         self.request += 1;
         let request = self.request;
         let current = self.user_and_endpoint(cx);
@@ -547,11 +552,17 @@ impl ModerationPage {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = backend
-                .call_async(move |h| async move { refresh_rows(&h, user, endpoint).await })
+                .call_async(move |h| async move { refresh_rows(&h, user, endpoint, force).await })
                 .await;
             let _ = this.update(cx, |page, cx| {
                 if page.request != request {
                     return;
+                }
+                // Asked for by hand, so its failure is told.
+                if let (true, Some(Err(message))) = (force, &result) {
+                    let fallback = "view.moderation.error.moderation_snapshot_failed_to_load";
+                    let text = actions::error_text(message, fallback, cx);
+                    actions::toast(ToastKind::Error, text, cx);
                 }
                 match result {
                     Some(Ok(rows)) => {
@@ -654,7 +665,7 @@ impl ModerationPage {
                         .moderation_update(input)
                         .await
                         .map_err(|e| e.to_string())?;
-                    Ok::<_, String>(refresh_rows(&h, user, ep).await)
+                    Ok::<_, String>(refresh_rows(&h, user, ep, false).await)
                 })
                 .await;
             // The delete went through, whether or not the rows read back.
@@ -802,7 +813,7 @@ impl ModerationPage {
             self.load == Load::Running,
             self.user_and_endpoint(cx).is_none(),
             move |_, cx| {
-                let _ = page.update(cx, |p, cx| p.refresh(cx));
+                let _ = page.update(cx, |p, cx| p.refresh(true, cx));
             },
             cx,
         );
@@ -882,7 +893,7 @@ impl Render for ModerationPage {
         let changed = self.moderation_seen.changed();
         let reopened = self.visit.reopened() && self.load != Load::Running;
         if (changed || reopened) && self.loaded_for.is_some() {
-            self.refresh(cx);
+            self.refresh(false, cx);
         }
         let toolbar = self.toolbar(cx);
         let is_loading = self.load == Load::Running && self.rows.is_empty();

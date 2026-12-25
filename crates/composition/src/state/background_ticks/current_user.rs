@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
-use vrcx_0_application_core::{BackendRuntime, RuntimeBackgroundJobs};
+use vrcx_0_application_core::{bulk_requests, BackendRuntime, RuntimeBackgroundJobs};
 use vrcx_0_application_realtime::RealtimeHostRuntime;
 
 use crate::RuntimeHostContext;
@@ -32,7 +32,7 @@ pub(in crate::state) async fn run_background_current_user_refresh(
         );
         return;
     };
-    match realtime_runtime.refresh_current_user_now(Value::Null).await {
+    match bulk_requests(realtime_runtime.refresh_current_user_now(Value::Null)).await {
         Ok(accepted) => {
             if !background_capability_session_matches(session_slot, &session) {
                 tracing::warn!("ignored stale background current user refresh");

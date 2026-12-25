@@ -262,3 +262,38 @@ fn coordinator_rejects_overlapping_batches_for_the_same_owner_and_group() {
         .try_begin(&OwnerId::new("usr_self"), "grp_other")
         .is_ok());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_lasting_429_stops_the_batch_after_retrying_one_target() {
+    let refused = || {
+        Err(Error::VrchatApi {
+            status_code: 429,
+            message: "slow down".into(),
+        })
+    };
+    let actions = FakeActions::new(vec![refused(), refused(), refused(), refused()]);
+
+    let result = run_group_moderation_batch_with_actions(
+        &actions,
+        input(
+            GroupModerationBatchAction::Kick,
+            vec![target("usr_a", &[]), target("usr_b", &[])],
+        ),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        *actions.calls.lock().unwrap(),
+        vec!["kick:grp_test:usr_a"; 4]
+    );
+    assert_eq!(result.items[0].state, GroupModerationBatchItemState::Failed);
+    assert_eq!(
+        result.items[1].state,
+        GroupModerationBatchItemState::NotAttempted
+    );
+    assert_eq!(
+        result.last_error.as_deref(),
+        Some(RATE_LIMITED_STOP_MESSAGE)
+    );
+}

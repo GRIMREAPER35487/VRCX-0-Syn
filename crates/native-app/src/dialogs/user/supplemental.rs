@@ -8,7 +8,9 @@
 
 use gpui::Context;
 use serde_json::{json, Value};
+use vrcx_0_application::social::VrchatGroupUserGroupsInput;
 
+use super::worlds_tab::response_json;
 use super::{current_avatar, s, Relationship, TabCounts, UserDialog};
 
 /// `getFriendStatus`'s keys.
@@ -206,8 +208,43 @@ impl UserDialog {
                     worlds: count("worlds"),
                     favorite_worlds: count("favoriteWorlds"),
                     avatars: count("avatars"),
-                };
+                }
+                .or(d.tab_counts);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The group count alone, from one read of the user's groups. A read
+    /// that fails keeps the count shown.
+    pub(super) fn load_group_count(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let (generation, request) = (self.generation, self.groups_request);
+        let user_id = self.user_id.clone();
+        cx.spawn(async move |this, cx| {
+            let count = backend
+                .call_async(move |h| async move {
+                    let response = h
+                        .groups()
+                        .user_groups(VrchatGroupUserGroupsInput { user_id })
+                        .await
+                        .ok()?;
+                    let json = response_json(&response, "groups").ok()?;
+                    u32::try_from(json.as_array()?.len()).ok()
+                })
+                .await
+                .flatten();
+            let _ = this.update(cx, |d, cx| {
+                if d.generation != generation || d.groups_request != request {
+                    return;
+                }
+                if count.is_some() {
+                    d.tab_counts.groups = count;
+                    cx.notify();
+                }
             });
         })
         .detach();

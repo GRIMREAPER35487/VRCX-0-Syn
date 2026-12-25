@@ -898,11 +898,11 @@ impl SearchPage {
         let session = self.session.read(cx);
         let id = s("id").to_string();
         let name = s("displayName").to_string();
-        let image = match s("iconUrl") {
-            "" => s("currentAvatarThumbnailImageUrl"),
-            icon => icon,
-        };
-        let image = image_url(image, 128, &session.endpoint);
+        let image = image_url(
+            crate::entity::user::person_icon(user),
+            128,
+            &session.endpoint,
+        );
         let level = s("$trustLevel").to_string();
         let colour = if session.pref_bool("randomUserColours", false) && !id.is_empty() {
             crate::entity::name_colour::name_colour(

@@ -544,7 +544,11 @@ impl RealtimeHostRuntime {
                 return;
             }
         };
-        let response = match self.web.execute_api(request, VrchatScope::Vrchat).await {
+        let response = match vrcx_0_application_core::bulk_requests(
+            self.web.execute_api(request, VrchatScope::Vrchat),
+        )
+        .await
+        {
             Ok(response) => response,
             Err(error) => {
                 tracing::warn!(user_id = %user_id, "Realtime friend profile refetch failed: {error}");

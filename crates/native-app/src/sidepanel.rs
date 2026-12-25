@@ -174,6 +174,8 @@ pub struct SidePanel {
     /// The Groups tab and the world-rooms tabs (made on first use), and the
     /// world profiles they and the rail read.
     groups: Option<Entity<GroupsTab>>,
+    /// Who the Groups tab last refreshed instances for, and when.
+    groups_refreshed: Option<(SharedString, std::time::Instant)>,
     world_tabs: std::collections::HashMap<String, Entity<WorldRoomsTab>>,
     world_rooms: WorldRooms,
     /// Worlds edited in their dialog.
@@ -227,6 +229,7 @@ impl SidePanel {
             layout_seen: ConfigSeen::new(&[tabs::LAYOUT_KEY]),
             locale: current_locale(cx),
             groups: None,
+            groups_refreshed: None,
             world_tabs: Default::default(),
             world_rooms: WorldRooms::default(),
             worlds_seen: Seen::new(Topic::Worlds),
@@ -464,8 +467,13 @@ impl SidePanel {
             if let Some(groups) = &self.groups {
                 groups.update(cx, |g, cx| g.load_saved(cx));
             }
+            let user_id = self.session.read(cx).user_id.clone();
+            let recent = self.groups_refreshed.as_ref().is_some_and(|(id, at)| {
+                *id == user_id && at.elapsed() < std::time::Duration::from_secs(60)
+            });
             let backend = self.session.read(cx).backend.clone();
-            if let Some(backend) = backend {
+            if let Some(backend) = backend.filter(|_| !recent) {
+                self.groups_refreshed = Some((user_id, std::time::Instant::now()));
                 cx.background_spawn(async move {
                     let _ = backend
                         .call_async(|h| async move { h.refresh_runtime_group_instances().await })

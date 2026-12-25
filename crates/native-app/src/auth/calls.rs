@@ -371,16 +371,23 @@ impl LoginPage {
                 attempt_id,
                 mode,
                 error,
+                code_refused,
                 ..
-            } => {
-                self.show_challenge(
+            } => match error {
+                // 429 or 5xx: the code was not checked, so keep it and say why.
+                Some(error) if responding && !code_refused => {
+                    self.busy = Busy::Idle;
+                    toast(ToastKind::Error, error, cx);
+                    cx.notify();
+                }
+                error => self.show_challenge(
                     attempt_id,
                     mode.as_str().to_string(),
                     responding && error.is_some(),
                     window,
                     cx,
-                );
-            }
+                ),
+            },
             LoginSessionState::DeviceApproval {
                 attempt_id,
                 verification_url,

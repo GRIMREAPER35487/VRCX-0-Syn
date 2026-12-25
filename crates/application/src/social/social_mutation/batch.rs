@@ -4,7 +4,10 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use vrcx_0_application_core::{Error, Result, RuntimeAuthScopeSnapshot};
+use vrcx_0_application_core::{
+    send_batch_request, BatchSend, Error, Result, RuntimeAuthScopeSnapshot,
+    RATE_LIMITED_STOP_MESSAGE,
+};
 
 use super::{
     service::unfriend_with_expected_scope,
@@ -139,7 +142,8 @@ pub async fn unfriend_selection(
         items: Vec::new(),
         last_error: None,
     };
-    for targets in input.targets.chunks(SOCIAL_UNFRIEND_BATCH_MAX_ITEMS) {
+    let mut chunks = input.targets.chunks(SOCIAL_UNFRIEND_BATCH_MAX_ITEMS);
+    while let Some(targets) = chunks.next() {
         let chunk = unfriend_batch_for_scope(deps, &expected_scope, targets.to_vec()).await?;
         result.owner_user_id = chunk.owner_user_id;
         result.total += chunk.total;
@@ -147,6 +151,7 @@ pub async fn unfriend_selection(
         result.failed += chunk.failed;
         result.local_failed += chunk.local_failed;
         result.scope_changed |= chunk.scope_changed;
+        let rate_limited = chunk.last_error.as_deref() == Some(RATE_LIMITED_STOP_MESSAGE);
         result.items.extend(chunk.items);
         result.last_error = chunk.last_error.or(result.last_error);
         if result.scope_changed
@@ -155,6 +160,18 @@ pub async fn unfriend_selection(
                 .snapshot()
                 .generation_matches(&expected_scope)
         {
+            break;
+        }
+        if rate_limited {
+            for target in chunks.by_ref().flatten() {
+                result.total += 1;
+                result.failed += 1;
+                result.items.push(SocialUnfriendBatchItemResult {
+                    user_id: target.user_id.clone(),
+                    state: SocialUnfriendBatchItemState::NotAttempted,
+                    message: RATE_LIMITED_STOP_MESSAGE.into(),
+                });
+            }
             break;
         }
     }
@@ -185,7 +202,20 @@ async fn run_social_unfriend_batch(
             scope_changed = true;
             break;
         }
-        match actions.unfriend(target).await {
+        let sent =
+            send_batch_request(|| !actions.scope_matches(), || actions.unfriend(target)).await;
+        let (answer, rate_limited) = match sent {
+            BatchSend::Answered(answer) => (answer, false),
+            BatchSend::RateLimited(error) => (Err(error), true),
+            BatchSend::Stopped => {
+                let message = UNFRIEND_BATCH_GATE.scope_changed_message();
+                mark_not_attempted(&mut items[index..], &message);
+                last_error = Some(message);
+                scope_changed = true;
+                break;
+            }
+        };
+        match answer {
             Ok(outcome) => {
                 items[index] = match outcome.status {
                     SocialFriendMutationStatus::Applied => SocialUnfriendBatchItemResult {
@@ -213,6 +243,11 @@ async fn run_social_unfriend_batch(
                 };
                 last_error = Some(message);
             }
+        }
+        if rate_limited {
+            mark_not_attempted(&mut items[index + 1..], RATE_LIMITED_STOP_MESSAGE);
+            last_error = Some(RATE_LIMITED_STOP_MESSAGE.into());
+            break;
         }
         if !actions.scope_matches() {
             let message = UNFRIEND_BATCH_GATE.scope_changed_message();
@@ -398,6 +433,35 @@ mod tests {
                 SocialUnfriendBatchItemState::Failed,
                 SocialUnfriendBatchItemState::Applied,
             ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lasting_429_retries_one_target_and_leaves_the_rest() {
+        let refused = || {
+            Err(Error::VrchatApi {
+                status_code: 429,
+                message: "slow down".into(),
+            })
+        };
+        let actions = FakeActions::new(vec![refused(), refused(), refused(), refused()]);
+
+        let result = run_social_unfriend_batch(
+            &actions,
+            OwnerId::new("usr_self"),
+            vec![target("usr_a"), target("usr_b")],
+        )
+        .await;
+
+        assert!(actions.outcomes.lock().unwrap().is_empty());
+        assert_eq!(result.items[0].state, SocialUnfriendBatchItemState::Failed);
+        assert_eq!(
+            result.items[1].state,
+            SocialUnfriendBatchItemState::NotAttempted
+        );
+        assert_eq!(
+            result.last_error.as_deref(),
+            Some(RATE_LIMITED_STOP_MESSAGE)
         );
     }
 

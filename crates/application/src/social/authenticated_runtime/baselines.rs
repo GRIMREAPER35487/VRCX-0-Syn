@@ -4,6 +4,7 @@ use std::sync::Arc;
 use crate::auth::{
     AuthenticatedRuntimePhase, AuthenticatedRuntimePhaseSnapshot, AuthenticatedRuntimeSession,
 };
+use serde_json::Value;
 use vrcx_0_application_core::{Error, Result, RuntimeAuthScopeSnapshot, TaskStopToken};
 use vrcx_0_application_realtime::{
     build_favorites_baseline_from_friend_ids, build_synced_friend_roster_baseline,
@@ -20,6 +21,11 @@ use super::AuthenticatedRuntimeOrchestrator;
 pub struct FavoriteGroupMemberships {
     pub friend_groups_by_key: HashMap<String, Vec<String>>,
     pub world_groups_by_key: HashMap<String, Vec<String>>,
+}
+
+pub(super) struct FriendBaselineLoad {
+    pub(super) friend_ids_by_roster_id: HashMap<String, String>,
+    pub(super) current_user: Option<Value>,
 }
 
 pub fn friend_ids_by_roster_id_from_records(
@@ -49,11 +55,15 @@ impl AuthenticatedRuntimeOrchestrator {
     ) -> Option<HashMap<String, String>> {
         let mut attempt = 1;
         loop {
+            if !self.is_active(run_id, scope, stop_token) {
+                return None;
+            }
+            self.set_step_running(run_id, RuntimeStep::Friends, attempt);
             match self
                 .try_friend_baseline(session, scope, run_id, stop_token, attempt)
                 .await
             {
-                Ok(Some(friend_ids_by_roster_id)) => return Some(friend_ids_by_roster_id),
+                Ok(Some(load)) => return Some(load.friend_ids_by_roster_id),
                 Ok(None) => return None,
                 Err(error) => {
                     if !self
@@ -82,11 +92,10 @@ impl AuthenticatedRuntimeOrchestrator {
         run_id: u64,
         stop_token: &TaskStopToken,
         attempt: u32,
-    ) -> Result<Option<HashMap<String, String>>> {
+    ) -> Result<Option<FriendBaselineLoad>> {
         if !self.is_active(run_id, scope, stop_token) {
             return Ok(None);
         }
-        self.set_step_running(run_id, RuntimeStep::Friends, attempt);
         let result = build_synced_friend_roster_baseline(
             self.social_baseline_deps(),
             &self.realtime_runtime,
@@ -102,9 +111,15 @@ impl AuthenticatedRuntimeOrchestrator {
         .and_then(|baseline| {
             let output = baseline.output;
             match baseline.friends_by_id {
-                Some(friends_by_id) => {
-                    Ok((output, friend_ids_by_roster_id_from_records(friends_by_id)))
-                }
+                Some(friends_by_id) => Ok((
+                    output,
+                    FriendBaselineLoad {
+                        friend_ids_by_roster_id: friend_ids_by_roster_id_from_records(
+                            friends_by_id,
+                        ),
+                        current_user: baseline.current_user,
+                    },
+                )),
                 None => Err(Error::Custom(if output.detail.trim().is_empty() {
                     "Friend roster baseline was stale.".into()
                 } else {
@@ -117,7 +132,7 @@ impl AuthenticatedRuntimeOrchestrator {
         }
 
         match result {
-            Ok((mut output, friend_ids_by_roster_id)) => {
+            Ok((mut output, load)) => {
                 if output.detail.trim().is_empty() {
                     output.detail = format!(
                         "Friend roster baseline loaded for {}.",
@@ -125,7 +140,7 @@ impl AuthenticatedRuntimeOrchestrator {
                     );
                 }
                 self.update_friend_baseline(run_id, attempt, output);
-                Ok(Some(friend_ids_by_roster_id))
+                Ok(Some(load))
             }
             Err(error) => {
                 self.emit_auth_failure_if_needed(scope, "runtime/social-baseline/friends", &error);

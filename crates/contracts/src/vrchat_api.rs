@@ -168,7 +168,9 @@ impl VrchatJsonResponse {
 
     pub fn error_message(&self) -> Option<String> {
         let object = self.json.as_object();
-        api_message_text(Some(&self.json))
+        // A reply that is a gateway's error page is not a message.
+        let top = Some(&self.json).filter(|json| !json.as_str().is_some_and(is_error_page));
+        api_message_text(top)
             .or_else(|| api_message_text(object.and_then(|record| record.get("error"))))
             .or_else(|| {
                 api_message_text(
@@ -246,6 +248,9 @@ pub fn classify_vrchat_auth_failure(response: &VrchatResponse) -> VrchatAuthFail
     VrchatAuthFailureKind::Other
 }
 
+/// Longer plain-text error bodies are replaced by the caller's fallback.
+const MAX_PLAIN_ERROR_CHARS: usize = 300;
+
 pub fn parse_vrchat_json(data: &str) -> Value {
     serde_json::from_str(data).unwrap_or_else(|_| Value::String(data.to_string()))
 }
@@ -276,6 +281,10 @@ fn auth_scalar_text(value: Option<&Value>) -> Option<String> {
     .filter(|text| !text.is_empty())
 }
 
+fn is_error_page(text: &str) -> bool {
+    text.trim_start().starts_with('<') || text.chars().count() > MAX_PLAIN_ERROR_CHARS
+}
+
 fn api_message_text(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
@@ -289,6 +298,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn an_error_page_body_falls_back_to_the_status() {
+        for body in ["<!DOCTYPE html><html></html>".to_string(), "x".repeat(301)] {
+            let response = VrchatJsonResponse::parse(502, &body);
+            assert_eq!(response.error_message(), None);
+            assert_eq!(response.error_message_or("failed"), "failed (502)");
+        }
+        assert_eq!(
+            VrchatJsonResponse::parse(502, "Bad gateway").error_message(),
+            Some("Bad gateway".into())
+        );
+    }
 
     #[test]
     fn response_policy_and_json_fallback_preserve_the_protocol_contract() {

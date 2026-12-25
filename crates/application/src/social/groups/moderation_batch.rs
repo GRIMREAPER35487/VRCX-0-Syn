@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::remote::VrchatRequestPort;
 use crate::scope_gate::{execute_vrchat_mutation, RemoteMutationOutcome, ScopeGate};
-use vrcx_0_application_core::{AuthenticatedMutationContext, Error, Result, RuntimeEventBus};
+use vrcx_0_application_core::{
+    send_batch_request, AuthenticatedMutationContext, BatchSend, Error, Result, RuntimeEventBus,
+    RATE_LIMITED_STOP_MESSAGE,
+};
 use vrcx_0_core::OwnerId;
 
 const GATE: ScopeGate = ScopeGate::new("Group moderation batch");
@@ -364,28 +367,39 @@ async fn run_group_moderation_batch_with_actions(
         if is_role_action(&prepared.action) {
             let outcome =
                 run_role_target(actions, &prepared.group_id, &prepared.action, target).await;
-            if outcome.scope_changed {
-                stop_after = Some((index + 1, GATE.scope_changed_message()));
-            }
+            stop_after = outcome.stop.map(|message| (index + 1, message));
             items[index] = outcome.item;
         } else {
             actions.wait_for_remote_slot().await;
-            match run_single_action(
-                actions,
-                &prepared.group_id,
-                &prepared.action,
-                &target.user_id,
+            let sent = send_batch_request(
+                || !actions.scope_matches(),
+                || {
+                    run_single_action(
+                        actions,
+                        &prepared.group_id,
+                        &prepared.action,
+                        &target.user_id,
+                    )
+                },
             )
-            .await
-            {
-                Ok(outcome) => {
+            .await;
+            match sent {
+                BatchSend::Answered(Ok(outcome)) => {
                     items[index] = applied(&target.user_id);
                     if outcome == RemoteMutationOutcome::AppliedScopeChanged {
                         stop_after = Some((index + 1, GATE.scope_changed_message()));
                     }
                 }
-                Err(error) => {
+                BatchSend::Answered(Err(error)) => {
                     items[index] = failed(&target.user_id, error.to_string());
+                }
+                BatchSend::RateLimited(error) => {
+                    items[index] = failed(&target.user_id, error.to_string());
+                    stop_after = Some((index + 1, RATE_LIMITED_STOP_MESSAGE.into()));
+                }
+                BatchSend::Stopped => {
+                    stop_after = Some((index, GATE.scope_changed_message()));
+                    break;
                 }
             }
         }
@@ -435,7 +449,8 @@ struct PreparedGroupModerationBatch {
 
 struct RoleTargetOutcome {
     item: GroupModerationBatchItemResult,
-    scope_changed: bool,
+    /// Why the targets after this one must be left alone.
+    stop: Option<String>,
 }
 
 fn prepare_input(input: GroupModerationBatchInput) -> Result<PreparedGroupModerationBatch> {
@@ -525,52 +540,72 @@ async fn run_role_target(
     let mut applied_role_ids = Vec::new();
     let mut failed_role_ids = Vec::new();
     let mut messages = Vec::new();
-    let mut scope_changed = false;
+    let mut stop = None;
 
     for role_id in &target.role_ids {
         if !actions.scope_matches() {
-            messages.push(GATE.scope_changed_message());
-            scope_changed = true;
+            stop = Some(GATE.scope_changed_message());
             break;
         }
         actions.wait_for_remote_slot().await;
-        let operation = match action {
-            GroupModerationBatchAction::AddRoles => GroupModerationOperation::AddRole {
-                group_id,
-                user_id: &target.user_id,
-                role_id,
-            },
-            GroupModerationBatchAction::RemoveRoles => GroupModerationOperation::RemoveRole {
-                group_id,
-                user_id: &target.user_id,
-                role_id,
-            },
+        let add = match action {
+            GroupModerationBatchAction::AddRoles => true,
+            GroupModerationBatchAction::RemoveRoles => false,
             _ => {
                 return RoleTargetOutcome {
                     item: failed(
                         &target.user_id,
                         "Group role action requires addRoles or removeRoles.".into(),
                     ),
-                    scope_changed: false,
+                    stop: None,
                 };
             }
         };
-        let result = actions.execute(operation).await;
-        match result {
-            Ok(outcome) => {
+        let sent = send_batch_request(
+            || !actions.scope_matches(),
+            || {
+                let user_id = target.user_id.as_str();
+                actions.execute(if add {
+                    GroupModerationOperation::AddRole {
+                        group_id,
+                        user_id,
+                        role_id,
+                    }
+                } else {
+                    GroupModerationOperation::RemoveRole {
+                        group_id,
+                        user_id,
+                        role_id,
+                    }
+                })
+            },
+        )
+        .await;
+        match sent {
+            BatchSend::Answered(Ok(outcome)) => {
                 applied_role_ids.push(role_id.clone());
                 if outcome == RemoteMutationOutcome::AppliedScopeChanged {
-                    messages.push(GATE.scope_changed_message());
-                    scope_changed = true;
+                    stop = Some(GATE.scope_changed_message());
                     break;
                 }
             }
-            Err(error) => {
+            BatchSend::Answered(Err(error)) => {
                 failed_role_ids.push(role_id.clone());
                 messages.push(format!("{role_id}: {error}"));
             }
+            BatchSend::RateLimited(error) => {
+                failed_role_ids.push(role_id.clone());
+                messages.push(format!("{role_id}: {error}"));
+                stop = Some(RATE_LIMITED_STOP_MESSAGE.into());
+                break;
+            }
+            BatchSend::Stopped => {
+                stop = Some(GATE.scope_changed_message());
+                break;
+            }
         }
     }
+    messages.extend(stop.clone());
 
     let state = if failed_role_ids.is_empty() && applied_role_ids.len() == target.role_ids.len() {
         GroupModerationBatchItemState::Applied
@@ -589,7 +624,7 @@ async fn run_role_target(
             failed_role_ids,
             message: messages.join("; "),
         },
-        scope_changed,
+        stop,
     }
 }
 

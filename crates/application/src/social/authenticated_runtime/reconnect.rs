@@ -13,6 +13,59 @@ pub(super) const REALTIME_INTERRUPTION_GRACE: Duration = Duration::from_secs(10)
 const SYSTEM_RESUME_TICK: Duration = Duration::from_secs(5);
 const SYSTEM_RESUME_GAP: Duration = Duration::from_secs(20);
 
+/// A connection has to last this long to restart the retry schedule.
+const STABLE_CONNECTION_SECONDS: u64 = 60;
+/// The least time between the reloads of two connections.
+const RESYNC_MIN_INTERVAL: Duration = Duration::from_secs(180);
+const RESYNC_RETRY_SECONDS: u64 = 30;
+const RESYNC_RETRY_MAX_SECONDS: u64 = 300;
+
+/// The retry attempt after a socket that stayed up `connected_secs`.
+pub(super) fn attempt_after_exit(attempt: u32, connected_secs: Option<u64>) -> u32 {
+    if connected_secs.is_some_and(|seconds| seconds >= STABLE_CONNECTION_SECONDS) {
+        1
+    } else {
+        attempt
+    }
+}
+
+/// The wait after the `failures`th failed reload on one connection.
+pub(super) fn resync_retry_delay(failures: u32) -> Duration {
+    let doubled = RESYNC_RETRY_SECONDS << failures.saturating_sub(1).min(8);
+    Duration::from_secs(doubled.min(RESYNC_RETRY_MAX_SECONDS))
+}
+
+/// The reload owed after a lost socket (friends and your own record).
+#[derive(Default)]
+pub(super) struct ReconnectResync {
+    pending: bool,
+    last_started: Option<Instant>,
+}
+
+impl ReconnectResync {
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending
+    }
+
+    pub(super) fn request(&mut self) {
+        self.pending = true;
+    }
+
+    pub(super) fn cooldown_left(&self, now: Instant) -> Duration {
+        self.last_started.map_or(Duration::ZERO, |started| {
+            (started + RESYNC_MIN_INTERVAL).saturating_duration_since(now)
+        })
+    }
+
+    pub(super) fn start(&mut self, now: Instant) {
+        self.last_started = Some(now);
+    }
+
+    pub(super) fn finish(&mut self) {
+        self.pending = false;
+    }
+}
+
 pub(super) fn retry_delay_seconds(attempt: u32) -> u64 {
     RETRY_DELAYS_SECONDS[(attempt.saturating_sub(1) as usize).min(RETRY_DELAYS_SECONDS.len() - 1)]
 }
@@ -189,6 +242,41 @@ mod tests {
         assert!(!watch.start(&tasks, || {}));
 
         tasks.stop_all();
+    }
+
+    #[test]
+    fn only_a_connection_that_lasted_restarts_the_retry_schedule() {
+        assert_eq!(attempt_after_exit(4, None), 4);
+        assert_eq!(attempt_after_exit(4, Some(0)), 4);
+        assert_eq!(attempt_after_exit(4, Some(59)), 4);
+        assert_eq!(attempt_after_exit(4, Some(60)), 1);
+    }
+
+    #[test]
+    fn reloads_are_spaced_and_their_retries_back_off() {
+        let now = Instant::now();
+        let mut resync = ReconnectResync::default();
+        assert!(!resync.is_pending());
+
+        resync.request();
+        assert_eq!(resync.cooldown_left(now), Duration::ZERO);
+        resync.start(now);
+        resync.finish();
+        resync.request();
+        assert!(resync.is_pending());
+        assert_eq!(
+            resync.cooldown_left(now + Duration::from_secs(60)),
+            RESYNC_MIN_INTERVAL - Duration::from_secs(60)
+        );
+        assert_eq!(
+            resync.cooldown_left(now + RESYNC_MIN_INTERVAL),
+            Duration::ZERO
+        );
+
+        assert_eq!(resync_retry_delay(1), Duration::from_secs(30));
+        assert_eq!(resync_retry_delay(2), Duration::from_secs(60));
+        assert_eq!(resync_retry_delay(5), Duration::from_secs(300));
+        assert_eq!(resync_retry_delay(u32::MAX), Duration::from_secs(300));
     }
 
     #[test]

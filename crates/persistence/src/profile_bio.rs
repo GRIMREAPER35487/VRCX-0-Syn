@@ -40,6 +40,8 @@ fn decode_bio_links(raw: &str) -> Vec<String> {
     serde_json::from_str(raw).unwrap_or_default()
 }
 
+/// The last bio seen for a user. A row that was only marked as checked has an
+/// empty `bio_links` (a seen profile stores at least `[]`) and counts as none.
 pub fn profile_bio_get(
     db: &DatabaseService,
     owner_user_id: &OwnerId,
@@ -53,7 +55,7 @@ pub fn profile_bio_get(
     Ok(db
         .execute(
             &format!(
-                "SELECT bio, bio_links, checked_at FROM {user_prefix}_profile_bio WHERE user_id = @user_id LIMIT 1"
+                "SELECT bio, bio_links, checked_at FROM {user_prefix}_profile_bio WHERE user_id = @user_id AND bio_links <> '' LIMIT 1"
             ),
             &ParamsBuilder::new().set("user_id", user_id).build(),
         )?
@@ -98,7 +100,7 @@ pub fn profile_bio_mark_checked(
     let user_id = require_user_id(user_id)?;
     db.execute_non_query(
         &format!(
-            "INSERT INTO {user_prefix}_profile_bio (user_id, checked_at) VALUES (@user_id, @checked_at) \
+            "INSERT INTO {user_prefix}_profile_bio (user_id, bio_links, checked_at) VALUES (@user_id, '', @checked_at) \
              ON CONFLICT(user_id) DO UPDATE SET checked_at = excluded.checked_at"
         ),
         &ParamsBuilder::new()
@@ -162,7 +164,7 @@ pub fn profile_bio_list(
     Ok(db
         .execute(
             &format!(
-                "SELECT user_id, bio, bio_links FROM {user_prefix}_profile_bio WHERE bio <> '' OR bio_links <> '[]'"
+                "SELECT user_id, bio, bio_links FROM {user_prefix}_profile_bio WHERE bio <> '' OR bio_links NOT IN ('', '[]')"
             ),
             &Default::default(),
         )?
@@ -191,16 +193,16 @@ pub(crate) fn apply_backfilled_profile_bio(
     let observation = &profile_bio.observation;
     let last_seen = tx
         .execute(
-            &format!("SELECT bio, checked_at FROM {user_prefix}_profile_bio WHERE user_id = @user_id LIMIT 1"),
+            &format!("SELECT bio, checked_at, bio_links FROM {user_prefix}_profile_bio WHERE user_id = @user_id LIMIT 1"),
             &ParamsBuilder::new()
                 .set("user_id", observation.user_id.clone())
                 .build(),
         )?
         .first()
-        .map(|row| (row_string(row, 0), row_string(row, 1)));
+        .map(|row| (row_string(row, 0), row_string(row, 1), row_string(row, 2)));
     if last_seen
         .as_ref()
-        .is_some_and(|(_, checked_at)| *checked_at >= profile_bio.observed_at)
+        .is_some_and(|(_, checked_at, _)| *checked_at >= profile_bio.observed_at)
     {
         return Ok(None);
     }
@@ -220,8 +222,10 @@ pub(crate) fn apply_backfilled_profile_bio(
             .build(),
     )?;
     Ok(last_seen
-        .filter(|(previous_bio, _)| *previous_bio != observation.bio)
-        .map(|(previous_bio, _)| FeedLiveEntry::Bio {
+        .filter(|(previous_bio, _, bio_links)| {
+            !bio_links.is_empty() && *previous_bio != observation.bio
+        })
+        .map(|(previous_bio, _, _)| FeedLiveEntry::Bio {
             created_at: profile_bio.observed_at.clone(),
             user_id: observation.user_id.clone(),
             display_name: observation.display_name.clone(),
@@ -348,10 +352,19 @@ mod tests {
             profile_bio_get(&db, &owner(), "usr_friend").unwrap(),
             Some(record("hello", "2026-09-19T00:00:00Z"))
         );
+        // Checked but never seen: no baseline to compare a later bio with.
         profile_bio_mark_checked(&db, &owner(), "usr_new", "2026-09-19T00:00:00Z").unwrap();
+        assert_eq!(profile_bio_get(&db, &owner(), "usr_new").unwrap(), None);
+        profile_bio_upsert(
+            &db,
+            &owner(),
+            "usr_new",
+            &record("", "2026-09-20T00:00:00Z"),
+        )
+        .unwrap();
         assert_eq!(
             profile_bio_get(&db, &owner(), "usr_new").unwrap(),
-            Some(record("", "2026-09-19T00:00:00Z"))
+            Some(record("", "2026-09-20T00:00:00Z"))
         );
         assert_eq!(
             profile_bio_get(&db, &OwnerId::new("usr_other"), "usr_friend").unwrap(),

@@ -4,7 +4,10 @@ use std::{collections::HashSet, time::Duration};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use vrcx_0_application_core::{AuthenticatedMutationContext, Error, FavoriteEntityKind, Result};
+use vrcx_0_application_core::{
+    send_batch_request, AuthenticatedMutationContext, BatchSend, Error, FavoriteEntityKind, Result,
+    RATE_LIMITED_STOP_MESSAGE,
+};
 use vrcx_0_core::OwnerId;
 
 use crate::scope_gate::{RemoteMutationOutcome, ScopeGate};
@@ -109,10 +112,13 @@ impl VrchatFavoriteBulkRemoveActions<'_> {
             .await?;
         let fallback_payload = Value::String(response.data.clone());
         if !(200..300).contains(&response.status) {
-            return Err(Error::Custom(response_error_message(
-                &serde_json::from_str::<Value>(&response.data).unwrap_or(fallback_payload),
-                response.status,
-            )));
+            return Err(Error::VrchatApi {
+                status_code: response.status,
+                message: response_error_message(
+                    &serde_json::from_str::<Value>(&response.data).unwrap_or(fallback_payload),
+                    response.status,
+                ),
+            });
         }
         let payload = if response.data.trim().is_empty() {
             Value::Null
@@ -208,7 +214,8 @@ pub(super) async fn remove_favorites_selection(
         items: Vec::new(),
         last_error: None,
     };
-    for items in input.items.chunks(FAVORITE_BULK_REMOVE_MAX_ITEMS) {
+    let mut chunks = input.items.chunks(FAVORITE_BULK_REMOVE_MAX_ITEMS);
+    while let Some(items) = chunks.next() {
         let chunk = remove_favorites_bulk(
             deps,
             FavoriteBulkRemoveInput {
@@ -224,9 +231,20 @@ pub(super) async fn remove_favorites_selection(
         result.failed += chunk.failed;
         result.local_changed |= chunk.local_changed;
         result.remote_changed |= chunk.remote_changed;
+        let rate_limited = chunk.last_error.as_deref() == Some(RATE_LIMITED_STOP_MESSAGE);
         result.items.extend(chunk.items);
         result.last_error = chunk.last_error.or(result.last_error);
         if !deps.mutation.is_current() {
+            break;
+        }
+        if rate_limited {
+            for item in chunks.by_ref().flatten() {
+                let mut left = not_attempted(item);
+                left.message = RATE_LIMITED_STOP_MESSAGE.into();
+                result.total += 1;
+                result.failed += 1;
+                result.items.push(left);
+            }
             break;
         }
     }
@@ -265,16 +283,30 @@ async fn run_favorite_bulk_remove(
             last_error = Some(message.clone());
             continue;
         }
+        let mut rate_limited = false;
         let outcome = match item.source {
             FavoriteBulkRemoveSource::Local => actions
                 .remove_local(kind, item)
                 .map(|affected| (affected, false)),
             FavoriteBulkRemoveSource::Remote => {
                 actions.wait_for_remote_slot().await;
-                actions
-                    .remove_remote(item)
-                    .await
-                    .map(|outcome| (0, outcome == RemoteMutationOutcome::AppliedScopeChanged))
+                let sent =
+                    send_batch_request(|| !actions.scope_matches(), || actions.remove_remote(item))
+                        .await;
+                let answer = match sent {
+                    BatchSend::Answered(answer) => answer,
+                    BatchSend::RateLimited(error) => {
+                        rate_limited = true;
+                        Err(error)
+                    }
+                    BatchSend::Stopped => {
+                        let message = GATE.scope_changed_message();
+                        mark_not_attempted(&mut items[index..], &message);
+                        last_error = Some(message);
+                        break;
+                    }
+                };
+                answer.map(|outcome| (0, outcome == RemoteMutationOutcome::AppliedScopeChanged))
             }
         };
         match outcome {
@@ -305,6 +337,11 @@ async fn run_favorite_bulk_remove(
                     message: message.clone(),
                 };
                 last_error = Some(message);
+                if rate_limited {
+                    mark_not_attempted(&mut items[index + 1..], RATE_LIMITED_STOP_MESSAGE);
+                    last_error = Some(RATE_LIMITED_STOP_MESSAGE.into());
+                    break;
+                }
                 if !actions.scope_matches() {
                     let message = GATE.scope_changed_message();
                     mark_not_attempted(&mut items[index + 1..], &message);
