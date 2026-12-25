@@ -212,10 +212,22 @@ pub struct UserDialog {
     avatar_hydrated: bool,
     /// The signed-in user's record as last seen, on your own dialog.
     current_seen: Value,
-    /// [`crate::my_groups::revision`] of the represented group.
-    groups_revision: u64,
     /// Game log deletes and imports, for the play stats.
     game_log_seen: Seen,
+    /// What other screens change while the dialog is open.
+    notes_seen: Seen,
+    moderation_seen: Seen,
+    log_seen: Seen,
+    groups_seen: Seen,
+    worlds_seen: Seen,
+    avatars_seen: Seen,
+    /// Whether the roster last listed this user as a friend; `None` until
+    /// the roster has loaded.
+    friend_seen: Option<bool>,
+    /// The newest reload of each, so older replies are dropped.
+    pub(super) status_request: u64,
+    notes_request: u64,
+    moderation_request: u64,
     _session: Subscription,
 }
 
@@ -319,6 +331,23 @@ fn copy_changed(profile: &mut Value, before: &Value, after: &Value) -> Vec<Strin
     changed
 }
 
+/// What a change of the roster's friendship says, from the last one seen.
+fn friendship_change(before: Option<bool>, now: bool) -> Option<bool> {
+    before.filter(|before| *before != now).map(|_| now)
+}
+
+/// The status and status message to show: the live friend's, else the
+/// profile's (`overlayFriendPresence`).
+fn overlay_status<'a>(
+    friend: Option<(&'a str, &'a str)>,
+    profile: Option<&'a Value>,
+) -> (&'a str, &'a str) {
+    match friend {
+        Some((status, description)) if !status.is_empty() => (status, description),
+        _ => (s(profile, "status"), s(profile, "statusDescription")),
+    }
+}
+
 /// `isOfflineLikeValue`.
 pub(super) fn offline_like(value: &str) -> bool {
     let v = value.trim().to_lowercase();
@@ -334,6 +363,7 @@ impl UserDialog {
     ) -> Self {
         let sub = cx.observe(&session, |d, _, cx| {
             d.follow_current_user(cx);
+            d.follow_friendship(cx);
             cx.notify();
         });
         let current_seen = session.read(cx).current_user.clone();
@@ -369,10 +399,20 @@ impl UserDialog {
             owner_user: None,
             avatar_hydrated: false,
             current_seen,
-            groups_revision: crate::my_groups::revision(),
             game_log_seen: Seen::new(Topic::GameLog),
+            notes_seen: Seen::new(Topic::Notes),
+            moderation_seen: Seen::new(Topic::Moderation),
+            log_seen: Seen::new(Topic::FriendLog),
+            groups_seen: Seen::new(Topic::Groups),
+            worlds_seen: Seen::new(Topic::Worlds),
+            avatars_seen: Seen::new(Topic::Avatars),
+            friend_seen: None,
+            status_request: 0,
+            notes_request: 0,
+            moderation_request: 0,
             _session: sub,
         };
+        this.follow_friendship(cx);
         // Only balances that arrive after the dialog opens apply to it.
         this.credits_event = this.balance_event(cx).map(|(_, balance)| balance);
         this.load(false, cx);
@@ -410,6 +450,236 @@ impl UserDialog {
             }
             self.avatar_hydrated = false;
             self.hydrate_current_avatar(self.generation, cx);
+        }
+    }
+
+    /// The roster gained or lost this friend while the dialog is open.
+    fn follow_friendship(&mut self, cx: &mut Context<Self>) {
+        if self.is_current_user(cx) || !self.session.read(cx).roster.loaded {
+            return;
+        }
+        let now = self.friend(cx).is_some_and(|f| f.is_friend);
+        let change = friendship_change(self.friend_seen, now);
+        self.friend_seen = Some(now);
+        let Some(is_friend) = change else {
+            return;
+        };
+        if let Some(profile) = self.profile.as_mut().and_then(Value::as_object_mut) {
+            profile.insert("isFriend".into(), json!(is_friend));
+            if is_friend {
+                profile.insert("friendRequestStatus".into(), json!(""));
+                profile.insert("incomingRequest".into(), json!(false));
+                profile.insert("outgoingRequest".into(), json!(false));
+            }
+        }
+        self.friend_status = None;
+        self.sync_friend_menu(cx);
+        self.reload_friendship(cx);
+    }
+
+    /// Points the Favorite submenu at the profile and its friendship.
+    pub(super) fn sync_friend_menu(&self, cx: &mut Context<Self>) {
+        let (menu, friend) = (self.favorite.clone(), self.is_friend(cx));
+        actions::sync_favorite_menu(&menu, &self.user_id, self.profile.as_ref(), friend, cx);
+    }
+
+    /// The friend request state and the friendship history again.
+    fn reload_friendship(&mut self, cx: &mut Context<Self>) {
+        self.status_request += 1;
+        self.load_friend_status(self.generation, cx);
+        self.load_relationship(self.generation, cx);
+    }
+
+    /// The status and status message as they are now.
+    pub(super) fn live_status<'a>(&'a self, cx: &'a App) -> (&'a str, &'a str) {
+        overlay_status(
+            self.friend(cx)
+                .map(|f| (f.status.as_str(), f.status_description.as_str())),
+            self.profile.as_ref(),
+        )
+    }
+
+    /// The memo and VRChat note again, after one was edited elsewhere.
+    fn reload_notes(&mut self, cx: &mut Context<Self>) {
+        let (backend, owner) = {
+            let s = self.session.read(cx);
+            (s.backend.clone(), s.user_id.to_string())
+        };
+        let Some(backend) = backend else {
+            return;
+        };
+        self.notes_request += 1;
+        let request = self.notes_request;
+        let id = self.user_id.clone();
+        let other = id != owner;
+        let is_friend = self.is_friend(cx);
+        cx.spawn(async move |this, cx| {
+            let memo_id = id.clone();
+            let memo = backend
+                .call(move |h| {
+                    h.local_data()
+                        .memo_get_user(memo_id)
+                        .ok()
+                        .map(|m| m.map(|m| m.memo).unwrap_or_default())
+                })
+                .await
+                .flatten();
+            // The note cache entry is dropped when a note is saved.
+            let note = if other {
+                backend
+                    .call_async(move |h| async move {
+                        h.get_user_via_cache(id, false, true, Some(is_friend))
+                            .await
+                            .ok()
+                            .filter(|r| (200..300).contains(&r.status))
+                            .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
+                            .filter(Value::is_object)
+                            .map(|p| s(Some(&p), "note").to_string())
+                    })
+                    .await
+                    .flatten()
+            } else {
+                None
+            };
+            let _ = this.update(cx, |d, cx| {
+                if d.notes_request != request {
+                    return;
+                }
+                if let Some(memo) = memo {
+                    d.memo = memo;
+                }
+                if let (Some(note), Some(profile)) =
+                    (note, d.profile.as_mut().and_then(Value::as_object_mut))
+                {
+                    profile.insert("note".into(), Value::String(note));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Local block and mute, the avatar override, and the interaction and
+    /// chatbox moderations.
+    fn load_moderation(&mut self, cx: &mut Context<Self>) {
+        let (backend, owner, endpoint) = {
+            let s = self.session.read(cx);
+            (s.backend.clone(), s.user_id.to_string(), s.endpoint.clone())
+        };
+        let uid = self.user_id.clone();
+        let Some(backend) = backend else {
+            return;
+        };
+        if uid == owner || owner.is_empty() {
+            self.moderation = Moderation::default();
+            return;
+        }
+        self.moderation_request += 1;
+        let request = self.moderation_request;
+        let (bk, id, own) = (backend.clone(), uid.clone(), owner.clone());
+        cx.spawn(async move |this, cx| {
+            let (local, avatar) = bk
+                .call(move |h| {
+                    let local = h
+                        .local_data()
+                        .local_moderation_get(vrcx_0_core::OwnerId::new(own.clone()), id.clone())
+                        .ok()
+                        .flatten();
+                    let avatar =
+                        vrcx_0_host_desktop::local_player_moderations::get_vrchat_user_moderation(
+                            &own, &id,
+                        )
+                        .unwrap_or(0);
+                    (local, avatar)
+                })
+                .await
+                .unwrap_or((None, 0));
+            let _ = this.update(cx, |d, cx| {
+                if d.moderation_request != request {
+                    return;
+                }
+                d.moderation.block = local.as_ref().is_some_and(|l| l.block);
+                d.moderation.mute = local.as_ref().is_some_and(|l| l.mute);
+                d.moderation.hide_avatar = avatar == 4;
+                d.moderation.show_avatar = avatar == 5;
+                cx.notify();
+            });
+        })
+        .detach();
+        // `refreshModerationSync`: interaction and chatbox.
+        let (bk, id) = (backend, uid);
+        cx.spawn(async move |this, cx| {
+            let rows = bk
+                .call_async(move |h| async move {
+                    let input =
+                        serde_json::from_value(json!({ "userId": owner, "endpoint": endpoint }))
+                            .map_err(|e| e.to_string())?;
+                    h.social()
+                        .moderation_refresh(input)
+                        .await
+                        .map_err(|e| e.to_string())
+                        .map(|out| serde_json::to_value(out.rows).unwrap_or(Value::Null))
+                })
+                .await
+                .and_then(Result::ok);
+            // A failed read keeps what is shown.
+            let Some(rows) = rows else {
+                return;
+            };
+            let has = |kind: &str| {
+                rows.as_array().is_some_and(|rows| {
+                    rows.iter()
+                        .any(|r| s(Some(r), "targetUserId") == id && s(Some(r), "type") == kind)
+                })
+            };
+            let (interact_off, mute_chat) = (has("interactOff"), has("muteChat"));
+            let _ = this.update(cx, |d, cx| {
+                if d.moderation_request != request {
+                    return;
+                }
+                d.moderation.interact_off = interact_off;
+                d.moderation.mute_chat = mute_chat;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Takes what other screens changed since the dialog was last drawn.
+    fn reload_changed(&mut self, cx: &mut Context<Self>) {
+        let me = self.is_current_user(cx);
+        if self.game_log_seen.changed() && self.profile.is_some() {
+            self.load_stats(cx);
+        }
+        if self.notes_seen.changed() {
+            self.reload_notes(cx);
+        }
+        if self.moderation_seen.changed() {
+            self.load_moderation(cx);
+        }
+        if self.log_seen.changed() {
+            self.reload_friendship(cx);
+        }
+        if self.groups_seen.changed() {
+            self.load_represented(cx);
+        }
+        let worlds = self.worlds_seen.changed();
+        let avatars = self.avatars_seen.changed();
+        if me && (worlds || avatars) {
+            self.load_tab_counts(self.generation, true, cx);
+        }
+        if me && avatars {
+            // The worn avatar's name and picture are read again.
+            if let Some(profile) = self.profile.as_mut().and_then(Value::as_object_mut) {
+                for key in ["currentAvatarName", "avatarName"] {
+                    profile.remove(key);
+                }
+                self.avatar_hydrated = false;
+                self.hydrate_current_avatar(self.generation, cx);
+            }
+        }
+        if worlds && !self.location_key.is_empty() {
+            self.refresh_location(cx);
         }
     }
 
@@ -555,12 +825,11 @@ impl UserDialog {
         self.friend_status = None;
         self.avatar_hydrated = false;
         cx.notify();
-        let (backend, owner, endpoint, current) = {
+        let (backend, owner, current) = {
             let s = self.session.read(cx);
             (
                 s.backend.clone(),
                 s.user_id.to_string(),
-                s.endpoint.clone(),
                 s.current_user.clone(),
             )
         };
@@ -613,14 +882,7 @@ impl UserDialog {
                             supplemental::merge_friend_status(&mut profile, status);
                         }
                         d.profile = Some(profile);
-                        let (menu, friend) = (d.favorite.clone(), d.is_friend(cx));
-                        actions::sync_favorite_menu(
-                            &menu,
-                            &d.user_id,
-                            d.profile.as_ref(),
-                            friend,
-                            cx,
-                        );
+                        d.sync_friend_menu(cx);
                         d.load = Load::Ready;
                         d.detail.clear();
                         d.load_stats(cx);
@@ -679,7 +941,7 @@ impl UserDialog {
         // Friend status, relationship history, tab counts and credits.
         self.load_friend_status(generation, cx);
         self.load_relationship(generation, cx);
-        self.load_tab_counts(generation, cx);
+        self.load_tab_counts(generation, false, cx);
         self.load_credits(cx);
 
         // Memo.
@@ -700,69 +962,7 @@ impl UserDialog {
 
         self.load_represented(cx);
 
-        if is_me || owner.is_empty() {
-            self.moderation = Moderation::default();
-            return;
-        }
-        // Local block and mute, and the avatar override.
-        let (bk, id, own) = (backend.clone(), uid.clone(), owner.clone());
-        cx.spawn(async move |this, cx| {
-            let (local, avatar) = bk
-                .call(move |h| {
-                    let local = h
-                        .local_data()
-                        .local_moderation_get(vrcx_0_core::OwnerId::new(own.clone()), id.clone())
-                        .ok()
-                        .flatten();
-                    let avatar =
-                        vrcx_0_host_desktop::local_player_moderations::get_vrchat_user_moderation(
-                            &own, &id,
-                        )
-                        .unwrap_or(0);
-                    (local, avatar)
-                })
-                .await
-                .unwrap_or((None, 0));
-            let _ = this.update(cx, |d, cx| {
-                d.moderation.block = local.as_ref().is_some_and(|l| l.block);
-                d.moderation.mute = local.as_ref().is_some_and(|l| l.mute);
-                d.moderation.hide_avatar = avatar == 4;
-                d.moderation.show_avatar = avatar == 5;
-                cx.notify();
-            });
-        })
-        .detach();
-        // `refreshModerationSync`: interaction and chatbox.
-        let (bk, id) = (backend, uid);
-        cx.spawn(async move |this, cx| {
-            let rows = bk
-                .call_async(move |h| async move {
-                    let input =
-                        serde_json::from_value(json!({ "userId": owner, "endpoint": endpoint }))
-                            .map_err(|e| e.to_string())?;
-                    h.social()
-                        .moderation_refresh(input)
-                        .await
-                        .map_err(|e| e.to_string())
-                        .map(|out| serde_json::to_value(out.rows).unwrap_or(Value::Null))
-                })
-                .await
-                .and_then(Result::ok)
-                .unwrap_or(Value::Null);
-            let has = |kind: &str| {
-                rows.as_array().is_some_and(|rows| {
-                    rows.iter()
-                        .any(|r| s(Some(r), "targetUserId") == id && s(Some(r), "type") == kind)
-                })
-            };
-            let (interact_off, mute_chat) = (has("interactOff"), has("muteChat"));
-            let _ = this.update(cx, |d, cx| {
-                d.moderation.interact_off = interact_off;
-                d.moderation.mute_chat = mute_chat;
-                cx.notify();
-            });
-        })
-        .detach();
+        self.load_moderation(cx);
     }
 
     /// `gameLogRepository.getUserStats`, once the name is known.
@@ -1061,17 +1261,7 @@ impl UserDialog {
 
 impl Render for UserDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Your represented group changed with your groups.
-        let groups = crate::my_groups::revision();
-        if self.groups_revision != groups {
-            self.groups_revision = groups;
-            if self.is_current_user(cx) {
-                self.load_represented(cx);
-            }
-        }
-        if self.game_log_seen.changed() && self.profile.is_some() {
-            self.load_stats(cx);
-        }
+        self.reload_changed(cx);
         self.body(window, cx)
     }
 }
@@ -1079,6 +1269,28 @@ impl Render for UserDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn friendship_changes_need_a_seen_roster() {
+        assert_eq!(friendship_change(None, true), None);
+        assert_eq!(friendship_change(Some(true), true), None);
+        assert_eq!(friendship_change(Some(true), false), Some(false));
+        assert_eq!(friendship_change(Some(false), true), Some(true));
+    }
+
+    #[test]
+    fn the_live_status_wins_over_the_profile() {
+        let profile = json!({ "status": "active", "statusDescription": "old" });
+        assert_eq!(
+            overlay_status(Some(("busy", "")), Some(&profile)),
+            ("busy", "")
+        );
+        assert_eq!(
+            overlay_status(Some(("", "")), Some(&profile)),
+            ("active", "old")
+        );
+        assert_eq!(overlay_status(None, Some(&profile)), ("active", "old"));
+    }
 
     #[test]
     fn only_changed_fields_are_copied_onto_the_profile() {

@@ -32,6 +32,7 @@ use super::worlds_tab::{
 };
 use super::{s, UserDialog};
 use crate::entity::actions::{open_avatar, AvatarTarget};
+use crate::revisions::{Seen, Topic};
 use crate::search::requests::{normalize_avatar_items, provider_search_url};
 use crate::session::Session;
 
@@ -301,6 +302,9 @@ pub(super) struct AvatarsTab {
     has_licensed: bool,
     licensed: Option<Vec<Value>>,
     generation: u64,
+    /// Your avatars changed elsewhere, or the search providers for
+    /// someone else's.
+    seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -331,6 +335,11 @@ impl AvatarsTab {
             has_licensed: false,
             licensed: None,
             generation: 0,
+            seen: Seen::new(if is_me {
+                Topic::Avatars
+            } else {
+                Topic::AvatarProviders
+            }),
             _subs: vec![sub],
         };
         if is_me {
@@ -483,6 +492,9 @@ impl AvatarsTab {
 
 impl Render for AvatarsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.seen.changed() {
+            self.load(true, cx);
+        }
         let this = cx.entity();
         let running = self.status == Status::Running;
         let error = match &self.status {

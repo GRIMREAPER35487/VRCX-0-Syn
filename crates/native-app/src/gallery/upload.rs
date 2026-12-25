@@ -286,6 +286,9 @@ impl GalleryPage {
                 .unwrap_or_else(|| Err(String::new()));
             let _ = this.update(cx, |page, cx| {
                 page.uploading = None;
+                if result.is_ok() {
+                    page.changed_here(cx);
+                }
                 if page.is_current(&target, cx) {
                     match result {
                         Ok(json) => {

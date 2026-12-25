@@ -31,6 +31,7 @@ use crate::gallery::model::{
     is_vrc_plus, latest_file_url, profile_media_file_url, profile_media_update,
     usable_without_vrc_plus, ProfileField,
 };
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 const AVATAR_PENDING_KEY: &str = "avatar";
@@ -47,6 +48,9 @@ pub(super) struct MediaPicker {
     color: Entity<InputState>,
     /// `showColorEditor`.
     show_color_editor: bool,
+    /// Images uploaded or deleted elsewhere.
+    gallery_seen: Seen,
+    request: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -77,6 +81,8 @@ impl MediaPicker {
             pending: String::new(),
             color,
             show_color_editor: !selection.color.is_empty(),
+            gallery_seen: Seen::new(Topic::Gallery),
+            request: 0,
             _subs: subs,
         };
         this.load(cx);
@@ -98,6 +104,8 @@ impl MediaPicker {
         } else {
             (MediaFileTag::Icon, "icon")
         };
+        self.request += 1;
+        let request = self.request;
         cx.spawn(async move |this, cx| {
             let result = parts::call(Some(backend), move |h| async move {
                 let response = h
@@ -113,6 +121,9 @@ impl MediaPicker {
             })
             .await;
             let _ = this.update(cx, |d, cx| {
+                if d.request != request {
+                    return;
+                }
                 d.loading = false;
                 match result {
                     Ok(Value::Array(files)) => d.files = files.into_iter().rev().collect(),
@@ -194,6 +205,9 @@ impl MediaPicker {
 
 impl Render for MediaPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.gallery_seen.changed() {
+            self.load(cx);
+        }
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let banner = self.banner();

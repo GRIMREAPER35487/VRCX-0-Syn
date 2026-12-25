@@ -297,6 +297,10 @@ impl GroupModerationDialog {
         let task = self.run_action(group.group_id.clone(), "kick", cx);
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            // Announced even if the dialog was closed meanwhile.
+            if result.is_ok() {
+                cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::Groups, cx));
+            }
             let _ = this.update(cx, |d, cx| {
                 d.kick_busy.clear();
                 match result {
@@ -335,6 +339,9 @@ impl GroupModerationDialog {
         let target = self.target_id.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            if result.is_ok() {
+                cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::Groups, cx));
+            }
             let _ = this.update(cx, |d, cx| {
                 d.ban_busy = false;
                 match result {

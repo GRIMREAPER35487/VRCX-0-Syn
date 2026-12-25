@@ -82,6 +82,8 @@ pub struct Extra {
     pub note: String,
     pub memo: String,
     pub date_joined: String,
+    /// The trust the record was read with, when it says one.
+    pub trust: Option<Trust>,
 }
 
 fn text_of(value: &Value, key: &str) -> String {
@@ -143,6 +145,8 @@ impl Extra {
             text_of(record, "$memo").as_str(),
         ]);
         Self {
+            trust: (record.get("$trustClass").is_some() || record.get("trustClass").is_some())
+                .then(|| crate::roster::trust_of(record)),
             friend_number: number,
             trust_level: text_of(record, "$trustLevel"),
             trust_class: text_of(record, "$trustClass"),
@@ -287,13 +291,42 @@ fn trust_sort_of(trust: Trust) -> f64 {
     }
 }
 
+/// `$trustLevel` of a roster trust.
+fn trust_name(trust: Trust) -> &'static str {
+    match trust {
+        Trust::Untrusted => "Visitor",
+        Trust::Basic => "New User",
+        Trust::Known => "User",
+        Trust::Trusted => "Known User",
+        Trust::Veteran => "Trusted User",
+        Trust::Vip => "VRChat Team",
+        Trust::Troll => "Nuisance",
+    }
+}
+
+/// The record with the roster's trust where the record's is out of date (a
+/// rank changed since the baseline) or missing (a friend added since).
+fn with_live_trust(mut record: Extra, trust: Trust) -> Extra {
+    let stale = record.trust.is_some_and(|t| t != trust);
+    if stale || record.trust_level.is_empty() {
+        record.trust_level = trust_name(trust).to_string();
+        record.trust_class = format!("x-tag-{}", trust.key());
+        // `$trustSortNum` counts visitors as 1.
+        record.trust_sort = Some(trust_sort_of(trust) + 1.);
+    }
+    record
+}
+
 /// `useFriendListRows`' `rosterRows`: the friend with its record fields,
 /// profile bio and stats.
 pub fn build_row(friend: &Friend, sources: &Sources) -> FriendRow {
     let extra = sources.extras.get(&friend.id);
     let bio = sources.bios.get(&friend.id);
     let stats = sources.stats.get(&friend.id);
-    let record = extra.cloned().unwrap_or_default();
+    let record = match extra {
+        Some(extra) => with_live_trust(extra.clone(), friend.trust),
+        None => Extra::default(),
+    };
     let trust_class = if record.trust_class.is_empty() {
         format!("x-tag-{}", friend.trust.key())
     } else {
@@ -599,6 +632,23 @@ mod tests {
         assert_eq!(extra.friend_number, 7);
         let extra = Extra::from_record(&serde_json::json!({ "$friendNumber": 12 }));
         assert_eq!(extra.friend_number, 12);
+    }
+
+    #[test]
+    fn a_changed_trust_rank_replaces_the_records() {
+        let record = Extra::from_record(&serde_json::json!({
+            "$friendNumber": 3,
+            "$trustLevel": "User",
+            "$trustClass": "x-tag-known",
+            "$trustSortNum": 3
+        }));
+        let same = with_live_trust(record.clone(), Trust::Known);
+        assert_eq!(same.trust_level, "User");
+        let up = with_live_trust(record, Trust::Veteran);
+        assert_eq!(up.trust_level, "Trusted User");
+        assert_eq!(up.trust_class, "x-tag-veteran");
+        assert_eq!(up.trust_sort, Some(5.));
+        assert_eq!(up.friend_number, 3);
     }
 
     #[test]

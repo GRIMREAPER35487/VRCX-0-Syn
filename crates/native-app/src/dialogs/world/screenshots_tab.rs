@@ -126,6 +126,13 @@ impl WorldDialog {
         );
     }
 
+    /// Reads the list again after the library changed, once it was read.
+    pub(super) fn reload_screenshots(&mut self, cx: &mut Context<Self>) {
+        if self.screens.status != Status::Idle {
+            self.load_screenshots(false, cx);
+        }
+    }
+
     /// `requestScreenshotThumbnail`: queued, two at a time.
     fn request_thumbnail(&mut self, path: &str, cx: &mut Context<Self>) {
         if self.screens.thumbs.contains_key(path) {
@@ -441,7 +448,8 @@ pub(super) fn screenshots_tab(
             .line_height(px(text::XS_LINE))
             .child(d.screens.error.clone())
     });
-    let body: AnyElement = if loading {
+    // A reload keeps the shown grid.
+    let body: AnyElement = if loading && count == 0 {
         empty_card(true, "", cx)
     } else if !d.screens.error.is_empty() && count == 0 {
         empty_card(false, &d.screens.error, cx)

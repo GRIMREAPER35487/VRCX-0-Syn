@@ -26,6 +26,7 @@ mod values;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable,
@@ -53,6 +54,7 @@ use self::values::{
 };
 use crate::entity::actions::toast;
 use crate::entity::table_prefs;
+use crate::revisions::{self, Seen, Topic, Visit};
 use crate::session::Session;
 
 const DETAILS_VISIBLE_KEY: &str = "VRCX_nativeScreenshotDetailsVisible";
@@ -255,7 +257,17 @@ pub struct ScreenshotMetadataPage {
     people_facets: Vec<ScreenshotFacet>,
     world_facets: Vec<ScreenshotFacet>,
     unfriended: HashSet<String>,
-    unfriended_requested: bool,
+    /// Whose former friends `unfriended` holds.
+    unfriended_owner: String,
+    /// The account and friend count they were last read for.
+    unfriended_key: Option<(String, usize)>,
+    unfriended_request: u64,
+    friend_log_seen: Seen,
+
+    /// The library's files, favorites or metadata changed somewhere else.
+    screenshots_seen: Seen,
+    /// The page was opened again: there may be new photos.
+    visit: Visit,
 
     // Browse (`useScreenshotBrowseImages` / `Selection`).
     gallery_sort: GridSort,
@@ -298,6 +310,8 @@ impl ScreenshotMetadataPage {
         let split = cx.new(|_| ResizableState::new([22., 78.]));
         let subs = vec![cx.observe(&session, |page, _, cx| page.on_session(cx))];
         let mut page = Self {
+            visit: Visit::preloaded(Duration::from_secs(10)),
+            screenshots_seen: Seen::new(Topic::Screenshots),
             session,
             focus: cx.focus_handle(),
             focus_page: false,
@@ -358,7 +372,10 @@ impl ScreenshotMetadataPage {
             people_facets: Vec::new(),
             world_facets: Vec::new(),
             unfriended: HashSet::new(),
-            unfriended_requested: false,
+            unfriended_owner: String::new(),
+            unfriended_key: None,
+            unfriended_request: 0,
+            friend_log_seen: Seen::new(Topic::FriendLog),
             gallery_sort: GridSort::default(),
             density: Density::default(),
             browse_images: Rc::default(),
@@ -594,6 +611,43 @@ impl ScreenshotMetadataPage {
         self.is_timeline() || self.selected_folder == values::FAVORITES_FOLDER
     }
 
+    // ------------------------------------------------------------ Changes
+
+    /// Looks for new and changed files (an incremental scan), keeping what
+    /// is shown; nothing while a scan is followed.
+    fn rescan(&mut self, cx: &mut Context<Self>) {
+        if self.started && self.scan_task.is_none() {
+            self.init_gallery(cx);
+        }
+    }
+
+    /// Another screen changed the library: everything shown is read again.
+    fn reload_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.started {
+            return;
+        }
+        if !self.route_path.is_empty() {
+            let path = self.route_path.clone();
+            self.load_screenshot(&path, cx);
+        }
+        self.reload_favorites(cx);
+        let scope = self.scope.clone();
+        self.run_search_with(scope, true, cx);
+        self.rescan(cx);
+    }
+
+    /// This page changed the library and already shows it: the other screens
+    /// are told.
+    pub(crate) fn changed_here(&mut self, cx: &mut Context<Self>) {
+        // A change of another screen not yet read must not be lost.
+        let stale = self.screenshots_seen.changed();
+        revisions::bump(Topic::Screenshots, cx);
+        self.screenshots_seen.mark();
+        if stale {
+            self.reload_changed(cx);
+        }
+    }
+
     // ------------------------------------------------------------ Thumbnails
 
     /// `requestScreenshotThumbnail`: queued, two at a time.
@@ -797,6 +851,17 @@ impl Render for ScreenshotMetadataPage {
         let (available, reason) = Self::cache_status();
         if !available {
             return self.unavailable(reason, cx);
+        }
+        let stale = self.screenshots_seen.changed();
+        let reopened = self.visit.reopened();
+        if stale {
+            self.reload_changed(cx);
+        } else if reopened {
+            self.rescan(cx);
+        }
+        if self.started && self.selected_folder == values::PEOPLE_FOLDER {
+            // Guarded by the account and the friend count.
+            self.load_unfriended(cx);
         }
         self.apply_route_params(cx);
         self.sync_combo(window, cx);

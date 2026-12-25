@@ -21,8 +21,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, point, prelude::*, AnyElement, App, Bounds, ClipboardItem, Context,
-    CursorStyle, Entity, FocusHandle, Image, ImageSource, KeyDownEvent, MouseButton,
+    canvas, div, img, point, prelude::*, AnyElement, AnyWindowHandle, App, Bounds, ClipboardItem,
+    Context, CursorStyle, Entity, FocusHandle, Image, ImageSource, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
     ScrollEvent, SharedString, Window,
 };
@@ -103,7 +103,8 @@ pub fn open_with(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ImageViewer> {
-    let viewer = cx.new(|cx| ImageViewer::new(content, navigation, cx));
+    let handle = window.window_handle();
+    let viewer = cx.new(|cx| ImageViewer::new(content, navigation, handle, cx));
     host::open(
         ID,
         viewer.clone(),
@@ -160,10 +161,17 @@ pub struct ImageViewer {
     /// The rotated bitmap: the source it rotates, the turns, the result.
     rotated: Option<(Arc<RenderImage>, u8, Arc<RenderImage>)>,
     focus: FocusHandle,
+    /// The window it is open in, to close it from its owner's replies.
+    window: AnyWindowHandle,
 }
 
 impl ImageViewer {
-    fn new(content: Content, navigation: Option<Navigation>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        content: Content,
+        navigation: Option<Navigation>,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut viewer = Self {
             content: Content::default(),
             full_url: SharedString::default(),
@@ -177,6 +185,7 @@ impl ImageViewer {
             natural: Cell::new((0., 0.)),
             rotated: None,
             focus: cx.focus_handle(),
+            window,
         };
         viewer.apply_content(content);
         viewer
@@ -214,6 +223,15 @@ impl ImageViewer {
         }
         self.navigation = navigation;
         cx.notify();
+    }
+
+    /// Closes the viewer once the current update ends (its picture was
+    /// deleted and there is no other to move to).
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| close(window, cx));
+        });
     }
 
     fn has_source(&self) -> bool {

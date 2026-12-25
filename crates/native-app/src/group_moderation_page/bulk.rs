@@ -471,6 +471,13 @@ impl Workspace {
                 })
                 .await
                 .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
+            // Announced once for the batch, even if the workspace was left.
+            let changed = result
+                .as_ref()
+                .is_ok_and(|batch| batch.get("succeeded").and_then(Value::as_u64) > Some(0));
+            if changed {
+                cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::Groups, cx));
+            }
             let _ = this.update(cx, |w, cx| {
                 let is_current = {
                     let s = w.session.read(cx);
@@ -538,6 +545,7 @@ impl Workspace {
                     w.bulk.progress = None;
                     if is_current {
                         w.clear_selection(cx);
+                        w.groups_seen.mark();
                         w.reload(cx);
                     }
                 }

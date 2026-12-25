@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use gpui::{App, Context, Entity, Window};
 use serde_json::{json, Value};
+use vrcx_0_contracts::vrchat_api::VrchatResponse;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
@@ -15,6 +16,7 @@ use super::{s, AvatarDialog, GalleryLoad, DIALOG_ID};
 pub(super) use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
+use crate::entity::json::{response_error, response_json};
 use crate::entity::modal::{confirm, Confirm};
 use crate::revisions::{self, Topic};
 
@@ -207,6 +209,9 @@ pub(super) fn refresh(this: &Entity<AvatarDialog>, cx: &mut App) {
     .detach();
 }
 
+/// The message of a refused avatar request that carries none.
+const REQUEST_FAILED: &str = "VRChat avatar request failed";
+
 /// `selectCurrentAvatar` / `selectCurrentFallbackAvatar`: the VRChat call,
 /// which must answer with the current user.
 async fn select_call(h: Host, avatar_id: String, fallback: bool) -> Result<bool, String> {
@@ -216,6 +221,10 @@ async fn select_call(h: Host, avatar_id: String, fallback: bool) -> Result<bool,
         h.avatars().select(avatar_id).await
     }
     .map_err(|e| e.to_string())?;
+    let response = &outcome.response;
+    if let Some(message) = response_error(response.status, &response.data, REQUEST_FAILED) {
+        return Err(message);
+    }
     if !outcome.applied {
         return Ok(false);
     }
@@ -360,7 +369,7 @@ pub(super) fn release_status(
                         .save(id, params)
                         .await
                         .map_err(|e| e.to_string())?;
-                    Ok(serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null))
+                    response_json(&response, REQUEST_FAILED)
                 },
                 Box::new(move |result, d, cx| {
                     match result {
@@ -449,18 +458,19 @@ pub(super) fn set_block(
                 this,
                 move |h| async move {
                     let avatars = h.avatars();
-                    if enabled {
+                    let response = if enabled {
                         avatars.send_moderation(id).await
                     } else {
                         avatars.delete_moderation(id).await
                     }
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())?;
+                    response_json(&response, REQUEST_FAILED).map(|_| ())
                 },
                 Box::new(move |result, d, cx| {
                     match result {
                         Ok(()) => {
                             d.blocked = enabled;
+                            revisions::bump(Topic::Moderation, cx);
                             let text = t(
                                 if enabled {
                                     "message.avatar.blocked"
@@ -545,12 +555,15 @@ pub(super) fn imposter(
                 move |h| async move {
                     let avatars = h.avatars();
                     let fail = |e: vrcx_0_runtime_host_desktop::Error| e.to_string();
+                    let done = |response: VrchatResponse| {
+                        response_json(&response, REQUEST_FAILED).map(|_| ())
+                    };
                     match action {
-                        "create" => avatars.create_impostor(id).await.map(|_| ()).map_err(fail),
-                        "delete" => avatars.delete_impostor(id).await.map(|_| ()).map_err(fail),
+                        "create" => done(avatars.create_impostor(id).await.map_err(fail)?),
+                        "delete" => done(avatars.delete_impostor(id).await.map_err(fail)?),
                         _ => {
-                            avatars.delete_impostor(id.clone()).await.map_err(fail)?;
-                            avatars.create_impostor(id).await.map(|_| ()).map_err(fail)
+                            done(avatars.delete_impostor(id.clone()).await.map_err(fail)?)?;
+                            done(avatars.create_impostor(id).await.map_err(fail)?)
                         }
                     }
                 },
@@ -626,11 +639,8 @@ pub(super) fn delete(this: &Entity<AvatarDialog>, window: &mut Window, cx: &mut 
             run_change(
                 &this,
                 move |h| async move {
-                    h.avatars()
-                        .delete(id)
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
+                    let response = h.avatars().delete(id).await.map_err(|e| e.to_string())?;
+                    response_json(&response, REQUEST_FAILED).map(|_| ())
                 },
                 Box::new(move |result, d, cx| {
                     match result {
@@ -690,6 +700,7 @@ pub(super) fn save_memo(
                 return if shown.is_ok() { Ok(()) } else { Err(e) };
             }
         };
+        cx.update(|cx| revisions::bump(Topic::EntityMemos, cx));
         let _ = weak.update(cx, |d, cx| {
             if let Some(map) = d.avatar.as_mut().and_then(Value::as_object_mut) {
                 map.insert("$memo".into(), json!(saved));

@@ -21,7 +21,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::theme;
 
 use super::community::{assign_communities_with, hsla, Assignment, GraphTheme};
-use super::context::{build_hint, load_layout_settings, GraphContext};
+use super::context::{build_hint, load_layout_settings, GraphContext, CONFIG_SETTLE};
 use super::label_placement::{place_node_labels, LabelPlacementNode, LabelSide, Viewport};
 use super::layout::{fallback_layout, node_sizes, run_layout, LayoutRequest};
 use super::model::{truncate_label, Graph, LayoutKey, LayoutSettings, Node, LAYOUT_DEFAULTS};
@@ -31,6 +31,7 @@ use super::strangers::mutual_friend_ids_of;
 use super::view::{choose_labels, lit_set, node_look, paint_stage, Camera, Frame, Scene};
 use super::{measure_label, LayoutKeyed};
 use crate::entity::actions::open_user;
+use crate::revisions::ConfigSeen;
 use crate::session::Session;
 
 /// `EGO_MIN_NODE_SIZE`.
@@ -134,6 +135,8 @@ pub struct EgoGraph {
     drafts: HashMap<LayoutKey, f64>,
     slider_epoch: u32,
     config_loaded: bool,
+    /// Layout settings written by the Charts page.
+    config_seen: ConfigSeen,
     graph: Graph,
     assignment: Assignment,
     scene: Option<Rc<Scene>>,
@@ -170,6 +173,7 @@ impl EgoGraph {
             drafts: HashMap::new(),
             slider_epoch: 0,
             config_loaded: false,
+            config_seen: ConfigSeen::new(&LayoutKey::ALL.map(|k| k.storage_key())),
             graph: Graph::default(),
             assignment: Assignment::default(),
             scene: None,
@@ -246,6 +250,7 @@ impl EgoGraph {
             return;
         };
         cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CONFIG_SETTLE).await;
             let Some(values) = load_layout_settings(&backend).await else {
                 return;
             };
@@ -413,12 +418,13 @@ impl EgoGraph {
         self.rebuild(cx);
     }
 
-    fn persist(&self, keys: &[LayoutKey], cx: &mut Context<Self>) {
+    fn persist(&mut self, keys: &[LayoutKey], cx: &mut Context<Self>) {
         let entries: Vec<(&str, String)> = keys
             .iter()
             .map(|k| (k.storage_key(), self.layout.get(*k).to_string()))
             .collect();
         self.session.update(cx, |s, cx| s.set_config(entries, cx));
+        self.config_seen.mark();
     }
 
     // -------------------------------------------------------------- Stage
@@ -958,6 +964,9 @@ fn hover_card(
 
 impl Render for EgoGraph {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.config_seen.changed() && self.config_loaded {
+            self.load_config(cx);
+        }
         let p = theme(cx).palette().clone();
         let needs_build = self.context.read(cx).needs_graph_build();
         let stage = self.stage(window, cx);

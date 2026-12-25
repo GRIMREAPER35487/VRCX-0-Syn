@@ -15,6 +15,7 @@ use super::image_upload::{validate, Problem};
 use super::{gallery_url, s, AvatarDialog, GalleryLoad};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 
 /// `getAvatarGallery`'s rows: a list (or a `files` list) of records,
 /// ordered by `order`.
@@ -220,6 +221,7 @@ fn send(this: &Entity<AvatarDialog>, bytes: Vec<u8>, cx: &mut App) {
         },
         "dialog.avatar.toast.failed_to_upload_avatar_gallery_image",
         |_, cx| {
+            revisions::bump(Topic::Gallery, cx);
             let text = t("dialog.avatar.label.avatar_gallery_image_uploaded", cx);
             toast(ToastKind::Success, text, cx);
         },
@@ -311,6 +313,7 @@ pub(super) fn delete_image(this: &Entity<AvatarDialog>, window: &mut Window, cx:
                 },
                 "dialog.avatar.toast.failed_to_delete_avatar_gallery_image",
                 |_, cx| {
+                    revisions::bump(Topic::Gallery, cx);
                     let text = t("dialog.avatar.label.avatar_gallery_image_deleted", cx);
                     toast(ToastKind::Success, text, cx);
                 },

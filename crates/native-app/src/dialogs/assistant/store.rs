@@ -600,6 +600,25 @@ fn attach_running_turn(mut folded: Vec<UiMessage>, session: &LoadedSession) -> V
     folded
 }
 
+/// The runtime's transcript has no choice cards, so the ones still waiting
+/// move to the reloaded message of their turn.
+fn keep_pending_choices(old: &[UiMessage], new: &mut [UiMessage]) {
+    for message in old {
+        let Some(target) = new.iter_mut().rev().find(|m| {
+            m.role == Role::Assistant && m.turn_id.is_some() && m.turn_id == message.turn_id
+        }) else {
+            continue;
+        };
+        target.choices.extend(
+            message
+                .choices
+                .iter()
+                .filter(|c| c.status == ChoiceStatus::Pending)
+                .cloned(),
+        );
+    }
+}
+
 // ------------------------------------------------------------------ Store
 
 fn random_id(prefix: &str) -> String {
@@ -709,12 +728,39 @@ impl Store {
             .active_turn
             .as_ref()
             .is_some_and(|t| t.status == "running");
-        let folded = attach_running_turn(fold_transcript(&session.messages, running), session);
+        let mut folded = attach_running_turn(fold_transcript(&session.messages, running), session);
+        if let Some(old) = self.messages.get(&session.id) {
+            keep_pending_choices(old, &mut folded);
+        }
         self.messages.insert(session.id.clone(), folded);
         self.panel_open
             .insert(session.id.clone(), session.entity_panel_open);
         self.surfaced
             .insert(session.id.clone(), session.surfaced_entities.clone());
+    }
+
+    /// The tool a call of the chat runs.
+    pub fn tool_name(&self, session_id: &str, call_id: &str) -> Option<&str> {
+        self.messages
+            .get(session_id)?
+            .iter()
+            .flat_map(|m| &m.tool_calls)
+            .find(|call| call.id == call_id)
+            .map(|call| call.name.as_str())
+    }
+
+    /// Whether a choice card or an approval waits for the user.
+    pub fn awaiting_user(&self, session_id: &str) -> bool {
+        self.messages.get(session_id).is_some_and(|messages| {
+            messages.iter().any(|m| {
+                m.choices.iter().any(|c| c.status == ChoiceStatus::Pending)
+                    || m.tool_calls.iter().any(|call| {
+                        call.approval
+                            .as_ref()
+                            .is_some_and(|a| a.status == ApprovalStatus::Pending)
+                    })
+            })
+        })
     }
 
     pub fn set_panel_open(&mut self, open: bool) {
@@ -1066,6 +1112,35 @@ mod tests {
         ));
         assert!(store.panel_open["s"]);
         assert!(store.surfaced["s"].is_empty());
+    }
+
+    #[test]
+    fn a_reload_keeps_the_waiting_choice() {
+        let session: LoadedSession = serde_json::from_value(json!({
+            "id": "s1",
+            "activeTurn": { "turnId": "t", "status": "running" },
+            "messages": [
+                { "id": "m1", "role": "user", "content": "hi" },
+                { "id": "m2", "role": "assistant", "content": "which?" }
+            ]
+        }))
+        .unwrap();
+        let mut store = Store::default();
+        store.hydrate(&session);
+        store.apply(
+            ChatEvent::parse(
+                "assistantChoiceRequest",
+                &json!({ "sessionId": "s1", "turnId": "t", "toolCallId": "c", "choiceId": "k",
+                         "candidates": [] }),
+            )
+            .unwrap(),
+        );
+        assert!(store.awaiting_user("s1"));
+        store.hydrate(&session);
+        assert!(store.awaiting_user("s1"));
+        store.resolve_choice("s1", "k", None);
+        store.hydrate(&session);
+        assert!(!store.awaiting_user("s1"));
     }
 
     #[test]

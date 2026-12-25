@@ -27,6 +27,7 @@ use super::raster;
 use super::state::{self, error_text};
 use crate::backend::Backend;
 use crate::entity::actions::{toast, EntityActions};
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 /// `PROGRESS_TOAST_DELAY_MS` and `PROGRESS_POLL_INTERVAL_MS`.
@@ -810,6 +811,8 @@ pub fn save_prints(
                 let Some(first) = saved.first().cloned() else {
                     return;
                 };
+                // The new files may be in a screenshot folder.
+                revisions::bump(Topic::Screenshots, cx);
                 let title = t_with(
                     "view.tools.screenshot_print.saved",
                     &[("count", saved.len().to_string())],

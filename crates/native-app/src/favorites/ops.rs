@@ -1242,6 +1242,8 @@ impl FavoritesPage {
                         }
                         page.rebuild(cx);
                     }
+                    // The other view of this page reads it again.
+                    crate::revisions::bump(crate::revisions::Topic::Avatars, cx);
                     toast(
                         ToastKind::Success,
                         t("view.favorite.success.avatar_history_cleared", cx),
@@ -1276,6 +1278,7 @@ impl FavoritesPage {
                         .select(avatar_id)
                         .await
                         .map_err(|e| e.to_string())?;
+                    check_response(&outcome.response)?;
                     if !outcome.applied {
                         return Ok(false);
                     }

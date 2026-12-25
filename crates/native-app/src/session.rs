@@ -16,6 +16,7 @@ use vrcx_0_native_kit::theme::{set_mode, Mode};
 use crate::backend::{Backend, Event};
 use crate::entity::json;
 use crate::nav::{self, MenuItem};
+use crate::revisions::{self, Topic};
 use crate::roster::Roster;
 
 #[derive(Default)]
@@ -158,6 +159,18 @@ pub struct Session {
     /// The label of the instance the queue just said is ready; the event
     /// loop turns it into the "ready to join" toast.
     queue_ready_label: Option<String>,
+    /// Bumped each time a user is signed in or replaced (caches of the
+    /// saved accounts key on it).
+    pub sign_ins: u64,
+    /// The last user signed in, kept after signing out.
+    last_account: String,
+    /// Another account was signed in: the event loop tells the pages.
+    account_changed: bool,
+    /// A friend projection wrote friend log rows: the event loop bumps the
+    /// topic.
+    friend_log_changed: bool,
+    /// The notification layout and language `nav` was built for.
+    nav_key: (bool, &'static str),
 }
 
 /// `runtimeStore`'s `transport`, `vrcStatus`, `gameState` and
@@ -570,6 +583,7 @@ impl Session {
         let Some(backend) = self.backend.clone() else {
             return;
         };
+        let user_read = user.clone();
         cx.spawn(async move |this, cx| {
             // `new Date(Date.now() - 604800000).toJSON()`.
             let since = (chrono::Utc::now() - chrono::Duration::days(7))
@@ -589,6 +603,10 @@ impl Session {
                 return;
             };
             let _ = this.update(cx, |s, cx| {
+                // Signed out or switched while it was read.
+                if s.join_history_user != user_read {
+                    return;
+                }
                 // `setInstanceJoinHistory` keeps the earliest per key.
                 let mut joined = std::collections::HashMap::new();
                 for row in rows {
@@ -882,9 +900,18 @@ impl Session {
         cx.notify();
     }
 
+    /// What the nav depends on besides its stored layout and dashboards.
+    fn wanted_nav_key(&self, cx: &App) -> (bool, &'static str) {
+        (
+            self.pref_str("notificationLayout") == "notification-center",
+            vrcx_0_native_kit::i18n::current_locale(cx),
+        )
+    }
+
     /// Rebuilds the nav menu from the stored layout and dashboards.
     fn rebuild_nav(&mut self, cx: &App) {
-        let center = self.pref_str("notificationLayout") == "notification-center";
+        self.nav_key = self.wanted_nav_key(cx);
+        let center = self.nav_key.0;
         self.nav = nav::load(&self.nav_layout_raw, &self.dashboards_raw, center, |k| {
             t(k, cx).to_string()
         });
@@ -1175,6 +1202,16 @@ impl Session {
 
     fn apply_phase(&mut self, payload: &Value) {
         let str_of = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or_default();
+        // A stopped run still names the user it ran for: it signs nobody in
+        // (after a logout the session is empty by now).
+        if str_of("phase") == "stopped" {
+            self.apply_realtime_recovery(payload);
+            if !self.user_id.is_empty() {
+                self.phase = "stopped".into();
+            }
+            return;
+        }
+        self.enter_account(str_of("userId"));
         self.user_id = str_of("userId").to_string().into();
         self.phase = str_of("phase").to_string().into();
         if let Some(friends) = payload
@@ -1246,7 +1283,9 @@ impl Session {
         if let Some(endpoint) = payload.get("endpoint").and_then(Value::as_str) {
             self.endpoint = endpoint.to_string();
         }
-        self.phase_snapshot = kept_phase(payload);
+        let mut kept = kept_phase(payload);
+        keep_baselines(&self.phase_snapshot, &mut kept);
+        self.phase_snapshot = kept;
         if let (Some(patched), Some(slot)) = (
             patched,
             self.phase_snapshot
@@ -1254,6 +1293,65 @@ impl Session {
         ) {
             *slot = patched;
         }
+    }
+
+    /// Before `user_id` is applied: nothing of a different account stays.
+    fn enter_account(&mut self, user_id: &str) {
+        if user_id.is_empty() || user_id == self.user_id.as_ref() {
+            return;
+        }
+        if !self.user_id.is_empty() {
+            // The new account's session projection may be in already.
+            let current_user = std::mem::take(&mut self.current_user);
+            let endpoint = std::mem::take(&mut self.endpoint);
+            self.sign_out();
+            if current_user.get("id").and_then(Value::as_str) == Some(user_id) {
+                self.current_user = current_user;
+                self.endpoint = endpoint;
+            }
+        }
+        self.sign_ins += 1;
+        self.account_changed |= !self.last_account.is_empty() && self.last_account != user_id;
+        self.last_account = user_id.to_string();
+    }
+
+    /// Merges a friend projection into the records the pages read from
+    /// `phase_snapshot` ([`KEPT_FRIEND_FIELDS`]).
+    fn patch_friend_records(&mut self, payload: &Value) {
+        let Some(friends) = self
+            .phase_snapshot
+            .pointer_mut("/friendBaseline/snapshot/friendsById")
+            .and_then(Value::as_object_mut)
+        else {
+            return;
+        };
+        let list = |k: &str| payload.get(k).and_then(Value::as_array);
+        for patch in list("patches").into_iter().flatten() {
+            let id = json::s(Some(patch), "userId");
+            let Some(record) = patch.get("record").and_then(Value::as_object) else {
+                continue;
+            };
+            if id.is_empty() {
+                continue;
+            }
+            let kept = friends
+                .entry(id.to_string())
+                .or_insert_with(|| Value::Object(Default::default()));
+            if let Some(kept) = kept.as_object_mut() {
+                for field in KEPT_FRIEND_FIELDS {
+                    if let Some(value) = record.get(field) {
+                        kept.insert(field.to_string(), value.clone());
+                    }
+                }
+            }
+        }
+        for removal in list("removals").into_iter().flatten() {
+            let id = removal
+                .as_str()
+                .unwrap_or_else(|| json::s(Some(removal), "userId"));
+            friends.remove(id);
+        }
+        self.friend_count = friends.len();
     }
 
     /// `authenticatedSessionProjection` / the combined snapshot's
@@ -1467,10 +1565,43 @@ impl Session {
         self.roster = Roster::default();
         self.roster_error = None;
         self.roster_revision += 1;
+        self.favorite_group_items.clear();
+        self.favorites_revision += 1;
+        self.feed_revision += 1;
+        self.endpoint.clear();
+        self.current_location.clear();
         self.group_instances.clear();
         self.group_instance_count = 0;
+        self.group_order.clear();
+        self.group_instances_status.clear();
+        self.group_instances_error.clear();
+        self.online_at.clear();
+        self.joined_at.clear();
+        self.last_joined_at.clear();
+        self.join_history_user.clear();
+        self.status.queue = InstanceQueue::default();
+        self.queue_ready_label = None;
         self.notified_menus.clear();
         self.notifications_revision += 1;
+        self.notifications_unseen = 0;
+        self.notification_menu_clear = false;
+        self.mark_all_progress = None;
+        self.mark_all_failed_ids.clear();
+        self.last_print_cleanup_warning = None;
+        // The account's own runs.
+        if let Some(ancillary) = self.ancillary.as_object_mut() {
+            for key in [
+                "friendProfileLoadStatus",
+                "mutualGraphFetchStatus",
+                "groupMembershipBatchProgress",
+                "groupModerationBatchProgress",
+                "favoriteImportStatus",
+                "groupBanImportStatus",
+                "noteExportStatus",
+            ] {
+                ancillary.remove(key);
+            }
+        }
     }
 
     /// `realtimeCurrentUserProjection`: merges the patch into the user.
@@ -1631,11 +1762,23 @@ impl Session {
         cx: &mut App,
     ) {
         this.update(cx, |s, _| s.backend = Some(backend.clone()));
+        // The nav follows the notification layout and the language, whoever
+        // changes them (both writers notify the session).
+        cx.observe(this, |session, cx| {
+            session.update(cx, |s, cx| {
+                if !s.nav.is_empty() && s.nav_key != s.wanted_nav_key(cx) {
+                    s.rebuild_nav(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         Self::hydrate(this, &backend, cx);
         let session = this.downgrade();
         cx.spawn(async move |cx| {
             while let Some((name, payload)) = events.recv().await {
                 let ok = session.update(cx, |s, cx| {
+                    let (signed_in, connected) = (s.sign_ins, s.ws_connected);
                     s.apply(&name, &payload);
                     match name.as_str() {
                         "appUpdateStatus" | "appUpdateDownloadProgress" | "appUpdateInstalled" => {
@@ -1661,7 +1804,17 @@ impl Session {
                             }
                         }
                         "realtimeInstanceClosedProjection" => s.apply_instance_closed(&payload, cx),
-                        "printsAutoCleanup" => s.print_cleanup_toast(&payload, cx),
+                        // You left a group or a role of yours changed, in
+                        // VRChat or on the website.
+                        "realtimeNotificationProjection" if tells_group_change(&payload) => {
+                            revisions::bump(Topic::Groups, cx);
+                        }
+                        "printsAutoCleanup" => {
+                            s.print_cleanup_toast(&payload, cx);
+                            if payload.get("deleted").and_then(Value::as_i64).unwrap_or(0) > 0 {
+                                revisions::bump(Topic::Gallery, cx);
+                            }
+                        }
                         "friendProfileLoadStatus" => s.friend_profile_toast(&payload, cx),
                         "integrationApiStartFailed" => s.integration_failure_toast(&payload, cx),
                         "favoritesChanged" => {
@@ -1678,6 +1831,19 @@ impl Session {
                             }
                         }
                         _ => {}
+                    }
+                    if std::mem::take(&mut s.friend_log_changed) {
+                        revisions::bump(Topic::FriendLog, cx);
+                    }
+                    // Pages still hold the previous account's rows.
+                    if std::mem::take(&mut s.account_changed) {
+                        for topic in ACCOUNT_TOPICS {
+                            revisions::bump(topic, cx);
+                        }
+                    }
+                    // Images that failed while offline or signed out.
+                    if s.sign_ins != signed_in || (s.ws_connected && !connected) {
+                        vrcx_0_native_kit::images::retry_failed(cx);
                     }
                     s.load_join_history(cx);
                     cx.notify();
@@ -1904,13 +2070,25 @@ impl Session {
             }
             "realtimeFriendProjection" => {
                 self.roster.apply_projection(payload);
+                self.patch_friend_records(payload);
                 self.roster_revision += 1;
-            }
-            "authenticatedSessionProjection" => {
-                if let Some(session) = payload.get("session") {
-                    self.apply_session(session);
+                // `signalFriendLogChanged`.
+                if payload.get("friendLogChanged").and_then(Value::as_bool) == Some(true) {
+                    self.friend_log_changed = true;
+                    if self.pref_bool("friendLogNotificationDot", true)
+                        && !self.notified_menus.iter().any(|k| k == "friend-log")
+                    {
+                        self.notified_menus.push("friend-log".into());
+                    }
                 }
             }
+            // No session: logged out, expired, or an account switch under
+            // way. The login page shows until a session is back.
+            "authenticatedSessionProjection" => match payload.get("session") {
+                Some(session) if session.is_object() => self.apply_session(session),
+                _ if self.ready() => self.sign_out(),
+                _ => {}
+            },
             "realtimeCurrentUserProjection" => {
                 if let Some(patch) = payload.get("patch") {
                     self.apply_current_user_patch(patch);
@@ -1928,6 +2106,51 @@ impl Session {
                 _ => {}
             },
             _ => {}
+        }
+    }
+}
+
+/// The topics whose views hold rows of the signed-in account.
+const ACCOUNT_TOPICS: [Topic; 14] = [
+    Topic::Avatars,
+    Topic::Worlds,
+    Topic::Moderation,
+    Topic::Notes,
+    Topic::Notifications,
+    Topic::GameLog,
+    Topic::FriendLog,
+    Topic::Gallery,
+    Topic::Groups,
+    Topic::SavedGroups,
+    Topic::EntityMemos,
+    Topic::Inventory,
+    Topic::InviteMessages,
+    Topic::MutualGraph,
+];
+
+/// Whether a notification projection brings a `groupChange` row.
+fn tells_group_change(payload: &Value) -> bool {
+    payload
+        .get("upserts")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|upsert| upsert.pointer("/notification/type") == Some(&Value::from("groupChange")))
+}
+
+/// Only the event that commits a baseline carries it: the later phase events
+/// of the run keep the one already held.
+fn keep_baselines(previous: &Value, next: &mut Value) {
+    let Some(next) = next.as_object_mut() else {
+        return;
+    };
+    for key in ["friendBaseline", "favoritesBaseline"] {
+        let has = |v: Option<&Value>| {
+            v.and_then(|v| v.get("snapshot"))
+                .is_some_and(Value::is_object)
+        };
+        if !has(next.get(key)) && has(previous.get(key)) {
+            next.insert(key.to_string(), previous[key].clone());
         }
     }
 }
@@ -2323,6 +2546,91 @@ mod event_tests {
         assert!(matches!(toast_kind("warning"), ToastKind::Warning));
         assert!(matches!(toast_kind("error"), ToastKind::Error));
         assert!(matches!(toast_kind("other"), ToastKind::Plain));
+    }
+
+    #[test]
+    fn a_group_change_is_told_apart_from_other_notifications() {
+        let row = |kind: &str| json!({ "upserts": [{ "notification": { "type": kind } }] });
+        assert!(tells_group_change(&row("groupChange")));
+        assert!(!tells_group_change(&row("friendRequest")));
+        assert!(!tells_group_change(&json!({})));
+    }
+
+    fn phase_with_friend(user: &str) -> Value {
+        json!({ "userId": user, "phase": "starting", "friendBaseline": { "snapshot": {
+            "friendsById": { "usr_a": { "id": "usr_a", "bio": "old" } }
+        } } })
+    }
+
+    #[test]
+    fn a_later_phase_keeps_the_baselines_and_projections_patch_them() {
+        let mut s = Session::default();
+        s.apply_phase(&phase_with_friend("usr_me"));
+        s.apply_phase(&json!({ "userId": "usr_me", "phase": "ready" }));
+        s.apply(
+            "realtimeFriendProjection",
+            &json!({ "patches": [
+                { "userId": "usr_a", "record": { "id": "usr_a", "bio": "new" } },
+                { "userId": "usr_b", "record": { "id": "usr_b", "$friendNumber": 2 } }
+            ] }),
+        );
+        let records =
+            |s: &Session| s.phase_snapshot["friendBaseline"]["snapshot"]["friendsById"].clone();
+        assert_eq!(records(&s)["usr_a"]["bio"], "new");
+        assert_eq!(records(&s)["usr_b"]["$friendNumber"], 2);
+        assert_eq!(s.friend_count, 2);
+        s.apply(
+            "realtimeFriendProjection",
+            &json!({ "removals": ["usr_b"] }),
+        );
+        assert!(records(&s).get("usr_b").is_none());
+        assert_eq!(s.friend_count, 1);
+    }
+
+    #[test]
+    fn a_logout_stays_signed_out_after_the_stopped_phase() {
+        let mut s = Session::default();
+        s.apply_phase(&phase_with_friend("usr_me"));
+        s.apply(
+            "authenticatedSessionProjection",
+            &json!({ "session": null }),
+        );
+        s.apply_phase(&json!({ "userId": "usr_me", "phase": "stopped" }));
+        assert!(!s.ready());
+        assert!(!s.roster.loaded);
+        assert!(s.phase_snapshot.is_null());
+    }
+
+    #[test]
+    fn another_user_starts_from_nothing() {
+        let mut s = Session::default();
+        s.apply_phase(&phase_with_friend("usr_me"));
+        assert!(!s.account_changed);
+        s.current_user = json!({ "id": "usr_other" });
+        s.apply_phase(&json!({ "userId": "usr_other", "phase": "starting" }));
+        assert!(s.account_changed);
+        assert_eq!(s.sign_ins, 2);
+        assert_eq!(s.friend_count, 0);
+        assert!(!s.roster.loaded);
+        assert!(s.phase_snapshot.get("friendBaseline").is_none());
+        assert_eq!(s.current_user["id"], "usr_other");
+    }
+
+    #[test]
+    fn friend_log_changes_set_the_dot_unless_turned_off() {
+        let changed = json!({ "friendLogChanged": true });
+        let mut s = Session::default();
+        s.apply("realtimeFriendProjection", &changed);
+        s.apply("realtimeFriendProjection", &changed);
+        assert!(s.friend_log_changed);
+        assert_eq!(s.notified_menus, vec!["friend-log".to_string()]);
+        let mut off = Session {
+            preferences: json!({ "friendLogNotificationDot": false }),
+            ..Session::default()
+        };
+        off.apply("realtimeFriendProjection", &changed);
+        assert!(off.friend_log_changed);
+        assert!(off.notified_menus.is_empty());
     }
 
     #[test]

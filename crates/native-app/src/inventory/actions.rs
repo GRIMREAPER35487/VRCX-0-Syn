@@ -22,7 +22,7 @@ use super::InventoryPage;
 use crate::entity::actions::{error_text, toast};
 use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
-use crate::gallery::model::file_id;
+use crate::gallery::model::{file_id, ListReply};
 
 /// `VRCHAT_API_DEFAULT_PAGE_SIZE`.
 const PAGE_SIZE: i32 = 100;
@@ -60,6 +60,8 @@ impl InventoryPage {
             return;
         };
         let key = scope_key(category, def);
+        self.visit.mark();
+        let request = self.requests.entry(key.clone()).or_default().begin();
         self.loading.insert(key.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -108,6 +110,14 @@ impl InventoryPage {
                 if !page.is_current(&target, cx) {
                     return;
                 }
+                let reply = page.requests.entry(key.clone()).or_default().reply(request);
+                if reply == ListReply::Superseded {
+                    return;
+                }
+                if reply == ListReply::Outdated {
+                    page.refresh_scope(category, tab, cx);
+                    return;
+                }
                 page.loading.remove(&key);
                 match result {
                     Ok(rows) => {
@@ -126,6 +136,10 @@ impl InventoryPage {
 
     /// The rows of a scope without the file.
     fn remove_file_row(&mut self, scope: &str, id: &str) {
+        self.requests
+            .entry(scope.to_string())
+            .or_default()
+            .rows_changed();
         if let Some(rows) = self.rows.get_mut(scope) {
             Rc::make_mut(rows).retain(|row| file_id(row) != id);
         }
@@ -198,6 +212,9 @@ impl InventoryPage {
                 if page.mutating == key {
                     page.mutating.clear();
                 }
+                if result.is_ok() {
+                    page.changed_here(true, cx);
+                }
                 if page.is_current(&target, cx) {
                     match result {
                         Ok(()) => {
@@ -264,6 +281,9 @@ impl InventoryPage {
                 if page.mutating == key {
                     page.mutating.clear();
                 }
+                if result.is_ok() {
+                    page.changed_here(false, cx);
+                }
                 if page.is_current(&target, cx) {
                     match result {
                         Ok(()) => {
@@ -323,6 +343,9 @@ impl InventoryPage {
             let _ = this.update(cx, |page, cx| {
                 if page.mutating == key {
                     page.mutating.clear();
+                }
+                if result.is_ok() {
+                    page.changed_here(false, cx);
                 }
                 if page.is_current(&target, cx) {
                     match result {
@@ -390,6 +413,9 @@ impl InventoryPage {
                 .unwrap_or_else(|| Err(String::new()));
             let succeeded = result.is_ok();
             let _ = this.update(cx, |page, cx| {
+                if succeeded {
+                    page.changed_here(false, cx);
+                }
                 if !page.is_current(&target, cx) {
                     return;
                 }
@@ -493,6 +519,9 @@ impl InventoryPage {
             let _ = this.update(cx, |page, cx| {
                 if page.mutating == key {
                     page.mutating.clear();
+                }
+                if result.is_ok() {
+                    page.changed_here(false, cx);
                 }
                 if page.is_current(&target, cx) {
                     match result {

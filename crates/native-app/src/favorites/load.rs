@@ -28,6 +28,32 @@ fn row_entity_id(kind: Kind, row: &vrcx_0_contracts::FavoriteRow) -> String {
     .to_string()
 }
 
+/// Drops the details of the `favorites` the reply no longer holds.
+fn drop_gone_details(
+    details: &mut HashMap<String, Value>,
+    favorites: &[String],
+    reply: &serde_json::Map<String, Value>,
+) {
+    for id in favorites.iter().map(|id| id.trim()) {
+        if !reply.contains_key(id) {
+            details.remove(id);
+        }
+    }
+}
+
+/// The avatars to read from the cache: those with nothing to show, and the
+/// local-only ones, whose kept details no reply renews.
+fn missing_avatar_details(
+    ids: &[String],
+    favorites: &[String],
+    details: &HashMap<String, Value>,
+) -> Vec<String> {
+    ids.iter()
+        .filter(|id| !favorites.contains(id) || !has_displayable_detail(details.get(*id)))
+        .cloned()
+        .collect()
+}
+
 /// A message for an error, or the text of `fallback_key`.
 pub(crate) fn error_title(message: &str, fallback_key: &str, cx: &gpui::App) -> String {
     error_text(message, fallback_key, cx)
@@ -384,6 +410,15 @@ impl FavoritesPage {
     /// of every remote favourite (and local world), then the cached avatars
     /// it could not.
     pub(crate) fn request_details(&mut self, cx: &mut Context<Self>) {
+        self.fetch_details(false, cx);
+    }
+
+    /// The details read again while the shown ones stay as they are.
+    pub(crate) fn refresh_details(&mut self, cx: &mut Context<Self>) {
+        self.fetch_details(true, cx);
+    }
+
+    fn fetch_details(&mut self, quiet: bool, cx: &mut Context<Self>) {
         if self.kind == Kind::Friend || self.status != LoadStatus::Ready {
             return;
         }
@@ -417,7 +452,13 @@ impl FavoritesPage {
         let requested = normalize(requested);
         self.details_seq += 1;
         let seq = self.details_seq;
-        if requested.is_empty() {
+        let local_avatar_ids = collections::avatar_detail_ids(
+            kind,
+            &self.data.favorite_avatar_ids,
+            &self.data.local_members,
+        );
+        // Local avatars still resolve from the cache with no VRChat favorite.
+        if requested.is_empty() && local_avatar_ids.is_empty() {
             self.data.details_status = DetailsStatus::Ready;
             self.rebuild(cx);
             return;
@@ -425,13 +466,11 @@ impl FavoritesPage {
         let favorite_ids = normalize(favorites);
         let avatar_tags = collections::avatar_tags(kind, &self.data.remote);
         let group_tags = collections::world_group_tags(kind, &self.data.remote, &self.group_key);
-        let local_avatar_ids = collections::avatar_detail_ids(
-            kind,
-            &self.data.favorite_avatar_ids,
-            &self.data.local_members,
-        );
-        self.data.details_status = DetailsStatus::Running;
-        self.rebuild(cx);
+        if !(quiet && self.data.details_status == DetailsStatus::Ready) {
+            self.data.details_status = DetailsStatus::Running;
+            self.rebuild(cx);
+        }
+        let nothing_remote = requested.is_empty();
         cx.spawn(async move |this, cx| {
             let input = json!({
                 "kind": kind.key(),
@@ -440,16 +479,20 @@ impl FavoritesPage {
                 "avatarTags": if kind == Kind::Avatar { avatar_tags } else { Vec::new() },
                 "groupTags": if kind == Kind::World { group_tags } else { Vec::new() },
             });
-            let hydrated = backend
-                .call_async(move |h| async move {
-                    let input = serde_json::from_value(input).map_err(|e| e.to_string())?;
-                    let output = h
-                        .hydrate_favorite_details(input)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    serde_json::to_value(output).map_err(|e| e.to_string())
-                })
-                .await;
+            let hydrated = if nothing_remote {
+                None
+            } else {
+                backend
+                    .call_async(move |h| async move {
+                        let input = serde_json::from_value(input).map_err(|e| e.to_string())?;
+                        let output = h
+                            .hydrate_favorite_details(input)
+                            .await
+                            .map_err(|e| e.to_string())?;
+                        serde_json::to_value(output).map_err(|e| e.to_string())
+                    })
+                    .await
+            };
             let loaded = this
                 .update(cx, |page, cx| {
                     if page.details_seq != seq {
@@ -474,14 +517,20 @@ impl FavoritesPage {
             // Avatars VRChat could not show come from the cache.
             let missing = this
                 .update(cx, |page, _| {
-                    local_avatar_ids
-                        .iter()
-                        .filter(|id| !has_displayable_detail(page.data.details.get(*id)))
-                        .cloned()
-                        .collect::<Vec<_>>()
+                    missing_avatar_details(
+                        &local_avatar_ids,
+                        &page.data.favorite_avatar_ids,
+                        &page.data.details,
+                    )
                 })
                 .unwrap_or_default();
             if missing.is_empty() {
+                let _ = this.update(cx, |page, cx| {
+                    if page.details_seq == seq && !page.data.avatar_fallbacks.is_empty() {
+                        page.data.avatar_fallbacks.clear();
+                        page.rebuild(cx);
+                    }
+                });
                 return;
             }
             let cached = backend
@@ -513,6 +562,17 @@ impl FavoritesPage {
     /// Takes a hydrate output (`mapDetailsById`, `mapAvailabilityById`).
     fn apply_details(&mut self, output: &Value) {
         if let Some(by_id) = output.get("detailsById").and_then(Value::as_object) {
+            // A VRChat favorite avatar that no longer comes back is deleted
+            // or hidden: its old details go.
+            if self.kind == Kind::Avatar {
+                drop_gone_details(
+                    &mut self.data.details,
+                    &self.data.favorite_avatar_ids,
+                    by_id,
+                );
+            }
+        }
+        if let Some(by_id) = output.get("detailsById").and_then(Value::as_object) {
             for (key, detail) in by_id {
                 if !detail.is_object() {
                     continue;
@@ -535,5 +595,43 @@ impl FavoritesPage {
             }
         }
         self.data.details_status = DetailsStatus::Ready;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn detail(name: &str) -> Value {
+        json!({ "name": name, "thumbnailImageUrl": "https://x/y" })
+    }
+
+    #[test]
+    fn a_moved_avatar_is_read_from_the_cache() {
+        let ids = vec!["avtr_remote".to_string(), "avtr_moved".to_string()];
+        let favorites = vec!["avtr_remote".to_string()];
+        let details = HashMap::from([
+            ("avtr_remote".to_string(), detail("a")),
+            ("avtr_moved".to_string(), detail("b")),
+        ]);
+        assert_eq!(
+            missing_avatar_details(&ids, &favorites, &details),
+            ["avtr_moved"]
+        );
+    }
+
+    #[test]
+    fn only_favorites_missing_from_the_reply_lose_their_details() {
+        let mut details = HashMap::from([
+            ("avtr_kept".to_string(), detail("a")),
+            ("avtr_gone".to_string(), detail("b")),
+            ("avtr_local".to_string(), detail("c")),
+        ]);
+        let favorites = vec!["avtr_kept".to_string(), "avtr_gone".to_string()];
+        let reply = serde_json::Map::from_iter([("avtr_kept".to_string(), detail("a"))]);
+        drop_gone_details(&mut details, &favorites, &reply);
+        assert!(details.contains_key("avtr_kept"));
+        assert!(details.contains_key("avtr_local"));
+        assert!(!details.contains_key("avtr_gone"));
     }
 }

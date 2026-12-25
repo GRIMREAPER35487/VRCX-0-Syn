@@ -34,6 +34,8 @@ pub mod wallpaper;
 
 pub use apply::{background_layer, frost_layer, main_content_background_layer, surface};
 
+use std::time::Duration;
+
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FocusHandle, Subscription, Window};
 use gpui_component::input::{InputState, TextareaState};
 use vrcx_0_application::profile::{
@@ -58,7 +60,9 @@ use self::logic::{
 use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::Visit;
 use crate::session::Session;
+use crate::settings::fields::locale_changed;
 
 const CONFIG_THEME_MODE: &str = "ThemeMode";
 const CONFIG_THEME_COLOR: &str = "VRCX_themeColor";
@@ -97,6 +101,14 @@ pub struct ThemesPage {
     decoration_url: String,
     rotation: Entity<InputState>,
     rotation_custom: bool,
+    // ---- Following changes
+    /// The host revisions already asked for.
+    community_asked: u64,
+    background_asked: u64,
+    /// The catalog is published elsewhere.
+    visit: Visit,
+    /// The language the placeholders were set in.
+    locale: &'static str,
     _subs: Vec<Subscription>,
 }
 
@@ -156,6 +168,10 @@ impl ThemesPage {
             decoration_url: String::new(),
             rotation,
             rotation_custom: false,
+            community_asked: 0,
+            background_asked: 0,
+            visit: Visit::new(Duration::from_secs(600)),
+            locale: vrcx_0_native_kit::i18n::current_locale(cx),
             _subs: subs,
         }
     }
@@ -723,20 +739,37 @@ impl ThemesPage {
     /// Re-reads the host's community theme state when the session has seen
     /// a newer `communityThemeState` event than the page shows.
     fn follow_session_projection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.started || self.loading {
+        if !self.started {
             return;
         }
-        let revision = self.session.read(cx).ancillary["communityThemeState"]["revision"].as_u64();
+        let (community, background) = {
+            let ancillary = &self.session.read(cx).ancillary;
+            (
+                ancillary["communityThemeState"]["revision"].as_u64(),
+                ancillary["backgroundImageState"]["revision"].as_u64(),
+            )
+        };
+        // The wallpaper rotates on its own.
+        if let (Some(revision), Some(shown)) = (background, self.bg.as_ref().map(|b| b.revision)) {
+            if revision > shown && revision != self.background_asked {
+                self.background_asked = revision;
+                self.refresh_background_state(window, cx);
+            }
+        }
+        if self.loading {
+            return;
+        }
         let shown = self.projection.as_ref().map(|p| p.revision);
-        let (Some(revision), Some(shown)) = (revision, shown) else {
+        let (Some(revision), Some(shown)) = (community, shown) else {
             return;
         };
-        if revision <= shown {
+        if revision <= shown || revision == self.community_asked {
             return;
         }
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        self.community_asked = revision;
         cx.spawn_in(window, async move |this, cx| {
             let projection = backend
                 .call_async(|h| async move { h.initialize_community_theme().await.ok() })
@@ -744,6 +777,35 @@ impl ThemesPage {
                 .flatten();
             let _ = this.update_in(cx, |page, window, cx| {
                 page.apply_projection(projection, window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The catalog and download counts again; what is shown stays when
+    /// that fails.
+    fn reload_catalog(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let catalog = backend
+                .call_async(|h| async move { h.community_theme_catalog().await.ok() })
+                .await
+                .flatten();
+            let stats = backend
+                .call_async(|h| async move { h.community_theme_stats().await.ok() })
+                .await
+                .flatten();
+            let _ = this.update(cx, |page, cx| {
+                if let Some(catalog) = catalog {
+                    page.catalog = catalog.themes;
+                    page.error = None;
+                }
+                if let Some(stats) = stats {
+                    page.stats = stats;
+                }
                 cx.notify();
             });
         })
@@ -879,10 +941,19 @@ impl ThemesPage {
         cx.spawn_in(window, async move |this, cx| {
             let bg = backend.call(|h| h.background_image_projection()).await;
             let _ = this.update_in(cx, |page, window, cx| {
-                if bg.is_some() {
-                    page.bg = bg;
+                let before = page.rotation_minutes();
+                // An older reply never replaces a newer one.
+                if let Some(bg) = bg.filter(|b| {
+                    page.bg
+                        .as_ref()
+                        .is_none_or(|old| old.revision <= b.revision)
+                }) {
+                    page.bg = Some(bg);
                 }
-                page.sync_rotation_input(window, cx);
+                // Unless it changed, what is being typed stays.
+                if page.rotation_minutes() != before {
+                    page.sync_rotation_input(window, cx);
+                }
                 cx.notify();
             });
         })
@@ -911,6 +982,17 @@ impl Render for ThemesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.started {
             self.start(window, cx);
+        }
+        if self.visit.reopened() && !self.loading {
+            self.reload_catalog(cx);
+        }
+        if locale_changed(&mut self.locale, cx) {
+            let search = t("view.community_themes.search_placeholder", cx);
+            self.search
+                .update(cx, |i, cx| i.set_placeholder(search, window, cx));
+            let css = t("view.community_themes.override.placeholder", cx);
+            self.css
+                .update(cx, |i, cx| i.set_placeholder(css, window, cx));
         }
         // The title bar's toggle changes the mode too.
         if let Some(mode) = apply::saved_mode(cx).filter(|mode| *mode != self.theme_mode) {

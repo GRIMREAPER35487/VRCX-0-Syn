@@ -3,6 +3,8 @@
 //! avatar ranking (`useActivityAvatarUsage`), the worlds
 //! (`useActivityWorldNames`) and the faces (`useActivityUserAvatars`).
 
+use std::time::{Duration, Instant};
+
 use gpui::{App, Context};
 use serde_json::Value;
 use vrcx_0_contracts::activity_page::ActivityPageBuildInput;
@@ -19,6 +21,15 @@ use crate::entity::user::image_url;
 
 /// `AVATAR_LIMIT`.
 const AVATAR_LIMIT: i64 = 10;
+
+/// How old the data may be when the page is opened again with no new game
+/// log line: other programs can write the database too.
+const MAX_AGE: Duration = Duration::from_secs(60);
+
+/// Whether an opened page should load again.
+fn outdated(loaded_log_ms: f64, log_ms: f64, age: Duration) -> bool {
+    loaded_log_ms != log_ms || age >= MAX_AGE
+}
 
 impl ActivityPage {
     /// Loads what the current mode needs once the session is ready and
@@ -38,6 +49,7 @@ impl ActivityPage {
         if !self.saved_started {
             self.saved_started = true;
             self.owner = owner;
+            self.mark_records();
             self.read_saved(cx);
             return;
         }
@@ -67,11 +79,106 @@ impl ActivityPage {
         self.journey_range = Default::default();
         self.overview_leave();
         self.heat_key = None;
+        self.heat_force = false;
         self.heat_raw.clear();
         self.heat_normalized.clear();
         self.avatar_key = None;
         self.avatars.clear();
+        // Mutual friends are read as the signed-in account.
+        self.mutuals.clear();
+        self.mutuals_requested.clear();
         self.journey = JourneyState::default();
+        self.mark_records();
+    }
+
+    // -------------------------------------------------------- Changes
+
+    /// Another account's records are read from scratch anyway (the session
+    /// reports them changed with the account).
+    fn mark_records(&mut self) {
+        self.log_seen.mark();
+        self.friend_log_seen.mark();
+    }
+
+    /// Called when the page is drawn: loads again what changed elsewhere,
+    /// and what was recorded while the page was not open. An open page does
+    /// not follow the running game (the web page loads when it is mounted).
+    pub(super) fn check_changes(&mut self, cx: &mut Context<Self>) {
+        // Each is asked, so that none reports the same change next frame.
+        let records = self.log_seen.changed() | self.friend_log_seen.changed();
+        let names = self.avatars_seen.changed() | self.worlds_seen.changed();
+        let photos = self.photos_seen.changed();
+        let reopened = self.visit.reopened();
+        let first = !std::mem::replace(&mut self.drawn, true);
+        let loading = match self.mode {
+            Some(PageMode::Journey) => self.journey.is_loading(&self.owner),
+            _ => self.loading,
+        };
+        let missed = (first || reopened)
+            && !loading
+            && outdated(
+                self.loaded_log_ms,
+                self.session.read(cx).status.last_game_log_ms,
+                self.loaded_at.elapsed(),
+            );
+        if records {
+            self.reload_data(true, cx);
+        } else if names || missed {
+            self.reload_data(false, cx);
+        } else if photos {
+            self.reload_journey_quietly(cx);
+        }
+    }
+
+    /// Loads the current mode again, keeping what is shown until the answer
+    /// is there. `removed`: records may be gone, which the heatmap's saved
+    /// sessions do not notice, so they are added up again. (The overview's
+    /// cache does: its source cursor moves with deletes.)
+    fn reload_data(&mut self, removed: bool, cx: &mut Context<Self>) {
+        if self.owner.is_empty() || !self.saved_started {
+            return;
+        }
+        self.mark_loaded(cx);
+        self.heat_key = None;
+        self.heat_force |= removed;
+        self.avatar_key = None;
+        self.worlds_requested.clear();
+        match self.mode {
+            Some(PageMode::Overview) => {
+                if self.overview_key.is_some() {
+                    self.load_overview(false, cx);
+                }
+                self.ensure_heat(cx);
+                self.ensure_avatars(cx);
+            }
+            Some(PageMode::Journey) => self.reload_journey_quietly(cx),
+            None => {}
+        }
+    }
+
+    /// The Refresh button: everything the current view shows.
+    pub(super) fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.mark_loaded(cx);
+        self.heat_key = None;
+        self.heat_force = true;
+        self.avatar_key = None;
+        self.worlds_requested.clear();
+        self.faces_requested.clear();
+        self.mutuals_requested.clear();
+        match self.mode {
+            Some(PageMode::Journey) => self.refresh_journey(cx),
+            _ => {
+                self.load_overview(true, cx);
+                self.ensure_heat(cx);
+                self.ensure_avatars(cx);
+            }
+        }
+    }
+
+    /// What the data about to be loaded is as new as.
+    fn mark_loaded(&mut self, cx: &App) {
+        self.loaded_at = Instant::now();
+        self.loaded_log_ms = self.session.read(cx).status.last_game_log_ms;
     }
 
     /// `ownerUserId === ''`: the overview resource drops its view.
@@ -168,6 +275,7 @@ impl ActivityPage {
             return;
         }
         self.overview_key = Some(key);
+        self.mark_loaded(cx);
         self.load_overview(false, cx);
     }
 
@@ -257,6 +365,7 @@ impl ActivityPage {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        let force = std::mem::take(&mut self.heat_force);
         cx.spawn(async move |this, cx| {
             let input = ActivityViewBuildInput {
                 owner_user_id: OwnerId::new(owner.clone()),
@@ -265,7 +374,7 @@ impl ActivityPage {
                 range_days: range.days(),
                 utc_offset_minutes: utc_offset_minutes(),
                 now_ms: now_ms(),
-                force_refresh: false,
+                force_refresh: force,
             };
             let raw = backend
                 .call(move |h| h.local_data().activity_view(input).ok())
@@ -294,11 +403,12 @@ impl ActivityPage {
             return;
         }
         self.avatar_key = Some(self.owner.clone());
+        self.avatar_request += 1;
+        let request = self.avatar_request;
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
         let owner = self.owner.clone();
-        let for_owner = owner.clone();
         cx.spawn(async move |this, cx| {
             let rows = backend
                 .call(move |h| {
@@ -309,7 +419,7 @@ impl ActivityPage {
                 .await
                 .flatten();
             let _ = this.update(cx, |page, cx| {
-                if page.avatar_key.as_deref() != Some(for_owner.as_str()) {
+                if page.avatar_request != request || page.avatar_key.is_none() {
                     return;
                 }
                 if let Some(rows) = rows {
@@ -482,6 +592,7 @@ impl ActivityPage {
         for id in ids {
             let uid = id.clone();
             let backend = backend.clone();
+            let owner = self.owner.clone();
             cx.spawn(async move |this, cx| {
                 let rows = backend
                     .call_async(move |h| async move {
@@ -517,11 +628,37 @@ impl ActivityPage {
                         .collect::<Vec<_>>()
                 });
                 let _ = this.update(cx, |page, cx| {
-                    page.mutuals.insert(id, list);
+                    if page.owner != owner {
+                        return;
+                    }
+                    match list {
+                        Some(list) => {
+                            page.mutuals.insert(id, Some(list));
+                        }
+                        // Asked again with the next view; rows read before
+                        // stay.
+                        None => {
+                            page.mutuals_requested.remove(&id);
+                            page.mutuals.entry(id).or_insert(None);
+                        }
+                    }
                     cx.notify();
                 });
             })
             .detach();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_opened_page_loads_again_after_new_lines_or_a_while() {
+        let secs = Duration::from_secs;
+        assert!(!outdated(5., 5., secs(10)));
+        assert!(outdated(5., 6., secs(10)));
+        assert!(outdated(5., 5., secs(60)));
     }
 }

@@ -50,6 +50,7 @@ use crate::entity::actions::AvatarTarget;
 use crate::entity::hover_card::AppSession;
 use crate::entity::json::first_text;
 pub(super) use crate::entity::json::{s, strings};
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// `historyImageKeys.avatar`.
@@ -224,6 +225,10 @@ pub struct AvatarDialog {
     /// `fileAnalysis` and `fileAnalysisStatus`.
     analysis: performance_tab::Analysis,
     generation: u64,
+    /// The avatar changed on another screen (or here).
+    avatars_seen: Seen,
+    /// Memos saved on another screen (or here).
+    memos_seen: Seen,
     /// `FavoriteActionMenu`.
     pub(super) favorite: Entity<crate::entity::favorite_menu::FavoriteMenu>,
     _session: Subscription,
@@ -348,6 +353,8 @@ impl AvatarDialog {
             cache_path: String::new(),
             analysis: performance_tab::Analysis::default(),
             generation: 0,
+            avatars_seen: Seen::new(Topic::Avatars),
+            memos_seen: Seen::new(Topic::EntityMemos),
             favorite: actions::new_favorite_menu(cx),
             _session: sub,
         };
@@ -519,6 +526,66 @@ impl AvatarDialog {
                     Err(e) => d.fail(e),
                 }
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The profile read again after a change, over the shown one, which
+    /// stays on a failure. While the first load runs, that one is started
+    /// again.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        if self.load != Load::Ready {
+            self.load(true, cx);
+            return;
+        }
+        self.generation += 1;
+        let generation = self.generation;
+        let Some(request) = Self::fetch(&self.session, self.avatar_id.clone(), true, cx) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let result = request.await;
+            let _ = this.update(cx, |d, cx| {
+                if d.generation != generation {
+                    return;
+                }
+                if let Ok(avatar) = result {
+                    d.avatar = Some(avatar);
+                    d.read_cache();
+                    let menu = d.favorite.clone();
+                    actions::sync_favorite_menu(&menu, &d.avatar_id, d.avatar.as_ref(), cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The memo read again (the field takes it unless it is unchanged).
+    fn reload_memo(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let id = self.avatar_id.clone();
+        cx.spawn(async move |this, cx| {
+            let memo = backend
+                .call(move |h| {
+                    h.local_data()
+                        .memo_get_avatar(id)
+                        .map(|m| m.map(|m| m.memo).unwrap_or_default())
+                        .ok()
+                })
+                .await
+                .flatten();
+            let _ = this.update(cx, |d, cx| {
+                if let Some(memo) = memo {
+                    if let Some(map) = d.avatar.as_mut().and_then(Value::as_object_mut) {
+                        map.insert("$memo".into(), json!(memo));
+                    }
+                    d.memo = memo;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -791,6 +858,12 @@ fn gallery_url(file: &Value) -> String {
 
 impl Render for AvatarDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.avatars_seen.changed() {
+            self.reload(cx);
+        }
+        if self.memos_seen.changed() {
+            self.reload_memo(cx);
+        }
         self.body(window, cx)
     }
 }

@@ -204,6 +204,7 @@ impl GroupInviteDialog {
                 super::super::host::set_busy(DIALOG_ID, false, cx);
                 match result {
                     Ok(()) => {
+                        crate::revisions::bump(crate::revisions::Topic::Groups, cx);
                         let text = t("dialog.user.success.group_invite_sent", cx);
                         toast(ToastKind::Success, text, cx);
                         super::super::host::close(DIALOG_ID, window, cx);

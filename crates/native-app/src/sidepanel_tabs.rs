@@ -28,8 +28,10 @@ use vrcx_0_native_kit::virtual_list::VirtualListState;
 use crate::confusables::to_search_key;
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::friend_actions::{can_invite_self, friend_ids};
+use crate::entity::hover_card::Population;
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::image_url;
+use crate::friends_locations::worlds::{Pop, Populations};
 use crate::roster::{
     locale_compare, matches_query, normalize_query, sorted_active, sorted_by as sort_by_prefs,
     Friend, Kind, Place, Prefs, Roster, Row,
@@ -683,6 +685,8 @@ pub struct WorldSlot {
     pub pending: bool,
     fetched: Option<Instant>,
     fetching: bool,
+    /// Edited since it was read.
+    expired: bool,
 }
 
 /// `useWorldRoomsQuery`: world profiles by id, refetched every five
@@ -768,6 +772,13 @@ fn parse_world(world_id: &str, v: &Value) -> WorldInfo {
 }
 
 impl WorldRooms {
+    /// Your worlds changed: each profile is fetched again when next read.
+    pub fn expire(&self) {
+        for slot in self.0.borrow_mut().values_mut() {
+            slot.expired = true;
+        }
+    }
+
     /// The world's slot; the first read (and each stale one) starts a
     /// fetch.
     pub fn get(&self, world_id: &str, session: &Entity<Session>, cx: &mut App) -> WorldSlot {
@@ -780,10 +791,11 @@ impl WorldRooms {
                     pending: true,
                     ..WorldSlot::default()
                 });
-            let stale = slot.fetched.is_none_or(|t| t.elapsed() >= REFRESH);
+            let stale = slot.expired || slot.fetched.is_none_or(|t| t.elapsed() >= REFRESH);
             let start = stale && !slot.fetching && backend.is_some();
             if start {
                 slot.fetching = true;
+                slot.expired = false;
             }
             (start, slot.fetched.is_some())
         };
@@ -997,6 +1009,8 @@ pub struct WorldRoomsTab {
     filter: Entity<InputState>,
     list: VirtualListState,
     rows: Rc<RefCell<Vec<WRow>>>,
+    /// The head counts of the rooms the world's profile doesn't list.
+    populations: Populations,
     _subs: Vec<Subscription>,
 }
 
@@ -1024,6 +1038,7 @@ impl WorldRoomsTab {
             filter,
             list: VirtualListState::new(50.),
             rows: Rc::default(),
+            populations: Populations::default(),
             _subs: subs,
         }
     }
@@ -1119,8 +1134,10 @@ fn room_friends(
 }
 
 /// `WorldRoomItem`.
+#[allow(clippy::too_many_arguments)]
 fn room_item(
     room: &RoomRow,
+    population: Option<Population>,
     info: Option<&WorldInfo>,
     world_id: &str,
     focus: FocusHandle,
@@ -1142,7 +1159,11 @@ fn room_item(
     };
     let access = access_label(&place.access_type_name, cx);
     let world_name = info.map(|i| i.name.clone()).unwrap_or_default();
-    let capacity = info.and_then(|i| i.capacity).filter(|c| *c != 0.);
+    let capacity = population
+        .map(|p| p.capacity)
+        .filter(|c| *c != 0.)
+        .or_else(|| info.and_then(|i| i.capacity).filter(|c| *c != 0.));
+    let occupants = room.occupants.or(population.map(|p| p.users));
     let count = |v: Option<f64>| v.map_or("?".to_string(), |v| format!("{v}"));
     let current_label = t("side_panel.you_are_here", cx);
     let visited = {
@@ -1273,7 +1294,7 @@ fn room_item(
                                 .flex_none()
                                 .pl(px(8.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(format!("{}/{}", count(room.occupants), count(capacity))),
+                                .child(format!("{}/{}", count(occupants), count(capacity))),
                         ),
                 )
                 .child(
@@ -1373,6 +1394,15 @@ impl Render for WorldRoomsTab {
                 .set_rows(keys, format!("world-rooms:{}", self.world_id));
         }
 
+        // `worldSettled`: only then is a missing count asked for.
+        let settled = slot.info.is_some() || slot.failed;
+        let populations = self.populations.clone();
+        let notify: Rc<dyn Fn(&mut App)> = {
+            let tab = cx.weak_entity();
+            Rc::new(move |cx: &mut App| {
+                let _ = tab.update(cx, |_, cx| cx.notify());
+            })
+        };
         let (rows, session, world_id, list_state, info) = (
             self.rows.clone(),
             self.session.clone(),
@@ -1390,8 +1420,21 @@ impl Render for WorldRoomsTab {
                 match row {
                     WRow::Room(room) => {
                         let focus = list_state.row_focus(&format!("room:{}", room.location), cx);
+                        let population = (settled && room.occupants.is_none()).then(|| {
+                            populations.get(
+                                &room.location,
+                                room.friends.len(),
+                                &session,
+                                notify.clone(),
+                                cx,
+                            )
+                        });
                         room_item(
                             &room,
+                            match population {
+                                Some(Pop::Known(population)) => Some(population),
+                                _ => None,
+                            },
                             info.as_deref(),
                             &world_id,
                             focus,

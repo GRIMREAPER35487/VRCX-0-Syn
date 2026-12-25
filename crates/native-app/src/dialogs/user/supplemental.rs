@@ -131,6 +131,7 @@ impl UserDialog {
             return;
         };
         let id = self.user_id.clone();
+        let request = self.status_request;
         cx.spawn(async move |this, cx| {
             let status = backend
                 .call_async(move |h| async move {
@@ -144,7 +145,7 @@ impl UserDialog {
                 .await
                 .flatten();
             let _ = this.update(cx, |d, cx| {
-                if d.generation != generation {
+                if d.generation != generation || d.status_request != request {
                     return;
                 }
                 let Some(status) = status else {
@@ -152,14 +153,7 @@ impl UserDialog {
                 };
                 if let Some(profile) = d.profile.as_mut() {
                     merge_friend_status(profile, &status);
-                    let (menu, friend) = (d.favorite.clone(), d.is_friend(cx));
-                    super::actions::sync_favorite_menu(
-                        &menu,
-                        &d.user_id,
-                        d.profile.as_ref(),
-                        friend,
-                        cx,
-                    );
+                    d.sync_friend_menu(cx);
                 }
                 d.friend_status = Some(status);
                 cx.notify();
@@ -169,7 +163,7 @@ impl UserDialog {
     }
 
     /// `loadUserDialogTabCounts`.
-    pub(super) fn load_tab_counts(&mut self, generation: u64, cx: &mut Context<Self>) {
+    pub(super) fn load_tab_counts(&mut self, generation: u64, force: bool, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -182,7 +176,7 @@ impl UserDialog {
             "userId": self.user_id,
             "avatarReleaseStatus": "all",
             "includeMutualFriends": !me && !opt_out,
-            "force": false,
+            "force": force,
         });
         cx.spawn(async move |this, cx| {
             let counts = backend
@@ -227,8 +221,6 @@ impl UserDialog {
             (session.backend.clone(), session.user_id.to_string())
         };
         let target = self.user_id.trim().to_string();
-        self.relationship.clear();
-        self.friended_log.clear();
         let Some(backend) = backend else {
             return;
         };
@@ -240,6 +232,7 @@ impl UserDialog {
             "targetUserId": target,
             "types": ["Friend", "Unfriend", "DisplayName"],
         });
+        let request = self.status_request;
         cx.spawn(async move |this, cx| {
             let rows = backend
                 .call(move |h| {
@@ -254,7 +247,7 @@ impl UserDialog {
                 .await
                 .flatten();
             let _ = this.update(cx, |d, cx| {
-                if d.generation != generation {
+                if d.generation != generation || d.status_request != request {
                     return;
                 }
                 let Some(rows) = rows else {

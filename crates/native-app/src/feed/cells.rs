@@ -178,7 +178,15 @@ fn status_label(status: &str, cx: &App) -> String {
 fn status_badge(id: SharedString, status: &str, label: Option<String>, cx: &App) -> AnyElement {
     let p = theme(cx).palette();
     let dot = status_color(status, p).map(|c| {
-        let dot = div().flex_none().size(px(10.)).rounded_full().bg(c);
+        let dot = crate::entity::user::user_status_dot(
+            crate::entity::user::StatusDot {
+                color: c,
+                hollow: false,
+            },
+            10.,
+            crate::entity::user::DotVariant::Inline,
+            p,
+        );
         if label.is_none() {
             Tooltip::new(id, dot, status_label(status, cx)).into_any_element()
         } else {

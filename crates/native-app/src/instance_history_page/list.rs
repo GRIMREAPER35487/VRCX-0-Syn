@@ -248,7 +248,7 @@ impl InstanceHistoryPage {
         // A change to any of these starts from the top.
         let context = format!(
             "{}|{is_day}|{}|{}|{:?}|{}",
-            self.rows_key,
+            self.rows_subject,
             if is_day {
                 self.selected_day.as_str()
             } else {

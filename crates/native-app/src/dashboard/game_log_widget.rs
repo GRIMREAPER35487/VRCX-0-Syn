@@ -50,6 +50,17 @@ enum Load {
 struct LoadKey {
     user: String,
     filters: Vec<String>,
+    max_table: i64,
+}
+
+/// `tableLimits`' `maxTableSize`.
+fn max_table(session: &Session) -> i64 {
+    session
+        .preferences
+        .pointer("/tableLimits/maxTableSize")
+        .and_then(|v| v.as_i64())
+        .filter(|n| *n > 0)
+        .unwrap_or(500)
 }
 
 pub struct GameLogWidget {
@@ -171,6 +182,7 @@ impl GameLogWidget {
         LoadKey {
             user: self.session.read(cx).user_id.to_string(),
             filters: filter_strings(&self.config),
+            max_table: max_table(self.session.read(cx)),
         }
     }
 
@@ -220,12 +232,7 @@ impl GameLogWidget {
         let Some(backend) = s.backend.clone() else {
             return;
         };
-        let max_table = s
-            .preferences
-            .pointer("/tableLimits/maxTableSize")
-            .and_then(|v| v.as_i64())
-            .filter(|n| *n > 0)
-            .unwrap_or(500);
+        let max_table = max_table(s);
         let mut filters: Vec<String> = Vec::new();
         for filter in filter_strings(&self.config) {
             if !filters.contains(&filter) {

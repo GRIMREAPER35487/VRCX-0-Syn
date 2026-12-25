@@ -184,6 +184,11 @@ impl Render for TabsDialog {
         let max_h = (css(window.viewport_size().height) * 0.85 - 190.).max(160.);
         let ids: Vec<SharedString> = self.draft.iter().map(|i| i.id.clone().into()).collect();
         let draft = self.draft.clone();
+        // Favourite groups made, renamed or deleted while this is open.
+        let groups = &self.session.read(cx).favorite_group_items;
+        if *groups != self.groups {
+            self.groups = groups.clone();
+        }
 
         let rows: Vec<AnyElement> = draft
             .iter()

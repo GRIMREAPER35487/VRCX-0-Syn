@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
@@ -16,7 +17,7 @@ use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::data_table::{
-    table_column_visibility_menu, Column, DataTable, DataTableState,
+    table_column_visibility_menu, Column, ColumnLabel, DataTable, DataTableState,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
@@ -36,7 +37,7 @@ use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs;
 use crate::entity::text::TimestampText;
 use crate::feed::table_store::TableStore;
-use crate::revisions::{self, ConfigSeen, Seen, Topic};
+use crate::revisions::{self, ConfigSeen, Seen, Topic, Visit};
 use crate::session::Session;
 
 /// `moderationTypes` (`shared/constants/moderation.ts`).
@@ -228,6 +229,8 @@ pub struct ModerationPage {
     config_seen: ConfigSeen,
     /// Blocks, mutes and the like changed elsewhere.
     moderation_seen: Seen,
+    /// The page opened again: moderations made in game or on the website.
+    visit: Visit,
     _subs: Vec<Subscription>,
 }
 
@@ -278,6 +281,7 @@ impl ModerationPage {
             store,
             config_seen,
             moderation_seen: Seen::new(Topic::Moderation),
+            visit: Visit::preloaded(Duration::from_secs(60)),
             _subs: subs,
         };
         page.on_session(cx);
@@ -307,7 +311,7 @@ impl ModerationPage {
             // runs a little wider here and was clipped at 120.
             Column::new(
                 "created",
-                t("table.moderation.date", cx),
+                ColumnLabel::Key("table.moderation.date"),
                 140.,
                 |r: &ModerationRow| SharedString::from(r.created.clone()),
             )
@@ -328,14 +332,14 @@ impl ModerationPage {
             }),
             Column::new(
                 "type",
-                t("table.moderation.type", cx),
+                ColumnLabel::Key("table.moderation.type"),
                 140.,
                 |r: &ModerationRow| SharedString::from(r.kind.clone()),
             )
             .cell(|row, _, _, cx| type_indicator(row, cx)),
             Column::new(
                 "sourceDisplayName",
-                t("table.moderation.source", cx),
+                ColumnLabel::Key("table.moderation.source"),
                 120.,
                 |r: &ModerationRow| SharedString::from(r.source_label().to_string()),
             )
@@ -352,7 +356,7 @@ impl ModerationPage {
             }),
             Column::new(
                 "targetDisplayName",
-                t("table.moderation.target", cx),
+                ColumnLabel::Key("table.moderation.target"),
                 260.,
                 |r: &ModerationRow| SharedString::from(r.target_label().to_string()),
             )
@@ -371,7 +375,7 @@ impl ModerationPage {
             }),
             Column::new(
                 "action",
-                t("table.moderation.action", cx),
+                ColumnLabel::Key("table.moderation.action"),
                 80.,
                 |r: &ModerationRow| SharedString::from(r.key()),
             )
@@ -523,6 +527,8 @@ impl ModerationPage {
         self.request += 1;
         let request = self.request;
         let current = self.user_and_endpoint(cx);
+        // Rows of the same account may stay while it loads.
+        let keep = self.loaded_for == current;
         self.loaded_for = current.clone();
         let (Some((user, endpoint)), Some(backend)) =
             (current, self.session.read(cx).backend.clone())
@@ -537,6 +543,7 @@ impl ModerationPage {
         };
         self.load = Load::Running;
         self.detail.clear();
+        self.visit.mark();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = backend
@@ -551,6 +558,8 @@ impl ModerationPage {
                         page.rows = rows;
                         page.load = Load::Ready;
                     }
+                    // A failed reload keeps what is shown.
+                    _ if keep && !page.rows.is_empty() => page.load = Load::Ready,
                     _ => {
                         page.rows.clear();
                         page.load = Load::Error;
@@ -870,7 +879,9 @@ impl Render for ModerationPage {
         if self.filters_ready && self.config_seen.changed() {
             self.read_saved_state(cx);
         }
-        if self.moderation_seen.changed() && self.loaded_for.is_some() {
+        let changed = self.moderation_seen.changed();
+        let reopened = self.visit.reopened() && self.load != Load::Running;
+        if (changed || reopened) && self.loaded_for.is_some() {
             self.refresh(cx);
         }
         let toolbar = self.toolbar(cx);

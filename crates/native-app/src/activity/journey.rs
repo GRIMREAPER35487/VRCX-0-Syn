@@ -232,6 +232,16 @@ fn photo_windows(visits: &[ActivityJourneyVisit]) -> Vec<ScreenshotTimeWindow> {
         .collect()
 }
 
+/// How many of the newest days a reload reads: down to the oldest one that
+/// was loaded, a first page when none was.
+fn reload_len(days: &[String], oldest: Option<&str>) -> usize {
+    oldest
+        .map_or(PAGE_DAYS, |oldest| {
+            days.iter().filter(|day| day.as_str() >= oldest).count()
+        })
+        .min(days.len())
+}
+
 /// A page of visits mapped to their photos by `journeyVisitKey`.
 fn photo_map(
     visits: &[ActivityJourneyVisit],
@@ -277,6 +287,98 @@ impl ActivityPage {
     pub(super) fn refresh_journey(&mut self, cx: &mut Context<Self>) {
         self.journey.nonce += 1;
         self.ensure_journey(cx);
+    }
+
+    /// Reads the days and the loaded stretch of visits again, keeping the
+    /// shown rows and the scroll until the answer is there.
+    pub(super) fn reload_journey_quietly(&mut self, cx: &mut Context<Self>) {
+        if !self.journey.days_loaded || self.owner.is_empty() {
+            return;
+        }
+        if self.journey.loading {
+            // A page is being read from what may be gone: start over.
+            self.refresh_journey(cx);
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let oldest = self
+            .journey
+            .loaded_days
+            .min(self.journey.day_list.len())
+            .checked_sub(1)
+            .map(|index| self.journey.day_list[index].clone());
+        let (from, to) = self.journey_range_ms();
+        let days_input = ActivityJourneyDaysInput {
+            owner_user_id: OwnerId::new(self.owner.clone()),
+            utc_offset_minutes: utc_offset_minutes(),
+        };
+        let owner = OwnerId::new(self.owner.clone());
+        let generation = self.journey.generation;
+        // Holds back the next page until the rows are replaced.
+        self.journey.loading = true;
+        self.journey.scan_started = false;
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(move |h| {
+                    let data = h.local_data();
+                    let days = data
+                        .activity_journey_days(days_input)
+                        .map_err(|e| e.to_string())?;
+                    let list = days_in_range(&days, from, to);
+                    let count = reload_len(&list, oldest.as_deref());
+                    let visits = match (list.first(), list[..count].last()) {
+                        (Some(first), Some(last)) => {
+                            let (window_from, window_to) =
+                                (day_bounds(last).0, day_bounds(first).1);
+                            data.activity_journey_visits(ActivityJourneyDayInput {
+                                owner_user_id: owner,
+                                from_ms: from.map_or(window_from, |f| window_from.max(f)),
+                                to_ms: to.map_or(window_to, |t| window_to.min(t + 1)),
+                            })
+                            .map_err(|e| e.to_string())?
+                        }
+                        _ => Vec::new(),
+                    };
+                    let windows = photo_windows(&visits);
+                    let photos = if windows.is_empty() {
+                        Vec::new()
+                    } else {
+                        h.screenshots()
+                            .screenshots_in_windows(&windows, PHOTO_PREVIEW_LIMIT, false, "")
+                            .unwrap_or_default()
+                    };
+                    Ok::<_, String>((days, list, count, visits, photos))
+                })
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into()));
+            let _ = this.update(cx, |p, cx| {
+                if p.journey.generation != generation {
+                    return;
+                }
+                p.journey.loading = false;
+                match result {
+                    Ok((days, list, count, visits, photos)) => {
+                        p.journey.photos = photo_map(&visits, photos);
+                        p.journey.days = days;
+                        p.journey.day_list = list;
+                        p.journey.loaded_days = count;
+                        // Merging with nothing keeps the usual order.
+                        p.journey.visits = merge_visits(&[], &visits);
+                        p.journey.revision += 1;
+                        p.journey.more_drawn.set(false);
+                        p.journey.error.clear();
+                        p.after_journey_visits(cx);
+                        p.start_scan(cx);
+                    }
+                    Err(error) => tracing::warn!("activity journey reload failed: {error}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
     }
 
     /// `appActivityJourneyDays`.
@@ -1588,6 +1690,17 @@ mod tests {
             end_ms: start_ms + 3_600_000,
             ..ActivityJourneyVisit::default()
         }
+    }
+
+    #[test]
+    fn a_reload_reads_down_to_the_oldest_loaded_day() {
+        let days: Vec<String> = (1..=10).rev().map(|d| format!("2024-03-{d:02}")).collect();
+        assert_eq!(reload_len(&days, None), PAGE_DAYS);
+        assert_eq!(reload_len(&days, Some("2024-03-04")), 7);
+        // A new day on top is read with them; a deleted oldest one is not.
+        assert_eq!(reload_len(&days, Some("2024-03-02")), 9);
+        assert_eq!(reload_len(&days[..2], None), 2);
+        assert_eq!(reload_len(&[], Some("2024-03-02")), 0);
     }
 
     #[test]

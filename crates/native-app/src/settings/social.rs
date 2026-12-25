@@ -88,6 +88,8 @@ struct SocialTab {
     prefs: Prefs,
     minutes: Entity<InputState>,
     search: Entity<InputState>,
+    /// The language the search placeholder was set in.
+    locale: &'static str,
     picker_open: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -115,6 +117,7 @@ impl SocialTab {
             prefs,
             minutes,
             search,
+            locale: vrcx_0_native_kit::i18n::current_locale(cx),
             picker_open: false,
             _subscriptions: subscriptions,
         }
@@ -572,7 +575,12 @@ fn write_groups(session: &Entity<crate::session::Session>, groups: Vec<String>, 
 }
 
 impl Render for SocialTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if fields::locale_changed(&mut self.locale, cx) {
+            let text = t("view.settings.social.hidden_feed.search_placeholder", cx);
+            self.search
+                .update(cx, |s, cx| s.set_placeholder(text, window, cx));
+        }
         let mut cards = vec![self.interaction_card(cx)];
         cards.extend(self.simple_cards(cx));
         cards.push(self.hidden_feed_card(cx));

@@ -36,6 +36,8 @@ struct IntegrationsTab {
     env: TabEnv,
     prefs: Prefs,
     listening_text: Entity<InputState>,
+    /// The language the placeholder was set in.
+    locale: &'static str,
     avatar: Entity<AvatarProviderModel>,
     api: Entity<integrations_api::ApiCard>,
     _subscriptions: Vec<Subscription>,
@@ -68,6 +70,7 @@ impl IntegrationsTab {
             env,
             prefs,
             listening_text,
+            locale: vrcx_0_native_kit::i18n::current_locale(cx),
             avatar,
             api,
             _subscriptions: subscriptions,
@@ -390,7 +393,15 @@ fn set_discord_bool(
 }
 
 impl Render for IntegrationsTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if fields::locale_changed(&mut self.locale, cx) {
+            let text = t(
+                "view.settings.discord_presence.discord_presence.listening_text_placeholder",
+                cx,
+            );
+            self.listening_text
+                .update(cx, |s, cx| s.set_placeholder(text, window, cx));
+        }
         let cards = vec![
             self.discord_card(cx),
             self.translation_card(cx),

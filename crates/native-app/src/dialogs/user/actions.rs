@@ -177,6 +177,8 @@ pub(super) fn unfriend(this: &Entity<UserDialog>, window: &mut Window, cx: &mut 
                                 p.insert("isFriend".into(), json!(false));
                                 p.insert("friendRequestStatus".into(), json!(""));
                             }
+                            d.sync_friend_menu(cx);
+                            revisions::bump(Topic::FriendLog, cx);
                             if outcome.status == SocialFriendMutationStatus::RemoteOkLocalFailed {
                                 let text = t(
                                     "dialog.user.toast.applied_on_vrchat_but_local_update_failed",
@@ -404,6 +406,8 @@ pub(super) fn friend_request(
                     match result {
                         Ok(RequestResult::Inactive) => {
                             patch_request(d, None, false);
+                            d.sync_friend_menu(cx);
+                            revisions::bump(Topic::Notifications, cx);
                             let text =
                                 t("dialog.user.empty.friend_request_is_no_longer_active", cx);
                             toast(ToastKind::Info, text, cx);
@@ -413,6 +417,11 @@ pub(super) fn friend_request(
                                 "accept" => patch_request(d, Some(true), false),
                                 "send" => patch_request(d, Some(false), true),
                                 _ => patch_request(d, None, false),
+                            }
+                            d.sync_friend_menu(cx);
+                            revisions::bump(Topic::FriendLog, cx);
+                            if action == "accept" || action == "decline" {
+                                revisions::bump(Topic::Notifications, cx);
                             }
                             if action == "send" {
                                 let (session, user) = (d.session.clone(), d.user_id.clone());
@@ -561,6 +570,7 @@ fn set_moderation(
                     match result {
                         Ok(local) => {
                             revisions::bump(Topic::Moderation, cx);
+                            d.moderation_seen.mark();
                             match kind {
                                 "block" | "mute" => {
                                     let (block, mute) = local.unwrap_or(if kind == "block" {
@@ -643,6 +653,7 @@ pub(super) fn avatar_override(this: &Entity<UserDialog>, hide: bool, cx: &mut Ap
             match result {
                 Ok(true) => {
                     revisions::bump(Topic::Moderation, cx);
+                    d.moderation_seen.mark();
                     d.moderation.hide_avatar = next == 4;
                     d.moderation.show_avatar = next == 5;
                     let text = t_with(
@@ -860,6 +871,8 @@ pub(super) fn edit_memo(this: &Entity<UserDialog>, window: &mut Window, cx: &mut
                 if d.user_id != saved_user {
                     return;
                 }
+                // Shown here already; a reload would only race it.
+                d.notes_seen.mark();
                 if let Some(memo) = memo {
                     d.memo = memo;
                 }

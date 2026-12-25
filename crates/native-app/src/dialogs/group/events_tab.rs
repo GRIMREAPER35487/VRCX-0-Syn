@@ -154,6 +154,21 @@ fn normalize_event(
 }
 
 impl GroupDialog {
+    /// Reads the events again if they were read before.
+    pub(super) fn reload_loaded_events(&mut self, cx: &mut Context<Self>) {
+        if self.events.status != Status::Idle {
+            self.load_events(cx);
+            self.load_following_events(cx);
+        }
+    }
+
+    /// A failed load starts over when the tab is drawn again.
+    pub(super) fn retry_events(&mut self) {
+        if self.events.status == Status::Error {
+            self.events.status = Status::Idle;
+        }
+    }
+
     /// `loadGroupEvents`: `getGroupCalendar`, then `normalizeGroupEvent` for
     /// each row.
     pub(super) fn load_events(&mut self, cx: &mut Context<Self>) {
@@ -185,6 +200,8 @@ impl GroupDialog {
                             .collect();
                         d.events.status = Status::Ready;
                     }
+                    // A reload that fails keeps the events shown.
+                    Err(_) if !d.events.rows.is_empty() => d.events.status = Status::Ready,
                     Err(message) => {
                         d.events.status = Status::Error;
                         d.events.error = user_facing_error(
@@ -260,7 +277,7 @@ impl GroupDialog {
         }
         let next = !is_followed_by_user(&event);
         let (call_group, call_event) = (group_id.clone(), id.clone());
-        self.run(
+        self.run_change(
             cx,
             move |h| async move {
                 let response = h
@@ -272,6 +289,7 @@ impl GroupDialog {
             },
             move |d, result, cx| match result {
                 Ok(response) => {
+                    d.announce(cx);
                     if next {
                         d.events.following.insert(id.clone());
                     } else {

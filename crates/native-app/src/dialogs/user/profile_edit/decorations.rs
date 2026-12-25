@@ -27,6 +27,7 @@ use crate::inventory::model::{
     is_equipped_decoration, resolve_decoration_mutation, resolve_decoration_preview_url,
     resolve_name, DecorationAction,
 };
+use crate::revisions::{self, Seen, Topic};
 use crate::session::Session;
 
 /// `UNEQUIP_PENDING_KEY`.
@@ -44,6 +45,9 @@ pub(super) struct Decorations {
     /// `appearanceOverrides`: `Some(Some(item))` an equip, `Some(None)` an
     /// unequip, by slot.
     overrides: [Option<Option<Value>>; 3],
+    /// Items used, renamed or equipped elsewhere.
+    seen: Seen,
+    request: u64,
 }
 
 fn slot_enum(index: usize) -> ProfileDecorationEquipSlot {
@@ -62,6 +66,8 @@ impl Decorations {
             ready: false,
             pending: String::new(),
             overrides: Default::default(),
+            seen: Seen::new(Topic::Inventory),
+            request: 0,
         };
         this.refresh(cx);
         this
@@ -69,6 +75,13 @@ impl Decorations {
 
     pub fn ready(&self) -> bool {
         self.ready
+    }
+
+    /// Reads the inventory again when it changed elsewhere.
+    pub fn reload_changed(&mut self, cx: &mut Context<Self>) {
+        if self.seen.changed() {
+            self.refresh(cx);
+        }
     }
 
     /// `itemsBySlot` with the optimistic overrides applied
@@ -86,6 +99,8 @@ impl Decorations {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        self.request += 1;
+        let request = self.request;
         cx.spawn(async move |this, cx| {
             let result: Result<Vec<Value>, String> = backend
                 .call_async(|h| async move {
@@ -105,6 +120,9 @@ impl Decorations {
                 .await
                 .unwrap_or_else(|| Err(String::new()));
             let _ = this.update(cx, |d, cx| {
+                if d.request != request {
+                    return;
+                }
                 match result {
                     Ok(rows) => {
                         let mut items: [Vec<Value>; 3] = Default::default();
@@ -116,6 +134,10 @@ impl Decorations {
                         }
                         d.items = items;
                         d.ready = true;
+                        // The rows now say what is equipped.
+                        if d.pending.is_empty() {
+                            d.overrides = Default::default();
+                        }
                     }
                     Err(message) => {
                         let title = error_text(&message, "dialog.inventory.failed_to_load", cx);
@@ -207,6 +229,8 @@ impl Decorations {
                             });
                         }
                         service::refresh_appearance(&d.session, |_, _| {}, cx);
+                        revisions::bump(Topic::Inventory, cx);
+                        d.seen.mark();
                         let key = if equip {
                             "dialog.inventory.equipped_success"
                         } else {

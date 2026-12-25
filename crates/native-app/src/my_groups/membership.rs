@@ -18,6 +18,7 @@ use super::rows::GroupRow;
 use super::MyGroupsPage;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::Topic;
 
 type Host = Arc<DesktopRuntimeHostState>;
 
@@ -239,13 +240,11 @@ impl MyGroupsPage {
                 page.membership.busy_group.clear();
                 match result {
                     Ok(()) => {
+                        // The page (not marked) reads its lists again too.
+                        super::notify_changed();
+                        crate::revisions::bump(Topic::Groups, cx);
                         match action {
-                            Action::Accept => {
-                                page.membership.lists.remove(Kind::Invited, &group_id);
-                                // `bumpMyGroupsRevision`: the joined list reloads.
-                                page.load_groups(true, cx);
-                            }
-                            Action::Decline => {
+                            Action::Accept | Action::Decline => {
                                 page.membership.lists.remove(Kind::Invited, &group_id)
                             }
                             Action::Cancel => {

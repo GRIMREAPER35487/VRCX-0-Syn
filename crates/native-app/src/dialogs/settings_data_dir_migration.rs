@@ -75,7 +75,15 @@ struct MigrationDialog {
 }
 
 /// Opens the dialog for `plan` (`useDataDirMigrationStore.openDialog`).
-pub fn open(session: &Entity<Session>, plan: &Value, window: &mut Window, cx: &mut App) {
+/// `closed` runs once the dialog is gone: a move asked for with "Restart
+/// later" is pending from then on.
+pub fn open_then(
+    session: &Entity<Session>,
+    plan: &Value,
+    closed: impl FnOnce(&mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let dialog = cx.new(|_| MigrationDialog {
         session: session.clone(),
         target_path: plan
@@ -113,6 +121,7 @@ pub fn open(session: &Entity<Session>, plan: &Value, window: &mut Window, cx: &m
     });
     spec.on_close = Some(Box::new(move |_, cx| {
         close_dialog.update(cx, |d, _| d.closed = true);
+        closed(cx);
     }));
     host::open(DIALOG, dialog, spec, window, cx);
 }

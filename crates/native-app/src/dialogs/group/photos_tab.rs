@@ -87,7 +87,26 @@ fn gallery_signature(list: &[(String, String)]) -> String {
         .join("|")
 }
 
+/// The rows after a load: a gallery that failed keeps the rows it had.
+fn merge_failed(old: Vec<Photo>, mut new: Vec<Photo>, failed: &[String]) -> Vec<Photo> {
+    if !failed.is_empty() {
+        new.retain(|photo| !failed.contains(&photo.gallery_id));
+        new.extend(
+            old.into_iter()
+                .filter(|photo| failed.contains(&photo.gallery_id)),
+        );
+    }
+    new
+}
+
 impl GroupDialog {
+    /// Reads the photos again if they were read before.
+    pub(super) fn reload_loaded_photos(&mut self, cx: &mut Context<Self>) {
+        if self.photos.status != Status::Idle {
+            self.load_photos(cx);
+        }
+    }
+
     /// `loadTab('photos')`: `getAllGroupGallery` for each gallery
     /// (`Promise.allSettled`: a gallery that fails has no rows).
     fn load_photos(&mut self, cx: &mut Context<Self>) {
@@ -101,6 +120,7 @@ impl GroupDialog {
             cx,
             move |h| async move {
                 let mut rows: Vec<Photo> = Vec::new();
+                let mut failed: Vec<String> = Vec::new();
                 for (gallery_id, gallery_name) in list {
                     for page in 0..MAX_PAGES {
                         let input = VrchatGroupGalleryInput {
@@ -110,9 +130,11 @@ impl GroupDialog {
                             offset: page * PAGE_SIZE,
                         };
                         let Ok(response) = h.groups().gallery(input).await else {
+                            failed.push(gallery_id.clone());
                             break;
                         };
                         let Ok(json) = response_json(&response, "") else {
+                            failed.push(gallery_id.clone());
                             break;
                         };
                         // `responseRows(json, 'files')`.
@@ -135,13 +157,14 @@ impl GroupDialog {
                         }
                     }
                 }
-                rows
+                (rows, failed)
             },
-            move |d, rows, cx| {
+            move |d, (rows, failed), cx| {
                 if d.photos.generation != generation {
                     return;
                 }
-                d.photos.rows = rows;
+                let old = std::mem::take(&mut d.photos.rows);
+                d.photos.rows = merge_failed(old, rows, &failed);
                 d.photos.status = Status::Ready;
                 cx.notify();
             },
@@ -212,7 +235,7 @@ pub(super) fn photos_tab(
             .min_h(px(128.))
             .into_any_element()
     };
-    let content: AnyElement = if d.photos.status != Status::Ready {
+    let content: AnyElement = if d.photos.status != Status::Ready && d.photos.rows.is_empty() {
         loading_state(
             "group-photos-loading",
             t("dialog.group.loading.loading", cx),
@@ -442,10 +465,17 @@ fn gallery_target(d: &GroupDialog, this: &Entity<GroupDialog>) -> Target {
         session: d.session.clone(),
         group_id: d.group_id.clone(),
         group_name: name.to_string(),
-        galleries_changed: std::rc::Rc::new(move |cx| super::actions::refresh(&on_galleries, cx)),
+        // The editor announced the change; this dialog reads what it shows.
+        galleries_changed: std::rc::Rc::new(move |cx| {
+            on_galleries.update(cx, |d, cx| {
+                d.groups_seen.mark();
+                d.load_group(cx);
+            })
+        }),
         images_changed: std::rc::Rc::new(move |cx| {
             on_images.update(cx, |d, cx| {
-                d.photos.status = Status::Idle;
+                d.groups_seen.mark();
+                d.reload_loaded_photos(cx);
                 cx.notify();
             })
         }),
@@ -534,4 +564,25 @@ fn gallery_toolbar(
             );
     }
     any.then(|| row.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gallery_that_fails_to_reload_keeps_its_rows() {
+        let photo = |gallery: &str, id: &str| Photo {
+            gallery_id: gallery.into(),
+            gallery_name: String::new(),
+            row: serde_json::json!({ "id": id }),
+        };
+        let merged = merge_failed(
+            vec![photo("a", "old_a"), photo("b", "old_b")],
+            vec![photo("a", "new_a")],
+            &["b".to_string()],
+        );
+        let ids: Vec<_> = merged.iter().map(|p| s(Some(&p.row), "id")).collect();
+        assert_eq!(ids, ["new_a", "old_b"]);
+    }
 }

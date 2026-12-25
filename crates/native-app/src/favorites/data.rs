@@ -614,7 +614,11 @@ pub fn local_items_by_group(
                 .map(|(index, entity_id)| {
                     let id = entity_id.trim();
                     let detail = if ctx.kind == Kind::Avatar {
-                        data.avatar_fallbacks.get(id)
+                        // The cache's copy, else what VRChat sent before the
+                        // avatar was moved here.
+                        data.avatar_fallbacks
+                            .get(id)
+                            .or_else(|| data.details.get(id))
                     } else {
                         data.details.get(id)
                     };

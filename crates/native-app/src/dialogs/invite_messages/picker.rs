@@ -108,6 +108,8 @@ impl Render for InviteMessagePicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let value = self.value;
         self.list_props.selected_slot.set(value);
+        // The list is only drawn while the popover is open.
+        self.messages.update(cx, |m, cx| m.follow(cx));
         let selected_message = value.and_then(|slot| {
             self.messages
                 .read(cx)

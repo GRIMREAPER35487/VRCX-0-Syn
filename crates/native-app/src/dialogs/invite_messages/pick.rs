@@ -70,6 +70,7 @@ struct PickDialog {
     image_name: String,
     sending: bool,
     error: String,
+    _templates: gpui::Subscription,
 }
 
 impl PickDialog {
@@ -357,7 +358,23 @@ pub(crate) fn open(
         let (session, messages, props) = (session.clone(), messages.clone(), list_props.clone());
         cx.new(|cx| InviteList::new(&session, &messages, props, window, cx))
     };
-    let dialog = cx.new(|_| PickDialog {
+    let dialog = cx.new(|cx| PickDialog {
+        // The chosen template follows its edits.
+        _templates: cx.observe(&messages, |this: &mut PickDialog, messages, cx| {
+            let Some(slot) = this.selected.as_ref().map(|r| r.slot) else {
+                return;
+            };
+            let row = messages
+                .read(cx)
+                .rows
+                .iter()
+                .find(|r| r.slot == slot)
+                .cloned();
+            if row.is_some() {
+                this.selected = row;
+                cx.notify();
+            }
+        }),
         options,
         messages,
         list,

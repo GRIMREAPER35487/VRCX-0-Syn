@@ -201,7 +201,8 @@ impl InventoryPage {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let key = scope_key(category, def);
-        if self.loading.contains(&key) {
+        // A reload keeps the rows on screen.
+        if self.loading.contains(&key) && !self.rows.contains_key(&key) {
             return div()
                 .min_h(px(STATE_MIN_HEIGHT))
                 .child(loading_state(

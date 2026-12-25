@@ -170,7 +170,8 @@ impl GalleryPage {
         let field = tab.profile_field().unwrap_or(ProfileField::Banner);
         let supporter = self.is_supporter(cx);
         let files = self.assets[index].clone();
-        let loading = self.loading[index] || self.profile_loading;
+        // A reload keeps the rows on screen.
+        let loading = (self.loading[index] && files.is_empty()) || self.profile_loading;
         let upload_busy = self.uploading.is_some() || self.clipboard_pasting || self.upload_pending;
         let active_id = self.active_file_id(tab);
         let is_locked = move |file: &Value| !supporter && !usable_without_vrc_plus(field, file);
@@ -320,7 +321,7 @@ impl GalleryPage {
         let tab = Tab::Prints;
         let index = tab.index();
         let supporter = self.is_supporter(cx);
-        let loading = self.loading[index];
+        let loading = self.loading[index] && self.assets[index].is_empty();
         let upload_disabled =
             !supporter || self.uploading.is_some() || self.clipboard_pasting || self.upload_pending;
         let favorites = self.favorites.ids.clone();

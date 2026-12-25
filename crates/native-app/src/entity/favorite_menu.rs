@@ -471,6 +471,8 @@ pub struct FavoriteMenu {
     /// `actionStatus`: `None` is idle.
     action: Option<&'static str>,
     store: Entity<FavoriteStore>,
+    /// `Session::favorites_revision` this menu last followed.
+    followed_revision: u64,
 }
 
 impl FavoriteMenu {
@@ -487,6 +489,11 @@ impl FavoriteMenu {
         let store = store(cx);
         let menu = cx.new(|cx| {
             cx.observe(&store, |_, _, cx| cx.notify()).detach();
+            // An open menu follows changes made on other screens.
+            if let Some(session) = session(cx) {
+                cx.observe(&session, |menu: &mut Self, _, cx| menu.follow_favorites(cx))
+                    .detach();
+            }
             Self {
                 id: id.into(),
                 style,
@@ -497,6 +504,7 @@ impl FavoriteMenu {
                 local_only,
                 action: None,
                 store: store.clone(),
+                followed_revision: 0,
             }
         });
         ensure_remote(&store, cx);
@@ -523,6 +531,24 @@ impl FavoriteMenu {
         let revision = session(cx).map_or(0, |s| s.read(cx).favorites_revision);
         let stale = store.read(cx).local_revision[kind.index()] != revision;
         if !entity_id.is_empty() && (changed || stale) {
+            store.update(cx, |s, _| s.local_revision[kind.index()] = revision);
+            reload_local(&store, kind, cx);
+        }
+    }
+
+    /// Reads both parts again after `favorites_revision` moved (the menus of
+    /// one kind share the store, so only the first one reads).
+    fn follow_favorites(&mut self, cx: &mut Context<Self>) {
+        if self.entity_id.is_empty() {
+            return;
+        }
+        let revision = session(cx).map_or(0, |s| s.read(cx).favorites_revision);
+        if std::mem::replace(&mut self.followed_revision, revision) == revision {
+            return;
+        }
+        let (kind, store) = (self.kind, self.store.clone());
+        ensure_remote(&store, cx);
+        if store.read(cx).local_revision[kind.index()] != revision {
             store.update(cx, |s, _| s.local_revision[kind.index()] = revision);
             reload_local(&store, kind, cx);
         }

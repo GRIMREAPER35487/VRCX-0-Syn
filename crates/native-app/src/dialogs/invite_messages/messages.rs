@@ -10,6 +10,7 @@ use vrcx_0_native_kit::i18n::t;
 use super::model::{
     check_save, edit_took_effect, normalize_rows, response_json, InviteMessageRow, SaveCheck,
 };
+use crate::revisions::{self, Seen, Topic};
 use crate::session::{now_ms, Session};
 
 /// The clock the cooldown labels follow (`setInterval(.., 5000)`).
@@ -25,6 +26,8 @@ pub(crate) struct InviteMessages {
     pub now_ms: f64,
     /// `requestIdRef`: only the newest load may write its result.
     request_id: u64,
+    /// A template was edited by another picker or dialog.
+    seen: Seen,
 }
 
 impl InviteMessages {
@@ -42,6 +45,7 @@ impl InviteMessages {
             error: String::new(),
             now_ms: now_ms(),
             request_id: 0,
+            seen: Seen::new(Topic::InviteMessages),
         };
         this.reload(cx);
         cx.spawn(async move |this, cx| loop {
@@ -62,6 +66,14 @@ impl InviteMessages {
 
     fn current_user_id(&self, cx: &App) -> String {
         self.session.read(cx).user_id.to_string()
+    }
+
+    /// Loads again after an edit made elsewhere; the views that draw the
+    /// templates call it.
+    pub fn follow(&mut self, cx: &mut Context<Self>) {
+        if self.seen.changed() {
+            self.reload(cx);
+        }
     }
 
     /// `reload`: `vrchatToolsRepository.getInviteMessages`.
@@ -126,6 +138,8 @@ impl InviteMessages {
                     }
                 }
                 this.loading = false;
+                // The cooldown labels count from the fresh rows.
+                this.now_ms = now_ms();
                 cx.notify();
             });
         })
@@ -193,7 +207,12 @@ impl InviteMessages {
             };
             cx.update(|cx| {
                 if outcome.is_ok() {
-                    let _ = this.update(cx, |this, cx| this.reload(cx));
+                    revisions::bump(Topic::InviteMessages, cx);
+                    // This list loads now; the others when next drawn.
+                    let _ = this.update(cx, |this, cx| {
+                        this.seen.mark();
+                        this.reload(cx);
+                    });
                 }
                 done(outcome, cx);
             });

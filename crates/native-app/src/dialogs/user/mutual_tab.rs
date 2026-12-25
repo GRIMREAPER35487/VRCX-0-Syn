@@ -34,6 +34,7 @@ use crate::dialogs::group::{cached, windowed_grid};
 use crate::entity::actions::open_user;
 use crate::entity::user::{image_url, status_dot, trust_color, UserListItem};
 use crate::mutual_graph::ego::{EgoGraph, EgoRow, NODE_IMAGE_RESOLUTION};
+use crate::revisions::{Seen, Topic};
 use crate::roster::{locale_compare, status_of, Kind, Presence, Section, Trust};
 use crate::session::Session;
 
@@ -140,6 +141,8 @@ pub struct MutualTab {
     data_revision: u64,
     /// The rows as shown, and what they were built from.
     shown: Option<(ViewKey, Rc<Shown>)>,
+    /// The mutual friends graph was fetched again.
+    graph_seen: Seen,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -206,6 +209,7 @@ impl MutualTab {
             generation: 0,
             data_revision: 0,
             shown: None,
+            graph_seen: Seen::new(Topic::MutualGraph),
             _subscriptions: subscriptions,
         };
         tab.load(cx);
@@ -245,6 +249,13 @@ impl MutualTab {
 
     /// `loadTab('mutual', { force })`.
     fn load(&mut self, cx: &mut Context<Self>) {
+        self.load_from(false, cx);
+    }
+
+    /// `follows`: the graph changed elsewhere. The read stores what it finds
+    /// in the graph, which the other views are told unless they caused it
+    /// (two open tabs would keep each other loading).
+    fn load_from(&mut self, follows: bool, cx: &mut Context<Self>) {
         self.generation += 1;
         let generation = self.generation;
         self.status = Status::Running;
@@ -265,12 +276,12 @@ impl MutualTab {
                         .user_mutual_friends_list(input)
                         .await
                         .map_err(|e| e.to_string())?;
-                    serde_json::to_value(out)
-                        .map_err(|e| e.to_string())
-                        .map(|v| v.get("rows").cloned().unwrap_or(Value::Null))
+                    let out = serde_json::to_value(out).map_err(|e| e.to_string())?;
+                    let stored = out.get("persisted").and_then(Value::as_bool) == Some(true);
+                    Ok((out.get("rows").cloned().unwrap_or(Value::Null), stored))
                 })
                 .await
-                .unwrap_or_else(|| Err("runtime stopped".into()));
+                .unwrap_or_else(|| Err::<_, String>("runtime stopped".into()));
             // The friends' numbers (`hydrateMutualFriendRows`'s `friendsById`).
             let numbers = backend
                 .call(|h| {
@@ -294,7 +305,11 @@ impl MutualTab {
                     return;
                 }
                 match result {
-                    Ok(rows) => {
+                    Ok((rows, stored)) => {
+                        if stored && !follows {
+                            crate::revisions::bump(Topic::MutualGraph, cx);
+                            t.graph_seen.mark();
+                        }
                         t.rows = rows
                             .as_array()
                             .map(|a| a.iter().filter(|r| is_row(r)).cloned().collect())
@@ -634,6 +649,9 @@ fn timer(since_ms: f64, p: &vrcx_0_native_kit::theme::Palette) -> AnyElement {
 
 impl Render for MutualTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.graph_seen.changed() {
+            self.load_from(true, cx);
+        }
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let running = self.status == Status::Running;

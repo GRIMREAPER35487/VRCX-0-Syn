@@ -631,7 +631,7 @@ fn data_dir_migration(
         "availableBytes": 250_000_000_000u64,
         "targetState": target_state,
     });
-    crate::dialogs::settings_data_dir_migration::open(session, &plan, window, cx);
+    crate::dialogs::settings_data_dir_migration::open_then(session, &plan, |_| {}, window, cx);
 }
 
 /// What `game_log_inspect` returns: one file per import status.

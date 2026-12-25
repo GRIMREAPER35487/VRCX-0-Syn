@@ -11,6 +11,8 @@
 //! make. The MCP server starts from its saved config the first time this tab
 //! (or the connect dialog) needs it, as the desktop app does at launch.
 
+use std::time::Duration;
+
 use gpui::{
     div, prelude::*, AnyElement, AnyView, App, Context, Entity, Subscription, WeakEntity, Window,
 };
@@ -31,7 +33,7 @@ use super::TabEnv;
 use crate::dialogs::settings_llm_endpoints::{self, assistant_call};
 use crate::dialogs::settings_mcp_connect::{self, mcp_call};
 use crate::entity::actions::toast;
-use crate::revisions::{Seen, Topic};
+use crate::revisions::{Seen, Topic, Visit};
 
 const MCP: &str = "view.settings.integrations.mcp_server";
 
@@ -102,6 +104,8 @@ struct AiTab {
     loaded: bool,
     /// The endpoints are also edited from Tools and the translation dialog.
     endpoints_seen: Seen,
+    /// The MCP server's state and the stored selection change elsewhere.
+    visit: Visit,
     selection: AssistantRuntimeSelection,
     follow_proxy: bool,
     proxy_busy: bool,
@@ -167,6 +171,7 @@ impl AiTab {
             endpoints: Vec::new(),
             loaded: false,
             endpoints_seen: Seen::new(Topic::LlmEndpoints),
+            visit: Visit::new(Duration::from_secs(60)),
             selection: AssistantRuntimeSelection::default(),
             follow_proxy: true,
             proxy_busy: false,
@@ -355,11 +360,14 @@ impl AiTab {
     fn apply_mcp_status(
         &mut self,
         status: McpServerStatus,
+        keep_typing: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.mcp_error = status.last_error.clone();
-        if let Some(port) = status.port {
+        // A plain status read leaves a half-typed port alone.
+        let same_port = keep_typing && self.mcp.as_ref().is_some_and(|s| s.port == status.port);
+        if let Some(port) = status.port.filter(|_| !same_port) {
             self.port
                 .update(cx, |i, cx| i.set_value(port.to_string(), window, cx));
         }
@@ -418,7 +426,7 @@ impl AiTab {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.mcp_busy = false;
                 match outcome.status {
-                    Some(status) => this.apply_mcp_status(status, window, cx),
+                    Some(status) => this.apply_mcp_status(status, !toast_error, window, cx),
                     None => this.mcp_error = outcome.error.clone(),
                 }
                 match (&outcome.error, success) {
@@ -474,8 +482,13 @@ fn outline_button(id: &'static str, label: impl Into<gpui::SharedString>) -> But
 
 impl Render for AiTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.endpoints_seen.changed() {
+        // Both, so each is marked as read.
+        let reopened = self.visit.reopened();
+        if self.endpoints_seen.changed() | reopened {
             self.load(window, cx);
+        }
+        if reopened && !self.mcp_busy {
+            self.mcp_run(McpAction::Status, None, window, cx);
         }
         let prefs = &self.prefs;
         let tab: WeakEntity<Self> = cx.entity().downgrade();

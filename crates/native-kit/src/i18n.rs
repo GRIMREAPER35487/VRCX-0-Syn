@@ -14,9 +14,9 @@
 //! In views: [`set_locale`] once, then [`t`], [`t_with`] and [`t_count`].
 
 use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
-use gpui::{App, Global, SharedString};
+use gpui::{App, Context, Global, SharedString, Window};
 
 /// The locale codes the app ships (`languageCodes.json`).
 pub const LOCALES: [&str; 11] = [
@@ -245,9 +245,31 @@ impl Translations {
     }
 }
 
-/// Switches the app's language (any code; normalised).
+/// The locale of the last [`set_locale`], for code without an `App`.
+static ACTIVE: RwLock<&'static str> = RwLock::new("en");
+
+/// Switches the app's language (any code; normalised). Everything is drawn
+/// again.
 pub fn set_locale(language: &str, cx: &mut App) {
-    cx.set_global(Translations::new(language));
+    let translations = Translations::new(language);
+    *ACTIVE.write().unwrap_or_else(PoisonError::into_inner) = translations.locale();
+    cx.set_global(translations);
+    cx.refresh_windows();
+}
+
+/// The active locale code, where there is no `App` (date preferences read
+/// from the session).
+pub fn active_locale() -> &'static str {
+    *ACTIVE.read().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `f` in the entity whenever the app's language changes.
+pub fn on_locale_change<V: 'static>(
+    window: &mut Window,
+    cx: &mut Context<V>,
+    f: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) {
+    cx.observe_global_in::<Translations>(window, f).detach();
 }
 
 fn translations(cx: &App) -> &Translations {

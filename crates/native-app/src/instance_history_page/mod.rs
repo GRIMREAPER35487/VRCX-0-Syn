@@ -21,7 +21,7 @@ mod toolbar;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, relative, AnyElement, App, Context, Entity, ListState, SharedString,
@@ -54,7 +54,7 @@ use crate::dialogs::instance_history::UserNames;
 use crate::entity::actions::toast;
 use crate::entity::modal::Confirm;
 use crate::entity::text::date_prefs;
-use crate::revisions::{self, Seen, Topic};
+use crate::revisions::{self, Seen, Topic, Visit};
 use crate::roster::Place;
 use crate::session::{now_ms, Session};
 use vrcx_0_native_kit::panels::ToastKind;
@@ -77,6 +77,31 @@ const CHART_LOADING_DELAY: Duration = Duration::from_millis(150);
 const SEEN_PLAYER_SEARCH_DELAY: Duration = Duration::from_millis(250);
 /// `SEEN_PLAYER_SEARCH_LIMIT`.
 const SEEN_PLAYER_SEARCH_LIMIT: i64 = 25;
+/// How old the records may be when the page is opened again with no new
+/// game log line: other programs can write the database too.
+const MAX_AGE: Duration = Duration::from_secs(60);
+
+/// Whether two load keys differ only in their last part, the reload token:
+/// the same data again, so what is shown stays until the answer is there.
+fn same_subject(a: &str, b: &str) -> bool {
+    !a.is_empty()
+        && !b.is_empty()
+        && a.rsplit_once('\0').map(|(s, _)| s) == b.rsplit_once('\0').map(|(s, _)| s)
+}
+
+/// Gives the rows of a reload the ids they had, so the open visit, the
+/// hovered row and the scroll stay on them.
+fn keep_uids(old: &[HistoryRow], new: &mut [HistoryRow]) {
+    let ids: HashMap<(&str, String), u64> = old
+        .iter()
+        .map(|row| ((row.base.created_at.as_str(), row.base.location()), row.uid))
+        .collect();
+    for row in new {
+        if let Some(uid) = ids.get(&(row.base.created_at.as_str(), row.location())) {
+            row.uid = *uid;
+        }
+    }
+}
 
 /// `LoadStatus`.
 #[derive(Clone, Debug, PartialEq)]
@@ -184,6 +209,8 @@ pub struct InstanceHistoryPage {
     rows: Tracked<HistoryRow>,
     derived: Derived,
     rows_key: String,
+    /// `rows_key` without what a reload moves: whose list it is.
+    rows_subject: String,
     rows_status: Status,
     next_uid: u64,
     /// `detailRow` and its panel.
@@ -226,12 +253,15 @@ pub struct InstanceHistoryPage {
     scroll_to: Option<u64>,
     calendar: Entity<CalendarState>,
     users: UserNames,
-    /// The last game log time the rows were loaded at, and whether newer
-    /// data is there for the next visit.
+    /// When the rows were last loaded, and the last game log time then.
+    loaded_at: Instant,
     rows_log_ms: f64,
-    stale: bool,
+    visit: Visit,
+    drawn: bool,
     /// Records deleted or imported.
     log_seen: Seen,
+    /// Worlds renamed.
+    worlds_seen: Seen,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -246,19 +276,21 @@ struct Scope {
 
 impl InstanceHistoryPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = t("dialog.previous_instances.search_placeholder", cx).to_string();
-        let search = vrcx_0_native_kit::page::toolbar_search_state(Some(&placeholder), window, cx);
-        let target_placeholder = t("view.instance_history.placeholder.user", cx).to_string();
-        let target_search =
-            vrcx_0_native_kit::input::input_state(&target_placeholder, "", window, cx);
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "dialog.previous_instances.search_placeholder",
+            window,
+            cx,
+        );
+        let target_search = vrcx_0_native_kit::input::localized_input_state(
+            "view.instance_history.placeholder.user",
+            window,
+            cx,
+        );
         let today = chrono::Local::now().date_naive();
         let calendar =
             cx.new(|cx| CalendarState::new(today, 1, today, Selection::Single(None), cx));
         let subscriptions = vec![
-            cx.observe(&session, |page: &mut Self, _, cx| {
-                page.note_newer_log(cx);
-                cx.notify();
-            }),
+            cx.observe(&session, |_, _, cx| cx.notify()),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.query = input.read(cx).value().to_string();
@@ -298,6 +330,7 @@ impl InstanceHistoryPage {
             rows: Vec::new().into(),
             derived: Derived::default(),
             rows_key: String::new(),
+            rows_subject: String::new(),
             rows_status: Status::Idle,
             next_uid: 1,
             detail: None,
@@ -326,9 +359,12 @@ impl InstanceHistoryPage {
             scroll_to: None,
             calendar,
             users: UserNames::default(),
+            loaded_at: Instant::now(),
             rows_log_ms: 0.,
-            stale: false,
+            visit: Visit::new(Duration::ZERO),
+            drawn: false,
             log_seen: Seen::new(Topic::GameLog),
+            worlds_seen: Seen::new(Topic::Worlds),
             _subscriptions: subscriptions,
         };
         page.load_settings(cx);
@@ -499,7 +535,8 @@ impl InstanceHistoryPage {
     fn scope(&self, cx: &App) -> Scope {
         let session = self.session.read(cx);
         let current_user = session.user_id.trim().to_string();
-        let active_user = if self.target.is_empty() {
+        // Signed out: the local records belong to no one.
+        let active_user = if self.target.is_empty() || current_user.is_empty() {
             current_user.clone()
         } else {
             self.target.clone()
@@ -576,21 +613,24 @@ impl InstanceHistoryPage {
         cx.notify();
     }
 
-    /// The web remounts the page, so a visit to it shows the newest
-    /// records: game log data that arrived by the time it was left marks
-    /// the rows stale.
-    fn note_newer_log(&mut self, cx: &mut Context<Self>) {
-        if self.stale
-            || self.rows_key.is_empty()
-            || self.session.read(cx).status.last_game_log_ms == self.rows_log_ms
-        {
-            return;
+    /// Loads again what changed elsewhere, and what was recorded while the
+    /// page was not open (the web page loads when it is mounted).
+    fn check_changes(&mut self, cx: &mut Context<Self>) {
+        // Each is asked, so that none reports the same change next frame.
+        let changed = self.log_seen.changed() | self.worlds_seen.changed();
+        let reopened = self.visit.reopened();
+        let first = !std::mem::replace(&mut self.drawn, true);
+        let missed = (first || reopened)
+            && !self.rows_key.is_empty()
+            && self.rows_status != Status::Running
+            && (self.session.read(cx).status.last_game_log_ms != self.rows_log_ms
+                || self.loaded_at.elapsed() >= MAX_AGE);
+        if changed || missed {
+            self.refresh(cx);
+            if !self.seen_query.is_empty() {
+                self.search_seen_players(cx);
+            }
         }
-        let route = cx
-            .try_global::<crate::platform::main_window::RouteReader>()
-            .map(|reader| reader.0.clone())
-            .and_then(|read| read(cx));
-        self.stale = route.is_some_and(|route| route != ROUTE);
     }
 
     // ------------------------------------------------------------ Sync
@@ -605,6 +645,10 @@ impl InstanceHistoryPage {
     }
 
     fn sync_pass(&mut self, cx: &mut Context<Self>) -> bool {
+        // Signed in as the player being looked at: that is you.
+        if !self.target.is_empty() && self.target == self.scope(cx).current_user {
+            self.target.clear();
+        }
         let scope = self.scope(cx);
         let now = now_ms();
         let mut changed = false;
@@ -628,19 +672,25 @@ impl InstanceHistoryPage {
             String::new()
         } else {
             format!(
-                "{}\0{}\0{}",
-                scope.endpoint, activity_user, self.reload_token
+                "{}\0{}\0{}\0{}",
+                scope.endpoint, scope.current_user, activity_user, self.reload_token
             )
         };
         if dates_key != self.dates_key {
+            let quiet =
+                self.dates_status == Status::Ready && same_subject(&self.dates_key, &dates_key);
             self.dates_key = dates_key.clone();
-            self.dates.clear();
-            self.dates_error.clear();
-            if dates_key.is_empty() {
-                self.dates_status = Status::Idle;
-            } else {
-                self.dates_status = Status::Running;
-                self.load_dates(dates_key, activity_user, cx);
+            if !quiet {
+                self.dates.clear();
+                self.dates_error.clear();
+                self.dates_status = if dates_key.is_empty() {
+                    Status::Idle
+                } else {
+                    Status::Running
+                };
+            }
+            if !dates_key.is_empty() {
+                self.load_dates(dates_key, activity_user.clone(), cx);
             }
         }
         let day_for_data = if scope.is_day {
@@ -649,29 +699,37 @@ impl InstanceHistoryPage {
             String::new()
         };
         let activity_key = if !self.dates_key.is_empty() && !day_for_data.is_empty() {
-            format!("{}\0{}", self.dates_key, day_for_data)
+            format!(
+                "{}\0{}\0{}\0{}\0{}",
+                scope.endpoint, scope.current_user, activity_user, day_for_data, self.reload_token
+            )
         } else {
             String::new()
         };
         if activity_key != self.activity_key {
+            let quiet = self.activity_status == Status::Ready
+                && same_subject(&self.activity_key, &activity_key);
             self.activity_key = activity_key.clone();
-            self.activity.set(Vec::new());
-            self.worlds.clear();
-            self.activity_error.clear();
-            if activity_key.is_empty() {
-                self.activity_status = Status::Idle;
+            if !quiet {
+                self.activity.set(Vec::new());
+                self.worlds.clear();
+                self.activity_error.clear();
                 self.show_chart_loading = false;
-            } else {
-                self.activity_status = Status::Running;
-                self.show_chart_loading = false;
+                self.activity_status = if activity_key.is_empty() {
+                    Status::Idle
+                } else {
+                    Status::Running
+                };
+            }
+            if !activity_key.is_empty() {
                 self.load_activity(activity_key, day_for_data, cx);
             }
         }
 
         // `useInstanceHistoryRowsController`.
         let scope_key = format!(
-            "{}\0{}\0{:?}\0{}",
-            scope.endpoint, scope.active_user, self.mode, self.reload_token
+            "{}\0{}\0{}\0{:?}",
+            scope.endpoint, scope.current_user, scope.active_user, self.mode
         );
         let days = if !self.dates.is_empty() {
             self.dates.clone()
@@ -701,25 +759,36 @@ impl InstanceHistoryPage {
         let ready = !scope.active_user.is_empty()
             && !normalizing
             && !(scope.is_day && query_range.is_empty());
-        let query_key = format!(
-            "{}\0{:?}\0{}\0{}",
-            scope_key,
-            self.range.source,
+        let dates = format!(
+            "{}\0{}",
             query_range.from.map(iso_of).unwrap_or_default(),
             query_range.to.map(iso_of).unwrap_or_default()
         );
+        // Refreshing moves the default range to now; it is the same list.
+        let shown_dates = if !scope.is_day && self.range.source == Source::Default {
+            ""
+        } else {
+            dates.as_str()
+        };
+        let subject = format!("{scope_key}\0{:?}\0{shown_dates}", self.range.source);
+        let query_key = format!("{subject}\0{dates}\0{}", self.reload_token);
         if !ready {
             if !self.rows_key.is_empty() || self.rows_status != Status::Idle {
                 self.rows.set(Vec::new());
                 self.rows_key.clear();
+                self.rows_subject.clear();
                 self.rows_status = Status::Idle;
                 self.detail = None;
             }
         } else if query_key != self.rows_key {
-            self.rows.set(Vec::new());
+            let quiet = self.rows_status == Status::Ready && subject == self.rows_subject;
             self.rows_key = query_key.clone();
-            self.rows_status = Status::Running;
-            self.detail = None;
+            self.rows_subject = subject;
+            if !quiet {
+                self.rows.set(Vec::new());
+                self.rows_status = Status::Running;
+                self.detail = None;
+            }
             self.load_rows(query_key, scope.active_user, query_range, cx);
         }
         changed
@@ -727,6 +796,7 @@ impl InstanceHistoryPage {
 
     fn load_rows(&mut self, key: String, user: String, range: Range, cx: &mut Context<Self>) {
         self.rows_log_ms = self.session.read(cx).status.last_game_log_ms;
+        self.loaded_at = Instant::now();
         let Some(backend) = self.session.read(cx).backend.clone() else {
             self.rows_status = Status::Idle;
             return;
@@ -768,7 +838,7 @@ impl InstanceHistoryPage {
                 }
                 match result {
                     Ok(entries) => {
-                        let rows = entries
+                        let mut rows: Vec<HistoryRow> = entries
                             .into_iter()
                             .map(|e| {
                                 let uid = s.next_uid;
@@ -789,8 +859,14 @@ impl InstanceHistoryPage {
                                 }
                             })
                             .collect();
+                        keep_uids(&s.rows, &mut rows);
                         s.rows.set(rows);
                         s.rows_status = Status::Ready;
+                        s.follow_detail(cx);
+                    }
+                    // A quiet reload that failed leaves the list as it was.
+                    Err(error) if s.rows_status == Status::Ready => {
+                        tracing::warn!("instance history reload failed: {error}");
                     }
                     Err(error) => {
                         s.rows.set(Vec::new());
@@ -843,6 +919,9 @@ impl InstanceHistoryPage {
                         days.sort_by(|a, b| b.cmp(a));
                         s.dates = days;
                         s.dates_status = Status::Ready;
+                    }
+                    Err(error) if s.dates_status == Status::Ready => {
+                        tracing::warn!("instance history days reload failed: {error}");
                     }
                     Err(error) => {
                         s.dates.clear();
@@ -927,6 +1006,9 @@ impl InstanceHistoryPage {
                         s.worlds = names;
                         s.activity_status = Status::Ready;
                     }
+                    Err(error) if s.activity_status == Status::Ready => {
+                        tracing::warn!("instance activity reload failed: {error}");
+                    }
                     Err(error) => {
                         s.activity.set(Vec::new());
                         s.worlds.clear();
@@ -941,6 +1023,23 @@ impl InstanceHistoryPage {
     }
 
     // ------------------------------------------------------------ Rows
+
+    /// After a reload: the open visit closes if its records are gone, and is
+    /// read again if they changed.
+    fn follow_detail(&mut self, cx: &mut Context<Self>) {
+        let Some((uid, panel)) = &self.detail else {
+            return;
+        };
+        let uid = *uid;
+        let Some(row) = self.rows.iter().find(|r| r.uid == uid).cloned() else {
+            self.detail = None;
+            return;
+        };
+        if *panel.read(cx).row() != row.base {
+            self.detail = None;
+            self.set_detail(&row, false, cx);
+        }
+    }
 
     /// `setDetailRow`.
     fn set_detail(&mut self, row: &HistoryRow, scroll: bool, cx: &mut Context<Self>) {
@@ -1029,9 +1128,9 @@ impl InstanceHistoryPage {
                                 if s.detail.as_ref().is_some_and(|(d, _)| *d == uid) {
                                     s.detail = None;
                                 }
-                                if s.mode == Mode::Day {
-                                    s.reload_token += 1;
-                                }
+                                // Also replaces a reload that started before
+                                // the delete.
+                                s.reload_token += 1;
                                 revisions::bump(Topic::GameLog, cx);
                                 s.log_seen.mark();
                                 cx.notify();
@@ -1239,11 +1338,7 @@ impl Render for InstanceHistoryPage {
         if let Some(params) = crate::route_params::take(ROUTE, cx) {
             self.show(Show::from_params(&params), window, cx);
         }
-        // Shown again after newer records, or records changed elsewhere.
-        let changed = self.log_seen.changed();
-        if std::mem::take(&mut self.stale) || changed {
-            self.refresh(cx);
-        }
+        self.check_changes(cx);
         self.sync(cx);
         let scope = self.scope(cx);
         let is_day = scope.is_day;
@@ -1432,6 +1527,35 @@ impl InstanceHistoryPage {
 #[cfg(test)]
 mod route_param_tests {
     use super::*;
+
+    #[test]
+    fn a_reload_keeps_the_subject() {
+        assert!(same_subject("e\0me\0you\x000", "e\0me\0you\x001"));
+        assert!(!same_subject("e\0me\0you\x000", "e\0other\0you\x000"));
+        assert!(!same_subject("", ""));
+    }
+
+    #[test]
+    fn reloaded_rows_keep_their_ids() {
+        let row = |uid, created: &str, time| HistoryRow {
+            uid,
+            base: InstanceRow {
+                id: 0,
+                created_at: created.into(),
+                location: "wrld_1:2".into(),
+                world_id: String::new(),
+                world_name: String::new(),
+                group_name: String::new(),
+                time,
+            },
+            events: Vec::new(),
+            last_ts: 0,
+        };
+        let old = [row(1, "a", 5), row(2, "b", 5)];
+        let mut new = vec![row(7, "c", 1), row(8, "b", 9)];
+        keep_uids(&old, &mut new);
+        assert_eq!(new.iter().map(|r| r.uid).collect::<Vec<_>>(), [7, 2]);
+    }
 
     fn params(pairs: &[(&str, &str)]) -> HashMap<String, String> {
         pairs

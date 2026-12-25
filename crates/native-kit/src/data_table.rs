@@ -126,10 +126,42 @@ pub enum CellKind {
     Primary,
 }
 
+/// A column's title: a text, or a translation key read when it is drawn, so
+/// that it follows the app's language.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ColumnLabel {
+    Text(SharedString),
+    Key(&'static str),
+    /// Two translations, as "first / second".
+    Pair(&'static str, &'static str),
+}
+
+impl ColumnLabel {
+    pub fn text(&self, cx: &App) -> SharedString {
+        match self {
+            ColumnLabel::Pair(a, b) => format!("{} / {}", t(a, cx), t(b, cx)).into(),
+            ColumnLabel::Text(text) => text.clone(),
+            ColumnLabel::Key(key) => t(key, cx),
+        }
+    }
+}
+
+impl From<SharedString> for ColumnLabel {
+    fn from(text: SharedString) -> Self {
+        ColumnLabel::Text(text)
+    }
+}
+
+impl From<&'static str> for ColumnLabel {
+    fn from(text: &'static str) -> Self {
+        ColumnLabel::Text(text.into())
+    }
+}
+
 /// One column: its header, size limits, how its cells read and sort.
 pub struct Column<T> {
     id: SharedString,
-    label: SharedString,
+    label: ColumnLabel,
     size: f32,
     min: f32,
     max: f32,
@@ -149,7 +181,7 @@ impl<T> Column<T> {
     /// `size` is TanStack's `size`; cells show `text(row)`.
     pub fn new(
         id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
+        label: impl Into<ColumnLabel>,
         size: f32,
         text: impl Fn(&T) -> SharedString + 'static,
     ) -> Self {
@@ -1827,7 +1859,7 @@ pub(crate) fn live_header<T: 'static>(
     let can_reorder = entity.read(cx).can_reorder();
     let mut header_cells = Vec::new();
     for &c in &v.visible {
-        let content = v.columns[c].label.clone().into_any_element();
+        let content = v.columns[c].label.text(cx).into_any_element();
         header_cells.push(header_cell(
             id,
             &v,
@@ -1934,10 +1966,10 @@ impl<T: 'static> RenderOnce for DataTable<T> {
         for &c in &v.visible {
             let col = &v.columns[c];
             let content = if col.sortable {
-                sort_button(&id, c, col.label.clone(), sort, &entity, &p, window, cx)
+                sort_button(&id, c, col.label.text(cx), sort, &entity, &p, window, cx)
                     .into_any_element()
             } else {
-                div().child(col.label.clone()).into_any_element()
+                div().child(col.label.text(cx)).into_any_element()
             };
             header_cells.push(header_cell(
                 &id,
@@ -2270,7 +2302,7 @@ fn layout_menu<T: 'static>(
         let e = state.clone();
         let shown = !s.hidden[c];
         menu = menu.entry(
-            MenuItem::new(col.label.clone())
+            MenuItem::new(col.label.text(cx))
                 .checked(shown)
                 .keep_open()
                 .on_select(move |_, cx| {
@@ -2975,7 +3007,7 @@ pub fn table_column_visibility_menu<T: 'static>(
         .iter()
         .enumerate()
         .filter(|(_, c)| c.hideable)
-        .map(|(i, c)| (i, c.label.clone()))
+        .map(|(i, c)| (i, c.label.text(cx)))
         .collect();
     let lock = s.order_lock;
     if columns.is_empty() && lock.is_none() {
@@ -3630,6 +3662,20 @@ mod tests {
 
     fn order(t: &DataTableState<Row>) -> Vec<u32> {
         t.order.iter().map(|&i| t.rows[i].0).collect()
+    }
+
+    #[gpui::test]
+    fn a_keyed_title_follows_the_language(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let label = ColumnLabel::Key("common.actions.search");
+            crate::i18n::set_locale("en", cx);
+            let english = label.text(cx);
+            crate::i18n::set_locale("de", cx);
+            assert_eq!(crate::i18n::active_locale(), "de");
+            assert_ne!(label.text(cx), english);
+            assert_eq!(ColumnLabel::from("N").text(cx), "N");
+            crate::i18n::set_locale("en", cx);
+        });
     }
 
     #[test]

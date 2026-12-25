@@ -183,7 +183,7 @@ pub(super) fn open_game_log_user(
                     cx,
                 );
                 actions::toast(ToastKind::Info, message, cx);
-            } else if let Some(window) = cx.active_window() {
+            } else if let Some(window) = crate::platform::main_window::current(cx) {
                 let _ = window.update(cx, |_, window, cx| {
                     actions::open_user((id, name), window, cx)
                 });
@@ -249,6 +249,8 @@ pub struct GameLogPage {
     reset_key: u64,
     /// Whom the rows were loaded for.
     loaded_for: Option<SharedString>,
+    /// The last account that was signed in.
+    account: SharedString,
     /// Waiting for the favourites (`isFavoritesLoaded`).
     waiting_favorites: bool,
     /// The last query sessions were loaded with (`liveSessionQueryRef`).
@@ -303,7 +305,7 @@ impl GameLogPage {
         .detach();
         let page = cx.entity().downgrade();
         let deleting: Rc<RefCell<String>> = Rc::default();
-        let columns = table::columns(&session, page, deleting.clone(), cx);
+        let columns = table::columns(&session, page, deleting.clone());
         let table = cx.new(|_| {
             DataTableState::new(columns, Vec::new())
                 .page_size(DEFAULT_PAGE_SIZES[1])
@@ -369,6 +371,7 @@ impl GameLogPage {
             request: 0,
             reset_key: 0,
             loaded_for: None,
+            account: SharedString::default(),
             waiting_favorites: false,
             live_query: None,
             live_pending: false,
@@ -472,6 +475,20 @@ impl GameLogPage {
         let loaded = s.roster.loaded;
         let ready = s.ready() && !s.preferences.is_null();
         self.table.update(cx, |t, _| t.set_compact(compact));
+        if !user.is_empty() && self.account != user {
+            // The search was the previous account's.
+            if !std::mem::replace(&mut self.account, user.clone()).is_empty() {
+                self.query.clear();
+                let input = self.search.clone();
+                cx.defer(move |cx| {
+                    if let Some(window) = crate::platform::main_window::current(cx) {
+                        let _ = window.update(cx, |_, window, cx| {
+                            input.update(cx, |s, cx| s.set_value("", window, cx))
+                        });
+                    }
+                });
+            }
+        }
         if !ready {
             if user.is_empty() && self.loaded_for.is_some() {
                 self.loaded_for = None;
@@ -671,7 +688,7 @@ impl GameLogPage {
         let input = self.search.clone();
         let text = value.clone();
         cx.defer(move |cx| {
-            if let Some(window) = cx.active_window() {
+            if let Some(window) = crate::platform::main_window::current(cx) {
                 let _ = window.update(cx, |_, window, cx| {
                     input.update(cx, |s, cx| s.set_value(text, window, cx))
                 });

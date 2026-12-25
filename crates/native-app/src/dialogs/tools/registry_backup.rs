@@ -3,8 +3,10 @@
 //! backup and restore-prompt switches, and create, restore, delete, save to
 //! file, restore from file and reset (delete VRChat's registry folder).
 //!
-//! The registry and the backups change only through the buttons the user
-//! presses.
+//! VRChat's registry changes only through the buttons the user presses; the
+//! runtime also makes backups on its own, so the open list is read again.
+
+use std::time::Duration;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, PathPromptOptions, Window};
 use vrcx_0_application_game::RegistryBackupSnapshot;
@@ -21,6 +23,7 @@ use super::super::chrome::{footer, header, width_3xl};
 use super::super::host;
 use crate::entity::modal::{confirm, prompt_required, Confirm, Prompt};
 use crate::entity::text::date_prefs;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "tools-registry-backup";
@@ -43,6 +46,7 @@ struct RegistryDialog {
     ask_restore: bool,
     /// `refreshRequestRef`: a newer refresh (or the dialog closing) wins.
     request: u64,
+    closed: bool,
 }
 
 /// `formatBackupLabel`'s name part: the name, or "Backup".
@@ -124,6 +128,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         auto_backup: false,
         ask_restore: false,
         request: 0,
+        closed: false,
     });
     let footer_dialog = dialog.clone();
     let close_dialog = dialog.clone();
@@ -131,10 +136,53 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
         host::DialogSpec::popover(width_3xl).footer(move |_, cx| footer_bar(&footer_dialog, cx));
     spec.on_close = Some(Box::new(move |_, cx| {
         // `refreshRequestRef.current += 1`.
-        close_dialog.update(cx, |d, _| d.request += 1);
+        close_dialog.update(cx, |d, _| {
+            d.request += 1;
+            d.closed = true;
+        });
     }));
     host::open(DIALOG, dialog.clone(), spec, window, cx);
     refresh(&dialog, cx);
+    follow(&dialog, cx);
+}
+
+/// How often the open dialog reads the list again: the runtime makes backups
+/// on its own, without an event.
+const FOLLOW: Duration = Duration::from_secs(5);
+
+/// Reads the list again while the dialog is open, keeping the selection and
+/// the detail.
+fn follow(dialog: &Entity<RegistryDialog>, cx: &mut App) {
+    let Some(backend) = dialog.read(cx).session.read(cx).backend.clone() else {
+        return;
+    };
+    let dialog = dialog.downgrade();
+    cx.spawn(async move |cx| loop {
+        cx.background_executor().timer(FOLLOW).await;
+        let Ok(request) = dialog.read_with(cx, |d, _| (!d.closed).then_some(d.request)) else {
+            break;
+        };
+        let Some(request) = request else {
+            break;
+        };
+        let list = backend
+            .call(|h| h.registry_backup().list().map(runtime_snapshots).ok())
+            .await
+            .flatten();
+        let Some(backups) = list else {
+            continue;
+        };
+        let _ = dialog.update(cx, |d, cx| {
+            // An action or a refresh of the dialog's own is newer.
+            if d.request != request || d.loading || d.backups == backups {
+                return;
+            }
+            d.selected_key = selection_after_refresh(&d.selected_key, &backups);
+            d.backups = backups;
+            cx.notify();
+        });
+    })
+    .detach();
 }
 
 /// `refreshBackups`: the list and the two switches.
@@ -299,6 +347,7 @@ fn create(dialog: &Entity<RegistryDialog>, window: &mut Window, cx: &mut App) {
                     d.selected_key = backups.last().map(|b| b.key.clone()).unwrap_or_default();
                     d.backups = backups;
                     d.detail = t("common.actions.save", cx).to_string();
+                    revisions::bump(Topic::ToolsStatus, cx);
                 },
                 cx,
             );
@@ -349,6 +398,7 @@ fn delete(dialog: &Entity<RegistryDialog>, cx: &mut App) {
             d.selected_key = backups.first().map(|b| b.key.clone()).unwrap_or_default();
             d.backups = backups;
             d.detail = t("dialog.registry_backup.delete", cx).to_string();
+            revisions::bump(Topic::ToolsStatus, cx);
         },
         cx,
     );

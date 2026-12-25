@@ -75,6 +75,25 @@ impl GroupDialog {
         self.load_posts(cx);
     }
 
+    /// Reads the posts again if they were read before.
+    pub(super) fn reload_loaded_posts(&mut self, cx: &mut Context<Self>) {
+        if self.posts.status != Status::Idle {
+            self.load_posts(cx);
+        }
+    }
+
+    /// A failed load starts over when the tab is drawn again.
+    pub(super) fn retry_posts(&mut self) {
+        if matches!(self.posts.status, Status::Error(_)) {
+            self.posts.status = Status::Idle;
+        }
+    }
+
+    /// The newest post, the Overview's announcement.
+    pub(super) fn latest_post(&self) -> Option<&Value> {
+        self.posts.rows.first()
+    }
+
     /// `setRemoteData` after a delete: drops the post's row.
     pub(super) fn posts_remove(&mut self, post_id: &str) {
         self.posts.rows.retain(|row| s(Some(row), "id") != post_id);
@@ -123,6 +142,8 @@ impl GroupDialog {
                         d.posts.rows = rows;
                         d.posts.status = Status::Ready;
                     }
+                    // A reload that fails keeps the posts shown.
+                    Err(_) if !d.posts.rows.is_empty() => d.posts.status = Status::Ready,
                     Err(message) => {
                         d.posts.status = Status::Error(if message.trim().is_empty() {
                             "Failed to load tab data.".into()
@@ -294,7 +315,7 @@ pub(super) fn posts_tab(
 
     // `RowList`.
     let list: AnyElement = match d.posts.status.clone() {
-        Status::Idle | Status::Running => div()
+        Status::Idle | Status::Running if d.posts.rows.is_empty() => div()
             .flex()
             .min_h(px(128.))
             .items_center()
@@ -308,12 +329,12 @@ pub(super) fn posts_tab(
         Status::Error(message) => {
             alert(message, "", AlertVariant::Destructive, cx).into_any_element()
         }
-        Status::Ready if filtered.is_empty() => Empty::new("No posts")
+        _ if filtered.is_empty() => Empty::new("No posts")
             .description("No matching entries.")
             .bordered()
             .min_h(px(128.))
             .into_any_element(),
-        Status::Ready => post_list(d, this, &filtered, window, cx),
+        _ => post_list(d, this, &filtered, window, cx),
     };
 
     entity_dialog_tab_content("group-dialog-posts", window, cx)

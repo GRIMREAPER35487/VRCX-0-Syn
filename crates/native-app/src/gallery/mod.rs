@@ -15,6 +15,7 @@ mod upload;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, AnyWindowHandle, Context, Entity, ExternalPaths, FocusHandle,
@@ -37,7 +38,7 @@ use self::model::{
 use self::tiles::TileGrid;
 use crate::entity::actions::navigate;
 use crate::entity::table_prefs;
-use crate::revisions::{Seen, Topic};
+use crate::revisions::{self, Seen, Topic, Visit};
 use crate::session::Session;
 
 /// `STORAGE_KEYS.galleryGridDensity` as the native app stores it.
@@ -99,8 +100,13 @@ pub struct GalleryPage {
     profile: Option<serde_json::Value>,
     /// The current user's banner and icon as last seen.
     current_media: [Option<String>; 2],
-    /// An image was uploaded from another page.
+    /// The uploaded images changed somewhere else.
     uploads_seen: Seen,
+    /// The page was opened again: VRChat or the game may have added images.
+    visit: Visit,
+    /// Only the newest profile and favourite reads are applied.
+    profile_request: u64,
+    favorites_request: u64,
     profile_loading: bool,
     profile_error: String,
     favorites: Favorites,
@@ -116,6 +122,9 @@ pub struct GalleryPage {
 impl GalleryPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut page = Self {
+            visit: Visit::preloaded(Duration::from_secs(60)),
+            profile_request: 0,
+            favorites_request: 0,
             focus: cx.focus_handle(),
             window: window.window_handle(),
             tab: Tab::Gallery,
@@ -180,6 +189,24 @@ impl GalleryPage {
         let user = &self.session.read(cx).current_user;
         if model::follow_current_media(&mut self.current_media, user, self.profile.as_mut()) {
             cx.notify();
+        }
+    }
+
+    /// Everything again, keeping the rows on screen while it loads.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.refresh_all(cx);
+        self.load_favorites(cx);
+    }
+
+    /// This page changed the uploaded images and already shows it: the other
+    /// screens are told.
+    pub(crate) fn changed_here(&mut self, cx: &mut Context<Self>) {
+        // A change of another screen not yet read must not be lost.
+        let stale = self.uploads_seen.changed();
+        revisions::bump(Topic::Gallery, cx);
+        self.uploads_seen.mark();
+        if stale {
+            self.reload(cx);
         }
     }
 
@@ -345,8 +372,9 @@ impl Render for GalleryPage {
             let tab = Tab::sanitize(params.get("tab").map(String::as_str).unwrap_or_default());
             self.set_tab(tab, cx);
         }
-        if self.uploads_seen.changed() {
-            self.refresh_tab(Tab::Gallery, cx);
+        let reopened = self.visit.reopened() && !self.loading.iter().any(|l| *l);
+        if self.uploads_seen.changed() || reopened {
+            self.reload(cx);
         }
         let header = self.header(cx);
         let tabs = self.tabs_section(window, cx);

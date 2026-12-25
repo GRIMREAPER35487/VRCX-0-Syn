@@ -35,6 +35,7 @@ use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::json::truthy;
 use crate::entity::modal::{confirm, confirm_with_alternative, Confirm, ConfirmChoice};
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "tools-vrchat-config";
@@ -548,6 +549,8 @@ fn write(
                     t("dialog.system.success.saved_vrchat_config", cx),
                     cx,
                 );
+                // The screenshot folder may have moved.
+                revisions::bump(Topic::Screenshots, cx);
                 if let Some(error) = cleanup_error {
                     let fallback = t("host.system_dialogs.toast.failed_to_delete_asset_cache", cx);
                     toast(ToastKind::Error, user_facing_error(&error, &fallback), cx);

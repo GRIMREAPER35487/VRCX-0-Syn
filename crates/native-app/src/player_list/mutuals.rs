@@ -80,9 +80,23 @@ pub enum Stranger {
 /// The query cache (`staleTime: Infinity`): kept for the whole run, so
 /// results survive moving between rooms.
 #[derive(Default)]
-pub struct StrangerCache(HashMap<String, Stranger>);
+pub struct StrangerCache {
+    /// The signed-in user the answers are for.
+    owner: String,
+    answers: HashMap<String, Stranger>,
+}
 
 impl Global for StrangerCache {}
+
+impl StrangerCache {
+    /// Another account has other mutual friends: its answers start empty.
+    fn belong_to(&mut self, owner: &str) {
+        if self.owner != owner {
+            self.owner = owner.to_string();
+            self.answers.clear();
+        }
+    }
+}
 
 // ------------------------------------------------------------ Pure parts
 
@@ -212,6 +226,8 @@ pub struct MutualScan {
     flush_pending: bool,
     /// The strangers of the current rows.
     stranger_ids: Vec<String>,
+    /// The signed-in user the shown and finished scans are of.
+    owner: String,
 }
 
 impl MutualScan {
@@ -224,6 +240,7 @@ impl MutualScan {
             generation: 0,
             flush_pending: false,
             stranger_ids: Vec::new(),
+            owner: String::new(),
         }
     }
 }
@@ -243,13 +260,33 @@ impl PlayerListPage {
         self.mutuals.completed.as_deref() == Some(self.location.as_str())
     }
 
+    /// Drops the last account's scan and answers. Whether the account
+    /// changed.
+    pub(super) fn follow_account(&mut self, owner: &str, cx: &mut Context<Self>) -> bool {
+        cx.default_global::<StrangerCache>().belong_to(owner);
+        if self.mutuals.owner == owner {
+            return false;
+        }
+        let switched = !self.mutuals.owner.is_empty();
+        self.mutuals.owner = owner.to_string();
+        if switched {
+            if self.mutuals.active.take().is_some() {
+                set_room_scan_running(false);
+            }
+            self.mutuals.generation += 1;
+            self.mutuals.shown = None;
+            self.mutuals.completed = None;
+        }
+        switched
+    }
+
     /// `pendingIds`: strangers without an answer.
     fn pending_stranger_ids(&self, cx: &App) -> Vec<String> {
         let cache = cache_of(cx);
         self.mutuals
             .stranger_ids
             .iter()
-            .filter(|id| !cache.is_some_and(|c| c.0.contains_key(*id)))
+            .filter(|id| !cache.is_some_and(|c| c.answers.contains_key(*id)))
             .cloned()
             .collect()
     }
@@ -313,7 +350,7 @@ impl PlayerListPage {
                 continue;
             }
             // `toMutualFriendAvatar(id, friendsById[id] ?? source.get(id))`.
-            let answer = cache.and_then(|c| c.0.get(&row.user_id));
+            let answer = cache.and_then(|c| c.answers.get(&row.user_id));
             let source: HashMap<&str, &Value> = match answer {
                 Some(Stranger::Rows(rows)) => rows
                     .iter()
@@ -484,7 +521,9 @@ impl PlayerListPage {
             ),
             Err(_) => Stranger::Failed,
         };
-        cx.default_global::<StrangerCache>().0.insert(id, answer);
+        cx.default_global::<StrangerCache>()
+            .answers
+            .insert(id, answer);
         let Some(active) = self.mutuals.active.as_mut() else {
             return;
         };
@@ -538,7 +577,7 @@ impl PlayerListPage {
             let done = active
                 .ids
                 .iter()
-                .filter(|id| cache.is_some_and(|c| c.0.contains_key(*id)))
+                .filter(|id| cache.is_some_and(|c| c.answers.contains_key(*id)))
                 .count();
             (done, active.ids.len())
         });
@@ -871,5 +910,18 @@ mod tests {
             .sort_count(),
             Some(4)
         );
+    }
+
+    #[test]
+    fn another_account_starts_without_answers() {
+        let mut cache = super::StrangerCache::default();
+        cache.belong_to("usr_a");
+        cache
+            .answers
+            .insert("usr_x".into(), super::Stranger::Failed);
+        cache.belong_to("usr_a");
+        assert_eq!(cache.answers.len(), 1);
+        cache.belong_to("usr_b");
+        assert!(cache.answers.is_empty());
     }
 }

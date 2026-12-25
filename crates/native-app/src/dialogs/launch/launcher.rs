@@ -47,6 +47,14 @@ async fn select_avatar(backend: &Backend, avatar_id: String) -> Result<(), Strin
                 .select(avatar_id.trim().to_string())
                 .await
                 .map_err(|e| e.to_string())?;
+            let response = &outcome.response;
+            if let Some(message) = json::response_error(
+                response.status,
+                &response.data,
+                "VRChat avatar request failed",
+            ) {
+                return Err(message);
+            }
             if !outcome.applied {
                 return Ok(());
             }

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use gpui::{div, prelude::*, App, Context, ElementId, Entity, Stateful, Subscription, Window};
 use serde_json::Value;
@@ -19,7 +20,16 @@ use super::model::{
     build_base_graph, build_coverage, normalize_ids, Graph, LayoutKey, Node, Snapshot,
     EXCLUDED_FRIENDS_KEY,
 };
+use crate::revisions::{ConfigSeen, Seen, Topic};
 use crate::session::Session;
+
+/// How often a [`GraphContext`] asks whether its copies are old: it is not
+/// drawn, so nothing else would tell it.
+const FOLLOW_EVERY: Duration = Duration::from_millis(500);
+
+/// The time `Session::set_config` gets to store a value before it is read
+/// back.
+pub const CONFIG_SETTLE: Duration = Duration::from_millis(200);
 
 /// `useRoomMutualScanStore.running`: a player-list scan is querying
 /// strangers' mutual friends. The graph page asks before it starts a fetch
@@ -118,6 +128,9 @@ pub struct GraphContext {
     completed_run: u64,
     fetching: bool,
     needs_build: bool,
+    /// Snapshots saved elsewhere, and the excluded friends.
+    snapshot_seen: Seen,
+    excluded_seen: ConfigSeen,
     graph: Graph,
     node_index: HashMap<String, usize>,
     assignment: Assignment,
@@ -148,13 +161,34 @@ impl GraphContext {
             completed_run: 0,
             fetching: false,
             needs_build: false,
+            snapshot_seen: Seen::new(Topic::MutualGraph),
+            excluded_seen: ConfigSeen::new(&[EXCLUDED_FRIENDS_KEY]),
             graph: Graph::default(),
             node_index: HashMap::new(),
             assignment: Assignment::default(),
             _subscription: subscription,
         };
         context.sync(cx);
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(FOLLOW_EVERY).await;
+            if this.update(cx, |context, cx| context.follow(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         context
+    }
+
+    /// Reads again what was saved elsewhere.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        if self.excluded_seen.changed() {
+            self.load_excluded(cx);
+        }
+        if self.snapshot_seen.changed() {
+            // Read now when enabled, else when it is next enabled.
+            self.loaded_for = None;
+            self.sync(cx);
+        }
     }
 
     /// The hook's `enabled` argument.
@@ -295,6 +329,7 @@ impl GraphContext {
             return;
         };
         cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CONFIG_SETTLE).await;
             let raw = backend
                 .call(|h| h.config_string(EXCLUDED_FRIENDS_KEY, ""))
                 .await;

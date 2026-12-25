@@ -632,6 +632,8 @@ impl ScreenshotMetadataPage {
                     .on_select(Self::act(cx, move |page, _, cx| {
                         page.gallery_sort = sort;
                         page.rebuild_browse();
+                        // Another order starts at the top.
+                        page.gallery_grid.reset();
                         page.save_config(vec![(super::SORT_KEY, sort.value().to_string())], cx);
                         cx.notify();
                     })),

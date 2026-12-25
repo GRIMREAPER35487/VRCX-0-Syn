@@ -122,10 +122,7 @@ pub(super) fn delete_event(
                 return;
             }
             if let Some(editor) = &editor {
-                editor.update(cx, |e, cx| {
-                    e.saving = true;
-                    cx.notify();
-                });
+                editor.update(cx, |e, cx| e.set_saving(true, cx));
             }
             let (backend, group_id) = {
                 let g = group.read(cx);
@@ -146,10 +143,7 @@ pub(super) fn delete_event(
                     .unwrap_or_else(|| Err(String::new()));
                 cx.update(|cx| {
                     if let Some(editor) = &editor {
-                        editor.update(cx, |e, cx| {
-                            e.saving = false;
-                            cx.notify();
-                        });
+                        editor.update(cx, |e, cx| e.set_saving(false, cx));
                     }
                     match result {
                         Ok(()) => {
@@ -158,7 +152,10 @@ pub(super) fn delete_event(
                             if editor.is_some() {
                                 close_editor(cx);
                             }
-                            group.update(cx, |d, cx| d.load_events(cx));
+                            group.update(cx, |d, cx| {
+                                d.announce(cx);
+                                d.load_events(cx);
+                            });
                         }
                         Err(message) => {
                             let fallback = t(&format!("{I18N}.delete_error"), cx);
@@ -390,8 +387,9 @@ impl EventEditor {
                 return;
             }
         };
-        self.saving = true;
-        cx.notify();
+        self.set_saving(true, cx);
+        // Held here so the result is handled even if the editor is gone.
+        let group = self.group.clone();
         let edit = form.mode == Mode::Edit;
         let event_id = form.event_id;
         cx.spawn(async move |this, cx| {
@@ -411,29 +409,37 @@ impl EventEditor {
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
-            let _ = this.update(cx, |d, cx| {
-                d.saving = false;
-                match result {
-                    Ok(()) => {
-                        let key = if edit {
-                            "edit_success"
-                        } else {
-                            "create_success"
-                        };
-                        toast(ToastKind::Success, t(&format!("{I18N}.{key}"), cx), cx);
-                        let group = d.group.clone();
+            let editor = this.update(cx, |d, cx| d.set_saving(false, cx));
+            cx.update(|cx| match result {
+                Ok(()) => {
+                    let key = if edit {
+                        "edit_success"
+                    } else {
+                        "create_success"
+                    };
+                    toast(ToastKind::Success, t(&format!("{I18N}.{key}"), cx), cx);
+                    if editor.is_ok() {
                         close_editor(cx);
-                        group.update(cx, |g, cx| g.load_events(cx));
                     }
-                    Err(message) => {
-                        let fallback = t(&format!("{I18N}.save_error"), cx);
-                        toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
-                    }
+                    group.update(cx, |g, cx| {
+                        g.announce(cx);
+                        g.load_events(cx);
+                    });
                 }
-                cx.notify();
+                Err(message) => {
+                    let fallback = t(&format!("{I18N}.save_error"), cx);
+                    toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
+                }
             });
         })
         .detach();
+    }
+
+    /// The editor cannot be closed while a request is out.
+    fn set_saving(&mut self, saving: bool, cx: &mut Context<Self>) {
+        self.saving = saving;
+        super::super::host::set_busy(DIALOG_ID, saving, cx);
+        cx.notify();
     }
 
     fn patch(&mut self, f: impl FnOnce(&mut GroupEventForm), cx: &mut Context<Self>) {

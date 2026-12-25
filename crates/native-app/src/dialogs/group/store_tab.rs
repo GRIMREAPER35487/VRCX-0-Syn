@@ -57,6 +57,13 @@ fn object_rows(value: Option<&Value>) -> Vec<Value> {
 }
 
 impl GroupDialog {
+    /// A failed load starts over when the tab is drawn again.
+    pub(super) fn retry_store(&mut self) {
+        if self.store.status == Status::Error {
+            self.store.status = Status::Idle;
+        }
+    }
+
     /// `vrchatEconomyRepository.getStoreListings({ storeId })`, then
     /// `useOwnedEconomyItems`.
     pub(super) fn load_store(&mut self, cx: &mut Context<Self>) {

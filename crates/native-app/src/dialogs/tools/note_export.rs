@@ -35,6 +35,7 @@ use super::export_lists::{current_user_id, dialog_header, friend_ids, memo_map};
 use crate::entity::actions::{image_preview, open_user, toast};
 use crate::entity::compare::name_or_id;
 use crate::entity::user::image_url;
+use crate::revisions::{self, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "tool-note-export";
@@ -132,6 +133,10 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let mut spec = host::DialogSpec::popover(width_3xl);
     // Closing still cancels an active run.
     spec.on_close = Some(Box::new(move |_, cx| {
+        // Notes written before the close stay written.
+        if !closing.read(cx).active_run_id.is_empty() {
+            revisions::bump(Topic::Notes, cx);
+        }
         let (session, active) = {
             let d = closing.read(cx);
             (d.session.clone(), !d.active_run_id.is_empty())
@@ -349,6 +354,9 @@ impl NoteExportDialog {
             self.terminal_run_id = status.run_id;
             self.active_run_id.clear();
             self.poll_generation += 1;
+            if !succeeded.is_empty() {
+                revisions::bump(Topic::Notes, cx);
+            }
         }
         cx.notify();
     }

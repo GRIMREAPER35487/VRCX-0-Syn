@@ -218,7 +218,7 @@ impl ScreenshotMetadataPage {
                         .collect();
                     page.search_sel.remove(&gone);
                     page.rebuild_search();
-                    page.results_grid.invalidate();
+                    page.sync_viewer(cx);
                 } else {
                     page.search_sel.clear();
                     page.rebuild_search();
@@ -287,6 +287,8 @@ impl ScreenshotMetadataPage {
     pub(super) fn toggle_search_sort(&mut self, key: &str, cx: &mut Context<Self>) {
         self.search_sort = self.search_sort.toggled(key);
         self.rebuild_search();
+        // Another order starts at the top.
+        self.results_grid.reset();
         cx.notify();
     }
 
@@ -408,6 +410,8 @@ impl ScreenshotMetadataPage {
                             error
                         };
                         page.metadata_error = message.clone();
+                        // The picture is gone or unreadable.
+                        page.close_viewer(cx);
                         Self::error_toast(message, cx);
                     }
                 }
@@ -572,6 +576,13 @@ impl ScreenshotMetadataPage {
         });
     }
 
+    /// Closes the open fullscreen viewer: its picture is gone.
+    fn close_viewer(&mut self, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.viewer.take().and_then(|v| v.upgrade()) {
+            viewer.update(cx, |viewer, cx| viewer.dismiss(cx));
+        }
+    }
+
     /// `useFileDropTarget`'s `onDrop`: the first dropped file opens in the
     /// viewer (a virtual folder follows the file to its own folder).
     pub(super) fn drop_files(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
@@ -722,6 +733,11 @@ impl ScreenshotMetadataPage {
                         );
                         page.image_version += 1;
                         page.load_screenshot(&path, cx);
+                        // The grid's and the search's world and people.
+                        let scope = page.scope.clone();
+                        page.run_search_with(scope, true, cx);
+                        page.changed_here(cx);
+                        page.rescan(cx);
                     }
                     Ok(false) => {
                         Self::error_toast(t("message.screenshot_metadata.delete_failed", cx), cx)
@@ -810,7 +826,10 @@ impl ScreenshotMetadataPage {
                         } else {
                             page.selected_path.clear();
                             page.open_gallery_route();
+                            page.close_viewer(cx);
                         }
+                        // Last, once the page no longer shows the file.
+                        page.changed_here(cx);
                     }
                     Err(error) => {
                         let message = error_or(error, || {
@@ -901,6 +920,7 @@ impl ScreenshotMetadataPage {
                     page.forget_favorite_paths(&deleted);
                     page.browse_sel.remove(&deleted);
                     page.load_tree(true, cx);
+                    page.changed_here(cx);
                 }
                 let count = deleted.len();
                 if failed > 0 {

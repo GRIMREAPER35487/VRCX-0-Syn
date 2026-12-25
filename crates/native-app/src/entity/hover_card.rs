@@ -3,6 +3,8 @@
 //! `useUserHoverCardData`, `userHoverCardModel`, `UserHoverCardMutuals`,
 //! `UserRelationshipBadges`).
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
@@ -24,6 +26,7 @@ use super::location::Location;
 use super::user::{image_url, status_dot, trust_color, user_status_dot, DotVariant, StatusDot};
 use crate::entity::format::finite_json_number as number;
 use crate::entity::json::s;
+use crate::revisions::{Seen, Topic};
 use crate::roster::{status_of, Friend, Kind, Place, Presence, Trust};
 use crate::session::now_ms;
 use crate::session::Session;
@@ -389,6 +392,8 @@ struct CardData {
     population_loading: bool,
     mutuals: Mutuals,
     location_started: bool,
+    /// Notes, memos and moderations changed while the card is open.
+    seen: Rc<RefCell<(Seen, Seen)>>,
 }
 
 impl CardData {
@@ -420,8 +425,11 @@ impl CardData {
                 .await
                 .flatten();
             let _ = this.update(cx, |d, cx| {
-                d.profile_failed = profile.is_none();
-                d.profile = profile;
+                // A failed reload keeps the profile that is shown.
+                if profile.is_some() {
+                    d.profile = profile;
+                }
+                d.profile_failed = d.profile.is_none();
                 d.profile_loading = false;
                 cx.notify();
             });
@@ -535,7 +543,18 @@ impl CardData {
             population_loading: false,
             mutuals: Mutuals::Loading,
             location_started: false,
+            seen: Rc::new(RefCell::new((
+                Seen::new(Topic::Notes),
+                Seen::new(Topic::Moderation),
+            ))),
         }
+    }
+
+    /// Whether a note, memo or moderation changed since the last call.
+    fn stale(&self) -> bool {
+        let mut seen = self.seen.borrow_mut();
+        let (notes, moderation) = (seen.0.changed(), seen.1.changed());
+        notes || moderation
     }
 
     /// The world's thumbnail and the instance's population, once the
@@ -738,6 +757,22 @@ fn card_content(
         move |_, cx| CardData::new(uid, is_friend, show_mutuals, &session, cx)
     });
     let now = now_ms();
+    if data.read(cx).stale() {
+        let (uid, session) = (user_id.to_string(), session.clone());
+        data.update(cx, |d, cx| {
+            // What is shown stays until the new read arrives.
+            let old = d.clone();
+            *d = CardData::new(uid, is_friend, show_mutuals, &session, cx);
+            d.profile = old.profile;
+            d.memo = old.memo;
+            d.moderation = old.moderation;
+            d.mutuals = old.mutuals;
+            d.world_thumb = old.world_thumb;
+            d.population = old.population;
+            d.population_loading = old.population_loading;
+            d.location_started = old.location_started;
+        });
+    }
     let d = data.read(cx).clone();
     let model = card_model(seed.as_ref(), d.profile.as_ref(), &local_location, now);
     if !d.location_started && !model.world_id.is_empty() {

@@ -36,6 +36,7 @@ use crate::dialogs::user::report;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::feed::table_store::TableStore;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 const MEMBER_SEARCH_DEBOUNCE: Duration = Duration::from_millis(300);
@@ -92,6 +93,10 @@ pub struct Workspace {
     queries: HashMap<Tab, String>,
     pub(super) bulk: Bulk,
     logs: Entity<LogsPanel>,
+    /// Members, bans or invites changed on another screen.
+    pub(super) groups_seen: Seen,
+    /// The ban import run already handled.
+    import_run: String,
     _subs: Vec<Subscription>,
 }
 
@@ -123,7 +128,7 @@ impl Workspace {
         let mut tables = HashMap::new();
         let mut stores = HashMap::new();
         for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
-            let cols = columns(tab, selectable(tab), tab != Tab::Members, &ws, &shared, cx);
+            let cols = columns(tab, selectable(tab), tab != Tab::Members, &ws, &shared);
             let table = cx.new(|_| {
                 DataTableState::new(cols, Vec::new()).same_row(|a: &Value, b: &Value| {
                     let key = member_key(a);
@@ -169,6 +174,15 @@ impl Workspace {
                 }
             },
         ));
+        vrcx_0_native_kit::i18n::on_locale_change(window, cx, |w: &mut Self, window, cx| {
+            let text = Self::search_placeholder(Tab::Members, cx);
+            w.member_input
+                .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+            for (tab, input) in &w.searches {
+                let text = Self::search_placeholder(*tab, cx);
+                input.update(cx, |input, cx| input.set_placeholder(text, window, cx));
+            }
+        });
         let mut searches = HashMap::new();
         for tab in [Tab::Bans, Tab::Invites, Tab::Requests, Tab::Blocked] {
             let state = input_state(&Self::search_placeholder(tab, cx), "", window, cx);
@@ -188,7 +202,10 @@ impl Workspace {
             ));
             searches.insert(tab, state);
         }
-        subs.push(cx.observe(&session, |w, _, cx| w.update_batch_progress(cx)));
+        subs.push(cx.observe(&session, |w, _, cx| {
+            w.update_batch_progress(cx);
+            w.note_ban_import(cx);
+        }));
         let group_name = group
             .get("name")
             .and_then(Value::as_str)
@@ -206,6 +223,14 @@ impl Workspace {
             )
         });
         let bulk = Bulk::new(window, cx);
+        // A run that finished before is already in what gets loaded.
+        let import_run = session
+            .read(cx)
+            .ancillary
+            .get("groupBanImportStatus")
+            .and_then(|status| ban_import::finished_run(status, &group_id))
+            .unwrap_or_default()
+            .to_string();
         let mut workspace = Self {
             session,
             group,
@@ -227,6 +252,8 @@ impl Workspace {
             queries: HashMap::new(),
             bulk,
             logs,
+            groups_seen: Seen::new(Topic::Groups),
+            import_run,
             _subs: subs,
         };
         workspace.read_tables(cx);
@@ -287,9 +314,120 @@ impl Workspace {
         match self.active {
             Some(Tab::Members) => self.load_members_first(cx),
             Some(Tab::Logs) | None => {}
-            Some(tab) => self.load_tab(tab, cx),
+            Some(tab) => self.load_tab(tab, false, cx),
         }
         cx.notify();
+    }
+
+    /// Reads the active tab again, keeping its rows, selection and search
+    /// until the replies arrive.
+    pub(super) fn reload_quietly(&mut self, cx: &mut Context<Self>) {
+        self.groups_seen.mark();
+        match self.active {
+            Some(Tab::Members) => self.refresh_members(cx),
+            Some(Tab::Logs) => self.logs.update(cx, |logs, cx| logs.reload(cx)),
+            Some(tab) => self.load_tab(tab, true, cx),
+            None => {}
+        }
+    }
+
+    /// A newer record of the group: its permissions, roles and name.
+    pub(super) fn set_group(&mut self, group: Value, cx: &mut Context<Self>) {
+        self.tabs = tabs_for(Some(&group));
+        self.shared.borrow_mut().group = group.clone();
+        let staff = staff_role_ids(&group);
+        self.logs.update(cx, |logs, cx| logs.set_staff(staff, cx));
+        self.group = group;
+        let active = resolve_active_tab(self.active.unwrap_or(Tab::Members), &self.tabs);
+        if active != self.active {
+            self.active = active;
+            self.bulk.reset();
+            self.load_active(cx);
+        }
+        for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
+            self.sync_table(tab, cx);
+        }
+        cx.notify();
+    }
+
+    /// A ban import finished, with or without its dialog still open.
+    fn note_ban_import(&mut self, cx: &mut Context<Self>) {
+        let run = self
+            .session
+            .read(cx)
+            .ancillary
+            .get("groupBanImportStatus")
+            .and_then(|status| ban_import::finished_run(status, &self.group_id));
+        let Some(run) = run.filter(|run| *run != self.import_run) else {
+            return;
+        };
+        self.import_run = run.to_string();
+        crate::revisions::bump(Topic::Groups, cx);
+    }
+
+    /// Reads the loaded member pages again; a failure keeps the rows.
+    fn refresh_members(&mut self, cx: &mut Context<Self>) {
+        if self.members.rows.status != Status::Ready {
+            self.load_members_first(cx);
+            return;
+        }
+        let query = self.member_search();
+        if !query.is_empty() && query.chars().count() < MIN_SEARCH_LENGTH {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.members.rows.request += 1;
+        let request = self.members.rows.request;
+        self.members.loading_more = false;
+        let pages = self.members.offset.div_ceil(PAGE_SIZE).max(1);
+        let (group_id, desc, role) = (
+            self.group_id.clone(),
+            self.member_sort_desc,
+            self.member_role.clone(),
+        );
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move {
+                    let mut rows: Vec<Value> = Vec::new();
+                    let mut offset = 0;
+                    let mut has_more = false;
+                    for page in 0..pages {
+                        let next = fetch_member_page(
+                            h.clone(),
+                            group_id.clone(),
+                            query.clone(),
+                            desc,
+                            role.clone(),
+                            page * PAGE_SIZE,
+                        )
+                        .await?;
+                        offset += next.len();
+                        has_more = next.len() >= PAGE_SIZE;
+                        append_unique_members(&mut rows, next);
+                        if !has_more {
+                            break;
+                        }
+                    }
+                    Ok::<_, String>((rows, offset, has_more))
+                })
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                if w.members.rows.request != request {
+                    return;
+                }
+                let Some(Ok((rows, offset, has_more))) = result else {
+                    return;
+                };
+                w.members.rows.rows = rows;
+                w.members.offset = offset;
+                w.members.has_more = has_more;
+                w.sync_table(Tab::Members, cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// `reload`: refetches the active tab.
@@ -300,15 +438,20 @@ impl Workspace {
         self.load_active(cx);
     }
 
-    fn load_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+    /// `quiet`: a tab already loaded keeps showing its rows, also when the
+    /// reload fails.
+    fn load_tab(&mut self, tab: Tab, quiet: bool, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
         let state = self.tab_rows.entry(tab).or_default();
         state.request += 1;
         let request = state.request;
-        state.status = Status::Running;
-        state.error.clear();
+        let quiet = quiet && state.status == Status::Ready;
+        if !quiet {
+            state.status = Status::Running;
+            state.error.clear();
+        }
         let group_id = self.group_id.clone();
         cx.spawn(async move |this, cx| {
             let result = backend
@@ -325,6 +468,7 @@ impl Workspace {
                         state.rows = rows;
                         state.status = Status::Ready;
                     }
+                    Err(_) if quiet => {}
                     Err(message) => {
                         state.error = if message.is_empty() {
                             "Failed to load moderation data.".to_string()
@@ -440,15 +584,7 @@ impl Workspace {
                     Ok(page) => {
                         w.members.offset = offset + page.len();
                         w.members.has_more = page.len() >= PAGE_SIZE;
-                        // `appendUniqueMemberRows`.
-                        let mut seen: HashSet<String> =
-                            w.members.rows.rows.iter().map(member_key).collect();
-                        for row in page {
-                            let key = member_key(&row);
-                            if key.is_empty() || seen.insert(key) {
-                                w.members.rows.rows.push(row);
-                            }
-                        }
+                        append_unique_members(&mut w.members.rows.rows, page);
                     }
                     Err(message) => {
                         let fallback = t("dialog.group.members.failed_to_load", cx);
@@ -670,10 +806,15 @@ impl Workspace {
                 .call_async(move |h| async move { run_action(h, key, group_id, uid).await })
                 .await
                 .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
+            // Announced even if the workspace was left meanwhile.
+            if result.is_ok() {
+                cx.update(|cx| crate::revisions::bump(Topic::Groups, cx));
+            }
             let _ = this.update(cx, |w, cx| {
                 w.shared.borrow_mut().action_key.clear();
                 match result {
                     Ok(()) => {
+                        w.groups_seen.mark();
                         w.remove_row(tab, &user_id, cx);
                         if tab == Tab::Requests {
                             join_counts::invalidate_group(&w.group_id, cx);
@@ -802,7 +943,8 @@ impl Workspace {
                         &session,
                         &group_id,
                         move |cx| {
-                            let _ = page.update(cx, |w, cx| w.reload(cx));
+                            let _ =
+                                page.update(cx, |_, cx| crate::revisions::bump(Topic::Groups, cx));
                         },
                         window,
                         cx,
@@ -1041,6 +1183,17 @@ impl Workspace {
     }
 }
 
+/// `appendUniqueMemberRows`.
+fn append_unique_members(rows: &mut Vec<Value>, page: Vec<Value>) {
+    let mut seen: HashSet<String> = rows.iter().map(member_key).collect();
+    for row in page {
+        let key = member_key(&row);
+        if key.is_empty() || seen.insert(key) {
+            rows.push(row);
+        }
+    }
+}
+
 /// `groupMemberRowKey`.
 fn member_key(row: &Value) -> String {
     row.get("userId")
@@ -1058,6 +1211,9 @@ fn member_key(row: &Value) -> String {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.groups_seen.changed() {
+            self.reload_quietly(cx);
+        }
         let Some(active) = self.active else {
             return Empty::new(t("dialog.group_member_moderation.no_permission", cx))
                 .variant(EmptyVariant::Panel)

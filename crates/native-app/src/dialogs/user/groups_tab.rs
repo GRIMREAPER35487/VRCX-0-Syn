@@ -29,6 +29,7 @@ use super::{s, UserDialog};
 use crate::entity::actions::open_group;
 use crate::entity::json::text_of;
 use crate::entity::user::hex;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 // ------------------------------------------------------------ Rows
@@ -631,8 +632,8 @@ pub(super) struct GroupsTab {
     loaded: bool,
     limits: Limits,
     generation: u64,
-    /// [`crate::my_groups::revision`] as of the last load.
-    revision: u64,
+    /// Groups changed: a join or leave, a kick or ban, representing one.
+    groups_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -662,7 +663,7 @@ impl GroupsTab {
             loaded: false,
             limits: Limits::default(),
             generation: 0,
-            revision: 0,
+            groups_seen: Seen::new(Topic::Groups),
             _subs: vec![sub],
         };
         this.load(cx);
@@ -704,7 +705,6 @@ impl GroupsTab {
 
     /// `loadTab('groups', { force: true })`.
     fn load(&mut self, cx: &mut Context<Self>) {
-        self.revision = crate::my_groups::revision();
         self.generation += 1;
         let generation = self.generation;
         let Some(backend) = self.session.read(cx).backend.clone() else {
@@ -741,6 +741,8 @@ impl GroupsTab {
                         tab.loaded = true;
                         tab.status = Status::Ready;
                     }
+                    // A reload that fails keeps the groups shown.
+                    Err(_) if tab.loaded => tab.status = Status::Ready,
                     Err(e) => tab.status = Status::Error(e),
                 }
                 cx.notify();
@@ -1017,9 +1019,9 @@ pub(super) fn groups_tab(
     let profile = d.profile.clone().unwrap_or(Value::Null);
     tab.update(cx, |tab, cx| {
         tab.fallback = vec![profile];
-        // You joined, left or represented a group since the list was read.
-        let revision = crate::my_groups::revision();
-        if tab.is_me && tab.revision != revision {
+        // Groups changed since the list was read: yours, or this user's
+        // (kicked or banned from here).
+        if tab.groups_seen.changed() {
             tab.load(cx);
         }
     });

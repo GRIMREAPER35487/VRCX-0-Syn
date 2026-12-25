@@ -564,6 +564,10 @@ impl BackfillDialog {
                 })
                 .await;
             cx.update(|cx| host::set_busy(DIALOG, false, cx));
+            // Players were written into the photos.
+            if matches!(result, Some(Ok(_))) {
+                let _ = page.update(cx, |page, cx| page.changed_here(cx));
+            }
             if let Some(Ok((_, Some(status)))) = &result {
                 let status = status.clone();
                 let _ = page.update(cx, |page, cx| page.follow_backfill_scan(status, cx));
@@ -613,6 +617,9 @@ impl BackfillDialog {
                 })
                 .await;
             cx.update(|cx| host::set_busy(DIALOG, false, cx));
+            if matches!(&result, Some(Ok((outcome, ..))) if outcome.restored > 0) {
+                let _ = page.update(cx, |page, cx| page.changed_here(cx));
+            }
             if let Some(Ok((_, _, Some(status)))) = &result {
                 let status = status.clone();
                 let _ = page.update(cx, |page, cx| page.follow_backfill_scan(status, cx));

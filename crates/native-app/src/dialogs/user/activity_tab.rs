@@ -29,6 +29,7 @@ use vrcx_0_native_kit::theme::{radius_lg, theme};
 
 use super::UserDialog;
 use crate::entity::actions::{error_text, toast, toast_at};
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 use vrcx_0_native_kit::dates::now_ms;
 
@@ -169,6 +170,8 @@ pub struct ActivityTab {
     exclude_end: String,
     /// `easterEggTimerRef`: the heatmap hint was shown less than 5s ago.
     egg_until: Option<Instant>,
+    /// Game log records deleted or imported elsewhere.
+    game_log_seen: Seen,
 }
 
 /// What an overlap request needs besides the user ids.
@@ -206,6 +209,7 @@ impl ActivityTab {
             exclude_start: "1".into(),
             exclude_end: "6".into(),
             egg_until: None,
+            game_log_seen: Seen::new(Topic::GameLog),
         };
         tab.initialize(cx);
         tab
@@ -1129,6 +1133,9 @@ fn empty_state(title: SharedString) -> AnyElement {
 
 impl Render for ActivityTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.game_log_seen.changed() {
+            self.refresh_data(true, cx);
+        }
         let p = theme(cx).palette().clone();
         let dark = theme(cx).is_dark();
         let muted = p.get("muted-foreground");

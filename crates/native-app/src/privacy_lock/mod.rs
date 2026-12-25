@@ -70,6 +70,8 @@ pub(crate) struct PrivacyLockHost {
     /// account.
     has_saved_password: bool,
     screen: Option<Entity<LockScreen>>,
+    /// The window `screen`'s fields belong to.
+    screen_window: Option<AnyWindowHandle>,
     focus: FocusHandle,
     _observe: gpui::Subscription,
 }
@@ -83,6 +85,7 @@ impl PrivacyLockHost {
             state: LockState::default(),
             has_saved_password: false,
             screen: None,
+            screen_window: None,
             focus: cx.focus_handle(),
             _observe: observe,
         };
@@ -178,9 +181,11 @@ impl PrivacyLockHost {
 
     /// `openPrivacyLockDialog`.
     fn open_setup(&mut self, engage_after_setup: bool, cx: &mut Context<Self>) {
-        let (session, host, window) = (self.session.clone(), cx.entity(), self.window);
+        let (session, host, first) = (self.session.clone(), cx.entity(), self.window);
         // `open` updates this host, which is in its own update here.
         cx.defer(move |cx| {
+            // Background mode replaces the main window.
+            let window = crate::platform::main_window::current(cx).unwrap_or(first);
             let _ = window.update(cx, |_, window, cx| {
                 password_dialog::open(&session, &host, engage_after_setup, window, cx);
             });
@@ -196,6 +201,13 @@ impl PrivacyLockHost {
 impl Render for PrivacyLockHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let phase = self.phase(cx);
+        // A rebuilt window needs its own lock screen.
+        if self.screen_window != Some(window.window_handle()) {
+            if let Some(screen) = self.screen.take() {
+                screen.update(cx, |s, cx| s.dispose(cx));
+            }
+            self.screen_window = Some(window.window_handle());
+        }
         if !phase.covering() {
             if let Some(screen) = self.screen.take() {
                 screen.update(cx, |s, cx| s.dispose(cx));

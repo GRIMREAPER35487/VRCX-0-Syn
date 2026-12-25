@@ -15,6 +15,8 @@
 //! notification policy reads `busyStatusDoNotDisturb`, and the nav and
 //! notification tracker read `notificationLayout` and the dot settings.
 
+use std::time::Duration;
+
 use gpui::{
     div, prelude::*, AnyElement, AnyView, App, Context, Entity, SharedString, Subscription, Window,
 };
@@ -38,6 +40,7 @@ use super::TabEnv;
 use crate::dialogs::settings_activity_filters::{self as filters, FilterSurface};
 use crate::dialogs::settings_webhook_fields;
 use crate::entity::actions::toast;
+use crate::revisions::Visit;
 
 pub fn view(env: &TabEnv, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| NotificationsTab::new(env.clone(), window, cx))
@@ -64,6 +67,10 @@ struct NotificationsTab {
     volume_draft: Option<f32>,
     delivery: Option<Value>,
     delivery_loading: bool,
+    /// The delivery status and the system's voices change outside the page.
+    visit: Visit,
+    /// The language the placeholders were set in.
+    locale: &'static str,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -123,6 +130,8 @@ impl NotificationsTab {
             volume_draft: None,
             delivery: None,
             delivery_loading: true,
+            visit: Visit::new(Duration::from_secs(60)),
+            locale: vrcx_0_native_kit::i18n::current_locale(cx),
             _subscriptions: subscriptions,
         };
         tab.load_voices(cx);
@@ -1066,7 +1075,22 @@ fn channel_status(label: SharedString, snapshot: Option<&Value>, cx: &App) -> An
 }
 
 impl Render for NotificationsTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.visit.reopened() {
+            if !self.delivery_loading {
+                self.refresh_delivery(cx);
+            }
+            self.load_voices(cx);
+        }
+        if crate::settings::fields::locale_changed(&mut self.locale, cx) {
+            for (input, key) in [
+                (&self.webhook_url, "webhook.url_placeholder"),
+                (&self.tts_test, "text_to_speech.tts_test_placeholder"),
+            ] {
+                let text = t(&format!("{P}{key}"), cx);
+                input.update(cx, |s, cx| s.set_placeholder(text, window, cx));
+            }
+        }
         let mut cards = vec![
             self.in_app_card(cx),
             self.dnd_card(cx),

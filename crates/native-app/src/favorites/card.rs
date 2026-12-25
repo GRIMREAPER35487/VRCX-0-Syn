@@ -55,15 +55,6 @@ fn seed_of(item: &Item) -> Option<Value> {
     (!item.seed.is_null()).then(|| item.seed.clone())
 }
 
-/// The avatar the signed-in user wears.
-fn current_avatar(s: &Session) -> String {
-    s.current_user
-        .get("currentAvatar")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
-}
-
 /// Opens the card's details (`openHandler`).
 fn open_details(item: &Item, window: &mut gpui::Window, cx: &mut App) {
     let title = item.title.clone();
@@ -151,7 +142,7 @@ fn player_count(item: &Item, cx: &App) -> AnyElement {
 
 fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
     let s = env.session.read(cx);
-    let current_avatar = current_avatar(s);
+    let current_avatar = super::current_avatar(s);
     let game_running = s.game_running;
     let me = s.user_id.to_string();
     let (can_invite, can_boop) = (
@@ -419,7 +410,7 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
     let is_friend = item.kind == Kind::Friend;
     let prefs = env.session.read(cx).preferences.clone();
     let title_color = item.trust.map(|trust| trust_color(trust, &prefs));
-    let current_avatar = current_avatar(env.session.read(cx));
+    let current_avatar = super::current_avatar(env.session.read(cx));
     let worn = item.kind == Kind::Avatar && !item.id.is_empty() && item.id == current_avatar;
     let show_players = item.kind == Kind::World && item.player_count > 0;
     let friend_shows_location =

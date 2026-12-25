@@ -29,8 +29,8 @@ use vrcx_0_contracts::friend_log::{
 };
 use vrcx_0_native_kit::components::{spinner, Button, ButtonVariant};
 use vrcx_0_native_kit::data_table::{
-    log_filter_entries, table_column_visibility_menu, Column, DataTable, DataTableState,
-    LogFilterCommands, LogFilterTarget,
+    log_filter_entries, table_column_visibility_menu, Column, ColumnLabel, DataTable,
+    DataTableState, LogFilterCommands, LogFilterTarget,
 };
 use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::i18n::{t, t_count};
@@ -38,8 +38,8 @@ use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuItem};
 use vrcx_0_native_kit::page::{
     loading_state, on_search_commit, page_body, page_scaffold, page_toolbar, page_toolbar_row,
-    toolbar_actions, toolbar_filter_menu, toolbar_refresh_button, toolbar_search_state,
-    toolbar_status, toolbar_views, ToolbarFilterChips, ToolbarSearch,
+    toolbar_actions, toolbar_filter_menu, toolbar_refresh_button, toolbar_status, toolbar_views,
+    ToolbarFilterChips, ToolbarSearch,
 };
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
@@ -139,8 +139,8 @@ pub struct FriendLogPage {
 
 impl FriendLogPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = toolbar_search_state(
-            Some(t("view.friend_log.search_placeholder", cx).as_ref()),
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "view.friend_log.search_placeholder",
             window,
             cx,
         );
@@ -231,7 +231,7 @@ impl FriendLogPage {
             // here and was clipped at 120.
             Column::new(
                 "created_at",
-                t("table.friendLog.date", cx),
+                ColumnLabel::Key("table.friendLog.date"),
                 140.,
                 |r: &FriendLogRow| SharedString::from(r.created_at.clone()),
             )
@@ -239,14 +239,14 @@ impl FriendLogPage {
             .cell(|row, _, _, _| date_cell(row)),
             Column::new(
                 "type",
-                t("table.friendLog.type", cx),
+                ColumnLabel::Key("table.friendLog.type"),
                 160.,
                 |r: &FriendLogRow| SharedString::from(r.kind.clone()),
             )
             .cell(|row, _, _, cx| type_indicator(&row.kind, cx)),
             Column::new(
                 "displayName",
-                t("table.friendLog.user", cx),
+                ColumnLabel::Key("table.friendLog.user"),
                 260.,
                 |r: &FriendLogRow| SharedString::from(r.shown_name().to_string()),
             )
@@ -257,7 +257,7 @@ impl FriendLogPage {
             .cell(|row, _, _, cx| user_cell(format!("fl-c-{}", row.key("")), row, cx)),
             Column::new(
                 "action",
-                t("table.friendLog.action", cx),
+                ColumnLabel::Key("table.friendLog.action"),
                 80.,
                 |_: &FriendLogRow| SharedString::default(),
             )

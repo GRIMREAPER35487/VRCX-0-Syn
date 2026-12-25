@@ -26,7 +26,6 @@ use serde_json::{json, Value};
 use vrcx_0_contracts::{resolve_config_key, ConfigWriteEntry};
 use vrcx_0_host_desktop::host_capabilities::{current_host_capabilities, CapabilityStatus};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::page::toolbar_search_state;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sortable::{DragEnd, SortableState, Strategy};
@@ -154,6 +153,9 @@ pub struct ToolsPage {
     recent: Vec<String>,
     /// What the status cards were built from.
     raw: Raw,
+    /// The `feedLoggerHealth` and `profileBackupStatus` values the cards
+    /// were last read at or after.
+    events: (Value, Value),
     /// `useNavigationCacheStore.toolRows`: a row's detail list is open
     /// unless set to false.
     rows_open: HashMap<String, bool>,
@@ -175,8 +177,11 @@ pub struct ToolsPage {
 
 impl ToolsPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            toolbar_search_state(Some(&t("view.tools.filter_placeholder", cx)), window, cx);
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "view.tools.filter_placeholder",
+            window,
+            cx,
+        );
         let page = cx.weak_entity();
         let sortable = cx.new(|_| {
             SortableState::new(Strategy::Rect)
@@ -208,6 +213,7 @@ impl ToolsPage {
             editing: false,
             recent: Vec::new(),
             raw: Raw::default(),
+            events: Default::default(),
             rows_open: HashMap::new(),
             sortable,
             scroll: ScrollHandle::new(),
@@ -231,7 +237,26 @@ impl ToolsPage {
         self.status_seen.mark();
         self.refresh_quick_access(cx);
         self.refresh_recent(cx);
+        self.follow_events(cx);
         self.refresh_statuses(cx);
+    }
+
+    /// The recorder's status and the automatic backup change on their own.
+    /// A new recorder status goes to its card; whether a backup finished,
+    /// which needs the cards read again.
+    fn follow_events(&mut self, cx: &App) -> bool {
+        let ancillary = &self.session.read(cx).ancillary;
+        let health = &ancillary["feedLoggerHealth"];
+        if *health != self.events.0 {
+            self.events.0 = health.clone();
+            self.raw.offline_probe = (!health.is_null()).then(|| health.clone());
+        }
+        let backup = &ancillary["profileBackupStatus"]["outcome"];
+        if *backup == self.events.1 {
+            return false;
+        }
+        self.events.1 = backup.clone();
+        true
     }
 
     /// `useToolsQuickAccessState`.
@@ -417,11 +442,15 @@ impl ToolsPage {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        let written = action.config_key();
         cx.spawn(async move |this, cx| {
             let result = status::set_enabled(backend, action, enabled).await;
             let _ = this.update(cx, |this, cx| {
                 match result {
                     Ok(()) => {
+                        if let Some(key) = written {
+                            revisions::config_written(key);
+                        }
                         revisions::bump(Topic::ToolsStatus, cx);
                         this.status_seen.mark();
                     }
@@ -458,7 +487,7 @@ impl Render for ToolsPage {
             if self.quick_seen.changed() {
                 self.refresh_quick_access(cx);
             }
-            let saved = self.status_seen.changed();
+            let saved = self.status_seen.changed() | self.follow_events(cx);
             let remounted = self
                 .last_render
                 .is_some_and(|last| now.duration_since(last) > REMOUNT_AFTER);

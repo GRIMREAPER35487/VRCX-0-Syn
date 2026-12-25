@@ -33,8 +33,8 @@ use vrcx_0_native_kit::components::{
     icon, kbd, spinner, spinner_sized, Button, ButtonSize, ButtonVariant,
 };
 use vrcx_0_native_kit::data_table::{
-    log_filter_entries, table_column_visibility_menu, Column, DataTable, DataTableState,
-    LogFilterCommands, Sort,
+    log_filter_entries, table_column_visibility_menu, Column, ColumnLabel, DataTable,
+    DataTableState, LogFilterCommands, Sort,
 };
 use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::dates::{day_key, format_date_filter, local_day_key, today, DateFilter};
@@ -239,7 +239,7 @@ impl FeedPage {
                 let _ = pg.update(cx, |page, cx| page.set_scope(ids, cx));
             });
         });
-        let columns = Self::columns(&session, cx);
+        let columns = Self::columns(&session);
         let table = cx.new(|_| {
             DataTableState::new(columns, Vec::new())
                 .page_size(20)
@@ -320,7 +320,7 @@ impl FeedPage {
     }
 
     /// `useFeedColumns`: the expander, date, user, type and detail.
-    fn columns(session: &Entity<Session>, cx: &App) -> Vec<Column<FeedRowOutput>> {
+    fn columns(session: &Entity<Session>) -> Vec<Column<FeedRowOutput>> {
         let created =
             |r: &FeedRowOutput| SharedString::from(r.created_at.clone().unwrap_or_default());
         let name_session = session.clone();
@@ -335,15 +335,19 @@ impl FeedPage {
             .fixed()
             .always_shown()
             .cell(|row, open, _, cx| expander(row, open, cx)),
-            Column::new("created_at", t("table.feed.date", cx), DATE_WIDTH, created).cell(
-                |row, _, _, _| {
-                    let id = format!("feed-t-{}", row_id(row));
-                    time_cell(id.into(), row, DateFilter::Short)
-                },
-            ),
+            Column::new(
+                "created_at",
+                ColumnLabel::Key("table.feed.date"),
+                DATE_WIDTH,
+                created,
+            )
+            .cell(|row, _, _, _| {
+                let id = format!("feed-t-{}", row_id(row));
+                time_cell(id.into(), row, DateFilter::Short)
+            }),
             Column::new(
                 "displayName",
-                t("table.feed.user", cx),
+                ColumnLabel::Key("table.feed.user"),
                 180.,
                 move |r: &FeedRowOutput| {
                     SharedString::from(r.display_name.clone().unwrap_or_default())
@@ -357,14 +361,14 @@ impl FeedPage {
             }),
             Column::new(
                 "type",
-                t("table.feed.type", cx),
+                ColumnLabel::Key("table.feed.type"),
                 150.,
                 |r: &FeedRowOutput| SharedString::from(r.r#type.clone().unwrap_or_default()),
             )
             .cell(|row, _, _, cx| type_cell(row.r#type.as_deref().unwrap_or(""), cx)),
             Column::new(
                 "detail",
-                t("table.feed.detail", cx),
+                ColumnLabel::Key("table.feed.detail"),
                 300.,
                 |r: &FeedRowOutput| {
                     let parts = [
@@ -423,7 +427,10 @@ impl FeedPage {
         let lists = self.user_lists(cx);
         match &self.loaded_for {
             None => self.reload(cx),
-            Some((user, _)) if *user != key.0 => self.reload(cx),
+            Some((user, _)) if *user != key.0 => {
+                self.clear_account_view(cx);
+                self.reload(cx);
+            }
             _ if lists != self.lists_for => self.reload(cx),
             Some((_, rev))
                 if *rev != key.1 && !self.search_mode() && self.load != Load::Running =>
@@ -435,6 +442,28 @@ impl FeedPage {
         self.refresh_candidates(cx);
         self.check_first_run_tip(cx);
         cx.notify();
+    }
+
+    /// Another account: its predecessor's search, scope, dates and tip are
+    /// dropped. The saved filters stay.
+    fn clear_account_view(&mut self, cx: &mut Context<Self>) {
+        self.scoped.clear();
+        self.draft.clear();
+        self.query.clear();
+        self.date_from.clear();
+        self.date_to.clear();
+        self.tip = false;
+        let search = self.search.clone();
+        cx.defer(move |cx| {
+            if let Some(window) = crate::platform::main_window::current(cx) {
+                let _ = window.update(cx, |_, window, cx| {
+                    search.update(cx, |s, cx| {
+                        s.set_selected(Vec::new(), window, cx);
+                        s.set_text("", window, cx);
+                    })
+                });
+            }
+        });
     }
 
     /// `feedTableFilters` and `VRCX_feedTableVIPFilter`, then the first
@@ -1004,7 +1033,7 @@ impl FeedPage {
         let selected: Vec<SharedString> = ids.into_iter().map(Into::into).collect();
         let search = self.search.clone();
         cx.defer(move |cx| {
-            if let Some(window) = cx.active_window() {
+            if let Some(window) = crate::platform::main_window::current(cx) {
                 let _ = window.update(cx, |_, window, cx| {
                     search.update(cx, |s, cx| {
                         if s.selected() != selected.as_slice() {
@@ -1035,7 +1064,7 @@ impl FeedPage {
     fn set_search_text(&self, text: String, cx: &mut Context<Self>) {
         let search = self.search.clone();
         cx.defer(move |cx| {
-            if let Some(window) = cx.active_window() {
+            if let Some(window) = crate::platform::main_window::current(cx) {
                 let _ = window.update(cx, |_, window, cx| {
                     search.update(cx, |s, cx| s.set_text(&text, window, cx))
                 });

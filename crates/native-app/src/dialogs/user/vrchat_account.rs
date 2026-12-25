@@ -126,6 +126,7 @@ impl VrchatAccountDialog {
         self.pending = true;
         cx.notify();
         let backend = self.session.read(cx).backend.clone();
+        let session = self.session.clone();
         let params = json!({ "contentFilters": next });
         cx.spawn(async move |this, cx| {
             let result = parts::call(backend, move |h| async move {
@@ -142,36 +143,37 @@ impl VrchatAccountDialog {
             })
             .await;
             cx.update(|cx| {
+                // The session and the toast do not wait on the dialog, which
+                // may be closed by now.
+                let filters = match result {
+                    Ok(profile) => {
+                        let server_filters = profile
+                            .get("contentFilters")
+                            .filter(|v| v.is_array())
+                            .cloned();
+                        if let Some(v) = server_filters.clone() {
+                            session.update(cx, |s, cx| {
+                                if let Some(user) = s.current_user.as_object_mut() {
+                                    user.insert("contentFilters".into(), v);
+                                }
+                                cx.notify();
+                            });
+                        }
+                        server_filters.map_or(next, |v| known_filters(Some(&v)))
+                    }
+                    Err(error) => {
+                        let title = error_text(
+                            &error,
+                            "dialog.user.vrchat_account.content_filters.update_failed",
+                            cx,
+                        );
+                        toast(ToastKind::Error, title, cx);
+                        previous
+                    }
+                };
                 let _ = this.update(cx, |d, cx| {
                     d.pending = false;
-                    match result {
-                        Ok(profile) => {
-                            let server_filters =
-                                profile.get("contentFilters").filter(|v| v.is_array());
-                            d.local_filters = Some(match server_filters {
-                                Some(v) => known_filters(Some(v)),
-                                None => next,
-                            });
-                            if let Some(v) = server_filters {
-                                let v = v.clone();
-                                d.session.update(cx, |s, cx| {
-                                    if let Some(user) = s.current_user.as_object_mut() {
-                                        user.insert("contentFilters".into(), v);
-                                    }
-                                    cx.notify();
-                                });
-                            }
-                        }
-                        Err(error) => {
-                            d.local_filters = Some(previous);
-                            let title = error_text(
-                                &error,
-                                "dialog.user.vrchat_account.content_filters.update_failed",
-                                cx,
-                            );
-                            toast(ToastKind::Error, title, cx);
-                        }
-                    }
+                    d.local_filters = Some(filters);
                     cx.notify();
                 });
             });

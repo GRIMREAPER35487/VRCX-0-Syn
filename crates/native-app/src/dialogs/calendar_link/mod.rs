@@ -205,6 +205,9 @@ impl CalendarLinkDialog {
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
+            if result.is_ok() {
+                cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::Groups, cx));
+            }
             let closed = this
                 .update(cx, |d, cx| {
                     d.busy = false;

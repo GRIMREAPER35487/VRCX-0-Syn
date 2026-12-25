@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, AnyElement, App, ClickEvent, Entity, FontWeight, SharedString, Window,
@@ -42,14 +43,40 @@ pub enum Pop {
     Missing,
 }
 
-/// `useInstancePopulation`'s results, by location: the friend count they
-/// were fetched at (`refreshKey`) and the answer.
+/// How long an answer is shown before the instance is asked again.
+const POPULATION_AGE: Duration = Duration::from_secs(60);
+/// The same after a failed fetch.
+const POPULATION_RETRY: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Copy)]
+struct Fetched {
+    /// The friend count asked at (`refreshKey`).
+    friend_count: usize,
+    pop: Pop,
+    /// When the fetch last started or settled.
+    at: Instant,
+    fetching: bool,
+    failed: bool,
+}
+
+/// Whether the entry still answers for `friend_count`.
+fn is_fresh(entry: &Fetched, friend_count: usize, age: Duration) -> bool {
+    let limit = if entry.failed {
+        POPULATION_RETRY
+    } else {
+        POPULATION_AGE
+    };
+    entry.fetching || (entry.friend_count == friend_count && age < limit)
+}
+
+/// `useInstancePopulation`'s results, by location.
 #[derive(Clone, Default)]
-pub struct Populations(Rc<RefCell<HashMap<String, (usize, Pop)>>>);
+pub struct Populations(Rc<RefCell<HashMap<String, Fetched>>>);
 
 impl Populations {
-    /// The location's population; the first call (and each change of the
-    /// friend count) fetches it through `instance_get`.
+    /// The location's population. The first read, a change of the friend
+    /// count and a read of an old answer fetch it through `instance_get`;
+    /// the last known answer stays on show meanwhile.
     pub fn get(
         &self,
         location: &str,
@@ -63,22 +90,28 @@ impl Populations {
             return Pop::Missing;
         }
         let previous = self.0.borrow().get(location).copied();
-        if let Some((count, pop)) = previous {
-            if count == friend_count {
-                return pop;
+        if let Some(entry) = previous {
+            if is_fresh(&entry, friend_count, entry.at.elapsed()) {
+                return entry.pop;
             }
         }
         let Some(backend) = session.read(cx).backend.clone() else {
             return Pop::Missing;
         };
-        // Keep the last answer on show while it refreshes.
-        let shown = match previous {
-            Some((_, pop @ Pop::Known(_))) => pop,
+        let shown = match previous.map(|e| e.pop) {
+            Some(pop @ Pop::Known(_)) => pop,
             _ => Pop::Loading,
         };
-        self.0
-            .borrow_mut()
-            .insert(location.to_string(), (friend_count, shown));
+        self.0.borrow_mut().insert(
+            location.to_string(),
+            Fetched {
+                friend_count,
+                pop: shown,
+                at: Instant::now(),
+                fetching: true,
+                failed: false,
+            },
+        );
         let (cache, key) = (self.0.clone(), location.to_string());
         let (world_id, instance_id) = (place.world_id, place.instance_id);
         cx.spawn(async move |cx| {
@@ -92,11 +125,23 @@ impl Populations {
                 })
                 .await
                 .flatten();
-            let pop = json
-                .as_ref()
-                .and_then(instance_counts)
-                .map_or(Pop::Missing, Pop::Known);
-            cache.borrow_mut().insert(key, (friend_count, pop));
+            let answer = json.as_ref().and_then(instance_counts);
+            let pop = match answer {
+                Some(population) => Pop::Known(population),
+                // A failed refresh keeps the last count until the retry.
+                None if matches!(shown, Pop::Known(_)) => shown,
+                None => Pop::Missing,
+            };
+            cache.borrow_mut().insert(
+                key,
+                Fetched {
+                    friend_count,
+                    pop,
+                    at: Instant::now(),
+                    fetching: false,
+                    failed: answer.is_none(),
+                },
+            );
             cx.update(|cx| notify(cx));
         })
         .detach();
@@ -716,6 +761,24 @@ pub fn world_section(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn populations_age_out() {
+        let mut entry = Fetched {
+            friend_count: 2,
+            pop: Pop::Missing,
+            at: Instant::now(),
+            fetching: false,
+            failed: false,
+        };
+        assert!(is_fresh(&entry, 2, Duration::from_secs(30)));
+        assert!(!is_fresh(&entry, 3, Duration::ZERO));
+        assert!(!is_fresh(&entry, 2, POPULATION_AGE));
+        entry.failed = true;
+        assert!(!is_fresh(&entry, 2, Duration::from_secs(30)));
+        entry.fetching = true;
+        assert!(is_fresh(&entry, 3, POPULATION_AGE));
+    }
 
     #[test]
     fn chip_columns_fill_the_width() {

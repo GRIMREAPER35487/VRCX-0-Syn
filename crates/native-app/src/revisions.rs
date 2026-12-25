@@ -2,11 +2,13 @@
 //! when they are mounted; the native ones stay alive, so whatever changes
 //! shared data bumps its [`Topic`] and every view that keeps a copy checks
 //! its [`Seen`] when it is drawn. [`ConfigSeen`] does the same for saved
-//! settings that several views read (a page and its dashboard panel).
+//! settings that several views read (a page and its dashboard panel), and
+//! [`Visit`] tells a page that it was opened again.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use gpui::App;
 use vrcx_0_contracts::resolve_config_key;
@@ -34,11 +36,26 @@ pub enum Topic {
     LlmEndpoints,
     /// What the Tools page's status cards show.
     ToolsStatus,
-    /// The gallery's uploaded images.
+    /// The uploaded images: gallery, icons, emoji, stickers and prints.
     Gallery,
+    /// A group's own data or your place in it: joined, left, edited, roles,
+    /// posts, galleries, events.
+    Groups,
+    /// The saved (local) groups and their collections.
+    SavedGroups,
+    /// Memos on worlds and avatars, and world ratings.
+    EntityMemos,
+    /// Your inventory: consumed, renamed, equipped.
+    Inventory,
+    /// The invite message templates.
+    InviteMessages,
+    /// The mutual friends graph's snapshot.
+    MutualGraph,
+    /// The screenshot library: files, favorites, metadata.
+    Screenshots,
 }
 
-const TOPICS: usize = Topic::Gallery as usize + 1;
+const TOPICS: usize = Topic::Screenshots as usize + 1;
 
 static TOPIC_REVISIONS: [AtomicU64; TOPICS] = [const { AtomicU64::new(0) }; TOPICS];
 
@@ -80,6 +97,71 @@ impl Seen {
     /// The view already shows the current state (it made the change).
     pub fn mark(&mut self) {
         self.revision = topic_revision(self.topic);
+    }
+}
+
+/// How many times the routed page changed.
+static ROUTE_VISITS: AtomicU64 = AtomicU64::new(0);
+
+/// The shell opened another page (it calls this right before drawing it).
+pub fn route_changed() {
+    ROUTE_VISITS.fetch_add(1, Ordering::AcqRel);
+}
+
+/// Whether a routed page was opened again. The web loads a page's data each
+/// time it is mounted; the native pages live as long as the window, so one
+/// that shows data VRChat (or another program) can change asks this in
+/// `render` and loads again.
+#[derive(Debug)]
+pub struct Visit {
+    visit: Option<u64>,
+    loaded: Instant,
+    min_age: Duration,
+}
+
+impl Visit {
+    /// `min_age`: how old the data must be to load again.
+    pub fn new(min_age: Duration) -> Self {
+        Self {
+            visit: None,
+            loaded: Instant::now(),
+            min_age,
+        }
+    }
+
+    /// [`Self::new`] for a page that loads when it is built, which is at
+    /// startup: its first open can already find old data.
+    pub fn preloaded(min_age: Duration) -> Self {
+        Self {
+            visit: Some(ROUTE_VISITS.load(Ordering::Acquire)),
+            ..Self::new(min_age)
+        }
+    }
+
+    /// Whether the page was left and opened again since the last call, with
+    /// data at least `min_age` old. Call it from the routed page's `render`
+    /// only (a page is not drawn while another one is open).
+    pub fn reopened(&mut self) -> bool {
+        self.reopened_at(ROUTE_VISITS.load(Ordering::Acquire), Instant::now())
+    }
+
+    fn reopened_at(&mut self, visit: u64, now: Instant) -> bool {
+        let before = self.visit.replace(visit);
+        if before.is_none() {
+            // The first open: the page loads by itself.
+            self.loaded = now;
+            return false;
+        }
+        if before == Some(visit) || now.duration_since(self.loaded) < self.min_age {
+            return false;
+        }
+        self.loaded = now;
+        true
+    }
+
+    /// The page loaded its data for another reason.
+    pub fn mark(&mut self) {
+        self.loaded = Instant::now();
     }
 }
 
@@ -165,6 +247,26 @@ mod tests {
         config_written("revisions_test_b");
         assert!(page.changed());
         assert!(!panel.changed());
+    }
+
+    #[test]
+    fn a_page_reloads_when_opened_again_with_old_data() {
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut page = Visit::new(Duration::from_secs(30));
+        assert!(!page.reopened_at(1, at(0)), "the first open");
+        assert!(!page.reopened_at(1, at(100)), "still open");
+        assert!(page.reopened_at(3, at(101)), "opened again");
+        assert!(!page.reopened_at(3, at(102)));
+        assert!(!page.reopened_at(5, at(110)), "still fresh");
+        assert!(page.reopened_at(7, at(140)));
+
+        let mut built_at_startup = Visit {
+            visit: Some(0),
+            loaded: start,
+            min_age: Duration::from_secs(30),
+        };
+        assert!(built_at_startup.reopened_at(1, at(300)));
     }
 
     #[test]

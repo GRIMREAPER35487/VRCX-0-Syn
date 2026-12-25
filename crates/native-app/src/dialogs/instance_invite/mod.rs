@@ -106,6 +106,9 @@ struct InviteDialog {
     /// `gameState.currentLocationPlayerIds`, with the location they are for.
     players: Vec<String>,
     players_for: String,
+    /// The last game log line and request those were read for.
+    players_log_ms: f64,
+    players_request: u64,
     query: Entity<InputState>,
     highlighted: Option<usize>,
     /// The chips and search field, scrolled to the field as it is used.
@@ -132,7 +135,9 @@ impl InviteDialog {
         let watch = cx.observe(&session, |this, _, cx| {
             let dialog = cx.entity();
             let wanted = this.live_location(cx);
-            if wanted != this.players_for {
+            // Joins and leaves arrive as new game log lines.
+            let log_ms = this.session.read(cx).status.last_game_log_ms;
+            if wanted != this.players_for || (!wanted.is_empty() && log_ms != this.players_log_ms) {
                 Self::load_players(&dialog, cx);
             }
             cx.notify();
@@ -146,6 +151,8 @@ impl InviteDialog {
             world_name,
             players: Vec::new(),
             players_for: String::new(),
+            players_log_ms: 0.,
+            players_request: 0,
             query,
             highlighted: None,
             chips_scroll: ScrollHandle::new(),
@@ -216,7 +223,13 @@ impl InviteDialog {
             let d = this.read(cx);
             (d.session.clone(), d.live_location(cx))
         };
-        this.update(cx, |d, _| d.players_for = location.clone());
+        let log_ms = session.read(cx).status.last_game_log_ms;
+        let request = this.update(cx, |d, _| {
+            d.players_for = location.clone();
+            d.players_log_ms = log_ms;
+            d.players_request += 1;
+            d.players_request
+        });
         if location.is_empty() {
             this.update(cx, |d, cx| {
                 d.players.clear();
@@ -242,7 +255,7 @@ impl InviteDialog {
             if let Some(ids) = ids {
                 cx.update(|cx| {
                     this.update(cx, |d, cx| {
-                        if d.players_for == location {
+                        if d.players_for == location && d.players_request == request {
                             d.players = ids;
                             cx.notify();
                         }

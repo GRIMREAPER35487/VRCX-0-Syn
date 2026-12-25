@@ -31,7 +31,7 @@ use vrcx_0_native_kit::components::{spinner_sized, Button, ButtonSize, ButtonVar
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::hint_tooltip;
-use vrcx_0_native_kit::page::{empty_state, page_body, page_scaffold, toolbar_search_state};
+use vrcx_0_native_kit::page::{empty_state, page_body, page_scaffold};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
@@ -43,7 +43,7 @@ use self::helpers::{
     SEARCH_DEBOUNCE_MS, TAIL_LIMIT,
 };
 use crate::entity::actions;
-use crate::revisions::ConfigSeen;
+use crate::revisions::{ConfigSeen, Visit};
 use crate::session::Session;
 
 /// How long a page may go unpainted before the follow tick treats it as
@@ -142,13 +142,18 @@ pub struct VrchatLogPage {
     list: ListState,
     /// The saved viewer state, which the other log view writes too.
     saved_seen: ConfigSeen,
+    /// VRChat writes new files; a paused viewer lists them when opened again.
+    visit: Visit,
     _subs: Vec<Subscription>,
 }
 
 impl VrchatLogPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = t("view.tools.vrchat_log.search_placeholder", cx);
-        let search = toolbar_search_state(Some(placeholder.as_ref()), window, cx);
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "view.tools.vrchat_log.search_placeholder",
+            window,
+            cx,
+        );
         let status = current_host_capabilities().vrchat_path_discovery;
         let subs = vec![
             cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
@@ -196,6 +201,7 @@ impl VrchatLogPage {
             last_paint: Instant::now(),
             list: ListState::new(0, gpui::ListAlignment::Top, px(LOG_ROW_HEIGHT * 18.)),
             saved_seen: ConfigSeen::new(&[PREFS_KEY]),
+            visit: Visit::new(Duration::from_secs(60)),
             _subs: subs,
         };
         page.spawn_follow_loop(cx);
@@ -994,6 +1000,9 @@ impl Render for VrchatLogPage {
             self.started = false;
         }
         self.start(window, cx);
+        if self.visit.reopened() && self.prefs_loaded && !self.is_files_loading {
+            self.load_files(self.selected_file.clone(), FilesMode::Fallback, cx);
+        }
         let header = self.header(cx);
 
         if !self.path_available {

@@ -56,6 +56,17 @@ pub enum ToggleAction {
     ProfileBackup,
 }
 
+impl ToggleAction {
+    /// The config key the toggle writes past the session, if any.
+    pub fn config_key(&self) -> Option<&'static str> {
+        match self {
+            Self::PresenceRule { kind, .. } => Some(kind.config_key()),
+            Self::InviteRequests => Some("autoAcceptInviteRequests"),
+            Self::AppLauncher | Self::AppLauncherEntry(_) | Self::ProfileBackup => None,
+        }
+    }
+}
+
 /// `ToolStatusSummary['toggle']`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Toggle {

@@ -96,6 +96,8 @@ pub(super) struct MembersState {
     staff_request: u64,
     staff_parts: Vec<Option<Vec<Value>>>,
     staff_pending: usize,
+    /// The roles the staff rows were read for.
+    staff_ids: Vec<String>,
     /// `query`, `searchRows`, `searchStatus`, `searchError`.
     query: String,
     search_rows: Vec<Value>,
@@ -454,14 +456,29 @@ fn load_more(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
     cx.notify();
 }
 
+/// The staff roles [`load_staff`] reads.
+fn staff_fetch_ids(group: Option<&Value>) -> Vec<String> {
+    staff_role_ids(group)
+        .into_iter()
+        .take(STAFF_ROLE_FETCH_LIMIT)
+        .collect()
+}
+
+/// The group record arrived or changed: a list already started reads the
+/// staff again when the staff roles differ from the ones it read (a seed
+/// has no roles).
+pub(super) fn sync_staff(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
+    if d.members.started && staff_fetch_ids(d.group.as_ref()) != d.members.staff_ids {
+        load_staff(d, cx);
+    }
+}
+
 /// `loadStaff`: the first page of each staff role (up to four).
 fn load_staff(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
     d.members.staff_request += 1;
     let request = d.members.staff_request;
-    let ids: Vec<String> = staff_role_ids(d.group.as_ref())
-        .into_iter()
-        .take(STAFF_ROLE_FETCH_LIMIT)
-        .collect();
+    let ids = staff_fetch_ids(d.group.as_ref());
+    d.members.staff_ids = ids.clone();
     if ids.is_empty() {
         d.members.staff_rows.clear();
         d.members.revision += 1;
@@ -482,7 +499,8 @@ fn load_staff(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
                 }
                 m.staff_parts[index] = result.ok();
                 m.staff_pending = m.staff_pending.saturating_sub(1);
-                if m.staff_pending == 0 {
+                // Every role failing keeps the rows shown.
+                if m.staff_pending == 0 && m.staff_parts.iter().any(Option::is_some) {
                     let mut merged: Vec<Value> = Vec::new();
                     for part in m.staff_parts.iter().flatten() {
                         merged = owned_unique(&merged, part.clone());
@@ -511,12 +529,71 @@ pub(super) fn roles_changed(d: &mut GroupDialog) {
 /// After the group reload that follows a role change: a list already loaded
 /// reads its rows, role buckets and search again.
 pub(super) fn reload_after_role_change(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
-    if !std::mem::take(&mut d.members.roles_changed) || !d.members.started {
+    if std::mem::take(&mut d.members.roles_changed) {
+        reload_loaded(d, cx);
+    }
+}
+
+/// How many pages cover the rows loaded so far.
+fn pages_loaded(offset: usize) -> usize {
+    offset.div_ceil(PAGE_SIZE).clamp(1, MAX_PAGES)
+}
+
+/// A list already started reads its rows, role buckets and search again,
+/// keeping what it shows until the replies arrive.
+pub(super) fn reload_loaded(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
+    if !d.members.started {
         return;
     }
-    refresh(d, cx);
+    load_staff(d, cx);
+    reload_pages(d, cx);
     let query = std::mem::take(&mut d.members.query);
     set_query(d, query, cx);
+}
+
+/// Reads the loaded pages again; a failure keeps the rows.
+fn reload_pages(d: &mut GroupDialog, cx: &mut Context<GroupDialog>) {
+    if d.members.status != Status::Ready {
+        load_first_page(d, cx);
+        return;
+    }
+    d.members.request += 1;
+    let request = d.members.request;
+    d.members.loading_more = false;
+    let pages = pages_loaded(d.members.offset);
+    let id = d.group_id.clone();
+    d.run(
+        cx,
+        move |h| async move {
+            let mut rows: Vec<Value> = Vec::new();
+            let mut offset = 0;
+            let mut has_more = false;
+            for page in 0..pages {
+                let next =
+                    fetch_page(h.clone(), id.clone(), page * PAGE_SIZE, String::new()).await?;
+                offset += next.len();
+                has_more = next.len() >= PAGE_SIZE;
+                rows = owned_unique(&rows, next);
+                if !has_more {
+                    break;
+                }
+            }
+            Ok::<_, String>((rows, offset, has_more))
+        },
+        move |d, result: Result<(Vec<Value>, usize, bool), String>, cx| {
+            if d.members.request != request {
+                return;
+            }
+            if let Ok((rows, offset, has_more)) = result {
+                let m = &mut d.members;
+                m.rows = rows;
+                m.offset = offset;
+                m.has_more = has_more;
+                m.revision += 1;
+                cx.notify();
+            }
+        },
+    );
 }
 
 /// `setQuery`, with the search effect: a request after `SEARCH_DEBOUNCE`.
@@ -1553,6 +1630,14 @@ mod tests {
             measured[row]
         });
         rows
+    }
+
+    #[test]
+    fn a_reload_reads_the_pages_loaded_so_far() {
+        assert_eq!(pages_loaded(0), 1);
+        assert_eq!(pages_loaded(PAGE_SIZE), 1);
+        assert_eq!(pages_loaded(PAGE_SIZE + 1), 2);
+        assert_eq!(pages_loaded(usize::MAX / 2), MAX_PAGES);
     }
 
     #[test]

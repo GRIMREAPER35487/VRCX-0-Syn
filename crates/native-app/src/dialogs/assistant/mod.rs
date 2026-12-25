@@ -49,6 +49,7 @@ use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use super::host;
 use super::settings_llm_endpoints::assistant_call;
 use crate::entity::actions::{toast, EntityActions};
+use crate::revisions::Topic;
 use crate::session::Session;
 use composer::MentionQuery;
 use logic::{effective_reasoning_effort, model_reasoning, show_reasoning_effort};
@@ -171,6 +172,8 @@ pub struct AssistantDialog {
     last_event: Instant,
     resynced: bool,
     generation: u64,
+    /// The account the chats were read for.
+    user: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -225,6 +228,16 @@ fn selection_of(session: &Value) -> Selection {
     }
 }
 
+/// The data a tool that writes changed. Favorites and the chatbox report
+/// their own changes.
+fn topic_written_by(tool: &str) -> Option<Topic> {
+    match tool {
+        "set_friend_note" => Some(Topic::Notes),
+        "update_my_avatar" => Some(Topic::Avatars),
+        _ => None,
+    }
+}
+
 /// A session read back from the runtime, as the JSON the TS bindings give.
 type Loaded = (LoadedSession, Selection);
 
@@ -275,7 +288,9 @@ impl AssistantDialog {
                 }
             }),
         ];
+        let user = session.read(cx).user_id.to_string();
         let mut dialog = Self {
+            user,
             session,
             store: Store::default(),
             endpoints: Vec::new(),
@@ -363,6 +378,31 @@ impl AssistantDialog {
             if alive.is_err() {
                 break;
             }
+        })
+        .detach();
+    }
+
+    /// The default runtime, read again once no chat is open.
+    fn apply_default_runtime(&mut self, cx: &mut Context<Self>) {
+        let backend = self.session.read(cx).backend.clone();
+        cx.spawn(async move |this, cx| {
+            let result = assistant_call(backend, |a| async move {
+                a.runtime_status()
+                    .map(|s| s.last_selection)
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                if let (Ok(last), true) = (result, this.store.active.is_none()) {
+                    this.selection = Selection {
+                        endpoint_id: last.endpoint_id,
+                        model: last.model,
+                        mode: last.playbook_mode,
+                    };
+                    this.check_health(cx);
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -549,13 +589,15 @@ impl AssistantDialog {
             self.store.evict(&previous);
         }
         self.store.set_active(Some(id.clone()));
+        self.resynced = false;
         self.sync_list(true, cx);
         self.fetch_session(id, true, window, cx);
         cx.notify();
     }
 
     /// `appAssistantGetSession`: hydrates the chat when it has no messages
-    /// yet (`force`: anyway) and takes its runtime selection.
+    /// yet (`hydrate`) and takes its runtime selection. A resync replaces the
+    /// messages too, unless an event arrived while it was reading.
     fn fetch_session(
         &mut self,
         id: String,
@@ -564,6 +606,8 @@ impl AssistantDialog {
         cx: &mut Context<Self>,
     ) {
         let backend = self.session.read(cx).backend.clone();
+        let asked = Instant::now();
+        let resync = self.resynced;
         cx.spawn_in(window, async move |this, cx| {
             let wanted = id.clone();
             let result = assistant_call(backend, move |a| async move {
@@ -578,7 +622,8 @@ impl AssistantDialog {
                 if this.store.active.as_deref() != Some(id.as_str()) {
                     return;
                 }
-                if hydrate && !this.store.messages.contains_key(&id) {
+                let quiet = resync && this.last_event <= asked;
+                if hydrate && (quiet || !this.store.messages.contains_key(&id)) {
                     this.store.hydrate(&loaded);
                     let running = loaded
                         .active_turn
@@ -586,7 +631,6 @@ impl AssistantDialog {
                         .is_some_and(|t| t.status == "running");
                     this.store.mark_busy(&id, running);
                     this.last_event = Instant::now();
-                    this.resynced = false;
                 }
                 this.selection = selection;
                 this.check_health(cx);
@@ -708,6 +752,8 @@ impl AssistantDialog {
         self.store.remove(&id);
         if was_active {
             self.sync_list(true, cx);
+            // The next message starts a chat with the default runtime.
+            self.apply_default_runtime(cx);
         }
         cx.notify();
         let undone = Arc::new(AtomicBool::new(false));
@@ -1027,6 +1073,17 @@ impl AssistantDialog {
             return;
         }
         let user = self.session.read(cx).user_id.to_string();
+        if self.user != user {
+            // Chats belong to the account that wrote them.
+            self.user = user.clone();
+            self.store = Store::default();
+            self.mentions.clear();
+            self.draft = None;
+            self.sync_list(true, cx);
+            self.refresh_sessions(window, cx);
+            self.apply_default_runtime(cx);
+            cx.notify();
+        }
         let mut changed = false;
         let mut finished = false;
         for (name, payload) in events {
@@ -1041,7 +1098,17 @@ impl AssistantDialog {
             if event.session_id() == self.store.active.as_deref().unwrap_or("") {
                 self.last_event = Instant::now();
             }
+            let written = match &event {
+                ChatEvent::ToolResult(e) if e.ok && !e.denied => self
+                    .store
+                    .tool_name(&e.session_id, &e.tool_call_id)
+                    .and_then(topic_written_by),
+                _ => None,
+            };
             self.store.apply(event);
+            if let Some(topic) = written {
+                crate::revisions::bump(topic, cx);
+            }
             changed = true;
         }
         if changed {
@@ -1050,12 +1117,19 @@ impl AssistantDialog {
                 self.refresh_sessions(window, cx);
             }
             cx.notify();
-        } else if self.busy() && !self.resynced && self.last_event.elapsed() > STALE_AFTER {
+        } else if self.busy()
+            && !self.resynced
+            && self.last_event.elapsed() > STALE_AFTER
+            && !self
+                .store
+                .active
+                .as_deref()
+                .is_some_and(|id| self.store.awaiting_user(id))
+        {
             // No event for a while on a busy turn: the runtime may have
             // finished while the events were not being read.
             self.resynced = true;
             if let Some(id) = self.store.active.clone() {
-                self.store.messages.remove(&id);
                 self.fetch_session(id, true, window, cx);
             }
         }

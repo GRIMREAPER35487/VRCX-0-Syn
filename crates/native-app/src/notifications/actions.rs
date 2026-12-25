@@ -33,6 +33,7 @@ use crate::entity::actions::{self as entity_actions, toast, AvatarTarget, WorldT
 use crate::entity::friend_actions;
 use crate::entity::json::is_vrc_plus;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 use crate::roster::Place;
 
 /// `UPLOAD_TIMEOUT_MS` of `withUploadTimeout`.
@@ -362,6 +363,7 @@ impl NotificationsPage {
                     if output.status == SocialFriendRequestNotificationAcceptStatus::NotFound {
                         return;
                     }
+                    revisions::bump(Topic::FriendLog, cx);
                     let local_failed = output.outcome.is_some_and(|o| {
                         o.status == SocialFriendMutationStatus::RemoteOkLocalFailed
                     });
@@ -457,6 +459,8 @@ impl NotificationsPage {
             response_type: field(response, "type"),
             response_data: RawJson(data),
         };
+        // A group's invite or request: answering it can change your place.
+        let of_group = row.r#type.starts_with("group.");
         self.exclusive(
             &row.id,
             move |h| async move {
@@ -467,12 +471,15 @@ impl NotificationsPage {
                     .map_err(|e| e.to_string())?;
                 unwrap_outcome(outcome)
             },
-            |page, result, cx| {
+            move |page, result, cx| {
                 // `await reload()` on both paths.
                 page.reload(cx);
                 match or_stopped(result) {
                     Ok(()) => {
                         super::notify_changed(&page.session, cx);
+                        if of_group {
+                            revisions::bump(Topic::Groups, cx);
+                        }
                         toast(
                             ToastKind::Success,
                             t("view.notification.success.notification_response_sent", cx),

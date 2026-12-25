@@ -7,14 +7,14 @@ use std::rc::Rc;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
-    Window,
+    div, prelude::*, AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::data_table::{
-    log_filter_entries, Column, DataTable, DataTableState, LogFilterCommands, LogFilterTarget,
+    log_filter_entries, Column, ColumnLabel, DataTable, DataTableState, LogFilterCommands,
+    LogFilterTarget,
 };
 use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::dates::{to_iso_range_end, to_iso_range_start, DateFilter};
@@ -100,16 +100,27 @@ impl LogsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = t_with(
-            "dialog.group.dynamic.search_value",
-            &[(
-                "value",
-                t("dialog.group_member_moderation.logs", cx).to_lowercase(),
-            )],
+        let placeholder = |cx: &gpui::App| {
+            t_with(
+                "dialog.group.dynamic.search_value",
+                &[(
+                    "value",
+                    t("dialog.group_member_moderation.logs", cx).to_lowercase(),
+                )],
+                cx,
+            )
+        };
+        let search = vrcx_0_native_kit::input::input_state(&placeholder(cx), "", window, cx);
+        vrcx_0_native_kit::i18n::on_locale_change(
+            window,
             cx,
+            move |logs: &mut Self, window, cx| {
+                let text = placeholder(cx);
+                logs.search
+                    .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+            },
         );
-        let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
-        let columns = Self::columns(&session, cx);
+        let columns = Self::columns(&session);
         let table = cx.new(|_| {
             DataTableState::new(columns, Vec::new()).same_row(|a: &Value, b: &Value| {
                 a.get("id").is_some_and(|id| Some(id) == b.get("id"))
@@ -190,12 +201,12 @@ impl LogsPanel {
 
     // ----------------------------------------------------------- Columns
 
-    fn columns(session: &Entity<Session>, cx: &App) -> Vec<Column<Value>> {
+    fn columns(session: &Entity<Session>) -> Vec<Column<Value>> {
         let session = session.clone();
         vec![
             Column::new(
                 "created",
-                t("dialog.group_member_moderation.created_at", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.created_at"),
                 180.,
                 |r: &Value| SharedString::from(field(r, "created_at").to_string()),
             )
@@ -228,7 +239,7 @@ impl LogsPanel {
             }),
             Column::new(
                 "type",
-                t("dialog.group_member_moderation.type", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.type"),
                 190.,
                 |r: &Value| SharedString::from(field(r, "eventType").to_string()),
             )
@@ -247,7 +258,7 @@ impl LogsPanel {
             }),
             Column::new(
                 "actor",
-                t("dialog.group_member_moderation.display_name", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.display_name"),
                 180.,
                 |r: &Value| {
                     let name = r
@@ -289,7 +300,7 @@ impl LogsPanel {
             }),
             Column::new(
                 "description",
-                t("dialog.group_member_moderation.description", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.description"),
                 320.,
                 |r: &Value| SharedString::from(field(r, "description").to_string()),
             )
@@ -322,7 +333,7 @@ impl LogsPanel {
             }),
             Column::new(
                 "data",
-                t("dialog.group_member_moderation.data", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.data"),
                 320.,
                 |r: &Value| SharedString::from(format_log_data(r.get("data"))),
             )
@@ -407,6 +418,11 @@ impl LogsPanel {
             .detach();
         }
         let filters = self.filters();
+        // Only the reload token moved: the rows shown are still right.
+        let reloading = self
+            .loaded
+            .as_ref()
+            .is_some_and(|(loaded, _)| *loaded == filters);
         let key = (filters.clone(), self.reload);
         if self.loaded.as_ref() == Some(&key) {
             return;
@@ -429,6 +445,7 @@ impl LogsPanel {
                 panel.loading = false;
                 match result {
                     Ok(rows) => panel.rows = rows,
+                    Err(_) if reloading && !panel.rows.is_empty() => {}
                     Err(message) => {
                         panel.error = if message.is_empty() {
                             t_with(
@@ -494,6 +511,16 @@ impl LogsPanel {
             });
         })
         .detach();
+    }
+
+    /// The group's staff roles changed.
+    pub fn set_staff(&mut self, role_ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.staff_role_ids != role_ids {
+            self.staff_role_ids = role_ids;
+            if self.active {
+                self.load_moderators(cx);
+            }
+        }
     }
 
     /// The reload token: refetch with the same filters.

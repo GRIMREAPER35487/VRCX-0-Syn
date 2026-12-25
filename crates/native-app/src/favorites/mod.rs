@@ -33,12 +33,11 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_core::FavoriteEntityKind;
 use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::page::{page_scaffold, toolbar_search_state};
 use vrcx_0_native_kit::panels::{ResizablePanelGroup, ResizableState};
 use vrcx_0_native_kit::sortable::{Axis, SortableState, Strategy};
 
-use crate::revisions::{ConfigSeen, Seen, Topic};
+use crate::revisions::{ConfigSeen, Seen, Topic, Visit};
 use crate::session::Session;
 use data::{Ctx, FavData, View};
 use density::Density;
@@ -116,6 +115,16 @@ pub(crate) enum LoadStatus {
     Error(String),
 }
 
+/// The avatar the signed-in user wears.
+fn current_avatar(session: &Session) -> String {
+    session
+        .current_user
+        .get("currentAvatar")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
 pub struct FavoritesPage {
     pub(crate) session: Entity<Session>,
     pub(crate) kind: Kind,
@@ -180,6 +189,13 @@ pub struct FavoritesPage {
     order_seen: ConfigSeen,
     /// Your worlds edited or deleted.
     worlds_seen: Seen,
+    /// Your avatars edited or deleted, or the history cleared elsewhere.
+    avatars_seen: Seen,
+    visit: Visit,
+    /// The avatar the history was last read for.
+    history_avatar: String,
+    /// The delayed history read after wearing another avatar.
+    history_delay: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -192,7 +208,21 @@ impl FavoritesPage {
     ) -> Self {
         let placeholder = data::page_config(kind, &|key| t(key, cx).to_string()).search_placeholder;
         let search = toolbar_search_state(Some(&placeholder), window, cx);
-        let new_group = input_state(&t("view.favorite.worlds.new_group", cx), "", window, cx);
+        vrcx_0_native_kit::i18n::on_locale_change(
+            window,
+            cx,
+            move |page: &mut Self, window, cx| {
+                let text =
+                    data::page_config(kind, &|key| t(key, cx).to_string()).search_placeholder;
+                page.search
+                    .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+            },
+        );
+        let new_group = vrcx_0_native_kit::input::localized_input_state(
+            "view.favorite.worlds.new_group",
+            window,
+            cx,
+        );
         let density = DENSITY.lock().ok().and_then(|d| d[kind_slot(kind)]);
         let this = cx.weak_entity();
         let drag_this = this.clone();
@@ -219,6 +249,7 @@ impl FavoritesPage {
         let roster_revision = session.read(cx).roster_revision;
         let favorites_revision = session.read(cx).favorites_revision;
         let history_user = session.read(cx).user_id.clone();
+        let history_avatar = current_avatar(session.read(cx));
         let subscriptions = vec![
             cx.subscribe_in(
                 &search,
@@ -248,6 +279,7 @@ impl FavoritesPage {
                     page.history_user = user;
                     page.reset_history(cx);
                 }
+                page.follow_current_avatar(cx);
                 // `handleFavoritesChangedEvent`: another surface changed them.
                 let favorites = session.read(cx).favorites_revision;
                 if favorites != page.favorites_revision {
@@ -316,6 +348,10 @@ impl FavoritesPage {
             ]),
             order_seen: ConfigSeen::default().storage(ORDER_REVISION_KEY),
             worlds_seen: Seen::new(Topic::Worlds),
+            avatars_seen: Seen::new(Topic::Avatars),
+            visit: Visit::preloaded(std::time::Duration::from_secs(60)),
+            history_avatar,
+            history_delay: None,
             _subscriptions: subscriptions,
         };
         page.load_preferences(cx);
@@ -331,6 +367,31 @@ impl FavoritesPage {
         if self.kind == Kind::Avatar && !self.history_user.is_empty() {
             self.load_history(cx);
         }
+    }
+
+    /// Wearing another avatar adds to the history: read it again, a moment
+    /// later so the entry is written.
+    fn follow_current_avatar(&mut self, cx: &mut Context<Self>) {
+        let avatar = current_avatar(self.session.read(cx));
+        if avatar == self.history_avatar {
+            return;
+        }
+        self.history_avatar = avatar;
+        if self.kind != Kind::Avatar {
+            return;
+        }
+        self.history_delay = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |page, cx| page.reload_history(cx));
+        }));
+    }
+
+    /// Reads the history again, dropping a load that may predate the change.
+    fn reload_history(&mut self, cx: &mut Context<Self>) {
+        self.drop_history_loads();
+        self.load_history(cx);
     }
 
     /// Makes an in-flight history load's reply stale.
@@ -572,8 +633,18 @@ impl Render for FavoritesPage {
             self.load_local(cx);
             self.load_custom_order(cx);
         }
-        if self.worlds_seen.changed() && self.kind == Kind::World {
-            self.request_details(cx);
+        // All asked every draw, so no change is kept for later.
+        let worlds = self.worlds_seen.changed();
+        let avatars = self.avatars_seen.changed();
+        let reopened = self.visit.reopened();
+        if (worlds && self.kind == Kind::World)
+            || (avatars && self.kind == Kind::Avatar)
+            || (reopened && self.kind != Kind::Friend)
+        {
+            self.refresh_details(cx);
+        }
+        if (avatars || reopened) && self.kind == Kind::Avatar {
+            self.reload_history(cx);
         }
         if let Some(density) = DENSITY.lock().ok().and_then(|d| d[kind_slot(self.kind)]) {
             self.density = density;

@@ -20,7 +20,7 @@ use gpui_component::input::{
 use gpui_component::Sizable as _;
 
 use crate::components::{icon, text_sm, Button, ButtonSize, ButtonVariant, Ring};
-use crate::i18n::t;
+use crate::i18n::{on_locale_change, t};
 use crate::overlay::ring_shadow_md;
 use crate::theme::{radius_lg, radius_md, theme};
 
@@ -37,6 +37,23 @@ pub fn input_state(
         InputState::new(window, cx)
             .placeholder(placeholder)
             .default_value(value)
+    })
+}
+
+/// State for an empty one-line field whose placeholder is the translation
+/// of `placeholder_key`, also after the app's language changes.
+pub fn localized_input_state(
+    placeholder_key: &'static str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<InputState> {
+    let placeholder = t(placeholder_key, cx);
+    cx.new(|cx| {
+        on_locale_change(window, cx, move |state: &mut InputState, window, cx| {
+            let placeholder = t(placeholder_key, cx);
+            state.set_placeholder(placeholder, window, cx);
+        });
+        InputState::new(window, cx).placeholder(placeholder)
     })
 }
 

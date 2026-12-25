@@ -1,10 +1,11 @@
 //! World and group names for locations (`useLocationMetadata`'s world
 //! profile and `groupProfileQueryOptions`): fetched once each through the
 //! backend's caches, then kept for the session, unless a rename replaces one
-//! or the request failed and is due again.
+//! or the request failed and is due again. A world's thumbnail is read again
+//! after its profile is set anew.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -39,11 +40,25 @@ enum Kind {
     WorldThumb,
 }
 
-/// Cheap to clone (shared): the lookups, and when the failed ones failed.
+/// Whether a drawn thumbnail has to be asked for: never read, or read before
+/// the world changed, or its failed request is due again.
+fn thumb_due(entry: Option<&Lookup>, stale: bool, retry: bool) -> bool {
+    match entry {
+        None => true,
+        Some(Lookup::Pending) => false,
+        Some(Lookup::Known(_)) => stale,
+        Some(Lookup::Missing) => stale || retry,
+    }
+}
+
+/// Cheap to clone (shared): the lookups, when the failed ones failed, how
+/// many names were replaced and the worlds whose thumbnail may be old.
 #[derive(Clone, Default)]
 pub struct Names(
     Rc<RefCell<HashMap<Key, Lookup>>>,
     Rc<RefCell<HashMap<Key, Instant>>>,
+    Rc<Cell<usize>>,
+    Rc<RefCell<HashSet<String>>>,
 );
 
 impl Names {
@@ -66,11 +81,22 @@ impl Names {
         cx: &mut App,
     ) -> Option<String> {
         let _ = self.lookup(Kind::World, world_id, session, cx);
-        match self
-            .0
+        if world_id.is_empty() {
+            return None;
+        }
+        let key = (Kind::WorldThumb as u8, world_id.to_string());
+        let entry = self.0.borrow().get(&key).cloned();
+        let retry = self
+            .1
             .borrow()
-            .get(&(Kind::WorldThumb as u8, world_id.to_string()))
-        {
+            .get(&key)
+            .is_some_and(|failed| failed.elapsed() >= RETRY_AFTER);
+        let stale = self.3.borrow().contains(world_id);
+        // The name may be known without the thumbnail (`set_world`).
+        if thumb_due(entry.as_ref(), stale, retry) {
+            self.fetch(Kind::World, world_id, session, cx);
+        }
+        match self.0.borrow().get(&key) {
             Some(Lookup::Known(url)) => Some(url.clone()),
             _ => None,
         }
@@ -118,8 +144,14 @@ impl Names {
         cx: &mut App,
     ) {
         const AT_ONCE: usize = 2;
-        let pending = |found: &&Lookup| **found == Lookup::Pending;
-        let mut running = self.0.borrow().values().filter(pending).count();
+        let mut running = self
+            .0
+            .borrow()
+            .iter()
+            .filter(|((kind, _), found)| {
+                *kind != Kind::WorldThumb as u8 && **found == Lookup::Pending
+            })
+            .count();
         let wanted = worlds
             .iter()
             .map(|id| (Kind::World, id))
@@ -135,13 +167,16 @@ impl Names {
         }
     }
 
-    /// How many names are cached: grows as answers arrive.
+    /// How many names are cached plus how many were replaced: moves as
+    /// answers and renames arrive.
     pub fn known_count(&self) -> usize {
-        self.0
+        let known = self
+            .0
             .borrow()
             .values()
             .filter(|found| matches!(found, Lookup::Known(_)))
-            .count()
+            .count();
+        known + self.2.get()
     }
 
     fn known(&self, kind: Kind, id: &str) -> Option<String> {
@@ -151,9 +186,14 @@ impl Names {
         }
     }
 
-    /// Replaces a world's name (a rename, or a fresher profile).
+    /// Replaces a world's name (a rename, or a fresher profile). Its
+    /// thumbnail is read again the next time it is drawn.
     pub fn set_world(&self, world_id: &str, name: &str, cx: &mut App) {
         self.set(Kind::World, world_id, name, cx);
+        let thumb = (Kind::WorldThumb as u8, world_id.to_string());
+        if self.0.borrow().contains_key(&thumb) {
+            self.3.borrow_mut().insert(world_id.to_string());
+        }
     }
 
     /// Replaces a group's name.
@@ -170,6 +210,7 @@ impl Names {
         self.1.borrow_mut().remove(&key);
         let previous = self.0.borrow_mut().insert(key, next.clone());
         if previous.is_some_and(|previous| previous != next) {
+            self.2.set(self.2.get() + 1);
             cx.refresh_windows();
         }
     }
@@ -207,6 +248,13 @@ impl Names {
         if let Some(found) = found.as_ref().filter(|_| !retry) {
             return found.clone();
         }
+        self.fetch(kind, id, session, cx)
+    }
+
+    /// Asks the backend; what the name shows meanwhile is returned.
+    fn fetch(&self, kind: Kind, id: &str, session: &Entity<Session>, cx: &mut App) -> Lookup {
+        let key = (kind as u8, id.to_string());
+        let found = self.0.borrow().get(&key).cloned();
         let Some(backend) = session.read(cx).backend.clone() else {
             return found.unwrap_or(Lookup::Pending);
         };
@@ -218,6 +266,15 @@ impl Names {
         let (cache, weak, lookup) = (self.0.clone(), session.downgrade(), id.to_string());
         let failures = self.1.clone();
         let thumb_key = (Kind::WorldThumb as u8, id.to_string());
+        let world = matches!(kind, Kind::World);
+        if world {
+            self.3.borrow_mut().remove(id);
+            self.1.borrow_mut().remove(&thumb_key);
+            self.0
+                .borrow_mut()
+                .entry(thumb_key.clone())
+                .or_insert(Lookup::Pending);
+        }
         cx.spawn(async move |cx| {
             // `Err`: the request failed; `Ok(None)`: there is no such thing.
             let found = backend
@@ -251,12 +308,27 @@ impl Names {
                 })
                 .await
                 .unwrap_or(Err(()));
-            if found.is_err() {
+            let failed = found.is_err();
+            if failed {
                 failures.borrow_mut().insert(key.clone(), Instant::now());
             }
             let (name, thumb) = found.ok().flatten().unwrap_or((None, None));
-            if let Some(url) = thumb.filter(|u| !u.is_empty()) {
-                cache.borrow_mut().insert(thumb_key, Lookup::Known(url));
+            if world {
+                match thumb.filter(|u| !u.is_empty()) {
+                    Some(url) => {
+                        cache.borrow_mut().insert(thumb_key, Lookup::Known(url));
+                    }
+                    // A failed re-read keeps the picture already shown.
+                    None => {
+                        let mut cache = cache.borrow_mut();
+                        if !failed || !matches!(cache.get(&thumb_key), Some(Lookup::Known(_))) {
+                            cache.insert(thumb_key.clone(), Lookup::Missing);
+                            if failed {
+                                failures.borrow_mut().insert(thumb_key, Instant::now());
+                            }
+                        }
+                    }
+                }
             }
             // A name set meanwhile (a rename) stays.
             if !matches!(cache.borrow().get(&key), Some(Lookup::Known(_))) {
@@ -286,5 +358,16 @@ mod tests {
         assert!(transient(401));
         assert!(transient(429));
         assert!(transient(503));
+    }
+
+    #[test]
+    fn a_known_name_without_a_thumbnail_is_still_asked_for() {
+        let known = Lookup::Known("url".into());
+        assert!(thumb_due(None, false, false));
+        assert!(!thumb_due(Some(&Lookup::Pending), true, true));
+        assert!(!thumb_due(Some(&known), false, false));
+        assert!(thumb_due(Some(&known), true, false));
+        assert!(!thumb_due(Some(&Lookup::Missing), false, false));
+        assert!(thumb_due(Some(&Lookup::Missing), false, true));
     }
 }

@@ -15,6 +15,7 @@ use super::rows::{normalize_id, FriendRow};
 use super::{friends_text, FriendListPage};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 
 /// The error text of a failed call, or `fallback` when it is blank.
 fn error_or(message: String, fallback: String) -> String {
@@ -97,6 +98,9 @@ impl FriendListPage {
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = this.update(cx, |page, cx| {
+                if result.is_ok() {
+                    revisions::bump(Topic::FriendLog, cx);
+                }
                 page.shared.borrow_mut().deleting.remove(&id);
                 // The user or endpoint changed while it ran: nothing to
                 // report on.
@@ -247,6 +251,8 @@ impl FriendListPage {
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = this.update(cx, |page, cx| {
+                // Some may have gone through even when the call failed.
+                revisions::bump(Topic::FriendLog, cx);
                 // A newer run owns the flags now.
                 if page.bulk_run == run {
                     {

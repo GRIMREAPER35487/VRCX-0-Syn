@@ -45,6 +45,7 @@ use crate::entity::actions::{copy_text, error_text, toast, LaunchDialogTarget};
 use crate::entity::friend_actions::can_invite;
 use crate::entity::hover_card::AppSession;
 use crate::entity::location::access_label;
+use crate::revisions::{Seen, Topic};
 use crate::roster::Place;
 use crate::session::Session;
 
@@ -93,7 +94,10 @@ pub fn open_with(
         window,
         cx,
     );
-    let dialog = cx.new(|_| LaunchDialog::new(session.clone(), target, profile_input, query));
+    let dialog = cx.new(|cx| {
+        let favorites = session.read(cx).favorites_revision;
+        LaunchDialog::new(session.clone(), target, profile_input, query, favorites)
+    });
     let footer_dialog = dialog.clone();
     host::open(
         DIALOG,
@@ -178,6 +182,9 @@ struct LaunchDialog {
     busy: &'static str,
     profile: ProfileOption,
     avatars: AvatarSwitch,
+    /// Your avatars and favorites as the switch list was read.
+    avatars_seen: Seen,
+    favorites_revision: u64,
 }
 
 /// A snapshot of what the footer and the body derive their text from.
@@ -296,6 +303,7 @@ impl LaunchDialog {
         target: LaunchTarget,
         profile_input: Entity<InputState>,
         query: Entity<InputState>,
+        favorites_revision: u64,
     ) -> Self {
         Self {
             session,
@@ -305,6 +313,8 @@ impl LaunchDialog {
             busy: "",
             profile: ProfileOption::new(profile_input),
             avatars: AvatarSwitch::new(query),
+            avatars_seen: Seen::new(Topic::Avatars),
+            favorites_revision,
         }
     }
 
@@ -889,6 +899,18 @@ impl Render for LaunchDialog {
             window.defer(cx, move |window, cx| {
                 LaunchDialog::load_profile(&this, window, cx)
             });
+        }
+        // The switch list changed elsewhere: read it again, now when it is
+        // open, else when it next opens.
+        let favorites = self.session.read(cx).favorites_revision;
+        if !self.avatars.fetching
+            && (self.avatars_seen.changed() | (favorites != self.favorites_revision))
+        {
+            self.favorites_revision = favorites;
+            if self.avatars.loaded_at.take().is_some() && self.avatars.open {
+                let this = cx.entity();
+                cx.defer(move |cx| avatar_switch::load(&this, cx));
+            }
         }
         let this = cx.entity();
         let p = theme(cx).palette().clone();

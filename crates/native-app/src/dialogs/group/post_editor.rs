@@ -116,7 +116,9 @@ pub(super) fn delete_post(
                 cx.update(|cx| match result {
                     Ok(()) => {
                         group.update(cx, |d, cx| {
+                            d.announce(cx);
                             d.posts_remove(&post_id);
+                            d.load_group(cx);
                             cx.notify();
                         });
                         toast(
@@ -242,7 +244,10 @@ impl PostEditor {
         };
         let Some(backend) = backend else { return };
         self.submitting = true;
+        super::super::host::set_busy(DIALOG_ID, true, cx);
         cx.notify();
+        // Held here so the result is handled even if the editor is gone.
+        let group = self.group.clone();
         let image = self.gallery.read(cx).image_id(cx);
         let role_ids = if self.public {
             Vec::new()
@@ -280,37 +285,43 @@ impl PostEditor {
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
-            let _ = this.update(cx, |d, cx| {
+            let editor = this.update(cx, |d, cx| {
                 d.submitting = false;
-                match result {
-                    Ok(()) => {
-                        let group = d.group.clone();
+                super::super::host::set_busy(DIALOG_ID, false, cx);
+                cx.notify();
+            });
+            cx.update(|cx| match result {
+                Ok(()) => {
+                    // Only while this editor is there to be closed.
+                    if editor.is_ok() {
                         crate::dialogs::system::with_window(cx, |window, cx| {
                             super::super::host::close(DIALOG_ID, window, cx)
                         });
-                        // `loadTab('posts', { force })`, then `onPostsSaved`
-                        // (the posts tab).
-                        group.update(cx, |g, cx| {
-                            g.reload_posts(cx);
-                            g.set_tab("posts", cx);
-                        });
-                        let key = if edit {
-                            "dialog.group.toast.group_post_updated"
-                        } else {
-                            "dialog.group.toast.group_post_created"
-                        };
-                        toast(ToastKind::Success, t(key, cx), cx);
                     }
-                    Err(message) => {
-                        let title: SharedString = if message.is_empty() {
-                            t("dialog.group.toast.failed_to_save_group_post", cx)
-                        } else {
-                            message.into()
-                        };
-                        toast(ToastKind::Error, title, cx);
-                    }
+                    // `loadTab('posts', { force })`, then `onPostsSaved`
+                    // (the posts tab).
+                    group.update(cx, |g, cx| {
+                        g.announce(cx);
+                        g.reload_posts(cx);
+                        // The group carries its announcement.
+                        g.load_group(cx);
+                        g.set_tab("posts", cx);
+                    });
+                    let key = if edit {
+                        "dialog.group.toast.group_post_updated"
+                    } else {
+                        "dialog.group.toast.group_post_created"
+                    };
+                    toast(ToastKind::Success, t(key, cx), cx);
                 }
-                cx.notify();
+                Err(message) => {
+                    let title: SharedString = if message.is_empty() {
+                        t("dialog.group.toast.failed_to_save_group_post", cx)
+                    } else {
+                        message.into()
+                    };
+                    toast(ToastKind::Error, title, cx);
+                }
             });
         })
         .detach();

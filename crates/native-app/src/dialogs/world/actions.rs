@@ -668,6 +668,7 @@ pub(super) fn set_rating(this: &Entity<WorldDialog>, value: Option<&'static str>
             d.rating_busy = false;
             match result {
                 Ok(json) => {
+                    revisions::bump(Topic::EntityMemos, cx);
                     d.rating = Some(
                         json.get("value")
                             .and_then(Value::as_str)
@@ -711,6 +712,7 @@ pub(super) fn save_memo(this: &Entity<WorldDialog>) -> SaveMemo {
             match result {
                 Ok(memo) => {
                     cx.update(|cx| {
+                        revisions::bump(Topic::EntityMemos, cx);
                         let cleared = memo.is_empty();
                         this.update(cx, |d, cx| {
                             d.memo = memo;

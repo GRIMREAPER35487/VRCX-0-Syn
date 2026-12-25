@@ -64,6 +64,7 @@ use self::view::{
 use crate::entity::actions::{open_user, toast};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::user::image_url;
+use crate::revisions::{self, ConfigSeen, Seen, Topic};
 use crate::roster::locale_compare;
 use crate::session::Session;
 
@@ -95,6 +96,13 @@ fn measure_label(text: &str, window: &Window) -> f64 {
             None,
         )
         .width))
+}
+
+/// The saved settings the page shows.
+fn watched_config() -> ConfigSeen {
+    let mut keys: Vec<&str> = LayoutKey::ALL.iter().map(|k| k.storage_key()).collect();
+    keys.push(EXCLUDED_FRIENDS_KEY);
+    ConfigSeen::new(&keys)
 }
 
 /// `MutualFriendsSnapshotStatus`.
@@ -148,6 +156,10 @@ pub struct MutualGraphPage {
     detail: String,
     load_generation: u64,
     config_loaded: bool,
+    /// Snapshots saved elsewhere, and settings written by a user dialog's
+    /// graph.
+    snapshot_seen: Seen,
+    config_seen: ConfigSeen,
     // View settings.
     layout: LayoutSettings,
     excluded: Vec<String>,
@@ -228,6 +240,8 @@ impl MutualGraphPage {
             detail: String::new(),
             load_generation: 0,
             config_loaded: false,
+            snapshot_seen: Seen::new(Topic::MutualGraph),
+            config_seen: watched_config(),
             layout: LAYOUT_DEFAULTS,
             excluded: Vec::new(),
             filters: ViewFilters::default(),
@@ -338,6 +352,7 @@ impl MutualGraphPage {
             return;
         };
         cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(context::CONFIG_SETTLE).await;
             let values = backend
                 .call(|h| {
                     let layout: Vec<(LayoutKey, String)> = LayoutKey::ALL
@@ -606,12 +621,13 @@ impl MutualGraphPage {
         self.refresh_graph(cx);
     }
 
-    fn persist_layout(&self, keys: &[LayoutKey], cx: &mut Context<Self>) {
+    fn persist_layout(&mut self, keys: &[LayoutKey], cx: &mut Context<Self>) {
         let entries: Vec<(&str, String)> = keys
             .iter()
             .map(|k| (k.storage_key(), format!("{}", self.layout.get(*k))))
             .collect();
         self.session.update(cx, |s, cx| s.set_config(entries, cx));
+        self.config_seen.mark();
     }
 
     /// `CommitSlider`'s `onValueChange`: the draft is shown.
@@ -636,6 +652,7 @@ impl MutualGraphPage {
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(EXCLUDED_FRIENDS_KEY, json)], cx)
         });
+        self.config_seen.mark();
         self.refresh_graph(cx);
     }
 
@@ -712,6 +729,9 @@ impl MutualGraphPage {
                 } else {
                     owner
                 };
+                // The player list and the dialogs' graphs read it too.
+                revisions::bump(Topic::MutualGraph, cx);
+                self.snapshot_seen.mark();
                 self.reload_snapshot(String::new(), owner, cx);
             }
             Outcome::Failed(error) => {
@@ -917,6 +937,10 @@ impl MutualGraphPage {
             let result = fetch::refresh_friend(&backend, owner.clone(), id).await;
             let _ = this.update(cx, |page, cx| {
                 page.refreshing.clear();
+                if result.is_ok() {
+                    revisions::bump(Topic::MutualGraph, cx);
+                    page.snapshot_seen.mark();
+                }
                 if page.user_id != owner {
                     cx.notify();
                     return;
@@ -1411,6 +1435,13 @@ impl Render for MutualGraphPage {
             if let Some(params) = crate::route_params::take(route, cx) {
                 self.auto_fetch |= wants_auto_fetch(&params);
             }
+        }
+        // Saved from a user's dialog or a player list scan.
+        if self.snapshot_seen.changed() {
+            self.reload_snapshot(String::new(), self.user_id.clone(), cx);
+        }
+        if self.config_seen.changed() && self.config_loaded {
+            self.load_config(cx);
         }
         if self.auto_fetch && !self.user_id.is_empty() {
             self.auto_fetch = false;

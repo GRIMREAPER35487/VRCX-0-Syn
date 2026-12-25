@@ -24,6 +24,8 @@ mod table;
 mod ui;
 mod workspace;
 
+use std::time::Duration;
+
 use gpui::{
     canvas, div, prelude::*, AnyElement, Context, CursorStyle, Entity, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, SharedString, Subscription, Window,
@@ -49,6 +51,7 @@ use self::workspace::{Status, Workspace};
 use crate::confusables::to_search_key;
 use crate::entity::actions;
 use crate::entity::user::image_url;
+use crate::revisions::{Seen, Topic, Visit};
 use crate::session::Session;
 
 /// `RAIL_DEFAULT_SIZE_PX`, `RAIL_MIN_SIZE_PX`, `RAIL_MAX_SIZE_PX` and
@@ -72,6 +75,10 @@ pub struct GroupModerationPage {
     profile_error: String,
     profile_seq: u64,
     workspace: Option<Entity<Workspace>>,
+    /// Groups, roles or memberships changed on another screen.
+    groups_seen: Seen,
+    /// New moderator roles and join requests arrive from VRChat.
+    visit: Visit,
     /// What the data was requested for (user, endpoint).
     loaded_for: (String, String),
     /// The rail's search field.
@@ -89,8 +96,11 @@ pub struct GroupModerationPage {
 
 impl GroupModerationPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = t("dialog.user.action.search_groups", cx).to_string();
-        let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "dialog.user.action.search_groups",
+            window,
+            cx,
+        );
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
@@ -113,6 +123,8 @@ impl GroupModerationPage {
             profile_error: String::new(),
             profile_seq: 0,
             workspace: None,
+            groups_seen: Seen::new(Topic::Groups),
+            visit: Visit::preloaded(Duration::from_secs(60)),
             loaded_for: (String::new(), String::new()),
             search,
             query: String::new(),
@@ -149,6 +161,10 @@ impl GroupModerationPage {
         let identity = self.identity(cx);
         if identity != self.loaded_for {
             self.loaded_for = identity;
+            // The other account's groups go before the new ones arrive.
+            self.groups.clear();
+            self.list_status = Status::Idle;
+            self.visit.mark();
             self.load_list(cx);
             self.load_profile(cx);
         }
@@ -170,9 +186,13 @@ impl GroupModerationPage {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
-        self.list_status = Status::Running;
-        self.list_error.clear();
-        cx.notify();
+        // A loaded rail stays while it is read again.
+        let quiet = self.list_status == Status::Ready;
+        if !quiet {
+            self.list_status = Status::Running;
+            self.list_error.clear();
+            cx.notify();
+        }
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move { fetch_overview(h, user, endpoint).await })
@@ -191,6 +211,8 @@ impl GroupModerationPage {
                         page.permissions_degraded = degraded;
                         page.list_status = Status::Ready;
                     }
+                    // A reload that fails keeps the rail.
+                    Err(_) if quiet => {}
                     Err(message) => {
                         page.groups.clear();
                         let fallback = t(
@@ -251,6 +273,41 @@ impl GroupModerationPage {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Reads the open group's profile again, keeping the workspace with its
+    /// selection, searches and running batch.
+    fn refresh_profile(&mut self, cx: &mut Context<Self>) {
+        if self.profile_status == Status::Error {
+            self.load_profile(cx);
+            return;
+        }
+        if self.profile_status != Status::Ready {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.profile_seq += 1;
+        let seq = self.profile_seq;
+        let group_id = self.group_id.clone();
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call_async(move |h| async move { fetch_profile(h, group_id).await })
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                let Some(Ok(profile)) = result else { return };
+                if page.profile_seq != seq || page.profile.as_ref() == Some(&profile) {
+                    return;
+                }
+                if let Some(workspace) = &page.workspace {
+                    workspace.update(cx, |w, cx| w.set_group(profile.clone(), cx));
+                }
+                page.profile = Some(profile);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn select_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
@@ -781,6 +838,18 @@ impl Render for GroupModerationPage {
         window.use_keyed_state("group-moderation-mounted", cx, |_, _| {
             mounted = true;
         });
+        let changed = self.groups_seen.changed();
+        let reopened = self.visit.reopened();
+        if changed || reopened {
+            self.load_list(cx);
+            self.refresh_profile(cx);
+        }
+        // The rows also change in VRChat; the workspace watches the rest.
+        if reopened {
+            if let Some(workspace) = &self.workspace {
+                workspace.update(cx, |w, cx| w.reload_quietly(cx));
+            }
+        }
         self.sync_join_counts(mounted, cx);
         // `/tools/group-moderation/:groupId` (`navigate_with`), read once.
         if let Some(params) = crate::route_params::take("tool-group-moderation", cx) {

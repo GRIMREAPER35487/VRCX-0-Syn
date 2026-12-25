@@ -114,8 +114,11 @@ pub fn entity_memo_textarea(
     field.update(cx, |f, cx| {
         f.on_save = on_save;
         if f.value != value {
-            f.input
-                .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+            // A draft not saved yet stays when the memo changes elsewhere.
+            if f.input.read(cx).value().as_ref() == f.value.as_str() {
+                f.input
+                    .update(cx, |input, cx| input.set_value(value.clone(), window, cx));
+            }
             f.value = value;
         }
     });

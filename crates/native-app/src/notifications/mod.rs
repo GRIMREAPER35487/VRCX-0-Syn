@@ -114,11 +114,35 @@ fn load_failure<T, E: ToString>(result: Option<Result<T, E>>, cx: &gpui::App) ->
     }
 }
 
-/// What the rows look like, to skip no-change reloads.
-fn fingerprint_of(rows: &[Rc<Row>]) -> Vec<(String, bool, bool)> {
-    rows.iter()
-        .map(|r| (r.id.clone(), r.seen, r.expired))
-        .collect()
+/// Whether two reads hold the same rows, to skip no-change reloads. Every
+/// field counts: VRChat rewrites a notification's text under its id.
+fn same_rows(a: &[Rc<Row>], b: &[Rc<Row>]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_row(a, b))
+}
+
+fn same_row(a: &Row, b: &Row) -> bool {
+    a.id == b.id
+        && a.version == b.version
+        && a.seen == b.seen
+        && a.expired == b.expired
+        && a.created_at == b.created_at
+        && a.created_at_legacy == b.created_at_legacy
+        && a.updated_at == b.updated_at
+        && a.expires_at == b.expires_at
+        && a.r#type == b.r#type
+        && a.link == b.link
+        && a.link_text == b.link_text
+        && a.message == b.message
+        && a.title == b.title
+        && a.image_url == b.image_url
+        && a.sender_user_id == b.sender_user_id
+        && a.sender_username == b.sender_username
+        && a.receiver_user_id == b.receiver_user_id
+        && a.location == b.location
+        && a.group_key == b.group_key
+        && a.data == b.data
+        && a.responses == b.responses
+        && a.details == b.details
 }
 
 /// Whether `plan_mark_all_seen` has anything to read or dismiss
@@ -238,8 +262,6 @@ pub struct NotificationsPage {
     detail: String,
     loaded_for: Option<SharedString>,
     request: u64,
-    /// What the rows in `source` look like, to skip no-change reloads.
-    fingerprint: Vec<(String, bool, bool)>,
     active_types: Vec<String>,
     quick: Quick,
     query: String,
@@ -311,7 +333,6 @@ impl NotificationsPage {
             detail: String::new(),
             loaded_for: None,
             request: 0,
-            fingerprint: Vec::new(),
             active_types: Vec::new(),
             quick: Quick::All,
             query: String::new(),
@@ -362,9 +383,20 @@ impl NotificationsPage {
         if self.loaded_for.as_ref() != Some(&user) {
             self.source.clear();
             self.source_changed();
-            self.fingerprint.clear();
             self.older_cursor = None;
             self.expanded.clear();
+            // Another account: the search was the previous one's.
+            if self.loaded_for.is_some() && !self.query.is_empty() {
+                self.query.clear();
+                let search = self.search.clone();
+                cx.defer(move |cx| {
+                    if let Some(window) = crate::platform::main_window::current(cx) {
+                        let _ = window.update(cx, |_, window, cx| {
+                            search.update(cx, |s, cx| s.set_value("", window, cx))
+                        });
+                    }
+                });
+            }
             self.load_rows(true, true, cx);
             return;
         }
@@ -504,8 +536,6 @@ impl NotificationsPage {
         let Some(backend) = s.backend.clone().filter(|_| s.ready() && !user.is_empty()) else {
             self.source.clear();
             self.source_changed();
-            // The same rows must load again after signing back in.
-            self.fingerprint.clear();
             self.load = Load::Idle;
             self.detail = t("view.notifications.toast.no_current_user_session", cx).to_string();
             cx.notify();
@@ -531,6 +561,10 @@ impl NotificationsPage {
                 if page.request != request {
                     return;
                 }
+                // Older rows arrived while this read ran: read them too.
+                if !from_top && page.loaded_limit > limit {
+                    return page.load_rows(false, visible, cx);
+                }
                 page.loaded_for = Some(user);
                 match result {
                     Some(Ok(rows)) => {
@@ -547,7 +581,6 @@ impl NotificationsPage {
                         }
                         page.source.clear();
                         page.source_changed();
-                        page.fingerprint.clear();
                         page.load = Load::Error;
                         page.detail = load_failure(other, cx);
                     }
@@ -642,6 +675,8 @@ impl NotificationsPage {
                     Some(Ok(rows)) => {
                         let full = rows.len() as i64 >= NOTIFICATION_OLDER_PAGE_SIZE;
                         page.older_cursor = next_cursor(&rows, full);
+                        // Later reloads ask for everything shown.
+                        page.loaded_limit += rows.len() as i64;
                         let mut next = page.source.clone();
                         next.extend(rows.into_iter().map(Rc::new));
                         page.set_source(next, cx);
@@ -687,11 +722,9 @@ impl NotificationsPage {
                 Rc::make_mut(row).seen = true;
             }
         }
-        let fingerprint = fingerprint_of(&rows);
-        if fingerprint == self.fingerprint {
+        if same_rows(&rows, &self.source) {
             return;
         }
-        self.fingerprint = fingerprint;
         for row in &rows {
             if !row.id.is_empty() && model::is_unseen(row) {
                 self.session_unread.insert(row.id.clone());
@@ -743,7 +776,6 @@ impl NotificationsPage {
             }
         }
         self.source_changed();
-        self.fingerprint = fingerprint_of(&self.source);
         self.can_mark_all = self.compute_can_mark_all(cx);
         cx.notify();
     }
@@ -1282,6 +1314,16 @@ mod page_tests {
 
     use super::feed::tests::{row, NOON};
     use super::*;
+
+    #[test]
+    fn a_rewritten_row_is_not_the_same() {
+        let old = vec![row("a", NOON, None)];
+        assert!(same_rows(&old, &old.clone()));
+        let mut new = old.clone();
+        Rc::make_mut(&mut new[0]).message = "edited".into();
+        assert!(!same_rows(&old, &new));
+        assert!(!same_rows(&old, &[]));
+    }
 
     fn frames(cx: &mut VisualTestContext) {
         for _ in 0..4 {

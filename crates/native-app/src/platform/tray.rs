@@ -536,6 +536,9 @@ fn disable_community_theme(ctx: &Ctx, cx: &mut App) {
 
 /// `on_menu_event`.
 pub fn handle_menu(id: &str, ctx: &Ctx, cx: &mut App) {
+    // The click already flipped a check mark; it shows the state again until
+    // (and unless) the action changes it.
+    restore_menu(cx);
     match id {
         "tray-open" => window_control::reveal(cx),
         "tray-toggle-background-mode" | "tray-stop-background-mode" => toggle_background(ctx, cx),
@@ -741,6 +744,11 @@ mod imp {
             self.last = items;
         }
 
+        /// Rebuilds the menu as it was last applied.
+        pub fn restore(&self) {
+            self.icon.set_menu(Some(Box::new(menu(&self.last))));
+        }
+
         pub fn set_notify(&mut self, notify: bool) {
             if notify == self.notify {
                 return;
@@ -825,6 +833,16 @@ pub fn apply_state(state: &TrayState, cx: &mut App) {
     }
     #[cfg(not(windows))]
     let _ = (state, cx);
+}
+
+/// Puts the menu's check marks back to the last applied state.
+fn restore_menu(cx: &mut App) {
+    #[cfg(windows)]
+    if let Some(global) = cx.try_global::<imp::TrayGlobal>() {
+        global.0.borrow().restore();
+    }
+    #[cfg(not(windows))]
+    let _ = cx;
 }
 
 /// `set_tray_icon_notification`: the notification icon and tooltip.

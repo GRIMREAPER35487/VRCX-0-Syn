@@ -214,6 +214,7 @@ fn centered(content: impl IntoElement, cx: &App) -> gpui::AnyElement {
 impl Render for InviteList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.translator_props.disabled.set(self.saving);
+        self.messages.update(cx, |m, cx| m.follow(cx));
         let (rows, loading, error, now) = {
             let m = self.messages.read(cx);
             (m.rows.clone(), m.loading, m.error.clone(), m.now_ms)

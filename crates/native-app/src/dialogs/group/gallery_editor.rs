@@ -38,6 +38,7 @@ use crate::entity::actions::toast;
 use crate::entity::instance::has_group_permission;
 use crate::entity::json::first_text;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::Topic;
 use crate::session::Session;
 
 const FORM_DIALOG: &str = "group-gallery-form";
@@ -179,6 +180,7 @@ fn run<F, Fut>(
             cx.set_global(Saving(false));
             match result {
                 Ok(json) => {
+                    crate::revisions::bump(Topic::Groups, cx);
                     toast(ToastKind::Success, t(success(&json), cx), cx);
                     done(true, cx);
                 }
@@ -423,6 +425,7 @@ impl GalleryForm {
         let edit = !gallery_id.is_empty();
         self.saving = true;
         cx.set_global(Saving(true));
+        host::set_busy(FORM_DIALOG, true, cx);
         cx.notify();
         let changed = self.target.galleries_changed.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -449,18 +452,28 @@ impl GalleryForm {
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
-            let _ = this.update_in(cx, |d, window, cx| {
-                d.saving = false;
+            let alive = this
+                .update_in(cx, |d, _, cx| {
+                    d.saving = false;
+                    cx.notify();
+                })
+                .is_ok();
+            // Handled even if the form is gone.
+            let _ = cx.update(|window, cx| {
                 cx.set_global(Saving(false));
+                host::set_busy(FORM_DIALOG, false, cx);
                 match result {
                     Ok(()) => {
+                        crate::revisions::bump(Topic::Groups, cx);
                         let key = if edit {
                             "dialog.group.gallery.saved"
                         } else {
                             "dialog.group.gallery.created"
                         };
                         toast(ToastKind::Success, t(key, cx), cx);
-                        host::close(FORM_DIALOG, window, cx);
+                        if alive {
+                            host::close(FORM_DIALOG, window, cx);
+                        }
                         changed(cx);
                     }
                     Err(message) => {
@@ -469,7 +482,6 @@ impl GalleryForm {
                         toast(ToastKind::Error, title, cx);
                     }
                 }
-                cx.notify();
             });
         })
         .detach();
@@ -649,6 +661,7 @@ impl AddImage {
             cx.notify();
         });
         cx.set_global(Saving(true));
+        host::set_busy(IMAGE_DIALOG, true, cx);
         cx.notify();
         let changed = self.target.images_changed.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -669,22 +682,32 @@ impl AddImage {
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
-            let _ = this.update_in(cx, |d, window, cx| {
-                d.saving = false;
-                d.picker.update(cx, |p, cx| {
-                    p.disabled = false;
+            let alive = this
+                .update_in(cx, |d, _, cx| {
+                    d.saving = false;
+                    d.picker.update(cx, |p, cx| {
+                        p.disabled = false;
+                        cx.notify();
+                    });
                     cx.notify();
-                });
+                })
+                .is_ok();
+            // Handled even if the dialog is gone.
+            let _ = cx.update(|window, cx| {
                 cx.set_global(Saving(false));
+                host::set_busy(IMAGE_DIALOG, false, cx);
                 match result {
                     Ok(json) => {
+                        crate::revisions::bump(Topic::Groups, cx);
                         let key = if json.get("approved").and_then(Value::as_bool) == Some(false) {
                             "dialog.group.gallery.image_pending_approval"
                         } else {
                             "dialog.group.gallery.image_added"
                         };
                         toast(ToastKind::Success, t(key, cx), cx);
-                        host::close(IMAGE_DIALOG, window, cx);
+                        if alive {
+                            host::close(IMAGE_DIALOG, window, cx);
+                        }
                         changed(cx);
                     }
                     Err(message) => {
@@ -693,7 +716,6 @@ impl AddImage {
                         toast(ToastKind::Error, title, cx);
                     }
                 }
-                cx.notify();
             });
         })
         .detach();

@@ -35,7 +35,7 @@ use vrcx_0_native_kit::components::{
     icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, ToggleGroup,
 };
 use vrcx_0_native_kit::forms::{field_description, label, NumberField};
-use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::i18n::{current_locale, t, t_with};
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::scale::{css, px};
@@ -43,6 +43,13 @@ use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::manifest;
 use super::state::{self, Prefs};
+
+/// An input keeps the placeholder it was given: whether the language changed
+/// since `seen`, so a view can set its placeholders again.
+pub(crate) fn locale_changed(seen: &mut &'static str, cx: &App) -> bool {
+    let locale = current_locale(cx);
+    std::mem::replace(seen, locale) != locale
+}
 
 /// A reset callback.
 pub type Callback = Rc<dyn Fn(&mut Window, &mut App)>;

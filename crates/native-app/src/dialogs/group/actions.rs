@@ -29,6 +29,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 use super::{fetch_group, response_json, s, Collection, GroupDialog, DIALOG_ID};
 use crate::entity::actions::{copy_text, error_text, toast};
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
+use crate::revisions::Topic;
 
 type Host = Arc<DesktopRuntimeHostState>;
 
@@ -76,7 +77,7 @@ fn run_here<T, F, Fut>(
     F: FnOnce(Host) -> Fut + Send + 'static,
     Fut: Future<Output = T> + Send + 'static,
 {
-    this.update(cx, |d, cx| d.run(cx, f, done));
+    this.update(cx, |d, cx| d.run_change(cx, f, done));
 }
 
 /// A group request's response body, or its failure.
@@ -174,6 +175,13 @@ fn perform_then<F, Fut>(
                         break 'run false;
                     }
                 };
+                // The change went through whatever the refresh says.
+                d.announce(cx);
+                d.group_request += 1;
+                if then.bump_my_groups {
+                    crate::my_groups::notify_changed();
+                }
+                d.reload_tabs(cx);
                 match refreshed {
                     Some(Ok(group)) if group.is_object() => d.group = Some(group),
                     Some(Err(e)) if refresh_required => {
@@ -189,9 +197,7 @@ fn perform_then<F, Fut>(
                     }
                 }
                 d.note_group(cx);
-                if then.bump_my_groups {
-                    crate::my_groups::notify_changed();
-                }
+                super::members_tab::sync_staff(d, cx);
                 let text = success(&json, cx);
                 toast(ToastKind::Success, text, cx);
                 true
@@ -221,8 +227,12 @@ pub(super) fn refresh(this: &Entity<GroupDialog>, cx: &mut App) {
             }
             match result {
                 Ok(group) if group.is_object() => {
+                    d.group_request += 1;
                     d.group = Some(group);
+                    d.load = super::Load::Ready;
                     d.note_group(cx);
+                    super::members_tab::sync_staff(d, cx);
+                    d.retry_posts();
                     toast(
                         ToastKind::Success,
                         t("dialog.group.success.group_refreshed", cx),
@@ -347,13 +357,22 @@ pub(super) fn delete(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut A
                     finish(d, cx);
                     match result {
                         Ok(()) => {
+                            d.announce(cx);
                             crate::my_groups::notify_changed();
+                            let deleted = d.group_id.clone();
                             toast(
                                 ToastKind::Success,
                                 t("dialog.group.toast.group_deleted", cx),
                                 cx,
                             );
                             cx.defer(move |cx| {
+                                // Not a dialog opened for another group since.
+                                if cx
+                                    .try_global::<super::ActiveGroup>()
+                                    .is_some_and(|active| active.0 != deleted)
+                                {
+                                    return;
+                                }
                                 let _ = cx.update_window(handle, |_, window, cx| {
                                     super::super::host::close(DIALOG_ID, window, cx)
                                 });
@@ -623,12 +642,15 @@ pub(super) fn invite(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut A
                     )
                     .map(|_| ())
                 },
-                |_, result: Result<(), String>, cx| match result {
-                    Ok(()) => toast(
-                        ToastKind::Success,
-                        t("dialog.group.success.group_invite_sent", cx),
-                        cx,
-                    ),
+                |d, result: Result<(), String>, cx| match result {
+                    Ok(()) => {
+                        d.announce(cx);
+                        toast(
+                            ToastKind::Success,
+                            t("dialog.group.success.group_invite_sent", cx),
+                            cx,
+                        );
+                    }
                     Err(e) => {
                         let text =
                             error_text(&e, "dialog.group.toast.failed_to_send_group_invite", cx);
@@ -760,7 +782,11 @@ where
             d.saved_busy = false;
             match result {
                 // `window.dispatchEvent(SAVED_GROUP_FAVORITES_CHANGED_EVENT)`.
-                Ok(()) => crate::saved_groups::notify_changed(),
+                Ok(()) => {
+                    crate::saved_groups::notify_changed();
+                    crate::revisions::bump(Topic::SavedGroups, cx);
+                    d.saved_seen.mark();
+                }
                 Err(e) => toast(ToastKind::Error, e, cx),
             }
             load_saved(d, cx);

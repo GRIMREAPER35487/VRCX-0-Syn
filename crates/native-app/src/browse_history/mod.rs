@@ -8,6 +8,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use gpui::{
@@ -35,7 +36,7 @@ use vrcx_0_native_kit::overlay::{hint_tooltip, Align, MenuItem};
 use vrcx_0_native_kit::page::{
     loading_state, page_body, page_scaffold, page_toolbar, page_toolbar_row,
     search_date_range_trigger, toolbar_actions, toolbar_overflow_menu, toolbar_refresh_button,
-    toolbar_search_state, toolbar_tabs, toolbar_views, SegmentOption, ToolbarSearch,
+    toolbar_tabs, toolbar_views, SegmentOption, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
@@ -46,6 +47,7 @@ use vrcx_0_native_kit::tile::TileShell;
 use crate::entity::actions::{self, AvatarTarget, WorldTarget};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
+use crate::revisions::Visit;
 use crate::session::Session;
 
 /// `PAGE_LIMIT`.
@@ -297,13 +299,22 @@ pub struct BrowseHistoryPage {
     more_for: Option<String>,
     /// [`RECORDED`] as of the shown entries.
     seen_recorded: u64,
+    /// The retention setting (Settings) removes entries while the page is
+    /// not open.
+    visit: Visit,
+    drawn: bool,
+    /// Bumped by removals, so that a re-read started before one is dropped.
+    removals: u64,
     _subs: Vec<Subscription>,
 }
 
 impl BrowseHistoryPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = t("browse_history.search_placeholder", cx).to_string();
-        let search = toolbar_search_state(Some(&placeholder), window, cx);
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "browse_history.search_placeholder",
+            window,
+            cx,
+        );
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
@@ -338,6 +349,9 @@ impl BrowseHistoryPage {
             removing: HashSet::new(),
             more_for: None,
             seen_recorded: 0,
+            visit: Visit::new(Duration::ZERO),
+            drawn: false,
+            removals: 0,
             _subs: subs,
         };
         page.on_session(cx);
@@ -489,6 +503,73 @@ impl BrowseHistoryPage {
         .detach();
     }
 
+    /// The page was opened again: reads the loaded stretch again, keeping
+    /// the rows and the scroll until the answer is there.
+    fn reread_on_open(&mut self, cx: &mut Context<Self>) {
+        let reopened = self.visit.reopened();
+        let first = !std::mem::replace(&mut self.drawn, true);
+        if !(first || reopened) || self.loading || self.refreshing || self.loading_more {
+            return;
+        }
+        let owner = self.owner(cx);
+        let Some(backend) = self
+            .session
+            .read(cx)
+            .backend
+            .clone()
+            .filter(|_| !owner.is_empty() && owner == self.loaded_owner)
+        else {
+            return;
+        };
+        let want = self.items.len().max(PAGE_LIMIT as usize);
+        let (request, removals) = (self.request, self.removals);
+        let input = self.query_input(&owner, None);
+        self.seen_recorded = RECORDED.load(Ordering::Acquire);
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(move |h| {
+                    let data = h.local_data();
+                    let mut items = Vec::new();
+                    let mut cursor = None;
+                    loop {
+                        let out = data.browse_history_query(BrowseHistoryQueryInput {
+                            owner_user_id: input.owner_user_id.clone(),
+                            entity_kind: input.entity_kind,
+                            search: input.search.clone(),
+                            cursor: cursor.clone(),
+                            limit: input.limit,
+                            date_from: input.date_from.clone(),
+                            date_to: input.date_to.clone(),
+                        })?;
+                        items.extend(out.items);
+                        if items.len() >= want || out.next_cursor.is_none() {
+                            return Ok::<_, vrcx_0_runtime_host_desktop::Error>((
+                                items,
+                                out.next_cursor,
+                            ));
+                        }
+                        cursor = out.next_cursor;
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                let Some(Ok((items, cursor))) = result else {
+                    return;
+                };
+                if page.request != request || page.removals != removals {
+                    return;
+                }
+                page.items = items;
+                page.cursor = cursor;
+                page.more_for = None;
+                page.items_changed();
+                page.load_error = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     /// `loadMore`.
     fn load_more(&mut self, cx: &mut Context<Self>) {
         let owner = self.owner(cx);
@@ -592,6 +673,7 @@ impl BrowseHistoryPage {
                 page.removing.remove(&key);
                 match result {
                     Some(Ok(_)) => {
+                        page.removals += 1;
                         page.items
                             .retain(|c| kind_name(c.entity_kind) != key.0 || c.entity_id != key.1);
                         page.items_changed();
@@ -642,6 +724,7 @@ impl BrowseHistoryPage {
                     let _ = page.update(cx, |page, cx| {
                         match result {
                             Some(Ok(_)) => {
+                                page.removals += 1;
                                 page.items.clear();
                                 page.items_changed();
                                 page.cursor = None;
@@ -1155,6 +1238,7 @@ impl BrowseHistoryPage {
 
 impl Render for BrowseHistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reread_on_open(cx);
         self.merge_recorded(cx);
         let toolbar = self.toolbar(cx);
         let body = self.body(window, cx);

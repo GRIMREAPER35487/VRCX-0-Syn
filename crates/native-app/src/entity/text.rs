@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use gpui::{div, prelude::*, AnyElement, App, Context, ElementId, Entity, SharedString, Window};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{format_date_filter, DateFilter, DatePrefs, DateValue};
-use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::i18n::{active_locale, t, t_with};
 use vrcx_0_native_kit::overlay::{Side, Tooltip};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
@@ -23,7 +23,7 @@ pub fn date_prefs(session: &Session) -> DatePrefs {
     DatePrefs {
         iso: session.pref_bool("dtIsoFormat", false),
         hour12: session.pref_bool("dtHour12", false),
-        ..DatePrefs::new("en")
+        ..DatePrefs::new(active_locale())
     }
 }
 
@@ -73,7 +73,7 @@ impl RenderOnce for TimestampText {
         let prefs = cx
             .try_global::<super::AppSession>()
             .map(|s| date_prefs(s.0.read(cx)))
-            .unwrap_or_else(|| DatePrefs::new("en"));
+            .unwrap_or_else(|| DatePrefs::new(active_locale()));
         let formatted = format_date_filter(DateValue::Text(&self.value), self.format, &prefs);
         let empty = formatted == "-";
         let shown: SharedString = match (&self.empty_text, empty) {

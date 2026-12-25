@@ -526,6 +526,12 @@ impl InstanceHistoryPage {
             let calendar = self.calendar.clone();
             let date = chrono::NaiveDate::parse_from_str(&selected, "%Y-%m-%d").ok();
             let today = chrono::Local::now().date_naive();
+            let with_records = days.clone();
+            let marked = std::rc::Rc::new(
+                days.iter()
+                    .filter_map(|day| chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").ok())
+                    .collect::<std::collections::HashSet<_>>(),
+            );
             Popover::new("ih-day-picker", trigger)
                 .align(Align::Start)
                 .fit()
@@ -541,10 +547,17 @@ impl InstanceHistoryPage {
                         }
                         state.set_week_start(week);
                         state.set_disabled_after(Some(today));
+                        state.set_marked(marked.clone());
                         let (this, close) = (this.clone(), close.clone());
+                        let with_records = with_records.clone();
                         state.on_select(move |selection, window, cx| {
                             if let Selection::Single(Some(day)) = selection {
                                 let key = day.format("%Y-%m-%d").to_string();
+                                // A day with no visits keeps the picker
+                                // open: choosing it would show the newest.
+                                if !with_records.contains(&key) {
+                                    return;
+                                }
                                 this.update(cx, |s, cx| {
                                     s.selected_day = key;
                                     cx.notify();

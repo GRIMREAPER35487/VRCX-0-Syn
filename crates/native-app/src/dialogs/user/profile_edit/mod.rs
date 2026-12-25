@@ -285,10 +285,13 @@ impl ProfileEditDialog {
             return;
         }
         self.saving = true;
+        // The result is reported from here; closing now would hide it.
+        host::set_busy(DIALOG_ID, true, cx);
         cx.notify();
         let backend = self.session.read(cx).backend.clone();
         let (has_profile, has_user) = (!profile_patch.is_empty(), !user_patch.is_empty());
         let (profile, user) = (Value::Object(profile_patch), Value::Object(user_patch));
+        let session = self.session.clone();
         let (add_tags, remove_tags): (Vec<String>, Vec<String>) = (
             add.iter().map(|k| format!("language_{k}")).collect(),
             remove.iter().map(|k| format!("language_{k}")).collect(),
@@ -360,10 +363,11 @@ impl ProfileEditDialog {
                 Ok(pair) => pair,
                 Err(e) => (Applied::default(), Err(e)),
             };
-            let _ = this.update_in(cx, |d, window, cx| {
-                d.saving = false;
+            // Applied even when the dialog was closed under it (signing out).
+            let _ = cx.update(|window, cx| {
+                host::set_busy(DIALOG_ID, false, cx);
                 // `applyCurrentUserSnapshot`.
-                d.session.update(cx, |s, cx| {
+                session.update(cx, |s, cx| {
                     if let Some(user) = s.current_user.as_object_mut() {
                         if applied.profile {
                             user.insert("bio".into(), json!(draft.bio));
@@ -410,7 +414,10 @@ impl ProfileEditDialog {
                         toast(ToastKind::Error, title, cx);
                     }
                 }
-                cx.notify();
+                let _ = this.update(cx, |d, cx| {
+                    d.saving = false;
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -467,7 +474,15 @@ impl ProfileEditDialog {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_none().size(px(8.)).rounded_full().bg(dot))
+                    .child(crate::entity::user::user_status_dot(
+                        crate::entity::user::StatusDot {
+                            color: dot,
+                            hollow: false,
+                        },
+                        8.,
+                        crate::entity::user::DotVariant::Inline,
+                        &p,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -636,11 +651,16 @@ impl ProfileEditDialog {
 
 impl Render for ProfileEditDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.decorations.update(cx, |d, cx| d.reload_changed(cx));
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let tab = TABS[self.tab];
-        let close = |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            host::close(DIALOG_ID, window, cx)
+        let saving = self.saving;
+        let close = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            // The save reports its result here.
+            if !saving {
+                host::close(DIALOG_ID, window, cx)
+            }
         };
         let body: AnyElement = match tab {
             Tab::Details => self.details_tab(window, cx),

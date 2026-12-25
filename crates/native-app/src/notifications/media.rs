@@ -14,10 +14,11 @@ use vrcx_0_application::social::VrchatGroupProfileInput;
 
 use super::model::field;
 use super::NotificationsPage;
+use crate::revisions::{Seen, Topic};
 
 /// The looked-up pictures and what is still to ask for.
-#[derive(Default)]
 pub(super) struct Media {
+    groups_seen: Seen,
     /// A group's `iconUrl` by group id.
     groups: Rc<RefCell<HashMap<String, String>>>,
     asked_groups: HashSet<String>,
@@ -28,9 +29,28 @@ pub(super) struct Media {
     missing_inventory: RefCell<Vec<(String, String)>>,
 }
 
+impl Default for Media {
+    fn default() -> Self {
+        Self {
+            groups_seen: Seen::new(Topic::Groups),
+            groups: Rc::default(),
+            asked_groups: HashSet::new(),
+            inventory: Rc::default(),
+            asked_inventory: HashSet::new(),
+            missing_groups: RefCell::default(),
+            missing_inventory: RefCell::default(),
+        }
+    }
+}
+
 impl Media {
     /// Called at the start of a frame: what the frame lacks is collected anew.
-    pub(super) fn begin_frame(&self) {
+    /// A group that was edited, joined or left has its icon asked for again.
+    pub(super) fn begin_frame(&mut self) {
+        if self.groups_seen.changed() {
+            self.groups.borrow_mut().clear();
+            self.asked_groups.clear();
+        }
         self.missing_groups.borrow_mut().clear();
         self.missing_inventory.borrow_mut().clear();
     }

@@ -17,7 +17,7 @@ mod card;
 mod derive;
 mod model;
 mod parts;
-mod worlds;
+pub(crate) mod worlds;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -52,6 +52,7 @@ use crate::entity::friend_actions;
 use crate::revisions::ConfigSeen;
 use crate::roster::Friend;
 use crate::session::Session;
+use crate::settings::fields::locale_changed;
 
 /// Where the density is kept.
 const DENSITY_KEY: &str = "VRCX_nativeFriendLocationDensity";
@@ -90,6 +91,8 @@ struct BuildKey {
 pub struct FriendsLocationsPage {
     session: Entity<Session>,
     search: Entity<InputState>,
+    /// The language the search placeholder was set in.
+    locale: &'static str,
     search_text: String,
     segment: Segment,
     view_mode: ViewMode,
@@ -145,6 +148,7 @@ impl FriendsLocationsPage {
         let mut page = Self {
             session,
             search,
+            locale: vrcx_0_native_kit::i18n::current_locale(cx),
             search_text: String::new(),
             segment: Segment::Online,
             view_mode: ViewMode::People,
@@ -172,6 +176,13 @@ impl FriendsLocationsPage {
                 "FriendLocationShowFavoritesInOnline",
                 "FriendLocationViewMode",
                 DENSITY_KEY,
+                // The side panel's, which this page follows.
+                "isSidebarDivideByFriendGroup",
+                "sidebarFavoriteGroups",
+                "sidebarFavoriteGroupOrder",
+                "sidebarSortMethod1",
+                "sidebarSortMethod2",
+                "sidebarSortMethod3",
             ]),
             _subs: subs,
         };
@@ -808,7 +819,12 @@ fn world_row(
 }
 
 impl Render for FriendsLocationsPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if locale_changed(&mut self.locale, cx) {
+            let text = t("view.friends_locations.search_placeholder", cx);
+            self.search
+                .update(cx, |s, cx| s.set_placeholder(text, window, cx));
+        }
         if self.ready && self.saved_seen.changed() {
             self.load_prefs(true, cx);
         }

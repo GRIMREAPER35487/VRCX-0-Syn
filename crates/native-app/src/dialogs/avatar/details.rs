@@ -398,9 +398,7 @@ impl DetailsDialog {
                         .save(id_for_call, params)
                         .await
                         .map_err(|e| e.to_string())?;
-                    Ok::<_, String>(
-                        serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null),
-                    )
+                    crate::entity::json::response_json(&response, "VRChat avatar request failed")
                 })
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));

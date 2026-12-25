@@ -13,6 +13,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
+use vrcx_0_application::auth::LoginSessionState;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Expandable};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{input_state, TextInput};
@@ -72,6 +73,8 @@ struct SelfHeader {
     presets: Vec<Preset>,
     accounts: Vec<Account>,
     loading_accounts: bool,
+    /// The user the accounts were read for.
+    accounts_for: String,
 }
 
 impl SelfHeader {
@@ -83,6 +86,7 @@ impl SelfHeader {
             presets: Vec::new(),
             accounts: Vec::new(),
             loading_accounts: false,
+            accounts_for: String::new(),
         };
         this.refresh_presets(cx);
         this.load_accounts(cx);
@@ -114,6 +118,7 @@ impl SelfHeader {
             return;
         };
         self.loading_accounts = true;
+        self.accounts_for = self.session.read(cx).user_id.to_string();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let accounts: Vec<Account> = backend
@@ -431,7 +436,12 @@ fn activate(session: &Entity<Session>, account: &Account, window: &mut Window, c
             })
             .await
             .unwrap_or_else(|| Err(String::new()));
-        if let Err(e) = result {
+        let failure = match result {
+            Ok(LoginSessionState::Failed { reason, .. }) => Some(reason),
+            Ok(_) => None,
+            Err(e) => Some(e),
+        };
+        if let Some(e) = failure {
             cx.update(|cx| {
                 let title = error_text(
                     &e,
@@ -615,6 +625,11 @@ impl Render for SelfHeader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let session = self.session.clone();
+        // Another sign-in saved an account or changed which one is current.
+        if !self.loading_accounts && self.accounts_for != session.read(cx).user_id.as_ref() {
+            self.edit = None;
+            self.load_accounts(cx);
+        }
         let (user, endpoint, show_frame, show_nameplate, name_color) = {
             let s = session.read(cx);
             (
@@ -860,7 +875,8 @@ impl Render for SelfHeader {
         .entries(account_entries(
             &session,
             &self.accounts,
-            self.loading_accounts,
+            // A refresh keeps the list on show.
+            self.loading_accounts && self.accounts.is_empty(),
             cx,
         ));
 

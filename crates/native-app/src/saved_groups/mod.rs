@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
@@ -28,7 +29,7 @@ use vrcx_0_native_kit::components::{
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
-use vrcx_0_native_kit::input::{input_state, TextInput};
+use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tooltip};
 use vrcx_0_native_kit::page::{
@@ -47,6 +48,7 @@ use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs::grid_columns;
 use crate::entity::user::image_url;
+use crate::revisions::{Seen, Topic, Visit};
 use crate::session::Session;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -169,7 +171,12 @@ pub struct SavedGroupsPage {
     request: u64,
     /// The user the data was requested for.
     loaded_for: String,
-    seen_revision: u64,
+    /// The saved collections changed on another screen.
+    saved_seen: Seen,
+    /// A saved group was edited, joined or left.
+    groups_seen: Seen,
+    /// The groups' profiles also change in VRChat.
+    visit: Visit,
     /// The width of the cards' area, measured while drawing.
     content_width: f32,
     _subs: Vec<Subscription>,
@@ -178,8 +185,11 @@ pub struct SavedGroupsPage {
 impl SavedGroupsPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = toolbar_search_state(None, window, cx);
-        let placeholder = t("saved_group_favorites.new_collection", cx);
-        let new_name = input_state(&placeholder, "", window, cx);
+        let new_name = vrcx_0_native_kit::input::localized_input_state(
+            "saved_group_favorites.new_collection",
+            window,
+            cx,
+        );
         let split = cx.new(|_| ResizableState::new([24., 76.]).min_size(8.));
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
@@ -231,7 +241,9 @@ impl SavedGroupsPage {
             busy: false,
             request: 0,
             loaded_for: String::new(),
-            seen_revision: REVISION.load(Ordering::Acquire),
+            saved_seen: Seen::new(Topic::SavedGroups),
+            groups_seen: Seen::new(Topic::Groups),
+            visit: Visit::preloaded(Duration::from_secs(60)),
             content_width: 0.,
             _subs: subs,
         };
@@ -259,6 +271,11 @@ impl SavedGroupsPage {
             self.selected.clear();
             self.load(cx);
         }
+    }
+
+    /// Nothing to show yet: a reload leaves the controls usable.
+    fn first_load(&self) -> bool {
+        self.loading && self.collections.is_empty()
     }
 
     fn new_name_text(&self, cx: &App) -> String {
@@ -406,7 +423,8 @@ impl SavedGroupsPage {
                     None => toast(ToastKind::Error, "The runtime stopped.", cx),
                 }
                 notify_changed();
-                page.seen_revision = REVISION.load(Ordering::Acquire);
+                crate::revisions::bump(Topic::SavedGroups, cx);
+                page.saved_seen.mark();
                 page.load(cx);
             });
         })
@@ -634,7 +652,7 @@ impl SavedGroupsPage {
                             });
                         }
                     })
-                    .child(TextInput::new(&self.new_name).disabled(self.loading)),
+                    .child(TextInput::new(&self.new_name).disabled(self.first_load())),
             );
         } else {
             let page = cx.weak_entity();
@@ -645,7 +663,7 @@ impl SavedGroupsPage {
                 )
                 .variant(ButtonVariant::Outline)
                 .icon("plus")
-                .disabled(self.loading)
+                .disabled(self.first_load())
                 .on_click(move |_, window, cx| {
                     let _ = page.update(cx, |p, cx| p.start_create(window, cx));
                 }),
@@ -1063,10 +1081,12 @@ impl SavedGroupsPage {
 
 impl Render for SavedGroupsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A group dialog changed the collections while this page was away.
-        let revision = REVISION.load(Ordering::Acquire);
-        if revision != self.seen_revision {
-            self.seen_revision = revision;
+        // The collections or a group changed on another screen, or the page
+        // was opened again. Loading keeps what is shown.
+        let saved = self.saved_seen.changed();
+        let groups = self.groups_seen.changed();
+        let reopened = self.visit.reopened() && !self.loading;
+        if saved || groups || reopened {
             self.load(cx);
         }
         let toolbar = self.toolbar(cx);

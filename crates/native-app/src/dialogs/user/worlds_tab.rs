@@ -32,6 +32,7 @@ use super::{s, UserDialog};
 use crate::entity::actions::{open_world, WorldTarget};
 use crate::entity::json::first_text;
 use crate::entity::user::image_url;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 // ------------------------------------------------------------ Shared
@@ -505,6 +506,8 @@ pub(super) struct WorldsTab {
     fallback: Vec<Value>,
     loaded: bool,
     generation: u64,
+    /// Your worlds edited or deleted elsewhere.
+    seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -534,6 +537,7 @@ impl WorldsTab {
             fallback: Vec::new(),
             loaded: false,
             generation: 0,
+            seen: Seen::new(Topic::Worlds),
             _subs: vec![sub],
         };
         this.load(cx);
@@ -607,6 +611,9 @@ impl WorldsTab {
 
 impl Render for WorldsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.seen.changed() && self.is_me {
+            self.load(cx);
+        }
         let this = cx.entity();
         let running = self.status == Status::Running;
         let error = match &self.status {

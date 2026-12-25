@@ -30,6 +30,7 @@ use vrcx_0_native_kit::virtual_list::VirtualListState;
 use crate::entity::actions;
 use crate::entity::friend_actions::{can_invite_self, friend_ids};
 use crate::entity::user::image_url;
+use crate::revisions::{Seen, Topic};
 use crate::roster::{locale_compare, Place};
 use crate::session::Session;
 use crate::sidepanel::location_line;
@@ -321,6 +322,9 @@ pub struct GroupsTab {
     saved_for: Option<String>,
     /// [`crate::saved_groups::revision`] they were requested at.
     saved_revision: u64,
+    /// Groups joined, left or renamed, and collections edited elsewhere.
+    groups_seen: Seen,
+    saved_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -348,6 +352,8 @@ impl GroupsTab {
             saved: Vec::new(),
             saved_for: None,
             saved_revision: crate::saved_groups::revision(),
+            groups_seen: Seen::new(Topic::Groups),
+            saved_seen: Seen::new(Topic::SavedGroups),
             _subs: subs,
         }
     }
@@ -367,6 +373,7 @@ impl GroupsTab {
         let Some(backend) = backend else {
             return;
         };
+        let requested = user.clone();
         self.saved_for = Some(user);
         self.saved_revision = crate::saved_groups::revision();
         cx.spawn(async move |this, cx| {
@@ -391,6 +398,10 @@ impl GroupsTab {
                 .flatten();
             if let Some(saved) = loaded {
                 let _ = this.update(cx, |tab, cx| {
+                    // An account switch since the request.
+                    if requested != tab.session.read(cx).user_id.as_ref() {
+                        return;
+                    }
                     tab.saved = saved;
                     cx.notify();
                 });
@@ -765,7 +776,10 @@ impl Render for GroupsTab {
         // `loadSavedGroups` follows the signed-in user and the changes made
         // in the group dialog and the Saved Groups page.
         let user = self.session.read(cx).user_id.to_string();
-        if self.saved_for.as_deref() != Some(user.as_str())
+        // Both, so each is marked as read.
+        let changed = self.groups_seen.changed() | self.saved_seen.changed();
+        if changed
+            || self.saved_for.as_deref() != Some(user.as_str())
             || self.saved_revision != crate::saved_groups::revision()
         {
             self.load_saved(cx);

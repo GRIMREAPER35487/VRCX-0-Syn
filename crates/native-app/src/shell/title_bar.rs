@@ -1,6 +1,7 @@
 //! `AppTitleBar`: the title bar over the shell.
 
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{Seen, Topic};
 use gpui::{Animation, AnimationExt, Hsla, MouseButton};
 use serde_json::{json, Value};
 use vrcx_0_application::social::plan_mark_all_seen;
@@ -573,6 +574,7 @@ impl Shell {
     pub(super) fn spawn_notification_poll(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut seen_revision = u64::MAX;
+            let mut changes = Seen::new(Topic::Notifications);
             let mut last_read = std::time::Instant::now() - FALLBACK;
             loop {
                 let state = this.update(cx, |shell, cx| {
@@ -580,6 +582,10 @@ impl Shell {
                     (s.ready() && !shell.marking_all).then_some(s.notifications_revision)
                 });
                 let Ok(state) = state else { break };
+                // Rows marked seen, cleared or deleted by another view.
+                if state.is_some() && changes.changed() {
+                    last_read = std::time::Instant::now() - FALLBACK;
+                }
                 let due = state.is_some_and(|rev| rev != seen_revision)
                     || last_read.elapsed() >= FALLBACK;
                 if let (true, Some(rev)) = (due, state) {

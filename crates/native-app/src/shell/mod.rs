@@ -70,6 +70,8 @@ pub struct Shell {
     session: Entity<Session>,
     /// The routed page (`useLocation().pathname` as a nav key).
     route: SharedString,
+    /// The route last drawn.
+    last_route: SharedString,
     /// The route last drawn in sidebar window mode.
     sidebar_last_route: SharedString,
     /// `useAppZoomShortcuts`' ctrl+wheel gesture.
@@ -246,6 +248,7 @@ impl Shell {
             route_open: HashMap::new(),
             route_open_requested: false,
             route,
+            last_route: SharedString::default(),
             sidebar_last_route: SharedString::default(),
             wheel_zoom: Default::default(),
             wheel_clock: std::time::Instant::now(),
@@ -695,6 +698,21 @@ impl Render for Shell {
         }
         let resizing = self.resizing;
         let shell_for_resize = cx.entity().downgrade();
+        if self.last_route != self.route {
+            self.last_route = self.route.clone();
+            crate::revisions::route_changed();
+        }
+        // `notifyShellMenu` leaves the page that is open without a dot.
+        let notified = &self.session.read(cx).notified_menus;
+        if notified.iter().any(|key| key == self.route.as_ref()) && self.route == "friend-log" {
+            let session = self.session.clone();
+            window.defer(cx, move |_, cx| {
+                session.update(cx, |s, cx| {
+                    s.notified_menus.retain(|key| key != "friend-log");
+                    cx.notify();
+                });
+            });
+        }
         let main = (self.main)(&self.route, window, cx);
         // Sidebar window mode: only the side panel, full width, no nav
         // (`AppShellLayout`'s `sidebarWindowMode`). Leaving the route the

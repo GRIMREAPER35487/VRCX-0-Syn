@@ -21,6 +21,8 @@ use crate::entity::table_prefs;
 
 /// `STATS_HYDRATION_DEBOUNCE_MS`.
 const STATS_DEBOUNCE: Duration = Duration::from_millis(400);
+/// The most new friends whose profile is asked for at once.
+const FILL_PROFILES: usize = 10;
 
 impl FriendListPage {
     /// The signed-in user and endpoint.
@@ -60,6 +62,8 @@ impl FriendListPage {
             self.sources.bios.clear();
             self.memos.clear();
             self.notes.clear();
+            self.filled.clear();
+            self.listed.clear();
             if !user.is_empty() {
                 self.load_local_data(user.clone(), cx);
                 self.load_bios(user.clone(), cx);
@@ -86,10 +90,121 @@ impl FriendListPage {
         if extras_changed || revision != self.built_for {
             self.built_for = revision;
             self.rebuild_rows(cx);
+            self.fill_new_friends(cx);
         }
         self.refresh_stats(cx);
         self.watch_mutual_run(cx);
         cx.notify();
+    }
+
+    /// A friend added while the app runs has no record in the baseline: its
+    /// friend number is read from the friend log and the rest from the
+    /// profile.
+    fn fill_new_friends(&mut self, cx: &mut Context<Self>) {
+        // Before the first baseline no friend has a record.
+        if self.extras_sig.0 == usize::MAX || self.loaded_user.is_empty() {
+            return;
+        }
+        let new: Vec<String> = {
+            let roster = &self.session.read(cx).roster;
+            if !roster.loaded {
+                return;
+            }
+            let current: HashSet<String> =
+                roster.friends.keys().map(|id| normalize_id(id)).collect();
+            for gone in self.listed.difference(&current) {
+                self.sources.extras.remove(gone);
+                self.filled.remove(gone);
+            }
+            let new = missing_records(&current, &self.sources.extras, &self.filled);
+            self.listed = current;
+            new
+        };
+        if new.is_empty() {
+            return;
+        }
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        self.filled.extend(new.iter().cloned());
+        let user = self.loaded_user.clone();
+        let owner = user.clone();
+        cx.spawn(async move |this, cx| {
+            let numbers = backend
+                .call(move |h| friend_numbers(h, owner))
+                .await
+                .unwrap_or_default();
+            let mut records: HashMap<String, Extra> = HashMap::new();
+            for id in new.iter().take(FILL_PROFILES) {
+                let target = id.clone();
+                let profile = backend
+                    .call_async(move |h| async move {
+                        h.get_user_via_cache(target, false, false, Some(true))
+                            .await
+                            .ok()
+                            .filter(|r| (200..300).contains(&r.status))
+                            .and_then(|r| serde_json::from_str::<Value>(&r.data).ok())
+                    })
+                    .await
+                    .flatten();
+                if let Some(profile) = profile {
+                    records.insert(id.clone(), Extra::from_record(&profile));
+                }
+            }
+            let _ = this.update(cx, |page, cx| {
+                if page.loaded_user != user {
+                    return;
+                }
+                for id in new {
+                    // A baseline that arrived meanwhile says more.
+                    if page.sources.extras.contains_key(&id) {
+                        continue;
+                    }
+                    let mut record = records.remove(&id).unwrap_or_default();
+                    if let Some(number) = numbers.get(&id) {
+                        record.friend_number = *number;
+                    }
+                    page.sources.extras.insert(id, record);
+                }
+                page.rebuild_rows(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The numbers the friend log had not written when a friend was added.
+    fn refill_numbers(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let user = self.loaded_user.clone();
+        let owner = user.clone();
+        cx.spawn(async move |this, cx| {
+            let numbers = backend
+                .call(move |h| friend_numbers(h, owner))
+                .await
+                .unwrap_or_default();
+            let _ = this.update(cx, |page, cx| {
+                if page.loaded_user != user {
+                    return;
+                }
+                let mut changed = false;
+                for (id, record) in page.sources.extras.iter_mut() {
+                    if let Some(number) = numbers.get(id) {
+                        if record.friend_number == 0 {
+                            record.friend_number = *number;
+                            changed = true;
+                        }
+                    }
+                }
+                if changed {
+                    page.rebuild_rows(cx);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// The record fields the roster does not keep, from the friend
@@ -129,6 +244,8 @@ impl FriendListPage {
         };
         self.sources.extras = extras;
         self.extras_sig = sig;
+        // The new records may lack friends added after the baseline.
+        self.filled.clear();
         true
     }
 
@@ -217,7 +334,12 @@ impl FriendListPage {
         if self.notes_seen.changed() && !self.loaded_user.is_empty() {
             self.load_local_data(self.loaded_user.clone(), cx);
         }
-        if self.game_log_seen.changed() && !self.loaded_user.is_empty() {
+        if self.friend_log_seen.changed() && !self.loaded_user.is_empty() {
+            self.refill_numbers(cx);
+        }
+        let logs = self.game_log_seen.changed();
+        let graph = self.mutual_seen.changed();
+        if (logs || graph) && !self.loaded_user.is_empty() {
             // With no friend's stats known, all are read again.
             self.stats_key.clear();
             self.stats_names.clear();
@@ -607,6 +729,35 @@ impl FriendListPage {
     }
 }
 
+/// The friends with no record fields that have not been asked for.
+fn missing_records(
+    friends: &HashSet<String>,
+    records: &HashMap<String, Extra>,
+    asked: &HashSet<String>,
+) -> Vec<String> {
+    let mut missing: Vec<String> = friends
+        .iter()
+        .filter(|id| !id.is_empty() && !records.contains_key(*id) && !asked.contains(*id))
+        .cloned()
+        .collect();
+    missing.sort();
+    missing
+}
+
+/// The friend numbers of the friend log, by user id.
+fn friend_numbers(
+    h: &vrcx_0_runtime_host_desktop::DesktopRuntimeHostState,
+    owner: String,
+) -> HashMap<String, i64> {
+    h.local_data()
+        .friend_log_current_list(owner)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|row| row.friend_number > 0)
+        .map(|row| (normalize_id(&row.user_id), row.friend_number))
+        .collect()
+}
+
 /// The rows keyed by normalised user id, skipping the ones without an id.
 fn by_normalized_id(rows: Vec<(String, String)>) -> HashMap<String, String> {
     rows.into_iter()
@@ -734,5 +885,18 @@ mod tests {
             [pair("usr_a", "Renamed"), pair("usr_c", "Charlie")]
         );
         assert_eq!(removed, ["usr_b"]);
+    }
+
+    #[test]
+    fn only_friends_without_a_record_are_asked_for_once() {
+        let ids = |list: &[&str]| -> std::collections::HashSet<String> {
+            list.iter().map(|id| id.to_string()).collect()
+        };
+        let records = HashMap::from([("a".to_string(), super::Extra::default())]);
+        let friends = ids(&["a", "b", "c"]);
+        assert_eq!(
+            super::missing_records(&friends, &records, &ids(&["c"])),
+            ["b"]
+        );
     }
 }

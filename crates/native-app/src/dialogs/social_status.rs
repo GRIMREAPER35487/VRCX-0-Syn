@@ -115,11 +115,11 @@ pub fn load_presets(session: &Entity<Session>, cx: &mut App) -> Task<Vec<Preset>
 fn store_presets(session: &Entity<Session>, presets: &[Preset], cx: &mut App) -> Task<bool> {
     let backend = session.read(cx).backend.clone();
     let value = presets_json(presets);
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
         let Some(backend) = backend else {
             return false;
         };
-        backend
+        let stored = backend
             .call(move |h| {
                 h.config_set_values(vec![ConfigWriteEntry {
                     key: resolve_config_key(PRESETS_KEY),
@@ -128,7 +128,14 @@ fn store_presets(session: &Entity<Session>, presets: &[Preset], cx: &mut App) ->
                 .is_ok()
             })
             .await
-            .unwrap_or(false)
+            .unwrap_or(false);
+        if stored {
+            cx.update(|cx| {
+                crate::revisions::config_written(PRESETS_KEY);
+                cx.refresh_windows();
+            });
+        }
+        stored
     })
 }
 
@@ -227,11 +234,15 @@ fn status_color(status: &str, p: &Palette) -> gpui::Hsla {
 }
 
 fn status_dot(status: &str, p: &Palette) -> gpui::Div {
-    div()
-        .flex_none()
-        .size(px(8.))
-        .rounded_full()
-        .bg(status_color(status, p))
+    crate::entity::user::user_status_dot(
+        crate::entity::user::StatusDot {
+            color: status_color(status, p),
+            hollow: false,
+        },
+        8.,
+        crate::entity::user::DotVariant::Inline,
+        p,
+    )
 }
 
 struct SocialStatusDialog {

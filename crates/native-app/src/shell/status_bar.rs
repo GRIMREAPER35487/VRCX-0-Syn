@@ -1199,7 +1199,7 @@ const BUSY_ISOLATION: u8 = 8;
 #[derive(Default)]
 struct SwitchTarget {
     /// The signed-in user and the one playing that `target` answers.
-    key: Option<(String, String)>,
+    key: Option<(String, String, u64)>,
     target: Option<String>,
 }
 
@@ -2189,7 +2189,9 @@ impl Shell {
         if game_user.is_empty() || game_user == current_user {
             return None;
         }
-        let key = (current_user.clone(), game_user.clone());
+        // Signing in again can have saved or removed the other account.
+        let sign_ins = self.session.read(cx).sign_ins;
+        let key = (current_user.clone(), game_user.clone(), sign_ins);
         let cache = cx.default_global::<SwitchTarget>();
         if cache.key.as_ref() == Some(&key) {
             return cache.target.clone().map(|id| (id, name));

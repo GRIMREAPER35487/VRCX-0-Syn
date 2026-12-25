@@ -14,7 +14,7 @@ use super::{current_avatar_id, tags_dialog, Host, MyAvatarsPage};
 use crate::dialogs::avatar::{self as avatar_dialog, Saved};
 use crate::entity::actions::error_text;
 use crate::entity::actions::toast;
-use crate::entity::json::s;
+use crate::entity::json::{response_error, response_json, s};
 use crate::entity::modal::{confirm, Confirm};
 
 /// `selectCurrentAvatar`: the VRChat call, which must answer with the
@@ -25,6 +25,14 @@ async fn select_call(h: Host, avatar_id: String) -> Result<bool, String> {
         .select(avatar_id)
         .await
         .map_err(|e| e.to_string())?;
+    let response = &outcome.response;
+    if let Some(message) = response_error(
+        response.status,
+        &response.data,
+        "VRChat avatar request failed",
+    ) {
+        return Err(message);
+    }
     if !outcome.applied {
         return Ok(false);
     }
@@ -44,7 +52,7 @@ async fn save_call(h: Host, avatar_id: String, params: Value) -> Result<Value, S
         .save(avatar_id, params)
         .await
         .map_err(|e| e.to_string())?;
-    Ok(serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null))
+    response_json(&response, "VRChat avatar request failed")
 }
 
 /// The editors My Avatars opens in the avatar dialog's place.
@@ -421,11 +429,12 @@ impl MyAvatarsPage {
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
-                    h.avatars()
+                    let response = h
+                        .avatars()
                         .create_impostor(call_id)
                         .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                    response_json(&response, "VRChat avatar request failed").map(|_| ())
                 })
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));

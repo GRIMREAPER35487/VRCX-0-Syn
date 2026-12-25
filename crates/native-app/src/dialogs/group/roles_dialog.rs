@@ -252,22 +252,29 @@ impl RolesDialog {
         };
         self.saving = true;
         cx.notify();
+        let group = self.group.clone();
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(job)
                 .await
                 .unwrap_or_else(|| Err(String::new()));
+            // Announced even if the dialog was closed meanwhile.
+            if result.is_ok() {
+                cx.update(|cx| {
+                    group.update(cx, |g, cx| {
+                        g.announce(cx);
+                        // Members reread once the group has its new roles.
+                        super::members_tab::roles_changed(g);
+                        g.load_group(cx);
+                    })
+                });
+            }
             let _ = this.update(cx, |d, cx| {
                 d.saving = false;
                 match result {
                     Ok(json) => {
                         done(d, json, cx);
                         d.load(cx);
-                        d.group.update(cx, |g, cx| {
-                            // Members reread once the group has its new roles.
-                            super::members_tab::roles_changed(g);
-                            g.load_group(cx);
-                        });
                     }
                     Err(message) => {
                         let fallback = t(&format!("{I18N}.{failure_key}"), cx);
