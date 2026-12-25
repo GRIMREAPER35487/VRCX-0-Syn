@@ -14,6 +14,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
+use vrcx_0_core::location::is_real_instance;
 use vrcx_0_native_kit::components::{tab_stop_with, Ring};
 use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, RemoteImage};
@@ -27,9 +28,11 @@ use vrcx_0_native_kit::virtual_list::VirtualListState;
 
 use crate::confusables::to_search_key;
 use crate::entity::actions::{self, WorldTarget};
-use crate::entity::friend_actions::{can_invite_self, friend_ids};
+use crate::entity::friend_actions::can_invite_self;
+use crate::entity::hover_card::Population;
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::image_url;
+use crate::friends_locations::worlds::{Pop, Populations};
 use crate::roster::{
     locale_compare, matches_query, normalize_query, sorted_active, sorted_by as sort_by_prefs,
     Friend, Kind, Place, Prefs, Roster, Row,
@@ -521,7 +524,7 @@ fn same_instance_groups<'a>(
         } else {
             f.presence.live_instance_tag(true)
         };
-        if !Place::parse(&location).is_real_instance {
+        if !is_real_instance(&location) {
             continue;
         }
         match groups.iter_mut().find(|(l, _)| *l == location) {
@@ -662,6 +665,8 @@ pub fn collection_rows<'a>(
 
 /// `WORLD_ROOMS_REFRESH_INTERVAL_MS`.
 const REFRESH: Duration = Duration::from_secs(5 * 60);
+/// How long a group's icon is kept: icons rarely change.
+const ICON_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// A world's profile as the tab reads it.
 #[derive(Debug, PartialEq)]
@@ -683,12 +688,36 @@ pub struct WorldSlot {
     pub pending: bool,
     fetched: Option<Instant>,
     fetching: bool,
+    /// Edited since it was read.
+    expired: bool,
 }
 
 /// `useWorldRoomsQuery`: world profiles by id, refetched every five
 /// minutes while something reads them. Cheap to clone (shared).
 #[derive(Clone, Default)]
-pub struct WorldRooms(Rc<RefCell<HashMap<String, WorldSlot>>>);
+pub struct WorldRooms(
+    Rc<RefCell<HashMap<String, WorldSlot>>>,
+    Rc<RefCell<HashMap<String, IconSlot>>>,
+);
+
+/// Where a group's icon (`group.iconUrl`) stands.
+#[derive(Default)]
+struct IconSlot {
+    url: String,
+    /// When it may be read again: [`ICON_REFRESH`] after a success,
+    /// [`REFRESH`] after a failure.
+    next: Option<Instant>,
+    fetching: bool,
+}
+
+/// `iconUrl` of a group profile's response; `None` when it did not succeed.
+fn group_icon_url(status: i32, data: &str) -> Option<String> {
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    let json: Value = serde_json::from_str(data).ok()?;
+    Some(first_text(&json, &["iconUrl"]))
+}
 
 fn first_text(v: &Value, keys: &[&str]) -> String {
     keys.iter()
@@ -711,6 +740,10 @@ fn finite(v: Option<&Value>) -> Option<f64> {
 
 /// `worldInstanceKey`: `world:instance` for a real instance of the world.
 fn instance_key(location: &str, world_id: &str) -> Option<String> {
+    // Most friends are elsewhere: nothing to parse for them.
+    if !location.contains(world_id) {
+        return None;
+    }
     let place = Place::parse(location);
     (place.is_real_instance && !place.instance_id.is_empty() && place.world_id == world_id)
         .then(|| format!("{}:{}", place.world_id, place.instance_id))
@@ -768,6 +801,13 @@ fn parse_world(world_id: &str, v: &Value) -> WorldInfo {
 }
 
 impl WorldRooms {
+    /// Your worlds changed: each profile is fetched again when next read.
+    pub fn expire(&self) {
+        for slot in self.0.borrow_mut().values_mut() {
+            slot.expired = true;
+        }
+    }
+
     /// The world's slot; the first read (and each stale one) starts a
     /// fetch.
     pub fn get(&self, world_id: &str, session: &Entity<Session>, cx: &mut App) -> WorldSlot {
@@ -780,10 +820,11 @@ impl WorldRooms {
                     pending: true,
                     ..WorldSlot::default()
                 });
-            let stale = slot.fetched.is_none_or(|t| t.elapsed() >= REFRESH);
+            let stale = slot.expired || slot.fetched.is_none_or(|t| t.elapsed() >= REFRESH);
             let start = stale && !slot.fetching && backend.is_some();
             if start {
                 slot.fetching = true;
+                slot.expired = false;
             }
             (start, slot.fetched.is_some())
         };
@@ -824,6 +865,55 @@ impl WorldRooms {
             }
         }
         self.0.borrow().get(world_id).cloned().unwrap_or_default()
+    }
+
+    /// The group's icon, empty until known.
+    fn group_icon(&self, group_id: &str, session: &Entity<Session>, cx: &mut App) -> String {
+        let backend = session.read(cx).backend.clone();
+        let (url, start) = {
+            let mut map = self.1.borrow_mut();
+            let slot = map.entry(group_id.to_string()).or_default();
+            let start = backend.is_some()
+                && !slot.fetching
+                && slot.next.is_none_or(|t| Instant::now() >= t);
+            slot.fetching |= start;
+            (slot.url.clone(), start)
+        };
+        if let Some(backend) = backend.filter(|_| start) {
+            let (store, weak, id) = (self.1.clone(), session.downgrade(), group_id.to_string());
+            cx.spawn(async move |cx| {
+                let lookup = id.clone();
+                let icon = backend
+                    .call_async(move |h| async move {
+                        let input = vrcx_0_application::social::VrchatGroupProfileInput {
+                            group_id: lookup,
+                            include_roles: false,
+                        };
+                        let response = h.groups().get(input).await.ok()?;
+                        group_icon_url(response.status, &response.data)
+                    })
+                    .await
+                    .flatten();
+                {
+                    let mut map = store.borrow_mut();
+                    let slot = map.entry(id).or_default();
+                    slot.fetching = false;
+                    let wait = if icon.is_some() {
+                        ICON_REFRESH
+                    } else {
+                        REFRESH
+                    };
+                    slot.next = Some(Instant::now() + wait);
+                    // A failed re-read keeps the icon already shown.
+                    if let Some(icon) = icon {
+                        slot.url = icon;
+                    }
+                }
+                let _ = weak.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        url
     }
 
     /// `WorldRoomsTabRail`'s count: nothing while the profile is pending.
@@ -997,6 +1087,8 @@ pub struct WorldRoomsTab {
     filter: Entity<InputState>,
     list: VirtualListState,
     rows: Rc<RefCell<Vec<WRow>>>,
+    /// The head counts of the rooms the world's profile doesn't list.
+    populations: Populations,
     _subs: Vec<Subscription>,
 }
 
@@ -1024,6 +1116,7 @@ impl WorldRoomsTab {
             filter,
             list: VirtualListState::new(50.),
             rows: Rc::default(),
+            populations: Populations::default(),
             _subs: subs,
         }
     }
@@ -1119,9 +1212,12 @@ fn room_friends(
 }
 
 /// `WorldRoomItem`.
+#[allow(clippy::too_many_arguments)]
 fn room_item(
     room: &RoomRow,
+    population: Option<Population>,
     info: Option<&WorldInfo>,
+    store: &WorldRooms,
     world_id: &str,
     focus: FocusHandle,
     session: &Entity<Session>,
@@ -1142,7 +1238,11 @@ fn room_item(
     };
     let access = access_label(&place.access_type_name, cx);
     let world_name = info.map(|i| i.name.clone()).unwrap_or_default();
-    let capacity = info.and_then(|i| i.capacity).filter(|c| *c != 0.);
+    let capacity = population
+        .map(|p| p.capacity)
+        .filter(|c| *c != 0.)
+        .or_else(|| info.and_then(|i| i.capacity).filter(|c| *c != 0.));
+    let occupants = room.occupants.or(population.map(|p| p.users));
     let count = |v: Option<f64>| v.map_or("?".to_string(), |v| format!("{v}"));
     let current_label = t("side_panel.you_are_here", cx);
     let visited = {
@@ -1177,7 +1277,12 @@ fn room_item(
     });
     let can_use = {
         let s = session.read(cx);
-        can_invite_self(&room.location, &s.user_id, &friend_ids(s), &[])
+        can_invite_self(
+            &room.location,
+            &s.user_id,
+            |id| s.roster.friends.contains_key(id),
+            &[],
+        )
     };
     let badge = place
         .is_real_instance
@@ -1192,7 +1297,13 @@ fn room_item(
         };
         EntityAvatar::new(EntityKind::World, cover).into_any_element()
     } else {
-        EntityAvatar::new(EntityKind::Group, "").into_any_element()
+        let icon = store.group_icon(&group_id, session, cx);
+        let icon = if icon.is_empty() {
+            icon
+        } else {
+            image_url(&icon, 128, &session.read(cx).endpoint)
+        };
+        EntityAvatar::new(EntityKind::Group, icon).into_any_element()
     };
     let key = format!("{world_id}-{}", room.location);
     let open: vrcx_0_native_kit::components::Activate = {
@@ -1273,7 +1384,7 @@ fn room_item(
                                 .flex_none()
                                 .pl(px(8.))
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(format!("{}/{}", count(room.occupants), count(capacity))),
+                                .child(format!("{}/{}", count(occupants), count(capacity))),
                         ),
                 )
                 .child(
@@ -1373,12 +1484,22 @@ impl Render for WorldRoomsTab {
                 .set_rows(keys, format!("world-rooms:{}", self.world_id));
         }
 
-        let (rows, session, world_id, list_state, info) = (
+        // `worldSettled`: only then is a missing count asked for.
+        let settled = slot.info.is_some() || slot.failed;
+        let populations = self.populations.clone();
+        let notify: Rc<dyn Fn(&mut App)> = {
+            let tab = cx.weak_entity();
+            Rc::new(move |cx: &mut App| {
+                let _ = tab.update(cx, |_, cx| cx.notify());
+            })
+        };
+        let (rows, session, world_id, list_state, info, store) = (
             self.rows.clone(),
             self.session.clone(),
             self.world_id.clone(),
             self.list.clone(),
             slot.info,
+            self.store.clone(),
         );
         SidebarList::new(
             SharedString::from(format!("world-rooms-list-{}", self.world_id)),
@@ -1390,9 +1511,23 @@ impl Render for WorldRoomsTab {
                 match row {
                     WRow::Room(room) => {
                         let focus = list_state.row_focus(&format!("room:{}", room.location), cx);
+                        let population = (settled && room.occupants.is_none()).then(|| {
+                            populations.get(
+                                &room.location,
+                                room.friends.len(),
+                                &session,
+                                notify.clone(),
+                                cx,
+                            )
+                        });
                         room_item(
                             &room,
+                            match population {
+                                Some(Pop::Known(population)) => Some(population),
+                                _ => None,
+                            },
                             info.as_deref(),
+                            &store,
                             &world_id,
                             focus,
                             &session,
@@ -1416,6 +1551,17 @@ impl Render for WorldRoomsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_icon_is_read_only_from_a_successful_answer() {
+        let body = r#"{"iconUrl":"https://x/i.png"}"#;
+        assert_eq!(
+            group_icon_url(200, body).as_deref(),
+            Some("https://x/i.png")
+        );
+        assert_eq!(group_icon_url(200, "{}").as_deref(), Some(""));
+        assert_eq!(group_icon_url(429, body), None);
+    }
 
     #[test]
     fn saving_the_editor_keeps_changes_made_elsewhere() {

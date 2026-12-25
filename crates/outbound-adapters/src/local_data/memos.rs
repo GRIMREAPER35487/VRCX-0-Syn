@@ -35,6 +35,22 @@ impl LocalDataStore {
         )?)
     }
 
+    pub fn memo_save_user_note(
+        &self,
+        owner_user_id: OwnerId,
+        user_id: String,
+        display_name: String,
+        note: String,
+    ) -> Result<()> {
+        Ok(vrcx_0_persistence::memos::memo_save_user_note(
+            self.db.as_ref(),
+            owner_user_id,
+            user_id,
+            display_name,
+            note,
+        )?)
+    }
+
     pub fn memo_list_users(&self) -> Result<Vec<UserMemoOutput>> {
         Ok(vrcx_0_persistence::memos::memo_list_users(
             self.db.as_ref(),

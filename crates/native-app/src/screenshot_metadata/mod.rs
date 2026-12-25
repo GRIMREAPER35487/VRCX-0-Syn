@@ -26,6 +26,7 @@ mod values;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, Focusable,
@@ -39,7 +40,7 @@ use vrcx_0_core::screenshots::{
 use vrcx_0_host_desktop::host_capabilities::current_host_capabilities;
 use vrcx_0_native_kit::chips_combobox::ChipsComboboxState;
 use vrcx_0_native_kit::components::icon;
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{self, t};
 use vrcx_0_native_kit::input::TEXT_ENTRY_CONTEXT;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, page_scaffold};
@@ -53,6 +54,7 @@ use self::values::{
 };
 use crate::entity::actions::toast;
 use crate::entity::table_prefs;
+use crate::revisions::{self, Seen, Topic, Visit};
 use crate::session::Session;
 
 const DETAILS_VISIBLE_KEY: &str = "VRCX_nativeScreenshotDetailsVisible";
@@ -67,6 +69,51 @@ const FOLDER_KEY: &str = "screenshotGalleryFolder";
 const LAYOUT_KEY: &str = "screenshotSearchResultLayout";
 /// `MAX_ACTIVE_THUMBNAIL_REQUESTS`.
 const MAX_ACTIVE_THUMBNAILS: usize = 2;
+/// How many paths wait for a thumbnail: more than one screen shows.
+const MAX_QUEUED_THUMBNAILS: usize = 256;
+
+/// The paths waiting for a thumbnail. Those asked for in the latest frame
+/// (on screen) load first, in the order asked; the rest were scrolled past,
+/// and the oldest of them are dropped.
+#[derive(Default)]
+struct ThumbQueue {
+    /// Frame last asked for and path, oldest frame first.
+    entries: VecDeque<(u64, String)>,
+    frame: u64,
+}
+
+impl ThumbQueue {
+    fn next_frame(&mut self) {
+        self.frame += 1;
+    }
+
+    /// Queues `path`; returns a path that no longer fits.
+    fn push(&mut self, path: &str) -> Option<String> {
+        self.entries.push_back((self.frame, path.to_string()));
+        if self.entries.len() > MAX_QUEUED_THUMBNAILS {
+            return self.entries.pop_front().map(|(_, path)| path);
+        }
+        None
+    }
+
+    /// `path` was asked for again: if still waiting, it is on screen now.
+    fn touch(&mut self, path: &str) {
+        let Some(index) = self.entries.iter().position(|(_, p)| p == path) else {
+            return;
+        };
+        if self.entries[index].0 != self.frame {
+            if let Some((_, path)) = self.entries.remove(index) {
+                self.entries.push_back((self.frame, path));
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<String> {
+        let newest = self.entries.back()?.0;
+        let first = self.entries.partition_point(|(frame, _)| *frame < newest);
+        self.entries.remove(first).map(|(_, path)| path)
+    }
+}
 
 /// A thumbnail's request (`useScreenshotThumbnailUrl`'s `loadState`).
 #[derive(Clone, Debug)]
@@ -210,8 +257,9 @@ pub struct ScreenshotMetadataPage {
     sorted_images: Rc<Vec<ScreenshotLibraryImage>>,
     search_paths: Rc<Vec<String>>,
     search_sel: Selection,
-    /// The facets the combobox lists were built from.
-    combo_synced: (usize, usize),
+    /// The typed text and chips the combobox's items were built for; `None`
+    /// after the facets change.
+    combo_synced: Option<(String, Vec<SharedString>)>,
 
     // The viewer.
     metadata: Option<NormalizedMetadata>,
@@ -255,7 +303,17 @@ pub struct ScreenshotMetadataPage {
     people_facets: Vec<ScreenshotFacet>,
     world_facets: Vec<ScreenshotFacet>,
     unfriended: HashSet<String>,
-    unfriended_requested: bool,
+    /// Whose former friends `unfriended` holds.
+    unfriended_owner: String,
+    /// The account and friend count they were last read for.
+    unfriended_key: Option<(String, usize)>,
+    unfriended_request: u64,
+    friend_log_seen: Seen,
+
+    /// The library's files, favorites or metadata changed somewhere else.
+    screenshots_seen: Seen,
+    /// The page was opened again: there may be new photos.
+    visit: Visit,
 
     // Browse (`useScreenshotBrowseImages` / `Selection`).
     gallery_sort: GridSort,
@@ -276,7 +334,7 @@ pub struct ScreenshotMetadataPage {
 
     // Thumbnails (`screenshotThumbnailQueueService`).
     thumbs: HashMap<String, Thumb>,
-    queue: VecDeque<String>,
+    queue: ThumbQueue,
     active_thumbs: usize,
 
     // Layout.
@@ -298,6 +356,8 @@ impl ScreenshotMetadataPage {
         let split = cx.new(|_| ResizableState::new([22., 78.]));
         let subs = vec![cx.observe(&session, |page, _, cx| page.on_session(cx))];
         let mut page = Self {
+            visit: Visit::preloaded(Duration::from_secs(10)),
+            screenshots_seen: Seen::new(Topic::Screenshots),
             session,
             focus: cx.focus_handle(),
             focus_page: false,
@@ -322,7 +382,7 @@ impl ScreenshotMetadataPage {
             sorted_images: Rc::default(),
             search_paths: Rc::default(),
             search_sel: Selection::default(),
-            combo_synced: (usize::MAX, usize::MAX),
+            combo_synced: None,
             metadata: None,
             metadata_error: String::new(),
             metadata_request: 0,
@@ -358,7 +418,10 @@ impl ScreenshotMetadataPage {
             people_facets: Vec::new(),
             world_facets: Vec::new(),
             unfriended: HashSet::new(),
-            unfriended_requested: false,
+            unfriended_owner: String::new(),
+            unfriended_key: None,
+            unfriended_request: 0,
+            friend_log_seen: Seen::new(Topic::FriendLog),
             gallery_sort: GridSort::default(),
             density: Density::default(),
             browse_images: Rc::default(),
@@ -370,7 +433,7 @@ impl ScreenshotMetadataPage {
             directory_poll: None,
             external_directories_polled: false,
             thumbs: HashMap::new(),
-            queue: VecDeque::new(),
+            queue: ThumbQueue::default(),
             active_thumbs: 0,
             gallery_grid: grid::GridView::new(),
             results_grid: grid::GridView::new(),
@@ -383,6 +446,15 @@ impl ScreenshotMetadataPage {
             _subs: subs,
         };
         page.wire_combo(cx);
+        // The search box keeps the placeholder it was built with: another
+        // language builds it again, and `sync_combo` fills it.
+        i18n::on_locale_change(window, cx, |page, window, cx| {
+            page.combo = toolbar::search_state(window, cx);
+            page.wire_combo(cx);
+            page.combo_synced = None;
+            page.combo_text_stale = true;
+            cx.notify();
+        });
         page.on_session(cx);
         page
     }
@@ -594,21 +666,66 @@ impl ScreenshotMetadataPage {
         self.is_timeline() || self.selected_folder == values::FAVORITES_FOLDER
     }
 
+    // ------------------------------------------------------------ Changes
+
+    /// Looks for new and changed files (an incremental scan), keeping what
+    /// is shown; nothing while a scan is followed.
+    fn rescan(&mut self, cx: &mut Context<Self>) {
+        if self.started && self.scan_task.is_none() {
+            self.init_gallery(cx);
+        }
+    }
+
+    /// Another screen changed the library: everything shown is read again.
+    fn reload_changed(&mut self, cx: &mut Context<Self>) {
+        if !self.started {
+            return;
+        }
+        if !self.route_path.is_empty() {
+            let path = self.route_path.clone();
+            self.load_screenshot(&path, cx);
+        }
+        self.reload_favorites(cx);
+        let scope = self.scope.clone();
+        self.run_search_with(scope, true, cx);
+        self.rescan(cx);
+    }
+
+    /// This page changed the library and already shows it: the other screens
+    /// are told.
+    pub(crate) fn changed_here(&mut self, cx: &mut Context<Self>) {
+        // A change of another screen not yet read must not be lost.
+        let stale = self.screenshots_seen.changed();
+        revisions::bump(Topic::Screenshots, cx);
+        self.screenshots_seen.mark();
+        if stale {
+            self.reload_changed(cx);
+        }
+    }
+
     // ------------------------------------------------------------ Thumbnails
 
     /// `requestScreenshotThumbnail`: queued, two at a time.
     pub(crate) fn request_thumbnail(&mut self, path: &str, cx: &mut Context<Self>) {
-        if path.is_empty() || self.thumbs.contains_key(path) {
+        if path.is_empty() {
+            return;
+        }
+        if let Some(thumb) = self.thumbs.get(path) {
+            if matches!(thumb, Thumb::Loading) {
+                self.queue.touch(path);
+            }
             return;
         }
         self.thumbs.insert(path.to_string(), Thumb::Loading);
-        self.queue.push_back(path.to_string());
+        if let Some(dropped) = self.queue.push(path) {
+            self.thumbs.remove(&dropped);
+        }
         self.pump_thumbnails(cx);
     }
 
     fn pump_thumbnails(&mut self, cx: &mut Context<Self>) {
         while self.active_thumbs < MAX_ACTIVE_THUMBNAILS {
-            let Some(path) = self.queue.pop_front() else {
+            let Some(path) = self.queue.pop() else {
                 return;
             };
             self.active_thumbs += 1;
@@ -794,9 +911,21 @@ impl ScreenshotMetadataPage {
 
 impl Render for ScreenshotMetadataPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.queue.next_frame();
         let (available, reason) = Self::cache_status();
         if !available {
             return self.unavailable(reason, cx);
+        }
+        let stale = self.screenshots_seen.changed();
+        let reopened = self.visit.reopened();
+        if stale {
+            self.reload_changed(cx);
+        } else if reopened {
+            self.rescan(cx);
+        }
+        if self.started && self.selected_folder == values::PEOPLE_FOLDER {
+            // Guarded by the account and the friend count.
+            self.load_unfriended(cx);
         }
         self.apply_route_params(cx);
         self.sync_combo(window, cx);
@@ -864,6 +993,25 @@ mod route_tests {
         let scope = scope.unwrap();
         assert_eq!(scope.people, vec!["usr_1".to_string()]);
         assert_eq!(scope.text, "hi");
+    }
+
+    #[test]
+    fn thumbnails_on_screen_load_first_and_old_ones_drop() {
+        let mut queue = ThumbQueue::default();
+        queue.push("a");
+        queue.push("b");
+        queue.next_frame();
+        queue.push("c");
+        queue.touch("a");
+        queue.touch("gone");
+        assert_eq!(queue.pop().as_deref(), Some("c"));
+        assert_eq!(queue.pop().as_deref(), Some("a"));
+        assert_eq!(queue.pop().as_deref(), Some("b"));
+        assert_eq!(queue.pop(), None);
+        for index in 0..MAX_QUEUED_THUMBNAILS {
+            assert_eq!(queue.push(&index.to_string()), None);
+        }
+        assert_eq!(queue.push("last").as_deref(), Some("0"));
     }
 
     #[test]

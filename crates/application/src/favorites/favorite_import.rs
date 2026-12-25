@@ -20,8 +20,9 @@ use vrcx_0_core::vrchat_json::response_error_message;
 use super::favorite_transfer::local_group_id;
 
 use vrcx_0_application_core::{
-    AvatarCache, Error, RemoteMutationGate, Result, RuntimeAuthScope, RuntimeAuthScopeSnapshot,
-    RuntimeEventBus, TaskSupervisor, WorldCache,
+    batch_retry_delay, is_rate_limited, wait_unless_stopped, AvatarCache, Error,
+    RemoteMutationGate, Result, RuntimeAuthScope, RuntimeAuthScopeSnapshot, RuntimeEventBus,
+    TaskSupervisor, WorldCache, BATCH_RATE_LIMIT_BACKOFF, RATE_LIMITED_STOP_MESSAGE,
 };
 
 use super::FavoriteMutationCoordinator;
@@ -329,21 +330,43 @@ impl FavoriteImportRuntime {
                 return;
             }
 
-            let result = match prepared.operation {
-                FavoriteImportOperation::Hydrate => {
-                    self.hydrate_one(&scope, prepared.kind, id).await
-                }
-                FavoriteImportOperation::Import => self
-                    .import_one(
-                        &scope,
-                        prepared.kind,
-                        id,
-                        prepared.target.as_ref().expect("validated import target"),
-                        remote_ids.as_mut(),
-                    )
+            // A 429 means VRChat refused the request, so the same id is sent again.
+            let mut attempt = 0;
+            let result = loop {
+                let delay = batch_retry_delay(attempt);
+                if !delay.is_zero()
+                    && wait_unless_stopped(delay, || {
+                        self.is_cancelled(&scope, cancel.as_ref(), &stop_token)
+                    })
                     .await
-                    .map(|()| None),
+                {
+                    self.finish_cancelled(&run_id, import_location);
+                    return;
+                }
+                let result = match prepared.operation {
+                    FavoriteImportOperation::Hydrate => {
+                        self.hydrate_one(&scope, prepared.kind, id).await
+                    }
+                    FavoriteImportOperation::Import => self
+                        .import_one(
+                            &scope,
+                            prepared.kind,
+                            id,
+                            prepared.target.as_ref().expect("validated import target"),
+                            remote_ids.as_mut(),
+                        )
+                        .await
+                        .map(|()| None),
+                };
+                if attempt < BATCH_RATE_LIMIT_BACKOFF.max_retries()
+                    && result.as_ref().is_err_and(is_rate_limited)
+                {
+                    attempt += 1;
+                    continue;
+                }
+                break result;
             };
+            let rate_limited = result.as_ref().is_err_and(is_rate_limited);
             let item = match result {
                 Ok(entity) => FavoriteImportItemResult {
                     id: id.clone(),
@@ -359,6 +382,16 @@ impl FavoriteImportRuntime {
                 },
             };
             self.apply_item(&run_id, item);
+            if rate_limited {
+                // The ids left are not attempted: `processed` stays below `total`.
+                self.finish(
+                    &run_id,
+                    FavoriteImportState::Error,
+                    Some(RATE_LIMITED_STOP_MESSAGE.into()),
+                    import_location,
+                );
+                return;
+            }
             if self.is_cancelled(&scope, cancel.as_ref(), &stop_token) {
                 self.finish_cancelled(&run_id, import_location);
                 return;
@@ -557,11 +590,10 @@ impl FavoriteImportRuntime {
         let payload = serde_json::from_str::<Value>(&response.data)
             .unwrap_or_else(|_| Value::String(response.data.clone()));
         if response.status >= 400 || payload.get("error").is_some() {
-            return Err(Error::Custom(response_error_message(
-                &payload,
-                response.status,
-                action,
-            )));
+            return Err(Error::VrchatApi {
+                status_code: response.status,
+                message: response_error_message(&payload, response.status, action),
+            });
         }
         Ok(payload)
     }

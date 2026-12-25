@@ -537,3 +537,27 @@ fn rename_and_pin_survive_a_reopen_without_reordering() {
         .unwrap();
     assert_eq!(reopened.list(&owner)[0].title, "Weekend recap");
 }
+
+#[test]
+fn a_waiting_choice_is_part_of_the_session_until_answered() {
+    let store = SessionStore::default();
+    let session = create_test_session(&store);
+    for id in ["choice_a", "choice_b"] {
+        store.add_pending_choice(
+            &session.id,
+            AssistantPendingChoice {
+                choice_id: id.to_string(),
+                tool_call_id: "call".to_string(),
+                query: "Al".to_string(),
+                candidates: Vec::new(),
+            },
+        );
+    }
+    store.clear_pending_choice(&session.id, "choice_a");
+    let loaded = store
+        .get(&OwnerId::new(TEST_OWNER), &session.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.pending_choices.len(), 1);
+    assert_eq!(loaded.pending_choices[0].choice_id, "choice_b");
+}

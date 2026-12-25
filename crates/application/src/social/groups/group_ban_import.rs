@@ -16,7 +16,9 @@ use vrcx_0_core::vrchat_ids::is_user_id;
 
 use crate::scope_gate::ScopeGate;
 use vrcx_0_application_core::{
-    Error, Result, RuntimeAuthScope, RuntimeAuthScopeSnapshot, RuntimeEventBus, TaskSupervisor,
+    send_batch_request, watch_rate_limit, BatchSend, Error, Result, RuntimeAuthScope,
+    RuntimeAuthScopeSnapshot, RuntimeEventBus, TaskSupervisor, RATE_LIMITED_STATUS,
+    RATE_LIMITED_STOP_MESSAGE,
 };
 
 const GATE: ScopeGate = ScopeGate::new("Group ban import");
@@ -222,7 +224,36 @@ impl GroupBanImportRuntime {
                 return;
             }
 
-            let item = match self.actions.ban_user(&prepared.group_id, user_id).await {
+            let actions = &self.actions;
+            let group_id = prepared.group_id.as_str();
+            let sent = send_batch_request(
+                || self.is_cancelled(&scope, cancel.as_ref(), &stop_token),
+                || async move {
+                    let (banned, refused) =
+                        watch_rate_limit(actions.ban_user(group_id, user_id)).await;
+                    // The ban port's error does not keep the status.
+                    banned.map_err(|error| {
+                        if refused {
+                            Error::VrchatApi {
+                                status_code: RATE_LIMITED_STATUS,
+                                message: error.to_string(),
+                            }
+                        } else {
+                            error
+                        }
+                    })
+                },
+            )
+            .await;
+            let (banned, rate_limited) = match sent {
+                BatchSend::Answered(banned) => (banned, false),
+                BatchSend::RateLimited(error) => (Err(error), true),
+                BatchSend::Stopped => {
+                    self.finish(&run_id, GroupBanImportState::Cancelled);
+                    return;
+                }
+            };
+            let item = match banned {
                 Ok(()) => GroupBanImportItemResult {
                     user_id: user_id.clone(),
                     state: GroupBanImportItemState::Succeeded,
@@ -235,6 +266,12 @@ impl GroupBanImportRuntime {
                 },
             };
             self.apply_item(&run_id, item);
+            if rate_limited {
+                // The ids left are not attempted: `processed` stays below `total`.
+                self.set_last_error(&run_id, RATE_LIMITED_STOP_MESSAGE);
+                self.finish(&run_id, GroupBanImportState::Cancelled);
+                return;
+            }
             if self.is_cancelled(&scope, cancel.as_ref(), &stop_token) {
                 self.finish(&run_id, GroupBanImportState::Cancelled);
                 return;
@@ -272,6 +309,13 @@ impl GroupBanImportRuntime {
             inner.status.clone()
         };
         self.emit_status(status);
+    }
+
+    fn set_last_error(&self, run_id: &str, message: &str) {
+        let mut inner = self.lock_inner();
+        if inner.status.run_id == run_id {
+            inner.status.last_error = Some(message.to_string());
+        }
     }
 
     fn finish(&self, run_id: &str, state: GroupBanImportState) {

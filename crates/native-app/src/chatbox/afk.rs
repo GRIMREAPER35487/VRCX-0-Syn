@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, Context, Entity, Subscription, Window};
 use vrcx_0_native_kit::components::Switch;
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{on_locale_change, t};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::page::on_search_commit;
 use vrcx_0_native_kit::scale::px;
@@ -46,6 +46,12 @@ impl AfkCard {
                 this.commit_text(value, window, cx)
             }),
         ];
+        on_locale_change(window, cx, |this: &mut Self, window, cx| {
+            let placeholder = t("view.tools.chatbox.afk.text_placeholder", cx);
+            this.text.input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        });
         Self {
             page,
             session,

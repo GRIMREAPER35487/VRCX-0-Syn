@@ -25,7 +25,7 @@ use super::{s, UserDialog};
 use crate::entity::actions::{copy_text, error_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::friend_actions;
-use crate::entity::json::is_vrc_plus;
+use crate::entity::json::{is_vrc_plus, response_json};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::recent_action::{self, Action as RecentAction};
 use crate::revisions::{self, Topic};
@@ -51,9 +51,16 @@ fn finish(d: &mut UserDialog, cx: &mut Context<UserDialog>) {
     cx.notify();
 }
 
-/// Runs `f` on the backend, then `done` on the dialog (if still open).
-fn run<T, F, Fut>(this: &Entity<UserDialog>, f: F, done: Done<T>, cx: &mut App)
-where
+/// Runs `f` on the backend, then `after` (what the rest of the app is told,
+/// also when the dialog was closed meanwhile) and `done` on the dialog (if
+/// still open).
+fn run<T, F, Fut>(
+    this: &Entity<UserDialog>,
+    f: F,
+    after: impl FnOnce(&Result<T, String>, &mut App) + 'static,
+    done: Done<T>,
+    cx: &mut App,
+) where
     T: Send + 'static,
     F: FnOnce(Host) -> Fut + Send + 'static,
     Fut: Future<Output = Result<T, String>> + Send + 'static,
@@ -68,7 +75,10 @@ where
                 .unwrap_or_else(|| Err("runtime stopped".into())),
             None => Err("not signed in".into()),
         };
-        let _ = weak.update(cx, |d, cx| done(result, d, cx));
+        cx.update(|cx| {
+            after(&result, cx);
+            let _ = weak.update(cx, |d, cx| done(result, d, cx));
+        });
     })
     .detach();
 }
@@ -122,11 +132,12 @@ pub(super) fn open_discord(this: &Entity<UserDialog>, discord_id: String, cx: &m
             vrcx_0_host_desktop::shell_actions::open_discord_profile(&discord_id)
                 .map_err(|e| e.to_string())
         },
-        Box::new(|result, _, cx| {
+        |result, cx| {
             if let Err(e) = result {
-                toast(ToastKind::Error, e, cx);
+                toast(ToastKind::Error, e.clone(), cx);
             }
-        }),
+        },
+        Box::new(|_, _, _| {}),
         cx,
     );
 }
@@ -170,33 +181,36 @@ pub(super) fn unfriend(this: &Entity<UserDialog>, window: &mut Window, cx: &mut 
             run::<SocialFriendMutationOutcome, _, _>(
                 this,
                 move |h| async move { h.social().unfriend(input).await.map_err(|e| e.to_string()) },
-                Box::new(move |result, d, cx| {
-                    match result {
-                        Ok(outcome) => {
-                            if let Some(p) = d.profile.as_mut().and_then(Value::as_object_mut) {
-                                p.insert("isFriend".into(), json!(false));
-                                p.insert("friendRequestStatus".into(), json!(""));
-                            }
-                            if outcome.status == SocialFriendMutationStatus::RemoteOkLocalFailed {
-                                let text = t(
-                                    "dialog.user.toast.applied_on_vrchat_but_local_update_failed",
-                                    cx,
-                                );
-                                toast(ToastKind::Warning, text, cx);
-                            } else {
-                                let text = t_with(
-                                    "dialog.user.dynamic.unfriended_value",
-                                    &[("value", name)],
-                                    cx,
-                                );
-                                toast(ToastKind::Success, text, cx);
-                            }
+                move |result, cx| match result {
+                    Ok(outcome) => {
+                        revisions::bump(Topic::FriendLog, cx);
+                        if outcome.status == SocialFriendMutationStatus::RemoteOkLocalFailed {
+                            let text = t(
+                                "dialog.user.toast.applied_on_vrchat_but_local_update_failed",
+                                cx,
+                            );
+                            toast(ToastKind::Warning, text, cx);
+                        } else {
+                            let text = t_with(
+                                "dialog.user.dynamic.unfriended_value",
+                                &[("value", name)],
+                                cx,
+                            );
+                            toast(ToastKind::Success, text, cx);
                         }
-                        Err(e) => {
-                            let text =
-                                error_text(&e, "dialog.user.toast.failed_to_unfriend_user", cx);
-                            toast(ToastKind::Error, text, cx);
+                    }
+                    Err(e) => {
+                        let text = error_text(e, "dialog.user.toast.failed_to_unfriend_user", cx);
+                        toast(ToastKind::Error, text, cx);
+                    }
+                },
+                Box::new(|result, d, cx| {
+                    if result.is_ok() {
+                        if let Some(p) = d.profile.as_mut().and_then(Value::as_object_mut) {
+                            p.insert("isFriend".into(), json!(false));
+                            p.insert("friendRequestStatus".into(), json!(""));
                         }
+                        d.sync_friend_menu(cx);
                     }
                     finish(d, cx);
                 }),
@@ -305,6 +319,10 @@ pub(super) fn friend_request(
         this,
         options,
         move |this, cx| {
+            let (session, user) = {
+                let d = this.read(cx);
+                (d.session.clone(), d.user_id.clone())
+            };
             run(
                 this,
                 move |h| async move {
@@ -400,59 +418,67 @@ pub(super) fn friend_request(
                         }
                     }
                 },
-                Box::new(move |result, d, cx| {
-                    match result {
-                        Ok(RequestResult::Inactive) => {
-                            patch_request(d, None, false);
-                            let text =
-                                t("dialog.user.empty.friend_request_is_no_longer_active", cx);
-                            toast(ToastKind::Info, text, cx);
+                move |result, cx| match result {
+                    Ok(RequestResult::Inactive) => {
+                        crate::notifications::notify_changed(&session, cx);
+                        let text = t("dialog.user.empty.friend_request_is_no_longer_active", cx);
+                        toast(ToastKind::Info, text, cx);
+                    }
+                    Ok(RequestResult::Done(local_failed)) => {
+                        revisions::bump(Topic::FriendLog, cx);
+                        if action == "accept" || action == "decline" {
+                            crate::notifications::notify_changed(&session, cx);
                         }
-                        Ok(RequestResult::Done(local_failed)) => {
+                        if action == "send" {
+                            recent_action::record(
+                                &session,
+                                &user,
+                                RecentAction::SendFriendRequest,
+                                cx,
+                            );
+                        }
+                        let key = if *local_failed {
+                            "dialog.user.toast.applied_on_vrchat_but_local_update_failed"
+                        } else {
                             match action {
+                                "accept" => "dialog.user.toast.friend_request_accepted",
+                                "send" => "dialog.user.toast.friend_request_sent",
+                                "decline" => "dialog.user.toast.friend_request_declined",
+                                _ => "dialog.user.toast.friend_request_cancelled",
+                            }
+                        };
+                        let kind = if *local_failed {
+                            ToastKind::Warning
+                        } else {
+                            ToastKind::Success
+                        };
+                        toast(kind, t(key, cx), cx);
+                    }
+                    Err(e) => {
+                        let fallback = t_with(
+                            "dialog.user.toast.value_failed",
+                            &[("value", action_label)],
+                            cx,
+                        );
+                        let text = if e.trim().is_empty() {
+                            fallback.to_string()
+                        } else {
+                            e.clone()
+                        };
+                        toast(ToastKind::Error, text, cx);
+                    }
+                },
+                Box::new(move |result, d, cx| {
+                    if let Ok(outcome) = result {
+                        match outcome {
+                            RequestResult::Inactive => patch_request(d, None, false),
+                            RequestResult::Done(_) => match action {
                                 "accept" => patch_request(d, Some(true), false),
                                 "send" => patch_request(d, Some(false), true),
                                 _ => patch_request(d, None, false),
-                            }
-                            if action == "send" {
-                                let (session, user) = (d.session.clone(), d.user_id.clone());
-                                recent_action::record(
-                                    &session,
-                                    &user,
-                                    RecentAction::SendFriendRequest,
-                                    cx,
-                                );
-                            }
-                            let key = if local_failed {
-                                "dialog.user.toast.applied_on_vrchat_but_local_update_failed"
-                            } else {
-                                match action {
-                                    "accept" => "dialog.user.toast.friend_request_accepted",
-                                    "send" => "dialog.user.toast.friend_request_sent",
-                                    "decline" => "dialog.user.toast.friend_request_declined",
-                                    _ => "dialog.user.toast.friend_request_cancelled",
-                                }
-                            };
-                            let kind = if local_failed {
-                                ToastKind::Warning
-                            } else {
-                                ToastKind::Success
-                            };
-                            toast(kind, t(key, cx), cx);
+                            },
                         }
-                        Err(e) => {
-                            let fallback = t_with(
-                                "dialog.user.toast.value_failed",
-                                &[("value", action_label)],
-                                cx,
-                            );
-                            let text = if e.trim().is_empty() {
-                                fallback.to_string()
-                            } else {
-                                e
-                            };
-                            toast(ToastKind::Error, text, cx);
-                        }
+                        d.sync_friend_menu(cx);
                     }
                     finish(d, cx);
                 }),
@@ -557,44 +583,47 @@ fn set_moderation(
                         .map_err(|e| e.to_string())?;
                     Ok(out.local.map(|l| (l.block, l.mute)))
                 },
+                move |result, cx| match result {
+                    Ok(_) => {
+                        revisions::bump(Topic::Moderation, cx);
+                        let text = t_with(
+                            "dialog.user.dynamic.value_request_sent",
+                            &[("value", action_label)],
+                            cx,
+                        );
+                        toast(ToastKind::Success, text, cx);
+                    }
+                    Err(e) => {
+                        let key = if extended {
+                            "dialog.user.toast.failed_to_value"
+                        } else {
+                            "dialog.user.toast.failed_to_value_user"
+                        };
+                        let fallback = t_with(key, &[("value", action_label.to_lowercase())], cx);
+                        let text = if e.trim().is_empty() {
+                            fallback.to_string()
+                        } else {
+                            e.clone()
+                        };
+                        toast(ToastKind::Error, text, cx);
+                    }
+                },
                 Box::new(move |result, d, cx| {
-                    match result {
-                        Ok(local) => {
-                            revisions::bump(Topic::Moderation, cx);
-                            match kind {
-                                "block" | "mute" => {
-                                    let (block, mute) = local.unwrap_or(if kind == "block" {
-                                        (enabled, d.moderation.mute)
-                                    } else {
-                                        (d.moderation.block, enabled)
-                                    });
-                                    d.moderation.block = block;
-                                    d.moderation.mute = mute;
-                                }
-                                "interactOff" => d.moderation.interact_off = enabled,
-                                _ => d.moderation.mute_chat = enabled,
+                    if let Ok(local) = result {
+                        // Shown here; the bump is not read back.
+                        d.moderation_seen.mark();
+                        match kind {
+                            "block" | "mute" => {
+                                let (block, mute) = local.unwrap_or(if kind == "block" {
+                                    (enabled, d.moderation.mute)
+                                } else {
+                                    (d.moderation.block, enabled)
+                                });
+                                d.moderation.block = block;
+                                d.moderation.mute = mute;
                             }
-                            let text = t_with(
-                                "dialog.user.dynamic.value_request_sent",
-                                &[("value", action_label)],
-                                cx,
-                            );
-                            toast(ToastKind::Success, text, cx);
-                        }
-                        Err(e) => {
-                            let key = if extended {
-                                "dialog.user.toast.failed_to_value"
-                            } else {
-                                "dialog.user.toast.failed_to_value_user"
-                            };
-                            let fallback =
-                                t_with(key, &[("value", action_label.to_lowercase())], cx);
-                            let text = if e.trim().is_empty() {
-                                fallback.to_string()
-                            } else {
-                                e
-                            };
-                            toast(ToastKind::Error, text, cx);
+                            "interactOff" => d.moderation.interact_off = enabled,
+                            _ => d.moderation.mute_chat = enabled,
                         }
                     }
                     finish(d, cx);
@@ -639,23 +668,25 @@ pub(super) fn avatar_override(this: &Entity<UserDialog>, hide: bool, cx: &mut Ap
             )
             .map_err(|_| String::new())
         },
+        move |result, cx| {
+            if let Ok(true) = result {
+                revisions::bump(Topic::Moderation, cx);
+                let text = t_with(
+                    "dialog.user.dynamic.value_updated",
+                    &[("value", action_label)],
+                    cx,
+                );
+                toast(ToastKind::Success, text, cx);
+            } else {
+                let text = t("dialog.user.toast.failed_to_update_avatar_moderation", cx);
+                toast(ToastKind::Error, text, cx);
+            }
+        },
         Box::new(move |result, d, cx| {
-            match result {
-                Ok(true) => {
-                    revisions::bump(Topic::Moderation, cx);
-                    d.moderation.hide_avatar = next == 4;
-                    d.moderation.show_avatar = next == 5;
-                    let text = t_with(
-                        "dialog.user.dynamic.value_updated",
-                        &[("value", action_label)],
-                        cx,
-                    );
-                    toast(ToastKind::Success, text, cx);
-                }
-                _ => {
-                    let text = t("dialog.user.toast.failed_to_update_avatar_moderation", cx);
-                    toast(ToastKind::Error, text, cx);
-                }
+            if let Ok(true) = result {
+                d.moderation_seen.mark();
+                d.moderation.hide_avatar = next == 4;
+                d.moderation.show_avatar = next == 5;
             }
             finish(d, cx);
         }),
@@ -737,24 +768,24 @@ pub(super) fn invite(this: &Entity<UserDialog>, window: &mut Window, cx: &mut Ap
                 image_data: String::new(),
                 rsvp: Some(true),
             };
+            let (session, user) = {
+                let d = this.read(cx);
+                (d.session.clone(), d.user_id.clone())
+            };
             run(
                 &this,
                 move |h| async move { send_invite_notification(&h, input).await },
-                Box::new(|result, d, cx| {
-                    match result {
-                        Ok(()) => {
-                            let (session, user) = (d.session.clone(), d.user_id.clone());
-                            recent_action::record(&session, &user, RecentAction::Invite, cx);
-                            toast(ToastKind::Success, t("message.invite.sent", cx), cx)
-                        }
-                        Err(e) => {
-                            let text =
-                                error_text(&e, "dialog.user.toast.failed_to_send_invite", cx);
-                            toast(ToastKind::Error, text, cx);
-                        }
+                move |result, cx| match result {
+                    Ok(()) => {
+                        recent_action::record(&session, &user, RecentAction::Invite, cx);
+                        toast(ToastKind::Success, t("message.invite.sent", cx), cx)
                     }
-                    finish(d, cx);
-                }),
+                    Err(e) => {
+                        let text = error_text(e, "dialog.user.toast.failed_to_send_invite", cx);
+                        toast(ToastKind::Error, text, cx);
+                    }
+                },
+                Box::new(|_, d, cx| finish(d, cx)),
                 cx,
             );
         },
@@ -785,34 +816,37 @@ pub(super) fn request_invite(this: &Entity<UserDialog>, window: &mut Window, cx:
             if !ok || !begin(&this, "invite-request", cx) {
                 return;
             }
+            let (session, user) = {
+                let d = this.read(cx);
+                (d.session.clone(), d.user_id.clone())
+            };
             run(
                 &this,
                 move |h| async move {
-                    h.vrchat_remote()
+                    let response = h
+                        .vrchat_remote()
                         .request_invite(user_id, RequestInviteRequest { request_slot: None })
                         .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                    // A rejected request is still `Ok` here.
+                    response_json(&response, "").map(|_| ())
                 },
-                Box::new(|result, d, cx| {
-                    match result {
-                        Ok(()) => {
-                            let (session, user) = (d.session.clone(), d.user_id.clone());
-                            recent_action::record(&session, &user, RecentAction::RequestInvite, cx);
-                            toast(
-                                ToastKind::Success,
-                                t("common.friend_action.invite_request_sent", cx),
-                                cx,
-                            )
-                        }
-                        Err(e) => {
-                            let text =
-                                error_text(&e, "common.friend_action.failed_to_request_invite", cx);
-                            toast(ToastKind::Error, text, cx);
-                        }
+                move |result, cx| match result {
+                    Ok(()) => {
+                        recent_action::record(&session, &user, RecentAction::RequestInvite, cx);
+                        toast(
+                            ToastKind::Success,
+                            t("common.friend_action.invite_request_sent", cx),
+                            cx,
+                        )
                     }
-                    finish(d, cx);
-                }),
+                    Err(e) => {
+                        let text =
+                            error_text(e, "common.friend_action.failed_to_request_invite", cx);
+                        toast(ToastKind::Error, text, cx);
+                    }
+                },
+                Box::new(|_, d, cx| finish(d, cx)),
                 cx,
             );
         },
@@ -860,6 +894,8 @@ pub(super) fn edit_memo(this: &Entity<UserDialog>, window: &mut Window, cx: &mut
                 if d.user_id != saved_user {
                     return;
                 }
+                // Shown here already; a reload would only race it.
+                d.notes_seen.mark();
                 if let Some(memo) = memo {
                     d.memo = memo;
                 }
@@ -1189,7 +1225,8 @@ pub(super) fn request_invite_with_message(
                                 .request_invite_photo(user_id, params, image_data)
                                 .await
                         };
-                        response.map(|_| ()).map_err(|e| e.to_string())
+                        let response = response.map_err(|e| e.to_string())?;
+                        response_json(&response, "").map(|_| ())
                     })
                     .await
                     .unwrap_or_else(|| Err("runtime stopped".into())),
@@ -1291,16 +1328,16 @@ pub(super) fn toggle_badge(
                 .map_err(|e| e.to_string())?;
             super::parts::response_ok(response.status, &response.data)
         },
+        |result, cx| match result {
+            Ok(()) => toast(ToastKind::Success, t("message.badge.updated", cx), cx),
+            Err(e) => {
+                let text = error_text(e, "dialog.user.toast.failed_to_update_badge", cx);
+                toast(ToastKind::Error, text, cx);
+            }
+        },
         Box::new(|result, d, cx| {
-            match result {
-                Ok(()) => {
-                    toast(ToastKind::Success, t("message.badge.updated", cx), cx);
-                    d.load(true, cx);
-                }
-                Err(e) => {
-                    let text = error_text(&e, "dialog.user.toast.failed_to_update_badge", cx);
-                    toast(ToastKind::Error, text, cx);
-                }
+            if result.is_ok() {
+                d.load(true, cx);
             }
             finish(d, cx);
         }),

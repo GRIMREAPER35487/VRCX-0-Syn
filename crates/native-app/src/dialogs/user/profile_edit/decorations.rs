@@ -11,6 +11,7 @@ use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Wind
 use serde_json::{json, Value};
 use vrcx_0_application::media::InventoryItemsCollectInput;
 use vrcx_0_application::remote::ProfileDecorationEquipSlot;
+use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, loading_state};
@@ -27,6 +28,7 @@ use crate::inventory::model::{
     is_equipped_decoration, resolve_decoration_mutation, resolve_decoration_preview_url,
     resolve_name, DecorationAction,
 };
+use crate::revisions::{self, Seen, Topic};
 use crate::session::Session;
 
 /// `UNEQUIP_PENDING_KEY`.
@@ -39,11 +41,16 @@ pub(super) struct Decorations {
     items: [Vec<Value>; 3],
     /// `isReady`.
     ready: bool,
+    /// The first read failed: the pickers offer a retry.
+    failed: bool,
     /// `pendingKey`: the tile (or background) whose request is out.
     pub pending: String,
     /// `appearanceOverrides`: `Some(Some(item))` an equip, `Some(None)` an
     /// unequip, by slot.
     overrides: [Option<Option<Value>>; 3],
+    /// Items used, renamed or equipped elsewhere.
+    seen: Seen,
+    request: u64,
 }
 
 fn slot_enum(index: usize) -> ProfileDecorationEquipSlot {
@@ -60,8 +67,11 @@ impl Decorations {
             session,
             items: Default::default(),
             ready: false,
+            failed: false,
             pending: String::new(),
             overrides: Default::default(),
+            seen: Seen::new(Topic::Inventory),
+            request: 0,
         };
         this.refresh(cx);
         this
@@ -69,6 +79,13 @@ impl Decorations {
 
     pub fn ready(&self) -> bool {
         self.ready
+    }
+
+    /// Reads the inventory again when it changed elsewhere.
+    pub fn reload_changed(&mut self, cx: &mut Context<Self>) {
+        if self.seen.changed() {
+            self.refresh(cx);
+        }
     }
 
     /// `itemsBySlot` with the optimistic overrides applied
@@ -86,6 +103,11 @@ impl Decorations {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        self.request += 1;
+        let request = self.request;
+        if std::mem::take(&mut self.failed) {
+            cx.notify();
+        }
         cx.spawn(async move |this, cx| {
             let result: Result<Vec<Value>, String> = backend
                 .call_async(|h| async move {
@@ -105,6 +127,9 @@ impl Decorations {
                 .await
                 .unwrap_or_else(|| Err(String::new()));
             let _ = this.update(cx, |d, cx| {
+                if d.request != request {
+                    return;
+                }
                 match result {
                     Ok(rows) => {
                         let mut items: [Vec<Value>; 3] = Default::default();
@@ -116,8 +141,13 @@ impl Decorations {
                         }
                         d.items = items;
                         d.ready = true;
+                        // The rows now say what is equipped.
+                        if d.pending.is_empty() {
+                            d.overrides = Default::default();
+                        }
                     }
                     Err(message) => {
+                        d.failed = !d.ready;
                         let title = error_text(&message, "dialog.inventory.failed_to_load", cx);
                         toast(ToastKind::Error, title, cx);
                     }
@@ -175,6 +205,7 @@ impl Decorations {
         self.overrides[slot] = Some(item);
         cx.notify();
         let equip = inventory_id.is_some();
+        let session = self.session.clone();
         cx.spawn(async move |this, cx| {
             let result = parts::call(Some(backend.clone()), move |h| async move {
                 let remote = h.vrchat_remote();
@@ -192,21 +223,22 @@ impl Decorations {
                     .call_async(|h| async move { h.refresh_current_user().await.ok() })
                     .await;
             }
-            let _ = this.update(cx, |d, cx| {
-                d.pending.clear();
-                match result {
+            // Told to the app even when the editor was closed meanwhile.
+            cx.update(|cx| {
+                match &result {
                     Ok(()) => {
                         // The decoration fields are the profile endpoint's,
                         // and it leaves an empty slot out.
                         if !equip {
-                            d.session.update(cx, |s, cx| {
+                            session.update(cx, |s, cx| {
                                 if let Some(user) = s.current_user.as_object_mut() {
                                     user.insert(SLOTS[slot].into(), json!(""));
                                 }
                                 cx.notify();
                             });
                         }
-                        service::refresh_appearance(&d.session, |_, _| {}, cx);
+                        service::refresh_appearance(&session, |_, _| {}, cx);
+                        revisions::bump(Topic::Inventory, cx);
                         let key = if equip {
                             "dialog.inventory.equipped_success"
                         } else {
@@ -215,16 +247,22 @@ impl Decorations {
                         toast(ToastKind::Success, t(key, cx), cx);
                     }
                     Err(message) => {
-                        d.overrides[slot] = previous;
                         let title = error_text(
-                            &message,
+                            message,
                             "dialog.inventory.failed_to_update_profile_decoration",
                             cx,
                         );
                         toast(ToastKind::Error, title, cx);
                     }
                 }
-                cx.notify();
+                let _ = this.update(cx, |d, cx| {
+                    d.pending.clear();
+                    match result {
+                        Ok(()) => d.seen.mark(),
+                        Err(_) => d.overrides[slot] = previous,
+                    }
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -267,6 +305,23 @@ pub(super) fn slot_picker(
     cx: &App,
 ) -> AnyElement {
     let d = decorations.read(cx);
+    if d.failed {
+        let retry = decorations.clone();
+        return empty_state(
+            t("dialog.inventory.failed_to_load", cx),
+            None,
+            EmptyVariant::Bare,
+            cx,
+        )
+        .min_h(px(192.))
+        .child(
+            Button::new("profile-decoration-retry", t("common.action.retry", cx))
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .on_click(move |_, _, cx| retry.update(cx, |d, cx| d.refresh(cx))),
+        )
+        .into_any_element();
+    }
     if !d.ready() {
         return loading_state("profile-decoration-loading", "", EmptyVariant::Bare, cx)
             .min_h(px(192.))

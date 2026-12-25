@@ -146,6 +146,7 @@ pub(super) fn collect_suspicious_friend_ids(
 pub(crate) async fn build_friend_roster_baseline(
     deps: SocialBaselineDeps,
     input: SocialFriendRosterBaselineInput,
+    require_current_user: bool,
 ) -> Result<BuiltFriendRosterBaseline> {
     let cached_current_user =
         CurrentUserSnapshotView::from_raw(input.current_user_snapshot.as_value());
@@ -163,18 +164,20 @@ pub(crate) async fn build_friend_roster_baseline(
         return Ok(BuiltFriendRosterBaseline {
             output: stale_friend_output(user_id, String::new()),
             friends_by_id: None,
+            current_user: None,
         });
     }
 
-    let current_user = execute_vrchat_json_request(
+    let fetched = execute_vrchat_json_request(
         &deps,
         deps.remote_requests.current_user(input.endpoint.clone())?,
     )
-    .await
-    .ok()
-    .filter(|value| !object_field_string(value, &["id"]).is_empty())
-    .map(|value| CurrentUserSnapshotView::from_raw(&value))
-    .unwrap_or(cached_current_user);
+    .await;
+    let fetched_current_user = usable_current_user(fetched, require_current_user)?;
+    let current_user = fetched_current_user
+        .as_ref()
+        .map(CurrentUserSnapshotView::from_raw)
+        .unwrap_or(cached_current_user);
 
     let CurrentUserSnapshotView {
         mut state_by_id,
@@ -186,6 +189,7 @@ pub(crate) async fn build_friend_roster_baseline(
         return Ok(BuiltFriendRosterBaseline {
             output: stale_friend_output(user_id, "Current user friend list is incomplete.".into()),
             friends_by_id: None,
+            current_user: fetched_current_user,
         });
     }
     let expected_ids = state_order_ids;
@@ -198,6 +202,7 @@ pub(crate) async fn build_friend_roster_baseline(
         return Ok(BuiltFriendRosterBaseline {
             output: stale_friend_output(user_id, String::new()),
             friends_by_id: None,
+            current_user: None,
         });
     }
 
@@ -243,7 +248,23 @@ pub(crate) async fn build_friend_roster_baseline(
     Ok(BuiltFriendRosterBaseline {
         output,
         friends_by_id: Some(friends_by_id),
+        current_user: fetched_current_user,
     })
+}
+
+/// The fetched `auth/user` record. Without one, `None` lets the first load use
+/// the caller's copy; a `required` one fails the baseline instead.
+fn usable_current_user(fetched: Result<Value>, required: bool) -> Result<Option<Value>> {
+    let error = match fetched {
+        Ok(value) if !object_field_string(&value, &["id"]).is_empty() => return Ok(Some(value)),
+        Ok(_) => Error::Custom("Current user reply has no user record.".into()),
+        Err(error) => error,
+    };
+    if required {
+        Err(error)
+    } else {
+        Ok(None)
+    }
 }
 
 fn collect_fetched_friends(
@@ -294,6 +315,7 @@ pub(crate) fn friend_baseline_from_raw(
 pub(crate) struct BuiltFriendRosterBaseline {
     pub(crate) output: SocialFriendRosterBaselineOutput,
     pub(crate) friends_by_id: Option<HashMap<String, FriendBaselineEntry>>,
+    pub(crate) current_user: Option<Value>,
 }
 
 pub(crate) fn apply_friend_roster_baseline_sync_outcome(
@@ -547,5 +569,24 @@ pub(crate) fn reconcile_friend_roster_records(
             tracing::warn!("friend-log reconciliation write failed: {error}");
             FriendRosterReconcileOutcome::default()
         }
+    }
+}
+
+#[cfg(test)]
+mod current_user_tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_failed_current_user_falls_back_only_on_the_first_load() {
+        let failed = || Err(Error::Custom("HTTP 429".into()));
+        assert!(usable_current_user(failed(), true).is_err());
+        assert!(usable_current_user(Ok(json!({})), true).is_err());
+        assert!(matches!(usable_current_user(failed(), false), Ok(None)));
+        assert!(matches!(
+            usable_current_user(Ok(json!({ "id": "usr_self" })), true),
+            Ok(Some(_))
+        ));
     }
 }

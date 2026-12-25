@@ -4,6 +4,7 @@
 //! offline) and the tab rail.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
@@ -16,7 +17,7 @@ use vrcx_0_native_kit::components::{
     icon, tab_stop_with, Button, ButtonSize, ButtonVariant, Checkbox, Ring, Switch,
 };
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
-use vrcx_0_native_kit::i18n::{t, t_count};
+use vrcx_0_native_kit::i18n::{current_locale, t, t_count};
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::{Align, ContextMenu, Popover, Select, Side, Tipped, Tooltip};
 use vrcx_0_native_kit::panels::ToastKind;
@@ -34,9 +35,10 @@ use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::{image_url, status_dot, trust_color, UserStatusAvatar};
 use crate::entity::UserHoverCard;
-use crate::revisions::ConfigSeen;
-use crate::roster::{self, Friend, Kind, Place, Prefs, Row};
+use crate::revisions::{ConfigSeen, Seen, Topic};
+use crate::roster::{self, Friend, Kind, LocationTime, Place, Prefs, Row};
 use crate::session::Session;
+use crate::settings::fields::locale_changed;
 use crate::sidepanel_groups::GroupsTab;
 use crate::sidepanel_tabs::{self as tabs, TabItem, TabKind, WorldRooms, WorldRoomsTab};
 
@@ -145,7 +147,7 @@ fn parse_config_array(value: &str) -> Vec<String> {
 pub struct SidePanel {
     session: Entity<Session>,
     list: VirtualListState,
-    rows: Rc<RefCell<Vec<Row>>>,
+    rows: Rc<RefCell<Vec<PanelRow>>>,
     filter: Entity<InputState>,
     prefs: Prefs,
     extra: Extra,
@@ -167,19 +169,38 @@ pub struct SidePanel {
     layout_requested: bool,
     /// Writes of the layout by others (the world dialog's pin).
     layout_seen: ConfigSeen,
+    /// The language the filter's placeholder was set in.
+    locale: &'static str,
     /// The Groups tab and the world-rooms tabs (made on first use), and the
     /// world profiles they and the rail read.
     groups: Option<Entity<GroupsTab>>,
-    world_tabs: std::collections::HashMap<String, Entity<WorldRoomsTab>>,
+    /// Who the Groups tab last refreshed instances for, and when.
+    groups_refreshed: Option<(SharedString, std::time::Instant)>,
+    world_tabs: HashMap<String, Entity<WorldRoomsTab>>,
     world_rooms: WorldRooms,
+    /// Worlds edited in their dialog.
+    worlds_seen: Seen,
+    models: Rc<RefCell<RowModels>>,
+    counts: RosterCounts,
+    pulses: Pulses,
     _subs: Vec<Subscription>,
+}
+
+/// The status dots are drawn without a session to read: the panel, which
+/// lives as long as the app, passes the preference on.
+fn sync_status_shapes(session: &Entity<Session>, cx: &mut App) {
+    let on = session
+        .read(cx)
+        .pref_bool("accessibleStatusIndicators", false);
+    crate::entity::user::set_accessible_status(on, cx);
 }
 
 impl SidePanel {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter = input_state(&t("side_panel.filter_friends", cx), "", window, cx);
         let subs = vec![
-            cx.observe(&session, |panel, _, cx| {
+            cx.observe(&session, |panel, session, cx| {
+                sync_status_shapes(&session, cx);
                 // The backend may come up after the panel; read the prefs then.
                 if !panel.prefs_loaded {
                     panel.load_prefs(cx);
@@ -209,12 +230,19 @@ impl SidePanel {
             layout: tabs::default_layout(),
             layout_requested: false,
             layout_seen: ConfigSeen::new(&[tabs::LAYOUT_KEY]),
+            locale: current_locale(cx),
             groups: None,
+            groups_refreshed: None,
             world_tabs: Default::default(),
             world_rooms: WorldRooms::default(),
+            worlds_seen: Seen::new(Topic::Worlds),
+            models: Rc::default(),
+            counts: RosterCounts::default(),
+            pulses: Pulses::default(),
             _subs: subs,
         };
         this.load_prefs(cx);
+        sync_status_shapes(&this.session, cx);
         // `FriendLocationTimer`: the elapsed times move in 30s steps.
         cx.spawn(async move |this, cx| loop {
             cx.background_executor()
@@ -303,6 +331,13 @@ impl SidePanel {
         let sources = self.active_collection();
         let tab = match &sources {
             Some(sources) => format!("{}|{}", self.active_tab, sources.join(",")),
+            // The split favourites' headers: groups renamed, or the language.
+            None if self.extra.divide_by_group => format!(
+                "{}|{:?}|{}",
+                tabs::FRIENDS,
+                s.favorite_group_items,
+                current_locale(cx)
+            ),
             None => tabs::FRIENDS.to_string(),
         };
         let key = (
@@ -315,17 +350,37 @@ impl SidePanel {
         if self.built.as_ref() == Some(&key) {
             return;
         }
-        let rows = match &sources {
+        let rows: Vec<PanelRow> = match &sources {
             Some(sources) => {
                 tabs::collection_rows(&s.roster, sources, &self.prefs, &query, &s.current_location)
                     .0
+                    .into_iter()
+                    .map(PanelRow::Row)
+                    .collect()
             }
-            None => roster::build_rows(&s.roster, &self.prefs, &query, &s.current_location),
+            None => {
+                let rows = roster::build_rows(&s.roster, &self.prefs, &query, &s.current_location);
+                if self.extra.divide_by_group {
+                    let groups = section_groups(
+                        &s.favorite_group_items,
+                        &self.resolved_groups(cx),
+                        &self.extra.group_order,
+                    );
+                    split_favorites(
+                        rows,
+                        &groups,
+                        &s.roster,
+                        t("side_panel.favorite", cx).to_string(),
+                    )
+                } else {
+                    rows.into_iter().map(PanelRow::Row).collect()
+                }
+            }
         };
         let keys = rows
             .iter()
             .enumerate()
-            .map(|(i, r)| row_key(i, r))
+            .map(|(i, r)| panel_row_key(i, r))
             .collect();
         *self.rows.borrow_mut() = rows;
         self.list.set_rows(keys, format!("friends:{tab}"));
@@ -418,8 +473,13 @@ impl SidePanel {
             if let Some(groups) = &self.groups {
                 groups.update(cx, |g, cx| g.load_saved(cx));
             }
+            let user_id = self.session.read(cx).user_id.clone();
+            let recent = self.groups_refreshed.as_ref().is_some_and(|(id, at)| {
+                *id == user_id && at.elapsed() < std::time::Duration::from_secs(60)
+            });
             let backend = self.session.read(cx).backend.clone();
-            if let Some(backend) = backend {
+            if let Some(backend) = backend.filter(|_| !recent) {
+                self.groups_refreshed = Some((user_id, std::time::Instant::now()));
                 cx.background_spawn(async move {
                     let _ = backend
                         .call_async(|h| async move { h.refresh_runtime_group_instances().await })
@@ -474,6 +534,131 @@ impl SidePanel {
     }
 }
 
+/// A row of the friends list: the roster's, or one of the split favourites.
+#[derive(Clone, Debug, PartialEq)]
+enum PanelRow {
+    Row(Row),
+    /// `favorite-group-header`; `key` is the group's.
+    GroupHeader {
+        key: String,
+        label: String,
+        count: usize,
+    },
+    /// A favourite under one of its groups.
+    GroupFriend {
+        key: String,
+        id: String,
+    },
+}
+
+fn panel_row_key(ix: usize, row: &PanelRow) -> SharedString {
+    match row {
+        PanelRow::Row(row) => row_key(ix, row),
+        PanelRow::GroupHeader { key, .. } => format!("favorite-group:{key}").into(),
+        // The group is part of the id: a friend may be in two.
+        PanelRow::GroupFriend { key, id } => format!("friend:favorites:{key}:{id}").into(),
+    }
+}
+
+/// `favoriteGroupSections`' order: the selected remote groups (those in the
+/// stored order first, the rest by label), then the selected local ones
+/// (those in the order first, the rest as they are).
+fn section_groups(
+    items: &[(String, String)],
+    selected: &[String],
+    order: &[String],
+) -> Vec<(String, String)> {
+    let position = |key: &str| order.iter().position(|k| k == key);
+    let mut groups: Vec<(String, String)> = items
+        .iter()
+        .filter(|(key, _)| selected.contains(key))
+        .cloned()
+        .collect();
+    groups.sort_by(|(a, a_label), (b, b_label)| {
+        let local = a.starts_with("local:");
+        local
+            .cmp(&b.starts_with("local:"))
+            .then_with(|| match (position(a), position(b)) {
+                (Some(x), Some(y)) => x.cmp(&y),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) if local => std::cmp::Ordering::Equal,
+                (None, None) => roster::locale_compare(a_label, b_label),
+            })
+    });
+    groups
+}
+
+/// `buildFavoriteRows` with the list split: the favourites section's rows
+/// under a header per group, in the order they came; a favourite in no
+/// group goes under `ungrouped` at the end.
+fn split_favorites(
+    rows: Vec<Row>,
+    groups: &[(String, String)],
+    roster: &roster::Roster,
+    ungrouped: String,
+) -> Vec<PanelRow> {
+    let is_favorite =
+        |row: &Row| matches!(row, Row::Friend { section, .. } if *section == "favorites");
+    let favorites: Vec<&str> = rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Friend { id, section, .. } if *section == "favorites" => Some(id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut split = Vec::new();
+    let mut seen: HashSet<&str> = HashSet::new();
+    let push = |split: &mut Vec<PanelRow>, key: &str, label: &str, ids: &[&str]| {
+        if ids.is_empty() {
+            return;
+        }
+        split.push(PanelRow::GroupHeader {
+            key: key.to_string(),
+            label: label.to_string(),
+            count: ids.len(),
+        });
+        split.extend(ids.iter().map(|id| PanelRow::GroupFriend {
+            key: key.to_string(),
+            id: id.to_string(),
+        }));
+    };
+    for (key, label) in groups {
+        let members: HashSet<&str> = match key.strip_prefix("local:") {
+            Some(id) => roster.local_favorites.get(id),
+            None => roster.favorite_groups.get(key),
+        }
+        .into_iter()
+        .flatten()
+        .map(|id| id.trim())
+        .collect();
+        let ids: Vec<&str> = favorites
+            .iter()
+            .copied()
+            .filter(|id| members.contains(id))
+            .collect();
+        seen.extend(ids.iter().copied());
+        push(&mut split, key, label, &ids);
+    }
+    let rest: Vec<&str> = favorites
+        .iter()
+        .copied()
+        .filter(|id| !seen.contains(id))
+        .collect();
+    push(&mut split, "ungrouped", &ungrouped, &rest);
+
+    let mut out = Vec::new();
+    for row in &rows {
+        if is_favorite(row) {
+            // The whole split list takes the first favourite's place.
+            out.append(&mut split);
+        } else {
+            out.push(PanelRow::Row(row.clone()));
+        }
+    }
+    out
+}
+
 /// A stable list key per row.
 fn row_key(ix: usize, row: &Row) -> SharedString {
     match row {
@@ -488,6 +673,144 @@ fn row_key(ix: usize, row: &Row) -> SharedString {
 
 // ---------------------------------------------------------------- Helpers
 
+/// The friends whose "just came online" moment has a redraw waiting at its
+/// end, so the frames drawn meanwhile do not each start another.
+type Pulses = Rc<RefCell<HashSet<String>>>;
+
+/// Counts of the roster the rail draws, kept until the roster or the
+/// favourites change.
+#[derive(Default)]
+struct RosterCounts {
+    revision: u64,
+    online: Option<usize>,
+    /// By source groups ([`tabs::collection_count`]).
+    collections: HashMap<Vec<String>, usize>,
+}
+
+impl RosterCounts {
+    fn sync(&mut self, revision: u64) {
+        if self.revision != revision {
+            *self = Self {
+                revision,
+                ..Self::default()
+            };
+        }
+    }
+
+    fn online(&mut self, session: &Session) -> usize {
+        self.sync(session.roster_revision);
+        *self.online.get_or_insert_with(|| {
+            session
+                .roster
+                .friends
+                .values()
+                .filter(|f| f.presence.section() == roster::Section::Online)
+                .count()
+        })
+    }
+
+    fn collection(&mut self, sources: &[String], session: &Session) -> usize {
+        self.sync(session.roster_revision);
+        if let Some(count) = self.collections.get(sources) {
+            return *count;
+        }
+        let count = tabs::collection_count(sources, &session.roster);
+        self.collections.insert(sources.to_vec(), count);
+        count
+    }
+}
+
+/// What a friend's row draws of the roster, worked out once per change.
+struct RowModel {
+    friend: Friend,
+    name: SharedString,
+    description: SharedString,
+    /// The friend's entry in `location_times` this was made from.
+    time: Option<LocationTime>,
+    /// `resolveFriendRowLocationState`: where the friend is, by our game's
+    /// log when it knows, else by the API.
+    location: String,
+    from_game_log: bool,
+    traveling: bool,
+    /// `location`, or where a traveling friend is going when known.
+    place: Place,
+}
+
+impl RowModel {
+    fn new(friend: &Friend, time: Option<&LocationTime>) -> Self {
+        let local = time
+            .filter(|t| t.source == "gameLog")
+            .map(|t| t.location.as_str())
+            .unwrap_or_default();
+        let from_game_log = !local.is_empty();
+        let location = if from_game_log {
+            local.to_string()
+        } else if friend.presence.kind == Kind::Active {
+            String::new()
+        } else {
+            friend.presence.location_tag(false, false)
+        };
+        let traveling = location == "traveling";
+        let going_to = if traveling {
+            friend.presence.traveling_tag()
+        } else {
+            String::new()
+        };
+        Self {
+            name: friend.shown_name().to_string().into(),
+            description: friend.status_description.clone().into(),
+            friend: friend.clone(),
+            time: time.cloned(),
+            from_game_log,
+            traveling,
+            place: Place::parse(location_target(&location, &going_to)),
+            location,
+        }
+    }
+}
+
+/// The [`RowModel`]s of the rows drawn lately, by friend.
+#[derive(Default)]
+struct RowModels {
+    revision: u64,
+    models: HashMap<String, Rc<RowModel>>,
+}
+
+impl RowModels {
+    /// Far more than are on screen at once.
+    const MAX: usize = 256;
+
+    fn get(&mut self, id: &str, session: &Session) -> Option<Rc<RowModel>> {
+        if self.revision != session.roster_revision {
+            self.revision = session.roster_revision;
+            self.models.clear();
+        }
+        // The times that come with the startup snapshot leave the revision
+        // as it was, so an entry is also checked against its friend's time.
+        let time = session.roster.location_times.get(id);
+        if let Some(model) = self.models.get(id) {
+            if model.time.as_ref() == time {
+                return Some(model.clone());
+            }
+        }
+        let model = Rc::new(RowModel::new(session.roster.friends.get(id)?, time));
+        if self.models.len() >= Self::MAX {
+            self.models.clear();
+        }
+        self.models.insert(id.to_string(), model.clone());
+        Some(model)
+    }
+}
+
+/// The location a line shows: where a traveling friend is going when known.
+fn location_target<'a>(tag: &'a str, traveling_to: &'a str) -> &'a str {
+    if tag == "traveling" && !traveling_to.is_empty() {
+        traveling_to
+    } else {
+        tag
+    }
+}
+
 /// `StaticSidebarLocation` / `getLocationText`: the region badge, then
 /// "World · Access", "Private", "Traveling" or "Offline" (age-gated
 /// instances: a lock and "Age restricted").
@@ -497,13 +820,18 @@ pub(crate) fn location_line(
     session: &Entity<Session>,
     cx: &mut App,
 ) -> AnyElement {
+    let place = Place::parse(location_target(tag, traveling_to));
+    place_line(&place, tag == "traveling", session, cx)
+}
+
+/// [`location_line`] for a location already parsed.
+fn place_line(
+    place: &Place,
+    traveling: bool,
+    session: &Entity<Session>,
+    cx: &mut App,
+) -> AnyElement {
     let p = theme(cx).palette().clone();
-    let target = if tag == "traveling" && !traveling_to.is_empty() {
-        traveling_to
-    } else {
-        tag
-    };
-    let place = Place::parse(target);
     let s = session.read(cx);
     let age_visible = s.pref_bool("isAgeGatedInstancesVisible", true);
     if place.age_gate && !age_visible {
@@ -552,7 +880,7 @@ pub(crate) fn location_line(
         .flex()
         .items_center()
         .min_w(px(0.))
-        .when(tag == "traveling", |el| {
+        .when(traveling, |el| {
             el.child(
                 div()
                     .mr(px(4.))
@@ -610,17 +938,17 @@ fn location_timer(since_ms: Option<f64>, traveling: bool, p: &Palette) -> AnyEle
 #[allow(clippy::too_many_arguments)]
 fn friend_row(
     row_id: SharedString,
-    friend: &Friend,
+    model: &Rc<RowModel>,
     grouped: bool,
     compact: bool,
-    since_ms: Option<f64>,
-    local_location: &str,
+    pulses: &Pulses,
     focus: FocusHandle,
     session: &Entity<Session>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
+    let friend = &model.friend;
     let s = session.read(cx);
     let endpoint = s.endpoint.clone();
     let name_color = trust_color(friend.trust, &s.preferences);
@@ -630,44 +958,28 @@ fn friend_row(
 
     // `resolveFriendRowLocationState`.
     let presence = &friend.presence;
-    let api_location = if presence.kind == Kind::Active {
-        String::new()
-    } else {
-        presence.location_tag(false, false)
-    };
-    let location = if local_location.is_empty() {
-        api_location
-    } else {
-        local_location.to_string()
-    };
-    let parsed = Place::parse(&location);
-    let traveling = location == "traveling";
-    let menu_location = location.clone();
-    let traveling_to = if traveling {
-        presence.traveling_tag()
-    } else {
-        String::new()
-    };
+    let traveling = model.traveling;
     let pending_offline = presence.kind == Kind::PendingOffline;
     let active_or_offline = matches!(
         presence.section(),
         roster::Section::Active | roster::Section::Offline
-    ) && local_location.is_empty();
+    ) && !model.from_game_log;
     let timer = grouped && !active_or_offline;
-    let show_location = !location.is_empty()
+    let show_location = !model.location.is_empty()
         && !pending_offline
         && !timer
-        && (!active_or_offline || parsed.is_real_instance || traveling);
+        && (!active_or_offline || model.place.is_real_instance || traveling);
 
     let subline: Option<AnyElement> = if timer {
+        let since_ms = model.time.as_ref().and_then(|t| t.since_ms);
         Some(location_timer(since_ms, traveling, &p))
     } else if show_location {
-        Some(location_line(&location, &traveling_to, session, cx))
+        Some(place_line(&model.place, traveling, session, cx))
     } else {
-        let text: String = if pending_offline {
-            t("side_panel.pending_offline", cx).into()
+        let text = if pending_offline {
+            t("side_panel.pending_offline", cx)
         } else {
-            friend.status_description.clone()
+            model.description.clone()
         };
         (!text.is_empty()).then(|| div().truncate().child(text).into_any_element())
     };
@@ -690,10 +1002,12 @@ fn friend_row(
         cx,
         |_, _| false,
     );
-    if let Some(left) = recently {
-        let session = session.downgrade();
+    if let Some(left) = recently.filter(|_| pulses.borrow_mut().insert(friend.id.clone())) {
+        let (session, pulses, id) = (session.downgrade(), pulses.clone(), friend.id.clone());
         cx.spawn(async move |cx| {
             cx.background_executor().timer(left).await;
+            // A moment that began again meanwhile gets its own redraw.
+            pulses.borrow_mut().remove(&id);
             let _ = session.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -786,7 +1100,7 @@ fn friend_row(
                         .line_height(px(name_line))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(name_color)
-                        .child(friend.shown_name().to_string()),
+                        .child(model.name.clone()),
                 )
                 .when_some(subline, |el, sub| {
                     el.child(
@@ -801,17 +1115,13 @@ fn friend_row(
                 }),
         )
         .on_click({
-            let (id, name) = (friend.id.clone(), friend.shown_name().to_string());
-            move |_: &ClickEvent, window, cx| {
-                crate::entity::actions::open_user((id.clone(), name.clone()), window, cx)
-            }
+            let model = model.clone();
+            move |_: &ClickEvent, window, cx| open_row(&model, window, cx)
         });
     // Focusable for the arrow keys; Enter opens the profile.
     let open: vrcx_0_native_kit::components::Activate = {
-        let (id, name) = (friend.id.clone(), friend.shown_name().to_string());
-        Rc::new(move |window, cx| {
-            crate::entity::actions::open_user((id.clone(), name.clone()), window, cx)
-        })
+        let model = model.clone();
+        Rc::new(move |window, cx| open_row(&model, window, cx))
     };
     let row = tab_stop_with(
         row,
@@ -833,16 +1143,18 @@ fn friend_row(
     };
     // `FriendActionItems` on right click.
     let row = {
-        let (id, name, sess) = (
-            friend.id.clone(),
-            friend.shown_name().to_string(),
-            session.clone(),
-        );
+        let (model, sess) = (model.clone(), session.clone());
         ContextMenu::deferred(
             SharedString::from(format!("{row_id}-menu")),
             row,
             move |_, cx| {
-                crate::entity::friend_actions::friend_menu(&id, &name, &menu_location, &sess, cx)
+                crate::entity::friend_actions::friend_menu(
+                    &model.friend.id,
+                    &model.name,
+                    &model.location,
+                    &sess,
+                    cx,
+                )
             },
         )
         .width(224.)
@@ -853,6 +1165,12 @@ fn friend_row(
         row,
     )
     .into_any_element()
+}
+
+/// Opens the profile of a row's friend.
+fn open_row(model: &RowModel, window: &mut Window, cx: &mut App) {
+    let target = (model.friend.id.clone(), model.name.to_string());
+    crate::entity::actions::open_user(target, window, cx)
 }
 
 /// `PENDING_OFFLINE_BLINK` (`usePendingOfflineBlink`): `dimBlink(child,
@@ -1508,20 +1826,29 @@ impl SidePanel {
         tabs::visible_tabs(&self.layout)
     }
 
+    fn settings_view(&self, cx: &App) -> SettingsView {
+        let s = self.session.read(cx);
+        SettingsView {
+            prefs: self.prefs.clone(),
+            extra: self.extra.clone(),
+            advanced_open: self.advanced_open,
+            refreshing: self.refreshing,
+            selected: self.resolved_groups(cx),
+            groups: s.favorite_group_items.clone(),
+            favorites_loaded: s.roster.loaded,
+        }
+    }
+
     /// The tab rail: `w-9 py-1.5 gap-0.5`, a tab per visible layout item
     /// (Friends with the online count, Groups, favourite collections and
     /// world rooms), the custom-tabs `+`, and the settings button at the
     /// bottom. Right click a tab to hide it or configure the tabs.
-    fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let (online, total, groups) = {
             let s = self.session.read(cx);
             (
-                s.roster
-                    .friends
-                    .values()
-                    .filter(|f| f.presence.section() == roster::Section::Online)
-                    .count(),
+                self.counts.online(s),
                 s.roster.friends.len(),
                 s.group_instance_count,
             )
@@ -1546,7 +1873,7 @@ impl SidePanel {
                     format!("{label} {groups}").into(),
                 ),
                 TabKind::Favorites { sources, .. } => {
-                    let count = tabs::collection_count(sources, &self.session.read(cx).roster);
+                    let count = self.counts.collection(sources, self.session.read(cx));
                     (
                         rail_content(glyph(), Some(count.to_string())),
                         format!("{label} {count}").into(),
@@ -1648,20 +1975,6 @@ impl SidePanel {
                 let _ = plus_panel.update(cx, |p, cx| p.open_custom_tabs(window, cx));
             });
         let panel = cx.entity();
-        let view = {
-            let s = self.session.read(cx);
-            let groups = s.favorite_group_items.clone();
-            let favorites_loaded = s.roster.loaded;
-            SettingsView {
-                prefs: self.prefs.clone(),
-                extra: self.extra.clone(),
-                advanced_open: self.advanced_open,
-                refreshing: self.refreshing,
-                selected: self.resolved_groups(cx),
-                groups,
-                favorites_loaded,
-            }
-        };
         let trigger = Tipped::new(
             "rail-settings-tip",
             Button::new("rail-settings", "")
@@ -1676,6 +1989,7 @@ impl SidePanel {
             .width(288.)
             .align(Align::End)
             .content(move |close, window, cx| {
+                let view = panel.read(cx).settings_view(cx);
                 div().p(px(2.)).child(settings_content(
                     view,
                     panel,
@@ -1706,6 +2020,21 @@ impl SidePanel {
     }
 }
 
+/// `FavoriteGroupHeaderRow`: "label - count".
+fn favorite_group_header(label: &str, count: usize, cx: &App) -> AnyElement {
+    let p = theme(cx).palette();
+    div()
+        .w_full()
+        .px(px(6.))
+        .py(px(4.))
+        .truncate()
+        .text_size(px(text::XS))
+        .line_height(px(text::XS_LINE))
+        .text_color(p.get("muted-foreground"))
+        .child(format!("{label} - {count}"))
+        .into_any_element()
+}
+
 /// A rail tab's icon (or cover) over its count (`text-[10px]`).
 fn rail_content(glyph: AnyElement, count: Option<String>) -> AnyElement {
     div()
@@ -1724,6 +2053,12 @@ impl Render for SidePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_layout(cx);
         self.sync_layout(cx);
+        if self.worlds_seen.changed() {
+            self.world_rooms.expire();
+        }
+        if locale_changed(&mut self.locale, cx) {
+            self.apply_placeholder(window, cx);
+        }
         // The first visible tab when the active one is hidden or gone.
         let visible = self.visible_tabs();
         if !visible.iter().any(|t| t.id == self.active_tab) {
@@ -1740,16 +2075,42 @@ impl Render for SidePanel {
         let p = theme(cx).palette().clone();
         let header = crate::sidepanel_self::header(&self.session, window, cx);
 
-        let (rows, session, panel) = (
+        let (rows, session, panel, models, pulses) = (
             self.rows.clone(),
             self.session.clone(),
             cx.entity().downgrade(),
+            self.models.clone(),
+            self.pulses.clone(),
         );
         let compact = self.prefs.compact_rows;
         let list_state = self.list.clone();
         let list = SidebarList::new("friends-list", &self.list, move |ix, window, cx| {
             let Some(row) = rows.borrow().get(ix).cloned() else {
                 return div().into_any_element();
+            };
+            let friend = |id: String,
+                          grouped: bool,
+                          row_id: SharedString,
+                          window: &mut Window,
+                          cx: &mut App| {
+                let focus = list_state.row_focus(&row_id, cx);
+                let model = models.borrow_mut().get(&id, session.read(cx));
+                let Some(model) = model else {
+                    return div().into_any_element();
+                };
+                friend_row(
+                    row_id, &model, grouped, compact, &pulses, focus, &session, window, cx,
+                )
+            };
+            let row = match row {
+                PanelRow::Row(row) => row,
+                PanelRow::GroupHeader { label, count, .. } => {
+                    return favorite_group_header(&label, count, cx);
+                }
+                PanelRow::GroupFriend { key, id } => {
+                    let row_id = SharedString::from(format!("friend:favorites:{key}:{id}"));
+                    return friend(id, false, row_id, window, cx);
+                }
             };
             match row {
                 Row::Section {
@@ -1791,21 +2152,7 @@ impl Render for SidePanel {
                     // The section is part of the id: a favourite in a shared
                     // instance has a row in both.
                     let row_id = SharedString::from(format!("friend:{section}:{id}"));
-                    let focus = list_state.row_focus(&row_id, cx);
-                    let s = session.read(cx);
-                    let Some(friend) = s.roster.friends.get(&id).cloned() else {
-                        return div().into_any_element();
-                    };
-                    let time = s.roster.location_times.get(&id);
-                    let since = time.and_then(|t| t.since_ms);
-                    let local = time
-                        .filter(|t| t.source == "gameLog")
-                        .map(|t| t.location.clone())
-                        .unwrap_or_default();
-                    friend_row(
-                        row_id, &friend, grouped, compact, since, &local, focus, &session, window,
-                        cx,
-                    )
+                    friend(id, grouped, row_id, window, cx)
                 }
                 Row::Skeleton => sidebar_skeleton(
                     ("friend-skeleton", ix),
@@ -1848,8 +2195,8 @@ impl Render for SidePanel {
                 tab.into_any_element()
             }
             Some(TabKind::Favorites { sources, .. }) => {
-                let roster = &self.session.read(cx).roster;
-                let empty = roster.loaded && tabs::collection_count(&sources, roster) == 0;
+                let s = self.session.read(cx);
+                let empty = s.roster.loaded && self.counts.collection(&sources, s) == 0;
                 let message = empty.then(|| {
                     div().px(px(6.)).pt(px(4.)).child(sidebar_message(
                         t(
@@ -1985,6 +2332,109 @@ mod row_tests {
             window.draw(cx).clear(cx);
         });
         cx.run_until_parked();
+    }
+
+    #[test]
+    fn favourites_split_under_each_of_their_groups() {
+        let friend = |id: &str, section: &'static str| Row::Friend {
+            id: id.into(),
+            section,
+            grouped: false,
+        };
+        let mut roster = roster::Roster::default();
+        roster
+            .favorite_groups
+            .insert("group_b".into(), vec!["a".into(), "b".into()]);
+        roster.local_favorites.insert("1".into(), vec!["b".into()]);
+        let items = [
+            ("group_a".to_string(), "Zed".to_string()),
+            ("group_b".to_string(), "Bee".to_string()),
+            ("local:1".to_string(), "Mine".to_string()),
+        ];
+        let all: Vec<String> = items.iter().map(|(k, _)| k.clone()).collect();
+        let groups = section_groups(&items, &all, &[]);
+        assert_eq!(groups[0].0, "group_b");
+        assert_eq!(groups[2].0, "local:1");
+        assert_eq!(
+            section_groups(&items, &all, &["group_a".to_string()])[0].0,
+            "group_a"
+        );
+
+        let rows = vec![
+            friend("a", "favorites"),
+            friend("b", "favorites"),
+            friend("c", "favorites"),
+            friend("a", "online"),
+        ];
+        let split = split_favorites(rows, &groups, &roster, "Rest".into());
+        let keys: Vec<String> = split
+            .iter()
+            .enumerate()
+            .map(|(i, r)| panel_row_key(i, r).to_string())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "favorite-group:group_b",
+                "friend:favorites:group_b:a",
+                "friend:favorites:group_b:b",
+                "favorite-group:local:1",
+                "friend:favorites:local:1:b",
+                "favorite-group:ungrouped",
+                "friend:favorites:ungrouped:c",
+                "friend:online:a",
+            ]
+        );
+    }
+
+    #[test]
+    fn row_models_follow_the_roster_and_the_location_times() {
+        let mut session = fake_session();
+        let mut models = RowModels::default();
+        let first = models.get(ARIA, &session).unwrap();
+        assert_eq!(first.name, "Aria Vale");
+        assert_eq!(first.location, INSTANCE);
+        assert!(first.place.is_real_instance && !first.from_game_log);
+        assert!(Rc::ptr_eq(&first, &models.get(ARIA, &session).unwrap()));
+        assert!(models.get("usr_nobody", &session).is_none());
+
+        // A time alone, as the startup snapshot brings it: same revision.
+        let time = LocationTime {
+            location: "wrld_b:1".into(),
+            since_ms: Some(5.),
+            source: "gameLog".into(),
+        };
+        session
+            .roster
+            .location_times
+            .insert(ARIA.to_string(), time.clone());
+        let timed = models.get(ARIA, &session).unwrap();
+        assert_eq!(timed.location, "wrld_b:1");
+        assert_eq!(timed.place.world_id, "wrld_b");
+        assert_eq!(timed.time, Some(time));
+        assert!(timed.from_game_log);
+
+        session.roster.friends.get_mut(ARIA).unwrap().display_name = "Aria".into();
+        session.roster_revision += 1;
+        assert_eq!(models.get(ARIA, &session).unwrap().name, "Aria");
+    }
+
+    #[test]
+    fn roster_counts_follow_the_revision() {
+        let mut session = fake_session();
+        session
+            .roster
+            .local_favorites
+            .insert("1".into(), vec![ARIA.into()]);
+        let sources = ["local:1".to_string()];
+        let mut counts = RosterCounts::default();
+        assert_eq!(counts.online(&session), 2);
+        assert_eq!(counts.collection(&sources, &session), 1);
+
+        session.roster.friends.remove(ARIA);
+        session.roster_revision += 1;
+        assert_eq!(counts.online(&session), 1);
+        assert_eq!(counts.collection(&sources, &session), 0);
     }
 
     #[gpui::test]

@@ -6,7 +6,9 @@
 //! The details save through `saveSelfProfileDetails`: the bio and links in one
 //! profile update, the pronouns in a user update, then the language tags.
 //! Nothing is sent until a button or tile is clicked; the editor reads your
-//! own appearance profile once when it opens.
+//! own appearance profile once when it opens. The details wait for it: the
+//! signed-in user's record has no bio or links, and saving over ones that
+//! were never read would delete them.
 
 mod background;
 mod colors;
@@ -25,9 +27,11 @@ use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Tabs};
 use vrcx_0_native_kit::forms::{field, label};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput};
-use vrcx_0_native_kit::layout::ScrollArea;
+use vrcx_0_native_kit::layout::{EmptyVariant, ScrollArea};
 use vrcx_0_native_kit::overlay::hint_tooltip;
-use vrcx_0_native_kit::page::{page_back_button, page_title, page_toolbar};
+use vrcx_0_native_kit::page::{
+    empty_state, loading_state, page_back_button, page_title, page_toolbar,
+};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
@@ -59,6 +63,31 @@ struct Applied {
     added: Vec<String>,
 }
 
+impl Applied {
+    /// Moves the written parts of `original` to what was sent; `languages`
+    /// are the current user's after the tag writes.
+    fn rebase(&self, original: &mut Details, draft: &Details, languages: Vec<String>) {
+        if self.profile {
+            original.bio = draft.bio.clone();
+            original.bio_links = draft.bio_links.clone();
+        }
+        if self.user {
+            original.pronouns = draft.pronouns.clone();
+        }
+        if !self.added.is_empty() || !self.removed.is_empty() {
+            original.languages = languages;
+        }
+    }
+}
+
+/// Whether the details were read from the profile endpoint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Load {
+    Loading,
+    Ready,
+    Failed,
+}
+
 fn dialog_height(viewport: gpui::Size<gpui::Pixels>) -> f32 {
     (f32::from(viewport.height) * 0.85).min(720.)
 }
@@ -76,6 +105,7 @@ pub struct ProfileEditDialog {
     /// `useVrchatConfigStore`'s config, for the language options.
     config: Option<Value>,
     original: Details,
+    load: Load,
     saving: bool,
 }
 
@@ -133,10 +163,52 @@ impl ProfileEditDialog {
             links,
             config: None,
             original,
+            load: Load::Loading,
             saving: false,
         };
         this.load_config(cx);
+        this.load_profile(window, cx);
         this
+    }
+
+    /// Reads your own profile and fills the details from it.
+    fn load_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, user_id) = {
+            let s = self.session.read(cx);
+            (s.backend.clone(), s.user_id.to_string())
+        };
+        if backend.is_none() || user_id.is_empty() {
+            self.load = Load::Ready;
+            return;
+        }
+        self.load = Load::Loading;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = service::fetch_appearance(backend, user_id.clone()).await;
+            let _ = cx.update(|window, cx| {
+                // Another account can have signed in meanwhile.
+                let current = session.read(cx).user_id.as_ref() == user_id;
+                let appearance = result.ok().filter(|a| a.is_object() && current);
+                if let Some(appearance) = &appearance {
+                    session.update(cx, |s, cx| {
+                        service::merge_appearance(&mut s.current_user, appearance);
+                        cx.notify();
+                    });
+                }
+                let _ = this.update(cx, |d, cx| {
+                    if appearance.is_some() {
+                        d.load = Load::Ready;
+                        d.original = read_details(&d.session.read(cx).current_user);
+                        d.reset_draft(window, cx);
+                    } else {
+                        d.load = Load::Failed;
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
     }
 
     /// One input per saved link, and at least one empty input.
@@ -229,15 +301,14 @@ impl ProfileEditDialog {
 
     /// `resetSelfProfileDetailsDraft`.
     fn reset_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let original = read_details(&self.session.read(cx).current_user);
+        let original = self.original.clone();
         self.bio
             .update(cx, |s, cx| s.set_value(original.bio.clone(), window, cx));
         self.pronouns.update(cx, |s, cx| {
             s.set_value(original.pronouns.clone(), window, cx)
         });
         self.links = Self::link_states(&original, window, cx);
-        self.languages = original.languages.clone();
-        self.original = original;
+        self.languages = original.languages;
         cx.notify();
     }
 
@@ -263,7 +334,7 @@ impl ProfileEditDialog {
 
     /// `saveSelfProfileDetails`.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || self.load != Load::Ready {
             return;
         }
         let draft = self.draft(cx);
@@ -285,10 +356,13 @@ impl ProfileEditDialog {
             return;
         }
         self.saving = true;
+        // The result is reported from here; closing now would hide it.
+        host::set_busy(DIALOG_ID, true, cx);
         cx.notify();
         let backend = self.session.read(cx).backend.clone();
         let (has_profile, has_user) = (!profile_patch.is_empty(), !user_patch.is_empty());
         let (profile, user) = (Value::Object(profile_patch), Value::Object(user_patch));
+        let session = self.session.clone();
         let (add_tags, remove_tags): (Vec<String>, Vec<String>) = (
             add.iter().map(|k| format!("language_{k}")).collect(),
             remove.iter().map(|k| format!("language_{k}")).collect(),
@@ -360,10 +434,11 @@ impl ProfileEditDialog {
                 Ok(pair) => pair,
                 Err(e) => (Applied::default(), Err(e)),
             };
-            let _ = this.update_in(cx, |d, window, cx| {
-                d.saving = false;
+            // Applied even when the dialog was closed under it (signing out).
+            let _ = cx.update(|window, cx| {
+                host::set_busy(DIALOG_ID, false, cx);
                 // `applyCurrentUserSnapshot`.
-                d.session.update(cx, |s, cx| {
+                session.update(cx, |s, cx| {
                     if let Some(user) = s.current_user.as_object_mut() {
                         if applied.profile {
                             user.insert("bio".into(), json!(draft.bio));
@@ -410,7 +485,14 @@ impl ProfileEditDialog {
                         toast(ToastKind::Error, title, cx);
                     }
                 }
-                cx.notify();
+                let _ = this.update(cx, |d, cx| {
+                    d.saving = false;
+                    // What went through is what the next save compares to;
+                    // the inputs keep what is typed.
+                    let languages = read_details(&d.session.read(cx).current_user).languages;
+                    applied.rebase(&mut d.original, &draft, languages);
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -467,7 +549,15 @@ impl ProfileEditDialog {
                     .flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().flex_none().size(px(8.)).rounded_full().bg(dot))
+                    .child(crate::entity::user::user_status_dot(
+                        crate::entity::user::StatusDot {
+                            color: dot,
+                            hollow: false,
+                        },
+                        8.,
+                        crate::entity::user::DotVariant::Inline,
+                        &p,
+                    ))
                     .child(
                         div()
                             .flex_1()
@@ -494,6 +584,35 @@ impl ProfileEditDialog {
     /// The Details tab.
     fn details_tab(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
+        match self.load {
+            Load::Ready => {}
+            Load::Loading => {
+                return loading_state(
+                    "profile-edit-loading",
+                    t("dialog.user.loading.loading", cx),
+                    EmptyVariant::Page,
+                    cx,
+                )
+                .into_any_element();
+            }
+            Load::Failed => {
+                return empty_state(
+                    t("common.error.failed_to_load_data", cx),
+                    None,
+                    EmptyVariant::Page,
+                    cx,
+                )
+                .child(
+                    Button::new("profile-edit-retry", t("common.action.retry", cx))
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .on_click(move |_, window, cx| {
+                            this.update(cx, |d, cx| d.load_profile(window, cx))
+                        }),
+                )
+                .into_any_element();
+            }
+        }
         let saving = self.saving;
         let draft = self.draft(cx);
         let changed = draft != self.original;
@@ -636,11 +755,16 @@ impl ProfileEditDialog {
 
 impl Render for ProfileEditDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.decorations.update(cx, |d, cx| d.reload_changed(cx));
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let tab = TABS[self.tab];
-        let close = |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
-            host::close(DIALOG_ID, window, cx)
+        let saving = self.saving;
+        let close = move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+            // The save reports its result here.
+            if !saving {
+                host::close(DIALOG_ID, window, cx)
+            }
         };
         let body: AnyElement = match tab {
             Tab::Details => self.details_tab(window, cx),
@@ -705,13 +829,44 @@ pub fn open(window: &mut Window, cx: &mut App) {
     if session.read(cx).current_user.get("id").is_none() {
         return;
     }
-    // The appearance fields (media, background) come from the profile
-    // endpoint; the editor shows them once they are read.
-    service::refresh_appearance(&session, |_, _| {}, cx);
     let state = cx.new(|cx| ProfileEditDialog::new(session, window, cx));
     let mut spec =
         DialogSpec::popover(|viewport| DIALOG_WIDTH.min(f32::from(viewport.width) - 32.));
     spec.height = Some(dialog_height);
     spec.close_button = false;
     host::open(DIALOG_ID, state, spec, window, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_partly_failed_save_moves_only_what_was_written() {
+        let details = |bio: &str, pronouns: &str, language: &str| Details {
+            bio: bio.into(),
+            bio_links: vec![format!("https://{bio}")],
+            pronouns: pronouns.into(),
+            languages: vec![language.into()],
+        };
+        let draft = details("new", "they", "jpn");
+        let mut original = details("old", "she", "eng");
+        let applied = Applied {
+            profile: true,
+            ..Applied::default()
+        };
+        applied.rebase(&mut original, &draft, vec!["fra".into()]);
+        assert_eq!(original.bio, "new");
+        assert_eq!(original.bio_links, draft.bio_links);
+        assert_eq!(original.pronouns, "she");
+        assert_eq!(original.languages, ["eng"]);
+        let applied = Applied {
+            user: true,
+            added: vec!["language_fra".into()],
+            ..Applied::default()
+        };
+        applied.rebase(&mut original, &draft, vec!["fra".into()]);
+        assert_eq!(original.pronouns, "they");
+        assert_eq!(original.languages, ["fra"]);
+    }
 }

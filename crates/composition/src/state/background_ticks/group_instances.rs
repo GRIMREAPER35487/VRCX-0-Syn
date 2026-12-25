@@ -8,7 +8,7 @@ use vrcx_0_application::social::{
     BACKGROUND_GROUP_INSTANCE_NOTIFICATION_CADENCE_SECONDS,
     BACKGROUND_GROUP_INSTANCE_NOTIFICATION_REFRESH_JOB,
 };
-use vrcx_0_application_core::BackgroundCapabilitySessionIdentity;
+use vrcx_0_application_core::{bulk_requests, BackgroundCapabilitySessionIdentity};
 
 use crate::{GroupOrderSource, RuntimeHostContext};
 
@@ -54,7 +54,7 @@ pub(in crate::state) async fn run_background_group_instance_refresh(
         ));
     let remote =
         vrcx_0_outbound_adapters::VrchatBackgroundGroupRemote::new(Arc::clone(context.web));
-    match refresh_background_group_instances(&remote, &session).await {
+    match bulk_requests(refresh_background_group_instances(&remote, &session)).await {
         Ok(refresh) => {
             if !background_capability_session_matches(context.session_slot, &session) {
                 tracing::warn!("ignored stale background group instance refresh");
@@ -159,7 +159,11 @@ pub(in crate::state) async fn run_background_group_instance_notification_refresh
         vrcx_0_outbound_adapters::VrchatBackgroundGroupRemote::new(Arc::clone(context.web));
     let mut failed = 0usize;
     for group_id in group_ids {
-        match refresh_background_group_instances_for_group(&remote, &session, group_id).await {
+        let refreshed = bulk_requests(refresh_background_group_instances_for_group(
+            &remote, &session, group_id,
+        ))
+        .await;
+        match refreshed {
             Ok(refresh) => {
                 if !background_capability_session_matches(context.session_slot, &session) {
                     return;

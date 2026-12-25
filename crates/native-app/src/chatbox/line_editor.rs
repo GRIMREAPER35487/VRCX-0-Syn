@@ -11,7 +11,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, TextareaState};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Switch, SwitchSize};
-use vrcx_0_native_kit::i18n::{t, t_with};
+use vrcx_0_native_kit::i18n::{on_locale_change, t, t_with};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Popover, Select};
 use vrcx_0_native_kit::page::on_search_commit;
@@ -169,6 +169,15 @@ impl LineEditor {
                 |this, value, window, cx| this.commit_media_limit(value, window, cx),
             ),
         ];
+        on_locale_change(window, cx, |this: &mut Self, window, cx| {
+            let placeholder = t("view.tools.chatbox.editor.template_placeholder", cx);
+            this.area
+                .update(cx, |area, cx| area.set_placeholder(placeholder, window, cx));
+            let unlimited = t("view.tools.chatbox.formats.media_max_chars_unlimited", cx);
+            this.media_limit
+                .input
+                .update(cx, |input, cx| input.set_placeholder(unlimited, window, cx));
+        });
         Self {
             target: Target {
                 page,

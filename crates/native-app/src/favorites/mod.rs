@@ -17,6 +17,7 @@ mod density;
 mod dialogs;
 mod export;
 mod load;
+pub use load::avatar_refreshed;
 mod model;
 mod ops;
 mod rail;
@@ -27,17 +28,17 @@ use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, Context, Entity, FocusHandle, Focusable, ListState, Subscription, Window,
+    div, prelude::*, Context, Entity, FocusHandle, Focusable, ListState, SharedString,
+    Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_core::FavoriteEntityKind;
 use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::input::input_state;
 use vrcx_0_native_kit::page::{page_scaffold, toolbar_search_state};
 use vrcx_0_native_kit::panels::{ResizablePanelGroup, ResizableState};
 use vrcx_0_native_kit::sortable::{Axis, SortableState, Strategy};
 
-use crate::revisions::{ConfigSeen, Seen, Topic};
+use crate::revisions::{ConfigSeen, Seen, Topic, Visit};
 use crate::session::Session;
 use data::{Ctx, FavData, View};
 use density::Density;
@@ -115,6 +116,59 @@ pub(crate) enum LoadStatus {
     Error(String),
 }
 
+/// The refetch of the favourites baseline that a remote change without its
+/// details asks for. It is kept on the [`Session`], so one change is fetched
+/// once however many favorites pages and panels there are.
+#[derive(Debug, Default)]
+pub(crate) struct RefreshClaim {
+    /// How many such changes came.
+    asked: u64,
+    /// The last of them a fetch was started for.
+    tried: u64,
+    running: bool,
+}
+
+impl RefreshClaim {
+    pub(crate) fn ask(&mut self) {
+        self.asked += 1;
+    }
+
+    pub(crate) fn asked(&self) -> u64 {
+        self.asked
+    }
+
+    /// Whether a change came that no fetch was started for.
+    fn wanted(&self) -> bool {
+        self.asked > self.tried
+    }
+
+    /// Takes the fetch: false when another page runs one, or nothing new
+    /// came since the last one (a failed one is not repeated).
+    fn claim(&mut self) -> bool {
+        if self.running || !self.wanted() {
+            return false;
+        }
+        self.running = true;
+        self.tried = self.asked;
+        true
+    }
+
+    /// The fetch ended, well or not.
+    fn release(&mut self) {
+        self.running = false;
+    }
+}
+
+/// The avatar the signed-in user wears.
+fn current_avatar(session: &Session) -> String {
+    session
+        .current_user
+        .get("currentAvatar")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
 pub struct FavoritesPage {
     pub(crate) session: Entity<Session>,
     pub(crate) kind: Kind,
@@ -134,20 +188,26 @@ pub struct FavoritesPage {
     /// The stored group still to be selected once it exists.
     pub(crate) restore: Option<(Source, String)>,
     pub(crate) restore_pending: bool,
-    pub(crate) selected: HashSet<String>,
+    pub(crate) selected: Rc<HashSet<String>>,
     pub(crate) last_selected: Option<String>,
     pub(crate) editing_order: bool,
     pub(crate) refreshing: bool,
     pub(crate) history_loading: bool,
+    /// Whose avatar history the page holds.
+    history_user: SharedString,
+    /// The history load generation: replies to older ones are dropped.
+    pub(crate) history_request: u64,
     /// The card being removed.
     pub(crate) removing: Option<String>,
     pub(crate) busy: bool,
-    /// The favourite users whose profile was asked for.
-    pub(crate) requested_users: HashSet<String>,
+    /// The avatar favorites whose details were read ([`load::AvatarRead`]).
+    avatar_read: Option<load::AvatarRead>,
     pub(crate) creating_group: bool,
     pub(crate) new_group: Entity<InputState>,
     pub(crate) list: ListState,
     pub(crate) list_keys: Vec<String>,
+    /// The content `list_keys` was read from.
+    pub(crate) list_content: Rc<Vec<Item>>,
     /// What the grid's scroll position belongs to, and its column width.
     pub(crate) list_context: String,
     pub(crate) list_col_w: f32,
@@ -160,12 +220,13 @@ pub struct FavoritesPage {
     pub(crate) export_requested: bool,
     pub(crate) focus: FocusHandle,
     roster_revision: u64,
+    /// The roster moved on since the view was built.
+    roster_changed: bool,
     /// `Session::favorites_revision` last seen.
     favorites_revision: u64,
-    /// `reconcilePendingFavoriteRevision`: the debounced silent refresh, and
-    /// the revision it last tried (it is not retried until a newer one).
+    /// `reconcilePendingFavoriteRevision`: the debounced silent refresh
+    /// ([`RefreshClaim`] lets one page run it).
     pending_refresh: Option<gpui::Task<()>>,
-    refresh_attempted_revision: u64,
     /// Guards the details request against a newer one.
     pub(crate) details_seq: u64,
     /// The stored sort, group and coachmark flag, which the other view of
@@ -175,6 +236,15 @@ pub struct FavoritesPage {
     order_seen: ConfigSeen,
     /// Your worlds edited or deleted.
     worlds_seen: Seen,
+    /// Your avatars edited or deleted, or the history cleared elsewhere.
+    avatars_seen: Seen,
+    /// The last avatar refreshed in its dialog that was taken over.
+    refreshed_avatar: u64,
+    visit: Visit,
+    /// The avatar the history was last read for.
+    history_avatar: String,
+    /// The delayed history read after wearing another avatar.
+    history_delay: Option<gpui::Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -187,7 +257,18 @@ impl FavoritesPage {
     ) -> Self {
         let placeholder = data::page_config(kind, &|key| t(key, cx).to_string()).search_placeholder;
         let search = toolbar_search_state(Some(&placeholder), window, cx);
-        let new_group = input_state(&t("view.favorite.worlds.new_group", cx), "", window, cx);
+        vrcx_0_native_kit::i18n::on_locale_change(window, cx, |page: &mut Self, window, cx| {
+            let text = page.search_placeholder(cx);
+            page.search
+                .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+            // The built rows hold translated text too.
+            page.rebuild(cx);
+        });
+        let new_group = vrcx_0_native_kit::input::localized_input_state(
+            "view.favorite.worlds.new_group",
+            window,
+            cx,
+        );
         let density = DENSITY.lock().ok().and_then(|d| d[kind_slot(kind)]);
         let this = cx.weak_entity();
         let drag_this = this.clone();
@@ -213,7 +294,11 @@ impl FavoritesPage {
         });
         let roster_revision = session.read(cx).roster_revision;
         let favorites_revision = session.read(cx).favorites_revision;
+        let history_user = session.read(cx).user_id.clone();
+        let history_avatar = current_avatar(session.read(cx));
         let subscriptions = vec![
+            // Another favourites view's profile reads.
+            cx.observe_global::<load::Profiles>(|page, cx| page.take_profiles(cx)),
             cx.subscribe_in(
                 &search,
                 window,
@@ -236,6 +321,14 @@ impl FavoritesPage {
                 },
             ),
             cx.observe(&session, |page, session, cx| {
+                // Signed in, out or to another account.
+                let user = session.read(cx).user_id.clone();
+                if user != page.history_user {
+                    page.history_user = user;
+                    page.avatar_read = None;
+                    page.reset_history(cx);
+                }
+                page.follow_current_avatar(cx);
                 // `handleFavoritesChangedEvent`: another surface changed them.
                 let favorites = session.read(cx).favorites_revision;
                 if favorites != page.favorites_revision {
@@ -246,9 +339,9 @@ impl FavoritesPage {
                 let revision = session.read(cx).roster_revision;
                 if revision != page.roster_revision {
                     page.roster_revision = revision;
-                    if page.kind == Kind::Friend {
-                        page.rebuild(cx);
-                    }
+                    // Rebuilt when the page is drawn: a friend event comes
+                    // every second or so, and most find the page hidden.
+                    page.roster_changed = page.kind == Kind::Friend;
                 }
                 cx.notify();
             }),
@@ -269,18 +362,21 @@ impl FavoritesPage {
             group_key: String::new(),
             restore: None,
             restore_pending: true,
-            selected: HashSet::new(),
+            selected: Rc::default(),
             last_selected: None,
             editing_order: false,
             refreshing: false,
             history_loading: false,
+            history_user,
+            history_request: 0,
             removing: None,
             busy: false,
-            requested_users: HashSet::new(),
+            avatar_read: None,
             creating_group: false,
             new_group,
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(360.)),
             list_keys: Vec::new(),
+            list_content: Rc::default(),
             list_context: String::new(),
             list_col_w: 0.,
             content_width: 0.,
@@ -291,9 +387,9 @@ impl FavoritesPage {
             export_requested: false,
             focus: cx.focus_handle(),
             roster_revision,
+            roster_changed: false,
             favorites_revision,
             pending_refresh: None,
-            refresh_attempted_revision: 0,
             details_seq: 0,
             saved_seen: ConfigSeen::new(&[
                 kind.sort_config_key(),
@@ -302,11 +398,62 @@ impl FavoritesPage {
             ]),
             order_seen: ConfigSeen::default().storage(ORDER_REVISION_KEY),
             worlds_seen: Seen::new(Topic::Worlds),
+            avatars_seen: Seen::new(Topic::Avatars),
+            refreshed_avatar: load::latest_refreshed_avatar(cx),
+            visit: Visit::preloaded(std::time::Duration::from_secs(60)),
+            history_avatar,
+            history_delay: None,
             _subscriptions: subscriptions,
         };
         page.load_preferences(cx);
         page.load_all(cx);
         page
+    }
+
+    /// Drops the previous user's avatar history and reads the new one's.
+    fn reset_history(&mut self, cx: &mut Context<Self>) {
+        self.drop_history_loads();
+        self.data.avatar_history.clear();
+        self.rebuild(cx);
+        if self.kind == Kind::Avatar && !self.history_user.is_empty() {
+            self.load_history(cx);
+        }
+    }
+
+    /// Wearing another avatar adds to the history: read it again, a moment
+    /// later so the entry is written.
+    fn follow_current_avatar(&mut self, cx: &mut Context<Self>) {
+        let avatar = current_avatar(self.session.read(cx));
+        if avatar == self.history_avatar {
+            return;
+        }
+        self.history_avatar = avatar;
+        if self.kind != Kind::Avatar {
+            return;
+        }
+        self.history_delay = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(500))
+                .await;
+            let _ = this.update(cx, |page, cx| page.reload_history(cx));
+        }));
+    }
+
+    /// Reads the history again, dropping a load that may predate the change.
+    fn reload_history(&mut self, cx: &mut Context<Self>) {
+        self.drop_history_loads();
+        self.load_history(cx);
+    }
+
+    /// Makes an in-flight history load's reply stale.
+    pub(crate) fn drop_history_loads(&mut self) {
+        self.history_request += 1;
+        self.history_loading = false;
+    }
+
+    /// Whether the page still holds `user_id`'s history.
+    pub(crate) fn history_is_for(&self, user_id: &str) -> bool {
+        self.history_user.as_ref() == user_id
     }
 
     /// The text `t(key)` as the data builders take it.
@@ -318,6 +465,12 @@ impl FavoritesPage {
     /// (`useFavoritesViewData`), then keeps the selected group, the
     /// selection and the list consistent with them.
     pub(crate) fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.rebuild_view(cx);
+        cx.notify();
+    }
+
+    fn rebuild_view(&mut self, cx: &mut Context<Self>) {
+        self.roster_changed = false;
         {
             let s = self.session.read(cx);
             let tr = Self::translate(cx);
@@ -332,7 +485,7 @@ impl FavoritesPage {
         }
         self.sync_group(cx);
         let items = if self.search_active() {
-            data::search_items(&self.view.all_items, self.kind, self.tag_mode, &self.query)
+            data::search_items(self.view.all_items(), self.kind, self.tag_mode, &self.query)
         } else {
             self.view
                 .selected_items(self.source, &self.group_key)
@@ -340,11 +493,12 @@ impl FavoritesPage {
         };
         self.content = Rc::new(items);
         let keys: HashSet<&str> = self.content.iter().map(|i| i.key.as_str()).collect();
-        self.selected.retain(|k| keys.contains(k.as_str()));
+        if !self.selected.is_empty() {
+            Rc::make_mut(&mut self.selected).retain(|k| keys.contains(k.as_str()));
+        }
         if !self.can_save_order() {
             self.editing_order = false;
         }
-        cx.notify();
     }
 
     /// `useFavoritesSelectedGroupSync`.
@@ -443,11 +597,12 @@ impl FavoritesPage {
             }
             None => vec![key.to_string()],
         };
+        let selected = Rc::make_mut(&mut self.selected);
         for k in range {
             if checked {
-                self.selected.insert(k);
+                selected.insert(k);
             } else {
-                self.selected.remove(&k);
+                selected.remove(&k);
             }
         }
         self.last_selected = Some(key.to_string());
@@ -459,13 +614,13 @@ impl FavoritesPage {
             self.clear_selection(cx);
             return;
         }
-        self.selected = self.content.iter().map(|i| i.key.clone()).collect();
+        self.selected = Rc::new(self.content.iter().map(|i| i.key.clone()).collect());
         self.last_selected = self.content.last().map(|i| i.key.clone());
         cx.notify();
     }
 
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<Self>) {
-        self.selected.clear();
+        self.selected = Rc::default();
         self.last_selected = None;
         cx.notify();
     }
@@ -516,6 +671,11 @@ impl FavoritesPage {
 
 impl Render for FavoritesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.roster_changed {
+            self.rebuild_view(cx);
+            // Someone unfriended needs their profile.
+            self.fetch_unknown_users(cx);
+        }
         // `?export=1` (`useFavoriteExportDeepLink`), read once. The dialog
         // opens once the favorites have loaded, like the toolbar's Export.
         let route = format!("favorite-{}s", self.kind.key());
@@ -523,7 +683,7 @@ impl Render for FavoritesPage {
             self.export_requested |= params.get("export").map(String::as_str) == Some("1");
         }
         if self.export_requested
-            && (!self.view.all_items.is_empty() || matches!(self.status, LoadStatus::Ready))
+            && (self.view.all_items().next().is_some() || matches!(self.status, LoadStatus::Ready))
         {
             self.export_requested = false;
             self.open_export(window, cx);
@@ -537,8 +697,24 @@ impl Render for FavoritesPage {
             self.load_local(cx);
             self.load_custom_order(cx);
         }
-        if self.worlds_seen.changed() && self.kind == Kind::World {
-            self.request_details(cx);
+        // All asked every draw, so no change is kept for later.
+        let worlds = self.worlds_seen.changed();
+        let avatars = self.avatars_seen.changed();
+        let reopened = self.visit.reopened();
+        if (worlds && self.kind == Kind::World)
+            || (avatars && self.kind == Kind::Avatar)
+            || (reopened && self.kind != Kind::Friend)
+        {
+            self.refresh_details(cx);
+        }
+        let refreshed = load::latest_refreshed_avatar(cx);
+        let since = std::mem::replace(&mut self.refreshed_avatar, refreshed);
+        let refreshed = refreshed != since;
+        if refreshed && self.take_refreshed_avatars(since, cx) {
+            cx.defer_in(window, |page, _, cx| page.rebuild(cx));
+        }
+        if (avatars || reopened || refreshed) && self.kind == Kind::Avatar {
+            self.reload_history(cx);
         }
         if let Some(density) = DENSITY.lock().ok().and_then(|d| d[kind_slot(self.kind)]) {
             self.density = density;
@@ -604,6 +780,28 @@ pub(crate) fn kept_top(old: &[String], new: &[String], top: usize) -> Option<(us
         .enumerate()
         .chain(old[..top].iter().rev().map(|key| (1, key)))
         .find_map(|(after, key)| at.get(key.as_str()).map(|&index| (index, after == 0)))
+}
+
+#[cfg(test)]
+mod refresh_claim_tests {
+    use super::RefreshClaim;
+
+    #[test]
+    fn one_change_is_fetched_once_and_a_failure_frees_the_claim() {
+        let mut claim = RefreshClaim::default();
+        assert!(!claim.claim(), "nothing changed");
+        claim.ask();
+        assert!(claim.claim());
+        assert!(!claim.claim(), "another page");
+        claim.ask();
+        assert!(!claim.claim(), "still running");
+        claim.release();
+        assert!(claim.claim(), "the change that came meanwhile");
+        claim.release();
+        assert!(!claim.claim(), "a failed fetch is not repeated");
+        claim.ask();
+        assert!(claim.claim(), "a later change runs");
+    }
 }
 
 #[cfg(test)]

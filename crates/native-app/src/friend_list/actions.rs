@@ -11,10 +11,11 @@ use vrcx_0_core::OwnerId;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 
-use super::rows::{normalize_id, FriendRow};
+use super::rows::{normalize_id, Row};
 use super::{friends_text, FriendListPage};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 
 /// The error text of a failed call, or `fallback` when it is blank.
 fn error_or(message: String, fallback: String) -> String {
@@ -29,7 +30,7 @@ impl FriendListPage {
     /// `confirmDeleteFriend`: asks, then `deleteFriendById`.
     pub(super) fn confirm_delete_friend(
         &mut self,
-        friend: FriendRow,
+        friend: Row,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -40,7 +41,7 @@ impl FriendListPage {
         let description = if friend.display_name.is_empty() {
             id.clone()
         } else {
-            friend.display_name
+            friend.display_name.clone()
         };
         let options = Confirm {
             details: String::new(),
@@ -97,6 +98,9 @@ impl FriendListPage {
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = this.update(cx, |page, cx| {
+                if result.is_ok() {
+                    revisions::bump(Topic::FriendLog, cx);
+                }
                 page.shared.borrow_mut().deleting.remove(&id);
                 // The user or endpoint changed while it ran: nothing to
                 // report on.
@@ -153,7 +157,7 @@ impl FriendListPage {
             return;
         }
         let selected = self.shared.borrow().selected.clone();
-        let rows: Vec<FriendRow> = self
+        let rows: Vec<Row> = self
             .table
             .read(cx)
             .rows()
@@ -204,7 +208,7 @@ impl FriendListPage {
     /// The body of `bulkUnfriendSelected` after the confirmation.
     fn run_bulk_unfriend(
         &mut self,
-        rows: Vec<FriendRow>,
+        rows: Vec<Row>,
         owner: String,
         endpoint: String,
         cx: &mut Context<Self>,
@@ -247,6 +251,8 @@ impl FriendListPage {
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = this.update(cx, |page, cx| {
+                // Some may have gone through even when the call failed.
+                revisions::bump(Topic::FriendLog, cx);
                 // A newer run owns the flags now.
                 if page.bulk_run == run {
                     {
@@ -291,7 +297,13 @@ impl FriendListPage {
         cx: &mut Context<Self>,
     ) {
         let mut removed = std::collections::HashSet::new();
+        // One toast for everyone a stopped batch left alone.
+        let mut not_attempted = None;
         for item in items {
+            if item.state == SocialUnfriendBatchItemState::NotAttempted {
+                not_attempted = Some(item.message);
+                continue;
+            }
             if matches!(
                 item.state,
                 SocialUnfriendBatchItemState::Applied
@@ -322,6 +334,9 @@ impl FriendListPage {
             )
             .to_string();
             toast(ToastKind::Error, error_or(item.message, fallback), cx);
+        }
+        if let Some(message) = not_attempted {
+            toast(ToastKind::Error, message, cx);
         }
         if !removed.is_empty() {
             {
@@ -380,7 +395,7 @@ impl FriendListPage {
         let friend_ids: Vec<String> = self
             .roster_rows
             .iter()
-            .map(FriendRow::key)
+            .map(|row| row.key())
             .filter(|id| !id.is_empty())
             .collect();
         if friend_ids.is_empty() {

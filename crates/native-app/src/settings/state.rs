@@ -6,7 +6,7 @@
 //! [`Prefs`] is the one way settings read and write preferences:
 //!
 //! - **Read** from `Session::preferences` (the loaded `PreferencesSnapshot`,
-//!   keyed by its camelCase field names), falling back to the default in
+//!   keyed by its serialized names), falling back to the default in
 //!   [`PREFS`].
 //! - **Write** both the config row (`Session::set_config`, with the key and
 //!   value format the TSX uses: bools are `"true"`/`"false"`, ints decimal,
@@ -15,7 +15,7 @@
 
 use std::collections::HashMap;
 
-use gpui::{App, Entity, Global};
+use gpui::{App, Entity, Global, ScrollHandle};
 use serde_json::{json, Value};
 
 use crate::session::Session;
@@ -40,16 +40,10 @@ pub struct PrefDef {
 }
 
 /// The definition of a snapshot key (`tableLimits.maxTableSize` for the
-/// nested ones).
-/// The manifest spells some keys with other casing than the runtime
-/// (`notificationTTS` / `notificationTts`, `relaunchVRChatAfterCrash` /
-/// `relaunchVrchatAfterCrash`), so an exact miss falls back to a
-/// case-insensitive match.
+/// nested ones). Keys are case-sensitive, spelled as the snapshot spells
+/// them (`notificationTTS`, not the field's camelCase).
 pub fn def(key: &str) -> Option<&'static PrefDef> {
-    PREFS
-        .iter()
-        .find(|d| d.key == key)
-        .or_else(|| PREFS.iter().find(|d| d.key.eq_ignore_ascii_case(key)))
+    PREFS.iter().find(|d| d.key == key)
 }
 
 /// `SETTINGS_DEFAULT_VALUES[key]` as a bool; `false` when not a bool.
@@ -274,18 +268,49 @@ impl Prefs {
 
 // ----------------------------------------------------------------- Globals
 
-/// `useSettingsHighlightStore`: the setting a search or deep link opened.
+/// `useSettingsHighlightStore`: the setting a search or deep link opened,
+/// and what it takes to scroll it into view.
 #[derive(Default)]
-pub struct Highlight(pub Option<String>);
+pub struct Highlight {
+    id: Option<String>,
+    /// The row still has to be scrolled to.
+    scroll_pending: bool,
+    /// The shown tab's scroll position.
+    tab_scroll: Option<ScrollHandle>,
+}
 impl Global for Highlight {}
 
 /// The highlighted setting id.
 pub fn highlighted(cx: &App) -> Option<String> {
-    cx.try_global::<Highlight>().and_then(|h| h.0.clone())
+    cx.try_global::<Highlight>().and_then(|h| h.id.clone())
 }
 
 pub fn set_highlight(id: Option<String>, cx: &mut App) {
-    cx.set_global(Highlight(id));
+    let highlight = cx.default_global::<Highlight>();
+    highlight.scroll_pending = id.is_some();
+    highlight.id = id;
+}
+
+/// The shown tab's scroll handle, for [`take_scroll`].
+pub fn set_tab_scroll(handle: ScrollHandle, cx: &mut App) {
+    cx.default_global::<Highlight>().tab_scroll = Some(handle);
+}
+
+/// Whether the highlighted row still has to be scrolled to.
+pub fn scroll_pending(cx: &App) -> bool {
+    cx.try_global::<Highlight>()
+        .is_some_and(|h| h.scroll_pending)
+}
+
+/// The tab's scroll handle, once for each highlight.
+pub fn take_scroll(cx: &mut App) -> Option<ScrollHandle> {
+    let highlight = cx.default_global::<Highlight>();
+    if !highlight.scroll_pending {
+        return None;
+    }
+    let handle = highlight.tab_scroll.clone()?;
+    highlight.scroll_pending = false;
+    Some(handle)
 }
 
 /// `useRestartPendingStore`.
@@ -359,5 +384,89 @@ mod tests {
         for (i, d) in PREFS.iter().enumerate() {
             assert!(PREFS[..i].iter().all(|o| o.key != d.key), "{}", d.key);
         }
+    }
+
+    /// The keys `PreferencesSnapshot` serializes to, read from its source
+    /// (the loader is private to the runtime host).
+    fn snapshot_keys() -> Vec<String> {
+        let source = include_str!("../../../runtime-host-desktop/src/preferences.rs");
+        let body = source
+            .split_once("pub struct PreferencesSnapshot {")
+            .and_then(|(_, rest)| rest.split_once("\n}"))
+            .map(|(body, _)| body)
+            .unwrap_or_default();
+        let mut keys = Vec::new();
+        let mut rename = None;
+        for line in body.lines().map(str::trim) {
+            if let Some(rest) = line.strip_prefix("#[serde(rename = \"") {
+                rename = rest.split('"').next().map(str::to_string);
+            } else if let Some((field, _)) = line
+                .strip_prefix("pub ")
+                .and_then(|rest| rest.split_once(':'))
+            {
+                keys.push(rename.take().unwrap_or_else(|| camel_case(field)));
+            }
+        }
+        keys
+    }
+
+    fn camel_case(field: &str) -> String {
+        let mut out = String::new();
+        let mut upper = false;
+        for c in field.chars() {
+            if c == '_' {
+                upper = true;
+            } else if upper {
+                out.push(c.to_ascii_uppercase());
+                upper = false;
+            } else {
+                out.push(c);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_pref_key_is_in_the_snapshot() {
+        let keys = snapshot_keys();
+        for expected in ["weekStartsOn", "notificationTTS", "tableLimits"] {
+            assert!(keys.iter().any(|k| k == expected), "{expected}");
+        }
+        for d in PREFS {
+            let head = d.key.split('.').next().unwrap_or(d.key);
+            assert!(keys.iter().any(|k| k == head), "{}", d.key);
+        }
+    }
+
+    /// A key written with other casing anywhere in the app reads the default
+    /// after a restart.
+    #[test]
+    fn no_source_misspells_a_snapshot_key() {
+        let keys = snapshot_keys();
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut wrong = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                if path.extension().is_none_or(|e| e != "rs") {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).unwrap();
+                let lower = source.to_ascii_lowercase();
+                for key in &keys {
+                    let quoted = format!("\"{key}\"");
+                    for (at, _) in lower.match_indices(&quoted.to_ascii_lowercase()) {
+                        if source[at..at + quoted.len()] != quoted {
+                            wrong.push(format!("{}: {key}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 }

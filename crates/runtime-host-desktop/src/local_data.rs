@@ -768,6 +768,17 @@ impl LocalDataRuntime {
         self.store.memo_list_user_notes(owner_user_id)
     }
 
+    pub fn memo_save_user_note(
+        &self,
+        owner_user_id: OwnerId,
+        user_id: String,
+        display_name: String,
+        note: String,
+    ) -> Result<()> {
+        self.store
+            .memo_save_user_note(owner_user_id, user_id, display_name, note)
+    }
+
     pub fn profile_bio_list(&self, owner_user_id: OwnerId) -> Result<Vec<ProfileBioOutput>> {
         self.store.profile_bio_list(owner_user_id)
     }

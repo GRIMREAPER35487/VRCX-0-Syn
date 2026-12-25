@@ -149,6 +149,8 @@ fn show_success(session: &Entity<Session>, retained: bool, source_file_name: &st
         // `position: 'bottom-right'`.
         .position(ToastPosition::BottomRight)
         .close_button()
+        // The action only asks first: cancelling keeps the offer.
+        .keep_open_on_action()
         .action(t("profile_backup.clear_rollback", cx), move |window, cx| {
             confirm_and_clear_rollback(&session, window, cx)
         })

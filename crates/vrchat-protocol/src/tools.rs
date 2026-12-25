@@ -17,9 +17,21 @@ pub fn calendars_get_input(endpoint: String, params: CalendarListParams) -> Vrch
     get_input(endpoint, "calendar", serialize_query(&params))
 }
 
+/// The most events VRChat returns in one group calendar page.
+pub const GROUP_CALENDAR_PAGE_SIZE: i32 = 100;
+
+/// The first page of a group's calendar.
 pub fn group_calendar_get_input(
     endpoint: String,
     group_id: String,
+) -> Result<(String, VrchatRequest), HttpApiError> {
+    group_calendar_page_get_input(endpoint, group_id, 0)
+}
+
+pub fn group_calendar_page_get_input(
+    endpoint: String,
+    group_id: String,
+    offset: i32,
 ) -> Result<(String, VrchatRequest), HttpApiError> {
     let group_id = require_text(group_id, "VrchatToolsGroupCalendarGet requires groupId.")?;
     Ok((
@@ -27,7 +39,10 @@ pub fn group_calendar_get_input(
         get_input(
             endpoint,
             format!("calendar/{}", encode_path_segment(&group_id)),
-            HashMap::new(),
+            HashMap::from([
+                ("n".to_string(), json!(GROUP_CALENDAR_PAGE_SIZE)),
+                ("offset".to_string(), json!(offset)),
+            ]),
         ),
     ))
 }
@@ -361,6 +376,26 @@ mod tests {
                 ("nextCursor".into(), json!("cursor_1")),
             ]))
         );
+    }
+
+    #[test]
+    fn group_calendar_asks_for_full_pages() {
+        let first = group_calendar_get_input("endpoint".into(), "grp_1".into())
+            .unwrap()
+            .1;
+        let third = group_calendar_page_get_input("endpoint".into(), "grp_1".into(), 200)
+            .unwrap()
+            .1;
+
+        for (request, offset) in [(first, 0), (third, 200)] {
+            assert_eq!(
+                request.query_params,
+                Some(HashMap::from([
+                    ("n".into(), json!(100)),
+                    ("offset".into(), json!(offset)),
+                ]))
+            );
+        }
     }
 
     #[test]

@@ -21,6 +21,7 @@ mod reorder;
 mod rows;
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
@@ -39,9 +40,10 @@ use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::overlay::Tooltip;
 use vrcx_0_native_kit::page::{
     empty_state, loading_state, page_back_button, page_body, page_scaffold, page_title,
-    page_toolbar, page_toolbar_row, toolbar_actions, toolbar_refresh_button, toolbar_search_state,
-    toolbar_status, toolbar_views, ToolbarSearch,
+    page_toolbar, page_toolbar_row, toolbar_actions, toolbar_refresh_button, toolbar_status,
+    toolbar_views, ToolbarSearch,
 };
+use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sortable::{SortableState, Strategy};
 use vrcx_0_native_kit::theme::{text, theme};
@@ -57,6 +59,7 @@ use self::rows::{
 use crate::entity::actions;
 use crate::entity::table_prefs::grid_columns;
 use crate::gallery::model::Selection;
+use crate::revisions::{Seen, Topic, Visit};
 use crate::session::Session;
 
 /// Bumped by [`notify_changed`] (`useMyGroupsRevisionStore.bumpRevision`).
@@ -66,11 +69,6 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 /// reloads its groups the next time it is drawn.
 pub fn notify_changed() {
     REVISION.fetch_add(1, Ordering::AcqRel);
-}
-
-/// The count [`notify_changed`] bumps, for other views of your groups.
-pub fn revision() -> u64 {
-    REVISION.load(Ordering::Acquire)
 }
 
 /// `GROUP_GRID_CLASS_NAME`: `minmax(14rem, 1fr)` cells with `gap-2`.
@@ -122,16 +120,25 @@ pub struct MyGroupsPage {
     order_seq: u64,
     membership: Membership,
     batch: Batch,
-    seen_revision: u64,
+    /// Your groups or your place in one changed.
+    groups_seen: Seen,
+    /// Invitations, roles and the in-game order also change outside the app.
+    visit: Visit,
     _subs: Vec<Subscription>,
 }
 
 impl MyGroupsPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search =
-            toolbar_search_state(Some(&t("dialog.user.action.search_groups", cx)), window, cx);
-        let reorder_search =
-            toolbar_search_state(Some(&t("dialog.user.action.search_groups", cx)), window, cx);
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "dialog.user.action.search_groups",
+            window,
+            cx,
+        );
+        let reorder_search = vrcx_0_native_kit::input::localized_input_state(
+            "dialog.user.action.search_groups",
+            window,
+            cx,
+        );
         let page = cx.entity().downgrade();
         let sortable = cx.new(|_| {
             SortableState::new(Strategy::Rect)
@@ -198,7 +205,8 @@ impl MyGroupsPage {
             order_seq: 0,
             membership: Membership::default(),
             batch: Batch::default(),
-            seen_revision: REVISION.load(Ordering::Acquire),
+            groups_seen: Seen::new(Topic::Groups),
+            visit: Visit::preloaded(Duration::from_secs(60)),
             _subs: subs,
         };
         page.load_preferences(cx);
@@ -228,6 +236,10 @@ impl MyGroupsPage {
             self.batch.run += 1;
             self.batch.busy = false;
             self.batch.progress = None;
+            // The other account's groups go before the new ones arrive.
+            self.groups.clear();
+            self.in_game_order.clear();
+            self.visit.mark();
             self.reset_membership();
             self.load_groups(false, cx);
             self.load_membership(cx);
@@ -337,8 +349,15 @@ impl MyGroupsPage {
                     }
                     Err(message) => {
                         let fallback = t("common.error.failed_to_load_data", cx);
-                        page.error = user_error(&message, &fallback);
-                        page.status = Load::Error;
+                        let text = user_error(&message, &fallback);
+                        // A reload that fails keeps the groups shown.
+                        if page.groups.is_empty() {
+                            page.error = text;
+                            page.status = Load::Error;
+                        } else {
+                            page.status = Load::Ready;
+                            actions::toast(ToastKind::Error, text, cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -394,8 +413,11 @@ impl MyGroupsPage {
                 if page.order_seq != seq {
                     return;
                 }
-                page.in_game_order = order.and_then(Result::ok).unwrap_or_default();
-                cx.notify();
+                // A read that fails keeps the order shown.
+                if let Some(Ok(order)) = order {
+                    page.in_game_order = order;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -491,6 +513,10 @@ impl MyGroupsPage {
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
         self.load_groups(true, cx);
         self.load_membership(cx);
+        // A reorder draft is compared with the order it started from.
+        if !self.reorder_mode {
+            self.refresh_order(cx);
+        }
     }
 }
 
@@ -830,12 +856,12 @@ impl MyGroupsPage {
 
 impl Render for MyGroupsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A group dialog changed the memberships while this page was away.
-        let revision = REVISION.load(Ordering::Acquire);
-        if revision != self.seen_revision {
-            self.seen_revision = revision;
-            self.load_groups(true, cx);
-            self.load_membership(cx);
+        // The memberships changed on another screen, or the page was opened
+        // again.
+        let changed = self.groups_seen.changed();
+        let reopened = self.visit.reopened() && self.status != Load::Running;
+        if changed || reopened {
+            self.refresh_all(cx);
         }
         // `useTileSelectionState`: selected groups that are no longer
         // listed (searched away, in a closed section, gone) drop out.

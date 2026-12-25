@@ -20,9 +20,12 @@ use gpui::{
     Rgba, SharedString, Stateful, StyleRefinement, Window,
 };
 
-use crate::components::{icon, spinner_sized, tab_stop, text_sm, text_xs, Activate, Ring};
+use crate::components::{
+    focus_for, icon, spinner_sized, tab_stop_with, text_sm, text_xs, Activate, Ring,
+};
 use crate::images::{image_state, ImageState};
 use crate::overlay::Tooltip;
+use crate::scoped::Scoped;
 use crate::theme::{radius_lg, radius_xl, theme};
 
 fn black(alpha: f32) -> Hsla {
@@ -319,17 +322,16 @@ impl RenderOnce for TileShell {
             };
             // `focus-visible:ring-2` in `currentColor`; drawn by the
             // wrapper below, so the tab stop draws none of its own.
-            tile = tab_stop(
+            let focus = focus_for(&key, window, cx);
+            focused = focus.is_focused(window) && window.last_input_was_keyboard();
+            tile = tab_stop_with(
                 tile,
-                &key,
+                focus,
                 Ring::Inset(gpui::transparent_black()),
                 radius,
                 activate,
                 window,
-                cx,
             );
-            let focus = crate::components::focus_for(&key, window, cx);
-            focused = focus.is_focused(window) && window.last_input_was_keyboard();
         }
         let ring = if shell.selected {
             Some(p.get("object-selected-border"))
@@ -343,16 +345,19 @@ impl RenderOnce for TileShell {
         let inset = (1. - PRESS_SCALE) / 2. * press;
         let size = now.bounds.size;
         let squeezed = inset > 0. && size.width > px(0.);
-        let measure = canvas(
-            move |bounds, _, cx| {
-                if motion.read(cx).bounds != bounds {
-                    motion.update(cx, |m, _| m.bounds = bounds);
-                }
-            },
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_full();
+        // Only a press needs the size.
+        let measure = (pressable || press > 0.).then(|| {
+            canvas(
+                move |bounds, _, cx| {
+                    if motion.read(cx).bounds != bounds {
+                        motion.update(cx, |m, _| m.bounds = bounds);
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full()
+        });
         let body = div()
             .relative()
             .min_w_0()
@@ -366,14 +371,14 @@ impl RenderOnce for TileShell {
             })
             .child(tile)
             .children(ring.map(|color| outer_ring(color, 2., radius)));
-        div()
-            .id(shell.id)
+        let root = div()
             .relative()
             .min_w_0()
             .size_full()
             .when(squeezed, |el| el.w(size.width).h(size.height))
-            .child(measure)
-            .child(body)
+            .children(measure)
+            .child(body);
+        Scoped::new(shell.id, root)
     }
 }
 

@@ -10,7 +10,8 @@ use vrcx_0_native_kit::panels::ToastKind;
 
 use super::model::{
     self, extract_file_id, file_id, file_rows, merge_current_user_media_fields,
-    profile_media_file_url, profile_media_update, run_bulk_delete, sort_prints, ProfileField, Tab,
+    profile_media_file_url, profile_media_update, run_bulk_delete, sort_prints, ListReply,
+    ProfileField, Tab,
 };
 use super::{Favorites, GalleryPage};
 use crate::entity::actions::{error_text, toast};
@@ -57,6 +58,7 @@ impl GalleryPage {
             return;
         };
         self.loading[tab.index()] = true;
+        let request = self.list_requests[tab.index()].begin();
         cx.notify();
         let user_id = target.0.clone();
         cx.spawn(async move |this, cx| {
@@ -94,7 +96,15 @@ impl GalleryPage {
                 if !page.is_current(&target, cx) {
                     return;
                 }
+                let reply = page.list_requests[tab.index()].reply(request);
+                if reply == ListReply::Superseded {
+                    return;
+                }
                 page.loading[tab.index()] = false;
+                if reply == ListReply::Outdated {
+                    page.refresh_tab(tab, cx);
+                    return;
+                }
                 match result {
                     Ok(rows) => {
                         page.assets[tab.index()] = rows;
@@ -124,6 +134,7 @@ impl GalleryPage {
 
     /// `refreshAll` (the file tabs and the prints) and the media profile.
     pub(super) fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        self.visit.mark();
         for tab in model::TAB_ORDER {
             self.refresh_tab(tab, cx);
         }
@@ -139,6 +150,8 @@ impl GalleryPage {
             return;
         };
         self.profile_loading = self.profile.is_none();
+        self.profile_request += 1;
+        let request = self.profile_request;
         cx.notify();
         let user_id = target.0.clone();
         cx.spawn(async move |this, cx| {
@@ -154,7 +167,7 @@ impl GalleryPage {
                 .await
                 .unwrap_or_else(|| Err(String::new()));
             let _ = this.update(cx, |page, cx| {
-                if !page.is_current(&target, cx) {
+                if !page.is_current(&target, cx) || page.profile_request != request {
                     return;
                 }
                 page.profile_loading = false;
@@ -167,7 +180,9 @@ impl GalleryPage {
                         });
                         page.profile_error.clear();
                     }
-                    Err(error) => page.profile_error = error,
+                    // A failed reload keeps what is shown.
+                    Err(error) if page.profile.is_none() => page.profile_error = error,
+                    Err(_) => {}
                 }
                 cx.notify();
             });
@@ -183,13 +198,16 @@ impl GalleryPage {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        self.favorites_request += 1;
+        let request = self.favorites_request;
         cx.spawn(async move |this, cx| {
             let state = backend
                 .call(|h| h.media().print_favorites().ok().map(Favorites::from_state))
                 .await
                 .flatten();
             let _ = this.update(cx, |page, cx| {
-                if let Some(state) = state.filter(|_| page.is_current(&target, cx)) {
+                let newest = page.favorites_request == request;
+                if let Some(state) = state.filter(|_| newest && page.is_current(&target, cx)) {
                     page.favorites = state;
                     cx.notify();
                 }
@@ -269,6 +287,9 @@ impl GalleryPage {
             let _ = this.update(cx, |page, cx| {
                 if page.mutating == key {
                     page.mutating.clear();
+                }
+                if result.is_ok() {
+                    page.changed_here(cx);
                 }
                 if page.is_current(&target, cx) {
                     match result {
@@ -359,9 +380,13 @@ impl GalleryPage {
                 if page.mutating == key {
                     page.mutating.clear();
                 }
+                if result.is_ok() {
+                    page.changed_here(cx);
+                }
                 if page.is_current(&target, cx) {
                     match result {
                         Ok(state) => {
+                            page.favorites_request += 1;
                             page.remove_asset(Tab::Prints, &id);
                             match state {
                                 Some(state) => page.favorites = state,
@@ -460,6 +485,9 @@ impl GalleryPage {
                                 merge_current_user_media_fields(&mut s.current_user, &merged);
                                 cx.notify();
                             });
+                            // An older read of the profile must not undo it.
+                            page.profile_request += 1;
+                            page.profile_loading = false;
                             page.profile = Some(profile);
                             page.profile_error.clear();
                             let key = match field {
@@ -517,8 +545,10 @@ impl GalleryPage {
                         let kept = state.ids.contains(&id);
                         let max = state.max;
                         if page.is_current(&target, cx) {
+                            page.favorites_request += 1;
                             page.favorites = state;
                         }
+                        page.changed_here(cx);
                         if favorite && !kept {
                             toast(
                                 ToastKind::Error,
@@ -596,8 +626,10 @@ impl GalleryPage {
                     Ok((state, applied, skipped)) => {
                         let max = state.max;
                         if page.is_current(&target, cx) {
+                            page.favorites_request += 1;
                             page.favorites = state;
                         }
+                        page.changed_here(cx);
                         if skipped > 0 {
                             toast(
                                 ToastKind::Warning,
@@ -785,6 +817,10 @@ impl GalleryPage {
             let _ = this.update(cx, |page, cx| {
                 page.bulk_running = false;
                 page.bulk_progress = None;
+                if outcome.deleted > 0 {
+                    page.favorites_request += 1;
+                    page.changed_here(cx);
+                }
                 let scoped = page.is_current(&target, cx);
                 if outcome.cancelled {
                     toast(
@@ -829,6 +865,7 @@ impl GalleryPage {
 
     /// `removeAsset`.
     pub(super) fn remove_asset(&mut self, tab: Tab, id: &str) {
+        self.list_requests[tab.index()].rows_changed();
         self.assets[tab.index()].retain(|row| file_id(row) != id);
         self.retain_selection(tab);
     }

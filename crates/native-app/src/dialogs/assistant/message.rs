@@ -131,7 +131,7 @@ impl Rows {
                 .rev()
                 .find_map(|c| c.screenshots.as_ref())
             {
-                items.push(self.screenshots(strip, cx));
+                items.push(self.screenshots(&m.id, strip, cx));
             }
             let dialog = self.dialog.clone();
             let id = m.id.clone();
@@ -658,7 +658,7 @@ impl Rows {
 
     // ---------------------------------------------------- Screenshots
 
-    fn screenshots(&self, strip: &Screenshots, cx: &mut App) -> AnyElement {
+    fn screenshots(&self, message_id: &str, strip: &Screenshots, cx: &mut App) -> AnyElement {
         let key = strip.ids.join("\n");
         let images = self.strips.get(&key);
         let p = theme(cx).palette().clone();
@@ -666,7 +666,8 @@ impl Rows {
             let dialog = self.dialog.clone();
             let open_path = path.clone();
             let tile = div()
-                .id(SharedString::from(format!("shot-{path}")))
+                // Two replies can show the same photo.
+                .id(SharedString::from(format!("shot-{message_id}-{path}")))
                 .flex()
                 .size_full()
                 .items_center()

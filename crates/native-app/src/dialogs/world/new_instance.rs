@@ -90,7 +90,8 @@ pub(super) fn begin(
         .find(|v| !v.is_empty())
         .unwrap_or("")
         .to_string();
-        (d.session.clone(), d.world_id(), name, !d.busy())
+        let idle = !d.busy() && !d.new_instance_loading;
+        (d.session.clone(), d.world_id(), name, idle)
     };
     if world_id.is_empty() || !idle {
         return;
@@ -110,14 +111,23 @@ pub(super) fn begin(
     let handle = window.window_handle();
     let world = world.clone();
     let uid = user_id.clone();
+    world.update(cx, |d, _| d.new_instance_loading = true);
     cx.spawn(async move |cx| {
         let loaded = backend
             .call_async(move |h| async move { load(h, uid, endpoint).await })
             .await;
         cx.update(|cx| {
+            world.update(cx, |d, _| d.new_instance_loading = false);
             let Some(loaded) = loaded else {
                 return;
             };
+            // Dropped if that world dialog was closed or replaced, or the
+            // account changed, while the lists loaded.
+            let same_world =
+                super::is_current(world.entity_id(), cx) && world.read(cx).world_id() == world_id;
+            if !same_world || session.read(cx).user_id != user_id {
+                return;
+            }
             let after = resolve_after_create(follow_up, game_running);
             let form = build_defaults(
                 &loaded.stored,
@@ -323,14 +333,12 @@ impl NewInstanceDialog {
         watch!(
             display_name,
             |this: &mut Self, v: String, window: &mut Window, cx: &mut Context<Self>| {
-                let v = clamp(&v, DISPLAY_NAME_MAX);
-                if v != this.form.display_name {
-                    this.form.display_name = v.clone();
-                    if this.display_name.read(cx).value() != v.as_str() {
-                        this.display_name
-                            .update(cx, |s, cx| s.set_value(v, window, cx));
-                    }
+                let kept = clamp(&v, DISPLAY_NAME_MAX);
+                if kept != v {
+                    this.display_name
+                        .update(cx, |s, cx| s.set_value(kept.clone(), window, cx));
                 }
+                this.form.display_name = kept;
             }
         );
         subs.push(cx.subscribe_in(

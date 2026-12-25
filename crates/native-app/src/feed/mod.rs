@@ -33,8 +33,8 @@ use vrcx_0_native_kit::components::{
     icon, kbd, spinner, spinner_sized, Button, ButtonSize, ButtonVariant,
 };
 use vrcx_0_native_kit::data_table::{
-    log_filter_entries, table_column_visibility_menu, Column, DataTable, DataTableState,
-    LogFilterCommands, Sort,
+    log_filter_entries, table_column_visibility_menu, Column, ColumnLabel, DataTable,
+    DataTableState, LogFilterCommands, Sort,
 };
 use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::dates::{day_key, format_date_filter, local_day_key, today, DateFilter};
@@ -46,14 +46,16 @@ use vrcx_0_native_kit::page::{
     at_least, page_body, page_scaffold, page_toolbar, page_toolbar_row, toolbar_actions,
     toolbar_segmented, toolbar_views, LeadingChip, SegmentOption, ToolbarFilterChips, SM,
 };
+use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_native_kit::virtual_list::{row_content, ColumnHeader, VirtualList, VirtualListState};
 
 use self::cells::{detail_cell, expanded_cell, filter_target, time_cell, type_cell, user_link};
+use crate::entity::actions::toast;
 use crate::entity::table_prefs;
 use crate::entity::text::date_prefs;
-use crate::revisions::ConfigSeen;
+use crate::revisions::{ConfigSeen, Visit};
 use crate::session::Session;
 
 use self::table_store::TableStore;
@@ -165,6 +167,9 @@ pub struct FeedPage {
     has_more: bool,
     loading_older: bool,
     load_older_failed: bool,
+    /// The search table page an older load failed on: `render` does not
+    /// ask again until the table leaves it.
+    older_failed_page: Option<usize>,
     cursor: Option<FeedCursorInput>,
     /// The query generation: bumped by every fresh load.
     request: u64,
@@ -185,6 +190,8 @@ pub struct FeedPage {
     arrivals: Rc<RefCell<HashMap<String, Instant>>>,
     /// The [`Self::user_lists`] the rows were loaded with.
     lists_for: (Vec<String>, Vec<String>, Vec<String>),
+    /// Whether feed history was off when they were loaded.
+    persistence_off_for: bool,
     /// The saved filters and layout, which the other feed view writes too.
     saved_seen: ConfigSeen,
     /// The results table needs the new rows.
@@ -197,6 +204,8 @@ pub struct FeedPage {
     tip_checked_for: Option<SharedString>,
     /// Columns mode (`FeedColumnsMode`) and the saved view mode.
     columns: Entity<columns::FeedColumns>,
+    /// Ends a route's table view once the page was left.
+    visit: Visit,
     _subs: Vec<Subscription>,
 }
 
@@ -205,6 +214,12 @@ impl FeedPage {
         let placeholder = t("view.feed.search_placeholder", cx).to_string();
         let search = cx.new(|cx| {
             ChipsComboboxState::new(&placeholder, Vec::new(), Vec::new(), window, cx).no_filter()
+        });
+        // The saved language is applied after the page is built.
+        vrcx_0_native_kit::i18n::on_locale_change(window, cx, |page: &mut Self, window, cx| {
+            let text = t("view.feed.search_placeholder", cx);
+            page.search
+                .update(cx, |s, cx| s.set_placeholder(text, window, cx));
         });
         let page = cx.entity().downgrade();
         search.update(cx, |s, _| {
@@ -234,7 +249,7 @@ impl FeedPage {
                 let _ = pg.update(cx, |page, cx| page.set_scope(ids, cx));
             });
         });
-        let columns = Self::columns(&session, cx);
+        let columns = Self::columns(&session);
         let table = cx.new(|_| {
             DataTableState::new(columns, Vec::new())
                 .page_size(20)
@@ -288,6 +303,7 @@ impl FeedPage {
             has_more: false,
             loading_older: false,
             load_older_failed: false,
+            older_failed_page: None,
             cursor: None,
             request: 0,
             live_request: 0,
@@ -300,6 +316,7 @@ impl FeedPage {
             new_count: 0,
             arrivals: Rc::default(),
             lists_for: Default::default(),
+            persistence_off_for: false,
             saved_seen,
             table_dirty: false,
             store,
@@ -307,6 +324,7 @@ impl FeedPage {
             tip_dismissed: false,
             tip_checked_for: None,
             columns: columns_view,
+            visit: Visit::new(Duration::ZERO),
             _subs: subs,
         };
         page.on_session(cx);
@@ -314,7 +332,7 @@ impl FeedPage {
     }
 
     /// `useFeedColumns`: the expander, date, user, type and detail.
-    fn columns(session: &Entity<Session>, cx: &App) -> Vec<Column<FeedRowOutput>> {
+    fn columns(session: &Entity<Session>) -> Vec<Column<FeedRowOutput>> {
         let created =
             |r: &FeedRowOutput| SharedString::from(r.created_at.clone().unwrap_or_default());
         let name_session = session.clone();
@@ -329,15 +347,19 @@ impl FeedPage {
             .fixed()
             .always_shown()
             .cell(|row, open, _, cx| expander(row, open, cx)),
-            Column::new("created_at", t("table.feed.date", cx), DATE_WIDTH, created).cell(
-                |row, _, _, _| {
-                    let id = format!("feed-t-{}", row_id(row));
-                    time_cell(id.into(), row, DateFilter::Short)
-                },
-            ),
+            Column::new(
+                "created_at",
+                ColumnLabel::Key("table.feed.date"),
+                DATE_WIDTH,
+                created,
+            )
+            .cell(|row, _, _, _| {
+                let id = format!("feed-t-{}", row_id(row));
+                time_cell(id.into(), row, DateFilter::Short)
+            }),
             Column::new(
                 "displayName",
-                t("table.feed.user", cx),
+                ColumnLabel::Key("table.feed.user"),
                 180.,
                 move |r: &FeedRowOutput| {
                     SharedString::from(r.display_name.clone().unwrap_or_default())
@@ -351,14 +373,14 @@ impl FeedPage {
             }),
             Column::new(
                 "type",
-                t("table.feed.type", cx),
+                ColumnLabel::Key("table.feed.type"),
                 150.,
                 |r: &FeedRowOutput| SharedString::from(r.r#type.clone().unwrap_or_default()),
             )
             .cell(|row, _, _, cx| type_cell(row.r#type.as_deref().unwrap_or(""), cx)),
             Column::new(
                 "detail",
-                t("table.feed.detail", cx),
+                ColumnLabel::Key("table.feed.detail"),
                 300.,
                 |r: &FeedRowOutput| {
                     let parts = [
@@ -401,7 +423,8 @@ impl FeedPage {
     }
 
     /// Loads once signed in (after reading the saved filters), again for
-    /// a new user or new [`Self::user_lists`], and merges live entries as they
+    /// a new user, new [`Self::user_lists`] or feed history turned off or
+    /// on, and merges live entries as they
     /// arrive (`subscribeFeedLiveMerge`), counting the new ones while
     /// scrolled away.
     fn on_session(&mut self, cx: &mut Context<Self>) {
@@ -414,11 +437,17 @@ impl FeedPage {
             return;
         }
         let key = (s.user_id.clone(), s.feed_revision);
+        let persistence_off = s.pref_bool("feedPersistenceDisabled", false);
         let lists = self.user_lists(cx);
         match &self.loaded_for {
             None => self.reload(cx),
-            Some((user, _)) if *user != key.0 => self.reload(cx),
-            _ if lists != self.lists_for => self.reload(cx),
+            Some((user, _)) if *user != key.0 => {
+                self.clear_account_view(cx);
+                self.reload(cx);
+            }
+            _ if lists != self.lists_for || persistence_off != self.persistence_off_for => {
+                self.reload(cx)
+            }
             Some((_, rev))
                 if *rev != key.1 && !self.search_mode() && self.load != Load::Running =>
             {
@@ -429,6 +458,28 @@ impl FeedPage {
         self.refresh_candidates(cx);
         self.check_first_run_tip(cx);
         cx.notify();
+    }
+
+    /// Another account: its predecessor's search, scope, dates and tip are
+    /// dropped. The saved filters stay.
+    fn clear_account_view(&mut self, cx: &mut Context<Self>) {
+        self.scoped.clear();
+        self.draft.clear();
+        self.query.clear();
+        self.date_from.clear();
+        self.date_to.clear();
+        self.tip = false;
+        let search = self.search.clone();
+        cx.defer(move |cx| {
+            if let Some(window) = crate::platform::main_window::current(cx) {
+                let _ = window.update(cx, |_, window, cx| {
+                    search.update(cx, |s, cx| {
+                        s.set_selected(Vec::new(), window, cx);
+                        s.set_text("", window, cx);
+                    })
+                });
+            }
+        });
     }
 
     /// `feedTableFilters` and `VRCX_feedTableVIPFilter`, then the first
@@ -603,11 +654,16 @@ impl FeedPage {
         self.has_more = false;
         self.loading_older = false;
         self.load_older_failed = false;
+        self.older_failed_page = None;
         self.live_in_flight = false;
         self.live_stale = false;
         self.new_count = 0;
         self.arrivals.borrow_mut().clear();
         self.lists_for = self.user_lists(cx);
+        self.persistence_off_for = self
+            .session
+            .read(cx)
+            .pref_bool("feedPersistenceDisabled", false);
         // `setPagination({ pageIndex: 0 })` on any filter change.
         self.table.update(cx, |t, _| t.first_page());
         if self.search_mode() {
@@ -815,7 +871,13 @@ impl FeedPage {
     /// The search table is on its last loaded page: load the next one.
     fn load_next_search_page(&mut self, cx: &mut Context<Self>) {
         let table = self.table.read(cx);
-        let shown = (table.page() + 1) * table.rows_per_page();
+        let page = table.page();
+        let shown = (page + 1) * table.rows_per_page();
+        // Called from `render`: a failed load must not ask again by itself.
+        if self.older_failed_page == Some(page) {
+            return;
+        }
+        self.older_failed_page = None;
         if shown >= self.rows.borrow().len() {
             self.load_older(cx);
         }
@@ -861,6 +923,7 @@ impl FeedPage {
         let request = self.request;
         self.loading_older = true;
         self.load_older_failed = false;
+        self.older_failed_page = None;
         // A re-query in flight does not know about this page: run it after.
         if self.live_in_flight {
             self.live_request += 1;
@@ -884,7 +947,15 @@ impl FeedPage {
                         append_unique(&mut all, rows);
                         page.set_rows(all, false);
                     }
-                    _ => page.load_older_failed = true,
+                    _ => {
+                        page.load_older_failed = true;
+                        page.older_failed_page = Some(page.table.read(cx).page());
+                        // The search table has no footer to say so.
+                        if page.search_mode() && !page.columns.read(cx).active() {
+                            let message = t("view.friend_log.load_older_failed", cx);
+                            toast(ToastKind::Error, message, cx);
+                        }
+                    }
                 }
                 if std::mem::take(&mut page.live_stale) {
                     page.schedule_requery(cx);
@@ -982,7 +1053,7 @@ impl FeedPage {
         let selected: Vec<SharedString> = ids.into_iter().map(Into::into).collect();
         let search = self.search.clone();
         cx.defer(move |cx| {
-            if let Some(window) = cx.active_window() {
+            if let Some(window) = crate::platform::main_window::current(cx) {
                 let _ = window.update(cx, |_, window, cx| {
                     search.update(cx, |s, cx| {
                         if s.selected() != selected.as_slice() {
@@ -1013,7 +1084,7 @@ impl FeedPage {
     fn set_search_text(&self, text: String, cx: &mut Context<Self>) {
         let search = self.search.clone();
         cx.defer(move |cx| {
-            if let Some(window) = cx.active_window() {
+            if let Some(window) = crate::platform::main_window::current(cx) {
                 let _ = window.update(cx, |_, window, cx| {
                     search.update(cx, |s, cx| s.set_text(&text, window, cx))
                 });
@@ -1060,29 +1131,7 @@ impl FeedPage {
                 query.is_empty() || crate::confusables::to_search_key(&n).contains(&query)
             })
         };
-        let mut items: Vec<ChipItem> = self
-            .scoped
-            .iter()
-            .filter(|id| matches(id))
-            .map(|id| ChipItem::new(id.clone(), name_of(id).unwrap_or_else(|| id.clone())))
-            .collect();
-        let mut more = 0;
-        for id in s.roster.order() {
-            if more >= MAX_CANDIDATES {
-                break;
-            }
-            if self.scoped.contains(id) || !matches(id) {
-                continue;
-            }
-            items.push(ChipItem::new(id.clone(), name_of(id).unwrap_or_default()));
-            more += 1;
-        }
-        // Chips for scoped users who are not friends keep their id.
-        for id in &self.scoped {
-            if !items.iter().any(|i| i.value.as_ref() == id) && name_of(id).is_none() {
-                items.push(ChipItem::new(id.clone(), id.clone()));
-            }
-        }
+        let items = candidate_items(&self.scoped, s.roster.order(), name_of, matches);
         self.search.update(cx, |st, cx| {
             st.set_items(items);
             cx.notify();
@@ -1629,7 +1678,7 @@ impl FeedPage {
                         .into_any_element()
                 }
                 Entry::Row(i) => {
-                    let Some(row) = rows.borrow().get(i).cloned() else {
+                    let Some(row) = rows.borrow().get(i).cloned().map(Rc::new) else {
                         return div().into_any_element();
                     };
                     let key = row_id(&row);
@@ -1742,12 +1791,14 @@ impl FeedPage {
                         );
                     }
                     // `LogFilterContextMenu` on the row.
-                    let target = filter_target(&row, session.read(cx), cx);
-                    let cmds = commands.clone();
+                    let (cmds, sess, menu_row) = (commands.clone(), session.clone(), row.clone());
                     let line = ContextMenu::deferred(
                         SharedString::from(format!("feed-menu-{key}")),
                         line,
-                        move |_, cx| log_filter_entries(&target, &cmds, cx),
+                        move |_, cx| {
+                            let target = filter_target(&menu_row, sess.read(cx), cx);
+                            log_filter_entries(&target, &cmds, cx)
+                        },
                     )
                     .width(224.);
                     div()
@@ -1863,6 +1914,30 @@ impl FeedPage {
     }
 }
 
+/// The search list: the scoped users matching the draft, up to
+/// [`MAX_CANDIDATES`] matching friends, then the other scoped users. Every
+/// scoped user stays listed, as a chip takes its label from the list.
+fn candidate_items(
+    scoped: &[String],
+    friends: &[String],
+    name_of: impl Fn(&str) -> Option<String>,
+    matches: impl Fn(&str) -> bool,
+) -> Vec<ChipItem> {
+    // A scoped user who is not a friend has only the id to show.
+    let item = |id: &String| ChipItem::new(id.clone(), name_of(id).unwrap_or_else(|| id.clone()));
+    let (first, last): (Vec<&String>, Vec<&String>) = scoped.iter().partition(|id| matches(id));
+    let more = friends
+        .iter()
+        .filter(|id| !scoped.contains(id) && matches(id))
+        .take(MAX_CANDIDATES);
+    first
+        .into_iter()
+        .chain(more)
+        .chain(last)
+        .map(item)
+        .collect()
+}
+
 /// `FriendAvatar` in the search list: the friend's image, or the name's
 /// first letter.
 fn friend_avatar(session: &Entity<Session>, id: &str, name: &str, cx: &mut App) -> AnyElement {
@@ -1908,10 +1983,18 @@ fn friend_avatar(session: &Entity<Session>, id: &str, name: &str, cx: &mut App) 
 
 impl Render for FeedPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Left and opened again: the saved view mode shows.
+        if self.visit.reopened() {
+            self.columns
+                .update(cx, |c, cx| c.show_table_for_visit(false, cx));
+        }
         // `?user=` (`readFeedRouteUserIds`), read once.
         if let Some(params) = crate::route_params::take("feed", cx) {
             let ids = route_user_ids(&params);
             if !ids.is_empty() {
+                // `feedView=table`: only the table follows the user scope.
+                self.columns
+                    .update(cx, |c, cx| c.show_table_for_visit(true, cx));
                 self.set_scope(ids, cx);
             }
         }
@@ -1966,6 +2049,16 @@ impl Render for FeedPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scoped_friend_keeps_its_name_while_another_is_typed() {
+        let scoped = ["usr_a".to_string()];
+        let friends = ["usr_a".to_string(), "usr_b".to_string()];
+        let name_of = |id: &str| Some(if id == "usr_a" { "Alice" } else { "Bob" }.to_string());
+        let items = candidate_items(&scoped, &friends, name_of, |id| id == "usr_b");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_ref()).collect();
+        assert_eq!(labels, ["Bob", "Alice"]);
+    }
 
     #[test]
     fn all_types_is_no_filter() {

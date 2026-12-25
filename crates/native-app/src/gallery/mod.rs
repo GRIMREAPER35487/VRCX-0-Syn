@@ -15,6 +15,7 @@ mod upload;
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, AnyWindowHandle, Context, Entity, ExternalPaths, FocusHandle,
@@ -31,11 +32,13 @@ use vrcx_0_native_kit::page::{
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
-use self::model::{is_vrc_plus, Density, PrintFilter, Selection, Tab, DENSITY_OPTIONS};
+use self::model::{
+    is_vrc_plus, Density, ListRequests, PrintFilter, Selection, Tab, DENSITY_OPTIONS,
+};
 use self::tiles::TileGrid;
 use crate::entity::actions::navigate;
 use crate::entity::table_prefs;
-use crate::revisions::{Seen, Topic};
+use crate::revisions::{self, Seen, Topic, Visit};
 use crate::session::Session;
 
 /// `STORAGE_KEYS.galleryGridDensity` as the native app stores it.
@@ -82,6 +85,7 @@ pub struct GalleryPage {
     assets: [Vec<serde_json::Value>; 3],
     /// `loadingByTab`.
     loading: [bool; 3],
+    list_requests: [ListRequests; 3],
     uploading: Option<Tab>,
     /// A file is being read, or a print's note asked for.
     upload_pending: bool,
@@ -96,8 +100,13 @@ pub struct GalleryPage {
     profile: Option<serde_json::Value>,
     /// The current user's banner and icon as last seen.
     current_media: [Option<String>; 2],
-    /// An image was uploaded from another page.
+    /// The uploaded images changed somewhere else.
     uploads_seen: Seen,
+    /// The page was opened again: VRChat or the game may have added images.
+    visit: Visit,
+    /// Only the newest profile and favourite reads are applied.
+    profile_request: u64,
+    favorites_request: u64,
     profile_loading: bool,
     profile_error: String,
     favorites: Favorites,
@@ -113,11 +122,15 @@ pub struct GalleryPage {
 impl GalleryPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut page = Self {
+            visit: Visit::preloaded(Duration::from_secs(60)),
+            profile_request: 0,
+            favorites_request: 0,
             focus: cx.focus_handle(),
             window: window.window_handle(),
             tab: Tab::Gallery,
             assets: Default::default(),
             loading: [false; 3],
+            list_requests: Default::default(),
             uploading: None,
             upload_pending: false,
             clipboard_pasting: false,
@@ -179,13 +192,30 @@ impl GalleryPage {
         }
     }
 
+    /// Everything again, keeping the rows on screen while it loads.
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        self.refresh_all(cx);
+        self.load_favorites(cx);
+    }
+
+    /// This page changed the uploaded images and already shows it: the other
+    /// screens are told.
+    pub(crate) fn changed_here(&mut self, cx: &mut Context<Self>) {
+        // A change of another screen not yet read must not be lost.
+        let stale = self.uploads_seen.changed();
+        revisions::bump(Topic::Gallery, cx);
+        self.uploads_seen.mark();
+        if stale {
+            self.reload(cx);
+        }
+    }
+
     /// `setActiveTab`.
     pub(crate) fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         if self.tab != tab {
             self.tab = tab;
             // The selection starts over with the tab (`resetToken`), except
-            // while a bulk delete runs: its progress and Cancel are on the
-            // selection bar.
+            // while a bulk delete runs.
             if self.bulk_progress.is_none() {
                 self.selections[tab.index()].clear();
             }
@@ -341,8 +371,9 @@ impl Render for GalleryPage {
             let tab = Tab::sanitize(params.get("tab").map(String::as_str).unwrap_or_default());
             self.set_tab(tab, cx);
         }
-        if self.uploads_seen.changed() {
-            self.refresh_tab(Tab::Gallery, cx);
+        let reopened = self.visit.reopened() && !self.loading.iter().any(|l| *l);
+        if self.uploads_seen.changed() || reopened {
+            self.reload(cx);
         }
         let header = self.header(cx);
         let tabs = self.tabs_section(window, cx);

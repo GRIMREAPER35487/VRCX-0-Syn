@@ -21,7 +21,7 @@ use crate::components::{
 };
 use crate::extras::Toggle;
 use crate::i18n::{t, t_count};
-use crate::input::{addon_icon, input_state, TextInput};
+use crate::input::{addon_icon, input_state, localized_input_state, TextInput};
 use crate::layout::{user_facing_error, Empty, EmptyVariant};
 use crate::overlay::{Align, DropdownMenu, Tipped, Tooltip};
 use crate::theme::{radius_lg, text, theme};
@@ -216,11 +216,10 @@ pub fn toolbar_search_state(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<InputState> {
-    let placeholder = match placeholder {
-        Some(text) => text.to_string(),
-        None => t("common.actions.search", cx).to_string(),
-    };
-    input_state(&placeholder, "", window, cx)
+    match placeholder {
+        Some(text) => input_state(text, "", window, cx),
+        None => localized_input_state("common.actions.search", window, cx),
+    }
 }
 
 /// Calls `commit` with the trimmed text on Enter and, unless

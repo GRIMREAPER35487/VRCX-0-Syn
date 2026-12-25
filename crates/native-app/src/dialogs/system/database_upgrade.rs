@@ -378,7 +378,9 @@ impl Flow {
             .detach();
         }
         let dialog = self.dialog.clone();
-        let _ = self.handle.update(cx, move |_, window, cx| {
+        // Deferred: from a click this window is already being updated, and
+        // GPUI refuses to update it again.
+        self.in_window(cx, move |window, cx| {
             let is_open = host::is_open(DIALOG, cx);
             if want_open && !is_open {
                 let mut spec = host::DialogSpec::popover(width_lg);
@@ -388,6 +390,14 @@ impl Flow {
                 host::close(DIALOG, window, cx);
             }
             host::set_busy(DIALOG, blocked, cx);
+        });
+    }
+
+    /// Runs `f` on the flow's window once the current update is over.
+    fn in_window(&self, cx: &mut App, f: impl FnOnce(&mut Window, &mut App) + 'static) {
+        let handle = self.handle;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| f(window, cx));
         });
     }
 
@@ -1020,7 +1030,7 @@ impl Flow {
             destructive: true,
         };
         let flow = self.clone();
-        let _ = self.handle.update(cx, move |_, window, cx| {
+        self.in_window(cx, move |window, cx| {
             confirm(
                 options,
                 move |ok, _, cx| {

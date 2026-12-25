@@ -45,8 +45,69 @@ enum Grouping {
 
 /// `InstanceHistoryEntry`.
 enum Entry {
-    Header { label: String },
-    Row { row: HistoryRow, label: String },
+    Header {
+        label: String,
+    },
+    /// `row` indexes the rows the listing was built from.
+    Row {
+        row: usize,
+        label: String,
+    },
+}
+
+/// What a [`Listing`] is built from.
+pub(super) struct ListingKey {
+    /// The rows shown. A new list is a new `Rc`, and holding it here keeps
+    /// its address from being reused.
+    rows: Rc<Vec<HistoryRow>>,
+    /// Whether headings apply (Search mode sorted by date).
+    by_date: bool,
+    prefs: DatePrefs,
+}
+
+impl PartialEq for ListingKey {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.rows, &other.rows)
+            && self.by_date == other.by_date
+            && self.prefs == other.prefs
+    }
+}
+
+/// The list's entries: a heading whenever the group's label changes.
+pub(super) struct Listing {
+    grouping: Grouping,
+    entries: Vec<Entry>,
+    /// One stable key per entry.
+    keys: Rc<Vec<String>>,
+}
+
+fn build_listing(key: &ListingKey) -> Listing {
+    let prefs = &key.prefs;
+    let grouping = resolve_grouping(&key.rows, key.by_date, prefs);
+    let mut entries: Vec<Entry> = Vec::new();
+    let mut keys: Vec<String> = Vec::new();
+    let mut last_label = String::new();
+    for (index, row) in key.rows.iter().enumerate() {
+        let label = match grouping {
+            Grouping::None => String::new(),
+            Grouping::Month => month_label(row, prefs),
+            Grouping::Day => day_label(row, prefs),
+        };
+        if grouping != Grouping::None && label != last_label {
+            keys.push(format!("header:{label}:{}", row.uid));
+            entries.push(Entry::Header {
+                label: label.clone(),
+            });
+            last_label = label.clone();
+        }
+        keys.push(format!("row:{}", row.uid));
+        entries.push(Entry::Row { row: index, label });
+    }
+    Listing {
+        grouping,
+        entries,
+        keys: Rc::new(keys),
+    }
 }
 
 /// `dayLabel`.
@@ -89,7 +150,7 @@ impl InstanceHistoryPage {
     /// `total` the count they are drawn from.
     pub(super) fn history_list(
         &mut self,
-        rows: &[HistoryRow],
+        rows: Rc<Vec<HistoryRow>>,
         total: usize,
         selected: Option<&HistoryRow>,
         window: &mut Window,
@@ -102,9 +163,6 @@ impl InstanceHistoryPage {
         let search_active = !is_day && !self.query.trim().is_empty();
         let range_active = !is_day && self.range.source == Source::User;
         let any_filter = search_active || range_active;
-        let grouping = resolve_grouping(rows, !is_day && self.sort_key == SortKey::Date, &prefs);
-        let grouped = grouping != Grouping::None;
-        let show_date = !is_day && grouping != Grouping::Day;
 
         // The count line and the clear button.
         let count = if rows.len() == total {
@@ -178,33 +236,19 @@ impl InstanceHistoryPage {
                 .into_any_element();
         }
 
-        // The entries: a heading whenever the group's label changes.
-        let mut entries: Vec<Entry> = Vec::new();
-        let mut keys: Vec<String> = Vec::new();
-        let mut last_label = String::new();
-        for row in rows {
-            let label = match grouping {
-                Grouping::None => String::new(),
-                Grouping::Month => month_label(row, &prefs),
-                Grouping::Day => day_label(row, &prefs),
-            };
-            if grouped && label != last_label {
-                keys.push(format!("header:{label}:{}", row.uid));
-                entries.push(Entry::Header {
-                    label: label.clone(),
-                });
-                last_label = label.clone();
-            }
-            keys.push(format!("row:{}", row.uid));
-            entries.push(Entry::Row {
-                row: row.clone(),
-                label,
-            });
-        }
+        let key = ListingKey {
+            rows: rows.clone(),
+            by_date: !is_day && self.sort_key == SortKey::Date,
+            prefs: prefs.clone(),
+        };
+        let listing = self.derived.listing.get(key, build_listing);
+        let entries = &listing.entries;
+        let grouped = listing.grouping != Grouping::None;
+        let show_date = !is_day && listing.grouping != Grouping::Day;
         // A change to any of these starts from the top.
         let context = format!(
             "{}|{is_day}|{}|{}|{:?}|{}",
-            self.rows_key,
+            self.rows_subject,
             if is_day {
                 self.selected_day.as_str()
             } else {
@@ -215,13 +259,14 @@ impl InstanceHistoryPage {
             self.sort_desc,
         );
         let same = context == self.list_context;
-        if !same || keys != self.list_keys {
+        let keys = &listing.keys;
+        if !same || (!Rc::ptr_eq(keys, &self.list_keys) && *keys != self.list_keys) {
             let top = self.list.logical_scroll_top();
             self.list.reset(entries.len());
             // The entry at the top stays there. At the very top the view
             // stays put, so that new visits show.
             if same && (top.item_ix > 0 || top.offset_in_item > px(0.)) {
-                if let Some((index, found)) = kept_top(&self.list_keys, &keys, top.item_ix) {
+                if let Some((index, found)) = kept_top(&self.list_keys, keys, top.item_ix) {
                     self.list.scroll_to(ListOffset {
                         item_ix: index,
                         offset_in_item: if found { top.offset_in_item } else { px(0.) },
@@ -229,13 +274,13 @@ impl InstanceHistoryPage {
                 }
             }
             self.list_context = context;
-            self.list_keys = keys;
+            self.list_keys = keys.clone();
         }
         // `scrollKeyToView` for the opened visit.
         if let Some(uid) = self.scroll_to {
             if let Some(index) = entries
                 .iter()
-                .position(|e| matches!(e, Entry::Row { row, .. } if row.uid == uid))
+                .position(|e| matches!(e, Entry::Row { row, .. } if rows[*row].uid == uid))
             {
                 self.list.scroll_to_reveal_item(index);
                 self.scroll_to = None;
@@ -255,34 +300,39 @@ impl InstanceHistoryPage {
             _ => None,
         };
 
-        let entries = Rc::new(entries);
         let session = self.session.clone();
         let selected_uid = selected.map(|r| r.uid);
         let hovered = self.hovered;
         let row_this = this.clone();
-        let rows_list = list(self.list.clone(), move |ix, _, cx| match &entries[ix] {
-            Entry::Header { label } => {
-                let p = theme(cx).palette().clone();
-                div()
-                    .px(px(8.))
-                    .pt(px(8.))
-                    .pb(px(4.))
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.get("muted-foreground"))
-                    .child(label.to_uppercase())
-                    .into_any_element()
+        let shown = listing.clone();
+        let rows_list = list(self.list.clone(), move |ix, _, cx| {
+            match &shown.entries[ix] {
+                Entry::Header { label } => {
+                    let p = theme(cx).palette().clone();
+                    div()
+                        .px(px(8.))
+                        .pt(px(8.))
+                        .pb(px(4.))
+                        .text_size(px(11.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.get("muted-foreground"))
+                        .child(label.to_uppercase())
+                        .into_any_element()
+                }
+                Entry::Row { row, .. } => {
+                    let row = &rows[*row];
+                    history_row(
+                        row,
+                        selected_uid == Some(row.uid),
+                        show_date,
+                        hovered == Some(row.uid),
+                        &session,
+                        &row_this,
+                        &prefs,
+                        cx,
+                    )
+                }
             }
-            Entry::Row { row, .. } => history_row(
-                row,
-                selected_uid == Some(row.uid),
-                show_date,
-                hovered == Some(row.uid),
-                &session,
-                &row_this,
-                &prefs,
-                cx,
-            ),
         })
         .size_full();
         let bar = {
@@ -536,4 +586,27 @@ fn history_row(
         .child(button)
         .children(pill)
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_listing_key_changes_with_the_rows_headings_and_date_prefs() {
+        let rows: Rc<Vec<HistoryRow>> = Rc::default();
+        let key = |rows: &Rc<Vec<HistoryRow>>, by_date: bool, iso: bool| ListingKey {
+            rows: rows.clone(),
+            by_date,
+            prefs: DatePrefs {
+                iso,
+                ..DatePrefs::new("en")
+            },
+        };
+        let base = key(&rows, true, false);
+        assert!(base == key(&rows, true, false));
+        assert!(base != key(&Rc::default(), true, false));
+        assert!(base != key(&rows, false, false));
+        assert!(base != key(&rows, true, true));
+    }
 }

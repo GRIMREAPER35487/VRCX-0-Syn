@@ -11,6 +11,7 @@
 //! post a [`PlatformEvent`] from any thread.
 
 pub mod app_update;
+pub mod auth_failure;
 pub mod autostart;
 
 /// The app version: `crates/native-app/app.json`'s `version`, which
@@ -78,6 +79,11 @@ pub enum PlatformEvent {
     TrayNotify(bool),
     /// `refresh_tray_menu`.
     RefreshTray,
+    /// The main window was shown: background mode ends.
+    Revealed,
+    /// An update's installer did not start after the runtime was stopped for
+    /// it: only a restart gets the runtime back.
+    InstallFailed,
     /// The window was hidden to the tray by closing it.
     HiddenToTray,
     /// The global tray shortcut was pressed.
@@ -210,6 +216,8 @@ fn handle_event(event: PlatformEvent, ctx: &Ctx, cx: &mut App) {
         PlatformEvent::TrayMenu(id) => tray::handle_menu(&id, ctx, cx),
         PlatformEvent::TrayNotify(notify) => tray::set_notify(notify, cx),
         PlatformEvent::RefreshTray => refresh_tray(ctx, cx),
+        PlatformEvent::Revealed => tray::leave_background(ctx, cx),
+        PlatformEvent::InstallFailed => app_update::restart_after_failed_install(cx),
         PlatformEvent::TrayShortcut => tray_shortcut::toggle_window(cx),
         PlatformEvent::TrayRealtimeInterrupted(interrupted) => {
             tray::set_realtime_interrupted(interrupted, cx)
@@ -282,6 +290,7 @@ pub fn init(session: &Entity<Session>, backend: &Backend, window: AnyWindowHandl
     sidebar_mode::init(session, backend, window, cx);
     tray_shortcut::init(session, backend, cx);
     background_tasks::start(session, backend, cx);
+    crate::dialogs::settings_mcp_connect::start_mcp_server_if_enabled(backend);
 
     // `observe_tray_realtime_phase`.
     backend.fire(|h| {

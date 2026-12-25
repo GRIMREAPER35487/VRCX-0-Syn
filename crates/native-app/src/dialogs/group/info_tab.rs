@@ -531,10 +531,14 @@ pub(super) fn info_tab(
     }
 
     // `announcement`: the group's posts' first, else its own.
-    let announcement = group
-        .and_then(|g| g.get("posts"))
-        .and_then(Value::as_array)
-        .and_then(|posts| posts.first())
+    let announcement = d
+        .latest_post()
+        .or_else(|| {
+            group
+                .and_then(|g| g.get("posts"))
+                .and_then(Value::as_array)
+                .and_then(|posts| posts.first())
+        })
         .filter(|a| a.is_object())
         .or_else(|| {
             group

@@ -36,6 +36,33 @@ fn is_active(status: &Value) -> bool {
     )
 }
 
+/// The run id of a finished import into `group_id` that banned someone.
+pub(super) fn finished_run<'a>(status: &'a Value, group_id: &str) -> Option<&'a str> {
+    let banned = status.get("succeeded").and_then(Value::as_u64) > Some(0);
+    if is_active(status)
+        || !banned
+        || status.get("groupId").and_then(Value::as_str) != Some(group_id)
+    {
+        return None;
+    }
+    status.get("runId").and_then(Value::as_str)
+}
+
+/// Tells the other screens whom a run into `group_id` banned.
+pub(super) fn note_banned(status: &Value, group_id: &str) {
+    crate::revisions::note_members(group_id, banned_ids(status));
+}
+
+fn banned_ids(status: &Value) -> impl Iterator<Item = &str> {
+    status
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("state").and_then(Value::as_str) == Some("succeeded"))
+        .filter_map(|item| item.get("userId").and_then(Value::as_str))
+}
+
 struct BanImportDialog {
     session: Entity<Session>,
     group_id: String,
@@ -197,6 +224,7 @@ impl BanImportDialog {
             )
             .to_string();
             if num("succeeded") > 0 {
+                note_banned(status, &self.group_id);
                 let on_imported = self.on_imported.clone();
                 on_imported(cx);
             }
@@ -425,5 +453,32 @@ impl Render for BanImportDialog {
                     .text_size(px(text::SM))
                     .child(SharedString::from(self.result.clone()))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_finished_run_of_this_group_with_bans_counts() {
+        let items = json!({ "items": [
+            { "userId": "usr_a", "state": "succeeded" },
+            { "userId": "usr_b", "state": "failed" },
+        ] });
+        assert_eq!(banned_ids(&items).collect::<Vec<_>>(), ["usr_a"]);
+        let status = |state: &str, succeeded: u64| json!({"runId": "run_1", "groupId": "grp_1", "status": state, "succeeded": succeeded});
+        assert_eq!(
+            finished_run(&status("completed", 2), "grp_1"),
+            Some("run_1")
+        );
+        assert_eq!(
+            finished_run(&status("cancelled", 1), "grp_1"),
+            Some("run_1")
+        );
+        assert_eq!(finished_run(&status("running", 2), "grp_1"), None);
+        assert_eq!(finished_run(&status("completed", 0), "grp_1"), None);
+        assert_eq!(finished_run(&status("completed", 2), "grp_2"), None);
     }
 }

@@ -25,15 +25,47 @@ use crate::entity::json::first_text;
 use crate::entity::text::date_prefs;
 use crate::entity::user::image_url;
 use crate::entity::AppSession;
+use crate::revisions::{Seen, Topic};
 
 /// `EVENT_SOON_WINDOW_MS`.
 const EVENT_SOON_WINDOW_MS: i64 = 24 * 60 * 60 * 1000;
 
 /// The marker's own state: the loaded event and whether a request runs.
-#[derive(Default)]
 struct MarkerState {
     event: Option<Value>,
     running: bool,
+    /// The event whose load failed since the pointer last came: one attempt
+    /// per opening.
+    failed: String,
+    /// Events were edited since the event was loaded.
+    groups_seen: Seen,
+}
+
+impl Default for MarkerState {
+    fn default() -> Self {
+        Self {
+            event: None,
+            running: false,
+            failed: String::new(),
+            groups_seen: Seen::new(Topic::Groups),
+        }
+    }
+}
+
+impl MarkerState {
+    /// Whether opening the card should ask for `event`.
+    fn wants(&self, event: &str) -> bool {
+        !self.running && self.failed != event
+    }
+
+    /// The pointer came to the trigger: a failed or outdated event loads
+    /// again.
+    fn entered(&mut self) {
+        self.failed.clear();
+        if self.groups_seen.changed() {
+            self.event = None;
+        }
+    }
 }
 
 /// `InstanceCalendarEventMarker`.
@@ -84,11 +116,21 @@ impl RenderOnce for CalendarEventMarker {
             .event
             .as_ref()
             .is_some_and(|event| event_id(event) == wanted);
-        let trigger = div().flex().items_center().child(icon(
-            "calendar-days",
-            14.,
-            self.color.unwrap_or_else(|| p.get("muted-foreground")),
-        ));
+        let hover_state = state.clone();
+        let trigger = div()
+            .id((self.id.clone(), "calendar-event-trigger"))
+            .flex()
+            .items_center()
+            .on_hover(move |hovered, _, cx| {
+                if *hovered {
+                    hover_state.update(cx, |s, _| s.entered());
+                }
+            })
+            .child(icon(
+                "calendar-days",
+                14.,
+                self.color.unwrap_or_else(|| p.get("muted-foreground")),
+            ));
         let (group_id, group_name, can_load) = (self.group_id, self.group_name, self.can_load);
         HoverCard::new(self.id, trigger)
             .side(Side::Top)
@@ -98,7 +140,7 @@ impl RenderOnce for CalendarEventMarker {
             .width(if loaded { 320. } else { 140. })
             .padding(if loaded { 0. } else { 10. })
             .content(move |_, cx| {
-                let (event, running) = {
+                let (event, running, wants) = {
                     let st = state.read(cx);
                     (
                         st.event
@@ -106,13 +148,14 @@ impl RenderOnce for CalendarEventMarker {
                             .filter(|event| event_id(event) == wanted)
                             .unwrap_or(Value::Null),
                         st.running,
+                        st.wants(&wanted),
                     )
                 };
                 if event.is_null() {
-                    if can_load && !running {
+                    if can_load && wants {
                         load(&state, group_id.clone(), wanted.clone(), cx);
                     }
-                    return if running || can_load {
+                    return if running || (can_load && wants) {
                         div()
                             .flex()
                             .items_center()
@@ -156,6 +199,7 @@ fn load(state: &gpui::Entity<MarkerState>, group_id: String, event_id: String, c
     };
     state.update(cx, |s, _| s.running = true);
     let state = state.clone();
+    let wanted = event_id.clone();
     cx.spawn(async move |cx| {
         let result: Option<Value> = backend
             .call_async(move |h| async move {
@@ -186,6 +230,8 @@ fn load(state: &gpui::Entity<MarkerState>, group_id: String, event_id: String, c
                         }
                     }
                     s.event = Some(event);
+                } else {
+                    s.failed = wanted;
                 }
             });
             cx.refresh_windows();
@@ -393,4 +439,20 @@ fn card(event: &Value, group_name: &str, following: bool, cx: &mut App) -> AnyEl
                 }),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failed_event_is_asked_once_per_opening() {
+        let mut state = MarkerState::default();
+        assert!(state.wants("cal_a"));
+        state.failed = "cal_a".into();
+        assert!(!state.wants("cal_a"));
+        assert!(state.wants("cal_b"));
+        state.entered();
+        assert!(state.wants("cal_a"));
+    }
 }

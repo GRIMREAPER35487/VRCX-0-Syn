@@ -31,6 +31,7 @@ pub mod page;
 pub mod panels;
 pub mod qr;
 pub mod scale;
+mod scoped;
 pub mod sidebar;
 pub mod sidebar_list;
 pub mod smooth_scroll;
@@ -69,6 +70,7 @@ pub fn init(mode: Mode, cx: &mut App) {
     ];
     cx.text_system().add_fonts(fonts).expect("Geist fonts");
     gpui_component::init(cx);
+    overlay::init(cx);
     cx.set_global(KitTheme::load(mode));
     theme::apply_component_theme(None, cx);
 }

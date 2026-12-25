@@ -3,6 +3,7 @@
 //! `instanceHistoryDayMode.ts` and `instance-activity/instanceActivityRows.ts`.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeZone};
 
@@ -34,11 +35,25 @@ pub enum SortKey {
 
 /// A local wall time as epoch milliseconds (`new Date(y, m, d, ...)`).
 pub fn naive_to_ms(time: NaiveDateTime) -> f64 {
-    Local
-        .from_local_datetime(&time)
-        .earliest()
-        .map(|t| t.timestamp_millis() as f64)
-        .unwrap_or(0.)
+    first_valid_ms(time, |t| {
+        Local
+            .from_local_datetime(&t)
+            .earliest()
+            .map(|t| t.timestamp_millis())
+    })
+    .map(|ms| ms as f64)
+    .unwrap_or(0.)
+}
+
+/// `resolve`'s answer for `time`, or for the first quarter hour after it
+/// that exists: a clock change can skip a wall time (midnight in Chile,
+/// Lebanon or Cuba).
+fn first_valid_ms(
+    time: NaiveDateTime,
+    resolve: impl Fn(NaiveDateTime) -> Option<i64>,
+) -> Option<i64> {
+    // Two days: one zone once skipped a whole day.
+    (0..=2 * 24 * 4).find_map(|quarter| resolve(time + chrono::Duration::minutes(15 * quarter)))
 }
 
 /// Epoch milliseconds as a local wall time.
@@ -254,6 +269,17 @@ fn range_contains(row: &HistoryRow, range: Range) -> bool {
         && !range.to.is_some_and(|to| value > to)
 }
 
+/// What the filtered and sorted Search rows are built from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilterKey {
+    pub rows_rev: u64,
+    /// Trimmed.
+    pub query: String,
+    pub range: Range,
+    pub sort_key: SortKey,
+    pub desc: bool,
+}
+
 /// `filterAndSortInstanceHistoryRows`, with `sortPreviousInstanceRows`.
 pub fn filter_and_sort(
     rows: &[HistoryRow],
@@ -263,28 +289,33 @@ pub fn filter_and_sort(
     desc: bool,
 ) -> Vec<HistoryRow> {
     let query = query.trim();
-    let mut out: Vec<HistoryRow> = rows
+    // Each row's sort value once: the text, the number, then the date.
+    let mut out: Vec<_> = rows
         .iter()
         .filter(|row| range_contains(row, range))
         .filter(|row| query.is_empty() || matches_search(&row.base, query, ""))
-        .cloned()
+        .map(|row| {
+            let (text, number) = match sort_key {
+                SortKey::Duration => (String::new(), row.duration_ms()),
+                SortKey::Location => (row.instance_text(), 0.),
+                SortKey::Date => (String::new(), 0.),
+            };
+            ((text, number, row.created_ms()), row)
+        })
         .collect();
-    out.sort_by(|left, right| {
-        let mut result = match sort_key {
-            SortKey::Duration => left.duration_ms().total_cmp(&right.duration_ms()),
-            SortKey::Location => left.instance_text().cmp(&right.instance_text()),
-            SortKey::Date => left.created_ms().total_cmp(&right.created_ms()),
-        };
-        if result.is_eq() && sort_key != SortKey::Date {
-            result = left.created_ms().total_cmp(&right.created_ms());
-        }
+    out.sort_by(|(left, _), (right, _)| {
+        let result = left
+            .0
+            .cmp(&right.0)
+            .then_with(|| left.1.total_cmp(&right.1))
+            .then_with(|| left.2.total_cmp(&right.2));
         if desc {
             result.reverse()
         } else {
             result
         }
     });
-    out
+    out.into_iter().map(|(_, row)| row.clone()).collect()
 }
 
 // ---------------------------------------------------------------- Day mode
@@ -412,6 +443,73 @@ pub fn activity_row_key(row: &ChartRow) -> String {
 }
 
 // ---------------------------------------------------------------- Activity
+
+/// What the Day chart and online time are built from.
+pub struct ChartInputs<'a, F> {
+    /// Also stands for the world names, which are only replaced with the
+    /// activity rows.
+    pub activity_rev: u64,
+    pub day: &'a str,
+    pub user: &'a str,
+    /// The names looked up for worlds the database lacks.
+    pub extra_worlds: &'a [(String, String)],
+    pub solo_visible: bool,
+    pub no_friend_visible: bool,
+    pub collapsed: bool,
+    /// The friends by id; only who they are matters.
+    pub friends: &'a HashMap<String, F>,
+    pub favorites: &'a HashSet<String>,
+}
+
+/// The last chart built, with its inputs.
+pub struct ChartCache {
+    activity_rev: u64,
+    day: String,
+    user: String,
+    extra_worlds: Vec<(String, String)>,
+    solo_visible: bool,
+    no_friend_visible: bool,
+    collapsed: bool,
+    friends: HashSet<String>,
+    favorites: HashSet<String>,
+    pub rows: Rc<Vec<ChartRow>>,
+    pub total: f64,
+}
+
+impl ChartCache {
+    pub fn new<F>(inputs: &ChartInputs<F>, rows: Vec<ChartRow>, total: f64) -> Self {
+        Self {
+            activity_rev: inputs.activity_rev,
+            day: inputs.day.to_string(),
+            user: inputs.user.to_string(),
+            extra_worlds: inputs.extra_worlds.to_vec(),
+            solo_visible: inputs.solo_visible,
+            no_friend_visible: inputs.no_friend_visible,
+            collapsed: inputs.collapsed,
+            friends: inputs.friends.keys().cloned().collect(),
+            favorites: inputs.favorites.clone(),
+            rows: Rc::new(rows),
+            total,
+        }
+    }
+
+    /// Whether the chart still answers `inputs`; compares without copying.
+    pub fn matches<F>(&self, inputs: &ChartInputs<F>) -> bool {
+        self.activity_rev == inputs.activity_rev
+            && self.day == inputs.day
+            && self.user == inputs.user
+            && self.extra_worlds == inputs.extra_worlds
+            && self.solo_visible == inputs.solo_visible
+            && self.no_friend_visible == inputs.no_friend_visible
+            && self.collapsed == inputs.collapsed
+            && self.friends.len() == inputs.friends.len()
+            && self
+                .friends
+                .iter()
+                .all(|id| inputs.friends.contains_key(id))
+            && self.favorites == *inputs.favorites
+    }
+}
 
 /// An `InstanceActivityRow` (`getInstanceActivityRows`).
 #[derive(Clone, Debug, Default)]
@@ -665,6 +763,19 @@ mod tests {
     }
 
     #[test]
+    fn a_skipped_wall_time_falls_forward() {
+        let day = NaiveDate::from_ymd_opt(2024, 9, 8).unwrap();
+        let midnight = day.and_hms_opt(0, 0, 0).unwrap();
+        let one = day.and_hms_opt(1, 0, 0).unwrap();
+        let resolve = |t: NaiveDateTime| (t >= one).then(|| t.and_utc().timestamp_millis());
+        assert_eq!(
+            first_valid_ms(midnight, resolve),
+            Some(one.and_utc().timestamp_millis())
+        );
+        assert_eq!(first_valid_ms(midnight, |_| None), None);
+    }
+
+    #[test]
     fn scoped_range_follows_scope() {
         let now = 1_000. * DAY_MS;
         let state = resolve_scoped(false, true, RangeState::none(), now);
@@ -693,6 +804,111 @@ mod tests {
         assert_eq!(out.len(), 1);
         let out = filter_and_sort(&rows, "", Range::default(), SortKey::Duration, false);
         assert_eq!(out[0].uid, 2);
+    }
+
+    /// The sort as it was before the values were computed once per row.
+    fn reference_sort(rows: &[HistoryRow], sort_key: SortKey, desc: bool) -> Vec<u64> {
+        let mut out = rows.to_vec();
+        out.sort_by(|left, right| {
+            let mut result = match sort_key {
+                SortKey::Duration => left.duration_ms().total_cmp(&right.duration_ms()),
+                SortKey::Location => left.instance_text().cmp(&right.instance_text()),
+                SortKey::Date => left.created_ms().total_cmp(&right.created_ms()),
+            };
+            if result.is_eq() && sort_key != SortKey::Date {
+                result = left.created_ms().total_cmp(&right.created_ms());
+            }
+            if desc {
+                result.reverse()
+            } else {
+                result
+            }
+        });
+        out.iter().map(|r| r.uid).collect()
+    }
+
+    #[test]
+    fn sort_order_matches_the_reference_with_ties() {
+        let rows = vec![
+            row(1, "2026-01-02T00:00:00Z", "wrld_b:1", 10),
+            row(2, "2026-01-01T00:00:00Z", "wrld_a:1", 10),
+            row(3, "2026-01-02T00:00:00Z", "wrld_b:1", 10),
+            row(4, "", "wrld_a:1", 0),
+            row(5, "2026-01-03T00:00:00Z", "wrld_a:1", 5),
+            row(6, "2026-01-02T00:00:00Z", "wrld_a:1", 10),
+        ];
+        for key in [SortKey::Date, SortKey::Location, SortKey::Duration] {
+            for desc in [false, true] {
+                let out: Vec<u64> = filter_and_sort(&rows, "", Range::default(), key, desc)
+                    .iter()
+                    .map(|r| r.uid)
+                    .collect();
+                assert_eq!(out, reference_sort(&rows, key, desc), "{key:?} {desc}");
+            }
+        }
+    }
+
+    #[test]
+    fn chart_cache_is_stale_when_any_input_changes() {
+        let friends: HashMap<String, ()> = [("usr_f".to_string(), ())].into();
+        let others: HashMap<String, ()> = [("usr_g".to_string(), ())].into();
+        let favorites = HashSet::new();
+        let starred: HashSet<String> = ["usr_f".to_string()].into();
+        let extra = vec![("wrld_a".to_string(), "A".to_string())];
+        let inputs = || ChartInputs {
+            activity_rev: 1,
+            day: "2026-01-01",
+            user: "usr_me",
+            extra_worlds: &[],
+            solo_visible: true,
+            no_friend_visible: true,
+            collapsed: false,
+            friends: &friends,
+            favorites: &favorites,
+        };
+        let cache = ChartCache::new(&inputs(), Vec::new(), 0.);
+        assert!(cache.matches(&inputs()));
+        let changed = [
+            ChartInputs {
+                activity_rev: 2,
+                ..inputs()
+            },
+            ChartInputs {
+                day: "2026-01-02",
+                ..inputs()
+            },
+            ChartInputs {
+                user: "usr_other",
+                ..inputs()
+            },
+            ChartInputs {
+                extra_worlds: &extra,
+                ..inputs()
+            },
+            ChartInputs {
+                solo_visible: false,
+                ..inputs()
+            },
+            ChartInputs {
+                no_friend_visible: false,
+                ..inputs()
+            },
+            ChartInputs {
+                collapsed: true,
+                ..inputs()
+            },
+            ChartInputs {
+                friends: &others,
+                ..inputs()
+            },
+            ChartInputs {
+                favorites: &starred,
+                ..inputs()
+            },
+        ];
+        for other in &changed {
+            assert!(!cache.matches(other));
+        }
     }
 
     #[test]

@@ -31,6 +31,7 @@ use crate::entity::actions::toast;
 use crate::entity::json::{is_vrc_plus, response_error};
 use crate::entity::user::image_url;
 use crate::entity::AppSession;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// `RECENT_BOOP_EMOJIS_CONFIG_KEY` / `_LIMIT` (`boopRecentService`).
@@ -357,6 +358,9 @@ struct BoopDialog {
     recent: Rows,
     custom: Rows,
     inventory: Rows,
+    /// Emoji uploaded, deleted or used elsewhere.
+    gallery_seen: Seen,
+    inventory_seen: Seen,
 }
 
 impl BoopDialog {
@@ -379,6 +383,8 @@ impl BoopDialog {
             recent: Rows::default(),
             custom: Rows::default(),
             inventory: Rows::default(),
+            gallery_seen: Seen::new(Topic::Gallery),
+            inventory_seen: Seen::new(Topic::Inventory),
         };
         dialog.load(Source::Recent, cx);
         if vrc_plus {
@@ -549,6 +555,8 @@ fn deliver(session: &Entity<Session>, user_id: String, choice: Option<Choice>, c
         );
     };
     let owner = s.user_id.trim().to_string();
+    let dismisses = !owner.is_empty();
+    let session = session.clone();
     cx.spawn(async move |cx| {
         let result = backend
             .call_async(move |h| async move {
@@ -585,19 +593,25 @@ fn deliver(session: &Entity<Session>, user_id: String, choice: Option<Choice>, c
             })
             .await
             .unwrap_or_else(|| Err(String::new()));
-        cx.update(|cx| match result {
-            Ok(()) => toast(
-                ToastKind::Success,
-                t("common.friend_action.boop_sent", cx),
-                cx,
-            ),
-            Err(e) => {
-                let title = if e.trim().is_empty() {
-                    t("common.friend_action.failed_to_send_boop", cx).to_string()
-                } else {
-                    e
-                };
-                toast(ToastKind::Error, title, cx)
+        cx.update(|cx| {
+            // Their boop notifications were dismissed before the send.
+            if dismisses {
+                crate::notifications::notify_changed(&session, cx);
+            }
+            match result {
+                Ok(()) => toast(
+                    ToastKind::Success,
+                    t("common.friend_action.boop_sent", cx),
+                    cx,
+                ),
+                Err(e) => {
+                    let title = if e.trim().is_empty() {
+                        t("common.friend_action.failed_to_send_boop", cx).to_string()
+                    } else {
+                        e
+                    };
+                    toast(ToastKind::Error, title, cx)
+                }
             }
         });
     })
@@ -712,6 +726,12 @@ fn tile(tile: Tile, disabled: bool, size: f32, cx: &App) -> AnyElement {
 
 impl Render for BoopDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.gallery_seen.changed() && self.vrc_plus {
+            self.load(Source::Custom, cx);
+        }
+        if self.inventory_seen.changed() {
+            self.load(Source::Inventory, cx);
+        }
         let p = theme(cx).palette().clone();
         let viewport = window.viewport_size();
         let tabs = self.tabs();

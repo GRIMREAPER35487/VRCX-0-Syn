@@ -115,6 +115,9 @@ impl TabsDialog {
 
     /// `toggleCollectionSource`.
     fn toggle_source(&mut self, id: &str, key: &str, checked: bool, cx: &mut Context<Self>) {
+        // A list that is open only because nothing was ticked stays open
+        // (`defaultOpen` is read once).
+        self.sources_open.insert(id.to_string(), true);
         self.update(
             id,
             |item| {
@@ -184,6 +187,11 @@ impl Render for TabsDialog {
         let max_h = (css(window.viewport_size().height) * 0.85 - 190.).max(160.);
         let ids: Vec<SharedString> = self.draft.iter().map(|i| i.id.clone().into()).collect();
         let draft = self.draft.clone();
+        // Favourite groups made, renamed or deleted while this is open.
+        let groups = &self.session.read(cx).favorite_group_items;
+        if *groups != self.groups {
+            self.groups = groups.clone();
+        }
 
         let rows: Vec<AnyElement> = draft
             .iter()

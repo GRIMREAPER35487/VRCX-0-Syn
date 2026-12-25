@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::Arc;
+use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use cookie_store::{CookieStore, RawCookie};
-use reqwest::header::{HeaderName, HeaderValue, CONTENT_TYPE, REFERER, USER_AGENT};
+use reqwest::header::{HeaderName, HeaderValue, CONTENT_TYPE, REFERER, RETRY_AFTER, USER_AGENT};
 use reqwest::multipart::{Form, Part};
 use reqwest::redirect::Policy;
 use reqwest::{Client, Method, Proxy};
@@ -237,6 +238,14 @@ fn normalize_execute_result(result: Result<(i32, String)>) -> Result<(i32, Strin
     }
 }
 
+/// Status, body, and the wait the server asked for in `Retry-After`.
+type HttpReply = (i32, String, Option<Duration>);
+
+/// `Retry-After` in seconds. The date form is not read.
+fn retry_after_delay(value: Option<&str>) -> Option<Duration> {
+    value?.trim().parse::<u64>().ok().map(Duration::from_secs)
+}
+
 fn response_body_from_bytes(status: i32, content_type: &str, bytes: &[u8]) -> (i32, String) {
     if content_type.starts_with("image/") {
         return (
@@ -259,12 +268,18 @@ async fn execute_request(
     client: &Client,
     request: reqwest::Request,
     response_body_limit: Option<usize>,
-) -> Result<(i32, String)> {
+) -> Result<HttpReply> {
     let mut response = client
         .execute(request)
         .await
         .map_err(|e| Error::Custom(e.to_string()))?;
     let status = response.status().as_u16() as i32;
+    let retry_after = retry_after_delay(
+        response
+            .headers()
+            .get(RETRY_AFTER)
+            .and_then(|v| v.to_str().ok()),
+    );
     let content_type = response
         .headers()
         .get(CONTENT_TYPE)
@@ -303,7 +318,8 @@ async fn execute_request(
             }
             bytes.extend_from_slice(&chunk);
         }
-        return Ok(response_body_from_bytes(status, &content_type, &bytes));
+        let (status, body) = response_body_from_bytes(status, &content_type, &bytes);
+        return Ok((status, body, retry_after));
     }
 
     if content_type.starts_with("image/") || content_type == "application/octet-stream" {
@@ -311,13 +327,14 @@ async fn execute_request(
             .bytes()
             .await
             .map_err(|e| Error::Custom(e.to_string()))?;
-        Ok(response_body_from_bytes(status, &content_type, &bytes))
+        let (status, body) = response_body_from_bytes(status, &content_type, &bytes);
+        Ok((status, body, retry_after))
     } else {
         let body = response
             .text()
             .await
             .map_err(|e| Error::Custom(e.to_string()))?;
-        Ok((status, body))
+        Ok((status, body, retry_after))
     }
 }
 
@@ -448,7 +465,15 @@ impl WebClient {
     pub async fn execute(&self, request: WebExecuteRequest) -> Result<(i32, String)> {
         let result = self.do_execute(request).await;
 
-        normalize_execute_result(result)
+        normalize_execute_result(result.map(|(status, body, _)| (status, body)))
+    }
+
+    /// `execute`, also returning the wait a `Retry-After` header asked for.
+    pub async fn execute_with_retry_after(&self, request: WebExecuteRequest) -> Result<HttpReply> {
+        match self.do_execute(request).await {
+            Ok(reply) => Ok(reply),
+            Err(error) => Ok((-1, error.to_string(), None)),
+        }
     }
 
     pub async fn execute_external(
@@ -458,14 +483,14 @@ impl WebClient {
     ) -> Result<(i32, String)> {
         let result = self.do_execute_external(request, follow_redirects).await;
 
-        normalize_execute_result(result)
+        normalize_execute_result(result.map(|(status, body, _)| (status, body)))
     }
 
     async fn do_execute_external(
         &self,
         mut request: WebExecuteRequest,
         follow_redirects: bool,
-    ) -> Result<(i32, String)> {
+    ) -> Result<HttpReply> {
         if !matches!(&request.upload, WebUploadMode::None) {
             return Err(Error::Custom(
                 "external HTTP execution does not support uploads".into(),
@@ -497,13 +522,10 @@ impl WebClient {
     ) -> Result<(i32, String)> {
         let result = self.do_execute_fresh_standard(request).await;
 
-        normalize_execute_result(result)
+        normalize_execute_result(result.map(|(status, body, _)| (status, body)))
     }
 
-    async fn do_execute_fresh_standard(
-        &self,
-        mut request: WebExecuteRequest,
-    ) -> Result<(i32, String)> {
+    async fn do_execute_fresh_standard(&self, mut request: WebExecuteRequest) -> Result<HttpReply> {
         if !matches!(&request.upload, WebUploadMode::None) {
             return Err(Error::Custom(
                 "fresh HTTP client execution does not support uploads".into(),
@@ -519,7 +541,7 @@ impl WebClient {
         execute_request(&client, request, response_body_limit).await
     }
 
-    async fn do_execute(&self, mut request: WebExecuteRequest) -> Result<(i32, String)> {
+    async fn do_execute(&self, mut request: WebExecuteRequest) -> Result<HttpReply> {
         let response_body_limit = request.response_body_limit;
         let upload = std::mem::take(&mut request.upload);
         let request = match upload {

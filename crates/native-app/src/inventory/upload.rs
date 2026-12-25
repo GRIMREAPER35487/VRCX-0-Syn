@@ -301,12 +301,19 @@ impl InventoryPage {
             };
             let _ = this.update(cx, |page, cx| {
                 page.uploading = None;
+                if result.is_ok() {
+                    page.changed_here(true, cx);
+                }
                 if page.is_current(&auth, cx) {
                     match result {
                         Ok(json) => {
                             match uploaded_record(&json) {
                                 Some(record) => {
                                     let scope = format!("{}:custom", target.key());
+                                    page.requests
+                                        .entry(scope.clone())
+                                        .or_default()
+                                        .rows_changed();
                                     let rows = page.rows.entry(scope).or_default();
                                     prepend_unique(std::rc::Rc::make_mut(rows), record);
                                 }

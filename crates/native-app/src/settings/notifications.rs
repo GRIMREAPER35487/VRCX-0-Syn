@@ -15,6 +15,8 @@
 //! notification policy reads `busyStatusDoNotDisturb`, and the nav and
 //! notification tracker read `notificationLayout` and the dot settings.
 
+use std::time::Duration;
+
 use gpui::{
     div, prelude::*, AnyElement, AnyView, App, Context, Entity, SharedString, Subscription, Window,
 };
@@ -38,6 +40,7 @@ use super::TabEnv;
 use crate::dialogs::settings_activity_filters::{self as filters, FilterSurface};
 use crate::dialogs::settings_webhook_fields;
 use crate::entity::actions::toast;
+use crate::revisions::Visit;
 
 pub fn view(env: &TabEnv, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| NotificationsTab::new(env.clone(), window, cx))
@@ -52,6 +55,43 @@ enum Knob {
     TtsVolume,
 }
 
+/// `speakNotificationTts` (`appHostTtsSpeak`): `voice` is empty for the
+/// system default; the volume is the stored one.
+fn speak_tts(prefs: &Prefs, message: String, voice: String, cx: &mut App) {
+    let volume = prefs.int("notificationTTSVolume", cx).clamp(0, 100) as u8;
+    let Some(backend) = prefs.session().read(cx).backend.clone() else {
+        return;
+    };
+    cx.spawn(async move |cx| {
+        let result = backend
+            .call(move |h| {
+                let voice = (!voice.is_empty()).then_some(voice);
+                h.tts_engine().speak(&message, voice.as_deref(), volume)
+            })
+            .await;
+        if !matches!(result, Some(Ok(()))) {
+            cx.update(|cx| {
+                toast(
+                    ToastKind::Warning,
+                    t(&format!("{P}text_to_speech.tts_test_failed"), cx),
+                    cx,
+                );
+            });
+        }
+    })
+    .detach();
+}
+
+/// What `saveNotificationTtsMode` says when the mode changes: the key of the
+/// "enabled" sample when it was off, empty (stop speaking) when it goes off.
+fn mode_preview(previous: &str, next: &str) -> Option<&'static str> {
+    if next == "Never" {
+        Some("")
+    } else {
+        (previous == "Never").then_some("tts_enabled_preview")
+    }
+}
+
 struct NotificationsTab {
     env: TabEnv,
     prefs: Prefs,
@@ -64,6 +104,10 @@ struct NotificationsTab {
     volume_draft: Option<f32>,
     delivery: Option<Value>,
     delivery_loading: bool,
+    /// The delivery status and the system's voices change outside the page.
+    visit: Visit,
+    /// The language the placeholders were set in.
+    locale: &'static str,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -123,6 +167,8 @@ impl NotificationsTab {
             volume_draft: None,
             delivery: None,
             delivery_loading: true,
+            visit: Visit::new(Duration::from_secs(60)),
+            locale: vrcx_0_native_kit::i18n::current_locale(cx),
             _subscriptions: subscriptions,
         };
         tab.load_voices(cx);
@@ -203,41 +249,20 @@ impl NotificationsTab {
             }
             Knob::TtsVolume => {
                 self.volume_draft = None;
-                self.prefs.set_int("notificationTtsVolume", value, cx);
+                self.prefs.set_int("notificationTTSVolume", value, cx);
             }
         }
         cx.notify();
     }
 
-    /// `speakNotificationTts` (`appHostTtsSpeak`).
+    /// The TTS test's Play button.
     fn speak(&mut self, cx: &mut Context<Self>) {
         let mut message = self.tts_test.read(cx).value().to_string();
         if message.is_empty() {
             message = t(&format!("{P}text_to_speech.tts_test_placeholder"), cx).to_string();
         }
-        let voice = self.prefs.string("notificationTtsVoiceNative", cx);
-        let volume = self.prefs.int("notificationTtsVolume", cx).clamp(0, 100) as u8;
-        let Some(backend) = self.env.session.read(cx).backend.clone() else {
-            return;
-        };
-        cx.spawn(async move |_, cx| {
-            let result = backend
-                .call(move |h| {
-                    let voice = (!voice.is_empty()).then_some(voice);
-                    h.tts_engine().speak(&message, voice.as_deref(), volume)
-                })
-                .await;
-            if !matches!(result, Some(Ok(()))) {
-                cx.update(|cx| {
-                    toast(
-                        ToastKind::Warning,
-                        t(&format!("{P}text_to_speech.tts_test_failed"), cx),
-                        cx,
-                    );
-                });
-            }
-        })
-        .detach();
+        let voice = self.prefs.string("notificationTTSVoiceNative", cx);
+        speak_tts(&self.prefs, message, voice, cx);
     }
 
     /// `sendTestWebhook` (`appWebhookSendTest`).
@@ -635,7 +660,7 @@ impl NotificationsTab {
     fn tts_card(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = &self.prefs;
         let s = format!("{P}text_to_speech.");
-        let mode = p.string("notificationTts", cx);
+        let mode = p.string("notificationTTS", cx);
         let never = mode == "Never";
 
         let when = select_row(
@@ -655,13 +680,26 @@ impl NotificationsTab {
             &mode,
             {
                 let p = p.clone();
-                move |value, _, cx| p.set_string("notificationTts", value, cx)
+                move |value, _, cx| {
+                    let previous = p.string("notificationTTS", cx);
+                    if let Some(key) = mode_preview(&previous, value) {
+                        // Turning TTS off says nothing, which stops the voice.
+                        let message = if key.is_empty() {
+                            String::new()
+                        } else {
+                            t(&format!("{P}text_to_speech.{key}"), cx).to_string()
+                        };
+                        let voice = p.string("notificationTTSVoiceNative", cx);
+                        speak_tts(&p, message, voice, cx);
+                    }
+                    p.set_string("notificationTTS", value, cx);
+                }
             },
         )
-        .on_reset(reset_to(p, "notificationTts"));
+        .on_reset(reset_to(p, "notificationTTS"));
 
         // Voice: the system default and each installed voice.
-        let current_voice = p.string("notificationTtsVoiceNative", cx);
+        let current_voice = p.string("notificationTTSVoiceNative", cx);
         let mut voice_ids = vec![String::new()];
         let mut voice_labels: Vec<SharedString> = vec![t(&format!("{s}system_default_voice"), cx)];
         for (id, label) in &self.voices {
@@ -690,13 +728,16 @@ impl NotificationsTab {
                 let p = p.clone();
                 move |index, _, cx| {
                     if let Some(id) = voice_ids.get(index) {
-                        p.set_string("notificationTtsVoiceNative", id, cx);
+                        p.set_string("notificationTTSVoiceNative", id, cx);
+                        let message =
+                            t(&format!("{P}text_to_speech.tts_voice_preview"), cx).to_string();
+                        speak_tts(&p, message, id.clone(), cx);
                     }
                 }
             }),
         );
 
-        let stored = p.int("notificationTtsVolume", cx).clamp(0, 100) as f32;
+        let stored = p.int("notificationTTSVolume", cx).clamp(0, 100) as f32;
         let volume = self
             .percent_row(
                 "notifications.tts.volume",
@@ -706,7 +747,7 @@ impl NotificationsTab {
                 300.,
                 cx,
             )
-            .on_reset(reset_to(p, "notificationTtsVolume"));
+            .on_reset(reset_to(p, "notificationTTSVolume"));
 
         let prefs = p.clone();
         let filters_row = button_row(
@@ -718,7 +759,7 @@ impl NotificationsTab {
         );
 
         // `normalizeNotificationTtsNameMode`.
-        let name_mode = match p.string("notificationTtsNameMode", cx).as_str() {
+        let name_mode = match p.string("notificationTTSNameMode", cx).as_str() {
             "note" => "note",
             "usernameAndNote" => "usernameAndNote",
             _ => "username",
@@ -749,11 +790,11 @@ impl NotificationsTab {
             )
             .on_change(move |index, _, cx| {
                 if let Some(v) = values.get(index) {
-                    p.set_string("notificationTtsNameMode", v, cx);
+                    p.set_string("notificationTTSNameMode", v, cx);
                 }
             })
         })
-        .on_reset(reset_to(p, "notificationTtsNameMode"));
+        .on_reset(reset_to(p, "notificationTTSNameMode"));
 
         let this = cx.entity().downgrade();
         let test_toggle = switch_row_with(
@@ -1066,7 +1107,22 @@ fn channel_status(label: SharedString, snapshot: Option<&Value>, cx: &App) -> An
 }
 
 impl Render for NotificationsTab {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.visit.reopened() {
+            if !self.delivery_loading {
+                self.refresh_delivery(cx);
+            }
+            self.load_voices(cx);
+        }
+        if crate::settings::fields::locale_changed(&mut self.locale, cx) {
+            for (input, key) in [
+                (&self.webhook_url, "webhook.url_placeholder"),
+                (&self.tts_test, "text_to_speech.tts_test_placeholder"),
+            ] {
+                let text = t(&format!("{P}{key}"), cx);
+                input.update(cx, |s, cx| s.set_placeholder(text, window, cx));
+            }
+        }
         let mut cards = vec![
             self.in_app_card(cx),
             self.dnd_card(cx),
@@ -1079,5 +1135,17 @@ impl Render for NotificationsTab {
         cards.push(self.webhook_card(cx));
         cards.push(self.test_card(cx));
         tab_page("settings-notifications", cards)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mode_preview;
+
+    #[test]
+    fn tts_mode_preview() {
+        assert_eq!(mode_preview("Never", "Always"), Some("tts_enabled_preview"));
+        assert_eq!(mode_preview("Always", "Never"), Some(""));
+        assert_eq!(mode_preview("Always", "Inside VR"), None);
     }
 }

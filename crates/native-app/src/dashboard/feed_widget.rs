@@ -145,10 +145,9 @@ impl FeedWidget {
         let key = self.key(cx);
         let awaiting_favorites = key.favorites_only && !self.session.read(cx).roster.loaded;
         if self.loaded_for.as_ref() != Some(&key) {
-            let reset = self
-                .loaded_for
-                .as_ref()
-                .is_none_or(|old| old.persistence_off != key.persistence_off);
+            let reset = self.loaded_for.as_ref().is_none_or(|old| {
+                old.persistence_off != key.persistence_off || old.user != key.user
+            });
             self.loaded_for = Some(key.clone());
             if reset {
                 self.rows.clear();
@@ -363,15 +362,19 @@ fn arrow(cx: &App) -> AnyElement {
 
 fn status_dot(status: &str, cx: &App) -> Option<AnyElement> {
     status_colour(status, cx).map(|colour| {
-        div()
-            .flex_none()
-            .self_center()
-            .mr(px(4.))
-            .ml(px(2.))
-            .size(px(10.))
-            .rounded_full()
-            .bg(colour)
-            .into_any_element()
+        crate::entity::user::user_status_dot(
+            crate::entity::user::StatusDot {
+                color: colour,
+                hollow: false,
+            },
+            10.,
+            crate::entity::user::DotVariant::Inline,
+            theme(cx).palette(),
+        )
+        .self_center()
+        .mr(px(4.))
+        .ml(px(2.))
+        .into_any_element()
     })
 }
 

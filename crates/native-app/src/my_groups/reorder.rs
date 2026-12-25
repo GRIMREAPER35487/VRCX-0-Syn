@@ -188,6 +188,8 @@ impl MyGroupsPage {
                         page.order_seq += 1;
                         page.in_game_order = ids;
                         page.exit_reorder(cx);
+                        crate::revisions::bump(crate::revisions::Topic::Groups, cx);
+                        page.groups_seen.mark();
                     }
                     Err(message) => {
                         let fallback = t("view.my_groups.order_save_failed", cx);

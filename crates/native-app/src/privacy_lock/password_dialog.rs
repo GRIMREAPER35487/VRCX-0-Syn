@@ -220,9 +220,13 @@ impl PasswordDialog {
         if show && self.qr.is_none() {
             let (session, host, this) = (self.session.clone(), self.host.clone(), cx.weak_entity());
             let verified: std::rc::Rc<dyn Fn(&mut App)> = std::rc::Rc::new(move |cx| {
-                if let Some(this) = this.upgrade() {
-                    this.update(cx, |this, cx| this.qr_verified(cx));
-                }
+                // Run after `QrVerify`'s update returns: `qr_verified` stops it.
+                let this = this.clone();
+                cx.defer(move |cx| {
+                    if let Some(this) = this.upgrade() {
+                        this.update(cx, |this, cx| this.qr_verified(cx));
+                    }
+                });
             });
             self.qr = Some(cx.new(|cx| QrVerify::new(&session, host, Some(verified), cx)));
         } else if !show && self.qr.is_some() {

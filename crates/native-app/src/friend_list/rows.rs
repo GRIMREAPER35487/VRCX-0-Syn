@@ -4,6 +4,7 @@
 //! them and the status ranking.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -48,7 +49,24 @@ pub struct FriendRow {
     pub mutual_opted_out: bool,
 }
 
+/// A row as the page and its table share it.
+pub type Row = Rc<FriendRow>;
+
 impl FriendRow {
+    /// Whether everything [`build_row`] takes from `friend` is as it was.
+    fn is_of(&self, friend: &Friend) -> bool {
+        self.id == friend.id
+            && self.presence.as_ref() == Some(&friend.presence)
+            && self.status == friend.status
+            && self.status_description == friend.status_description
+            && self.last_activity == friend.last_activity
+            && self.last_login == friend.last_login
+            && self.trust == Some(friend.trust)
+            && self.display_name == friend.display_name
+            && self.username == friend.username
+            && self.icon_url == friend.icon_url
+    }
+
     /// `normalizeFriendListId`.
     pub fn key(&self) -> String {
         normalize_id(&self.id)
@@ -82,6 +100,8 @@ pub struct Extra {
     pub note: String,
     pub memo: String,
     pub date_joined: String,
+    /// The trust the record was read with, when it says one.
+    pub trust: Option<Trust>,
 }
 
 fn text_of(value: &Value, key: &str) -> String {
@@ -143,6 +163,8 @@ impl Extra {
             text_of(record, "$memo").as_str(),
         ]);
         Self {
+            trust: (record.get("$trustClass").is_some() || record.get("trustClass").is_some())
+                .then(|| crate::roster::trust_of(record)),
             friend_number: number,
             trust_level: text_of(record, "$trustLevel"),
             trust_class: text_of(record, "$trustClass"),
@@ -287,13 +309,42 @@ fn trust_sort_of(trust: Trust) -> f64 {
     }
 }
 
+/// `$trustLevel` of a roster trust.
+fn trust_name(trust: Trust) -> &'static str {
+    match trust {
+        Trust::Untrusted => "Visitor",
+        Trust::Basic => "New User",
+        Trust::Known => "User",
+        Trust::Trusted => "Known User",
+        Trust::Veteran => "Trusted User",
+        Trust::Vip => "VRChat Team",
+        Trust::Troll => "Nuisance",
+    }
+}
+
+/// The record with the roster's trust where the record's is out of date (a
+/// rank changed since the baseline) or missing (a friend added since).
+fn with_live_trust(mut record: Extra, trust: Trust) -> Extra {
+    let stale = record.trust.is_some_and(|t| t != trust);
+    if stale || record.trust_level.is_empty() {
+        record.trust_level = trust_name(trust).to_string();
+        record.trust_class = format!("x-tag-{}", trust.key());
+        // `$trustSortNum` counts visitors as 1.
+        record.trust_sort = Some(trust_sort_of(trust) + 1.);
+    }
+    record
+}
+
 /// `useFriendListRows`' `rosterRows`: the friend with its record fields,
 /// profile bio and stats.
 pub fn build_row(friend: &Friend, sources: &Sources) -> FriendRow {
     let extra = sources.extras.get(&friend.id);
     let bio = sources.bios.get(&friend.id);
     let stats = sources.stats.get(&friend.id);
-    let record = extra.cloned().unwrap_or_default();
+    let record = match extra {
+        Some(extra) => with_live_trust(extra.clone(), friend.trust),
+        None => Extra::default(),
+    };
     let trust_class = if record.trust_class.is_empty() {
         format!("x-tag-{}", friend.trust.key())
     } else {
@@ -328,6 +379,24 @@ pub fn build_row(friend: &Friend, sources: &Sources) -> FriendRow {
         mutual_count: stats.map_or(0, |s| s.mutual_count),
         mutual_opted_out: stats.is_some_and(|s| s.mutual_opted_out),
     }
+}
+
+/// The rows of `friends`, in their order: the ones of `old` where neither
+/// the friend nor its sources (`changed`: the ids whose did) are different,
+/// the others built.
+pub fn update_rows<'a>(
+    friends: impl Iterator<Item = &'a Friend>,
+    sources: &Sources,
+    old: &[Row],
+    changed: &HashSet<String>,
+) -> Vec<Row> {
+    let old: HashMap<&str, &Row> = old.iter().map(|row| (row.id.as_str(), row)).collect();
+    friends
+        .map(|friend| match old.get(friend.id.as_str()) {
+            Some(row) if row.is_of(friend) && !changed.contains(&friend.id) => Rc::clone(row),
+            _ => Rc::new(build_row(friend, sources)),
+        })
+        .collect()
 }
 
 // ------------------------------------------------------------------ Status
@@ -453,14 +522,14 @@ pub fn matches_search(
 
 /// `filterFriendListRows`.
 pub fn filter_rows(
-    roster: &[FriendRow],
+    roster: &[Row],
     favorites_only: bool,
     favorites: &HashSet<String>,
     query: &str,
     active_filters: &HashSet<String>,
     memos: &HashMap<String, String>,
     notes: &HashMap<String, String>,
-) -> Vec<FriendRow> {
+) -> Vec<Row> {
     roster
         .iter()
         .filter(|friend| {
@@ -566,11 +635,13 @@ mod tests {
 
     #[test]
     fn favorites_only_and_search_combine() {
-        let row = |id: &str, name: &str, status: &str| FriendRow {
-            id: id.into(),
-            display_name: name.into(),
-            status_description: status.into(),
-            ..Default::default()
+        let row = |id: &str, name: &str, status: &str| {
+            Rc::new(FriendRow {
+                id: id.into(),
+                display_name: name.into(),
+                status_description: status.into(),
+                ..Default::default()
+            })
         };
         let rows = [
             row("usr_1", "Ava", "Quest worlds"),
@@ -581,12 +652,65 @@ mod tests {
         let empty = HashMap::new();
         let ids = |q: &str, scope: &[&str]| -> Vec<String> {
             filter_rows(&rows, true, &favorites, q, &filters(scope), &empty, &empty)
-                .into_iter()
-                .map(|r| r.id)
+                .iter()
+                .map(|r| r.id.clone())
                 .collect()
         };
         assert_eq!(ids("quest", &["status"]), ["usr_1", "usr_3"]);
         assert!(ids("ben", &["displayName"]).is_empty());
+    }
+
+    #[test]
+    fn only_rows_whose_friend_or_sources_changed_are_built_again() {
+        let friend = |id: &str, status: &str| Friend {
+            id: id.into(),
+            display_name: id.into(),
+            username: String::new(),
+            status: status.into(),
+            status_description: String::new(),
+            icon_url: String::new(),
+            last_activity: String::new(),
+            last_login: String::new(),
+            trust: Trust::Known,
+            is_friend: true,
+            nameplate: String::new(),
+            icon_frame: String::new(),
+            profile_effect: String::new(),
+            presence: online(),
+        };
+        let mut sources = Sources::default();
+        let none = HashSet::new();
+        let before = [
+            friend("a", "busy"),
+            friend("b", "busy"),
+            friend("c", "busy"),
+        ];
+        let old = update_rows(before.iter(), &sources, &[], &none);
+        // `a` moved to the end, `b` got a bio, `c` a status, `d` is new.
+        let after = [
+            friend("b", "busy"),
+            friend("c", "active"),
+            friend("d", "busy"),
+            friend("a", "busy"),
+        ];
+        let bio = Extra {
+            bio: "new".into(),
+            ..Default::default()
+        };
+        sources.extras.insert("b".into(), bio);
+        let new = update_rows(after.iter(), &sources, &old, &filters(&["b"]));
+        let ids: Vec<&str> = new.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c", "d", "a"]);
+        assert_eq!(new[0].bio, "new");
+        assert_eq!(new[1].status, "active");
+        assert!(Rc::ptr_eq(&new[3], &old[0]));
+
+        let moved = Friend {
+            presence: Presence::OFFLINE,
+            ..friend("a", "busy")
+        };
+        let rows = update_rows([moved].iter(), &sources, &new, &none);
+        assert_eq!(rows[0].presence, Some(Presence::OFFLINE));
     }
 
     #[test]
@@ -599,6 +723,23 @@ mod tests {
         assert_eq!(extra.friend_number, 7);
         let extra = Extra::from_record(&serde_json::json!({ "$friendNumber": 12 }));
         assert_eq!(extra.friend_number, 12);
+    }
+
+    #[test]
+    fn a_changed_trust_rank_replaces_the_records() {
+        let record = Extra::from_record(&serde_json::json!({
+            "$friendNumber": 3,
+            "$trustLevel": "User",
+            "$trustClass": "x-tag-known",
+            "$trustSortNum": 3
+        }));
+        let same = with_live_trust(record.clone(), Trust::Known);
+        assert_eq!(same.trust_level, "User");
+        let up = with_live_trust(record, Trust::Veteran);
+        assert_eq!(up.trust_level, "Trusted User");
+        assert_eq!(up.trust_class, "x-tag-veteran");
+        assert_eq!(up.trust_sort, Some(5.));
+        assert_eq!(up.friend_number, 3);
     }
 
     #[test]

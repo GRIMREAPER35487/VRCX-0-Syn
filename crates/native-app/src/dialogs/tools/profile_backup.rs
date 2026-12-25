@@ -15,7 +15,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui::{
@@ -42,7 +42,7 @@ use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
-use crate::revisions::{self, Topic};
+use crate::revisions::{self, Seen, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "tool-profile-backup";
@@ -322,6 +322,8 @@ pub struct ProfileBackupDialog {
     action_running: bool,
     /// `(count, cleanupAllowed)`.
     rollback: Option<(u32, bool)>,
+    /// The restore toast can clear the rollback data under this dialog.
+    rollback_seen: Seen,
     cleanup_running: bool,
     interval: Entity<InputState>,
     keep: Entity<InputState>,
@@ -369,6 +371,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             status: Status::default(),
             action_running: false,
             rollback: None,
+            rollback_seen: Seen::new(Topic::ToolsStatus),
             cleanup_running: false,
             interval: interval.clone(),
             keep: keep.clone(),
@@ -394,6 +397,36 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     }));
     host::open(DIALOG, dialog.clone(), spec, window, cx);
     dialog.update(cx, |d, cx| d.load(window, cx));
+}
+
+/// The newest outcome revision that was toasted.
+static ANNOUNCED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether `revision` is newer than every one claimed so far.
+fn claim(announced: &AtomicU64, revision: u64) -> bool {
+    announced.fetch_max(revision, Ordering::AcqRel) < revision
+}
+
+/// The outcome toast of `ProfileBackupDialogs`, once per outcome.
+fn announce(outcome: &Outcome, cx: &mut App) {
+    if !claim(&ANNOUNCED, outcome.revision) {
+        return;
+    }
+    if outcome.succeeded {
+        let title = t("profile_backup.backup_saved", cx);
+        toast(ToastKind::Success, title, cx);
+    } else {
+        let key = profile_backup_error_key(outcome.error_code.as_deref().unwrap_or(""));
+        toast(ToastKind::Error, t(key, cx), cx);
+    }
+}
+
+/// For the session to call on every `profileBackupStatus` event, so a backup
+/// that ends with the dialog closed is announced too.
+pub(crate) fn on_status_event(payload: &Value, cx: &mut App) {
+    if let Some(outcome) = Status::parse(payload).outcome {
+        announce(&outcome, cx);
+    }
 }
 
 fn status_value(h: &crate::settings::advanced_ops::Host) -> Value {
@@ -467,6 +500,35 @@ impl ProfileBackupDialog {
         .detach();
     }
 
+    /// The rollback state alone, without restarting the poll.
+    fn refresh_rollback(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let state = backend
+                .call(|h| {
+                    h.profile_backup()
+                        .restore_rollback_state()
+                        .ok()
+                        .and_then(|s| serde_json::to_value(s).ok())
+                })
+                .await
+                .flatten();
+            let _ = this.update(cx, |d, cx| {
+                if d.generation != generation {
+                    return;
+                }
+                if let Some(state) = state {
+                    d.rollback = Some(rollback_of(&state));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// `applyStatus`, the outcome toasts of `ProfileBackupDialogs` and the
     /// settings read again after an automatic backup.
     fn apply_status(&mut self, value: &Value, window: &mut Window, cx: &mut Context<Self>) {
@@ -477,15 +539,9 @@ impl ProfileBackupDialog {
         if let Some(outcome) = next.outcome.clone() {
             if outcome.revision > self.notified_revision {
                 self.notified_revision = outcome.revision;
-                if outcome.succeeded {
-                    let title = t("profile_backup.backup_saved", cx);
-                    toast(ToastKind::Success, title, cx);
-                    if outcome.kind == "auto" {
-                        self.reload_settings(window, cx);
-                    }
-                } else {
-                    let key = profile_backup_error_key(outcome.error_code.as_deref().unwrap_or(""));
-                    toast(ToastKind::Error, t(key, cx), cx);
+                announce(&outcome, cx);
+                if outcome.succeeded && outcome.kind == "auto" {
+                    self.reload_settings(window, cx);
                 }
             }
         }
@@ -929,6 +985,8 @@ impl ProfileBackupDialog {
                             d.rollback = Some(rollback_of(state));
                         }
                         if rollback_accepted(&value) {
+                            revisions::bump(Topic::ToolsStatus, cx);
+                            d.rollback_seen.mark();
                             dismiss_rollback_toast(cx);
                             let title = t("profile_backup.rollback_cleanup_succeeded", cx);
                             toast(ToastKind::Success, title, cx);
@@ -985,6 +1043,7 @@ pub fn confirm_and_clear_rollback(session: &Entity<Session>, window: &mut Window
                     .await;
                 cx.update(|cx| {
                     if outcome.as_ref().is_some_and(rollback_accepted) {
+                        revisions::bump(Topic::ToolsStatus, cx);
                         dismiss_rollback_toast(cx);
                         let title = t("profile_backup.rollback_cleanup_succeeded", cx);
                         toast(ToastKind::Success, title, cx);
@@ -1334,6 +1393,9 @@ impl ProfileBackupDialog {
 
 impl Render for ProfileBackupDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.rollback_seen.changed() {
+            self.refresh_rollback(cx);
+        }
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let disabled = self.disabled();
@@ -2031,6 +2093,15 @@ mod tests {
     use super::*;
     use chrono::NaiveDate;
     use std::path::Path;
+
+    #[test]
+    fn an_outcome_is_claimed_once() {
+        let announced = AtomicU64::new(0);
+        assert!(claim(&announced, 2));
+        assert!(!claim(&announced, 2));
+        assert!(!claim(&announced, 1));
+        assert!(claim(&announced, 3));
+    }
 
     #[test]
     fn error_codes_map_to_their_message_keys() {

@@ -11,8 +11,9 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
 use super::rows::FriendRow;
+use crate::entity::instance::{language_detail, language_short_code};
 use crate::entity::name_colour::name_colour;
-use crate::entity::text::{language_name, TimestampText};
+use crate::entity::text::TimestampText;
 use crate::entity::user::{image_url, status_dot, trust_color, user_status_dot, DotVariant};
 use crate::roster::Trust;
 use crate::session::Session;
@@ -162,14 +163,8 @@ pub fn status(row: &FriendRow, cx: &App) -> AnyElement {
 /// `LanguageCodeBadge`.
 fn language_badge(row_key: &str, key: &str, native: &str, cx: &App) -> AnyElement {
     let p = theme(cx).palette();
-    let code = key.to_uppercase();
-    let name = language_name(key);
-    let native = native.trim();
-    let tip = if !native.is_empty() && native != name {
-        format!("{name} \u{b7} {native} ({code})")
-    } else {
-        format!("{name} ({code})")
-    };
+    let code = language_short_code(key);
+    let tip = language_detail(key, native, cx);
     hint_tooltip(
         SharedString::from(format!("fl-lang-{row_key}-{key}")),
         div()

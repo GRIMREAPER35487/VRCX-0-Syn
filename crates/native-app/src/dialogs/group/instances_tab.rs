@@ -6,6 +6,9 @@
 //! launching and self-inviting are the action bar's own buttons, behind
 //! their clicks.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
     div, prelude::*, AnyElement, App, ClickEvent, Entity, FontWeight, SharedString, Window,
 };
@@ -27,12 +30,14 @@ use super::instances::{
     row_location, row_owner_id, row_owner_name, row_player_count, row_title, row_users, tab_rows,
     PresentUser,
 };
-use super::{actions, GroupDialog};
+use super::{actions, cached, GroupDialog};
 use crate::entity::actions::{open_user, open_world, WorldTarget};
 use crate::entity::instance::{ActionVariant, InstanceActionBar, InstanceTarget, SummaryOrder};
 use crate::entity::location::{access_label, region_code_badge, resolve_region};
 use crate::entity::text::date_prefs;
-use crate::entity::user::{image_url, status_dot, trust_color, AvatarSize, UserListItem};
+use crate::entity::user::{
+    image_url, person_icon, status_dot, trust_color, AvatarSize, UserListItem,
+};
 use crate::names::Lookup;
 use crate::roster::{Place, Presence};
 use crate::session::{instance_location_key, Session};
@@ -45,6 +50,16 @@ const VISITED_TTL_MS: f64 = 3. * 3_600_000.;
 pub(super) struct InstancesState {
     /// `hideFull`.
     hide_full: bool,
+    /// The rows, by session change and `hide_full`.
+    shown: Option<((u64, bool), Rc<Shown>)>,
+    /// The open instances, by session change.
+    count: Cell<Option<(u64, usize)>>,
+}
+
+/// The tab's rows: reading them walks the group instances and every friend.
+struct Shown {
+    total: usize,
+    rows: Vec<Value>,
 }
 
 impl GroupDialog {
@@ -59,7 +74,8 @@ impl GroupDialog {
             .values()
             .filter_map(|friend| {
                 let tag = friend.presence.live_instance_tag(true);
-                (!tag.is_empty()).then(|| PresentUser {
+                // The merge drops anyone in another group's instance.
+                tag.contains(&self.group_id).then(|| PresentUser {
                     user: json!({
                         "id": friend.id,
                         "displayName": friend.display_name,
@@ -89,9 +105,16 @@ impl GroupDialog {
     /// `activeInstances.length`: the merge only ever adds users to the
     /// projected rows, so the distinct locations give the count.
     pub(super) fn active_instance_count(&self, cx: &App) -> usize {
+        if let Some((epoch, count)) = self.instances.count.get() {
+            if epoch == self.session_epoch {
+                return count;
+            }
+        }
         let s = self.session.read(cx);
         let raw = raw_active_instances(&s.group_instances, &self.group_id);
-        merge_group_instances(&raw, &self.group_id, &[], "").len()
+        let count = merge_group_instances(&raw, &self.group_id, &[], "").len();
+        self.instances.count.set(Some((self.session_epoch, count)));
+        count
     }
 }
 
@@ -205,13 +228,7 @@ fn tile_of(user: &Value) -> Option<Tile> {
                 user.get("name"),
                 user.pointer("/user/displayName"),
             ]);
-            let icon = first(&[
-                user.get("iconUrl"),
-                user.get("userIcon"),
-                user.get("profilePicOverrideThumbnail"),
-                user.get("profilePicOverride"),
-                user.get("currentAvatarThumbnailImageUrl"),
-            ]);
+            let icon = person_icon(user).to_string();
             (
                 id.clone(),
                 if name.is_empty() { id } else { name },
@@ -610,9 +627,17 @@ pub(super) fn instances_tab(
     cx: &mut gpui::Context<GroupDialog>,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
-    let instances = d.active_instances(cx);
     let hide_full = d.instances.hide_full;
-    let rows = tab_rows(&instances, hide_full);
+    let mut slot = d.instances.shown.take();
+    let shown = cached(&mut slot, (d.session_epoch, hide_full), |_| {
+        let instances = d.active_instances(cx);
+        Shown {
+            total: instances.len(),
+            rows: tab_rows(&instances, hide_full),
+        }
+    });
+    d.instances.shown = slot;
+    let rows = &shown.rows;
 
     let toggle_this = this.clone();
     let toggle = toolbar_toggle(
@@ -628,7 +653,7 @@ pub(super) fn instances_tab(
         },
     );
     let status = if hide_full {
-        format!("{}/{}", rows.len(), instances.len())
+        format!("{}/{}", rows.len(), shown.total)
     } else {
         String::new()
     };

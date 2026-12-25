@@ -13,10 +13,11 @@
 pub(crate) mod model;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, Focusable as _, FontWeight, KeyDownEvent,
-    ScrollHandle, SharedString, Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight,
+    KeyDownEvent, ScrollHandle, SharedString, Stateful, Subscription, Window,
 };
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode, ScrollbarThumbStyle};
 use gpui_component::Sizable as _;
 use serde_json::Value;
 use vrcx_0_application::social::{
@@ -26,16 +27,17 @@ use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant, Button, ButtonSiz
 use vrcx_0_native_kit::forms::field_description;
 use vrcx_0_native_kit::i18n::{t, t_count, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
-use vrcx_0_native_kit::layout::{Empty, ScrollArea};
+use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuEntry, MenuItem};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
+use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, radius_sm, text, theme};
 use vrcx_0_runtime_host_desktop::local_data::WorldGetInput;
 
 use self::model::{
     display_name_for_user, favorite_group_items, favorite_group_labels_by_user_id,
-    friends_in_current_instance_ids, group_badge, normalize_id, option_matches, profile_icon,
+    friends_in_current_instance_ids, group_badge, normalize_id, option_matches,
     selectable_user_ids,
 };
 use super::chrome::{band, width_2xl};
@@ -43,7 +45,9 @@ use super::host;
 use crate::entity::actions::{error_text, toast};
 use crate::entity::location::Location;
 use crate::entity::modal::{confirm, Confirm};
-use crate::entity::user::{image_url, user_list_item_text, AvatarSize, UserStatusAvatar};
+use crate::entity::user::{
+    image_url, person_icon, user_list_item_text, AvatarSize, UserStatusAvatar,
+};
 use crate::roster::Place;
 use crate::session::Session;
 
@@ -51,6 +55,46 @@ const DIALOG: &str = "instance-invite";
 
 /// `FriendMultiSelectList`'s `limit`.
 const LIMIT: usize = 100;
+
+/// The kit's `ScrollArea` on a handle the caller keeps, so the arrow keys
+/// can scroll to the highlighted row. `handle.scroll_to_item(i + 1)` shows
+/// `items[i]`. Size and border the result like a `ScrollArea`.
+pub(super) fn tracked_list(
+    viewport: Stateful<Div>,
+    handle: &ScrollHandle,
+    items: Vec<AnyElement>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let thumb = theme(cx).palette().get("border");
+    div()
+        .relative()
+        .border_color(thumb)
+        .child(
+            viewport
+                .smooth_scroll_y_with(handle, window, cx)
+                .children(items),
+        )
+        .child(
+            div().absolute().inset_0().child(
+                Scrollbar::new(handle)
+                    .axis(ScrollbarAxis::Vertical)
+                    .mode(ScrollbarMode::Always)
+                    .viewport_from_layout()
+                    .styles(move |s| {
+                        let t = move |t: ScrollbarThumbStyle| {
+                            t.bg(thumb).width(px(7.)).inset(px(1.)).radius(px(3.5))
+                        };
+                        s.track(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                            .track_hover(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                            .track_active(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                            .thumb(t)
+                            .thumb_hover(t)
+                            .thumb_active(t)
+                    }),
+            ),
+        )
+}
 
 /// What the dialog invites to (`location`, `launchToken`, `worldName`,
 /// `endpoint`).
@@ -106,8 +150,13 @@ struct InviteDialog {
     /// `gameState.currentLocationPlayerIds`, with the location they are for.
     players: Vec<String>,
     players_for: String,
+    /// The last game log line and request those were read for.
+    players_log_ms: f64,
+    players_request: u64,
     query: Entity<InputState>,
     highlighted: Option<usize>,
+    /// The friend list, scrolled to the highlight by the arrow keys.
+    list_scroll: ScrollHandle,
     /// The chips and search field, scrolled to the field as it is used.
     chips_scroll: ScrollHandle,
     _query: Subscription,
@@ -132,7 +181,9 @@ impl InviteDialog {
         let watch = cx.observe(&session, |this, _, cx| {
             let dialog = cx.entity();
             let wanted = this.live_location(cx);
-            if wanted != this.players_for {
+            // Joins and leaves arrive as new game log lines.
+            let log_ms = this.session.read(cx).status.last_game_log_ms;
+            if wanted != this.players_for || (!wanted.is_empty() && log_ms != this.players_log_ms) {
                 Self::load_players(&dialog, cx);
             }
             cx.notify();
@@ -146,8 +197,11 @@ impl InviteDialog {
             world_name,
             players: Vec::new(),
             players_for: String::new(),
+            players_log_ms: 0.,
+            players_request: 0,
             query,
             highlighted: None,
+            list_scroll: ScrollHandle::new(),
             chips_scroll: ScrollHandle::new(),
             _query: sub,
             _session: watch,
@@ -216,7 +270,13 @@ impl InviteDialog {
             let d = this.read(cx);
             (d.session.clone(), d.live_location(cx))
         };
-        this.update(cx, |d, _| d.players_for = location.clone());
+        let log_ms = session.read(cx).status.last_game_log_ms;
+        let request = this.update(cx, |d, _| {
+            d.players_for = location.clone();
+            d.players_log_ms = log_ms;
+            d.players_request += 1;
+            d.players_request
+        });
         if location.is_empty() {
             this.update(cx, |d, cx| {
                 d.players.clear();
@@ -242,7 +302,7 @@ impl InviteDialog {
             if let Some(ids) = ids {
                 cx.update(|cx| {
                     this.update(cx, |d, cx| {
-                        if d.players_for == location {
+                        if d.players_for == location && d.players_request == request {
                             d.players = ids;
                             cx.notify();
                         }
@@ -308,7 +368,7 @@ impl InviteDialog {
                 let label = display_name_for_user(&id, &s.roster, &s.current_user);
                 let icon = match s.roster.friends.get(&id) {
                     Some(f) => f.icon_url.clone(),
-                    None if id == s.user_id.as_ref() => profile_icon(&s.current_user),
+                    None if id == s.user_id.as_ref() => person_icon(&s.current_user).to_string(),
                     None => String::new(),
                 };
                 Choice {
@@ -765,44 +825,45 @@ impl InviteDialog {
                 )
             })
             .collect();
-        let body = if rows.is_empty() {
-            Empty::new(t("dialog.invite.empty.no_online_friends", cx))
+        let mut items_shown: Vec<AnyElement> = if rows.is_empty() {
+            vec![Empty::new(t("dialog.invite.empty.no_online_friends", cx))
                 .description(t(
                     "dialog.invite.empty.no_selectable_online_friends_match_the_current_search",
                     cx,
                 ))
                 .min_h(px(128.))
-                .into_any_element()
+                .into_any_element()]
         } else {
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .p(px(4.))
-                .pr(px(8.))
-                .children(rows)
-                .into_any_element()
+            rows
         };
-        let list = ScrollArea::new("invite-list")
-            .h(px(256.))
-            .rounded(radius_md())
-            .border_1()
-            .child(body)
-            .child(
+        if hidden > 0 {
+            items_shown.push(
                 div()
-                    .px(px(12.))
-                    .pb(px(8.))
+                    .px(px(8.))
+                    .py(px(4.))
                     .text_size(px(text::XS))
                     .text_color(p.get("muted-foreground"))
-                    .when(hidden > 0, |el| {
-                        el.child(t_count(
-                            "common.picker.more_not_shown",
-                            hidden as i64,
-                            &[("count", hidden.to_string())],
-                            cx,
-                        ))
-                    }),
+                    .child(t_count(
+                        "common.picker.more_not_shown",
+                        hidden as i64,
+                        &[("count", hidden.to_string())],
+                        cx,
+                    ))
+                    .into_any_element(),
             );
+        }
+        let viewport = div()
+            .id("invite-list")
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p(px(4.))
+            .pr(px(8.));
+        let list = tracked_list(viewport, &self.list_scroll, items_shown, window, cx)
+            .h(px(256.))
+            .rounded(radius_md())
+            .border_1();
 
         let shown_ids: Vec<String> = shown.iter().map(|&i| items[i].value.clone()).collect();
         div()
@@ -816,12 +877,15 @@ impl InviteDialog {
                     "down" | "up" if n > 0 => {
                         let down = ev.keystroke.key == "down";
                         this.update(cx, |d, cx| {
-                            d.highlighted = Some(match (d.highlighted, down) {
+                            let next = match (d.highlighted, down) {
                                 (None, true) => 0,
                                 (None, false) => n - 1,
                                 (Some(i), true) => (i + 1) % n,
                                 (Some(i), false) => (i + n - 1) % n,
-                            });
+                            };
+                            d.highlighted = Some(next);
+                            // The smooth-scroll canvas is child 0.
+                            d.list_scroll.scroll_to_item(next + 1);
                             cx.notify();
                         });
                     }

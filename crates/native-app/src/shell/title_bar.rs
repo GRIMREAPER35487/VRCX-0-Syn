@@ -1,6 +1,7 @@
 //! `AppTitleBar`: the title bar over the shell.
 
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{Seen, Topic};
 use gpui::{Animation, AnimationExt, Hsla, MouseButton};
 use serde_json::{json, Value};
 use vrcx_0_application::social::plan_mark_all_seen;
@@ -550,18 +551,15 @@ fn window_button(
 }
 
 impl Shell {
-    /// What the quick search does to jump to a page: sets the route.
+    /// What the quick search does to jump to a page or tool: the nav's own
+    /// [`Shell::select_entry`].
     pub(super) fn quick_search_navigate(
         &self,
         cx: &mut Context<Self>,
     ) -> crate::dialogs::quick_search::Navigate {
         let shell = cx.entity().downgrade();
         std::rc::Rc::new(move |key: &str, cx: &mut App| {
-            let key = key.to_string();
-            let _ = shell.update(cx, |shell, cx| {
-                shell.route = key.into();
-                cx.notify();
-            });
+            let _ = shell.update(cx, |shell, cx| shell.select_entry(key, cx));
         })
     }
 
@@ -573,6 +571,7 @@ impl Shell {
     pub(super) fn spawn_notification_poll(cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             let mut seen_revision = u64::MAX;
+            let mut changes = Seen::new(Topic::Notifications);
             let mut last_read = std::time::Instant::now() - FALLBACK;
             loop {
                 let state = this.update(cx, |shell, cx| {
@@ -580,6 +579,10 @@ impl Shell {
                     (s.ready() && !shell.marking_all).then_some(s.notifications_revision)
                 });
                 let Ok(state) = state else { break };
+                // Rows marked seen, cleared or deleted by another view.
+                if state.is_some() && changes.changed() {
+                    last_read = std::time::Instant::now() - FALLBACK;
+                }
                 let due = state.is_some_and(|rev| rev != seen_revision)
                     || last_read.elapsed() >= FALLBACK;
                 if let (true, Some(rev)) = (due, state) {
@@ -673,6 +676,7 @@ impl Shell {
                         cx,
                     ),
                     Some(Ok(_)) => {
+                        crate::notifications::clear_menu_mark(&shell.session, cx);
                         shell.unseen = 0;
                         shell.can_mark_all = false;
                     }

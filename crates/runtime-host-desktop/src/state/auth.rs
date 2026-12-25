@@ -113,6 +113,44 @@ impl DesktopRuntimeHostState {
     }
 }
 
+#[cfg(feature = "harness")]
+impl DesktopRuntimeHostState {
+    /// Signs a made-up account in without a server, with its friends (user id
+    /// to `FriendBaselineEntry` map) in the realtime roster.
+    pub fn harness_sign_in(
+        &self,
+        current_user: serde_json::Value,
+        endpoint: &str,
+        websocket: &str,
+        friends: serde_json::Value,
+    ) -> Result<()> {
+        let text = |key: &str| {
+            current_user
+                .get(key)
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string()
+        };
+        let user_id = text("id");
+        self.runtime.desktop_assembly().auth_scope().set_identity(
+            &user_id,
+            text("displayName"),
+            endpoint,
+        );
+        let friends = serde_json::from_value(friends)
+            .map_err(|error| vrcx_0_application_core::Error::Custom(error.to_string()))?;
+        self.runtime.realtime_runtime().start(
+            user_id,
+            endpoint.into(),
+            websocket.into(),
+            1,
+            current_user,
+            friends,
+        )?;
+        Ok(())
+    }
+}
+
 impl DesktopRuntimeHostState {
     /// Ends the session the window is showing when VRChat rejects it, once
     /// per session, and tells the UI through `authSessionExpired`.

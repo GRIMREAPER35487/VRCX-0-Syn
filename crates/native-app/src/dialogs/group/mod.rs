@@ -65,6 +65,8 @@ use crate::entity::hover_card::AppSession;
 pub(super) use crate::entity::json::{response_json, s, strings};
 use crate::revisions::{Seen, Topic};
 use crate::session::Session;
+/// The windowed tile grid and cache the user dialog's Mutual tab shares.
+pub(crate) use members_tab::{cached, windowed_grid, windowed_rows};
 
 /// The group dialog's id on the dialog stack. A newer `openGroupDialog`
 /// replaces the open one (the web keeps a breadcrumb trail).
@@ -326,6 +328,15 @@ pub struct GroupDialog {
     pub(super) previous: Vec<GameLogPreviousInstanceGroupOutput>,
     /// Visit records deleted or imported (`previous`).
     game_log_seen: Seen,
+    /// The group or your place in it changed on another screen.
+    pub(super) groups_seen: Seen,
+    /// The saved collections changed on another screen.
+    pub(super) saved_seen: Seen,
+    /// Images were uploaded or deleted (the banner and icon panel).
+    gallery_seen: Seen,
+    /// Bumped by each profile read and by each newer record, so an older
+    /// reply is dropped.
+    pub(super) group_request: u64,
     /// `useGroupOwnerProfile`: the owner's display name, when fetched.
     pub(super) owner_profile_name: String,
     pub(super) saved: Vec<Collection>,
@@ -339,6 +350,8 @@ pub struct GroupDialog {
     history: history_tab::HistoryState,
     store: store_tab::StoreState,
     instances: instances_tab::InstancesState,
+    /// Bumped on every session change, for what is derived from it.
+    session_epoch: u64,
     /// `profileMediaOpen`: the banner and icon panel, while it is shown.
     media: Option<profile_media::MediaState>,
     _session: Subscription,
@@ -351,7 +364,10 @@ impl GroupDialog {
         session: Entity<Session>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.observe(&session, |_, _, cx| cx.notify());
+        let sub = cx.observe(&session, |d, _, cx| {
+            d.session_epoch += 1;
+            cx.notify();
+        });
         let tab = LAST_TAB
             .lock()
             .map(|t| t.clone())
@@ -370,6 +386,10 @@ impl GroupDialog {
             action_status: "idle".into(),
             previous: Vec::new(),
             game_log_seen: Seen::new(Topic::GameLog),
+            groups_seen: Seen::new(Topic::Groups),
+            saved_seen: Seen::new(Topic::SavedGroups),
+            gallery_seen: Seen::new(Topic::Gallery),
+            group_request: 0,
             owner_profile_name: String::new(),
             saved: Vec::new(),
             saved_busy: false,
@@ -381,6 +401,7 @@ impl GroupDialog {
             history: Default::default(),
             store: Default::default(),
             instances: Default::default(),
+            session_epoch: 0,
             media: None,
             _session: sub,
         };
@@ -419,6 +440,50 @@ impl GroupDialog {
         self.load_group(cx);
         self.load_previous(cx);
         actions::load_saved(self, cx);
+        // The Overview's announcement is the latest post.
+        self.reload_posts(cx);
+    }
+
+    /// A change made here succeeded: the other screens read it again, and
+    /// this dialog loads what it needs itself.
+    pub(super) fn announce(&mut self, cx: &mut Context<Self>) {
+        crate::revisions::bump(Topic::Groups, cx);
+        self.groups_seen.mark();
+    }
+
+    /// Reads the tabs already loaded again, keeping what they show.
+    pub(super) fn reload_tabs(&mut self, cx: &mut Context<Self>) {
+        self.reload_loaded_posts(cx);
+        self.reload_loaded_events(cx);
+        members_tab::reload_loaded(self, cx);
+        self.reload_loaded_photos(cx);
+    }
+
+    /// Like [`Self::run`] for a change: `done` runs even if the dialog was
+    /// closed meanwhile, so the change is still announced.
+    pub(super) fn run_change<T, F, Fut>(
+        &self,
+        cx: &mut Context<Self>,
+        f: F,
+        done: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+    ) where
+        T: Send + 'static,
+        F: FnOnce(std::sync::Arc<vrcx_0_runtime_host_desktop::DesktopRuntimeHostState>) -> Fut
+            + Send
+            + 'static,
+        Fut: Future<Output = T> + Send + 'static,
+    {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let this = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let Some(out) = backend.call_async(f).await else {
+                return;
+            };
+            cx.update(|cx| this.update(cx, |d, cx| done(d, out, cx)));
+        })
+        .detach();
     }
 
     /// `gameLogRepository.getPreviousInstancesByGroupId`.
@@ -461,21 +526,26 @@ impl GroupDialog {
     fn load_group(&mut self, cx: &mut Context<Self>) {
         let id = self.group_id.clone();
         let wanted = id.clone();
+        self.group_request += 1;
+        let request = self.group_request;
         self.run(
             cx,
             move |h| fetch_group(h, id),
             move |d, result: Result<Value, String>, cx| {
-                if d.group_id != wanted {
+                if d.group_id != wanted || d.group_request != request {
                     return;
                 }
-                members_tab::reload_after_role_change(d, cx);
+                // A failed refresh keeps the record shown.
+                let shown = d.load == Load::Ready && d.group.is_some();
                 match result {
                     Ok(group) if group.is_object() => {
                         d.group = Some(group);
                         d.load = Load::Ready;
                         d.detail.clear();
+                        members_tab::reload_after_role_change(d, cx);
                         d.after_group(cx);
                     }
+                    _ if shown => members_tab::reload_after_role_change(d, cx),
                     Ok(_) if d.seed.is_none() => d.load = Load::Error,
                     Ok(_) => d.keep_seed(String::new(), cx),
                     Err(e) if d.seed.is_some() => d.keep_seed(e, cx),
@@ -497,6 +567,7 @@ impl GroupDialog {
     /// group nor the friends roster names the owner.
     pub(super) fn after_group(&mut self, cx: &mut Context<Self>) {
         self.note_group(cx);
+        members_tab::sync_staff(self, cx);
         let group = self.group.as_ref();
         let owner_id = s(group, "ownerId").to_string();
         let known = !s(group, "ownerDisplayName").is_empty()
@@ -630,11 +701,22 @@ impl GroupDialog {
 
     pub(super) fn set_tab(&mut self, tab: &str, cx: &mut Context<Self>) {
         let tab = resolve_tab(&self.tabs(cx), tab, "overview");
+        // Opening a tab that failed to load tries it again.
+        self.retry_failed_tab(&tab);
         if let Ok(mut last) = LAST_TAB.lock() {
             *last = tab.clone();
         }
         self.tab = tab;
         cx.notify();
+    }
+
+    fn retry_failed_tab(&mut self, tab: &str) {
+        match tab {
+            "posts" => self.retry_posts(),
+            "events" => self.retry_events(),
+            "store" => self.retry_store(),
+            _ => {}
+        }
     }
 
     /// `getGroupDialogTabs`: value, label key (the Instances tab needs the
@@ -795,6 +877,16 @@ impl Render for GroupDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.game_log_seen.changed() {
             self.load_previous(cx);
+        }
+        if self.saved_seen.changed() {
+            actions::load_saved(self, cx);
+        }
+        if self.gallery_seen.changed() {
+            self.reload_media(cx);
+        }
+        if self.groups_seen.changed() {
+            self.load_group(cx);
+            self.reload_tabs(cx);
         }
         self.body(window, cx)
     }

@@ -13,14 +13,26 @@ use std::time::Duration;
 use crate::scale::px;
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, Anchor, AnyElement, App, Bounds, BoxShadow,
-    DispatchPhase, ElementId, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
+    DispatchPhase, ElementId, Entity, FocusHandle, FontWeight, Hsla, KeyDownEvent, MouseButton,
     PathBuilder, Pixels, Point, SharedString, Task, Window,
 };
 use gpui_base::Popover as BasePopover;
 
 pub use gpui_base::DialogHandle;
 
+/// Takes `gpui_base`'s Enter binding off the dialogs and sheets: it closed
+/// them (a typed prompt was lost, a focused button never ran). Enter goes to
+/// the focused control, as in the web app; Escape still cancels.
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([gpui::KeyBinding::new(
+        "enter",
+        gpui::NoAction,
+        Some("Dialog"),
+    )]);
+}
+
 use crate::components::{icon, text_sm, text_xs, tracked, Expandable, TRACKING_WIDEST_XS};
+use crate::scoped::{Place, Scoped};
 use crate::theme::{radius_lg, radius_md, radius_xl, text, theme, Palette};
 
 type Action = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -83,9 +95,11 @@ const LEAVE_GRACE: Duration = Duration::from_millis(60);
 /// Above dialogs and popovers.
 const TOOLTIP_PRIORITY: usize = 200;
 
-#[derive(Default)]
 struct TooltipState {
-    trigger_bounds: Option<Bounds<Pixels>>,
+    focus: FocusHandle,
+    trigger_bounds: Place,
+    /// The trigger's hovering as last reported ([`Scoped::on_hover`]).
+    over: Rc<Cell<bool>>,
     trigger_hovered: bool,
     popup_hovered: bool,
     /// Closed by a press or Escape until the pointer leaves the trigger.
@@ -96,6 +110,23 @@ struct TooltipState {
     pressed: bool,
     rest: Option<Task<()>>,
     grace: Option<Task<()>>,
+}
+
+impl TooltipState {
+    fn new(cx: &App) -> Self {
+        Self {
+            focus: cx.focus_handle(),
+            trigger_bounds: Place::default(),
+            over: Rc::default(),
+            trigger_hovered: false,
+            popup_hovered: false,
+            dismissed: false,
+            activated: false,
+            pressed: false,
+            rest: None,
+            grace: None,
+        }
+    }
 }
 
 type TooltipContentFn = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
@@ -346,53 +377,52 @@ fn arrow_center(side: Side, popup: Bounds<Pixels>, trigger: Bounds<Pixels>) -> P
 
 impl RenderOnce for Tooltip {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let state = window.use_keyed_state((self.id.clone(), "tooltip"), cx, |_, _| {
-            TooltipState::default()
+        let state = window.use_keyed_state((self.id.clone(), "tooltip"), cx, |_, cx| {
+            TooltipState::new(cx)
         });
-        let focus = window
-            .use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle())
-            .read(cx)
-            .clone();
         let intent = self.intent;
         let s = state.read(cx);
         // Keyboard focus inside the trigger opens it (Base UI's useFocus).
-        let focus_visible = focus.contains_focused(window, cx) && window.last_input_was_keyboard();
+        let focus_visible =
+            window.last_input_was_keyboard() && s.focus.contains_focused(window, cx);
         let hovered = s.trigger_hovered || s.popup_hovered || s.grace.is_some();
         let open = self
             .open
             .unwrap_or((hovered && !s.dismissed && (s.activated || !intent)) || focus_visible);
-        let trigger_bounds = s.trigger_bounds;
+        let (place, over) = (s.trigger_bounds.clone(), s.over.clone());
+        let trigger_bounds = place.get();
 
-        let mut root = div()
-            .id(self.id.clone())
-            .track_focus(&focus)
+        let root = div()
+            .track_focus(&s.focus)
             .child(self.trigger)
-            .child(
-                canvas(
-                    {
-                        let state = state.clone();
-                        move |bounds, window, cx| {
-                            let first = state.update(cx, |s, _| {
-                                let first = s.trigger_bounds.is_none();
-                                s.trigger_bounds = Some(bounds);
-                                first
-                            });
-                            if first && open {
-                                window.request_animation_frame();
-                            }
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            )
-            .on_hover({
+            .when(intent, |el| {
                 let state = state.clone();
-                move |hovered, _, cx| {
-                    let hovered = *hovered;
+                el.on_mouse_move(move |_, _, cx| {
+                    state.update(cx, |s, cx| {
+                        // The rest timer restarts while the pointer moves.
+                        if !s.activated && !s.pressed && s.trigger_hovered {
+                            s.rest = Some(rest_timer(cx));
+                        }
+                    });
+                })
+            })
+            .capture_any_mouse_down({
+                let state = state.clone();
+                move |_, _, cx| {
+                    state.update(cx, |s, cx| {
+                        s.pressed = true;
+                        s.rest = None;
+                        s.dismissed = true;
+                        cx.notify();
+                    });
+                }
+            });
+        let trigger = {
+            let state = state.clone();
+            let id = self.id.clone();
+            move |root| {
+                let root = Scoped::new(id, root).measure(place, open);
+                root.on_hover(over, move |hovered, _, cx| {
                     state.update(cx, |s, cx| {
                         s.trigger_hovered = hovered;
                         if hovered {
@@ -414,30 +444,9 @@ impl RenderOnce for Tooltip {
                         }
                         cx.notify();
                     });
-                }
-            })
-            .on_mouse_move({
-                let state = state.clone();
-                move |_, _, cx| {
-                    state.update(cx, |s, cx| {
-                        // The rest timer restarts while the pointer moves.
-                        if intent && !s.activated && !s.pressed && s.trigger_hovered {
-                            s.rest = Some(rest_timer(cx));
-                        }
-                    });
-                }
-            })
-            .capture_any_mouse_down({
-                let state = state.clone();
-                move |_, _, cx| {
-                    state.update(cx, |s, cx| {
-                        s.pressed = true;
-                        s.rest = None;
-                        s.dismissed = true;
-                        cx.notify();
-                    });
-                }
-            });
+                })
+            }
+        };
 
         // Focus arriving activates an intent tooltip too.
         if intent && focus_visible && !state.read(cx).activated {
@@ -445,7 +454,7 @@ impl RenderOnce for Tooltip {
         }
 
         let Some(trigger_bounds) = trigger_bounds.filter(|_| open) else {
-            return root;
+            return trigger(root);
         };
 
         let p = theme(cx).palette().clone();
@@ -533,7 +542,7 @@ impl RenderOnce for Tooltip {
             point(px(8.), px(40.)),
             point(viewport.width - px(8.), viewport.height - px(8.)),
         );
-        root = root.child(escape).child(
+        let root = root.child(escape).child(
             deferred(
                 gpui_base::Positioner::side(trigger_bounds)
                     .placement(self.side)
@@ -552,7 +561,7 @@ impl RenderOnce for Tooltip {
             )
             .with_priority(TOOLTIP_PRIORITY),
         );
-        root
+        trigger(root)
     }
 }
 
@@ -612,7 +621,7 @@ pub fn popover_header(
 /// better: Floating UI's `flip`. The popup's real size is only known once
 /// it is placed, so the first frames open on the preferred side and, when
 /// it does not fit there but fits (or has more room) on the other, the next
-/// frame moves it.
+/// frame moves it. Kept only while the popup is open.
 #[derive(Default)]
 struct FlipState {
     /// `Some(top)`: the side the popup was last found to fit best on.
@@ -661,11 +670,6 @@ impl FlipState {
     /// The side to draw on this frame.
     fn top(&self, prefer: Side) -> bool {
         self.top.get().unwrap_or(prefer == Side::Top)
-    }
-    /// A closed popup forgets where it settled.
-    fn closed(&self) {
-        self.top.set(None);
-        self.frames.set(0);
     }
     /// Called while the popup's content is built: asks for a few more frames
     /// so the side found by [`FlipState::on_position`] is applied.
@@ -719,6 +723,71 @@ type TriggerFn = Box<dyn FnOnce(bool) -> AnyElement>;
 
 fn trigger_fn<T: Expandable>(trigger: T) -> TriggerFn {
     Box::new(move |open| trigger.expanded(open).into_any_element())
+}
+
+/// Whether a popover, dropdown or select is open. Closed, which is how a
+/// page full of them is drawn, it is only [`closed_popup`]; everything else
+/// (focus, anchor, dismissal: [`BasePopover`]) exists while it is open.
+#[derive(Default)]
+struct PopupHost {
+    open: bool,
+    /// Open since it was first drawn (`default_open`), not by a press.
+    from_start: bool,
+}
+
+fn popup_host(
+    id: &ElementId,
+    default_open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<PopupHost> {
+    window.use_keyed_state((id.clone(), "host"), cx, |_, _| PopupHost {
+        open: default_open,
+        from_start: default_open,
+    })
+}
+
+/// A closed popup's trigger: a press, or Enter or Space on it, opens it.
+fn closed_popup(id: ElementId, host: Entity<PopupHost>, trigger: AnyElement) -> AnyElement {
+    let press = move |cx: &mut App| {
+        host.update(cx, |host, cx| {
+            host.open = true;
+            cx.notify();
+        });
+    };
+    let confirm = press.clone();
+    let root = div()
+        .key_context("Popover")
+        .on_action(move |_: &gpui_base::actions::Confirm, _, cx| confirm(cx))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+            cx.stop_propagation();
+            press(cx);
+        })
+        .child(trigger);
+    // The ids `BasePopover` puts around the trigger, so that the trigger's
+    // own state (its tooltip's, its focus) carries over when it opens.
+    Scoped::new(id, root)
+        .within([
+            std::any::type_name::<BasePopover>(),
+            std::any::type_name::<gpui_base::Popup>(),
+        ])
+        .into_any_element()
+}
+
+fn open_popup(id: ElementId, host: &Entity<PopupHost>, cx: &App) -> BasePopover {
+    let from_start = host.read(cx).from_start;
+    let host = host.clone();
+    BasePopover::new(id)
+        .default_open(from_start)
+        .open(true)
+        .on_open_change(move |open, _, cx| {
+            if !*open {
+                host.update(cx, |host, cx| {
+                    *host = PopupHost::default();
+                    cx.notify();
+                });
+            }
+        })
 }
 
 /// `popover.tsx`: opens below the trigger on click (4px, `w-72`), closes on
@@ -791,6 +860,10 @@ impl Popover {
 impl RenderOnce for Popover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let trigger = self.trigger;
+        let host = popup_host(&self.id, self.default_open, window, cx);
+        if !host.read(cx).open {
+            return closed_popup(self.id, host, trigger(false));
+        }
         let content = self.content;
         let width = self.width;
         let padding = self.padding;
@@ -821,20 +894,11 @@ impl RenderOnce for Popover {
         let flip = flip_state(&self.id, window, cx);
         let side = self.side;
         let viewport_height = crate::scale::css(window.viewport_size().height);
-        BasePopover::new(self.id)
+        open_popup(self.id, &host, cx)
             .anchor(side_anchor(flip.top(side), self.align))
             .offset(px(4.))
             .on_position(flip.on_position(side, 4., viewport_height))
-            .default_open(self.default_open)
-            .trigger_with({
-                let flip = flip.clone();
-                move |open, _, _| {
-                    if !open {
-                        flip.closed();
-                    }
-                    trigger(open)
-                }
-            })
+            .trigger_with(move |open, _, _| trigger(open))
             .content(move |_, window, cx| {
                 flip.settle(window);
                 track.0.set(true);
@@ -858,6 +922,7 @@ impl RenderOnce for Popover {
                     .child(div().absolute().size_0().track_focus(&guard))
                     .children(body)
             })
+            .into_any_element()
     }
 }
 
@@ -960,7 +1025,9 @@ fn hover_card_epoch() -> u64 {
 struct HoverCardState {
     /// The epoch the pointer entered in ([`dismiss_hover_cards`]).
     epoch: u64,
-    trigger_bounds: Option<Bounds<Pixels>>,
+    trigger_bounds: Place,
+    /// The trigger's hovering as last reported ([`Scoped::on_hover`]).
+    over: Rc<Cell<bool>>,
     trigger_hovered: bool,
     popup_hovered: bool,
     open: bool,
@@ -1023,52 +1090,14 @@ impl RenderOnce for HoverCard {
         let (open_delay, close_delay) = (self.open_delay, self.close_delay);
         let s = state.read(cx);
         let open = self.open || (s.open && s.epoch == hover_card_epoch());
-        let trigger_bounds = s.trigger_bounds;
+        let (place, over) = (s.trigger_bounds.clone(), s.over.clone());
+        let trigger_bounds = place.get();
         // `min-w-0` and the parent's width: a truncating trigger ends in `…`
         // instead of sizing the card to its whole text.
         let root = div()
-            .id(self.id.clone())
             .min_w_0()
             .max_w_full()
             .child(self.trigger)
-            .child(
-                canvas(
-                    {
-                        let state = state.clone();
-                        move |bounds, window, cx| {
-                            let first = state.update(cx, |s, _| {
-                                let first = s.trigger_bounds.is_none();
-                                s.trigger_bounds = Some(bounds);
-                                first
-                            });
-                            if first && open {
-                                window.request_animation_frame();
-                            }
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            )
-            .on_hover({
-                let state = state.clone();
-                move |hovered, _, cx| {
-                    let hovered = *hovered;
-                    state.update(cx, |s, cx| {
-                        s.trigger_hovered = hovered;
-                        if hovered && !s.open {
-                            s.epoch = hover_card_epoch();
-                        }
-                        if !hovered {
-                            s.suppressed = false;
-                        }
-                        s.hover_changed(open_delay, close_delay, cx);
-                    });
-                }
-            })
             .capture_any_mouse_down({
                 let state = state.clone();
                 move |_, _, cx| {
@@ -1080,8 +1109,27 @@ impl RenderOnce for HoverCard {
                     });
                 }
             });
+        let trigger = {
+            let state = state.clone();
+            let id = self.id.clone();
+            move |root| {
+                let root = Scoped::new(id, root).measure(place, open);
+                root.on_hover(over, move |hovered, _, cx| {
+                    state.update(cx, |s, cx| {
+                        s.trigger_hovered = hovered;
+                        if hovered && !s.open {
+                            s.epoch = hover_card_epoch();
+                        }
+                        if !hovered {
+                            s.suppressed = false;
+                        }
+                        s.hover_changed(open_delay, close_delay, cx);
+                    });
+                })
+            }
+        };
         let Some(trigger_bounds) = trigger_bounds.filter(|_| open) else {
-            return root;
+            return trigger(root);
         };
         let body = self.content.as_ref().map(|c| c(window, cx));
         let popup_bounds = Rc::new(Cell::new(None::<Bounds<Pixels>>));
@@ -1127,7 +1175,7 @@ impl RenderOnce for HoverCard {
             point(px(8.), px(40.)),
             point(viewport.width - px(8.), viewport.height - px(8.)),
         );
-        root.child(scroll_close).child(
+        let root = root.child(scroll_close).child(
             deferred(
                 gpui_base::Positioner::side(trigger_bounds)
                     .placement(self.side)
@@ -1140,7 +1188,8 @@ impl RenderOnce for HoverCard {
                     .child(surface),
             )
             .with_priority(TOOLTIP_PRIORITY - 1),
-        )
+        );
+        trigger(root)
     }
 }
 
@@ -1863,6 +1912,7 @@ pub struct DropdownMenu {
     id: ElementId,
     trigger: TriggerFn,
     entries: Vec<MenuEntry>,
+    build: Option<BuildEntries>,
     width: Option<f32>,
     min_width: Option<f32>,
     default_open: bool,
@@ -1878,6 +1928,7 @@ impl DropdownMenu {
             id: id.into(),
             trigger: trigger_fn(trigger),
             entries: Vec::new(),
+            build: None,
             width: Some(128.),
             min_width: None,
             default_open: false,
@@ -1886,6 +1937,17 @@ impl DropdownMenu {
             side: Side::Bottom,
             max_height: None,
         }
+    }
+    /// The rows are built only while the menu is open, as in
+    /// [`ContextMenu::deferred`]: for a menu on every card of a page.
+    pub fn deferred(
+        id: impl Into<ElementId>,
+        trigger: impl Expandable,
+        build: impl Fn(&mut Window, &mut App) -> Vec<MenuEntry> + 'static,
+    ) -> Self {
+        let mut menu = Self::new(id, trigger);
+        menu.build = Some(Rc::new(build));
+        menu
     }
     /// `side`: [`Side::Top`] opens the menu above the trigger. Either side
     /// flips to the other when the menu does not fit there (`Side::Left` and
@@ -1957,9 +2019,17 @@ impl DropdownMenu {
 
 impl RenderOnce for DropdownMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = menu_focus(&self.id, window, cx);
-        let entries = Rc::new(self.entries);
         let trigger = self.trigger;
+        let host = popup_host(&self.id, self.default_open, window, cx);
+        if !host.read(cx).open {
+            return closed_popup(self.id, host, trigger(false));
+        }
+        let focus = menu_focus(&self.id, window, cx);
+        let entries = match &self.build {
+            Some(build) => build(window, cx),
+            None => self.entries,
+        };
+        let entries = Rc::new(entries);
         let width = self.width.map(px);
         let min_width = self.min_width.map(px);
         let id = self.id.clone();
@@ -1969,21 +2039,12 @@ impl RenderOnce for DropdownMenu {
         let side = self.side;
         let offset = if compact { 8. } else { 4. };
         let viewport_height = crate::scale::css(window.viewport_size().height);
-        BasePopover::new(self.id)
+        open_popup(self.id, &host, cx)
             .anchor(side_anchor(flip.top(side), self.align))
             .offset(px(offset))
             .on_position(flip.on_position(side, offset, viewport_height))
-            .default_open(self.default_open)
             .track_focus(&focus)
-            .trigger_with({
-                let flip = flip.clone();
-                move |open, _, _| {
-                    if !open {
-                        flip.closed();
-                    }
-                    trigger(open)
-                }
-            })
+            .trigger_with(move |open, _, _| trigger(open))
             .content(move |_, window, cx| {
                 flip.settle(window);
                 let state = cx.entity();
@@ -2007,6 +2068,7 @@ impl RenderOnce for DropdownMenu {
                     el.max_h(px(h).min(menu_max_height(window)))
                 })
             })
+            .into_any_element()
     }
 }
 
@@ -2085,6 +2147,10 @@ pub struct ContextMenu {
     child: AnyElement,
     entries: Vec<MenuEntry>,
     build: Option<BuildEntries>,
+    /// See [`ContextMenu::entries_on_open`].
+    on_open: Option<OnOpen>,
+    /// See [`ContextMenu::keep_entries`].
+    keep: bool,
     /// `None`: as wide as the widest row, at least `min-w-36`.
     width: Option<f32>,
     min_width: f32,
@@ -2093,6 +2159,17 @@ pub struct ContextMenu {
 
 /// Builds a menu's rows when it opens ([`ContextMenu::deferred`]).
 pub type BuildEntries = Rc<dyn Fn(&mut Window, &mut App) -> Vec<MenuEntry>>;
+type OnOpen = Box<dyn Fn(&App) -> Vec<MenuEntry>>;
+
+/// Where a context menu was opened, and the entries it keeps.
+type Opened = (Point<Pixels>, Option<Rc<Vec<MenuEntry>>>);
+
+#[derive(Default)]
+struct ContextMenuState {
+    opened: Option<Opened>,
+    /// The list's, made when it first opens.
+    focus: Option<FocusHandle>,
+}
 
 impl ContextMenu {
     pub fn new(id: impl Into<ElementId>, child: impl IntoElement) -> Self {
@@ -2101,10 +2178,19 @@ impl ContextMenu {
             child: child.into_any_element(),
             entries: Vec::new(),
             build: None,
+            on_open: None,
+            keep: false,
             width: None,
             min_width: 144.,
             fill: false,
         }
+    }
+    /// While it is open, the menu keeps the entries it was opened with: for a
+    /// trigger whose id can come to stand for something else (a table row
+    /// known by its position).
+    pub fn keep_entries(mut self) -> Self {
+        self.keep = true;
+        self
     }
     /// The trigger area fills its parent (a tile in a grid cell), as the
     /// web's `render={child}` puts the menu on the child itself.
@@ -2123,6 +2209,15 @@ impl ContextMenu {
         let mut menu = Self::new(id, child);
         menu.build = Some(Rc::new(build));
         menu
+    }
+    /// The entries are built once, on the press that opens the menu, which
+    /// keeps them ([`Self::keep_entries`]); with none it does not open.
+    pub(crate) fn entries_on_open(
+        mut self,
+        build: impl Fn(&App) -> Vec<MenuEntry> + 'static,
+    ) -> Self {
+        self.on_open = Some(Box::new(build));
+        self
     }
     pub fn entry(mut self, entry: impl Into<MenuEntry>) -> Self {
         self.entries.push(entry.into());
@@ -2161,36 +2256,49 @@ impl ContextMenu {
 
 impl RenderOnce for ContextMenu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = menu_focus(&self.id, window, cx);
-        let at = window.use_keyed_state((self.id.clone(), "at"), cx, |_, _| None::<Point<Pixels>>);
-        let position = *at.read(cx);
-        let open_at = at.clone();
-        let open_focus = focus.clone();
+        let state = window.use_keyed_state((self.id.clone(), "at"), cx, |_, _| {
+            ContextMenuState::default()
+        });
+        let opened = state.read(cx).opened.clone();
+        let focus = state.read(cx).focus.clone();
+        let entries = Rc::new(self.entries);
+        let kept = self.keep.then(|| entries.clone());
+        let on_open = self.on_open;
+        let open = state.clone();
         // `min-w-0`: in a flex row the trigger may shrink below its
         // content, so a truncating child (a location line) still ends in `…`.
         let mut root = div()
-            .id(self.id.clone())
             .min_w_0()
             .when(self.fill, |el| el.size_full())
             .child(self.child)
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                open_at.update(cx, |p, cx| {
-                    *p = Some(event.position);
+                let kept = match &on_open {
+                    Some(build) => {
+                        let entries = build(cx);
+                        if entries.is_empty() {
+                            return;
+                        }
+                        Some(Rc::new(entries))
+                    }
+                    None => kept.clone(),
+                };
+                let focus = open.update(cx, |s, cx| {
+                    s.opened = Some((event.position, kept));
                     cx.notify();
+                    s.focus.get_or_insert_with(|| cx.focus_handle()).clone()
                 });
-                open_focus.focus(window, cx);
+                focus.focus(window, cx);
                 cx.stop_propagation();
             });
-        if let Some(position) = position {
-            let close_at = at;
+        if let (Some((position, kept)), Some(focus)) = (opened, focus) {
             let close: Action = Rc::new(move |_, cx| {
-                close_at.update(cx, |p, cx| {
-                    *p = None;
+                state.update(cx, |s, cx| {
+                    s.opened = None;
                     cx.notify();
                 });
             });
             let outside = close.clone();
-            let list_id: ElementId = (self.id, "list").into();
+            let list_id: ElementId = (self.id.clone(), "list").into();
             // The list's own state (`menu_surface` keys it the same way), to
             // tell whether a submenu is open: a press inside one lies outside
             // the list but must not close the menu.
@@ -2202,10 +2310,10 @@ impl RenderOnce for ContextMenu {
                     min_width: Some(px(self.min_width)),
                     ..MenuLayout::new(4., self.width.map(px))
                 },
-                Rc::new(match &self.build {
-                    Some(build) => build(window, cx),
-                    None => self.entries,
-                }),
+                match &self.build {
+                    Some(build) => Rc::new(build(window, cx)),
+                    None => kept.unwrap_or(entries),
+                },
                 focus,
                 close,
                 window,
@@ -2237,7 +2345,7 @@ impl RenderOnce for ContextMenu {
                 .with_priority(1),
             );
         }
-        root
+        Scoped::new(self.id, root)
     }
 }
 
@@ -2360,6 +2468,10 @@ impl RenderOnce for Select {
         if self.disabled {
             return trigger.disabled(true).into_any_element();
         }
+        let host = popup_host(&self.id, self.default_open, window, cx);
+        if !host.read(cx).open {
+            return closed_popup(self.id, host, trigger.into_any_element());
+        }
         let focus = menu_focus(&self.id, window, cx);
         let trigger_h = if self.small { 28. } else { 32. };
         let entries: Vec<MenuEntry> = self
@@ -2388,10 +2500,9 @@ impl RenderOnce for Select {
         // first row, with nothing chosen).
         let visible = crate::scale::css(menu_max_height(window));
         let lift = select_lift(trigger_h, has_value.then_some(selected), visible);
-        BasePopover::new(self.id)
+        open_popup(self.id, &host, cx)
             .anchor(Anchor::TopLeft)
             .offset(px(-lift))
-            .default_open(self.default_open)
             .track_focus(&focus)
             .trigger_with(move |_, _, _| trigger.into_any_element())
             .content(move |_, window, cx| {
@@ -2683,5 +2794,204 @@ mod tests {
         let entries = vec![MenuEntry::Label("Empty".into()), MenuEntry::Separator];
         assert_eq!(step(&entries, None, true), None);
         assert_eq!(step(&[], None, true), None);
+    }
+}
+
+#[cfg(test)]
+mod interaction_tests {
+    use std::cell::RefCell;
+
+    use gpui::{
+        Context, EntityId, Modifiers, MouseDownEvent, Render, TestAppContext, VisualTestContext,
+    };
+
+    use super::*;
+    use crate::components::Button;
+    use crate::theme::Mode;
+
+    type Log = Rc<RefCell<Vec<String>>>;
+
+    /// Rows known by their position, each with a menu that names its row,
+    /// and a disabled button inside a clickable card.
+    struct Page {
+        rows: Vec<&'static str>,
+        log: Log,
+    }
+
+    impl Render for Page {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rows = self.rows.iter().enumerate().map(|(index, name)| {
+                let log = self.log.clone();
+                let name = *name;
+                ContextMenu::new(
+                    ("menu", index),
+                    div()
+                        .debug_selector(|| format!("row-{index}"))
+                        .w(gpui::px(300.))
+                        .h(gpui::px(30.)),
+                )
+                .width(200.)
+                .entry(MenuItem::new("Pick").on_select(move |_, _| {
+                    log.borrow_mut().push(name.into());
+                }))
+                .keep_entries()
+            });
+            let log = self.log.clone();
+            div().size_full().children(rows).child(
+                div()
+                    .id("card")
+                    .on_click(move |_, _, _| log.borrow_mut().push("card".into()))
+                    .child(
+                        div().debug_selector(|| "disabled".into()).child(
+                            Button::new("disabled", "Disabled")
+                                .disabled(true)
+                                .on_click(|_, _, _| {}),
+                        ),
+                    ),
+            )
+        }
+    }
+
+    /// A menu trigger with state of its own, noting it and whether it is
+    /// drawn open.
+    #[derive(IntoElement)]
+    struct Probe {
+        seen: Rc<RefCell<Vec<(bool, EntityId)>>>,
+        expanded: bool,
+    }
+
+    impl Expandable for Probe {
+        fn expanded(mut self, expanded: bool) -> Self {
+            self.expanded = expanded;
+            self
+        }
+    }
+
+    impl RenderOnce for Probe {
+        fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+            let state = window.use_keyed_state("probe", cx, |_, _| ());
+            self.seen
+                .borrow_mut()
+                .push((self.expanded, state.entity_id()));
+            div().size(gpui::px(40.))
+        }
+    }
+
+    struct Dropdown {
+        seen: Rc<RefCell<Vec<(bool, EntityId)>>>,
+        built: Rc<Cell<usize>>,
+        log: Log,
+    }
+
+    impl Render for Dropdown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let (built, log) = (self.built.clone(), self.log.clone());
+            let trigger = Probe {
+                seen: self.seen.clone(),
+                expanded: false,
+            };
+            div().size_full().child(
+                DropdownMenu::deferred("dropdown", trigger, move |_, _| {
+                    built.set(built.get() + 1);
+                    let log = log.clone();
+                    vec![MenuItem::new("Pick")
+                        .on_select(move |_, _| log.borrow_mut().push("pick".into()))
+                        .into()]
+                })
+                .width(200.),
+            )
+        }
+    }
+
+    fn frame(cx: &mut VisualTestContext) {
+        for _ in 0..2 {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx).clear(cx);
+            });
+            cx.run_until_parked();
+        }
+    }
+
+    fn page(cx: &mut TestAppContext) -> (Entity<Page>, Log, &mut VisualTestContext) {
+        cx.update(|cx| crate::init(Mode::Dark, cx));
+        let log = Log::default();
+        let rows = log.clone();
+        let (page, cx) = cx.add_window_view(move |_, _| Page {
+            rows: vec!["first", "second"],
+            log: rows,
+        });
+        frame(cx);
+        (page, log, cx)
+    }
+
+    #[gpui::test]
+    fn an_open_menu_stays_with_the_row_it_was_opened_on(cx: &mut TestAppContext) {
+        let (page, log, cx) = page(cx);
+        let at = cx.debug_bounds("row-0").expect("row drawn").center();
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            button: MouseButton::Right,
+            click_count: 1,
+            ..Default::default()
+        });
+        frame(cx);
+        page.update(cx, |page, cx| {
+            page.rows.insert(0, "new");
+            cx.notify();
+        });
+        frame(cx);
+        cx.simulate_click(at + point(px(20.), px(18.)), Modifiers::default());
+        frame(cx);
+        assert_eq!(*log.borrow(), ["first"]);
+    }
+
+    #[gpui::test]
+    fn a_dropdown_builds_its_rows_when_open_and_keeps_its_trigger(cx: &mut TestAppContext) {
+        cx.update(|cx| crate::init(Mode::Dark, cx));
+        let (page, cx) = cx.add_window_view(|_, _| Dropdown {
+            seen: Rc::default(),
+            built: Rc::default(),
+            log: Log::default(),
+        });
+        frame(cx);
+        let (seen, built, log) = page.read_with(cx, |page, _| {
+            (page.seen.clone(), page.built.clone(), page.log.clone())
+        });
+        assert_eq!(built.get(), 0);
+        let trigger = point(gpui::px(20.), gpui::px(20.));
+        cx.simulate_click(trigger, Modifiers::default());
+        frame(cx);
+        assert!(built.get() > 0);
+        assert!(seen.borrow().last().is_some_and(|(open, _)| *open));
+
+        // Pressing the trigger again closes it.
+        cx.simulate_click(trigger, Modifiers::default());
+        frame(cx);
+        assert!(seen.borrow().last().is_some_and(|(open, _)| !*open));
+        assert!(log.borrow().is_empty());
+
+        // The first row, under the trigger.
+        cx.simulate_click(trigger, Modifiers::default());
+        frame(cx);
+        cx.simulate_click(point(gpui::px(40.), gpui::px(62.)), Modifiers::default());
+        frame(cx);
+        assert_eq!(*log.borrow(), ["pick"]);
+        assert!(seen.borrow().last().is_some_and(|(open, _)| !*open));
+
+        let seen = seen.borrow();
+        assert!(
+            seen.iter().all(|(_, state)| *state == seen[0].1),
+            "the trigger's state survives opening and closing"
+        );
+    }
+
+    #[gpui::test]
+    fn a_disabled_button_does_not_click_what_is_behind_it(cx: &mut TestAppContext) {
+        let (_, log, cx) = page(cx);
+        let at = cx.debug_bounds("disabled").expect("button drawn");
+        cx.simulate_click(at.origin + point(px(12.), px(12.)), Modifiers::default());
+        frame(cx);
+        assert!(log.borrow().is_empty(), "{:?}", log.borrow());
     }
 }

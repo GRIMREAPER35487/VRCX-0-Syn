@@ -178,6 +178,8 @@ pub struct SettingsPage {
     /// Tab views, created the first time each tab is shown.
     views: Vec<Option<AnyView>>,
     search: Entity<InputState>,
+    /// The language the search placeholder was set in.
+    locale: &'static str,
     query: String,
     results: Vec<manifest::Entry>,
     _subscriptions: Vec<Subscription>,
@@ -185,6 +187,7 @@ pub struct SettingsPage {
 
 impl SettingsPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let locale = vrcx_0_native_kit::i18n::current_locale(cx);
         let search =
             toolbar_search_state(Some(&t("view.settings.search.placeholder", cx)), window, cx);
         let subscriptions = vec![
@@ -214,6 +217,7 @@ impl SettingsPage {
             active: 0,
             views: (0..manifest::TABS.len()).map(|_| None).collect(),
             search,
+            locale,
             query: String::new(),
             results: Vec::new(),
             _subscriptions: subscriptions,
@@ -241,7 +245,8 @@ impl SettingsPage {
     }
 
     /// `openSetting` / `useSettingDeepLink`: clears the search, shows the
-    /// setting's tab and outlines its row for a few seconds.
+    /// setting's tab, opens its card, and scrolls to its row and outlines it
+    /// for a few seconds.
     pub fn open_setting(
         &mut self,
         entry: manifest::Entry,
@@ -250,6 +255,7 @@ impl SettingsPage {
     ) {
         self.clear_search(window, cx);
         self.show_tab(entry.tab, cx);
+        state::set_card_open(entry.card_id, true, cx);
         let id = entry.id.to_string();
         state::set_highlight(Some(id.clone()), cx);
         cx.spawn(async move |_, cx| {
@@ -474,6 +480,11 @@ impl SettingsPage {
 
 impl Render for SettingsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if fields::locale_changed(&mut self.locale, cx) {
+            let text = t("view.settings.search.placeholder", cx);
+            self.search
+                .update(cx, |s, cx| s.set_placeholder(text, window, cx));
+        }
         // `?tab=` / `?setting=` (`navigate_with("settings", ..)`), read once.
         if let Some(params) = crate::route_params::take("settings", cx) {
             if let Some(id) = params.get("setting").filter(|v| !v.is_empty()) {

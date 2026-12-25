@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{Days, Local, NaiveDate, NaiveTime, TimeZone};
+use chrono::{Days, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, TimeZone};
 use gpui::{
     canvas, div, point, prelude::*, AnyElement, Context, DispatchPhase, ElementId, Entity,
     FontWeight, Hsla, ScrollEvent, SharedString, Window,
@@ -69,13 +69,23 @@ const CHIP_END: f32 = 14.;
 /// A chip's scroll takes this long (`behavior: 'smooth'`).
 const GLIDE_MS: f32 = 300.;
 
-/// A local midnight, in ms.
+/// The day's first instant, in ms: local midnight, or where the clock jumps
+/// to when a time change skips it.
 fn day_start_ms(date: NaiveDate) -> i64 {
-    Local
-        .from_local_datetime(&date.and_time(NaiveTime::MIN))
-        .earliest()
-        .map(|d| d.timestamp_millis())
-        .unwrap_or_default()
+    first_instant(date, |time| {
+        Local
+            .from_local_datetime(&time)
+            .earliest()
+            .map(|d| d.timestamp_millis())
+    })
+}
+
+/// The first quarter hour of `date` that `resolve` knows.
+fn first_instant(date: NaiveDate, resolve: impl Fn(NaiveDateTime) -> Option<i64>) -> i64 {
+    let midnight = date.and_time(NaiveTime::MIN);
+    (0..96)
+        .find_map(|quarter| resolve(midnight + TimeDelta::minutes(quarter * 15)))
+        .unwrap_or_else(|| midnight.and_utc().timestamp_millis())
 }
 
 /// One placed bar.
@@ -297,7 +307,8 @@ pub(super) fn timeline(
     let hour_w = width / 24.;
 
     // `initialCenter`: now on today, else the day's first event.
-    if !d.timeline_centered {
+    // Not while the day's events are still being read.
+    if !d.timeline_centered && !d.loading {
         d.timeline_centered = true;
         let target = if is_today {
             Some(axis_x(now, start, end, width))
@@ -975,6 +986,16 @@ mod tests {
             &HashSet::new(),
         )
         .events
+    }
+
+    #[test]
+    fn a_skipped_midnight_starts_the_day_an_hour_later() {
+        let date = NaiveDate::from_ymd_opt(2026, 9, 6).unwrap_or_default();
+        let midnight = date.and_time(NaiveTime::MIN).and_utc().timestamp_millis();
+        let utc = |time: NaiveDateTime| Some(time.and_utc().timestamp_millis());
+        assert_eq!(first_instant(date, utc), midnight);
+        let skipped = |time: NaiveDateTime| utc(time).filter(|ms| *ms >= midnight + 3_600_000);
+        assert_eq!(first_instant(date, skipped), midnight + 3_600_000);
     }
 
     #[test]

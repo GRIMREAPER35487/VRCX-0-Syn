@@ -320,6 +320,7 @@ impl ContentTagsDialog {
         host::set_busy(ID, true, cx);
         cx.notify();
         let handle = window.window_handle();
+        let on_saved = self.on_saved.clone();
         cx.spawn(async move |this, cx| {
             let result: Result<Value, String> = backend
                 .call_async(move |h| async move {
@@ -333,88 +334,90 @@ impl ContentTagsDialog {
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = handle.update(cx, |_, window, cx| {
-                let _ = this.update(cx, |d, cx| {
-                    d.saving = false;
-                    host::set_busy(ID, false, cx);
-                    d.finish(result, &current, window, cx);
-                    cx.notify();
-                });
+                host::set_busy(ID, false, cx);
+                // Outside the editor's update: reported even if it is gone.
+                let close = report(result, &current, &on_saved, cx);
+                let alive = this
+                    .update(cx, |d, cx| {
+                        d.saving = false;
+                        cx.notify();
+                    })
+                    .is_ok();
+                if close && alive {
+                    host::close(ID, window, cx);
+                }
             });
         })
         .detach();
     }
+}
 
-    fn finish(
-        &mut self,
-        result: Result<Value, String>,
-        current: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
+/// Announces and toasts a batch's `result`; true when the editor is done.
+fn report(result: Result<Value, String>, current: &str, on_saved: &Saved, cx: &mut App) -> bool {
+    let result = match result {
+        Ok(result) => result,
+        Err(error) => {
+            let title = if error.trim().is_empty() {
+                FAILED.to_string()
+            } else {
+                error
+            };
+            toast(ToastKind::Error, title, cx);
+            return false;
+        }
+    };
+    // Some avatars stay changed.
+    if matches!(
+        outcome(&result),
+        Outcome::Success | Outcome::RollbackFailed { .. }
     ) {
-        let result = match result {
-            Ok(result) => result,
-            Err(error) => {
-                let title = if error.trim().is_empty() {
-                    FAILED.to_string()
-                } else {
-                    error
-                };
-                toast(ToastKind::Error, title, cx);
-                return;
-            }
-        };
-        // Some avatars stay changed.
-        if matches!(
-            outcome(&result),
-            Outcome::Success | Outcome::RollbackFailed { .. }
-        ) {
-            revisions::bump(Topic::Avatars, cx);
+        revisions::bump(Topic::Avatars, cx);
+    }
+    let entity = result
+        .get("items")
+        .and_then(Value::as_array)
+        .and_then(|items| items.iter().find(|i| id_of(i) == current))
+        .and_then(|item| item.get("entity"))
+        .filter(|entity| entity.is_object() && !id_of(entity).is_empty());
+    if let Some(entity) = entity {
+        on_saved(entity.clone(), cx);
+    }
+    let count = |key: &str| {
+        result
+            .get(key)
+            .and_then(Value::as_u64)
+            .unwrap_or(0)
+            .to_string()
+    };
+    match outcome(&result) {
+        Outcome::Success => {
+            let title = t("dialog.avatar.success.avatar_content_tags_updated", cx);
+            toast(ToastKind::Success, title, cx);
+            return true;
         }
-        let entity = result
-            .get("items")
-            .and_then(Value::as_array)
-            .and_then(|items| items.iter().find(|i| id_of(i) == current))
-            .and_then(|item| item.get("entity"))
-            .filter(|entity| entity.is_object() && !id_of(entity).is_empty());
-        if let Some(entity) = entity {
-            (self.on_saved)(entity.clone(), cx);
+        Outcome::Failed(message) => toast(ToastKind::Error, message, cx),
+        Outcome::RolledBack { message, .. } => {
+            let title = t_with(
+                "dialog.avatar_owner_edit_dialogs.dynamic.value_rolled_back_value_avatar_s",
+                &[("value", message), ("value2", count("rolledBack"))],
+                cx,
+            );
+            toast(ToastKind::Error, title, cx);
         }
-        let count = |key: &str| {
-            result
-                .get(key)
-                .and_then(Value::as_u64)
-                .unwrap_or(0)
-                .to_string()
-        };
-        match outcome(&result) {
-            Outcome::Success => {
-                let title = t("dialog.avatar.success.avatar_content_tags_updated", cx);
-                toast(ToastKind::Success, title, cx);
-                host::close(ID, window, cx);
-            }
-            Outcome::Failed(message) => toast(ToastKind::Error, message, cx),
-            Outcome::RolledBack { message, .. } => {
-                let title = t_with(
-                    "dialog.avatar_owner_edit_dialogs.dynamic.value_rolled_back_value_avatar_s",
-                    &[("value", message), ("value2", count("rolledBack"))],
-                    cx,
-                );
-                toast(ToastKind::Error, title, cx);
-            }
-            Outcome::RollbackFailed { message, .. } => {
-                let title = t_with(
-                    "dialog.avatar_owner_edit_dialogs.dynamic.value_rolled_back_value_avatar_s_but_value_rollback",
-                    &[
-                        ("value", message),
-                        ("value2", count("rolledBack")),
-                        ("value3", count("rollbackFailed")),
-                    ],
-                    cx,
-                );
-                toast(ToastKind::Error, title, cx);
-            }
+        Outcome::RollbackFailed { message, .. } => {
+            let title = t_with(
+                "dialog.avatar_owner_edit_dialogs.dynamic.value_rolled_back_value_avatar_s_but_value_rollback",
+                &[
+                    ("value", message),
+                    ("value2", count("rolledBack")),
+                    ("value3", count("rollbackFailed")),
+                ],
+                cx,
+            );
+            toast(ToastKind::Error, title, cx);
         }
     }
+    false
 }
 
 fn footer_bar(dialog: &Entity<ContentTagsDialog>, cx: &App) -> AnyElement {

@@ -3,9 +3,10 @@
 //! dialog and its state; `wizard`, `login`, `status` and `webhook` draw the
 //! parts, `service` talks to the recorder and `model` is the pure logic.
 //!
-//! The `feedLoggerHealth` and `feedLoggerSync` events are not forwarded to
-//! the app session, so the probe is the one every action returns (the
-//! `runThenRefreshStatus` read), and a sync's toasts come from its report.
+//! The probe is the one every action returns (the `runThenRefreshStatus`
+//! read) or the newest `feedLoggerHealth` event, a finished
+//! `feedLoggerSync` reads the history again, and a sync's toasts come from
+//! that event ([`on_sync_event`]), so automatic syncs show them too.
 //! The device login QR code is shown as its verification URL: the kit has
 //! no QR encoder.
 
@@ -33,7 +34,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::super::chrome::width_2xl;
 use super::super::host;
-use crate::entity::actions::toast;
+use crate::entity::actions::{toast, EntityActions};
 use crate::entity::modal::Confirm;
 use crate::revisions::{self, Topic};
 use crate::session::Session;
@@ -47,6 +48,70 @@ const DEVICE_LOGIN_POLL_TICKS: u32 = 3;
 
 /// `useOfflineRecordStore().riskAcknowledged`: kept for the whole run.
 static RISK_ACKNOWLEDGED: AtomicBool = AtomicBool::new(false);
+
+/// What a `feedLoggerSync` event tells the user.
+#[derive(Debug, PartialEq)]
+enum SyncNotice {
+    Backfilled(i64),
+    Skipped(i64),
+    Failed(Option<String>),
+}
+
+fn sync_notices(event: &Value) -> Vec<SyncNotice> {
+    let count = |key: &str| event.get(key).and_then(Value::as_i64).unwrap_or(0);
+    match event.get("state").and_then(Value::as_str) {
+        Some("finished") => [
+            SyncNotice::Backfilled(count("inserted")),
+            SyncNotice::Skipped(count("skipped")),
+        ]
+        .into_iter()
+        .filter(|n| !matches!(n, SyncNotice::Backfilled(0) | SyncNotice::Skipped(0)))
+        .collect(),
+        Some("failed") => {
+            let message = event.get("message").and_then(Value::as_str);
+            vec![SyncNotice::Failed(message.map(str::to_string))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// `handleFeedLoggerSyncEvent`'s toasts, for the session to call on every
+/// `feedLoggerSync` event.
+pub(crate) fn on_sync_event(event: &Value, cx: &mut App) {
+    for notice in sync_notices(event) {
+        let (kind, key, count) = match &notice {
+            SyncNotice::Backfilled(n) => (
+                ToastKind::Success,
+                "offline_record.toast.backfilled",
+                Some(*n),
+            ),
+            SyncNotice::Skipped(n) => {
+                (ToastKind::Warning, "offline_record.toast.skipped", Some(*n))
+            }
+            SyncNotice::Failed(_) => (
+                ToastKind::Error,
+                "offline_record.toast.backfill_failed",
+                None,
+            ),
+        };
+        let title = match count {
+            Some(n) => t_count(key, n, &[("count", n.to_string())], cx),
+            None => t(key, cx),
+        };
+        let detail = match notice {
+            SyncNotice::Failed(message) => message,
+            _ => None,
+        };
+        if let Some(toaster) = cx
+            .try_global::<EntityActions>()
+            .and_then(|a| a.toaster.clone())
+        {
+            toaster.update(cx, |toaster, cx| {
+                toaster.add(kind, title, detail.as_deref(), cx);
+            });
+        }
+    }
+}
 
 /// `FeedLoggerSettingsView`.
 struct Settings {
@@ -70,6 +135,9 @@ pub struct OfflineRecordDialog {
     probe: Option<Probe>,
     /// Which status read is the newest one taken.
     probe_order: ProbeOrder,
+    /// The `feedLoggerHealth` and `feedLoggerSync` values already applied.
+    health_event: Value,
+    sync_event: Value,
     history: Option<(u64, Vec<(i64, u32)>)>,
     // The setup wizard.
     address: Entity<InputState>,
@@ -102,7 +170,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let webhook_url = input_state("https://discord.com/api/webhooks/...", "", window, cx);
     let dialog = cx.new(|cx| {
         // Typed values drive the buttons' disabled states.
-        let subscriptions = [
+        let mut subscriptions: Vec<Subscription> = [
             &address,
             &password,
             &username,
@@ -123,6 +191,13 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             )
         })
         .collect();
+        subscriptions.push(cx.observe_in(
+            session,
+            window,
+            |d: &mut OfflineRecordDialog, _, window, cx| d.apply_events(window, cx),
+        ));
+        let health_event = session.read(cx).ancillary["feedLoggerHealth"].clone();
+        let sync_event = session.read(cx).ancillary["feedLoggerSync"].clone();
         OfflineRecordDialog {
             session: session.clone(),
             settings: None,
@@ -131,6 +206,8 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             connect_error: String::new(),
             probe: None,
             probe_order: ProbeOrder::default(),
+            health_event,
+            sync_event,
             history: None,
             address: address.clone(),
             password: password.clone(),
@@ -193,6 +270,30 @@ impl OfflineRecordDialog {
             self.probe = Some(probe);
         }
         self.sync_device_poll(window, cx);
+    }
+
+    /// The recorder's events: a new status, and a sync that finished (it
+    /// added to the history).
+    fn apply_events(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let ancillary = &self.session.read(cx).ancillary;
+        let health = &ancillary["feedLoggerHealth"];
+        let health = (*health != self.health_event).then(|| health.clone());
+        let sync = &ancillary["feedLoggerSync"];
+        let sync = (*sync != self.sync_event).then(|| sync.clone());
+        if let Some(health) = health {
+            // A probe of an address that was since removed is dropped.
+            if self.settings.as_ref().is_some_and(|s| s.address.is_some()) {
+                self.set_probe(Some(&health), window, cx);
+                cx.notify();
+            }
+            self.health_event = health;
+        }
+        if let Some(sync) = sync {
+            if sync["state"] == "finished" {
+                self.reload_history(cx);
+            }
+            self.sync_event = sync;
+        }
     }
 
     /// `refresh`: the settings and the backup settings first, so the address
@@ -301,7 +402,8 @@ impl OfflineRecordDialog {
         .detach();
     }
 
-    /// The probe, and a sync's toasts (`handleFeedLoggerSyncEvent`).
+    /// The probe, and after a sync the account mismatch toast and the history
+    /// ([`on_sync_event`] toasts the rest).
     fn apply_outcome(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         self.set_probe(outcome.probe.as_ref(), window, cx);
         let Some(report) = outcome.sync else {
@@ -312,30 +414,8 @@ impl OfflineRecordDialog {
                 let title = t("offline_record.health.account_mismatch", cx).to_string();
                 toast(ToastKind::Error, title, cx);
             }
-            Some("synced") => {
-                let count = |key: &str| report.get(key).and_then(Value::as_i64).unwrap_or(0);
-                let (inserted, skipped) = (count("inserted"), count("framesWithoutBaseline"));
-                if inserted > 0 {
-                    let title = t_count(
-                        "offline_record.toast.backfilled",
-                        inserted,
-                        &[("count", inserted.to_string())],
-                        cx,
-                    )
-                    .to_string();
-                    toast(ToastKind::Success, title, cx);
-                    self.reload_history(cx);
-                }
-                if skipped > 0 {
-                    let title = t_count(
-                        "offline_record.toast.skipped",
-                        skipped,
-                        &[("count", skipped.to_string())],
-                        cx,
-                    )
-                    .to_string();
-                    toast(ToastKind::Warning, title, cx);
-                }
+            Some("synced") if report.get("inserted").and_then(Value::as_i64).unwrap_or(0) > 0 => {
+                self.reload_history(cx);
             }
             _ => {}
         }
@@ -481,6 +561,10 @@ impl OfflineRecordDialog {
                     d.busy = false;
                     if removed {
                         revisions::bump(Topic::ToolsStatus, cx);
+                        // Setup starts again on the address step.
+                        d.entering_password = false;
+                        d.connect_error.clear();
+                        d.password.update(cx, |s, cx| s.set_value("", window, cx));
                         d.probe_order.supersede();
                         d.probe = None;
                         d.refresh(window, cx);
@@ -622,4 +706,22 @@ impl Render for OfflineRecordDialog {
 
 pub(super) fn acknowledge_risk(acknowledged: bool) {
     RISK_ACKNOWLEDGED.store(acknowledged, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sync_events_report_entries_skips_and_failures() {
+        let finished = json!({ "state": "finished", "inserted": 2, "skipped": 0 });
+        assert_eq!(sync_notices(&finished), [SyncNotice::Backfilled(2)]);
+        let failed = json!({ "state": "failed", "message": "offline" });
+        assert_eq!(
+            sync_notices(&failed),
+            [SyncNotice::Failed(Some("offline".into()))]
+        );
+        assert!(sync_notices(&json!({ "state": "pulling", "frames": 1 })).is_empty());
+    }
 }

@@ -23,6 +23,7 @@ use super::photos_tab::raw_image;
 use super::{response_json, s};
 use crate::entity::json::first_text;
 use crate::entity::user::image_url;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// One gallery file: id and image.
@@ -39,6 +40,8 @@ pub(super) struct GalleryField {
     loading: bool,
     error: String,
     request: u64,
+    /// Images were uploaded or deleted.
+    gallery_seen: Seen,
     pub disabled: bool,
 }
 
@@ -65,6 +68,7 @@ impl GalleryField {
             loading: false,
             error: String::new(),
             request: 0,
+            gallery_seen: Seen::new(Topic::Gallery),
             disabled: false,
         };
         this.load(cx);
@@ -138,9 +142,11 @@ impl GalleryField {
                             .collect();
                     }
                     Ok(_) => d.options.clear(),
+                    // A reload that fails keeps the images listed.
                     Err(message) => {
-                        d.options.clear();
-                        d.error = message;
+                        if d.options.is_empty() {
+                            d.error = message;
+                        }
                     }
                 }
                 cx.notify();
@@ -208,6 +214,9 @@ pub(super) fn smooth_box(
 
 impl Render for GalleryField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.gallery_seen.changed() {
+            self.load(cx);
+        }
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let current = self.image_id(cx);

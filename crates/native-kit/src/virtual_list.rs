@@ -13,8 +13,8 @@ use std::rc::Rc;
 
 use crate::scale::px;
 use gpui::{
-    div, list, prelude::*, AnyElement, App, ElementId, Entity, FocusHandle, FontWeight, Hsla,
-    ListAlignment, ListOffset, ListState, SharedString, Window,
+    canvas, div, list, prelude::*, AnyElement, App, ElementId, Entity, FocusHandle, FontWeight,
+    Hsla, ListAlignment, ListOffset, ListState, Pixels, SharedString, Window,
 };
 
 use crate::components::{icon, text_sm, text_xs};
@@ -37,6 +37,9 @@ pub struct VirtualListState {
     /// The row count older rows were last asked for at, so each length asks
     /// once (the observer fires once per new sentinel position).
     requested_at: Rc<Cell<Option<usize>>>,
+    /// The list width the undrawn rows last got their estimated height at
+    /// ([`Self::size_hints`]).
+    hinted_width: Rc<Cell<Pixels>>,
     /// Rows' focus handles by key ([`Self::row_focus`]).
     pub(crate) focus: Rc<RefCell<std::collections::HashMap<SharedString, FocusHandle>>>,
 }
@@ -50,8 +53,35 @@ impl VirtualListState {
             reset_key: Default::default(),
             estimated: estimated_row_height,
             requested_at: Default::default(),
+            hinted_width: Default::default(),
             focus: Default::default(),
         }
+    }
+
+    /// Counts every undrawn row as the estimated height, so the scrollbar
+    /// spans the whole list (GPUI counts them as 0).
+    fn hint_heights(&self) {
+        self.list
+            .clone()
+            .with_uniform_item_height(px(self.estimated));
+    }
+
+    /// An invisible element, to be laid after the list: GPUI forgets every
+    /// height when the list's width changes, so they are estimated again.
+    pub(crate) fn size_hints(&self) -> impl IntoElement {
+        let state = self.clone();
+        canvas(
+            move |_, window, _| {
+                let width = state.list.viewport_bounds().size.width;
+                if width > gpui::px(0.) && state.hinted_width.replace(width) != width {
+                    state.hint_heights();
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0()
     }
 
     pub fn keys(&self) -> Ref<'_, Vec<SharedString>> {
@@ -88,6 +118,7 @@ impl VirtualListState {
             *self.reset_key.borrow_mut() = reset_key;
             self.requested_at.set(None);
             self.list.reset(new_items);
+            self.hint_heights();
             self.list.scroll_to(ListOffset::default());
             return;
         }
@@ -110,10 +141,11 @@ impl VirtualListState {
             .take_while(|(a, b)| a == b)
             .count();
         // Rows `prefix..len - suffix` changed; the footer is never spliced.
-        self.list.splice(
-            prefix..old_items - 1 - suffix,
-            new_items - 1 - suffix - prefix,
-        );
+        let added = new_items - 1 - suffix - prefix;
+        self.list.splice(prefix..old_items - 1 - suffix, added);
+        if added > 0 {
+            self.hint_heights();
+        }
 
         if scrolled <= self.estimated {
             // `anchorThreshold`: near the top, stay at the same offset.
@@ -492,6 +524,7 @@ impl RenderOnce for VirtualList {
             .overflow_hidden()
             .bg(p.get(self.surface))
             .child(content)
+            .child(state.size_hints())
             .children(smooth)
             .children(bar)
             .children(pill)

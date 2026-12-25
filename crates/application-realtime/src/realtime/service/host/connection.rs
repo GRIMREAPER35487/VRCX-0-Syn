@@ -165,6 +165,11 @@ impl RealtimeHostRuntime {
                 "Runtime realtime transport requires an authenticated user.".into(),
             ));
         }
+        let keeps_current_user = matches!(
+            baseline_start,
+            RealtimeFriendBaselineStart::PendingOrPreserved
+        );
+        let mut pending_offline_at = None;
         let mut supplied_friends = match baseline_start {
             RealtimeFriendBaselineStart::Supplied(friends_by_id) => Some(friends_by_id),
             RealtimeFriendBaselineStart::PendingOrPreserved => None,
@@ -259,11 +264,22 @@ impl RealtimeHostRuntime {
                 session_generation,
             });
             self.set_activity_friend_user_ids(friend_user_ids);
-            self.current_user.set_snapshot(
-                session.user_id.clone(),
-                generation,
-                current_user_snapshot,
-            );
+            // A reconnect keeps the live record: the caller's copy is the one
+            // from sign-in.
+            let kept = keeps_current_user
+                .then(|| {
+                    self.current_user
+                        .restart_preserving_snapshot(&session.user_id, generation)
+                })
+                .flatten();
+            match kept {
+                Some(deadline) => pending_offline_at = deadline,
+                None => self.current_user.set_snapshot(
+                    session.user_id.clone(),
+                    generation,
+                    current_user_snapshot,
+                ),
+            }
         }
         let baseline_revision = self
             .friends
@@ -344,6 +360,9 @@ impl RealtimeHostRuntime {
             self.sync_current_user_game_running_state(generation, true);
         }
         self.refresh_current_user_local_presence();
+        if let Some(at_ms) = pending_offline_at {
+            self.schedule_current_user_wake(generation, at_ms);
+        }
         self.spawn_avatar_wear_checkpoints(generation);
 
         Ok(transport)
@@ -459,6 +478,12 @@ impl RealtimeHostRuntime {
 
     pub fn friend_roster_snapshot(&self) -> Option<crate::realtime::RealtimeFriendRosterSnapshot> {
         self.friends.roster_snapshot()
+    }
+
+    pub(crate) fn has_friend_roster_for(&self, user_id: &str) -> bool {
+        self.friends
+            .roster_scope()
+            .is_some_and(|scope| scope.current_user_id == user_id)
     }
 
     pub fn current_user_snapshot(&self) -> Option<serde_json::Value> {

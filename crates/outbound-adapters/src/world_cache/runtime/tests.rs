@@ -607,3 +607,66 @@ fn capacity_bounds_every_hydrated_world() {
 
     assert!(cache.working.entry_count() <= 1);
 }
+
+#[tokio::test]
+async fn a_reply_older_than_the_saved_world_changes_nothing() {
+    let (dir, db) = test_db("older-reply");
+    let cache = test_cache(&dir, &db, 8);
+    let world = |name: &str, updated_at: Option<&str>| {
+        let mut world = json!({
+            "id": "wrld_edit",
+            "name": name,
+            "releaseStatus": "public",
+            "imageUrl": "image.png",
+        });
+        if let Some(updated_at) = updated_at {
+            world["updated_at"] = json!(updated_at);
+        }
+        world
+    };
+    let stored = || {
+        world_cache_get(db.as_ref(), "wrld_edit".into())
+            .unwrap()
+            .unwrap()
+            .name
+    };
+
+    cache.hydrate_from_payload(&world("Saved", Some("2026-02-02T00:00:00.000Z")));
+    let late = world("Before", Some("2026-02-01T00:00:00.000Z"));
+    assert_eq!(cache.hydrate_from_payload(&late).as_deref(), Some("Saved"));
+    assert_eq!(
+        cache.store_from_payload(&late).unwrap().as_deref(),
+        Some("Saved")
+    );
+    let cards = cache.hydrate_favorite_payloads([&late]);
+    assert_eq!(cards[0].as_ref().unwrap()["name"], "Saved");
+    assert_eq!(cache.get_name("wrld_edit").as_deref(), Some("Saved"));
+    assert_eq!(stored(), "Saved");
+
+    // The same date, or none, is taken as before.
+    cache.hydrate_from_payload(&world("Same", Some("2026-02-02T00:00:00.000Z")));
+    assert_eq!(stored(), "Same");
+    cache.hydrate_from_payload(&world("Undated", None));
+    assert_eq!(stored(), "Undated");
+}
+
+#[tokio::test]
+async fn a_database_row_does_not_replace_a_newer_record_in_memory() {
+    let (dir, db) = test_db("late-row");
+    let cache = test_cache(&dir, &db, 8);
+    world_cache_upsert(
+        db.as_ref(),
+        world_entry("wrld_row", "Row", "2026-02-01T00:00:00.000Z"),
+    )
+    .unwrap();
+    let row = world_cache_get(db.as_ref(), "wrld_row".into())
+        .unwrap()
+        .unwrap();
+    cache.hydrate_from_payload(&json!({
+        "id": "wrld_row",
+        "name": "Saved",
+        "updated_at": "2026-02-02T00:00:00.000Z",
+    }));
+    assert_eq!(cache.keep_from_db(row).name, "Saved");
+    assert_eq!(cache.get_name("wrld_row").as_deref(), Some("Saved"));
+}

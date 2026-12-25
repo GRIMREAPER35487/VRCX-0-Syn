@@ -203,6 +203,7 @@ struct ActiveChallenge {
     methods: Vec<TwoFactorMethod>,
     mode: TwoFactorMethod,
     error: Option<String>,
+    code_refused: bool,
     policy: LoginAttemptPolicy,
 }
 
@@ -213,6 +214,7 @@ impl ActiveChallenge {
             methods: self.methods.clone(),
             mode: self.mode.clone(),
             error: self.error.clone(),
+            code_refused: self.code_refused,
         }
     }
 }
@@ -851,6 +853,7 @@ impl LoginSessionRuntime {
                 methods,
                 mode,
                 error,
+                code_refused,
             } => Some(ActiveAttempt::Challenge(ActiveChallenge {
                 generation: operation.generation,
                 attempt_id: attempt_id.clone(),
@@ -859,6 +862,7 @@ impl LoginSessionRuntime {
                 methods: methods.clone(),
                 mode: mode.clone(),
                 error: error.clone(),
+                code_refused: *code_refused,
                 policy,
             })),
             _ => None,
@@ -1004,12 +1008,14 @@ fn with_attempt_id(state: LoginSessionState, attempt_id: &str) -> LoginSessionSt
             methods,
             mode,
             error,
+            code_refused,
             ..
         } => LoginSessionState::Challenge {
             attempt_id: attempt_id.to_string(),
             methods,
             mode,
             error,
+            code_refused,
         },
         state => state,
     }
@@ -1078,14 +1084,19 @@ pub(super) fn apply_login_failure_cleanup(
         };
     }
 
-    clear_auth_cookies_and_save(cookies);
     match kind {
         LoginFailureKind::SessionInvalidated | LoginFailureKind::MissingCredentials => {
+            clear_auth_cookies_and_save(cookies);
             clear_last_login_target(config, cookies, user_id.trim().to_string())
         }
         LoginFailureKind::InvalidCredentials => unreachable!(),
-        LoginFailureKind::TwoFactorUnavailable
-        | LoginFailureKind::DeviceCodeExpired
+        LoginFailureKind::TwoFactorUnavailable => {
+            clear_auth_cookies_and_save(cookies);
+            saved_snapshot(config)
+        }
+        // VRChat did not refuse the session (offline, 429, 5xx): the cookie
+        // may be its only copy, so a later retry needs it.
+        LoginFailureKind::DeviceCodeExpired
         | LoginFailureKind::DeviceDenied
         | LoginFailureKind::Network
         | LoginFailureKind::Other => saved_snapshot(config),

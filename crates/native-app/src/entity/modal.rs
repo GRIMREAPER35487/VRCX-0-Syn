@@ -2,8 +2,10 @@
 //! one alert dialog and one prompt dialog at a time. A newer request
 //! replaces the open one, which resolves as not ok.
 
-use gpui::{div, prelude::*, px, AnyElement, App, Entity, Global, SharedString, Window};
-use gpui_component::input::InputState;
+use gpui::{
+    div, prelude::*, px, AnyElement, App, Entity, Global, SharedString, Subscription, Window,
+};
+use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, TextInput};
@@ -72,6 +74,8 @@ struct PromptRequest {
     required: Option<SharedString>,
     handle: DialogHandle,
     input: Option<Entity<InputState>>,
+    /// Enter in the field, heard while the request is open.
+    _enter: Option<Subscription>,
     done: Option<PromptDone>,
 }
 
@@ -176,6 +180,7 @@ fn prompt_checked(
                 required,
                 handle: DialogHandle::new(true),
                 input: None,
+                _enter: None,
                 done: Some(Box::new(done)),
             })
             .and_then(|mut old| old.done.take())
@@ -223,6 +228,15 @@ fn finish_prompt(host: &Entity<Modals>, ok: bool, window: &mut Window, cx: &mut 
     }
 }
 
+/// Resolves the open confirm and prompt as cancelled (signing out).
+pub fn dismiss_all(window: &mut Window, cx: &mut App) {
+    let Some(host) = cx.try_global::<ModalHost>().map(|h| h.0.clone()) else {
+        return;
+    };
+    finish_confirm(&host, ConfirmChoice::Cancel, window, cx);
+    finish_prompt(&host, false, window, cx);
+}
+
 /// A caller's button text, or the dialog's default translation.
 fn button_text(custom: &str, key: &str, cx: &App) -> SharedString {
     if custom.is_empty() {
@@ -260,9 +274,17 @@ pub fn modal_host(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     if let Some(value) = needs_input {
         let placeholder = t("dialog.tools.label.prompt_value", cx).to_string();
         let input = input_state(&placeholder, &value, window, cx);
+        // Enter is the Confirm button: a blank required value stays open.
+        let enter_host = host.clone();
+        let enter = window.subscribe(&input, cx, move |input, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) && !input.read(cx).is_composing() {
+                finish_prompt(&enter_host, true, window, cx);
+            }
+        });
         host.update(cx, |m, _| {
             if let Some(r) = m.prompt.as_mut() {
                 r.input = Some(input);
+                r._enter = Some(enter);
             }
         });
     }

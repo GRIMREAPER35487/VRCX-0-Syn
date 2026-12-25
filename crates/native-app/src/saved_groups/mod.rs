@@ -12,6 +12,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
@@ -28,7 +29,7 @@ use vrcx_0_native_kit::components::{
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::images::RemoteImage;
-use vrcx_0_native_kit::input::{input_state, TextInput};
+use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem, Tooltip};
 use vrcx_0_native_kit::page::{
@@ -47,6 +48,7 @@ use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs::grid_columns;
 use crate::entity::user::image_url;
+use crate::revisions::{Seen, Topic, Visit};
 use crate::session::Session;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -69,6 +71,8 @@ pub(crate) fn revision() -> u64 {
 /// `gap-3`).
 const CARD_MIN: f32 = 280.;
 const CARD_GAP: f32 = 12.;
+/// How many group profiles are asked for at a time.
+const PROFILE_CHUNK: usize = 4;
 
 /// One `SavedGroupCollection`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +129,14 @@ fn unique_group_ids(collections: &[Collection]) -> Vec<String> {
         .collect()
 }
 
+/// The groups a load asks profiles for: every one, or those not held yet.
+fn profiles_to_fetch<T>(ids: &[String], held: &HashMap<String, T>, all: bool) -> Vec<String> {
+    ids.iter()
+        .filter(|id| all || !held.contains_key(id.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// `unwrapVrchatResponse` of the group request.
 fn group_json(response: &VrchatResponse) -> Result<Value, String> {
     response_json(response, "VRChat group request failed")
@@ -167,9 +179,18 @@ pub struct SavedGroupsPage {
     loading: bool,
     busy: bool,
     request: u64,
+    /// The running load asks for every profile again, not only missing ones.
+    refetching: bool,
+    /// A group changed while loading: load once more after it.
+    reload_pending: bool,
     /// The user the data was requested for.
     loaded_for: String,
-    seen_revision: u64,
+    /// The saved collections changed on another screen.
+    saved_seen: Seen,
+    /// A saved group was edited, joined or left.
+    groups_seen: Seen,
+    /// The groups' profiles also change in VRChat.
+    visit: Visit,
     /// The width of the cards' area, measured while drawing.
     content_width: f32,
     _subs: Vec<Subscription>,
@@ -178,8 +199,11 @@ pub struct SavedGroupsPage {
 impl SavedGroupsPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = toolbar_search_state(None, window, cx);
-        let placeholder = t("saved_group_favorites.new_collection", cx);
-        let new_name = input_state(&placeholder, "", window, cx);
+        let new_name = vrcx_0_native_kit::input::localized_input_state(
+            "saved_group_favorites.new_collection",
+            window,
+            cx,
+        );
         let split = cx.new(|_| ResizableState::new([24., 76.]).min_size(8.));
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
@@ -230,8 +254,12 @@ impl SavedGroupsPage {
             loading: true,
             busy: false,
             request: 0,
+            refetching: false,
+            reload_pending: false,
             loaded_for: String::new(),
-            seen_revision: REVISION.load(Ordering::Acquire),
+            saved_seen: Seen::new(Topic::SavedGroups),
+            groups_seen: Seen::new(Topic::Groups),
+            visit: Visit::preloaded(Duration::from_secs(60)),
             content_width: 0.,
             _subs: subs,
         };
@@ -253,8 +281,17 @@ impl SavedGroupsPage {
         let user = self.user_id(cx);
         if user != self.loaded_for {
             self.loaded_for = user;
-            self.load(cx);
+            // A failed load must not leave the other account's list.
+            self.collections.clear();
+            self.profiles.clear();
+            self.selected.clear();
+            self.load(true, cx);
         }
+    }
+
+    /// Nothing to show yet: a reload leaves the controls usable.
+    fn first_load(&self) -> bool {
+        self.loading && self.collections.is_empty()
     }
 
     fn new_name_text(&self, cx: &App) -> String {
@@ -277,8 +314,13 @@ impl SavedGroupsPage {
         }
     }
 
-    /// `load`: the snapshot, then every saved group's profile.
-    fn load(&mut self, cx: &mut Context<Self>) {
+    /// `load`: the snapshot, then the saved groups' profiles, a few at a
+    /// time: every one with `refetch`, else only those not shown yet.
+    fn load(&mut self, refetch: bool, cx: &mut Context<Self>) {
+        // A full load this one replaces is still owed.
+        let refetch = refetch || (self.loading && self.refetching);
+        self.refetching = refetch;
+        self.reload_pending = false;
         self.request += 1;
         let request = self.request;
         let backend = self.session.read(cx).backend.clone();
@@ -329,49 +371,62 @@ impl SavedGroupsPage {
                 }
             };
             let ids = unique_group_ids(&collections);
-            let fresh = this
+            let wanted = this
                 .update(cx, |page, cx| {
                     if page.request != request {
-                        return false;
+                        return None;
                     }
                     page.collections = collections;
                     page.profiles.retain(|id, _| ids.contains(id));
                     page.fix_selection();
                     cx.notify();
-                    true
+                    Some(profiles_to_fetch(&ids, &page.profiles, refetch))
                 })
-                .unwrap_or(false);
-            if !fresh {
+                .ok()
+                .flatten();
+            let Some(wanted) = wanted else {
                 return;
-            }
-            // `Promise.allSettled`: every request starts now, each profile
-            // shows as it arrives.
-            let pending: Vec<_> = ids
-                .iter()
-                .map(|id| {
-                    let group_id = id.clone();
-                    (
-                        id.clone(),
-                        backend
-                            .call_async(move |h| async move { fetch_profile(h, group_id).await }),
-                    )
-                })
-                .collect();
-            for (id, result) in pending {
-                let result = result.await;
-                let _ = this.update(cx, |page, cx| {
-                    if page.request != request {
-                        return;
-                    }
-                    if let Some(Ok(profile)) = result {
-                        page.profiles.insert(id, profile);
-                        cx.notify();
-                    }
-                });
+            };
+            // `Promise.allSettled`, a chunk at a time: each profile shows as
+            // it arrives.
+            for chunk in wanted.chunks(PROFILE_CHUNK) {
+                let current = this
+                    .update(cx, |page, _| page.request == request)
+                    .unwrap_or(false);
+                if !current {
+                    return;
+                }
+                let pending: Vec<_> = chunk
+                    .iter()
+                    .map(|id| {
+                        let group_id = id.clone();
+                        (
+                            id.clone(),
+                            backend.call_async(
+                                move |h| async move { fetch_profile(h, group_id).await },
+                            ),
+                        )
+                    })
+                    .collect();
+                for (id, result) in pending {
+                    let result = result.await;
+                    let _ = this.update(cx, |page, cx| {
+                        if page.request != request {
+                            return;
+                        }
+                        if let Some(Ok(profile)) = result {
+                            page.profiles.insert(id, profile);
+                            cx.notify();
+                        }
+                    });
+                }
             }
             let _ = this.update(cx, |page, cx| {
                 if page.request == request {
                     page.loading = false;
+                    if page.reload_pending {
+                        page.load(true, cx);
+                    }
                     cx.notify();
                 }
             });
@@ -402,8 +457,10 @@ impl SavedGroupsPage {
                     None => toast(ToastKind::Error, "The runtime stopped.", cx),
                 }
                 notify_changed();
-                page.seen_revision = REVISION.load(Ordering::Acquire);
-                page.load(cx);
+                crate::revisions::bump(Topic::SavedGroups, cx);
+                page.saved_seen.mark();
+                // Only the collections changed here.
+                page.load(false, cx);
             });
         })
         .detach();
@@ -530,7 +587,7 @@ impl SavedGroupsPage {
             self.loading,
             false,
             move |_, cx| {
-                let _ = page.update(cx, |p, cx| p.load(cx));
+                let _ = page.update(cx, |p, cx| p.load(true, cx));
             },
             cx,
         );
@@ -630,7 +687,7 @@ impl SavedGroupsPage {
                             });
                         }
                     })
-                    .child(TextInput::new(&self.new_name).disabled(self.loading)),
+                    .child(TextInput::new(&self.new_name).disabled(self.first_load())),
             );
         } else {
             let page = cx.weak_entity();
@@ -641,7 +698,7 @@ impl SavedGroupsPage {
                 )
                 .variant(ButtonVariant::Outline)
                 .icon("plus")
-                .disabled(self.loading)
+                .disabled(self.first_load())
                 .on_click(move |_, window, cx| {
                     let _ = page.update(cx, |p, cx| p.start_create(window, cx));
                 }),
@@ -1059,11 +1116,21 @@ impl SavedGroupsPage {
 
 impl Render for SavedGroupsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // A group dialog changed the collections while this page was away.
-        let revision = REVISION.load(Ordering::Acquire);
-        if revision != self.seen_revision {
-            self.seen_revision = revision;
-            self.load(cx);
+        // The collections or a group changed on another screen, or the page
+        // was opened again. Loading keeps what is shown.
+        let saved = self.saved_seen.changed();
+        let groups = self.groups_seen.changed();
+        let reopened = self.visit.reopened() && !self.loading;
+        // A group change during a load waits for it, so rounds don't stack.
+        if reopened || (groups && !self.loading) {
+            self.load(true, cx);
+        } else {
+            if saved {
+                self.load(false, cx);
+            }
+            if groups {
+                self.reload_pending = true;
+            }
         }
         let toolbar = self.toolbar(cx);
         let rail = self.rail(window, cx);
@@ -1116,6 +1183,14 @@ mod tests {
         let (cols, cell) = grid_columns(1000., 280., 12.);
         assert_eq!(cols, 3);
         assert!((cell * 3. + 24. - 1000.).abs() < 0.01);
+    }
+
+    #[test]
+    fn only_missing_profiles_unless_refetching() {
+        let groups = ids(&["g1", "g2"]);
+        let held = HashMap::from([("g1".to_string(), ())]);
+        assert_eq!(profiles_to_fetch(&groups, &held, false), ["g2"]);
+        assert_eq!(profiles_to_fetch(&groups, &held, true), groups);
     }
 
     #[test]

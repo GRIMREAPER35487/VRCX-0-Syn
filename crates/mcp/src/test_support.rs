@@ -89,7 +89,7 @@ impl McpMutualGraphPort for TestMcpMutualGraphAdapter {
         &self,
         input: MutualGraphFetchStartInput,
     ) -> vrcx_0_application_core::Result<MutualGraphFetchStatus> {
-        self.runtime.start(
+        self.runtime.start_partial(
             input,
             Arc::new(vrcx_0_outbound_adapters::LocalMutualGraphStore::new(
                 Arc::clone(&self.db),
@@ -216,6 +216,8 @@ pub(crate) type AvatarUpdate = (String, Option<String>, Option<String>);
 #[derive(Default)]
 pub(crate) struct TestMcpOwnContent {
     pub(crate) user: Option<serde_json::Value>,
+    /// The profile page; `None` fails the read.
+    pub(crate) profile: Option<serde_json::Value>,
     pub(crate) avatars: Vec<serde_json::Value>,
     pub(crate) worlds: Vec<serde_json::Value>,
     /// Every `update_avatar` call: id, name, description.
@@ -225,6 +227,16 @@ pub(crate) struct TestMcpOwnContent {
 impl crate::McpOwnContentPort for TestMcpOwnContent {
     fn current_user(&self) -> Option<serde_json::Value> {
         self.user.clone()
+    }
+
+    fn my_profile(
+        &self,
+        _user_id: String,
+    ) -> crate::McpFuture<'_, vrcx_0_application_core::Result<serde_json::Value>> {
+        let profile = self.profile.clone().ok_or_else(|| {
+            vrcx_0_application_core::Error::Custom("VRChat returned HTTP 500".into())
+        });
+        Box::pin(async move { profile })
     }
 
     fn my_avatars(
@@ -486,6 +498,16 @@ impl TestMcpFriendLocalDataAdapter {
 }
 
 impl McpFriendLocalDataPort for TestMcpFriendLocalDataAdapter {
+    fn stored_profile_bio(
+        &self,
+        owner_user_id: OwnerId,
+        user_id: &str,
+    ) -> vrcx_0_application_core::Result<Option<String>> {
+        vrcx_0_persistence::profile_bio::profile_bio_get(self.db.as_ref(), &owner_user_id, user_id)
+            .map(|record| record.map(|record| record.bio))
+            .map_err(Into::into)
+    }
+
     fn memo_get_user(
         &self,
         user_id: String,

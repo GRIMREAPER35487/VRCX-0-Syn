@@ -4,7 +4,10 @@ use std::{collections::HashSet, sync::Mutex, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use vrcx_0_application_core::{AuthenticatedMutationContext, Error, Result, RuntimeEventBus};
+use vrcx_0_application_core::{
+    send_batch_request, AuthenticatedMutationContext, BatchSend, Error, Result, RuntimeEventBus,
+    RATE_LIMITED_STOP_MESSAGE,
+};
 use vrcx_0_core::OwnerId;
 
 use crate::remote::VrchatRequestPort;
@@ -253,25 +256,41 @@ async fn run_group_membership_batch_with_actions(
         }
 
         actions.wait_for_remote_slot().await;
-        let operation = match prepared.action {
-            GroupMembershipBatchAction::Leave => GroupMembershipOperation::Leave { group_id },
-            GroupMembershipBatchAction::SetVisibility { visibility } => {
-                GroupMembershipOperation::SetVisibility {
-                    group_id,
-                    user_id: actions.current_user_id(),
-                    visibility,
-                }
-            }
-        };
-        match actions.execute(operation).await {
-            Ok(outcome) => {
+        let sent = send_batch_request(
+            || !actions.scope_matches(),
+            || {
+                actions.execute(match prepared.action {
+                    GroupMembershipBatchAction::Leave => {
+                        GroupMembershipOperation::Leave { group_id }
+                    }
+                    GroupMembershipBatchAction::SetVisibility { visibility } => {
+                        GroupMembershipOperation::SetVisibility {
+                            group_id,
+                            user_id: actions.current_user_id(),
+                            visibility,
+                        }
+                    }
+                })
+            },
+        )
+        .await;
+        match sent {
+            BatchSend::Answered(Ok(outcome)) => {
                 items[index] = applied(group_id);
                 if outcome == RemoteMutationOutcome::AppliedScopeChanged {
                     stop_after = Some((index + 1, GATE.scope_changed_message()));
                 }
             }
-            Err(error) => {
+            BatchSend::Answered(Err(error)) => {
                 items[index] = failed(group_id, error.to_string());
+            }
+            BatchSend::RateLimited(error) => {
+                items[index] = failed(group_id, error.to_string());
+                stop_after = Some((index + 1, RATE_LIMITED_STOP_MESSAGE.into()));
+            }
+            BatchSend::Stopped => {
+                stop_after = Some((index, GATE.scope_changed_message()));
+                break;
             }
         }
 

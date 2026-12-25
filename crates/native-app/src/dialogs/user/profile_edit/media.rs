@@ -31,6 +31,7 @@ use crate::gallery::model::{
     is_vrc_plus, latest_file_url, profile_media_file_url, profile_media_update,
     usable_without_vrc_plus, ProfileField,
 };
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 const AVATAR_PENDING_KEY: &str = "avatar";
@@ -47,6 +48,11 @@ pub(super) struct MediaPicker {
     color: Entity<InputState>,
     /// `showColorEditor`.
     show_color_editor: bool,
+    /// The saved banner colour the field and editor were last set from.
+    saved_color: String,
+    /// Images uploaded or deleted elsewhere.
+    gallery_seen: Seen,
+    request: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -66,7 +72,11 @@ impl MediaPicker {
         };
         let color = input_state("#rrggbb", &initial, window, cx);
         let subs = vec![
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            // The profile can arrive after the tab is built.
+            cx.observe_in(&session, window, |this, _, window, cx| {
+                this.follow_saved(window, cx);
+                cx.notify();
+            }),
             cx.observe(&color, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
@@ -77,10 +87,29 @@ impl MediaPicker {
             pending: String::new(),
             color,
             show_color_editor: !selection.color.is_empty(),
+            saved_color: selection.color,
+            gallery_seen: Seen::new(Topic::Gallery),
+            request: 0,
             _subs: subs,
         };
         this.load(cx);
         this
+    }
+
+    /// Takes a changed saved banner colour; other session changes keep what
+    /// is typed.
+    fn follow_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = current_selection(self.banner(), &self.session.read(cx).current_user);
+        if selection.color == self.saved_color {
+            return;
+        }
+        self.saved_color = selection.color;
+        self.show_color_editor = !self.saved_color.is_empty();
+        if self.show_color_editor {
+            let color = self.saved_color.clone();
+            self.color
+                .update(cx, |s, cx| s.set_value(color, window, cx));
+        }
     }
 
     fn banner(&self) -> bool {
@@ -98,6 +127,8 @@ impl MediaPicker {
         } else {
             (MediaFileTag::Icon, "icon")
         };
+        self.request += 1;
+        let request = self.request;
         cx.spawn(async move |this, cx| {
             let result = parts::call(Some(backend), move |h| async move {
                 let response = h
@@ -113,6 +144,9 @@ impl MediaPicker {
             })
             .await;
             let _ = this.update(cx, |d, cx| {
+                if d.request != request {
+                    return;
+                }
                 d.loading = false;
                 match result {
                     Ok(Value::Array(files)) => d.files = files.into_iter().rev().collect(),
@@ -194,6 +228,9 @@ impl MediaPicker {
 
 impl Render for MediaPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.gallery_seen.changed() {
+            self.load(cx);
+        }
         let p = theme(cx).palette().clone();
         let this = cx.entity();
         let banner = self.banner();

@@ -1,15 +1,9 @@
 //! The stage: the laid-out scene, its camera (pan and zoom), the hover and
-//! selection transitions, hit testing, label choice and the paint of
-//! edges and nodes (`mutualFriendsSigmaGraph.ts`'s reducers and sigma's
-//! renderer).
+//! selection transitions, hit testing, the look of the nodes and label
+//! choice (`mutualFriendsSigmaGraph.ts`'s reducers and sigma's renderer).
 
 use std::collections::HashMap;
 use std::time::Instant;
-
-use gpui::{
-    quad, size, Background, BorderStyle, Bounds, Corners, Edges, PathBuilder, Pixels, Point, Window,
-};
-use vrcx_0_native_kit::scale::{css, px};
 
 use super::community::{fade, hsla, mix, Assignment, GraphTheme, Rgba};
 use super::label_placement::LabelSide;
@@ -26,15 +20,10 @@ pub const LABEL_DENSITY: f64 = 0.7;
 /// `LABEL_FONT_SIZE` and `LABEL_MARGIN`.
 pub const LABEL_FONT: f32 = 14.;
 pub const LABEL_MARGIN: f64 = 5.;
-const NODE_RING_SIZE: f64 = 0.1;
 const HOVER_IMAGE_NODE_SIZE: f64 = 12.;
 const SELECTED_SIZE_SCALE: f64 = 0.35;
 const HOVER_SIZE_SCALE: f64 = 0.55;
 const NODE_DIM_STRENGTH: f32 = 0.9;
-const EDGE_DIM_STRENGTH: f32 = 0.85;
-const INTRA_EDGE_SIZE: f32 = 0.4;
-const CROSS_EDGE_SIZE: f32 = 0.75;
-const INTRA_EDGE_MUTE_STRENGTH: f32 = 0.82;
 /// `HOVER_ENTER_DURATION`, `HOVER_LEAVE_DURATION`, `SELECTION_DURATION` (ms).
 pub const HOVER_ENTER_MS: f32 = 140.;
 pub const HOVER_LEAVE_MS: f32 = 110.;
@@ -67,11 +56,12 @@ pub struct Scene {
 impl Scene {
     /// `buildSigmaGraph` for a graph whose base positions are known.
     pub fn new(
-        graph: Graph,
+        mut graph: Graph,
         assignment: &Assignment,
         base_positions: Vec<(f64, f64)>,
         settings: &LayoutSettings,
     ) -> Self {
+        shuffle(&mut graph.links);
         let community: Vec<i64> = graph
             .nodes
             .iter()
@@ -156,9 +146,30 @@ impl Scene {
         };
     }
 
+    /// Whether the links of `other` are drawn the same.
+    pub fn same_links(&self, other: &Self) -> bool {
+        self.bounds == other.bounds
+            && self.positions == other.positions
+            && self.sizes == other.sizes
+            && self.cross == other.cross
+            && self.graph.links == other.graph.links
+    }
+
     /// The community colour of node `i`.
     pub fn base_color(&self, i: usize, theme: &GraphTheme) -> Rgba {
         theme.community_color(self.community[i], self.named[i])
+    }
+}
+
+/// Mixes `items`, always the same way: the first of them, however many are
+/// taken, are then a fair sample.
+fn shuffle<T>(items: &mut [T]) {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    for i in (1..items.len()).rev() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        items.swap(i, (state % (i as u64 + 1)) as usize);
     }
 }
 
@@ -341,7 +352,7 @@ pub fn hit_test(
 // ------------------------------------------------------------------ Frame
 
 /// What a frame is drawn from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub camera: Camera,
     pub hovered: Option<usize>,
@@ -421,160 +432,6 @@ pub fn lit_set(scene: &Scene, hovered: Option<usize>) -> Vec<bool> {
         }
     }
     lit
-}
-
-/// An edge's colour class: `(cross, incident)`.
-fn edge_color(theme: &GraphTheme, frame: &Frame, cross: bool, incident: bool) -> Rgba {
-    let base = if cross { theme.edge_cross } else { theme.edge };
-    let resting = if frame.cross_only && !cross {
-        mix(base, theme.background, INTRA_EDGE_MUTE_STRENGTH)
-    } else {
-        base
-    };
-    if frame.dim == 0. {
-        return resting;
-    }
-    if incident {
-        mix(base, theme.edge_active, frame.dim)
-    } else {
-        mix(resting, theme.background, frame.dim * EDGE_DIM_STRENGTH)
-    }
-}
-
-fn point_of(origin: Point<Pixels>, x: f64, y: f64) -> Point<Pixels> {
-    Point::new(origin.x + px(x as f32), origin.y + px(y as f32))
-}
-
-/// Paints the background, the edges (by colour class, hovered links last)
-/// and the nodes (low z first).
-pub fn paint_stage(
-    scene: &Scene,
-    frame: &Frame,
-    theme: &GraphTheme,
-    curvature: f64,
-    has_image: &dyn Fn(usize) -> bool,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-) {
-    window.paint_quad(quad(
-        bounds,
-        Corners::all(px(0.)),
-        Background::from(hsla(theme.background)),
-        Edges::all(px(0.)),
-        hsla(theme.background),
-        BorderStyle::default(),
-    ));
-    if scene.graph.nodes.is_empty() {
-        return;
-    }
-    let (w, h) = (
-        f64::from(css(bounds.size.width)),
-        f64::from(css(bounds.size.height)),
-    );
-    let projection = frame.camera.projection(scene.bounds, w, h);
-    let screen: Vec<(f64, f64)> = scene
-        .positions
-        .iter()
-        .map(|p| projection.project(*p))
-        .collect();
-    let origin = bounds.origin;
-    let lit = lit_set(scene, frame.hovered);
-
-    // Edges: three layers (z 0 intra, 1 cross, 2 incident), each drawn per
-    // colour class in one path.
-    let mut layers: [Vec<usize>; 3] = Default::default();
-    for (e, (s, t)) in scene.graph.links.iter().enumerate() {
-        let incident = frame.hovered.is_some_and(|hv| hv == *s || hv == *t) && frame.dim > 0.;
-        let z = if incident {
-            2
-        } else {
-            usize::from(scene.cross[e])
-        };
-        let (a, b) = (screen[*s], screen[*t]);
-        // Off the stage on one side: skipped.
-        if (a.0 < 0. && b.0 < 0.)
-            || (a.1 < 0. && b.1 < 0.)
-            || (a.0 > w && b.0 > w)
-            || (a.1 > h && b.1 > h)
-        {
-            continue;
-        }
-        layers[z].push(e);
-    }
-    for layer in &layers {
-        // Group by (cross, incident) to share a colour.
-        for (cross, incident) in [(false, false), (true, false), (false, true), (true, true)] {
-            let mut path = PathBuilder::stroke(px(if cross {
-                CROSS_EDGE_SIZE
-            } else {
-                INTRA_EDGE_SIZE
-            }));
-            let mut any = false;
-            for e in layer {
-                let (s, t) = scene.graph.links[*e];
-                let is_incident =
-                    frame.hovered.is_some_and(|hv| hv == s || hv == t) && frame.dim > 0.;
-                if scene.cross[*e] != cross || is_incident != incident {
-                    continue;
-                }
-                let (a, b) = (screen[s], screen[t]);
-                path.move_to(point_of(origin, a.0, a.1));
-                if curvature > 0. {
-                    // `pathCurved`: the control point stands off the middle
-                    // of the link by `curvature` of its length.
-                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                    let control = (
-                        (a.0 + b.0) / 2. + dy * curvature,
-                        (a.1 + b.1) / 2. - dx * curvature,
-                    );
-                    path.curve_to(
-                        point_of(origin, b.0, b.1),
-                        point_of(origin, control.0, control.1),
-                    );
-                } else {
-                    path.line_to(point_of(origin, b.0, b.1));
-                }
-                any = true;
-            }
-            if !any {
-                continue;
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, hsla(edge_color(theme, frame, cross, incident)));
-            }
-        }
-    }
-
-    // Nodes, by z.
-    let mut looks: Vec<(usize, NodeLook)> = (0..scene.graph.nodes.len())
-        .map(|i| (i, node_look(scene, frame, theme, &lit, i, has_image(i))))
-        .collect();
-    looks.sort_by_key(|(_, look)| look.z);
-    for (i, look) in looks {
-        let (x, y) = screen[i];
-        let r = look.radius;
-        if x + r < 0. || y + r < 0. || x - r > w || y - r > h {
-            continue;
-        }
-        let hollow = scene.hollow[i];
-        let ring = if hollow {
-            r * (NODE_RING_SIZE + 0.24)
-        } else {
-            r * NODE_RING_SIZE
-        };
-        let node_bounds = Bounds::new(
-            point_of(origin, x - r, y - r),
-            size(px((r * 2.) as f32), px((r * 2.) as f32)),
-        );
-        window.paint_quad(quad(
-            node_bounds,
-            Corners::all(px(r as f32)),
-            Background::from(hsla(look.fill)),
-            Edges::all(px(ring as f32)),
-            hsla(look.border),
-            BorderStyle::default(),
-        ));
-    }
 }
 
 // ------------------------------------------------------------------- Labels
@@ -887,6 +744,28 @@ mod tests {
             None,
         );
         assert!(labels.iter().any(|l| l.node == 2));
+    }
+
+    #[test]
+    fn the_same_graph_draws_the_same_links_under_new_names() {
+        let graph = |label: &str| Graph {
+            nodes: vec![node("a", 3), node("b", 2), node("c", 2), node(label, 1)],
+            links: vec![(0, 1), (0, 2), (1, 2), (0, 3)],
+        };
+        let positions = vec![(0., 0.), (100., 0.), (-100., 50.), (30., 30.)];
+        let scene = |label: &str| {
+            let graph = graph(label);
+            let assignment = assign(&graph, 9);
+            Scene::new(graph, &assignment, positions.clone(), &LAYOUT_DEFAULTS)
+        };
+        let first = scene("d");
+        assert!(first.same_links(&scene("e")));
+        let mut links = first.graph.links.clone();
+        links.sort_unstable();
+        assert_eq!(links, vec![(0, 1), (0, 2), (0, 3), (1, 2)]);
+        let mut moved = scene("d");
+        moved.positions[1].0 += 1.;
+        assert!(!first.same_links(&moved));
     }
 
     #[test]

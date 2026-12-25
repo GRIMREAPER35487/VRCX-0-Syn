@@ -358,7 +358,7 @@ async fn probe_group_member(
     match execute_vrchat_api(deps, request).await {
         Ok(response) if (200..=299).contains(&response.status) => MembershipProbe {
             group,
-            member: Some(response.json),
+            member: Some(response.json).filter(is_member_record),
             failed: false,
         },
         Ok(response) if response.status == 404 => MembershipProbe {
@@ -372,6 +372,11 @@ async fn probe_group_member(
             failed: true,
         },
     }
+}
+
+/// A 2xx member lookup for a non-member may carry `null` or an empty body.
+fn is_member_record(member: &Value) -> bool {
+    !object_scalar_text(member, &["userId", "id"]).is_empty()
 }
 
 async fn execute_vrchat_json_request(
@@ -681,6 +686,14 @@ mod tests {
             groups_for_permission(&groups, &permissions, BAN_PERMISSION, "usr_target").len(),
             1
         );
+    }
+
+    #[test]
+    fn an_empty_member_lookup_is_not_a_member() {
+        for body in [Value::Null, json!({}), json!(""), json!({ "userId": "" })] {
+            assert!(!is_member_record(&body), "{body}");
+        }
+        assert!(is_member_record(&json!({ "userId": "usr_1" })));
     }
 
     #[test]

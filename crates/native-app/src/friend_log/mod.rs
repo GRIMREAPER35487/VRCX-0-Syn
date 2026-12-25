@@ -29,8 +29,8 @@ use vrcx_0_contracts::friend_log::{
 };
 use vrcx_0_native_kit::components::{spinner, Button, ButtonVariant};
 use vrcx_0_native_kit::data_table::{
-    log_filter_entries, table_column_visibility_menu, Column, DataTable, DataTableState,
-    LogFilterCommands, LogFilterTarget,
+    log_filter_entries, table_column_visibility_menu, Column, ColumnLabel, DataTable,
+    DataTableState, LogFilterCommands, LogFilterTarget,
 };
 use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::i18n::{t, t_count};
@@ -38,8 +38,8 @@ use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuItem};
 use vrcx_0_native_kit::page::{
     loading_state, on_search_commit, page_body, page_scaffold, page_toolbar, page_toolbar_row,
-    toolbar_actions, toolbar_filter_menu, toolbar_refresh_button, toolbar_search_state,
-    toolbar_status, toolbar_views, ToolbarFilterChips, ToolbarSearch,
+    toolbar_actions, toolbar_filter_menu, toolbar_refresh_button, toolbar_status, toolbar_views,
+    ToolbarFilterChips, ToolbarSearch,
 };
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
@@ -48,9 +48,9 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use self::cells::{delete_action, type_indicator, type_label, user_cell, Shared};
 use self::logic::{
-    append_older, compare_dates, excluded_types, iso_range, name_candidate, ordered_rows,
-    parse_type_filters, FriendLogRow, DEFAULT_PAGE_SIZES, FRIEND_LOG_TYPES, FRIEND_LOG_TYPE_GROUPS,
-    HISTORY_PAGE_SIZE, UNKNOWN_NAME,
+    account_switched, append_older, compare_dates, excluded_types, iso_range, name_candidate,
+    ordered_rows, parse_type_filters, FriendLogRow, DEFAULT_PAGE_SIZES, FRIEND_LOG_TYPES,
+    FRIEND_LOG_TYPE_GROUPS, HISTORY_PAGE_SIZE, UNKNOWN_NAME,
 };
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs;
@@ -96,6 +96,10 @@ pub struct FriendLogPage {
     hydrating: bool,
     selected_types: Vec<String>,
     target: Option<(String, String)>,
+    /// The last signed-in user: the user filter, search and dates are theirs.
+    filter_user: String,
+    /// The search field is emptied on the next frame (it needs the window).
+    clear_search_field: bool,
     /// `searchQuery`, committed with Enter.
     query: String,
     date_from: String,
@@ -139,8 +143,8 @@ pub struct FriendLogPage {
 
 impl FriendLogPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = toolbar_search_state(
-            Some(t("view.friend_log.search_placeholder", cx).as_ref()),
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "view.friend_log.search_placeholder",
             window,
             cx,
         );
@@ -175,6 +179,8 @@ impl FriendLogPage {
             hydrating: false,
             selected_types: Vec::new(),
             target: None,
+            filter_user: String::new(),
+            clear_search_field: false,
             query: String::new(),
             date_from: String::new(),
             date_to: String::new(),
@@ -231,7 +237,7 @@ impl FriendLogPage {
             // here and was clipped at 120.
             Column::new(
                 "created_at",
-                t("table.friendLog.date", cx),
+                ColumnLabel::Key("table.friendLog.date"),
                 140.,
                 |r: &FriendLogRow| SharedString::from(r.created_at.clone()),
             )
@@ -239,14 +245,14 @@ impl FriendLogPage {
             .cell(|row, _, _, _| date_cell(row)),
             Column::new(
                 "type",
-                t("table.friendLog.type", cx),
+                ColumnLabel::Key("table.friendLog.type"),
                 160.,
                 |r: &FriendLogRow| SharedString::from(r.kind.clone()),
             )
             .cell(|row, _, _, cx| type_indicator(&row.kind, cx)),
             Column::new(
                 "displayName",
-                t("table.friendLog.user", cx),
+                ColumnLabel::Key("table.friendLog.user"),
                 260.,
                 |r: &FriendLogRow| SharedString::from(r.shown_name().to_string()),
             )
@@ -257,7 +263,7 @@ impl FriendLogPage {
             .cell(|row, _, _, cx| user_cell(format!("fl-c-{}", row.key("")), row, cx)),
             Column::new(
                 "action",
-                t("table.friendLog.action", cx),
+                ColumnLabel::Key("table.friendLog.action"),
                 80.,
                 |_: &FriendLogRow| SharedString::default(),
             )
@@ -326,6 +332,7 @@ impl FriendLogPage {
             self.read_saved_state(cx);
             return;
         }
+        self.watch_account(cx);
         let roster_changed = self.watch_roster(cx);
         if self.loaded_key.as_deref() != Some(self.query_key(cx).as_str()) {
             self.load(true, cx);
@@ -334,6 +341,23 @@ impl FriendLogPage {
             self.rebuild(cx);
         }
         cx.notify();
+    }
+
+    /// Another account: its predecessor's user filter, search and date range
+    /// are dropped. The saved type filters stay.
+    fn watch_account(&mut self, cx: &App) {
+        let (user, _) = self.user_and_endpoint(cx);
+        if user.is_empty() {
+            return;
+        }
+        if account_switched(&self.filter_user, &user) {
+            self.target = None;
+            self.query.clear();
+            self.date_from.clear();
+            self.date_to.clear();
+            self.clear_search_field = true;
+        }
+        self.filter_user = user;
     }
 
     /// `useFriendLogStore.revision`: the roster's friends, names or trust
@@ -848,10 +872,12 @@ impl FriendLogPage {
                 if page.name_request.as_ref().map(|r| r.id.as_str()) != Some(id.as_str()) {
                     return;
                 }
+                // Settled either way: after a failure the next rebuild asks
+                // again.
+                page.name_request = None;
                 let Some(Ok(found)) = result else {
                     return;
                 };
-                page.name_request = None;
                 page.attempted.extend(asked.iter().cloned());
                 for (user_id, name) in found {
                     if asked.contains(&user_id) {
@@ -1209,7 +1235,7 @@ impl FriendLogPage {
             let Some(row) = ordered.borrow().get(ix).cloned() else {
                 return div().into_any_element();
             };
-            let p = theme(cx).palette().clone();
+            let p = theme(cx).palette();
             let muted = p.get("muted-foreground");
             let owner = shared.owner.borrow().clone();
             let key = row.key(&owner);
@@ -1252,12 +1278,11 @@ impl FriendLogPage {
                 });
             }
             // `LogFilterContextMenu` on the row.
-            let target = filter_target(&row, cx);
             let cmds = commands.clone();
             ContextMenu::deferred(
                 SharedString::from(format!("fl-menu-{key}")),
                 line,
-                move |_, cx| log_filter_entries(&target, &cmds, cx),
+                move |_, cx| log_filter_entries(&filter_target(&row, cx), &cmds, cx),
             )
             .width(224.)
             .into_any_element()
@@ -1376,7 +1401,10 @@ impl FriendLogPage {
 }
 
 impl Render for FriendLogPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.clear_search_field) {
+            self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        }
         // The other friend log view wrote the saved types or layout.
         if self.hydrated && self.saved_seen.changed() {
             self.read_saved_state(cx);

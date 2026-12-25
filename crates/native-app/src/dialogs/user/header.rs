@@ -1325,7 +1325,7 @@ fn title_row(
     let session = d.session.clone();
     let profile = d.profile.as_ref();
     let presence = d.presence(cx);
-    let status = s(profile, "status").to_string();
+    let status = d.live_status(cx).0.to_string();
     let state_text = t(status_state_key(presence.kind, &status), cx);
     let dot = status_dot(&presence, &status, &p);
     let title = d.profile_title();
@@ -1871,7 +1871,7 @@ pub(super) fn header(
     if let Some(badges) = media_badges(d, this, cx) {
         card = card.child(separator(cx)).child(badges);
     }
-    let status = s(profile, "statusDescription").to_string();
+    let status = d.live_status(cx).1.to_string();
     if !status.is_empty() {
         card = card.child(separator(cx)).child(
             div()

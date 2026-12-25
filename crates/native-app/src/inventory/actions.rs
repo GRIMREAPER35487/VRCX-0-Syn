@@ -22,7 +22,7 @@ use super::InventoryPage;
 use crate::entity::actions::{error_text, toast};
 use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
-use crate::gallery::model::file_id;
+use crate::gallery::model::{file_id, ListReply};
 
 /// `VRCHAT_API_DEFAULT_PAGE_SIZE`.
 const PAGE_SIZE: i32 = 100;
@@ -30,6 +30,13 @@ const PAGE_SIZE: i32 = 100;
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 /// `CHECK_INTERVAL_MS`.
 const CHECK_INTERVAL: Duration = Duration::from_secs(3 * 60 * 60);
+
+/// Empties a decoration slot of the current user.
+fn clear_slot(user: &mut Value, slot: &str) {
+    if let Some(user) = user.as_object_mut() {
+        user.insert(slot.to_string(), Value::String(String::new()));
+    }
+}
 
 impl InventoryPage {
     /// A new sign-in: the lists start over and the active tab loads
@@ -60,6 +67,8 @@ impl InventoryPage {
             return;
         };
         let key = scope_key(category, def);
+        self.visit.mark();
+        let request = self.requests.entry(key.clone()).or_default().begin();
         self.loading.insert(key.clone());
         cx.notify();
         cx.spawn(async move |this, cx| {
@@ -108,6 +117,14 @@ impl InventoryPage {
                 if !page.is_current(&target, cx) {
                     return;
                 }
+                let reply = page.requests.entry(key.clone()).or_default().reply(request);
+                if reply == ListReply::Superseded {
+                    return;
+                }
+                if reply == ListReply::Outdated {
+                    page.refresh_scope(category, tab, cx);
+                    return;
+                }
                 page.loading.remove(&key);
                 match result {
                     Ok(rows) => {
@@ -126,6 +143,10 @@ impl InventoryPage {
 
     /// The rows of a scope without the file.
     fn remove_file_row(&mut self, scope: &str, id: &str) {
+        self.requests
+            .entry(scope.to_string())
+            .or_default()
+            .rows_changed();
         if let Some(rows) = self.rows.get_mut(scope) {
             Rc::make_mut(rows).retain(|row| file_id(row) != id);
         }
@@ -198,6 +219,9 @@ impl InventoryPage {
                 if page.mutating == key {
                     page.mutating.clear();
                 }
+                if result.is_ok() {
+                    page.changed_here(true, cx);
+                }
                 if page.is_current(&target, cx) {
                     match result {
                         Ok(()) => {
@@ -264,6 +288,9 @@ impl InventoryPage {
                 if page.mutating == key {
                     page.mutating.clear();
                 }
+                if result.is_ok() {
+                    page.changed_here(false, cx);
+                }
                 if page.is_current(&target, cx) {
                     match result {
                         Ok(()) => {
@@ -324,6 +351,9 @@ impl InventoryPage {
                 if page.mutating == key {
                     page.mutating.clear();
                 }
+                if result.is_ok() {
+                    page.changed_here(false, cx);
+                }
                 if page.is_current(&target, cx) {
                     match result {
                         Ok(()) => {
@@ -372,6 +402,7 @@ impl InventoryPage {
         self.mutating = key.clone();
         cx.notify();
         let unequip = mutation.action == DecorationAction::Unequip;
+        let slot = mutation.equip_slot.as_str();
         cx.spawn(async move |this, cx| {
             let result: Result<(), String> = backend
                 .call_async(move |h| async move {
@@ -390,6 +421,17 @@ impl InventoryPage {
                 .unwrap_or_else(|| Err(String::new()));
             let succeeded = result.is_ok();
             let _ = this.update(cx, |page, cx| {
+                if succeeded {
+                    page.changed_here(false, cx);
+                }
+                // The session's decoration fields come from the profile
+                // endpoint, which leaves an empty slot out.
+                if succeeded && unequip && page.is_current(&target, cx) {
+                    page.session.update(cx, |s, cx| {
+                        clear_slot(&mut s.current_user, slot);
+                        cx.notify();
+                    });
+                }
                 if !page.is_current(&target, cx) {
                     return;
                 }
@@ -494,6 +536,9 @@ impl InventoryPage {
                 if page.mutating == key {
                     page.mutating.clear();
                 }
+                if result.is_ok() {
+                    page.changed_here(false, cx);
+                }
                 if page.is_current(&target, cx) {
                     match result {
                         Ok(()) => {
@@ -582,5 +627,21 @@ impl InventoryPage {
             }
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_unequipped_slot_is_emptied() {
+        let mut user = serde_json::json!({ "iconFrame": "old", "profileEffect": "kept" });
+        clear_slot(&mut user, "iconFrame");
+        assert_eq!(user["iconFrame"], "");
+        assert_eq!(user["profileEffect"], "kept");
+        let mut signed_out = Value::Null;
+        clear_slot(&mut signed_out, "iconFrame");
+        assert!(signed_out.is_null());
     }
 }

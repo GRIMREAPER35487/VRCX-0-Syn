@@ -9,12 +9,12 @@ use std::time::Duration;
 
 use gpui::{Context, Window};
 use vrcx_0_contracts::friend_log::FriendLogHistoryQueryInput;
-use vrcx_0_core::screenshots::{ScreenshotFacet, ScreenshotFilter, ScreenshotLibraryImage};
+use vrcx_0_core::screenshots::{ScreenshotFilter, ScreenshotLibraryImage};
 use vrcx_0_native_kit::i18n::{t, t_with};
 
+use super::gallery::{albums_changed, AlbumSection};
 use super::values::{
-    self, resolve_gallery_folder, sort_grid_images, FAVORITES_FOLDER, PEOPLE_FOLDER,
-    TIMELINE_FOLDER,
+    self, resolve_gallery_folder, sort_grid_images, FAVORITES_FOLDER, TIMELINE_FOLDER,
 };
 use super::ScreenshotMetadataPage;
 use crate::entity::modal::{confirm, Confirm};
@@ -118,6 +118,16 @@ impl ScreenshotMetadataPage {
                 page.load_facets(cx);
                 // `lastScanAt` changed: the folders' state again.
                 page.reload_external_directories(cx);
+                let found = page
+                    .scan_status
+                    .as_ref()
+                    .is_some_and(|s| s.changed > 0 || s.deleted > 0);
+                if found {
+                    // The open search may match the new photos.
+                    let scope = page.scope.clone();
+                    page.run_search_with(scope, true, cx);
+                    page.changed_here(cx);
+                }
             });
         }));
     }
@@ -181,6 +191,10 @@ impl ScreenshotMetadataPage {
 
     /// `selectGalleryFolder`.
     pub(super) fn select_folder(&mut self, folder: &str, cx: &mut Context<Self>) {
+        if folder == values::PEOPLE_FOLDER {
+            // Opening the album reads the former friends again.
+            self.unfriended_key = None;
+        }
         if folder == self.selected_folder {
             return;
         }
@@ -236,12 +250,16 @@ impl ScreenshotMetadataPage {
                         page.images_key.clear();
                         let message = gallery_load_error(error, cx);
                         page.images_error = message.clone();
-                        page.gallery_images.clear();
+                        // A failed reload of the same folder keeps its images.
+                        if page.gallery_images_folder != requested {
+                            page.gallery_images.clear();
+                        }
                         Self::error_toast(message, cx);
                     }
                 }
                 page.gallery_images_folder = requested;
                 page.rebuild_browse();
+                page.sync_viewer(cx);
                 cx.notify();
             },
         );
@@ -300,6 +318,7 @@ impl ScreenshotMetadataPage {
                         page.favorite_paths = Rc::new(favorites.paths.into_iter().collect());
                         page.favorites_missing = favorites.missing_count;
                         page.rebuild_browse();
+                        page.sync_viewer(cx);
                     }
                     Err(error) => Self::error_toast(error, cx),
                 }
@@ -335,8 +354,15 @@ impl ScreenshotMetadataPage {
             },
             move |page, result, cx| {
                 match result {
-                    Ok(()) if favorite => page.reload_favorites(cx),
-                    Ok(()) => page.forget_favorite_paths(&[path]),
+                    Ok(()) => {
+                        if favorite {
+                            page.reload_favorites(cx);
+                        } else {
+                            page.forget_favorite_paths(&[path]);
+                            page.sync_viewer(cx);
+                        }
+                        page.changed_here(cx);
+                    }
                     Err(error) => Self::error_toast(error, cx),
                 }
                 cx.notify();
@@ -381,7 +407,10 @@ impl ScreenshotMetadataPage {
                         },
                         |page, result, cx| {
                             match result {
-                                Ok(_) => page.reload_favorites(cx),
+                                Ok(_) => {
+                                    page.reload_favorites(cx);
+                                    page.changed_here(cx);
+                                }
                                 Err(error) => Self::error_toast(error, cx),
                             }
                             cx.notify();
@@ -413,18 +442,31 @@ impl ScreenshotMetadataPage {
                 if let Some(worlds) = worlds {
                     page.world_facets = worlds;
                 }
+                // The search box's choices follow.
+                page.combo_synced = None;
+                albums_changed();
                 cx.notify();
             },
         );
     }
 
     /// The Unfriend rows of the friend log (`useScreenshotPeopleSections`).
+    /// Read again for another account, when the friends changed and when
+    /// friend log rows were deleted.
     pub(super) fn load_unfriended(&mut self, cx: &mut Context<Self>) {
-        let user = self.session.read(cx).user_id.to_string();
-        if user.is_empty() || self.unfriended_requested {
+        let (user, friends) = {
+            let session = self.session.read(cx);
+            (session.user_id.to_string(), session.roster.friends.len())
+        };
+        let key = (user.clone(), friends);
+        let log_changed = self.friend_log_seen.changed();
+        if user.is_empty() || (!log_changed && self.unfriended_key.as_ref() == Some(&key)) {
             return;
         }
-        self.unfriended_requested = true;
+        self.unfriended_key = Some(key);
+        self.unfriended_request += 1;
+        let request = self.unfriended_request;
+        let owner = user.clone();
         self.run(
             cx,
             move |h| {
@@ -436,25 +478,34 @@ impl ScreenshotMetadataPage {
                     })
                     .unwrap_or_default()
             },
-            |page, rows, cx| {
+            move |page, rows, cx| {
+                if page.unfriended_request != request {
+                    return;
+                }
                 page.unfriended = rows.into_iter().map(|r| r.user_id).collect();
+                page.unfriended_owner = owner;
+                albums_changed();
                 cx.notify();
             },
         );
     }
 
-    /// `useScreenshotPeopleSections`: friends, former friends and others.
-    pub(super) fn people_sections(&self, cx: &gpui::App) -> Vec<(String, Vec<ScreenshotFacet>)> {
-        if self.selected_folder != PEOPLE_FOLDER {
-            return Vec::new();
-        }
+    /// `useScreenshotPeopleSections`: friends, former friends and others, as
+    /// indices into `people_facets`.
+    pub(super) fn people_sections(&self, cx: &gpui::App) -> Vec<AlbumSection> {
         let session = self.session.read(cx);
-        let friends: HashSet<String> = session.roster.friends.keys().cloned().collect();
+        // Never another account's former friends.
+        let none = HashSet::new();
+        let unfriended = if self.unfriended_owner.as_str() == session.user_id.as_ref() {
+            &self.unfriended
+        } else {
+            &none
+        };
         let [friend, former, others] = values::group_people(
             &self.people_facets,
             session.user_id.as_ref(),
-            &friends,
-            &self.unfriended,
+            |id| session.roster.friends.contains_key(id),
+            unfriended,
         );
         [
             ("dialog.screenshot_metadata.people_section_friends", friend),
@@ -466,7 +517,10 @@ impl ScreenshotMetadataPage {
         ]
         .into_iter()
         .filter(|(_, items)| !items.is_empty())
-        .map(|(key, items)| (t(key, cx).to_string(), items))
+        .map(|(key, items)| AlbumSection {
+            label: t(key, cx),
+            items,
+        })
         .collect()
     }
 }

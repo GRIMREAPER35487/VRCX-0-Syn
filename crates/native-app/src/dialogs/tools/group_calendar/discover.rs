@@ -34,7 +34,7 @@ pub(super) struct Discover {
     /// `follows_descending` rather than `startTime_ascending`.
     by_follows: bool,
     linked_only: bool,
-    events: Vec<Value>,
+    pub(super) events: Vec<Value>,
     next_cursor: String,
     loading: bool,
     request: u64,

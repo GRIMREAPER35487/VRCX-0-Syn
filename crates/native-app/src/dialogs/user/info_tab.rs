@@ -445,6 +445,7 @@ fn presence_section(
     let session = d.session.clone();
     let endpoint = session.read(cx).endpoint.clone();
     let place = Place::parse(&location);
+    let here = super::location_panel::here(d, &location, cx);
     let profile = d.profile.as_ref();
     let world_title = first_set([
         s(profile, "worldName"),
@@ -490,18 +491,7 @@ fn presence_section(
         };
         let players = crate::entity::instance::user_count(instance.as_ref());
         let capacity = crate::entity::instance::capacity(instance.as_ref());
-        let friend_count = session
-            .read(cx)
-            .roster
-            .friends
-            .values()
-            .filter(|f| {
-                f.presence
-                    .location
-                    .as_ref()
-                    .is_some_and(|l| l.tag == location)
-            })
-            .count();
+        let friend_count = here.friend_count;
         let refresh_this = this.clone();
         // DELIBERATE divergence from the TSX `UserDialogPresenceSection`: the
         // count / friends / tag summary gets its own row between the world
@@ -638,7 +628,9 @@ fn presence_section(
                 .into_any_element(),
         );
     }
-    children.extend(super::location_panel::users_list(d, &location, window, cx));
+    children.extend(super::location_panel::users_list(
+        d, &here, &location, window, cx,
+    ));
     Some(info_panel(
         t("dialog.user.info.current_status", cx),
         None,

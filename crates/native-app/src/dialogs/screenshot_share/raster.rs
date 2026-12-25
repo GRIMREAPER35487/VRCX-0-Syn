@@ -8,7 +8,8 @@
 //! and Cyrillic, then the system's CJK and symbol fonts for the rest, as
 //! the TSX's font stack falls back) and fills them with an exact-area
 //! coverage rasteriser. Text is drawn one code point at a time, without
-//! shaping or kerning.
+//! shaping or kerning; runs that need either shaping or right-to-left order
+//! go to [`super::shaping`].
 
 use std::sync::OnceLock;
 
@@ -20,6 +21,7 @@ use super::caption::{
     self, PrintContent, PrintFont, PrintIcon, PrintOp, PrintOptions, PrintText, HEIGHT,
     ICON_HEIGHT, WIDTH,
 };
+use super::shaping;
 use vrcx_0_core::screenshots::ScreenshotShareFacts;
 
 const ICON_COLOR: [u8; 3] = [0x56, 0x56, 0x56];
@@ -487,7 +489,11 @@ fn run(text: &str, font: PrintFont) -> (Vec<(&'static TtFont, u16, f32)>, f32) {
 
 /// `ctx.measureText(text).width` at `font`.
 pub fn measure(text: &str, font: PrintFont) -> f64 {
-    f64::from(run(text, font).1)
+    let (size, medium, italic) = font.spec();
+    let shaped = shaping::needs_shaping(text)
+        .then(|| shaping::width(text, size, medium, italic))
+        .flatten();
+    f64::from(shaped.unwrap_or_else(|| run(text, font).1))
 }
 
 // ------------------------------------------------------------- Painting
@@ -612,16 +618,35 @@ impl Canvas {
             let mut sum = 0.;
             for x in 0..width {
                 sum += acc.cells[y * stride + x];
-                let coverage = sum.abs().min(1.);
-                if coverage <= 0. {
-                    continue;
-                }
-                let pixel = self.image.get_pixel_mut((x0 + x) as u32, (y0 + y) as u32);
-                for channel in 0..3 {
-                    let below = f32::from(pixel.0[channel]);
-                    let above = f32::from(color[channel]);
-                    pixel.0[channel] = (below + (above - below) * coverage).round() as u8;
-                }
+                self.ink((x0 + x) as u32, (y0 + y) as u32, sum.abs().min(1.), color);
+            }
+        }
+    }
+
+    /// Mixes `color` into one pixel by `coverage`.
+    fn ink(&mut self, x: u32, y: u32, coverage: f32, color: [u8; 3]) {
+        if coverage <= 0. {
+            return;
+        }
+        let pixel = self.image.get_pixel_mut(x, y);
+        for channel in 0..3 {
+            let below = f32::from(pixel.0[channel]);
+            let above = f32::from(color[channel]);
+            pixel.0[channel] = (below + (above - below) * coverage).round() as u8;
+        }
+    }
+
+    /// Paints a shaped line with its top left at `(left, top)`.
+    fn blend(&mut self, line: &shaping::Line, left: i64, top: i64, color: [u8; 3]) {
+        let (width, height) = (
+            i64::from(self.image.width()),
+            i64::from(self.image.height()),
+        );
+        for (index, &alpha) in line.coverage.iter().enumerate() {
+            let x = left + (index % line.width) as i64;
+            let y = top + (index / line.width) as i64;
+            if alpha > 0 && (0..width).contains(&x) && (0..height).contains(&y) {
+                self.ink(x as u32, y as u32, f32::from(alpha) / 255., color);
             }
         }
     }
@@ -637,7 +662,20 @@ impl Canvas {
         color: [u8; 3],
         center: bool,
     ) {
-        let (size, _, italic) = font.spec();
+        let (size, medium, italic) = font.spec();
+        if shaping::needs_shaping(text) {
+            if let Some(line) = shaping::draw(text, size, medium, italic) {
+                let advance = (line.width - 2 * line.origin) as f32;
+                let start = if center { x - advance / 2. } else { x };
+                self.blend(
+                    &line,
+                    start.round() as i64 - line.origin as i64,
+                    baseline.round() as i64 - line.baseline as i64,
+                    color,
+                );
+                return;
+            }
+        }
         let (glyphs, width) = run(text, font);
         let origin = if center { x - width / 2. } else { x };
         let mut polygons = Vec::new();
@@ -816,8 +854,18 @@ pub fn render_caption(
     content: &PrintContent,
     text: &PrintText,
 ) -> Result<String, String> {
-    let ops = caption::layout(fact, options, content, text, &measure);
-    Ok(B64.encode(encode_png(&paint(&ops))?))
+    let image = caption_image(fact, options, content, text);
+    Ok(B64.encode(encode_png(&image)?))
+}
+
+/// The caption of one screenshot as pixels.
+pub fn caption_image(
+    fact: &ScreenshotShareFacts,
+    options: &PrintOptions,
+    content: &PrintContent,
+    text: &PrintText,
+) -> RgbaImage {
+    paint(&caption::layout(fact, options, content, text, &measure))
 }
 
 #[cfg(test)]

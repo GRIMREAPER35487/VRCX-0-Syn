@@ -253,14 +253,21 @@ impl RowCx {
     }
 }
 
+/// What the column keeps of its width while the nav peeks.
+pub(super) fn rail() -> AnyElement {
+    div()
+        .flex_none()
+        .h_full()
+        .w(px(vrcx_0_native_kit::sidebar::SIDEBAR_WIDTH_ICON))
+        .into_any_element()
+}
+
 impl Shell {
-    /// The nav column, and while it peeks (`useNavHoverPeek`) the full nav
-    /// laid over the content, the column keeping the icon rail's width.
-    pub(super) fn nav(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> (AnyElement, Option<AnyElement>) {
+    /// The nav column, or while it peeks (`useNavHoverPeek`) the full nav
+    /// laid over the content, with [`rail`] in the column's place.
+    pub(super) fn nav(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // Set again by the menus open in this draw.
+        self.nav_peek.menu_open.set(false);
         let frost =
             crate::themes::frost_layer(crate::themes::surface::SIDEBAR, gpui::px(0.), window, cx);
         let peek_available = self.nav_peek_available(cx);
@@ -572,11 +579,11 @@ impl Shell {
                 .children(hit_area)
                 .child(menu)
                 .into_any_element();
-            return (column, None);
+            return column;
         }
         // `[data-peek='true']`: over the content (`z-20 shadow-xl`), on
         // `--vrcx-0-app-surface` over `--background`.
-        let panel = div()
+        div()
             .absolute()
             .top_0()
             .bottom_0()
@@ -610,13 +617,7 @@ impl Shell {
             )
             .children(hit_area)
             .child(menu)
-            .into_any_element();
-        let rail = div()
-            .flex_none()
-            .h_full()
-            .w(px(vrcx_0_native_kit::sidebar::SIDEBAR_WIDTH_ICON))
-            .into_any_element();
-        (rail, Some(panel))
+            .into_any_element()
     }
 
     /// The nav's drag edge (`data-vrcx-0-resize="nav"`): a gutter-wide strip

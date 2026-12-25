@@ -417,7 +417,6 @@ impl Render for SystemTab {
         } else {
             "privacy_lock.action.set"
         };
-        let privacy_session = session.clone();
         let privacy = Row::new(
             &p,
             Some("system.window.privacy-lock"),
@@ -431,17 +430,8 @@ impl Render for SystemTab {
                     Button::new("system-privacy-lock", t(privacy_action, cx))
                         .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
-                        .on_click(move |_, _, cx| {
-                            // `openPrivacyLockDialog`: the shell shows the
-                            // setup dialog on this request.
-                            let backend = privacy_session.read(cx).backend.clone();
-                            if let Some(backend) = backend {
-                                cx.background_spawn(async move {
-                                    backend.call(|h| h.privacy_lock().request_setup()).await;
-                                })
-                                .detach();
-                            }
-                        }),
+                        // `openPrivacyLockDialog()`: the code is only saved.
+                        .on_click(|_, _, cx| crate::privacy_lock::open_code_dialog(cx)),
                 ),
         );
 
@@ -570,7 +560,7 @@ impl Render for SystemTab {
                 &p,
                 "system.vrchat.relaunch-after-crash",
                 t("view.settings.advanced.advanced.relaunch_vrchat.header", cx),
-                "relaunchVrchatAfterCrash",
+                "relaunchVRChatAfterCrash",
                 cx,
             )
             .description(t(

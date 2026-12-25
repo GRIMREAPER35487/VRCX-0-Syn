@@ -28,21 +28,30 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ElementId, Entity, InteractiveElement, SharedString, Window,
+    canvas, div, prelude::*, AnyElement, App, Bounds, ElementId, Entity, InteractiveElement,
+    Pixels, SharedString, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode, ScrollbarThumbStyle};
 use vrcx_0_native_kit::components::{
     icon, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Switch, ToggleGroup,
 };
 use vrcx_0_native_kit::forms::{field_description, label, NumberField};
-use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::layout::ScrollArea;
+use vrcx_0_native_kit::i18n::{current_locale, t, t_with};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::smooth_parts;
 use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 
 use super::manifest;
 use super::state::{self, Prefs};
+
+/// An input keeps the placeholder it was given: whether the language changed
+/// since `seen`, so a view can set its placeholders again.
+pub(crate) fn locale_changed(seen: &mut &'static str, cx: &App) -> bool {
+    let locale = current_locale(cx);
+    std::mem::replace(seen, locale) != locale
+}
 
 /// A reset callback.
 pub type Callback = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -257,6 +266,16 @@ impl RenderOnce for Row {
             } else {
                 gpui::transparent_black()
             });
+        // A row opened from search scrolls itself into view once.
+        let row = row.when(highlighted && state::scroll_pending(cx), |r| {
+            r.child(
+                canvas(scroll_to_row, |_, _, _, _| {})
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+            )
+        });
         row.when(modified, |r| {
             r.child(
                 div()
@@ -278,6 +297,31 @@ impl RenderOnce for Row {
         .child(content)
         .child(control)
     }
+}
+
+/// Scrolls the tab so the row laid out at `row` is in the middle.
+fn scroll_to_row(row: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let Some(handle) = state::take_scroll(cx) else {
+        return;
+    };
+    let view = handle.bounds();
+    let offset = handle.offset();
+    let y = centred_offset(
+        offset.y.into(),
+        (view.top().into(), view.size.height.into()),
+        (row.top().into(), row.size.height.into()),
+        handle.max_offset().y.into(),
+    );
+    handle.set_offset(gpui::point(offset.x, gpui::px(y)));
+    window.on_next_frame(|window, _| window.refresh());
+}
+
+/// The vertical scroll offset (0 at the top, down to `-max`) that puts a row
+/// in the middle of the view. `view` and `row` are (top, height) on screen; a
+/// row taller than the view keeps its top visible.
+fn centred_offset(offset: f32, view: (f32, f32), row: (f32, f32), max: f32) -> f32 {
+    let margin = ((view.1 - row.1) / 2.).max(0.);
+    (offset + view.0 + margin - row.0).clamp(-max.max(0.), 0.)
 }
 
 // ------------------------------------------------------------ Row helpers
@@ -740,24 +784,88 @@ pub fn tab_page(
         .min_w_0()
         .w_full()
         .max_w(px(TAB_MAX_WIDTH))
-        .child(
-            ScrollArea::new(id).flex_1().min_h_0().child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(28.))
-                    .px(px(1.))
-                    .pt(px(4.))
-                    .pb(px(16.))
-                    .children(children),
-            ),
-        )
+        .child(TabScroll {
+            id: id.into(),
+            content: div()
+                .flex()
+                .flex_col()
+                .gap(px(28.))
+                .px(px(1.))
+                .pt(px(4.))
+                .pb(px(16.))
+                .children(children)
+                .into_any_element(),
+        })
         .into_any_element()
+}
+
+/// The kit's vertical `ScrollArea`, with its handle shared so that a setting
+/// opened from search can be scrolled to.
+#[derive(IntoElement)]
+struct TabScroll {
+    id: ElementId,
+    content: AnyElement,
+}
+
+impl RenderOnce for TabScroll {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let thumb = theme(cx).palette().get("border");
+        let id = std::sync::Arc::new(self.id.clone());
+        let (handle, glide) = smooth_parts(
+            ElementId::NamedChild(id.clone(), "scroll".into()),
+            window,
+            cx,
+        );
+        state::set_tab_scroll(handle.clone(), cx);
+        div()
+            .id(self.id)
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .id(ElementId::NamedChild(id.clone(), "viewport".into()))
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&handle)
+                    .child(glide)
+                    .child(self.content),
+            )
+            .child(
+                div().absolute().inset_0().child(
+                    Scrollbar::new(&handle)
+                        .axis(ScrollbarAxis::Vertical)
+                        .id(ElementId::NamedChild(id, "bar".into()))
+                        .mode(ScrollbarMode::Always)
+                        .viewport_from_layout()
+                        .styles(|s| {
+                            let t = move |t: ScrollbarThumbStyle| {
+                                t.bg(thumb).width(px(7.)).inset(px(1.)).radius(px(3.5))
+                            };
+                            s.track(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                                .track_hover(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                                .track_active(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                                .thumb(t)
+                                .thumb_hover(t)
+                                .thumb_active(t)
+                        }),
+                ),
+            )
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn centres_a_row_within_the_scroll_range() {
+        // A row 500 below the top of a 400-high view.
+        assert_eq!(centred_offset(0., (100., 400.), (600., 40.), 1000.), -320.);
+        // Near the ends the offset stays in range.
+        assert_eq!(centred_offset(0., (100., 400.), (120., 40.), 1000.), 0.);
+        assert_eq!(centred_offset(0., (100., 400.), (900., 40.), 300.), -300.);
+    }
 
     #[test]
     fn a_long_button_label_is_clipped() {

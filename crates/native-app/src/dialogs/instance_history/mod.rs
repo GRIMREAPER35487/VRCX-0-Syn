@@ -19,7 +19,7 @@ pub(crate) mod details;
 pub(crate) mod rows;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
@@ -30,7 +30,7 @@ use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
-    format_date_filter, format_date_time, DateFilter, DateOptions, MonthStyle, Numeric,
+    format_date_filter, format_date_time, DateFilter, DateOptions, DatePrefs, MonthStyle, Numeric,
 };
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::layout::{Empty, ScrollArea};
@@ -41,7 +41,10 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use self::details::DetailsPanel;
-use self::rows::{format_count, matches_search, sort_by_date_desc, with_current, InstanceRow};
+use self::rows::{
+    format_count, matches_search, sort_by_date_desc, survives_delete, with_current, InstanceRow,
+    Memo, Tracked,
+};
 use crate::entity::actions::{self, copy_text, toast};
 use crate::entity::instance::{InstanceActionBar, InstanceTarget};
 use crate::entity::location::{
@@ -267,12 +270,12 @@ fn dialog_header(title: SharedString, description: String, cx: &App) -> gpui::Di
 // ---------------------------------------------------------------- Names
 
 /// `rowDisplayedSearchText`: the date as shown, the creator's name and
-/// the group's.
+/// the group's. Only names already known: a search asks for none.
 pub(crate) fn displayed_text(
     row: &InstanceRow,
     session: &Entity<Session>,
     users: &UserNames,
-    cx: &mut App,
+    cx: &App,
 ) -> String {
     let prefs = date_prefs(session.read(cx));
     let date = format_date_time(row.created_at.as_str(), &ROW_DATE_FORMAT, &prefs, None, "");
@@ -280,14 +283,17 @@ pub(crate) fn displayed_text(
     let owner_name = if owner.is_empty() {
         String::new()
     } else {
-        users.name(&owner, session, cx).unwrap_or_default()
+        users.known(&owner, session, cx).unwrap_or_default()
     };
     let group = row.owner_group_id();
     let group_name = if group.is_empty() {
         String::new()
     } else {
-        let names = session.read(cx).names.clone();
-        names.group(&group, session, cx).unwrap_or_default()
+        session
+            .read(cx)
+            .names
+            .known_group(&group)
+            .unwrap_or_default()
     };
     [date, owner_name, group_name]
         .into_iter()
@@ -303,34 +309,43 @@ pub(crate) fn displayed_text(
 pub struct UserNames(Rc<RefCell<HashMap<String, Lookup>>>);
 
 impl UserNames {
+    /// The display name if it is already known; never asks for it.
+    pub fn known(&self, user_id: &str, session: &Entity<Session>, cx: &App) -> Option<String> {
+        if user_id.is_empty() {
+            return None;
+        }
+        let s = session.read(cx);
+        if s.user_id.as_ref() == user_id {
+            if let Some(name) = s
+                .current_user
+                .get("displayName")
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())
+            {
+                return Some(name.to_string());
+            }
+        }
+        if let Some(friend) = s.roster.friends.get(user_id) {
+            if !friend.display_name.is_empty() {
+                return Some(friend.display_name.clone());
+            }
+        }
+        match self.0.borrow().get(user_id) {
+            Some(Lookup::Known(name)) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
     /// The user's display name once known; the first call starts the fetch.
     pub fn name(&self, user_id: &str, session: &Entity<Session>, cx: &mut App) -> Option<String> {
         if user_id.is_empty() {
             return None;
         }
-        {
-            let s = session.read(cx);
-            if s.user_id.as_ref() == user_id {
-                if let Some(name) = s
-                    .current_user
-                    .get("displayName")
-                    .and_then(Value::as_str)
-                    .filter(|n| !n.is_empty())
-                {
-                    return Some(name.to_string());
-                }
-            }
-            if let Some(friend) = s.roster.friends.get(user_id) {
-                if !friend.display_name.is_empty() {
-                    return Some(friend.display_name.clone());
-                }
-            }
+        if let Some(name) = self.known(user_id, session, cx) {
+            return Some(name);
         }
-        if let Some(found) = self.0.borrow().get(user_id) {
-            return match found {
-                Lookup::Known(name) => Some(name.clone()),
-                _ => None,
-            };
+        if self.0.borrow().contains_key(user_id) {
+            return None;
         }
         self.0
             .borrow_mut()
@@ -565,6 +580,35 @@ pub fn instance_details_summary(row: &InstanceRow, session: &Session, cx: &App) 
     }
 }
 
+// ---------------------------------------------------------------- Search
+
+/// Everything the matches of a search are built from.
+#[derive(PartialEq)]
+struct SearchKey {
+    rows_rev: u64,
+    query: String,
+    prefs: DatePrefs,
+    /// The creators' and groups' names as known now, in [`name_ids`] order.
+    owners: Vec<Option<String>>,
+    groups: Vec<Option<String>>,
+}
+
+/// The rows' creator ids and group ids, each once, in row order.
+fn name_ids(rows: &[InstanceRow]) -> (Vec<String>, Vec<String>) {
+    let mut seen = HashSet::new();
+    let (mut owners, mut groups) = (Vec::new(), Vec::new());
+    for row in rows {
+        let place = row.place();
+        if !place.user_id.is_empty() && seen.insert(place.user_id.clone()) {
+            owners.push(place.user_id);
+        }
+        if !place.group_id.is_empty() && seen.insert(place.group_id.clone()) {
+            groups.push(place.group_id);
+        }
+    }
+    (owners, groups)
+}
+
 // ---------------------------------------------------------------- Dialog
 
 /// `InstanceHistoryDialog` holding `DialogInstanceHistoryList`.
@@ -572,7 +616,12 @@ pub struct InstanceHistory {
     session: Entity<Session>,
     title: String,
     details_only: bool,
-    rows: Vec<InstanceRow>,
+    rows: Tracked<InstanceRow>,
+    /// The rows newest first, their creator and group ids, and the last
+    /// search's matches.
+    sorted: Memo<u64, Vec<InstanceRow>>,
+    ids: Memo<u64, (Vec<String>, Vec<String>)>,
+    found: Memo<SearchKey, Vec<InstanceRow>>,
     search: Entity<InputState>,
     query: String,
     /// The row whose details are open, and their panel.
@@ -661,7 +710,10 @@ impl InstanceHistory {
             session,
             title,
             details_only,
-            rows,
+            rows: rows.into(),
+            sorted: Memo::default(),
+            ids: Memo::default(),
+            found: Memo::default(),
             search,
             query: String::new(),
             detail,
@@ -740,10 +792,11 @@ impl InstanceHistory {
                 };
                 let (this, row, location) = (this.clone(), row.clone(), location);
                 cx.spawn(async move |cx| {
+                    let deleted = location.clone();
                     let result = backend
                         .call(move |h| {
                             h.local_data()
-                                .game_log_instance_delete_by_location(location)
+                                .game_log_instance_delete_by_location(deleted)
                                 .map_err(|e| e.to_string())
                         })
                         .await
@@ -751,10 +804,8 @@ impl InstanceHistory {
                     cx.update(|cx| match result {
                         Ok(_) => {
                             this.update(cx, |s, cx| {
-                                if let Some(i) = s.rows.iter().position(|r| *r == row) {
-                                    s.rows.remove(i);
-                                }
-                                if s.detail.as_ref().is_some_and(|(r, _)| *r == row) {
+                                s.rows.retain(|r| survives_delete(r, &row, &location));
+                                if s.detail.as_ref().is_some_and(|(r, _)| !s.rows.contains(r)) {
                                     s.detail = None;
                                 }
                                 revisions::bump(Topic::GameLog, cx);
@@ -820,7 +871,10 @@ impl InstanceHistory {
         let current = (!self.embedded)
             .then(|| self.rows.iter().find(|r| r.created_at.is_empty()).cloned())
             .flatten();
-        self.rows = with_current(current, visits.into_iter().map(Into::into).collect());
+        self.rows.set(with_current(
+            current,
+            visits.into_iter().map(Into::into).collect(),
+        ));
         if self
             .detail
             .as_ref()
@@ -966,23 +1020,54 @@ impl InstanceHistory {
             .into_any_element()
     }
 
-    /// `DialogInstanceHistoryList`.
-    fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = theme(cx).palette().clone();
-        let query = self.query.trim().to_string();
-        let mut matched: Vec<InstanceRow> = if query.is_empty() {
-            self.rows.clone()
-        } else {
-            self.rows
+    /// The rows matching `query`, newest first.
+    fn matched(&mut self, query: &str, cx: &mut Context<Self>) -> Rc<Vec<InstanceRow>> {
+        let rows_rev = self.rows.rev();
+        let sorted = self.sorted.get(rows_rev, |_| {
+            let mut rows = self.rows.to_vec();
+            sort_by_date_desc(&mut rows);
+            rows
+        });
+        if query.is_empty() {
+            return sorted;
+        }
+        // Looked up on every draw, so a name that arrives or changes makes a
+        // new key. Nothing is fetched here: one search could ask for hundreds.
+        let ids = self.ids.get(rows_rev, |_| name_ids(&self.rows));
+        let mut owners = Vec::with_capacity(ids.0.len());
+        for id in &ids.0 {
+            owners.push(self.users.known(id, &self.session, cx));
+        }
+        let names = self.session.read(cx).names.clone();
+        let mut groups = Vec::with_capacity(ids.1.len());
+        for id in &ids.1 {
+            groups.push(names.known_group(id));
+        }
+        let key = SearchKey {
+            rows_rev,
+            query: query.to_string(),
+            prefs: date_prefs(self.session.read(cx)),
+            owners,
+            groups,
+        };
+        let (session, users) = (&self.session, &self.users);
+        self.found.get(key, |key| {
+            sorted
                 .iter()
                 .filter(|row| {
-                    let displayed = displayed_text(row, &self.session, &self.users, cx);
-                    matches_search(row, &query, &displayed)
+                    let displayed = displayed_text(row, session, users, cx);
+                    matches_search(row, &key.query, &displayed)
                 })
                 .cloned()
                 .collect()
-        };
-        sort_by_date_desc(&mut matched);
+        })
+    }
+
+    /// `DialogInstanceHistoryList`.
+    fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let p = theme(cx).palette().clone();
+        let query = self.query.trim().to_string();
+        let matched = self.matched(&query, cx);
         let capped = matched.len() > rows::LIMIT;
         let status = if query.is_empty() {
             String::new()
@@ -1056,13 +1141,16 @@ impl InstanceHistory {
                         .child(t("table.previous_instances.time", cx)),
                 )
                 .child(div().w(px(ACTIONS_W)).flex_none());
-            let rows: Vec<AnyElement> = matched
-                .iter()
-                .take(rows::LIMIT)
-                .enumerate()
-                .map(|(i, row)| self.list_row(i, row, cx))
-                .collect();
-            let row_count = rows.len();
+            let row_count = matched.len().min(rows::LIMIT);
+            let this = cx.entity();
+            let rows = crate::dialogs::group::windowed_rows(
+                "ih-list",
+                row_count,
+                36.,
+                move |i, _, cx| this.update(cx, |view, cx| view.list_row(i, &matched[i], cx)),
+                window,
+                cx,
+            );
             // Header, rows and the `pb-1` / border.
             let height = (32. + row_count as f32 * 36. + 6.).min(LIST_MAX_HEIGHT);
             div()
@@ -1078,7 +1166,7 @@ impl InstanceHistory {
                     ScrollArea::new("ih-rows")
                         .flex_1()
                         .min_h_0()
-                        .child(div().px(px(4.)).pb(px(4.)).children(rows)),
+                        .child(div().px(px(4.)).pb(px(4.)).child(rows)),
                 )
                 .into_any_element()
         };
@@ -1118,7 +1206,7 @@ impl Render for InstanceHistory {
                 panel.update(cx, |p, _| p.set_max_height(body_max));
                 panel.clone().into_any_element()
             }
-            None => self.list(cx),
+            None => self.list(window, cx),
         };
         if self.embedded {
             return div().flex().flex_col().w_full().min_w_0().child(body);

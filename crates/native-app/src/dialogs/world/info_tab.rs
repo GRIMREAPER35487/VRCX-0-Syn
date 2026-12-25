@@ -167,7 +167,8 @@ pub(super) fn info_tab(
     let mut personal = EntityInfoGrid::new("world-dialog-personal").item(
         GridSpan::Full,
         entity_memo_textarea(
-            "world-dialog-memo",
+            // Its own field per world: a draft is never another's.
+            SharedString::from(format!("world-dialog-memo-{}", d.world_id())),
             t("dialog.world.info.memo", cx),
             &d.memo,
             &t("dialog.world.info.memo_placeholder", cx),

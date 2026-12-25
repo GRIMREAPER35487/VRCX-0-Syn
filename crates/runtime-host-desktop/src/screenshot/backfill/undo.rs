@@ -7,10 +7,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use vrcx_0_media::screenshot_backfill::Original;
+use vrcx_0_persistence::data_dir_migration::SCREENSHOT_BACKFILL_UNDO_LOG_FILE;
 
 use super::*;
-
-const LOG_FILE: &str = "screenshot-backfill-undo.jsonl";
 
 /// How a restore went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,14 +24,48 @@ fn line(path: &str, original: &Original) -> String {
     format!("{entry}\n")
 }
 
-pub(super) fn record(log: &Path, path: &Path, candidate: &Candidate) -> io::Result<()> {
+/// The entry [`record`] added, so a write that failed can take it back.
+pub(super) struct Recorded {
+    /// The log's length before the entry.
+    log_len: u64,
+    original: Original,
+}
+
+impl Recorded {
+    /// Takes the entry back, only when the photo is verifiably still its
+    /// original. It stays when that cannot be told.
+    pub(super) fn discard_if_untouched(&self, log: &Path, path: &Path) {
+        if self.original.is_in_place(path).unwrap_or(false) {
+            // A leftover entry is dropped by the restore.
+            let _ = truncate(log, self.log_len);
+        }
+    }
+}
+
+fn truncate(log: &Path, len: u64) -> io::Result<()> {
+    let file = OpenOptions::new().write(true).open(log)?;
+    file.set_len(len)?;
+    file.sync_data()
+}
+
+pub(super) fn record(log: &Path, path: &Path, candidate: &Candidate) -> io::Result<Recorded> {
     let name = path
         .to_str()
         .ok_or_else(|| io::Error::other("invalid path"))?;
-    let line = line(name, &candidate.original(path)?);
+    let original = candidate.original(path)?;
+    let line = line(name, &original);
     let mut file = OpenOptions::new().create(true).append(true).open(log)?;
-    file.write_all(line.as_bytes())?;
-    file.sync_data()
+    let log_len = file.metadata()?.len();
+    if let Err(error) = file
+        .write_all(line.as_bytes())
+        .and_then(|()| file.sync_data())
+    {
+        // Half a line would swallow the next entry.
+        drop(file);
+        let _ = truncate(log, log_len);
+        return Err(error);
+    }
+    Ok(Recorded { log_len, original })
 }
 
 /// The photos in the log. Of two records of one photo the later is its state
@@ -56,7 +89,8 @@ fn read(log: &Path) -> io::Result<BTreeMap<String, Original>> {
 }
 
 /// Restores every photo in the log that is there. Those that could not be
-/// restored, or are on a drive that is not connected, stay in the log.
+/// restored, or are on a drive that is not connected, stay in the log. One
+/// that is already its original leaves it without counting as restored.
 pub(super) fn restore(
     log: &Path,
     on_progress: impl Fn(u32, u32),
@@ -68,14 +102,15 @@ pub(super) fn restore(
         .cloned()
         .collect();
     let mut result = ScreenshotBackfillRestore::default();
-    for path in &present {
-        if entries[path].restore(Path::new(path)).is_ok() {
-            entries.remove(path);
-            result.restored += 1;
-        } else {
-            result.failed += 1;
+    for (index, path) in present.iter().enumerate() {
+        match entries[path].restore(Path::new(path)) {
+            Ok(rewritten) => {
+                entries.remove(path);
+                result.restored += u32::from(rewritten);
+            }
+            Err(_) => result.failed += 1,
         }
-        on_progress(result.restored + result.failed, present.len() as u32);
+        on_progress(index as u32 + 1, present.len() as u32);
     }
     if entries.is_empty() {
         if log.exists() {
@@ -95,7 +130,7 @@ pub(super) fn restore(
 
 impl DesktopScreenshotRuntime {
     pub(super) fn undo_log(&self) -> PathBuf {
-        self.paths.app_data.join(LOG_FILE)
+        self.paths.app_data.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE)
     }
 
     /// How many photos [`Self::restore_backfill`] would put back.

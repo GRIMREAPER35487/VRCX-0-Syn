@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
@@ -9,8 +9,8 @@ use vrcx_0_core::time::now_iso;
 
 use crate::remote::VrchatRequestPort;
 use vrcx_0_application_core::{
-    Error, RequestPacer, Result, RuntimeAuthScope, RuntimeAuthScopeSnapshot, RuntimeEventBus,
-    TaskSupervisor,
+    vrchat_cooldown, wait_unless_stopped, Error, RequestPacer, Result, RuntimeAuthScope,
+    RuntimeAuthScopeSnapshot, RuntimeEventBus, RuntimeVrchatAuthFailurePayload, TaskSupervisor,
 };
 
 use super::request::{
@@ -49,6 +49,8 @@ struct MutualGraphFetchJob {
     auth_scope: RuntimeAuthScope,
     expected_scope: RuntimeAuthScopeSnapshot,
     cancel_flag: Arc<AtomicBool>,
+    /// Only some friends were asked for: everything else in the store stays.
+    partial: bool,
 }
 
 impl Default for MutualGraphFetchRuntime {
@@ -83,6 +85,8 @@ impl MutualGraphFetchRuntime {
             .unwrap_or_else(|_| idle_status())
     }
 
+    /// Fetches the whole friend list; the stored graph is replaced by it, which
+    /// drops ex-friends.
     pub fn start(
         &self,
         input: MutualGraphFetchStartInput,
@@ -90,6 +94,30 @@ impl MutualGraphFetchRuntime {
         remote: Arc<dyn VrchatRequestPort>,
         auth_scope: RuntimeAuthScope,
         tasks: TaskSupervisor,
+    ) -> Result<MutualGraphFetchStatus> {
+        self.start_job(input, store, remote, auth_scope, tasks, false)
+    }
+
+    /// Refreshes only the listed friends and keeps the rest of the stored graph.
+    pub fn start_partial(
+        &self,
+        input: MutualGraphFetchStartInput,
+        store: Arc<dyn MutualGraphStore>,
+        remote: Arc<dyn VrchatRequestPort>,
+        auth_scope: RuntimeAuthScope,
+        tasks: TaskSupervisor,
+    ) -> Result<MutualGraphFetchStatus> {
+        self.start_job(input, store, remote, auth_scope, tasks, true)
+    }
+
+    fn start_job(
+        &self,
+        input: MutualGraphFetchStartInput,
+        store: Arc<dyn MutualGraphStore>,
+        remote: Arc<dyn VrchatRequestPort>,
+        auth_scope: RuntimeAuthScope,
+        tasks: TaskSupervisor,
+        partial: bool,
     ) -> Result<MutualGraphFetchStatus> {
         let (owner_user_id, endpoint, expected_scope) = resolve_fetch_scope(&input, &auth_scope)?;
 
@@ -151,6 +179,7 @@ impl MutualGraphFetchRuntime {
                     auth_scope,
                     expected_scope,
                     cancel_flag,
+                    partial,
                 })
                 .await;
         });
@@ -202,6 +231,7 @@ impl MutualGraphFetchRuntime {
             auth_scope,
             expected_scope,
             cancel_flag,
+            partial,
         } = job;
         let mut entries = Vec::new();
         let mut meta_entries = Vec::new();
@@ -226,8 +256,50 @@ impl MutualGraphFetchRuntime {
                 return;
             }
 
+            // Another caller's 429 holds this fetch back too.
+            let cooling = vrchat_cooldown().remaining().unwrap_or_default();
+            if wait_unless_stopped(cooling, || {
+                fetch_should_cancel(&cancel_flag, &auth_scope, &expected_scope)
+            })
+            .await
+            {
+                self.finish_run(run_id, MutualGraphFetchState::Cancelled, None);
+                return;
+            }
+
             self.update_current_friend(run_id, &friend_id);
-            match fetch_friend_mutuals(&mut fetch_context, &friend_id).await {
+            let fetched = fetch_friend_mutuals(&mut fetch_context, &friend_id).await;
+            if partial && !fetch_should_cancel(&cancel_flag, &auth_scope, &expected_scope) {
+                let committed = match &fetched {
+                    FriendFetchResult::MutualIds {
+                        mutual_ids,
+                        total_count,
+                    } => store.friend_refresh_commit(
+                        owner_user_id.to_string(),
+                        friend_id.clone(),
+                        Some(mutual_ids.clone()),
+                        Some(*total_count),
+                        false,
+                    ),
+                    FriendFetchResult::OptedOut => store.friend_refresh_commit(
+                        owner_user_id.to_string(),
+                        friend_id.clone(),
+                        None,
+                        None,
+                        true,
+                    ),
+                    _ => Ok(()),
+                };
+                if let Err(error) = committed {
+                    self.finish_run(
+                        run_id,
+                        MutualGraphFetchState::Error,
+                        Some(error.to_string()),
+                    );
+                    return;
+                }
+            }
+            match fetched {
                 FriendFetchResult::MutualIds {
                     mutual_ids,
                     total_count,
@@ -262,6 +334,37 @@ impl MutualGraphFetchRuntime {
                     failed_friend_ids.insert(friend_id.clone());
                     last_error = Some(error);
                 }
+                FriendFetchResult::Unauthorized(error) => {
+                    report_auth_failure(
+                        &self.event_bus,
+                        &auth_scope,
+                        &expected_scope,
+                        &friend_id,
+                        &error,
+                    );
+                    self.stop_early(
+                        run_id,
+                        &owner_user_id,
+                        store.as_ref(),
+                        partial,
+                        entries,
+                        meta_entries,
+                        error,
+                    );
+                    return;
+                }
+                FriendFetchResult::RateLimited(error) => {
+                    self.stop_early(
+                        run_id,
+                        &owner_user_id,
+                        store.as_ref(),
+                        partial,
+                        entries,
+                        meta_entries,
+                        error,
+                    );
+                    return;
+                }
             }
 
             processed_friends += 1;
@@ -288,6 +391,11 @@ impl MutualGraphFetchRuntime {
                     format!("{failed_friends} mutual graph friend fetches failed.")
                 })),
             );
+            return;
+        }
+
+        if partial {
+            self.finish_run(run_id, MutualGraphFetchState::Completed, last_error);
             return;
         }
 
@@ -327,6 +435,40 @@ impl MutualGraphFetchRuntime {
                 );
             }
         }
+    }
+
+    /// Ends a run that cannot go on. A full fetch keeps what it got, friend by
+    /// friend: replacing the graph with a part of it would delete the rest.
+    #[allow(clippy::too_many_arguments)]
+    fn stop_early(
+        &self,
+        run_id: u64,
+        owner_user_id: &OwnerId,
+        store: &dyn MutualGraphStore,
+        partial: bool,
+        entries: Vec<MutualGraphSnapshotEntryInput>,
+        meta_entries: Vec<MutualGraphMetaInput>,
+        error: String,
+    ) {
+        if !partial {
+            let mut mutual_ids_by_friend = entries
+                .into_iter()
+                .map(|entry| (entry.friend_id, entry.mutual_ids))
+                .collect::<HashMap<_, _>>();
+            for meta in meta_entries {
+                let mutual_ids = mutual_ids_by_friend.remove(&meta.friend_id);
+                if let Err(commit_error) = store.friend_refresh_commit(
+                    owner_user_id.to_string(),
+                    meta.friend_id,
+                    mutual_ids,
+                    meta.total_count,
+                    meta.opted_out,
+                ) {
+                    tracing::warn!("failed to keep a fetched mutual friend list: {commit_error}");
+                }
+            }
+        }
+        self.finish_run(run_id, MutualGraphFetchState::Error, Some(error));
     }
 
     fn update_current_friend(&self, run_id: u64, friend_id: &str) {
@@ -405,6 +547,31 @@ impl MutualGraphFetchRuntime {
     fn emit_status(&self, status: MutualGraphFetchStatus) {
         self.event_bus.emit(status);
     }
+}
+
+fn report_auth_failure(
+    event_bus: &RuntimeEventBus,
+    auth_scope: &RuntimeAuthScope,
+    expected_scope: &RuntimeAuthScopeSnapshot,
+    friend_id: &str,
+    reason: &str,
+) {
+    let scope = auth_scope.snapshot();
+    if !scope.generation_matches(expected_scope) {
+        return;
+    }
+    auth_scope.report_vrchat_auth_failure(
+        event_bus,
+        RuntimeVrchatAuthFailurePayload {
+            owner_user_id: OwnerId::new(scope.current_user_id),
+            endpoint: scope.endpoint,
+            path: format!("users/{friend_id}/mutuals/friends"),
+            reason: reason.to_string(),
+            status_code: 401,
+            auth_scope_generation: scope.generation,
+            realtime_transport: None,
+        },
+    );
 }
 
 fn idle_status() -> MutualGraphFetchStatus {

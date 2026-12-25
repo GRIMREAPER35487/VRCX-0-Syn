@@ -8,7 +8,7 @@ use std::rc::Rc;
 use gpui::{div, prelude::*, App, Entity, FontWeight, SharedString, WeakEntity};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
-use vrcx_0_native_kit::data_table::{Column, DataTableState};
+use vrcx_0_native_kit::data_table::{Column, ColumnLabel, DataTableState};
 use vrcx_0_native_kit::dates::DateFilter;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::Tooltip;
@@ -131,7 +131,6 @@ pub fn columns(
     sortable: bool,
     ws: &WeakEntity<Workspace>,
     shared: &Rc<RefCell<Shared>>,
-    cx: &gpui::App,
 ) -> Vec<Column<Value>> {
     let mut columns: Vec<Column<Value>> = Vec::new();
     if selectable {
@@ -159,13 +158,12 @@ pub fn columns(
         );
     }
 
-    let user_label = t("dialog.group.label.user", cx);
-    let status_label = t("dialog.group.label.status", cx);
-    let date_label = t("dialog.group.label.date", cx);
-    let detail_label = format!(
-        "{} / {}",
-        t("dialog.group_member_moderation.roles", cx),
-        t("dialog.group_member_moderation.description", cx)
+    let user_label = ColumnLabel::Key("dialog.group.label.user");
+    let status_label = ColumnLabel::Key("dialog.group.label.status");
+    let date_label = ColumnLabel::Key("dialog.group.label.date");
+    let detail_label = ColumnLabel::Pair(
+        "dialog.group_member_moderation.roles",
+        "dialog.group_member_moderation.description",
     );
 
     {
@@ -297,7 +295,7 @@ pub fn columns(
         columns.push(
             Column::new(
                 "actions",
-                t("dialog.group.label.actions", cx),
+                ColumnLabel::Key("dialog.group.label.actions"),
                 220.,
                 |_: &Value| SharedString::default(),
             )

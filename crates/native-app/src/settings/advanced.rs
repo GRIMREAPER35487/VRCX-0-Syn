@@ -12,6 +12,8 @@
 //! `advanced_ops.rs`. Purge, clean up old data, change/restore folder and the
 //! legacy VRCX import only start from their buttons, behind the TSX confirms.
 
+use std::time::Duration;
+
 use gpui::{
     div, prelude::*, AnyElement, AnyView, App, Context, Entity, FontWeight, PathPromptOptions,
     SharedString, Window,
@@ -35,6 +37,7 @@ use super::TabEnv;
 use crate::dialogs::{settings_data_dir_migration, settings_gamelog_import, settings_purge};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{Seen, Topic, Visit};
 use crate::session::Session;
 
 pub fn view(env: &TabEnv, _window: &mut Window, cx: &mut App) -> AnyView {
@@ -76,9 +79,6 @@ enum Diagnostic {
     Tables,
 }
 
-/// Whether the native exe registers and handles `vrcx-0://` deep links.
-const NATIVE_HANDLES_DEEP_LINKS: bool = false;
-
 struct AdvancedTab {
     env: TabEnv,
     prefs: Prefs,
@@ -86,6 +86,12 @@ struct AdvancedTab {
     data_dir: Option<Value>,
     /// `sqliteTableSizes` (empty until refreshed).
     table_sizes: Option<Value>,
+    /// The account `table_sizes` was read for.
+    table_sizes_user: String,
+    /// The data folder, retention and deep link also change outside the page.
+    visit: Visit,
+    /// The old data folder was cleaned up from the startup toast.
+    data_dir_seen: Seen,
     /// `onlineVisitCount` and `activeInstanceCount`.
     online_visits: Option<i64>,
     active_instances: Option<i64>,
@@ -113,6 +119,9 @@ impl AdvancedTab {
             prefs,
             data_dir: None,
             table_sizes: None,
+            table_sizes_user: String::new(),
+            visit: Visit::new(Duration::from_secs(60)),
+            data_dir_seen: Seen::new(Topic::ToolsStatus),
             online_visits: None,
             active_instances: None,
             config: None,
@@ -367,6 +376,7 @@ impl AdvancedTab {
     fn open_data_dir_selector(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let session = Self::session(this, cx);
         let handle = window.window_handle();
+        let owner = this.clone();
         Self::refresh_data_dir(
             this,
             move |state, cx| {
@@ -397,7 +407,7 @@ impl AdvancedTab {
                     if path.is_empty() {
                         return;
                     }
-                    cx.update(|cx| Self::plan_migration(session, handle, path, cx));
+                    cx.update(|cx| Self::plan_migration(owner, session, handle, path, cx));
                 })
                 .detach();
             },
@@ -409,6 +419,7 @@ impl AdvancedTab {
     fn reset_data_dir(this: &Entity<Self>, window: &mut Window, cx: &mut App) {
         let session = Self::session(this, cx);
         let handle = window.window_handle();
+        let owner = this.clone();
         Self::refresh_data_dir(
             this,
             move |state, cx| {
@@ -423,7 +434,7 @@ impl AdvancedTab {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                Self::plan_migration(session, handle, default_dir, cx);
+                Self::plan_migration(owner, session, handle, default_dir, cx);
             },
             cx,
         );
@@ -431,6 +442,7 @@ impl AdvancedTab {
 
     /// `planDataDirMigration`, then the migration dialog.
     fn plan_migration(
+        this: Entity<Self>,
         session: Entity<Session>,
         handle: gpui::AnyWindowHandle,
         path: String,
@@ -443,7 +455,13 @@ impl AdvancedTab {
             move |result, cx| match result {
                 Ok(plan) => {
                     let _ = handle.update(cx, |_, window, cx| {
-                        settings_data_dir_migration::open(&dialog_session, &plan, window, cx)
+                        settings_data_dir_migration::open_then(
+                            &dialog_session,
+                            &plan,
+                            move |cx| Self::refresh_data_dir(&this, |_, _| {}, cx),
+                            window,
+                            cx,
+                        )
                     });
                 }
                 Err(error) => toast(ToastKind::Error, error, cx),
@@ -554,6 +572,7 @@ impl AdvancedTab {
         let session = Self::session(this, cx);
         let user_id = session.read(cx).user_id.to_string();
         let this = this.clone();
+        let asked = user_id.clone();
         ops::call(
             &session,
             move |host| ops::table_sizes(host, user_id),
@@ -561,7 +580,9 @@ impl AdvancedTab {
                 this.update(cx, |t, cx| {
                     t.pending = None;
                     if let Ok(sizes) = &result {
+                        // Another account's counts are dropped in `render`.
                         t.table_sizes = Some(sizes.clone());
+                        t.table_sizes_user = asked;
                     }
                     cx.notify();
                 });
@@ -1138,7 +1159,7 @@ impl AdvancedTab {
                 prefs,
                 "advanced.storage.auto-sweep-cache",
                 t(&format!("{UI}.storage.cache_header"), cx),
-                "autoSweepVrchatCache",
+                "autoSweepVRChatCache",
                 cx,
             )
             .description(t(&format!("{UI}.storage.cache_description"), cx)),
@@ -1327,10 +1348,10 @@ impl AdvancedTab {
                         "advanced-deep-link-repair",
                         t(&format!("{BEHAVIOR}.deep_link_repair"), cx),
                     )
-                    // Disabled until the native exe handles `vrcx-0://`
-                    // links: repairing would point the scheme at it and
-                    // break deep links for the WebView build.
-                    .disabled(self.deep_link_repairing || !NATIVE_HANDLES_DEEP_LINKS)
+                    // The only thing that registers the scheme for this app,
+                    // so it takes the links from another install only when
+                    // asked to.
+                    .disabled(self.deep_link_repairing)
                     .on_click(move |_, _, cx| Self::repair_deep_link(&repair_this, cx)),
                 ),
             );
@@ -1590,6 +1611,22 @@ impl Render for AdvancedTab {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let this = cx.entity();
         let session = self.env.session.clone();
+        if self.table_sizes.is_some() && self.table_sizes_user != session.read(cx).user_id.as_ref()
+        {
+            self.table_sizes = None;
+        }
+        if self.data_dir_seen.changed() {
+            let tab = this.clone();
+            cx.defer(move |cx| Self::refresh_data_dir(&tab, |_, _| {}, cx));
+        }
+        if self.visit.reopened() {
+            let tab = this.clone();
+            cx.defer(move |cx| {
+                Self::refresh_data_dir(&tab, |_, _| {}, cx);
+                Self::load_retention(&tab, cx);
+                Self::load_deep_link(&tab, cx);
+            });
+        }
         tab_page(
             "settings-advanced",
             [

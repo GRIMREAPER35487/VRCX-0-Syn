@@ -6,7 +6,9 @@
 //! (`appBrowseHistoryQuery`).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use gpui::{
@@ -25,26 +27,27 @@ use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::date_time_range::{DateTimeRangePicker, DateTimeRangeValue, PickerLabels};
 use vrcx_0_native_kit::dates::{
     format_clock, format_compact_date_time, format_date_filter, local_day_key, DateFilter,
-    DateValue,
+    DatePrefs, DateValue,
 };
 use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::images::{image_state_hinted, RemoteImage};
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, MenuItem};
 use vrcx_0_native_kit::page::{
     loading_state, page_body, page_scaffold, page_toolbar, page_toolbar_row,
     search_date_range_trigger, toolbar_actions, toolbar_overflow_menu, toolbar_refresh_button,
-    toolbar_search_state, toolbar_tabs, toolbar_views, SegmentOption, ToolbarSearch,
+    toolbar_tabs, toolbar_views, SegmentOption, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
-use vrcx_0_native_kit::theme::{text, theme};
+use vrcx_0_native_kit::theme::{text, theme, Palette};
 use vrcx_0_native_kit::tile::TileShell;
 
 use crate::entity::actions::{self, AvatarTarget, WorldTarget};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
+use crate::revisions::Visit;
 use crate::session::Session;
 
 /// `PAGE_LIMIT`.
@@ -58,6 +61,13 @@ const GRID_GAP: f32 = 8.;
 const HEADING_HEIGHT: f32 = 32.;
 /// The media box of `.object-row__media` (`w-16`).
 const MEDIA_WIDTH: f32 = 64.;
+/// How far past the viewport rows are drawn, and past that only have their
+/// images loaded: every scroll frame draws the rows again.
+const DRAWN_MARGIN: f32 = 120.;
+const IMAGE_MARGIN: f32 = 520.;
+/// How close to a row the pointer has to be for its hover-only button to be
+/// built, so it is there by the time the pointer is.
+const POINTER_MARGIN: f32 = 80.;
 
 /// Bumped after [`record`] stored something; the page merges the newest
 /// entries in when next drawn.
@@ -226,6 +236,47 @@ fn build_rows(items: &[BrowseHistoryItemOutput], columns: usize) -> (Vec<Positio
     (positioned, top)
 }
 
+/// The stretch of the list within `margin` of the viewport. A scroll left
+/// past the end by a shrunken list counts from the end it will clamp to.
+fn stretch(scroll_top: f32, viewport: f32, total: f32, margin: f32) -> (f32, f32) {
+    let top = scroll_top.min((total - viewport).max(0.));
+    (top - margin, scroll_top + viewport + margin)
+}
+
+impl Positioned {
+    fn touches(&self, (start, end): (f32, f32)) -> bool {
+        self.top + self.height >= start && self.top <= end
+    }
+}
+
+/// What the positioned rows were built from.
+#[derive(Clone, PartialEq, Eq)]
+struct RowsKey {
+    /// The entries' revision.
+    revision: u64,
+    columns: usize,
+    /// The local day, whose keys group the rows.
+    today: String,
+}
+
+/// The positioned rows and their total height.
+type Built = Rc<(Vec<Positioned>, f32)>;
+
+/// [`build_rows`], kept until `key` changes: a scroll must not parse every
+/// entry's time again.
+fn cached_rows(
+    cache: &mut Option<(RowsKey, Built)>,
+    key: RowsKey,
+    items: &[BrowseHistoryItemOutput],
+) -> Built {
+    if let Some((_, built)) = cache.as_ref().filter(|(k, _)| *k == key) {
+        return built.clone();
+    }
+    let built = Rc::new(build_rows(items, key.columns));
+    *cache = Some((key, built.clone()));
+    built
+}
+
 /// `dateRange.from?.toISOString()`: a local wall time as UTC ISO text.
 fn iso(time: Option<NaiveDateTime>) -> String {
     time.and_then(|t| Local.from_local_datetime(&t).earliest())
@@ -245,6 +296,10 @@ pub struct BrowseHistoryPage {
     query: String,
     date_range: DateTimeRangeValue,
     items: Vec<BrowseHistoryItemOutput>,
+    /// Bumped by every change of `items`.
+    revision: u64,
+    /// The rows last built from `items`.
+    rows: Option<(RowsKey, Built)>,
     cursor: Option<BrowseHistoryCursor>,
     loading: bool,
     refreshing: bool,
@@ -264,13 +319,22 @@ pub struct BrowseHistoryPage {
     more_for: Option<String>,
     /// [`RECORDED`] as of the shown entries.
     seen_recorded: u64,
+    /// The retention setting (Settings) removes entries while the page is
+    /// not open.
+    visit: Visit,
+    drawn: bool,
+    /// Bumped by removals, so that a re-read started before one is dropped.
+    removals: u64,
     _subs: Vec<Subscription>,
 }
 
 impl BrowseHistoryPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = t("browse_history.search_placeholder", cx).to_string();
-        let search = toolbar_search_state(Some(&placeholder), window, cx);
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "browse_history.search_placeholder",
+            window,
+            cx,
+        );
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.subscribe_in(&search, window, |page, input, event: &InputEvent, _, cx| {
@@ -291,6 +355,8 @@ impl BrowseHistoryPage {
             query: String::new(),
             date_range: DateTimeRangeValue::default(),
             items: Vec::new(),
+            revision: 0,
+            rows: None,
             cursor: None,
             loading: true,
             refreshing: false,
@@ -303,6 +369,9 @@ impl BrowseHistoryPage {
             removing: HashSet::new(),
             more_for: None,
             seen_recorded: 0,
+            visit: Visit::new(Duration::ZERO),
+            drawn: false,
+            removals: 0,
             _subs: subs,
         };
         page.on_session(cx);
@@ -323,6 +392,10 @@ impl BrowseHistoryPage {
         if self.started_for.as_deref() != Some(owner.as_str()) && !owner.is_empty() {
             self.reload(cx);
         }
+    }
+
+    fn items_changed(&mut self) {
+        self.revision += 1;
     }
 
     fn entity_kind(&self) -> Option<BrowseHistoryEntityKind> {
@@ -358,6 +431,7 @@ impl BrowseHistoryPage {
         self.more_for = None;
         let Some(backend) = backend.filter(|_| !owner.is_empty()) else {
             self.items.clear();
+            self.items_changed();
             self.cursor = None;
             self.loading = false;
             cx.notify();
@@ -367,6 +441,7 @@ impl BrowseHistoryPage {
             self.refreshing = true;
         } else {
             self.items.clear();
+            self.items_changed();
             self.loading = true;
         }
         self.load_error = false;
@@ -393,6 +468,7 @@ impl BrowseHistoryPage {
                         page.load_error = true;
                     }
                 }
+                page.items_changed();
                 page.loaded_owner = owner;
                 page.loading = false;
                 page.refreshing = false;
@@ -439,6 +515,74 @@ impl BrowseHistoryPage {
                     page.items = out.items;
                     page.cursor = out.next_cursor;
                 }
+                page.items_changed();
+                page.load_error = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The page was opened again: reads the loaded stretch again, keeping
+    /// the rows and the scroll until the answer is there.
+    fn reread_on_open(&mut self, cx: &mut Context<Self>) {
+        let reopened = self.visit.reopened();
+        let first = !std::mem::replace(&mut self.drawn, true);
+        if !(first || reopened) || self.loading || self.refreshing || self.loading_more {
+            return;
+        }
+        let owner = self.owner(cx);
+        let Some(backend) = self
+            .session
+            .read(cx)
+            .backend
+            .clone()
+            .filter(|_| !owner.is_empty() && owner == self.loaded_owner)
+        else {
+            return;
+        };
+        let want = self.items.len().max(PAGE_LIMIT as usize);
+        let (request, removals) = (self.request, self.removals);
+        let input = self.query_input(&owner, None);
+        self.seen_recorded = RECORDED.load(Ordering::Acquire);
+        cx.spawn(async move |this, cx| {
+            let result = backend
+                .call(move |h| {
+                    let data = h.local_data();
+                    let mut items = Vec::new();
+                    let mut cursor = None;
+                    loop {
+                        let out = data.browse_history_query(BrowseHistoryQueryInput {
+                            owner_user_id: input.owner_user_id.clone(),
+                            entity_kind: input.entity_kind,
+                            search: input.search.clone(),
+                            cursor: cursor.clone(),
+                            limit: input.limit,
+                            date_from: input.date_from.clone(),
+                            date_to: input.date_to.clone(),
+                        })?;
+                        items.extend(out.items);
+                        if items.len() >= want || out.next_cursor.is_none() {
+                            return Ok::<_, vrcx_0_runtime_host_desktop::Error>((
+                                items,
+                                out.next_cursor,
+                            ));
+                        }
+                        cursor = out.next_cursor;
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |page, cx| {
+                let Some(Ok((items, cursor))) = result else {
+                    return;
+                };
+                if page.request != request || page.removals != removals {
+                    return;
+                }
+                page.items = items;
+                page.cursor = cursor;
+                page.more_for = None;
+                page.items_changed();
                 page.load_error = false;
                 cx.notify();
             });
@@ -488,6 +632,7 @@ impl BrowseHistoryPage {
                     match result {
                         Some(Ok(out)) => {
                             page.items.extend(out.items);
+                            page.items_changed();
                             page.cursor = out.next_cursor;
                         }
                         _ => {
@@ -547,9 +692,12 @@ impl BrowseHistoryPage {
             let _ = this.update(cx, |page, cx| {
                 page.removing.remove(&key);
                 match result {
-                    Some(Ok(_)) => page
-                        .items
-                        .retain(|c| kind_name(c.entity_kind) != key.0 || c.entity_id != key.1),
+                    Some(Ok(_)) => {
+                        page.removals += 1;
+                        page.items
+                            .retain(|c| kind_name(c.entity_kind) != key.0 || c.entity_id != key.1);
+                        page.items_changed();
+                    }
                     _ => {
                         actions::toast(ToastKind::Error, t("browse_history.remove_failed", cx), cx)
                     }
@@ -596,7 +744,9 @@ impl BrowseHistoryPage {
                     let _ = page.update(cx, |page, cx| {
                         match result {
                             Some(Ok(_)) => {
+                                page.removals += 1;
                                 page.items.clear();
+                                page.items_changed();
                                 page.cursor = None;
                             }
                             _ => actions::toast(
@@ -748,10 +898,22 @@ impl BrowseHistoryPage {
             .into_any_element()
     }
 
-    /// `BrowseHistoryCard`.
-    fn card(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let item = self.items[ix].clone();
-        let p = theme(cx).palette().clone();
+    /// The image a card draws (empty: none).
+    fn card_image(&self, ix: usize, cx: &gpui::App) -> SharedString {
+        let endpoint = &self.session.read(cx).endpoint;
+        crate::entity::user::image_url(&self.items[ix].image_url, 128, endpoint).into()
+    }
+
+    /// `BrowseHistoryCard`. `pointer_near`: the pointer may be over it.
+    fn card(
+        &self,
+        ix: usize,
+        pointer_near: bool,
+        p: &Palette,
+        prefs: &DatePrefs,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let item = Rc::new(self.items[ix].clone());
         let (muted, muted_fg) = (p.get("muted"), p.get("muted-foreground"));
         let removing = self
             .removing
@@ -760,8 +922,7 @@ impl BrowseHistoryPage {
         let group: SharedString = format!("{name}-g").into();
         let kind_icon_name = kind_icon(item.entity_kind);
 
-        let endpoint = self.session.read(cx).endpoint.clone();
-        let image = crate::entity::user::image_url(&item.image_url, 128, &endpoint);
+        let image = self.card_image(ix, cx);
         let fallback = div()
             .size_full()
             .flex()
@@ -805,8 +966,7 @@ impl BrowseHistoryPage {
         } else {
             item.title.clone()
         };
-        let prefs = date_prefs(self.session.read(cx));
-        let mut meta = format_clock(item.last_viewed_at.as_str(), &prefs, false);
+        let mut meta = format_clock(item.last_viewed_at.as_str(), prefs, false);
         if item.view_count > 1 {
             meta.push_str(&format!(" · ×{}", item.view_count));
         }
@@ -855,21 +1015,21 @@ impl BrowseHistoryPage {
             .child(media)
             .child(body);
 
-        let page = cx.entity().downgrade();
-        let remove_item = item;
-        let remove = hint_tooltip(
-            format!("{name}-rm-tip"),
-            Button::new(format!("{name}-rm"), "")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .icon("x")
-                .text_color(muted_fg)
-                .on_click(move |_, _, cx| {
-                    let item = remove_item.clone();
-                    let _ = page.update(cx, |p, cx| p.remove_item(&item, cx));
-                }),
-            t("browse_history.actions.remove", cx),
-        );
+        let remove = pointer_near.then(|| {
+            let page = cx.entity().downgrade();
+            hint_tooltip(
+                format!("{name}-rm-tip"),
+                Button::new(format!("{name}-rm"), "")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::IconSm)
+                    .icon("x")
+                    .text_color(muted_fg)
+                    .on_click(move |_, _, cx| {
+                        let _ = page.update(cx, |p, cx| p.remove_item(&item, cx));
+                    }),
+                t("browse_history.actions.remove", cx),
+            )
+        });
         // `object-row__context-action`: shown while the card is hovered.
         let action = div()
             .absolute()
@@ -880,7 +1040,7 @@ impl BrowseHistoryPage {
             .items_center()
             .opacity(0.)
             .group_hover(group.clone(), |s| s.opacity(1.))
-            .child(remove);
+            .children(remove);
 
         let tile = TileShell::new(SharedString::from(name), false, cx)
             .group(group)
@@ -909,7 +1069,14 @@ impl BrowseHistoryPage {
             self.columns = columns;
             cx.notify();
         }
-        let (rows, total) = build_rows(&self.items, columns);
+        let today = local_day_key(DateValue::Millis(crate::session::now_ms()));
+        let key = RowsKey {
+            revision: self.revision,
+            columns,
+            today: today.clone(),
+        };
+        let built = cached_rows(&mut self.rows, key, &self.items);
+        let (rows, total) = (&built.0, built.1);
 
         // Older pages as the end nears.
         let remaining = total - scroll_top - viewport;
@@ -918,17 +1085,35 @@ impl BrowseHistoryPage {
         }
 
         // `getVisibleKnownSizeRows`.
-        let overscan = 520f32.max(viewport);
-        let start = (scroll_top - overscan).max(0.);
-        let end = scroll_top + viewport + overscan;
-        let today = local_day_key(DateValue::Millis(crate::session::now_ms()));
+        let loaded = stretch(scroll_top, viewport, total, IMAGE_MARGIN.max(viewport));
+        // Tab reaches the buttons of the rows around, so all are built then.
+        let keyboard = window.last_input_was_keyboard();
+        let drawn = if keyboard {
+            loaded
+        } else {
+            // The measured height is the last frame's: the list may have grown.
+            let room = css(window.viewport_size().height - bounds.origin.y);
+            stretch(scroll_top, viewport.max(room), total, DRAWN_MARGIN)
+        };
+        let pointer = css(window.mouse_position().y - bounds.origin.y) + scroll_top;
+        let pointer = (pointer - POINTER_MARGIN, pointer + POINTER_MARGIN);
         let yesterday = local_day_key(DateValue::Millis(crate::session::now_ms() - 86_400_000.));
         let prefs = date_prefs(self.session.read(cx));
         let muted = p.get("muted-foreground");
 
         let mut visible: Vec<AnyElement> = Vec::new();
         for (ix, pos) in rows.iter().enumerate() {
-            if !(pos.top + pos.height >= start && pos.top <= end) {
+            if !pos.touches(drawn) {
+                if let Row::Cards { items } = &pos.row {
+                    if pos.touches(loaded) {
+                        for &i in items {
+                            let image = self.card_image(i, cx);
+                            if !image.is_empty() {
+                                image_state_hinted(&image, Some(MEDIA_WIDTH), window, cx);
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let el = match &pos.row {
@@ -962,8 +1147,11 @@ impl BrowseHistoryPage {
                         .into_any_element()
                 }
                 Row::Cards { items } => {
-                    let mut cells: Vec<AnyElement> =
-                        items.iter().map(|&i| self.card(i, cx)).collect();
+                    let near = keyboard || pos.touches(pointer);
+                    let mut cells: Vec<AnyElement> = items
+                        .iter()
+                        .map(|&i| self.card(i, near, &p, &prefs, cx))
+                        .collect();
                     // Grid cells keep the column width in a short row.
                     while cells.len() < columns {
                         cells.push(div().flex_1().min_w(px(0.)).into_any_element());
@@ -1102,6 +1290,7 @@ impl BrowseHistoryPage {
 
 impl Render for BrowseHistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.reread_on_open(cx);
         self.merge_recorded(cx);
         let toolbar = self.toolbar(cx);
         let body = self.body(window, cx);
@@ -1143,6 +1332,56 @@ mod tests {
         );
         let ids: Vec<&str> = items.iter().map(|i| i.entity_id.as_str()).collect();
         assert_eq!(ids, ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn rows_are_built_again_only_when_their_key_changes() {
+        let items = vec![item("a", "2026-12-05T12:00:00Z")];
+        let key = RowsKey {
+            revision: 1,
+            columns: 2,
+            today: "2026-12-05".into(),
+        };
+        let mut cache = None;
+        let first = cached_rows(&mut cache, key.clone(), &items);
+        assert!(Rc::ptr_eq(
+            &first,
+            &cached_rows(&mut cache, key.clone(), &items)
+        ));
+        let mut last = first;
+        for next in [
+            RowsKey {
+                revision: 2,
+                ..key.clone()
+            },
+            RowsKey {
+                columns: 3,
+                ..key.clone()
+            },
+            RowsKey {
+                today: "2026-12-06".into(),
+                ..key.clone()
+            },
+        ] {
+            let built = cached_rows(&mut cache, next, &items);
+            assert!(!Rc::ptr_eq(&last, &built));
+            last = built;
+        }
+    }
+
+    #[test]
+    fn a_stretch_follows_the_scroll_and_a_shrunken_list() {
+        assert_eq!(stretch(1000., 500., 5000., 100.), (900., 1600.));
+        // Scrolled past the end: the rows it clamps back to are in.
+        assert_eq!(stretch(1000., 500., 900., 100.), (300., 1600.));
+        assert_eq!(stretch(0., 500., 200., 100.), (-100., 600.));
+        let row = Positioned {
+            row: Row::Cards { items: vec![0] },
+            top: 100.,
+            height: 72.,
+        };
+        assert!(row.touches((172., 200.)) && row.touches((0., 100.)));
+        assert!(!row.touches((173., 200.)) && !row.touches((0., 99.)));
     }
 
     #[test]

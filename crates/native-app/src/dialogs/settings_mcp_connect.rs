@@ -4,7 +4,8 @@
 //!
 //! Also the shared access to the MCP server controller ([`mcp_call`]): one
 //! `McpServerController` per process, as `AppState::mcp_controller`, started
-//! from the saved config the first time it is used.
+//! from the saved config at launch ([`start_mcp_server_if_enabled`]) or the
+//! first time it is used.
 
 use std::future::Future;
 use std::sync::Arc;
@@ -18,6 +19,7 @@ use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
+use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::chrome::width_3xl;
 use super::host;
@@ -32,9 +34,24 @@ const DIALOG: &str = "settings-mcp-connect";
 
 static MCP: OnceCell<Arc<McpServerController>> = OnceCell::const_new();
 
-/// Runs `f` with the process's MCP server controller on the backend
-/// runtime. The controller is built (and the server started when the
-/// config has it enabled, as the desktop app does at launch) on first use.
+/// The process's MCP server controller, built (and the server started when
+/// the config has it enabled) on first use.
+async fn mcp_controller(host: &DesktopRuntimeHostState) -> Arc<McpServerController> {
+    MCP.get_or_init(|| async {
+        let controller = Arc::new(McpServerController::new(
+            host.mcp_runtime(McpCaller::ExternalServer),
+        ));
+        // A failure is also kept in the controller's `last_error`.
+        if let Err(error) = controller.start_from_config().await {
+            tracing::warn!(%error, "failed to start the MCP server");
+        }
+        controller
+    })
+    .await
+    .clone()
+}
+
+/// Runs `f` with [`mcp_controller`] on the backend runtime.
 pub async fn mcp_call<T, F, Fut>(backend: Option<Backend>, f: F) -> Result<T, String>
 where
     T: Send + 'static,
@@ -45,22 +62,18 @@ where
         return Err("not signed in".into());
     };
     backend
-        .call_async(move |host| async move {
-            let controller = MCP
-                .get_or_init(|| async {
-                    let controller = Arc::new(McpServerController::new(
-                        host.mcp_runtime(McpCaller::ExternalServer),
-                    ));
-                    // A failure is kept in the controller's `last_error`.
-                    let _ = controller.start_from_config().await;
-                    controller
-                })
-                .await
-                .clone();
-            f(controller).await
-        })
+        .call_async(move |host| async move { f(mcp_controller(&host).await).await })
         .await
         .unwrap_or_else(|| Err("runtime stopped".into()))
+}
+
+/// `start_mcp_server_if_enabled`: at launch, so clients can connect without
+/// the settings page having been opened.
+pub fn start_mcp_server_if_enabled(backend: &Backend) {
+    // The call runs whether or not its result is awaited.
+    drop(backend.call_async(|host| async move {
+        mcp_controller(&host).await;
+    }));
 }
 
 // -------------------------------------------------------------- Guides

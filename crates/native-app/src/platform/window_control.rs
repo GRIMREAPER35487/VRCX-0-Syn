@@ -307,7 +307,8 @@ pub fn reveal(cx: &mut App) {
     let _ = first;
     let _ = handle.update(cx, |_, window, _| window.activate_window());
     // The taskbar drops the overlay while the window is hidden.
-    super::taskbar::reapply(cx);
+    super::taskbar::reapply();
+    super::post(super::PlatformEvent::Revealed);
 }
 
 #[cfg(test)]

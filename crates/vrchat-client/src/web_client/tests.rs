@@ -475,3 +475,16 @@ fn clear_auth_cookies_drops_auth_keeps_two_factor() -> Result<()> {
     assert!(names.contains(&"twoFactorAuth"));
     Ok(())
 }
+
+#[test]
+fn retry_after_is_read_as_seconds_only() {
+    assert_eq!(
+        retry_after_delay(Some(" 12 ")),
+        Some(Duration::from_secs(12))
+    );
+    assert_eq!(
+        retry_after_delay(Some("Wed, 21 Oct 2026 07:28:00 GMT")),
+        None
+    );
+    assert_eq!(retry_after_delay(None), None);
+}

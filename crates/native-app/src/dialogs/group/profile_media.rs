@@ -123,6 +123,15 @@ impl GroupDialog {
         cx.notify();
     }
 
+    /// The uploaded images changed: the open panel lists them again.
+    pub(super) fn reload_media(&mut self, cx: &mut Context<Self>) {
+        if self.media.is_some() {
+            for index in 0..SECTIONS.len() {
+                self.load_media(index, cx);
+            }
+        }
+    }
+
     /// `onBack`.
     pub(super) fn close_media(&mut self, cx: &mut Context<Self>) {
         self.media = None;
@@ -161,6 +170,7 @@ impl GroupDialog {
                 };
                 state.loading[index] = false;
                 match result {
+                    // A failure keeps the files already listed.
                     Ok(Value::Array(files)) => {
                         state.files[index] = files.into_iter().rev().collect()
                     }
@@ -354,7 +364,7 @@ pub(super) fn media_panel(
         .map(|(section_index, section)| {
             let current = s(group, section.field);
             let files = &state.files[section_index];
-            let content: AnyElement = if state.loading[section_index] {
+            let content: AnyElement = if state.loading[section_index] && files.is_empty() {
                 loading_state(
                     SharedString::from(format!("group-media-loading-{}", section.tag_name)),
                     "",

@@ -28,6 +28,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
+use vrcx_0_contracts::vrchat_api::VrchatResponse;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::data_table::{DataTableState, Sort};
 use vrcx_0_native_kit::i18n::t;
@@ -39,8 +40,9 @@ use self::model::{
     Avatar, Density, Filters, PlatformFilter, ReleaseFilter, Source, ViewMode, COLUMN_IDS,
 };
 use self::parts::Dispatch;
+use crate::entity::json::response_json;
 use crate::entity::table_prefs;
-use crate::revisions::{self, ConfigSeen, Seen, Topic};
+use crate::revisions::{self, ConfigSeen, Seen, Topic, Visit};
 use crate::session::Session;
 
 type Host = Arc<DesktopRuntimeHostState>;
@@ -133,7 +135,9 @@ pub struct MyAvatarsPage {
     dispatch: Dispatch,
     /// The rows the filters keep, in the table's sort order (the grid's).
     grid_rows: Rc<Vec<Avatar>>,
-    grid_sorted_by: Option<(String, bool)>,
+    /// The sort `grid_rows` has (`Some(None)`: unsorted); `None` when the
+    /// rows changed.
+    grid_sorted_by: Option<Option<(String, bool)>>,
     grid_scroll: UniformListScrollHandle,
     grid_width: f32,
     /// The saved state is read once the session has its preferences.
@@ -147,6 +151,10 @@ pub struct MyAvatarsPage {
     config_seen: ConfigSeen,
     /// Avatars edited or deleted elsewhere.
     avatars_seen: Seen,
+    /// Uploads and edits made outside the app.
+    visit: Visit,
+    /// Whose rows `avatars` holds, and from which source.
+    rows_for: Option<(String, Source)>,
     _subs: Vec<Subscription>,
 }
 
@@ -161,7 +169,7 @@ impl MyAvatarsPage {
             });
         });
         let sizes = Self::configured_page_sizes(&session, cx);
-        let columns = table::columns(&session, &busy, &dispatch, cx);
+        let columns = table::columns(&session, &busy, &dispatch);
         let initial = sizes.1;
         let table = cx.new(|_| {
             let mut state = DataTableState::new(columns, Vec::new())
@@ -224,6 +232,8 @@ impl MyAvatarsPage {
             save_task: None,
             config_seen: ConfigSeen::new(&[VIEW_MODE_KEY, DENSITY_KEY, TABLE_KEY]),
             avatars_seen: Seen::new(Topic::Avatars),
+            visit: Visit::preloaded(Duration::from_secs(60)),
+            rows_for: None,
             _subs: subs,
         };
         page.on_session(cx);
@@ -451,7 +461,7 @@ impl MyAvatarsPage {
         if self.saved_layout.is_none() {
             return;
         }
-        self.follow_page_size(cx);
+        self.page_size = self.table.read(cx).rows_per_page();
         self.refresh_grid_order(cx);
         let now = self.layout_json(cx);
         if self.saved_layout.as_deref() == Some(now.as_str()) {
@@ -466,26 +476,6 @@ impl MyAvatarsPage {
                 page.config_seen.mark();
             });
         }));
-    }
-
-    /// The table keeps its page size private: it follows from the row and
-    /// page counts when the page size menu changed it.
-    fn follow_page_size(&mut self, cx: &App) {
-        let t = self.table.read(cx);
-        let (total, pages) = (t.rows().len(), t.page_count());
-        let fits = |size: usize| total.div_ceil(size.max(1)).max(1) == pages;
-        if fits(self.page_size) {
-            return;
-        }
-        let candidates: Vec<usize> = self
-            .page_sizes
-            .iter()
-            .copied()
-            .filter(|s| fits(*s))
-            .collect();
-        if let Some(size) = candidates.first() {
-            self.page_size = *size;
-        }
     }
 
     // ------------------------------------------------------------ Rows
@@ -522,7 +512,12 @@ impl MyAvatarsPage {
             .sorting()
             .map(|(id, sort)| (id.to_string(), sort == Sort::Desc));
         let table = self.table.read(cx);
-        if self.grid_sorted_by == sorting && self.grid_rows.len() == table.rows().len() {
+        if !grid_is_stale(
+            &self.grid_sorted_by,
+            &sorting,
+            self.grid_rows.len(),
+            table.rows().len(),
+        ) {
             return;
         }
         let sorted = model::sorted(
@@ -530,12 +525,13 @@ impl MyAvatarsPage {
             sorting.as_ref().map(|(id, desc)| (id.as_str(), *desc)),
         );
         self.grid_rows = Rc::new(sorted);
-        self.grid_sorted_by = sorting;
+        self.grid_sorted_by = Some(sorting);
     }
 
     /// No signed-in user: the inventory is empty and says why.
     fn clear_unauthenticated(&mut self, cx: &mut Context<Self>) {
         self.avatars.clear();
+        self.rows_for = None;
         self.load = Load::Idle;
         self.detail = t(
             "view.my_avatars.empty.no_authenticated_user_is_available_for_the_avatar_inventory",
@@ -588,11 +584,16 @@ impl MyAvatarsPage {
                             page.licensed = Some((key.user.clone(), rows.clone()));
                         }
                         page.avatars = rows;
+                        page.rows_for = Some((key.user.clone(), key.source));
                         page.load = Load::Ready;
                         page.detail.clear();
                     }
                     other => {
-                        page.avatars.clear();
+                        // A failed reload keeps the rows it was replacing.
+                        if page.rows_for != Some((key.user.clone(), key.source)) {
+                            page.avatars.clear();
+                            page.rows_for = None;
+                        }
                         page.load = Load::Error;
                         let message = match other {
                             Some(Err(message)) => message,
@@ -656,8 +657,22 @@ impl MyAvatarsPage {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.refresh_token += 1;
         self.licensed = None;
+        // A failed or empty licensed check is asked again (the licensed
+        // source's own load finds it too).
+        if self.source == Source::Own && !self.has_licensed {
+            self.licensed_requested = None;
+            self.fetch_licensed_flag(cx);
+        }
         let key = self.load_key(cx);
         self.load(key, cx);
+    }
+
+    /// Loads again when the page was left and opened again, unless a load is
+    /// running.
+    fn follow_visit(&mut self, cx: &mut Context<Self>) {
+        if self.visit.reopened() && self.loaded_key.is_some() && self.load != Load::Running {
+            self.refresh(cx);
+        }
     }
 
     /// Tells the other views of your avatars about a change this page
@@ -740,6 +755,17 @@ impl MyAvatarsPage {
     }
 }
 
+/// Whether the grid's rows must be sorted again. `sorted_by` is `None` after
+/// the rows changed.
+fn grid_is_stale(
+    sorted_by: &Option<Option<(String, bool)>>,
+    sorting: &Option<(String, bool)>,
+    grid_len: usize,
+    rows: usize,
+) -> bool {
+    sorted_by.as_ref() != Some(sorting) || grid_len != rows
+}
+
 /// `getMyAvatars`: the signed-in user's avatars with their local tags and
 /// time spent.
 async fn fetch_own(h: Host, current_avatar: String, swap_time: u64) -> Result<Vec<Avatar>, String> {
@@ -766,8 +792,7 @@ async fn fetch_licensed(h: Host) -> Result<Vec<Avatar>, String> {
             .licensed_avatars(LICENSED_PAGE_SIZE, page * LICENSED_PAGE_SIZE)
             .await
             .map_err(|e| e.to_string())?;
-        let json: Value = serde_json::from_str(&response.data).unwrap_or(Value::Null);
-        let rows = json.as_array().cloned().unwrap_or_default();
+        let rows = licensed_rows(&response)?;
         let count = rows.len();
         for mut row in rows {
             if let Some(map) = row.as_object_mut() {
@@ -784,12 +809,20 @@ async fn fetch_licensed(h: Host) -> Result<Vec<Avatar>, String> {
     Ok(out)
 }
 
+/// One page of the licensed avatars; a refused request is an error, not an
+/// empty (and so last) page.
+fn licensed_rows(response: &VrchatResponse) -> Result<Vec<Value>, String> {
+    let json = response_json(response, "VRChat licensed avatar request failed")?;
+    Ok(json.as_array().cloned().unwrap_or_default())
+}
+
 impl Render for MyAvatarsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.state_requested && self.config_seen.changed() {
             self.read_saved_state(cx);
         }
         self.follow_avatar_changes(cx);
+        self.follow_visit(cx);
         let toolbar = self.toolbar(cx);
         let has_avatars = !self.avatars.is_empty();
         let has_rows = !self.table.read(cx).rows().is_empty();
@@ -886,5 +919,36 @@ impl Render for MyAvatarsPage {
                     .child(toolbar)
                     .child(page_body().child(body)),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changed_rows_are_sorted_again_even_with_no_sort() {
+        assert!(!grid_is_stale(&Some(None), &None, 2, 2));
+        assert!(grid_is_stale(&None, &None, 2, 2));
+        let by_name = Some(("name".to_string(), false));
+        assert!(grid_is_stale(&Some(None), &by_name, 2, 2));
+        assert!(grid_is_stale(&Some(by_name.clone()), &by_name, 2, 3));
+    }
+
+    #[test]
+    fn a_refused_licensed_page_is_an_error_not_an_empty_one() {
+        let page = |status, data: &str| {
+            licensed_rows(&VrchatResponse {
+                status,
+                data: data.into(),
+            })
+        };
+        assert_eq!(page(200, "[{}]").map(|rows| rows.len()), Ok(1));
+        assert_eq!(page(200, "[]").map(|rows| rows.len()), Ok(0));
+        assert_eq!(
+            page(429, r#"{"error":{"message":"slow down"}}"#),
+            Err("slow down".to_string())
+        );
+        assert!(page(500, "").is_err());
     }
 }

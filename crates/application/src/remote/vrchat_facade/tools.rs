@@ -3,26 +3,59 @@ use vrcx_0_contracts::vrchat_api::{VrchatResponse, VrchatScope};
 use vrcx_0_core::vrchat_endpoints::VRCHAT_API_DEFAULT_ENDPOINT;
 use vrcx_0_vrchat_protocol::tools::{
     discover_calendars_get_input, following_calendars_get_input, group_calendar_event_get_input,
-    group_calendar_get_input, group_calendar_ics_get_input, group_event_create_input,
+    group_calendar_ics_get_input, group_calendar_page_get_input, group_event_create_input,
     group_event_delete_input, group_event_follow_input, group_event_update_input,
     invite_message_edit_input, invite_messages_get_input, moderation_reports_get_input,
     user_note_save_input, user_report_input, CalendarDiscoverParams, CalendarListParams,
-    GroupCalendarEventMutation, InviteMessageType, ModerationReportType,
+    GroupCalendarEventMutation, InviteMessageType, ModerationReportType, GROUP_CALENDAR_PAGE_SIZE,
 };
 
 use super::VrchatRemoteFacade;
 
+const GROUP_CALENDAR_MAX_PAGES: i32 = 10;
+
 impl VrchatRemoteFacade {
     pub async fn group_calendar(&self, group_id: String) -> Result<VrchatResponse> {
-        let (group_id, request) =
-            group_calendar_get_input(VRCHAT_API_DEFAULT_ENDPOINT.into(), group_id)?;
-        self.execute(
-            "app__vrchat_tools_group_calendar_get",
-            format!("Getting group calendar {group_id}."),
-            request,
-            VrchatScope::Vrchat,
-        )
-        .await
+        let mut rows = Vec::new();
+        let mut page = 0;
+        loop {
+            let (id, request) = group_calendar_page_get_input(
+                VRCHAT_API_DEFAULT_ENDPOINT.into(),
+                group_id.clone(),
+                page * GROUP_CALENDAR_PAGE_SIZE,
+            )?;
+            let mut response = self
+                .execute(
+                    "app__vrchat_tools_group_calendar_get",
+                    format!("Getting group calendar {id}."),
+                    request,
+                    VrchatScope::Vrchat,
+                )
+                .await?;
+            if !(200..300).contains(&response.status) {
+                return Ok(response);
+            }
+            let Ok(mut body) = serde_json::from_str::<serde_json::Value>(&response.data) else {
+                return Ok(response);
+            };
+            let Some(results) = body
+                .get_mut("results")
+                .and_then(serde_json::Value::as_array_mut)
+            else {
+                return Ok(response);
+            };
+            let count = results.len();
+            rows.append(results);
+            page += 1;
+            if count < GROUP_CALENDAR_PAGE_SIZE as usize
+                || body.get("hasNext").and_then(serde_json::Value::as_bool) == Some(false)
+                || page == GROUP_CALENDAR_MAX_PAGES
+            {
+                body["results"] = serde_json::Value::Array(rows);
+                response.data = body.to_string();
+                return Ok(response);
+            }
+        }
     }
 
     pub async fn following_calendars(&self, params: CalendarListParams) -> Result<VrchatResponse> {

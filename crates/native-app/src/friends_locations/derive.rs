@@ -9,17 +9,18 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::App;
+use vrcx_0_core::location::is_real_instance;
 use vrcx_0_native_kit::i18n::{interpolate, t};
 
 use super::model::{
     build_favorite_group_labels, build_friend_sections, build_friend_world_groups,
-    build_same_instance_sections, card_row_height, compare_favorite_groups, matches_search,
-    partition_by_private_location, sort_active_by_prefs, sort_by_prefs, unique_friends_by_id,
-    ContentMode, DensityConfig, FavoriteLabels, Grouping, KnownNames, Section, SectionKind,
-    Segment, Tr, ViewMode, WorldGroup,
+    build_same_instance_sections, card_row_height, compare_favorite_groups,
+    is_same_instance_location, matches_search, partition_by_private_location, sort_active_by_prefs,
+    sort_by_prefs, unique_friends_by_id, ContentMode, DensityConfig, FavoriteLabels, Grouping,
+    KnownNames, Section, SectionKind, Segment, Tr, ViewMode, WorldGroup,
 };
 use crate::entity::table_prefs::grid_column_count;
-use crate::roster::{Friend, Kind, Place, Roster};
+use crate::roster::{Friend, Kind, Roster};
 
 /// `sectionHeaderGap`, `sectionHeaderTopGap`, `sectionHeaderBaseHeight`.
 pub const HEADER_GAP: f32 = 4.;
@@ -74,11 +75,19 @@ pub struct HeaderInfo {
     pub group_id: String,
     pub collapsed: bool,
     pub display_instance_info: bool,
+    /// The header names an instance.
+    pub is_instance: bool,
+    /// It is the one we are in (`CurrentInstanceBadge`).
+    pub here: bool,
 }
 
 impl HeaderInfo {
-    fn of(section: &Section) -> Self {
+    fn of(section: &Section, current_location: &str) -> Self {
+        let is_instance =
+            !section.raw_location.is_empty() && !section.key.starts_with("instance:offline");
         Self {
+            is_instance,
+            here: is_instance && is_same_instance_location(&section.raw_location, current_location),
             key: section.key.clone(),
             group_key: section.group_key.clone(),
             title: section.title.clone(),
@@ -127,7 +136,7 @@ pub enum VRow {
     /// The private friends' chips (worlds view).
     Chips {
         key: String,
-        friends: Rc<Vec<Friend>>,
+        friends: Vec<Friend>,
     },
 }
 
@@ -166,18 +175,18 @@ pub struct Input<'a> {
     pub names: KnownNames<'a>,
 }
 
-pub struct Derived {
+pub struct Derived<'a> {
     pub segments: Vec<(Segment, usize)>,
     pub rows: Vec<VRow>,
     #[cfg_attr(not(test), allow(dead_code))]
-    pub world_groups: Vec<WorldGroup>,
+    pub world_groups: Vec<Rc<WorldGroup>>,
     #[cfg_attr(not(test), allow(dead_code))]
-    pub private_world_friends: Vec<Friend>,
+    pub private_world_friends: Vec<&'a Friend>,
     pub has_visible_sections: bool,
     pub is_loading: bool,
     /// The visible sections (people view), for tests.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub sections: Vec<Section>,
+    pub sections: Vec<Section<'a>>,
 }
 
 /// `cardGridColumns` for a content width.
@@ -190,8 +199,8 @@ fn trimmed(id: &str) -> &str {
     id.trim()
 }
 
-fn id_set(friends: &[Friend]) -> HashSet<String> {
-    friends.iter().map(|f| trimmed(&f.id).to_string()).collect()
+fn id_set<'a>(friends: &[&'a Friend]) -> HashSet<&'a str> {
+    friends.iter().map(|f| trimmed(&f.id)).collect()
 }
 
 fn local_game_location(roster: &Roster, id: &str) -> String {
@@ -213,34 +222,41 @@ fn group_members<'a>(roster: &'a Roster, key: &str) -> Option<&'a Vec<String>> {
 
 /// `buildSameInstanceFriendGroups` (`includeCurrentUser`): instances with
 /// two friends, or one in ours, the busiest first.
-fn same_instance_groups(
-    candidates: &[Friend],
-    roster: &Roster,
+fn same_instance_groups<'a>(
+    candidates: &[&'a Friend],
+    roster: &'a Roster,
     current_location: &str,
-) -> Vec<(String, Vec<Friend>)> {
-    let mut groups: Vec<(String, Vec<Friend>)> = Vec::new();
-    for friend in candidates {
+) -> Vec<(String, Vec<&'a Friend>)> {
+    let mut groups: Vec<(String, Vec<&'a Friend>)> = Vec::new();
+    // Each location's group; `None` when it is not a real instance.
+    let mut group_of: HashMap<&'a str, Option<usize>> = HashMap::new();
+    for &friend in candidates {
         let time = roster.location_times.get(&friend.id);
-        let local = local_game_location(roster, &friend.id);
-        if local.is_empty() && friend.presence.kind != Kind::Online {
+        let seen = time
+            .filter(|t| t.source == "gameLog")
+            .map_or("", |t| t.location.trim());
+        if seen.is_empty() && friend.presence.kind != Kind::Online {
             continue;
         }
-        let location = if !local.is_empty() {
-            local
+        let location = if !seen.is_empty() {
+            seen
         } else if let Some(t) = time {
-            t.location.trim().to_string()
+            t.location.trim()
         } else {
-            friend.presence.live_instance_tag(true)
+            // `live_instance_tag`: only online friends get here.
+            friend.presence.location_tag_ref(true, true)
         };
-        if !Place::parse(&location).is_real_instance {
-            continue;
-        }
-        match groups.iter_mut().find(|(l, _)| *l == location) {
-            Some((_, list)) => list.push(friend.clone()),
-            None => groups.push((location, vec![friend.clone()])),
+        let group = *group_of.entry(location).or_insert_with(|| {
+            is_real_instance(location).then(|| {
+                groups.push((location.to_string(), Vec::new()));
+                groups.len() - 1
+            })
+        });
+        if let Some(group) = group {
+            groups[group].1.push(friend);
         }
     }
-    let mut out: Vec<(String, Vec<Friend>)> = groups
+    let mut out: Vec<(String, Vec<&Friend>)> = groups
         .into_iter()
         .filter(|(location, list)| {
             let min = if !current_location.is_empty() && location == current_location {
@@ -262,20 +278,21 @@ struct Ctx<'a> {
 }
 
 impl Ctx<'_> {
-    fn sort(&self, friends: &[Friend]) -> Vec<Friend> {
+    fn sort<'f>(&self, friends: &[&'f Friend]) -> Vec<&'f Friend> {
         sort_by_prefs(friends, self.input.sort_methods, self.stay)
     }
 
     /// `groupFavoriteFriends`.
-    fn group_favorite_friends(
+    fn group_favorite_friends<'f>(
         &self,
-        friends: &[Friend],
+        friends: &[&'f Friend],
         key_prefix: &str,
         ungrouped_title: String,
-    ) -> Vec<Section> {
+    ) -> Vec<Section<'f>> {
         let input = self.input;
-        let by_id: HashMap<&str, &Friend> = friends.iter().map(|f| (trimmed(&f.id), f)).collect();
-        let mut seen: HashSet<String> = HashSet::new();
+        let by_id: HashMap<&str, &'f Friend> =
+            friends.iter().map(|f| (trimmed(&f.id), *f)).collect();
+        let mut seen: HashSet<&str> = HashSet::new();
         let mut sections = Vec::new();
 
         let mut remote: Vec<(String, String)> = Vec::new();
@@ -302,17 +319,15 @@ impl Ctx<'_> {
         local.sort_by(|l, r| compare_favorite_groups(l, r, input.group_order));
 
         for (key, label) in remote.into_iter().chain(local) {
-            let in_group: Vec<Friend> = group_members(input.roster, &key)
+            let in_group: Vec<&'f Friend> = group_members(input.roster, &key)
                 .into_iter()
                 .flatten()
-                .filter_map(|id| by_id.get(trimmed(id)).map(|f| (*f).clone()))
+                .filter_map(|id| by_id.get(trimmed(id)).copied())
                 .collect();
             if in_group.is_empty() {
                 continue;
             }
-            for friend in &in_group {
-                seen.insert(trimmed(&friend.id).to_string());
-            }
+            seen.extend(id_set(&in_group));
             let mut section =
                 Section::new(format!("{key_prefix}:{key}"), label, self.sort(&in_group));
             section.kind = SectionKind::FavoriteGroup;
@@ -320,10 +335,10 @@ impl Ctx<'_> {
             section.group_key = key;
             sections.push(section);
         }
-        let ungrouped: Vec<Friend> = friends
+        let ungrouped: Vec<&'f Friend> = friends
             .iter()
+            .copied()
             .filter(|f| !seen.contains(trimmed(&f.id)))
-            .cloned()
             .collect();
         if !ungrouped.is_empty() {
             let mut section = Section::new(
@@ -340,15 +355,43 @@ impl Ctx<'_> {
     }
 }
 
-fn flat_section(friends: Vec<Friend>, mode: ContentMode) -> Section {
+fn flat_section(friends: Vec<&Friend>, mode: ContentMode) -> Section<'_> {
     let mut section = Section::new("flat", "", friends);
     section.display_instance_info = false;
     section.content_mode = mode;
     section
 }
 
+/// Labels for the favourite-group sections.
+fn favorite_labels(input: &Input, tr: Option<Tr>) -> FavoriteLabels {
+    let remote: Vec<(String, String)> = input
+        .group_items
+        .iter()
+        .filter(|(k, _)| !k.starts_with("local:"))
+        .cloned()
+        .collect();
+    let local: Vec<(String, Vec<String>)> = input
+        .group_items
+        .iter()
+        .filter_map(|(k, name)| {
+            k.strip_prefix("local:").map(|id| {
+                (
+                    name.clone(),
+                    input
+                        .roster
+                        .local_favorites
+                        .get(id)
+                        .cloned()
+                        .unwrap_or_default(),
+                )
+            })
+        })
+        .collect();
+    build_favorite_group_labels(&remote, &input.roster.favorite_groups, &local, tr)
+}
+
 /// The whole derived state.
-pub fn derive(input: &Input) -> Derived {
+pub fn derive<'a>(input: &Input<'a>) -> Derived<'a> {
     let roster = input.roster;
     let tr_fn = |key: &str, params: &[(&str, String)]| input.texts.get(key, params);
     let tr: Option<Tr> = Some(&tr_fn);
@@ -391,34 +434,33 @@ pub fn derive(input: &Input) -> Derived {
 
     // The roster's friends.
     let [online_raw, active_raw, offline_raw] = roster.ordering();
-    let owned = |list: Vec<&Friend>| -> Vec<Friend> { list.into_iter().cloned().collect() };
-    let online_friends = ctx.sort(&owned(online_raw));
+    let online_friends = ctx.sort(&online_raw);
     let need_all = search_active;
     let active_friends = if need_all || input.segment == Segment::Active {
-        sort_active_by_prefs(&owned(active_raw), input.sort_methods, &stay)
+        sort_active_by_prefs(&active_raw, input.sort_methods, &stay)
     } else {
-        owned(active_raw)
+        active_raw
     };
     let offline_friends = if need_all || input.segment == Segment::Offline {
-        ctx.sort(&owned(offline_raw))
+        ctx.sort(&offline_raw)
     } else {
-        owned(offline_raw)
+        offline_raw
     };
 
-    let favorite_friends: Vec<Friend> = online_friends
+    let favorite_friends: Vec<&Friend> = online_friends
         .iter()
+        .copied()
         .filter(|f| selected_favorite_ids.contains(trimmed(&f.id)))
-        .cloned()
         .collect();
     let exclusion_ids: &HashSet<String> = if input.selected_groups.is_empty() {
         favorite_ids
     } else {
         &selected_favorite_ids
     };
-    let online_non_favorite: Vec<Friend> = online_friends
+    let online_non_favorite: Vec<&Friend> = online_friends
         .iter()
+        .copied()
         .filter(|f| !exclusion_ids.contains(trimmed(&f.id)))
-        .cloned()
         .collect();
 
     // Same-instance groups.
@@ -430,9 +472,9 @@ pub fn derive(input: &Input) -> Derived {
         .map(|(id, _)| id)
         .collect();
     local_ids.sort();
-    let local_friends: Vec<Friend> = local_ids
+    let local_friends: Vec<&Friend> = local_ids
         .into_iter()
-        .filter_map(|id| roster.friends.get(id).cloned())
+        .filter_map(|id| roster.friends.get(id))
         .collect();
     let candidates = if local_friends.is_empty() {
         online_friends.clone()
@@ -440,7 +482,7 @@ pub fn derive(input: &Input) -> Derived {
         ctx.sort(
             &online_friends
                 .iter()
-                .cloned()
+                .copied()
                 .chain(local_friends)
                 .collect::<Vec<_>>(),
         )
@@ -450,35 +492,35 @@ pub fn derive(input: &Input) -> Derived {
         for (location, friends) in &mut same_groups {
             if location == input.current_location {
                 friends.retain(|f| f.id != me.id);
-                friends.insert(0, me.clone());
+                friends.insert(0, me);
             }
         }
     }
-    let same_friends: Vec<Friend> = same_groups
+    let same_friends: Vec<&Friend> = same_groups
         .iter()
-        .flat_map(|(_, friends)| friends.iter().cloned())
+        .flat_map(|(_, friends)| friends.iter().copied())
         .collect();
     let same_ids = id_set(&same_friends);
 
-    let online_segment_friends: &Vec<Friend> = if input.show_favs_in_online {
+    let online_segment_friends: &Vec<&Friend> = if input.show_favs_in_online {
         &online_friends
     } else {
         &online_non_favorite
     };
-    let online_without_same: Vec<Friend> = online_segment_friends
+    let online_without_same: Vec<&Friend> = online_segment_friends
         .iter()
+        .copied()
         .filter(|f| !same_ids.contains(trimmed(&f.id)))
-        .cloned()
         .collect();
-    let active_segment_friends: Vec<Friend> = active_friends
+    let active_segment_friends: Vec<&Friend> = active_friends
         .iter()
+        .copied()
         .filter(|f| !same_ids.contains(trimmed(&f.id)))
-        .cloned()
         .collect();
-    let offline_segment_friends: Vec<Friend> = offline_friends
+    let offline_segment_friends: Vec<&Friend> = offline_friends
         .iter()
+        .copied()
         .filter(|f| !same_ids.contains(trimmed(&f.id)))
-        .cloned()
         .collect();
 
     let segments = vec![
@@ -498,21 +540,21 @@ pub fn derive(input: &Input) -> Derived {
     ];
 
     // The friends the segment (or the search) shows.
-    let visible_friends: Vec<Friend> = if search_active {
+    let visible_friends: Vec<&Friend> = if search_active {
         unique_friends_by_id(
             favorite_friends
                 .iter()
                 .chain(&online_friends)
                 .chain(&active_friends)
                 .chain(&offline_friends)
-                .cloned()
+                .copied()
                 .collect(),
         )
         .into_iter()
         .filter(|f| matches_search(f, input.search, favorite_ids, input.names))
         .collect()
     } else {
-        let source: &[Friend] = match input.segment {
+        let source: &[&Friend] = match input.segment {
             Segment::Online => {
                 if input.show_same_in_online {
                     online_segment_friends
@@ -528,28 +570,6 @@ pub fn derive(input: &Input) -> Derived {
         source.to_vec()
     };
 
-    // Labels for the favourite-group sections.
-    let remote_labels: Vec<(String, String)> = input
-        .group_items
-        .iter()
-        .filter(|(k, _)| !k.starts_with("local:"))
-        .cloned()
-        .collect();
-    let local_labels: Vec<(String, Vec<String>)> = input
-        .group_items
-        .iter()
-        .filter_map(|(k, name)| {
-            k.strip_prefix("local:").map(|id| {
-                (
-                    name.clone(),
-                    roster.local_favorites.get(id).cloned().unwrap_or_default(),
-                )
-            })
-        })
-        .collect();
-    let labels: FavoriteLabels =
-        build_favorite_group_labels(&remote_labels, &roster.favorite_groups, &local_labels, tr);
-
     let local_location_of = |id: &str| local_game_location(roster, id);
     let favorite_title = input.texts.get("view.friends_locations.favorite", &[]);
 
@@ -560,7 +580,7 @@ pub fn derive(input: &Input) -> Derived {
         } else {
             Vec::new()
         };
-    let status_mode = |mut s: Section| {
+    let status_mode = |mut s: Section<'a>| {
         s.content_mode = ContentMode::Status;
         s
     };
@@ -568,19 +588,19 @@ pub fn derive(input: &Input) -> Derived {
         group_sections
     } else if !search_active && input.segment == Segment::SameInstance {
         let visible = id_set(&visible_friends);
-        let groups: Vec<(String, Vec<Friend>)> = same_groups
+        let groups: Vec<(String, Vec<&Friend>)> = same_groups
             .iter()
             .map(|(location, friends)| {
                 (
                     location.clone(),
                     friends
                         .iter()
+                        .copied()
                         .filter(|f| visible.contains(trimmed(&f.id)))
-                        .cloned()
                         .collect(),
                 )
             })
-            .filter(|(_, friends): &(String, Vec<Friend>)| !friends.is_empty())
+            .filter(|(_, friends): &(String, Vec<&Friend>)| !friends.is_empty())
             .collect();
         build_same_instance_sections(groups, false, tr)
             .into_iter()
@@ -595,21 +615,21 @@ pub fn derive(input: &Input) -> Derived {
         } else {
             Vec::new()
         };
-        let remaining: &[Friend] = if input.show_same_in_online {
+        let remaining: &[&Friend] = if input.show_same_in_online {
             &online_without_same
         } else {
             &visible_friends
         };
-        let online_favorites: Vec<Friend> = remaining
+        let online_favorites: Vec<&Friend> = remaining
             .iter()
+            .copied()
             .filter(|f| exclusion_ids.contains(trimmed(&f.id)))
-            .cloned()
             .collect();
         let (available, private) = partition_by_private_location(
             remaining
                 .iter()
+                .copied()
                 .filter(|f| !exclusion_ids.contains(trimmed(&f.id)))
-                .cloned()
                 .collect(),
             &local_location_of,
         );
@@ -667,19 +687,20 @@ pub fn derive(input: &Input) -> Derived {
     } else if !search_active && input.segment == Segment::Offline {
         vec![flat_section(visible_friends, ContentMode::Identity)]
     } else {
+        let labels = favorite_labels(input, tr);
         build_friend_sections(visible_friends, Grouping::Flat, favorite_ids, &labels, tr)
     };
 
     // The worlds view.
     let people = input.view_mode == ViewMode::People;
-    let world_view_friends: Vec<Friend> = if people {
+    let world_view_friends: Vec<&Friend> = if people {
         Vec::new()
     } else {
         sort_active_by_prefs(
             &online_friends
                 .iter()
+                .copied()
                 .filter(|f| matches_search(f, input.search, favorite_ids, input.names))
-                .cloned()
                 .collect::<Vec<_>>(),
             input.sort_methods,
             &stay,
@@ -704,6 +725,7 @@ pub fn derive(input: &Input) -> Derived {
             }
         }
     }
+    let world_groups: Vec<Rc<WorldGroup>> = world_groups.into_iter().map(Rc::new).collect();
     let private_world_friends = if people {
         Vec::new()
     } else {
@@ -753,7 +775,7 @@ fn build_rows(sections: &[Section], input: &Input) -> Vec<VRow> {
             rows.push(VRow::GroupHeader {
                 key: format!("group-header:{}", section.key),
                 top_gap,
-                info: HeaderInfo::of(section),
+                info: HeaderInfo::of(section, input.current_location),
             });
             if section.collapsed {
                 continue;
@@ -775,7 +797,7 @@ fn build_rows(sections: &[Section], input: &Input) -> Vec<VRow> {
             rows.push(VRow::Header {
                 key: format!("header:{}", section.key),
                 top_gap,
-                info: HeaderInfo::of(section),
+                info: HeaderInfo::of(section, input.current_location),
             });
         }
         let grid_row_height = card_row_height(density, section.content_mode);
@@ -791,7 +813,7 @@ fn build_rows(sections: &[Section], input: &Input) -> Vec<VRow> {
                 columns,
                 mode: section.content_mode,
                 display_instance_info: section.display_instance_info,
-                friends: chunk.to_vec(),
+                friends: chunk.iter().map(|f| (*f).clone()).collect(),
             });
         }
     }
@@ -800,8 +822,8 @@ fn build_rows(sections: &[Section], input: &Input) -> Vec<VRow> {
 
 /// The worlds view: a row per world, then the private friends.
 fn build_world_rows(
-    groups: &[WorldGroup],
-    private: &[Friend],
+    groups: &[Rc<WorldGroup>],
+    private: &[&Friend],
     input: &Input,
     tr: Option<Tr>,
 ) -> Vec<VRow> {
@@ -810,7 +832,7 @@ fn build_world_rows(
         .enumerate()
         .map(|(i, group)| VRow::World {
             key: format!("world:{}", group.world_id),
-            group: Rc::new(group.clone()),
+            group: group.clone(),
             first: i == 0,
         })
         .collect();
@@ -829,12 +851,14 @@ fn build_world_rows(
                 group_id: String::new(),
                 collapsed,
                 display_instance_info: true,
+                is_instance: false,
+                here: false,
             },
         });
         if !collapsed {
             rows.push(VRow::Chips {
                 key: "chips:worlds:private-location".into(),
-                friends: Rc::new(private.to_vec()),
+                friends: private.iter().map(|f| (*f).clone()).collect(),
             });
         }
     }
@@ -885,7 +909,7 @@ mod tests {
         collapsed: &'a HashSet<String>,
         segment: Segment,
         tune: impl FnOnce(&mut Input<'a>),
-    ) -> Derived {
+    ) -> Derived<'a> {
         let mut input = Input {
             roster,
             segment,
@@ -910,7 +934,7 @@ mod tests {
         derive(&input)
     }
 
-    fn keys(derived: &Derived) -> Vec<&str> {
+    fn keys<'a>(derived: &'a Derived) -> Vec<&'a str> {
         derived.sections.iter().map(|s| s.key.as_str()).collect()
     }
 
@@ -1027,6 +1051,8 @@ mod tests {
         assert_eq!(ids, ["usr_me", "usr_a"]);
         assert_eq!(derived.sections[0].content_mode, ContentMode::Status);
         assert!(!derived.sections[0].display_instance_info);
+        // The header says we are in it.
+        assert!(matches!(&derived.rows[0], VRow::Header { info, .. } if info.here));
     }
 
     #[test]

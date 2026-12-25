@@ -137,6 +137,12 @@ fn is_user_id_like(value: &str) -> bool {
     vrcx_0_core::vrchat_ids::is_user_id(value)
 }
 
+/// Whether `user` is another account than the one `last` signed in (empty:
+/// nobody yet). Signing out alone (an empty `user`) is not a switch.
+pub fn account_switched(last: &str, user: &str) -> bool {
+    !last.is_empty() && !user.is_empty() && last != user
+}
+
 /// `resolveDisplayNameCandidate`: a stored name is "dirty" when older
 /// builds wrote the user id (or "Unknown") instead of a name; those read as
 /// missing so another source can supply it.
@@ -245,6 +251,14 @@ mod tests {
     use std::collections::HashSet;
 
     use super::*;
+
+    #[test]
+    fn only_another_signed_in_account_is_a_switch() {
+        assert!(account_switched("usr_a", "usr_b"));
+        assert!(!account_switched("usr_a", "usr_a"));
+        assert!(!account_switched("usr_a", ""));
+        assert!(!account_switched("", "usr_a"));
+    }
 
     fn row(id: i64, at: &str) -> FriendLogRow {
         FriendLogRow {

@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use gpui::{div, prelude::*, App, Context, ElementId, Entity, Stateful, Subscription, Window};
 use serde_json::Value;
@@ -19,7 +20,17 @@ use super::model::{
     build_base_graph, build_coverage, normalize_ids, Graph, LayoutKey, Node, Snapshot,
     EXCLUDED_FRIENDS_KEY,
 };
+use crate::revisions::{ConfigSeen, Seen, Topic};
+use crate::roster::{Friend, Roster};
 use crate::session::Session;
+
+/// How often a [`GraphContext`] asks whether its copies are old: it is not
+/// drawn, so nothing else would tell it.
+const FOLLOW_EVERY: Duration = Duration::from_millis(500);
+
+/// The time `Session::set_config` gets to store a value before it is read
+/// back.
+pub const CONFIG_SETTLE: Duration = Duration::from_millis(200);
 
 /// `useRoomMutualScanStore.running`: a player-list scan is querying
 /// strangers' mutual friends. The graph page asks before it starts a fetch
@@ -118,10 +129,32 @@ pub struct GraphContext {
     completed_run: u64,
     fetching: bool,
     needs_build: bool,
+    /// Snapshots saved elsewhere, and the excluded friends.
+    snapshot_seen: Seen,
+    excluded_seen: ConfigSeen,
     graph: Graph,
     node_index: HashMap<String, usize>,
     assignment: Assignment,
     _subscription: Subscription,
+}
+
+/// `useMutualFriendLabels`: the name a friend goes by in the graph.
+pub(super) fn friend_label<'a>(id: &'a str, friend: &'a Friend) -> &'a str {
+    [friend.display_name.as_str(), friend.username.as_str(), id]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .unwrap_or("")
+}
+
+/// Whether `labels` still names every friend: asked on every friend event,
+/// so nothing is copied.
+pub(super) fn labels_current(roster: &Roster, labels: &HashMap<String, String>) -> bool {
+    labels.len() == roster.friends.len()
+        && roster.friends.iter().all(|(id, f)| {
+            labels
+                .get(id)
+                .is_some_and(|label| label == friend_label(id, f))
+        })
 }
 
 impl GraphContext {
@@ -148,13 +181,34 @@ impl GraphContext {
             completed_run: 0,
             fetching: false,
             needs_build: false,
+            snapshot_seen: Seen::new(Topic::MutualGraph),
+            excluded_seen: ConfigSeen::new(&[EXCLUDED_FRIENDS_KEY]),
             graph: Graph::default(),
             node_index: HashMap::new(),
             assignment: Assignment::default(),
             _subscription: subscription,
         };
         context.sync(cx);
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(FOLLOW_EVERY).await;
+            if this.update(cx, |context, cx| context.follow(cx)).is_err() {
+                break;
+            }
+        })
+        .detach();
         context
+    }
+
+    /// Reads again what was saved elsewhere.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        if self.excluded_seen.changed() {
+            self.load_excluded(cx);
+        }
+        if self.snapshot_seen.changed() {
+            // Read now when enabled, else when it is next enabled.
+            self.loaded_for = None;
+            self.sync(cx);
+        }
     }
 
     /// The hook's `enabled` argument.
@@ -211,18 +265,10 @@ impl GraphContext {
     // ------------------------------------------------------------ Session
 
     fn friend_labels(&self, cx: &App) -> HashMap<String, String> {
-        self.session
-            .read(cx)
-            .roster
-            .friends
+        let friends = &self.session.read(cx).roster.friends;
+        friends
             .iter()
-            .map(|(id, f)| {
-                let label = [f.display_name.as_str(), f.username.as_str(), id.as_str()]
-                    .into_iter()
-                    .find(|s| !s.is_empty())
-                    .unwrap_or("");
-                (id.clone(), label.to_string())
-            })
+            .map(|(id, f)| (id.clone(), friend_label(id, f).to_string()))
             .collect()
     }
 
@@ -255,9 +301,9 @@ impl GraphContext {
         }
         if revision != self.roster_revision {
             self.roster_revision = revision;
-            let labels = self.friend_labels(cx);
-            if labels != self.labels {
-                self.labels = labels;
+            let current = labels_current(&self.session.read(cx).roster, &self.labels);
+            if !current {
+                self.labels = self.friend_labels(cx);
                 changed = true;
             }
         }
@@ -295,6 +341,7 @@ impl GraphContext {
             return;
         };
         cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(CONFIG_SETTLE).await;
             let raw = backend
                 .call(|h| h.config_string(EXCLUDED_FRIENDS_KEY, ""))
                 .await;

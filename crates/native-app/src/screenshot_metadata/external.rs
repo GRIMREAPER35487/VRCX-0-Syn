@@ -61,6 +61,10 @@ impl ScreenshotMetadataPage {
                     return;
                 }
                 if page.external_directories != directories {
+                    // A folder back online: the host scans it.
+                    if came_online(&page.external_directories, &directories) {
+                        page.follow_scan(cx);
+                    }
                     page.external_directories = directories;
                     page.gallery_grid.invalidate();
                     page.results_grid.invalidate();
@@ -103,11 +107,15 @@ impl ScreenshotMetadataPage {
     /// favorites and the open search (`refreshSearchForDirectories`, kept
     /// on screen) are read again.
     pub(super) fn refresh_screenshot_directories(&mut self, cx: &mut Context<Self>) {
+        // Adding a folder starts a scan: the reads below are repeated when
+        // it ends.
+        self.follow_scan(cx);
         self.load_tree(false, cx);
         self.reload_external_directories(cx);
         self.reload_favorites(cx);
         let scope = self.scope.clone();
         self.run_search_with(scope, true, cx);
+        self.changed_here(cx);
         cx.notify();
     }
 
@@ -121,6 +129,16 @@ impl ScreenshotMetadataPage {
             .on_click(move |_, window, cx| open(page.clone(), window, cx))
             .into_any_element()
     }
+}
+
+/// Whether a folder that was offline can be read again.
+fn came_online(old: &[ScreenshotExternalDirectory], new: &[ScreenshotExternalDirectory]) -> bool {
+    new.iter().any(|folder| {
+        folder.online
+            && old
+                .iter()
+                .any(|before| before.path == folder.path && !before.online)
+    })
 }
 
 /// The dialog's own state; the folders and the scan come from the page.
@@ -416,5 +434,28 @@ impl Render for ExternalDirectoriesDialog {
             .children(list)
             .children(error)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(path: &str, online: bool) -> ScreenshotExternalDirectory {
+        ScreenshotExternalDirectory {
+            path: path.to_string(),
+            online,
+            overlaps_primary: false,
+        }
+    }
+
+    #[test]
+    fn only_a_folder_that_was_offline_comes_online() {
+        let off = [folder("a", false)];
+        let on = [folder("a", true)];
+        assert!(came_online(&off, &on));
+        assert!(!came_online(&on, &on));
+        assert!(!came_online(&on, &off));
+        assert!(!came_online(&[], &on));
     }
 }

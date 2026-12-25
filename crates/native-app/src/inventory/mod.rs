@@ -19,6 +19,7 @@ mod view;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     div, prelude::*, AnyElement, AnyWindowHandle, Context, Entity, ExternalPaths, FocusHandle,
@@ -37,12 +38,13 @@ use vrcx_0_native_kit::page::{
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
-use self::model::{scope_key, Category, TabDef, UploadTarget};
+use self::model::{scope_key, Category, Source, TabDef, UploadTarget};
 use crate::entity::actions::navigate;
 use crate::entity::table_prefs;
 use crate::gallery::emoji::{EmojiSettingsForm, EmojiUploadSettings};
-use crate::gallery::model::{is_vrc_plus, Density, DENSITY_OPTIONS};
+use crate::gallery::model::{is_vrc_plus, Density, ListRequests, DENSITY_OPTIONS};
 use crate::gallery::tiles::TileGrid;
+use crate::revisions::{self, Seen, Topic, Visit};
 use crate::session::Session;
 
 /// `STORAGE_KEYS.inventoryGridDensity` as the native app stores it.
@@ -60,6 +62,15 @@ pub struct InventoryPage {
     rows: HashMap<String, Rc<Vec<Value>>>,
     /// `loadingByScope`: the scopes being loaded.
     loading: HashSet<String>,
+    /// Which reply of each scope still counts.
+    requests: HashMap<String, ListRequests>,
+    /// The inventory or (for the custom emojis and stickers) the uploaded
+    /// images changed somewhere else.
+    inventory_seen: Seen,
+    files_seen: Seen,
+    /// The page was opened again: the game or the website may have added
+    /// items.
+    visit: Visit,
     /// `mutatingKey`.
     mutating: String,
     /// `profileDecorationMutationPending`.
@@ -100,6 +111,10 @@ impl InventoryPage {
             )
         });
         let mut page = Self {
+            requests: HashMap::new(),
+            inventory_seen: Seen::new(Topic::Inventory),
+            files_seen: Seen::new(Topic::Gallery),
+            visit: Visit::preloaded(Duration::from_secs(60)),
             focus: cx.focus_handle(),
             window: window.window_handle(),
             category: Category::Emojis,
@@ -153,6 +168,29 @@ impl InventoryPage {
         if target != self.target {
             self.target = target;
             self.reset_for_target(cx);
+        }
+    }
+
+    /// The shown tab again, keeping its rows while it loads.
+    fn reload_current(&mut self, cx: &mut Context<Self>) {
+        let tab = self.active_sub_tab();
+        self.refresh_scope(self.category, tab, cx);
+    }
+
+    /// This page changed the inventory (`files`: also the uploaded images):
+    /// the other screens are told.
+    fn changed_here(&mut self, files: bool, cx: &mut Context<Self>) {
+        // A change of another screen not yet read must not be lost.
+        let stale_inventory = self.inventory_seen.changed();
+        let stale_files = self.files_seen.changed();
+        revisions::bump(Topic::Inventory, cx);
+        if files {
+            revisions::bump(Topic::Gallery, cx);
+        }
+        self.inventory_seen.mark();
+        self.files_seen.mark();
+        if stale_inventory || stale_files {
+            self.reload_current(cx);
         }
     }
 
@@ -348,6 +386,18 @@ impl Render for InventoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // The page's effect: the bundles it lists are seen.
         model::mark_bundles_seen();
+        let inventory = self.inventory_seen.changed();
+        let files = self.files_seen.changed() && self.active_tab().source == Source::File;
+        let reopened = self.visit.reopened()
+            && !self
+                .loading
+                .contains(&scope_key(self.category, self.active_tab()));
+        if inventory || files || reopened {
+            self.reload_current(cx);
+        }
+        if reopened {
+            self.refresh_bundles(cx);
+        }
         let header = self.header(cx);
         let tabs = self.tabs_section(window, cx);
         let enabled = self.intake_enabled();

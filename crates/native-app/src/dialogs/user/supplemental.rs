@@ -8,8 +8,11 @@
 
 use gpui::Context;
 use serde_json::{json, Value};
+use vrcx_0_application::social::VrchatGroupUserGroupsInput;
 
+use super::worlds_tab::response_json;
 use super::{current_avatar, s, Relationship, TabCounts, UserDialog};
+use crate::revisions::{revision, Topic};
 
 /// `getFriendStatus`'s keys.
 const FRIEND_STATUS_KEYS: [&str; 3] = ["incomingRequest", "isFriend", "outgoingRequest"];
@@ -131,6 +134,7 @@ impl UserDialog {
             return;
         };
         let id = self.user_id.clone();
+        let request = self.status_request;
         cx.spawn(async move |this, cx| {
             let status = backend
                 .call_async(move |h| async move {
@@ -144,7 +148,7 @@ impl UserDialog {
                 .await
                 .flatten();
             let _ = this.update(cx, |d, cx| {
-                if d.generation != generation {
+                if d.generation != generation || d.status_request != request {
                     return;
                 }
                 let Some(status) = status else {
@@ -152,14 +156,7 @@ impl UserDialog {
                 };
                 if let Some(profile) = d.profile.as_mut() {
                     merge_friend_status(profile, &status);
-                    let (menu, friend) = (d.favorite.clone(), d.is_friend(cx));
-                    super::actions::sync_favorite_menu(
-                        &menu,
-                        &d.user_id,
-                        d.profile.as_ref(),
-                        friend,
-                        cx,
-                    );
+                    d.sync_friend_menu(cx);
                 }
                 d.friend_status = Some(status);
                 cx.notify();
@@ -169,7 +166,7 @@ impl UserDialog {
     }
 
     /// `loadUserDialogTabCounts`.
-    pub(super) fn load_tab_counts(&mut self, generation: u64, cx: &mut Context<Self>) {
+    pub(super) fn load_tab_counts(&mut self, generation: u64, force: bool, cx: &mut Context<Self>) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -182,7 +179,13 @@ impl UserDialog {
             "userId": self.user_id,
             "avatarReleaseStatus": "all",
             "includeMutualFriends": !me && !opt_out,
-            "force": false,
+            "force": force,
+            "groupsRevision": revision(Topic::Groups) as u32,
+            "ownContentRevision": if me {
+                revision(Topic::Worlds).wrapping_add(revision(Topic::Avatars)) as u32
+            } else {
+                0
+            },
         });
         cx.spawn(async move |this, cx| {
             let counts = backend
@@ -212,8 +215,43 @@ impl UserDialog {
                     worlds: count("worlds"),
                     favorite_worlds: count("favoriteWorlds"),
                     avatars: count("avatars"),
-                };
+                }
+                .or(d.tab_counts);
                 cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The group count alone, from one read of the user's groups. A read
+    /// that fails keeps the count shown.
+    pub(super) fn load_group_count(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let (generation, request) = (self.generation, self.groups_request);
+        let user_id = self.user_id.clone();
+        cx.spawn(async move |this, cx| {
+            let count = backend
+                .call_async(move |h| async move {
+                    let response = h
+                        .groups()
+                        .user_groups(VrchatGroupUserGroupsInput { user_id })
+                        .await
+                        .ok()?;
+                    let json = response_json(&response, "groups").ok()?;
+                    u32::try_from(json.as_array()?.len()).ok()
+                })
+                .await
+                .flatten();
+            let _ = this.update(cx, |d, cx| {
+                if d.generation != generation || d.groups_request != request {
+                    return;
+                }
+                if count.is_some() {
+                    d.tab_counts.groups = count;
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -227,8 +265,6 @@ impl UserDialog {
             (session.backend.clone(), session.user_id.to_string())
         };
         let target = self.user_id.trim().to_string();
-        self.relationship.clear();
-        self.friended_log.clear();
         let Some(backend) = backend else {
             return;
         };
@@ -240,6 +276,7 @@ impl UserDialog {
             "targetUserId": target,
             "types": ["Friend", "Unfriend", "DisplayName"],
         });
+        let request = self.status_request;
         cx.spawn(async move |this, cx| {
             let rows = backend
                 .call(move |h| {
@@ -254,7 +291,7 @@ impl UserDialog {
                 .await
                 .flatten();
             let _ = this.update(cx, |d, cx| {
-                if d.generation != generation {
+                if d.generation != generation || d.status_request != request {
                     return;
                 }
                 let Some(rows) = rows else {

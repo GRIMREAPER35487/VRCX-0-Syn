@@ -3,11 +3,15 @@
 //! location context menu. `useResolvedLocation`, `useLocationMetadata`
 //! (one entry), `LocationDisplay` and `LocationContextMenu`.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use gpui::{
     div, prelude::*, AnyElement, App, Entity, FontWeight, Hsla, SharedString, StyleRefinement,
     Window,
 };
 use serde_json::Value;
+use vrcx_0_core::location::instance_parts;
 use vrcx_0_native_kit::components::{icon, spinner_sized};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{ContextMenu, MenuEntry, MenuItem, Tooltip};
@@ -176,15 +180,10 @@ pub fn find_cached_instance<'a>(instances: &'a [Value], location: &str) -> Optio
     if location.is_empty() {
         return None;
     }
-    let key = |tag: &str| {
-        let place = Place::parse(tag);
-        (!place.world_id.is_empty() && !place.instance_id.is_empty())
-            .then(|| format!("{}:{}", place.world_id, place.instance_id))
-    };
-    let wanted_key = key(location);
+    let wanted = instance_parts(location);
     instances.iter().find(|instance| {
         let tag = text_of(Some(instance), &["location", "tag", "$location.tag"]);
-        !tag.is_empty() && (tag == location || (wanted_key.is_some() && key(tag) == wanted_key))
+        !tag.is_empty() && (tag == location || (wanted.is_some() && instance_parts(tag) == wanted))
     })
 }
 
@@ -313,7 +312,7 @@ pub fn location_meta(
 }
 
 /// A click handler kept to share between menu items.
-pub type WindowAction = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
+pub type WindowAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
 // ------------------------------------------------------------ Pieces
 
@@ -497,7 +496,6 @@ impl Styled for Location {
 
 impl RenderOnce for Location {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = theme(cx).palette().clone();
         let id = self.id.clone();
         let sub = |name: &str| SharedString::from(format!("{id}-{name}"));
         let session = self.session.clone();
@@ -506,20 +504,19 @@ impl RenderOnce for Location {
         let current = resolve_target(&self.location, self.traveling.as_deref());
         let has_short_name_hint = current.is_empty() && self.hint.trim().chars().count() == 8;
         let is_traveling = self.traveling.is_some() && self.location.trim() == "traveling";
-        let place = Place::parse(&current);
-        let (names, prefs_ready, age_visible, global_show_id, instances) = {
-            let s = session.read(cx);
-            (
-                s.names.clone(),
-                !s.preferences.is_null(),
-                s.pref_bool("isAgeGatedInstancesVisible", true),
-                s.pref_bool("showInstanceIdInLocation", false),
-                s.group_instances.clone(),
-            )
-        };
+        let place = Rc::new(Place::parse(&current));
+        let names = session.read(cx).names.clone();
         let world = names.world_lookup(&place.world_id, &session, cx);
         let group = names.group_lookup(&place.group_id, &session, cx);
-        let cached = find_cached_instance(&instances, &current);
+        // Nothing below changes the app: the session and the palette are
+        // borrowed, not copied for every line drawn.
+        let cx: &App = cx;
+        let p = theme(cx).palette();
+        let s = session.read(cx);
+        let prefs_ready = !s.preferences.is_null();
+        let age_visible = s.pref_bool("isAgeGatedInstancesVisible", true);
+        let global_show_id = s.pref_bool("showInstanceIdInLocation", false);
+        let cached = find_cached_instance(&s.group_instances, &current);
         let meta = location_meta(
             &place,
             &current,
@@ -536,14 +533,22 @@ impl RenderOnce for Location {
             && (!current.is_empty() || has_short_name_hint);
         let access = access_label(&place.access_type_name, cx);
         let shown_hint = meta.world_name_hint.clone();
+        // Only the one it shows is looked up.
+        let label = |shown: bool, key: &str| {
+            if shown {
+                t(key, cx)
+            } else {
+                SharedString::default()
+            }
+        };
         let text = location_text(
             &place,
             &shown_hint,
             &meta.world_name,
             &access,
-            &t("location.offline", cx),
-            &t("location.private", cx),
-            &t("location.traveling", cx),
+            &label(place.is_offline, "location.offline"),
+            &label(place.is_private, "location.private"),
+            &label(place.is_traveling, "location.traveling"),
         );
         let tooltip_content = (!meta.instance_name.is_empty()).then(|| {
             format!(
@@ -567,7 +572,7 @@ impl RenderOnce for Location {
             let hint = self.hint.trim().to_string();
             let title = world_title.clone();
             let exact = self.open_previous_instance_info;
-            std::rc::Rc::new(move |window, cx| {
+            Rc::new(move |window, cx| {
                 if !can_open_world {
                     return;
                 }
@@ -650,7 +655,7 @@ impl RenderOnce for Location {
                 .map(|style| (style, hl_name.clone()));
             let mut label = div().flex().items_center().min_w_0().overflow_hidden();
             if meta.world_name_pending {
-                label = label.child(pending_bar(96., &p));
+                label = label.child(pending_bar(96., p));
             } else {
                 label = match highlight {
                     Some(((color, weight), name)) => {
@@ -678,7 +683,7 @@ impl RenderOnce for Location {
                 }
                 if self.group_link && (!meta.group_name.is_empty() || meta.group_name_pending) {
                     if meta.group_name_pending {
-                        label = label.child(div().ml(px(4.)).child(pending_bar(64., &p)));
+                        label = label.child(div().ml(px(4.)).child(pending_bar(64., p)));
                     } else {
                         let group_id = place.group_id.clone();
                         let group_name = meta.group_name.clone();
@@ -784,132 +789,157 @@ impl RenderOnce for Location {
             return root.into_any_element();
         }
 
-        // `LocationContextMenu`.
-        let game_running = session.read(cx).game_running;
-        let can_use_instance =
-            place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty();
-        let share_url = format!("https://vrchat.com/home/world/{}", place.world_id);
-        let new_instance = |self_invite: bool| {
-            let place = place.clone();
-            let title = world_title.clone();
-            let group_name = meta.group_name.clone();
-            move |window: &mut Window, cx: &mut App| {
-                actions::open_world(
-                    WorldTarget {
-                        target: place.world_id.clone(),
-                        title: title.clone(),
-                        new_instance: Some(self_invite),
-                        defaults: Some((
-                            place.group_id.clone(),
-                            place.group_access_type.clone(),
-                            group_name.clone(),
-                            place.region.clone(),
-                        )),
-                    },
-                    window,
-                    cx,
-                )
-            }
+        let menu = LocationMenu {
+            session,
+            place,
+            current,
+            title: world_title,
+            group_name: meta.group_name,
+            is_closed: meta.is_closed,
+            open_world,
+            can_open_world,
+            exact: self.open_previous_instance_info,
+            previous_instances_disabled: self.previous_instances_disabled,
+            launch_actions: self.launch_actions,
         };
-        let follow_up = if game_running {
+        // Taken once: an open menu builds its rows once per draw, and each
+        // draw brings a new `Location` with its own.
+        let extra = RefCell::new(self.extra_items);
+        ContextMenu::deferred(sub("menu"), root, move |_, cx| {
+            let mut entries = menu.entries(cx);
+            entries.extend(extra.take());
+            entries
+        })
+        .width(256.)
+        .into_any_element()
+    }
+}
+
+/// `LocationContextMenu`: what its rows need, kept until a right click.
+struct LocationMenu {
+    session: Entity<Session>,
+    place: Rc<Place>,
+    current: String,
+    title: String,
+    group_name: String,
+    is_closed: bool,
+    open_world: WindowAction,
+    can_open_world: bool,
+    exact: bool,
+    previous_instances_disabled: bool,
+    launch_actions: bool,
+}
+
+impl LocationMenu {
+    fn new_instance(&self, self_invite: bool) -> impl Fn(&mut Window, &mut App) + 'static {
+        let place = self.place.clone();
+        let (title, group_name) = (self.title.clone(), self.group_name.clone());
+        move |window, cx| {
+            actions::open_world(
+                WorldTarget {
+                    target: place.world_id.clone(),
+                    title: title.clone(),
+                    new_instance: Some(self_invite),
+                    defaults: Some((
+                        place.group_id.clone(),
+                        place.group_access_type.clone(),
+                        group_name.clone(),
+                        place.region.clone(),
+                    )),
+                },
+                window,
+                cx,
+            )
+        }
+    }
+
+    fn entries(&self, cx: &App) -> Vec<MenuEntry> {
+        let place = &self.place;
+        let share_url = format!("https://vrchat.com/home/world/{}", place.world_id);
+        let follow_up = if self.session.read(cx).game_running {
             "dialog.world.actions.new_instance_and_open_ingame"
         } else {
             "dialog.world.actions.new_instance_and_self_invite"
         };
-        let open = open_world.clone();
-        let mut menu = ContextMenu::new(sub("menu"), root)
-            .width(256.)
-            .entry(
-                MenuItem::new(t("common.actions.view_details", cx))
-                    .icon("external-link")
-                    .disabled(!can_open_world)
-                    .on_select(move |window, cx| open(window, cx)),
-            )
-            .entry({
-                let url = share_url;
-                MenuItem::new(t("dialog.world.actions.share", cx))
-                    .icon("share-2")
-                    .on_select(move |_, cx| {
-                        let message = t("message.world.url_copied", cx);
-                        actions::copy_text(&url, message, cx)
-                    })
-            })
-            .separator()
-            .entry(
-                MenuItem::new(t("dialog.world.actions.new_instance", cx))
-                    .icon("flag")
-                    .on_select(new_instance(false)),
-            )
-            .entry(
-                MenuItem::new(t(follow_up, cx))
-                    .icon("message-square")
-                    .on_select(new_instance(true)),
-            )
-            .separator()
-            .entry({
-                let current = current.clone();
-                let title = world_title.clone();
-                let exact = self.open_previous_instance_info;
-                MenuItem::new(t("dialog.world.actions.show_previous_instances", cx))
-                    .icon("history")
-                    .disabled(self.previous_instances_disabled)
-                    .on_select(move |window, cx| {
-                        actions::previous_instances(
-                            (current.clone(), title.clone(), exact),
-                            window,
-                            cx,
-                        )
-                    })
-            });
+        let open = self.open_world.clone();
+        let (current, title, exact) = (self.current.clone(), self.title.clone(), self.exact);
+        let mut entries: Vec<MenuEntry> = vec![
+            MenuItem::new(t("common.actions.view_details", cx))
+                .icon("external-link")
+                .disabled(!self.can_open_world)
+                .on_select(move |window, cx| open(window, cx))
+                .into(),
+            MenuItem::new(t("dialog.world.actions.share", cx))
+                .icon("share-2")
+                .on_select(move |_, cx| {
+                    let message = t("message.world.url_copied", cx);
+                    actions::copy_text(&share_url, message, cx)
+                })
+                .into(),
+            MenuEntry::Separator,
+            MenuItem::new(t("dialog.world.actions.new_instance", cx))
+                .icon("flag")
+                .on_select(self.new_instance(false))
+                .into(),
+            MenuItem::new(t(follow_up, cx))
+                .icon("message-square")
+                .on_select(self.new_instance(true))
+                .into(),
+            MenuEntry::Separator,
+            MenuItem::new(t("dialog.world.actions.show_previous_instances", cx))
+                .icon("history")
+                .disabled(self.previous_instances_disabled)
+                .on_select(move |window, cx| {
+                    actions::previous_instances((current.clone(), title.clone(), exact), window, cx)
+                })
+                .into(),
+        ];
         if self.launch_actions {
-            let short = place.short_name.clone();
+            // `show_menu` checked the rest of `canUseInstance`.
+            let can_use_instance = !place.instance_id.is_empty();
+            let target = || {
+                (
+                    self.current.clone(),
+                    place.short_name.clone(),
+                    self.session.clone(),
+                )
+            };
             let launch = |desktop: bool| {
-                let (location, short) = (current.clone(), short.clone());
+                let (location, short, _) = target();
                 move |window: &mut Window, cx: &mut App| {
                     actions::launch((location.clone(), short.clone(), desktop), window, cx)
                 }
             };
-            let can_open_in_game = !meta.is_closed && can_use_instance;
-            menu = menu
-                .separator()
-                .entry({
-                    let (location, short, session) =
-                        (current.clone(), short.clone(), session.clone());
-                    MenuItem::new(t("dialog.instance.action.open_in_game", cx))
-                        .icon("gamepad-2")
-                        .disabled(!can_open_in_game)
-                        .on_select(move |_, cx| {
-                            actions::open_in_game(&location, &short, &session, cx)
-                        })
-                })
-                .entry(
-                    MenuItem::new(t("dialog.launch.tile.vr", cx))
-                        .icon("rectangle-goggles")
-                        .disabled(!can_use_instance)
-                        .on_select(launch(false)),
-                )
-                .entry(
-                    MenuItem::new(t("dialog.launch.tile.desktop", cx))
-                        .icon("monitor")
-                        .disabled(!can_use_instance)
-                        .on_select(launch(true)),
-                )
-                .separator()
-                .entry({
-                    let (location, short, session) =
-                        (current.clone(), short.clone(), session.clone());
-                    MenuItem::new(t("dialog.launch.self_invite", cx))
-                        .icon("message-square")
-                        .disabled(!can_use_instance)
-                        .on_select(move |_, cx| {
-                            actions::self_invite(&location, &short, &session, cx)
-                        })
-                });
+            let (location, short, session) = target();
+            let (invite_location, invite_short, invite_session) = target();
+            entries.extend([
+                MenuEntry::Separator,
+                MenuItem::new(t("dialog.instance.action.open_in_game", cx))
+                    .icon("gamepad-2")
+                    .disabled(self.is_closed || !can_use_instance)
+                    .on_select(move |_, cx| actions::open_in_game(&location, &short, &session, cx))
+                    .into(),
+                MenuItem::new(t("dialog.launch.tile.vr", cx))
+                    .icon("rectangle-goggles")
+                    .disabled(!can_use_instance)
+                    .on_select(launch(false))
+                    .into(),
+                MenuItem::new(t("dialog.launch.tile.desktop", cx))
+                    .icon("monitor")
+                    .disabled(!can_use_instance)
+                    .on_select(launch(true))
+                    .into(),
+                MenuEntry::Separator,
+                MenuItem::new(t("dialog.launch.self_invite", cx))
+                    .icon("message-square")
+                    .disabled(!can_use_instance)
+                    .on_select(move |_, cx| {
+                        actions::self_invite(&invite_location, &invite_short, &invite_session, cx)
+                    })
+                    .into(),
+            ]);
         }
-        for item in self.extra_items {
-            menu = menu.entry(item);
-        }
-        menu.into_any_element()
+        entries
     }
 }
 

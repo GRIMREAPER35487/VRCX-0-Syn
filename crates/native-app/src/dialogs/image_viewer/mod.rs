@@ -21,14 +21,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    canvas, div, img, point, prelude::*, AnyElement, App, Bounds, ClipboardItem, Context,
-    CursorStyle, Entity, FocusHandle, Image, ImageSource, KeyDownEvent, MouseButton,
+    canvas, div, img, point, prelude::*, AnyElement, AnyWindowHandle, App, Bounds, ClipboardItem,
+    Context, CursorStyle, Entity, FocusHandle, Image, ImageSource, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage,
-    ScrollEvent, SharedString, Window,
+    ScrollEvent, SharedString, Task, Window,
 };
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::images::{image_state, ImageState};
+use vrcx_0_native_kit::images::{full_image_state, image_state, release_full_image, ImageState};
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::{ToastKind, ToastOptions};
 use vrcx_0_native_kit::scale::{css, css_size, px};
@@ -103,7 +103,8 @@ pub fn open_with(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<ImageViewer> {
-    let viewer = cx.new(|cx| ImageViewer::new(content, navigation, cx));
+    let handle = window.window_handle();
+    let viewer = cx.new(|cx| ImageViewer::new(content, navigation, handle, cx));
     host::open(
         ID,
         viewer.clone(),
@@ -159,11 +160,20 @@ pub struct ImageViewer {
     natural: Cell<(f32, f32)>,
     /// The rotated bitmap: the source it rotates, the turns, the result.
     rotated: Option<(Arc<RenderImage>, u8, Arc<RenderImage>)>,
+    /// The turn being made off the UI thread: its source and turns.
+    rotating: Option<(Arc<RenderImage>, u8, Task<()>)>,
     focus: FocusHandle,
+    /// The window it is open in, to close it from its owner's replies.
+    window: AnyWindowHandle,
 }
 
 impl ImageViewer {
-    fn new(content: Content, navigation: Option<Navigation>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        content: Content,
+        navigation: Option<Navigation>,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut viewer = Self {
             content: Content::default(),
             full_url: SharedString::default(),
@@ -176,14 +186,26 @@ impl ImageViewer {
             bounds: Rc::new(Cell::new(None)),
             natural: Cell::new((0., 0.)),
             rotated: None,
+            rotating: None,
             focus: cx.focus_handle(),
+            window,
         };
-        viewer.apply_content(content);
+        // The full image and its turned copy go with the viewer.
+        cx.on_release(|viewer, cx| {
+            release_full_image(&viewer.full_url, cx);
+            viewer.drop_rotated(cx);
+        })
+        .detach();
+        viewer.apply_content(content, cx);
         viewer
     }
 
-    fn apply_content(&mut self, content: Content) {
-        self.full_url = to_full_size_url(&content.url).into();
+    fn apply_content(&mut self, content: Content, cx: &mut App) {
+        let full_url: SharedString = to_full_size_url(&content.url).into();
+        if full_url != self.full_url {
+            release_full_image(&self.full_url, cx);
+            self.full_url = full_url;
+        }
         // `placeholderUrl || (url !== fullSizeUrl ? url : '')`.
         let placeholder = if !content.placeholder.is_empty() {
             content.placeholder.clone()
@@ -196,7 +218,15 @@ impl ImageViewer {
         self.content = content;
         self.transform = Transform::default();
         self.drag = None;
-        self.rotated = None;
+        self.drop_rotated(cx);
+    }
+
+    /// Forgets the turned copy (and one being made), freeing its texture.
+    fn drop_rotated(&mut self, cx: &mut App) {
+        self.rotating = None;
+        if let Some((_, _, image)) = self.rotated.take() {
+            drop_texture(image, cx);
+        }
     }
 
     /// Shows another image (the navigation's next screenshot): the
@@ -208,12 +238,21 @@ impl ImageViewer {
         cx: &mut Context<Self>,
     ) {
         if content.url != self.content.url {
-            self.apply_content(content);
+            self.apply_content(content, cx);
         } else {
             self.content = content;
         }
         self.navigation = navigation;
         cx.notify();
+    }
+
+    /// Closes the viewer once the current update ends (its picture was
+    /// deleted and there is no other to move to).
+    pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        let handle = self.window;
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| close(window, cx));
+        });
     }
 
     fn has_source(&self) -> bool {
@@ -514,21 +553,50 @@ impl ImageViewer {
 
     // ------------------------------------------------------------ Drawing
 
-    /// The rotated bitmap of `base` for `turns` quarter turns (made once).
-    fn rotated_image(&mut self, base: &Arc<RenderImage>, turns: u8) -> Arc<RenderImage> {
+    /// The bitmap of `base` to draw for `turns` quarter turns, and the turns
+    /// it has. A full-size turn takes a while, so it is made off the UI
+    /// thread (once), and the last one stays up until it is ready.
+    fn rotated_image(
+        &mut self,
+        base: &Arc<RenderImage>,
+        turns: u8,
+        cx: &mut Context<Self>,
+    ) -> (Arc<RenderImage>, u8) {
         if turns == 0 {
-            return base.clone();
+            self.rotating = None;
+            return (base.clone(), 0);
         }
-        if let Some((from, done, image)) = &self.rotated {
-            if Arc::ptr_eq(from, base) && *done == turns {
-                return image.clone();
-            }
+        let ready = self
+            .rotated
+            .as_ref()
+            .filter(|(from, _, _)| Arc::ptr_eq(from, base))
+            .map(|(_, done, image)| (image.clone(), *done));
+        if let Some(made) = ready.as_ref().filter(|(_, done)| *done == turns) {
+            // A turn still being made is for a press since undone.
+            self.rotating = None;
+            return made.clone();
         }
-        let image = rotate(base, turns)
-            .map(Arc::new)
-            .unwrap_or_else(|| base.clone());
-        self.rotated = Some((base.clone(), turns, image.clone()));
-        image
+        let running = self
+            .rotating
+            .as_ref()
+            .is_some_and(|(from, to, _)| Arc::ptr_eq(from, base) && *to == turns);
+        if !running {
+            let source = base.clone();
+            let turning = cx
+                .background_executor()
+                .spawn(async move { rotate(&source, turns).map(Arc::new).unwrap_or(source) });
+            let from = base.clone();
+            let task = cx.spawn(async move |this, cx| {
+                let image = turning.await;
+                let _ = this.update(cx, |viewer, cx| {
+                    viewer.drop_rotated(cx);
+                    viewer.rotated = Some((from, turns, image));
+                    cx.notify();
+                });
+            });
+            self.rotating = Some((base.clone(), turns, task));
+        }
+        ready.unwrap_or_else(|| (base.clone(), 0))
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -754,7 +822,7 @@ impl Render for ImageViewer {
         let mut failed = false;
         if !self.full_url.is_empty() {
             let full_url = self.full_url.clone();
-            match image_state(&full_url, window, cx) {
+            match full_image_state(&full_url, window, cx) {
                 ImageState::Ready(image, opacity) => shown = Some((image, opacity, false)),
                 ImageState::Loading => loading = true,
                 ImageState::Failed => failed = true,
@@ -813,8 +881,7 @@ impl Render for ImageViewer {
             let size = base.size(0);
             let natural = (size.width.0.max(0) as f32, size.height.0.max(0) as f32);
             self.natural.set(natural);
-            let turns = self.transform.quarter_turns();
-            let image = self.rotated_image(&base, turns);
+            let (image, turns) = self.rotated_image(&base, self.transform.quarter_turns(), cx);
             // The laid-out box, then the rotated, scaled box it draws as.
             let layout = if interim {
                 contain_fit(natural, (area_w, area_h))
@@ -995,6 +1062,12 @@ fn rotate(image: &RenderImage, turns: u8) -> Option<RenderImage> {
         _ => buffer,
     };
     Some(RenderImage::new(vec![image::Frame::new(turned)]))
+}
+
+/// Frees `image`'s texture once the current update is over (a window being
+/// updated right now would be skipped).
+fn drop_texture(image: Arc<RenderImage>, cx: &mut App) {
+    cx.defer(move |cx| cx.drop_image(image, None));
 }
 
 fn session_backend(cx: &App) -> Option<crate::backend::Backend> {

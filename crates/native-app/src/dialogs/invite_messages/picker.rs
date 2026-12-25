@@ -108,6 +108,8 @@ impl Render for InviteMessagePicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let value = self.value;
         self.list_props.selected_slot.set(value);
+        // The list is only drawn while the popover is open.
+        self.messages.update(cx, |m, cx| m.follow(cx));
         let selected_message = value.and_then(|slot| {
             self.messages
                 .read(cx)
@@ -134,6 +136,7 @@ impl Render for InviteMessagePicker {
             .variant(ButtonVariant::Outline)
             .size(ButtonSize::Sm)
             .icon_end("chevron-down")
+            .truncate()
             .disabled(self.disabled);
 
         let this = cx.entity();
@@ -143,7 +146,7 @@ impl Render for InviteMessagePicker {
         let none_selected = value.is_none();
         let none_label = t("dialog.invite_message.no_message", cx);
         let manage_label = t("dialog.edit_invite_messages.header", cx);
-        Popover::new("invite-picker", trigger)
+        let popover = Popover::new("invite-picker", trigger)
             .width(POPOVER_WIDTH)
             .flush()
             .align(Align::End)
@@ -218,6 +221,8 @@ impl Render for InviteMessagePicker {
                             .border_color(p.get("border"))
                             .child(div().flex().child(manage)),
                     )
-            })
+            });
+        // `max-w-64`: a long message ends in `…`.
+        div().flex_none().max_w(px(256.)).child(popover)
     }
 }

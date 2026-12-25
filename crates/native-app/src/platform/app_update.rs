@@ -370,6 +370,22 @@ pub fn restart(cx: &mut App) {
     }
 }
 
+/// How long the "failed to install" toast stays before the restart.
+const FAILED_INSTALL_RESTART_DELAY: std::time::Duration = std::time::Duration::from_secs(6);
+
+/// The installer did not start (blocked, or refused by the user) but the
+/// runtime was already stopped for it: starts the app again, once the error
+/// toast could be read.
+pub fn restart_after_failed_install(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(FAILED_INSTALL_RESTART_DELAY)
+            .await;
+        cx.update(restart);
+    })
+    .detach();
+}
+
 // ---------------------------------------------------------------- Events
 
 /// The runtime's update events. The session calls this for
@@ -763,6 +779,13 @@ fn dismiss_toast(cx: &mut App) {
             toaster.dismiss_key(UPDATE_AVAILABLE_TOAST_ID, cx)
         });
     }
+}
+
+/// The main window was built again (background mode destroyed it, and its
+/// toasts): shows the update toast in the new one.
+pub fn show_toast_again(cx: &mut App) {
+    with(cx, |r| r.toast_signature = None);
+    sync_toast(cx);
 }
 
 /// `UpdateAvailableToastHost`: the update toast while the update UI shows

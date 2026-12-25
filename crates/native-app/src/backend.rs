@@ -3,7 +3,7 @@
 //! and auto-login, with runtime events sent to the UI over a channel.
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use serde_json::Value;
 use tokio::sync::mpsc;
@@ -39,6 +39,17 @@ impl Backend {
     /// Boots the runtime like `src-tauri`'s setup (`AppState::new`,
     /// `start_host_services`) and returns it with its event stream.
     pub fn boot() -> Result<(Self, mpsc::UnboundedReceiver<Event>), String> {
+        Self::boot_with(true)
+    }
+
+    /// [`Self::boot`] on the profile's data alone: nothing watches the game,
+    /// its logs or this computer, and no local server starts.
+    #[cfg(feature = "harness")]
+    pub fn boot_data_only() -> Result<(Self, mpsc::UnboundedReceiver<Event>), String> {
+        Self::boot_with(false)
+    }
+
+    fn boot_with(services: bool) -> Result<(Self, mpsc::UnboundedReceiver<Event>), String> {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         // The workspace's thread policy (2-8 workers, 64 blocking), as
         // `src-tauri` uses: tokio's default is a worker per logical CPU.
@@ -82,18 +93,23 @@ impl Backend {
             task_executor: executor,
         })
         .map_err(|e| format!("runtime: {e}"))?;
+        let host = Arc::new(host);
 
         let (tx, rx) = mpsc::unbounded_channel();
         host.set_runtime_event_sink(ChannelSink(tx));
-        host.set_runtime_host_actions(NativeHostActions);
+        host.set_runtime_host_actions(NativeHostActions {
+            host: Arc::downgrade(&host),
+            runtime: handle.clone(),
+        });
         host.set_notification_desktop_notifier(Arc::new(
             crate::platform::desktop_notifier::NativeDesktopNotifier,
         ));
-        host.start_telemetry_runtime();
-        host.start_data_services();
-        host.start_game_services();
-        host.start_desktop_services();
-        let host = Arc::new(host);
+        if services {
+            host.start_telemetry_runtime();
+            host.start_data_services();
+            host.start_game_services();
+            host.start_desktop_services();
+        }
         // The installer exits the process: stop the runtime first, as
         // `Backend::shutdown` does on a normal quit.
         let (hook_host, hook_runtime) = (host.clone(), handle.clone());
@@ -119,13 +135,18 @@ impl Backend {
 
     /// Runs `f` on the runtime (blocking calls go to its blocking pool) and
     /// resolves with its result; await it from GPUI. `None` if `f` panicked.
+    #[cfg_attr(feature = "harness", track_caller)]
     pub fn call<T, F>(&self, f: F) -> impl Future<Output = Option<T>>
     where
         T: Send + 'static,
         F: FnOnce(&DesktopRuntimeHostState) -> T + Send + 'static,
     {
+        #[cfg(feature = "harness")]
+        let timed = crate::harness::perf::Call::start();
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.spawn_blocking_job(Box::new(move |host| {
+            #[cfg(feature = "harness")]
+            let _timed = timed;
             let _ = tx.send(f(host));
         }));
         async move { rx.await.ok() }
@@ -145,6 +166,7 @@ impl Backend {
 
     /// Runs an async call on the runtime; await it from GPUI. `None` if it
     /// panicked.
+    #[cfg_attr(feature = "harness", track_caller)]
     pub fn call_async<T, F, Fut>(&self, f: F) -> impl Future<Output = Option<T>>
     where
         T: Send + 'static,
@@ -153,7 +175,11 @@ impl Backend {
     {
         let (tx, rx) = tokio::sync::oneshot::channel();
         let host = self.host.clone();
+        #[cfg(feature = "harness")]
+        let timed = crate::harness::perf::Call::start();
         self.spawn_task(Box::pin(async move {
+            #[cfg(feature = "harness")]
+            let _timed = timed;
             let _ = tx.send(f(host).await);
         }));
         async move { rx.await.ok() }
@@ -250,7 +276,11 @@ impl RuntimeEventSink for ChannelSink {
 }
 
 /// Tray and window actions the runtime asks for, forwarded to `platform`.
-struct NativeHostActions;
+struct NativeHostActions {
+    /// Weak: the host owns these actions.
+    host: Weak<DesktopRuntimeHostState>,
+    runtime: tokio::runtime::Handle,
+}
 
 impl RuntimeHostActions for NativeHostActions {
     fn focus_main_window(&self) {
@@ -261,6 +291,9 @@ impl RuntimeHostActions for NativeHostActions {
     }
     fn vrchat_auth_failed(&self, failure: &RuntimeVrchatAuthFailurePayload) {
         tracing::warn!(?failure, "VRChat authentication failed");
+        if let Some(host) = self.host.upgrade() {
+            crate::platform::auth_failure::handle(&host, &self.runtime, failure);
+        }
     }
     fn refresh_tray_menu(&self) {
         crate::platform::request_tray_refresh();

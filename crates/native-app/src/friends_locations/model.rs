@@ -12,6 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use vrcx_0_core::location::LocationRef;
 use vrcx_0_native_kit::i18n::interpolate;
 
 use crate::confusables::to_search_key;
@@ -293,11 +294,11 @@ pub struct KnownNames<'a> {
 }
 
 /// `uniqueFriendsById`: the first of each id.
-pub fn unique_friends_by_id(friends: Vec<Friend>) -> Vec<Friend> {
+pub fn unique_friends_by_id(friends: Vec<&Friend>) -> Vec<&Friend> {
     let mut seen = HashSet::new();
     friends
         .into_iter()
-        .filter(|f| f.id.trim().is_empty() || seen.insert(f.id.trim().to_string()))
+        .filter(|f| f.id.trim().is_empty() || seen.insert(f.id.trim()))
         .collect()
 }
 
@@ -347,18 +348,23 @@ pub fn friend_location_target(friend: &Friend, local_location: &str) -> Target {
 
 /// `isFriendInPrivateLocation`.
 pub fn is_friend_in_private_location(friend: &Friend, local_location: &str) -> bool {
-    friend_location_target(friend, local_location).is_private
+    LocationRef::parse(if local_location.is_empty() {
+        friend.presence.location_tag_ref(true, false)
+    } else {
+        local_location
+    })
+    .is_private
 }
 
 /// `partitionFriendsByPrivateLocation`: (visible, private).
-pub fn partition_by_private_location(
-    friends: Vec<Friend>,
+pub fn partition_by_private_location<'a>(
+    friends: Vec<&'a Friend>,
     local_location_of: &dyn Fn(&str) -> String,
-) -> (Vec<Friend>, Vec<Friend>) {
+) -> (Vec<&'a Friend>, Vec<&'a Friend>) {
     let mut visible = Vec::new();
     let mut private = Vec::new();
     for friend in friends {
-        if is_friend_in_private_location(&friend, &local_location_of(friend.id.trim())) {
+        if is_friend_in_private_location(friend, &local_location_of(friend.id.trim())) {
             private.push(friend);
         } else {
             visible.push(friend);
@@ -510,15 +516,16 @@ pub enum SectionKind {
     CollapsibleGroup,
 }
 
-/// `FriendsLocationsSection`.
+/// `FriendsLocationsSection`. The friends are the roster's own: a build of the
+/// page sorts and splits thousands several times, and copies only the rows'.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Section {
+pub struct Section<'a> {
     pub key: String,
     pub kind: SectionKind,
     pub group_key: String,
     pub title: String,
     pub description: String,
-    pub friends: Vec<Friend>,
+    pub friends: Vec<&'a Friend>,
     pub world_id: String,
     pub group_id: String,
     pub raw_location: String,
@@ -529,8 +536,8 @@ pub struct Section {
     pub content_mode: ContentMode,
 }
 
-impl Section {
-    pub fn new(key: impl Into<String>, title: impl Into<String>, friends: Vec<Friend>) -> Self {
+impl<'a> Section<'a> {
+    pub fn new(key: impl Into<String>, title: impl Into<String>, friends: Vec<&'a Friend>) -> Self {
         Self {
             key: key.into(),
             kind: SectionKind::Plain,
@@ -639,32 +646,29 @@ const FRIEND_SORT_METHODS: [&str; 8] = [
 
 /// `sortFriendsBySidebarPrefs`: a sorted copy; unknown methods are
 /// dropped and none leaves the order.
-pub fn sort_by_prefs(
-    friends: &[Friend],
+pub fn sort_by_prefs<'a>(
+    friends: &[&'a Friend],
     methods: &[String],
     stay_since: &dyn Fn(&str) -> Option<f64>,
-) -> Vec<Friend> {
+) -> Vec<&'a Friend> {
     let methods: Vec<String> = methods
         .iter()
         .filter(|m| FRIEND_SORT_METHODS.contains(&m.as_str()))
         .cloned()
         .collect();
-    if methods.is_empty() {
-        return friends.to_vec();
-    }
-    let mut refs: Vec<&Friend> = friends.iter().collect();
-    sort_friends(&mut refs, &methods, stay_since);
-    refs.into_iter().cloned().collect()
+    let mut sorted = friends.to_vec();
+    sort_friends(&mut sorted, &methods, stay_since);
+    sorted
 }
 
 /// `sortActiveFriendsBySidebarPrefs`.
-pub fn sort_active_by_prefs(
-    friends: &[Friend],
+pub fn sort_active_by_prefs<'a>(
+    friends: &[&'a Friend],
     methods: &[String],
     stay_since: &dyn Fn(&str) -> Option<f64>,
-) -> Vec<Friend> {
+) -> Vec<&'a Friend> {
     let mut sorted = sort_by_prefs(friends, methods, stay_since);
-    sorted.sort_by(compare_active_status);
+    sorted.sort_by(|a, b| compare_active_status(a, b));
     sorted
 }
 
@@ -695,7 +699,7 @@ fn resolve_favorite_labels(
 }
 
 /// `resolveInstanceSectionDescriptor`: a section with no friends yet.
-fn instance_descriptor(target: &Target, summary: &Summary, tr: Option<Tr>) -> Section {
+fn instance_descriptor<'a>(target: &Target, summary: &Summary, tr: Option<Tr>) -> Section<'a> {
     let mut s = Section::new("instance:unknown", "", Vec::new());
     if target.is_offline {
         s.key = "instance:offline".into();
@@ -764,16 +768,16 @@ fn instance_descriptor(target: &Target, summary: &Summary, tr: Option<Tr>) -> Se
 }
 
 /// `buildSameInstanceSections`: a section per instance group.
-pub fn build_same_instance_sections(
-    groups: Vec<(String, Vec<Friend>)>,
+pub fn build_same_instance_sections<'a>(
+    groups: Vec<(String, Vec<&'a Friend>)>,
     display_instance_info: bool,
     tr: Option<Tr>,
-) -> Vec<Section> {
+) -> Vec<Section<'a>> {
     groups
         .into_iter()
         .filter(|(_, friends)| !friends.is_empty())
         .map(|(location, friends)| {
-            let summary = summarize_location(&location, friends.first(), tr);
+            let summary = summarize_location(&location, friends.first().copied(), tr);
             let mut s = instance_descriptor(&location_target(&location), &summary, tr);
             s.key = format!("instance:{location}");
             s.raw_location = location;
@@ -795,13 +799,13 @@ pub enum Grouping {
 }
 
 /// `buildFriendSections`.
-pub fn build_friend_sections(
-    friends: Vec<Friend>,
+pub fn build_friend_sections<'a>(
+    friends: Vec<&'a Friend>,
     grouping: Grouping,
     favorite_ids: &HashSet<String>,
     labels: &FavoriteLabels,
     tr: Option<Tr>,
-) -> Vec<Section> {
+) -> Vec<Section<'a>> {
     if grouping == Grouping::Flat {
         return vec![Section::new(
             "flat",
@@ -814,21 +818,20 @@ pub fn build_friend_sections(
             friends,
         )];
     }
-    let mut sections: Vec<Section> = Vec::new();
-    let upsert = |sections: &mut Vec<Section>, descriptor: Section, friend: Friend| match sections
-        .iter_mut()
-        .find(|s| s.key == descriptor.key)
-    {
-        Some(existing) => existing.friends.push(friend),
-        None => {
-            let mut section = descriptor;
-            section.friends = vec![friend];
-            sections.push(section);
+    let mut sections: Vec<Section<'a>> = Vec::new();
+    let upsert = |sections: &mut Vec<Section<'a>>, descriptor: Section<'a>, friend: &'a Friend| {
+        match sections.iter_mut().find(|s| s.key == descriptor.key) {
+            Some(existing) => existing.friends.push(friend),
+            None => {
+                let mut section = descriptor;
+                section.friends = vec![friend];
+                sections.push(section);
+            }
         }
     };
     for friend in friends {
         if grouping == Grouping::FavoriteGroup {
-            let found = resolve_favorite_labels(&friend, labels, favorite_ids, tr);
+            let found = resolve_favorite_labels(friend, labels, favorite_ids, tr);
             let label = if found.is_empty() {
                 localized(
                     tr,
@@ -859,8 +862,8 @@ pub fn build_friend_sections(
             continue;
         }
         let descriptor = instance_descriptor(
-            &friend_location_target(&friend, ""),
-            &resolve_location_summary(&friend, tr),
+            &friend_location_target(friend, ""),
+            &resolve_location_summary(friend, tr),
             tr,
         );
         upsert(&mut sections, descriptor, friend);
@@ -880,6 +883,8 @@ pub fn build_friend_sections(
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldInstance {
     pub location: String,
+    /// `location`, parsed.
+    pub place: Place,
     pub group_id: String,
     pub group_name: String,
     pub is_current: bool,
@@ -899,7 +904,7 @@ pub struct WorldGroup {
 /// (offline, private) locations dropped; the current instance and its
 /// world first, then the busiest.
 pub fn build_friend_world_groups(
-    friends: &[Friend],
+    friends: &[&Friend],
     current_location: &str,
     local_location_of: &dyn Fn(&str) -> String,
     names: KnownNames,
@@ -937,6 +942,7 @@ pub fn build_friend_world_groups(
             None => {
                 group.instances.push(WorldInstance {
                     location: location.clone(),
+                    place: target.place,
                     group_id: target.group_id.clone(),
                     group_name: (names.group)(&target.group_id).unwrap_or_default(),
                     is_current: is_same_instance_location(&location, current_location),
@@ -945,7 +951,7 @@ pub fn build_friend_world_groups(
                 group.instances.len() - 1
             }
         };
-        group.instances[ii].friends.push(friend.clone());
+        group.instances[ii].friends.push((*friend).clone());
     }
     for group in &mut groups {
         group.instances.sort_by(|l, r| {
@@ -977,6 +983,7 @@ pub fn build_friend_world_groups(
 pub(crate) mod tests {
     use super::*;
     use serde_json::{json, Value};
+    use std::borrow::Borrow;
     use vrcx_0_core::location::parse_location;
 
     fn no_name(_: &str) -> Option<String> {
@@ -1013,8 +1020,18 @@ pub(crate) mod tests {
         f
     }
 
-    fn ids(friends: &[Friend]) -> Vec<&str> {
-        friends.iter().map(|f| f.id.as_str()).collect()
+    fn ids<F: Borrow<Friend>>(friends: &[F]) -> Vec<&str> {
+        friends
+            .iter()
+            .map(|f| {
+                let friend: &Friend = f.borrow();
+                friend.id.as_str()
+            })
+            .collect()
+    }
+
+    fn refs(friends: &[Friend]) -> Vec<&Friend> {
+        friends.iter().collect()
     }
 
     #[test]
@@ -1044,8 +1061,8 @@ pub(crate) mod tests {
         anonymous.id.clear();
         let first = named("usr_1", "First");
         let dup = named("usr_1", "Duplicate");
-        let rows = unique_friends_by_id(vec![first.clone(), dup, anonymous.clone()]);
-        assert_eq!(rows, [first, anonymous]);
+        let rows = unique_friends_by_id(vec![&first, &dup, &anonymous]);
+        assert_eq!(rows, [&first, &anonymous]);
     }
 
     #[test]
@@ -1080,7 +1097,7 @@ pub(crate) mod tests {
             &HashSet::new(),
             NO_NAMES
         ));
-        let groups = build_friend_world_groups(&[here], "", &|_| String::new(), names);
+        let groups = build_friend_world_groups(&[&here], "", &|_| String::new(), names);
         assert_eq!(groups[0].name_hint, "Black Cat");
     }
 
@@ -1141,25 +1158,22 @@ pub(crate) mod tests {
         let visible = friend("usr_visible", "online", "wrld_123:456");
         let private = friend("usr_private", "online", "private");
         let seen = friend("usr_seen", "online", "private");
-        let (v, p) = partition_by_private_location(
-            vec![private.clone(), visible.clone(), seen.clone()],
-            &|id| {
-                if id == "usr_seen" {
-                    "wrld_seen:1".into()
-                } else {
-                    String::new()
-                }
-            },
-        );
-        assert_eq!(v, [visible, seen]);
-        assert_eq!(p, [private]);
+        let (v, p) = partition_by_private_location(vec![&private, &visible, &seen], &|id| {
+            if id == "usr_seen" {
+                "wrld_seen:1".into()
+            } else {
+                String::new()
+            }
+        });
+        assert_eq!(v, [&visible, &seen]);
+        assert_eq!(p, [&private]);
     }
 
     #[test]
     fn flat_section_keeps_the_friends_as_they_are() {
         let friends = vec![named("usr_1", "Maple"), named("usr_2", "Cedar")];
         let sections = build_friend_sections(
-            friends.clone(),
+            refs(&friends),
             Grouping::Flat,
             &HashSet::new(),
             &FavoriteLabels::new(),
@@ -1168,7 +1182,7 @@ pub(crate) mod tests {
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].key, "flat");
         assert_eq!(sections[0].title, "All matching friends");
-        assert_eq!(sections[0].friends, friends);
+        assert_eq!(sections[0].friends, refs(&friends));
     }
 
     #[test]
@@ -1186,8 +1200,13 @@ pub(crate) mod tests {
             named("usr_4", "No Group"),
         ];
         let favorites: HashSet<String> = ["usr_3".to_string()].into();
-        let sections =
-            build_friend_sections(friends, Grouping::FavoriteGroup, &favorites, &labels, None);
+        let sections = build_friend_sections(
+            refs(&friends),
+            Grouping::FavoriteGroup,
+            &favorites,
+            &labels,
+            None,
+        );
         let got: Vec<(&str, &str, Vec<&str>)> = sections
             .iter()
             .map(|s| (s.key.as_str(), s.title.as_str(), ids(&s.friends)))
@@ -1216,7 +1235,7 @@ pub(crate) mod tests {
             friend("usr_traveling", "traveling", ""),
         ];
         let sections = build_friend_sections(
-            friends,
+            refs(&friends),
             Grouping::Instance,
             &HashSet::new(),
             &FavoriteLabels::new(),
@@ -1243,9 +1262,10 @@ pub(crate) mod tests {
 
     #[test]
     fn same_instance_sections_follow_the_groups() {
+        let a = named("usr_1", "A");
         let sections = build_same_instance_sections(
             vec![
-                ("wrld_a:1".into(), vec![named("usr_1", "A")]),
+                ("wrld_a:1".into(), vec![&a]),
                 ("wrld_b:2".into(), Vec::new()),
             ],
             false,
@@ -1259,7 +1279,8 @@ pub(crate) mod tests {
 
     #[test]
     fn sorting_does_not_touch_the_input() {
-        let friends = vec![named("usr_2", "Beta"), named("usr_1", "Alpha")];
+        let (beta, alpha) = (named("usr_2", "Beta"), named("usr_1", "Alpha"));
+        let friends = [&beta, &alpha];
         let none = |_: &str| None;
         let sorted = sort_by_prefs(&friends, &["Sort Alphabetically".to_string()], &none);
         assert_eq!(ids(&sorted), ["usr_1", "usr_2"]);
@@ -1282,8 +1303,11 @@ pub(crate) mod tests {
             f.status = status.into();
             friends.push(f);
         }
-        let sorted =
-            sort_active_by_prefs(&friends, &["Sort Alphabetically".to_string()], &|_| None);
+        let sorted = sort_active_by_prefs(
+            &refs(&friends),
+            &["Sort Alphabetically".to_string()],
+            &|_| None,
+        );
         assert_eq!(
             ids(&sorted),
             ["usr_join", "usr_active", "usr_ask", "usr_busy"]
@@ -1317,7 +1341,7 @@ pub(crate) mod tests {
             friend("f", "offline", ""),
             friend("g", "online", ""),
         ];
-        let groups = build_friend_world_groups(&friends, "", &|_| String::new(), NO_NAMES);
+        let groups = build_friend_world_groups(&refs(&friends), "", &|_| String::new(), NO_NAMES);
         assert_eq!(world_ids(&groups), ["wrld_hot", "wrld_quiet"]);
         assert_eq!(groups[0].friend_count, 3);
         let hot: Vec<(&str, Vec<&str>)> = groups[0]
@@ -1343,7 +1367,7 @@ pub(crate) mod tests {
             friend("d", "online", "wrld_here:6"),
         ];
         let groups =
-            build_friend_world_groups(&friends, "wrld_here:6", &|_| String::new(), NO_NAMES);
+            build_friend_world_groups(&refs(&friends), "wrld_here:6", &|_| String::new(), NO_NAMES);
         assert_eq!(world_ids(&groups), ["wrld_here", "wrld_hot"]);
         let here: Vec<(&str, bool)> = groups[0]
             .instances
@@ -1359,7 +1383,7 @@ pub(crate) mod tests {
             friend("a", "traveling", "wrld_dest:3"),
             friend("b", "online", "wrld_dest:3"),
         ];
-        let groups = build_friend_world_groups(&friends, "", &|_| String::new(), NO_NAMES);
+        let groups = build_friend_world_groups(&refs(&friends), "", &|_| String::new(), NO_NAMES);
         assert_eq!(groups.len(), 1);
         assert_eq!(ids(&groups[0].instances[0].friends), ["a", "b"]);
     }
@@ -1377,7 +1401,7 @@ pub(crate) mod tests {
                 String::new()
             }
         };
-        let groups = build_friend_world_groups(&friends, "", &local, NO_NAMES);
+        let groups = build_friend_world_groups(&refs(&friends), "", &local, NO_NAMES);
         assert_eq!(groups.len(), 1);
         assert_eq!(ids(&groups[0].instances[0].friends), ["a", "b"]);
     }

@@ -75,6 +75,25 @@ impl GroupDialog {
         self.load_posts(cx);
     }
 
+    /// Reads the posts again if they were read before.
+    pub(super) fn reload_loaded_posts(&mut self, cx: &mut Context<Self>) {
+        if self.posts.status != Status::Idle {
+            self.load_posts(cx);
+        }
+    }
+
+    /// A failed load starts over when the tab is drawn again.
+    pub(super) fn retry_posts(&mut self) {
+        if matches!(self.posts.status, Status::Error(_)) {
+            self.posts.status = Status::Idle;
+        }
+    }
+
+    /// The newest post, the Overview's announcement.
+    pub(super) fn latest_post(&self) -> Option<&Value> {
+        self.posts.rows.first()
+    }
+
     /// `setRemoteData` after a delete: drops the post's row.
     pub(super) fn posts_remove(&mut self, post_id: &str) {
         self.posts.rows.retain(|row| s(Some(row), "id") != post_id);
@@ -123,6 +142,8 @@ impl GroupDialog {
                         d.posts.rows = rows;
                         d.posts.status = Status::Ready;
                     }
+                    // A reload that fails keeps the posts shown.
+                    Err(_) if !d.posts.rows.is_empty() => d.posts.status = Status::Ready,
                     Err(message) => {
                         d.posts.status = Status::Error(if message.trim().is_empty() {
                             "Failed to load tab data.".into()
@@ -139,10 +160,10 @@ impl GroupDialog {
 
 /// `filterGroupPosts`: the posts whose title, text or author id holds the
 /// query.
-fn filter_posts(rows: &[Value], query: &str) -> Vec<Value> {
+fn filter_posts<'a>(rows: &'a [Value], query: &str) -> Vec<&'a Value> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
-        return rows.to_vec();
+        return rows.iter().collect();
     }
     rows.iter()
         .filter(|post| {
@@ -154,7 +175,6 @@ fn filter_posts(rows: &[Value], query: &str) -> Vec<Value> {
                     .contains(&query)
             })
         })
-        .cloned()
         .collect()
 }
 
@@ -294,7 +314,7 @@ pub(super) fn posts_tab(
 
     // `RowList`.
     let list: AnyElement = match d.posts.status.clone() {
-        Status::Idle | Status::Running => div()
+        Status::Idle | Status::Running if d.posts.rows.is_empty() => div()
             .flex()
             .min_h(px(128.))
             .items_center()
@@ -308,12 +328,12 @@ pub(super) fn posts_tab(
         Status::Error(message) => {
             alert(message, "", AlertVariant::Destructive, cx).into_any_element()
         }
-        Status::Ready if filtered.is_empty() => Empty::new("No posts")
+        _ if filtered.is_empty() => Empty::new("No posts")
             .description("No matching entries.")
             .bordered()
             .min_h(px(128.))
             .into_any_element(),
-        Status::Ready => post_list(d, this, &filtered, window, cx),
+        _ => post_list(d, this, &filtered, window, cx),
     };
 
     entity_dialog_tab_content("group-dialog-posts", window, cx)
@@ -349,7 +369,7 @@ impl GroupDialog {
 fn post_list(
     d: &GroupDialog,
     this: &Entity<GroupDialog>,
-    rows: &[Value],
+    rows: &[&Value],
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -361,14 +381,12 @@ fn post_list(
         .year(Numeric::Numeric)
         .month(MonthStyle::Long)
         .day(Numeric::Numeric);
+    let now = parse_date(&chrono::Utc::now().to_rfc3339());
     let mut children: Vec<AnyElement> = Vec::new();
-    for (index, post) in rows.iter().enumerate() {
+    let mut previous = String::new();
+    for (index, &post) in rows.iter().enumerate() {
         let created = s(Some(post), "createdAt");
         let key = day_key(created);
-        let previous = index
-            .checked_sub(1)
-            .map(|i| day_key(s(Some(&rows[i]), "createdAt")))
-            .unwrap_or_default();
         if !key.is_empty() && key != previous {
             children.push(
                 div()
@@ -384,8 +402,9 @@ fn post_list(
                     .into_any_element(),
             );
         }
+        previous = key;
         children.push(post_card(
-            d, this, index, post, &roles, can_manage, window, cx,
+            d, this, index, post, &roles, can_manage, now, window, cx,
         ));
     }
     div()
@@ -405,6 +424,7 @@ fn post_card(
     post: &Value,
     roles: &HashMap<String, String>,
     can_manage: bool,
+    now: Option<jiff::Timestamp>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -446,17 +466,16 @@ fn post_card(
 
     // The meta line: author, age, edited, editor.
     let relative = |value: &str| {
-        parse_date(&chrono::Utc::now().to_rfc3339())
-            .map(|now| {
-                format_relative_time(
-                    value,
-                    now,
-                    &prefs.locale(),
-                    RelativeStyle::Long,
-                    MinUnit::Second,
-                )
-            })
-            .unwrap_or_default()
+        now.map(|now| {
+            format_relative_time(
+                value,
+                now,
+                &prefs.locale(),
+                RelativeStyle::Long,
+                MinUnit::Second,
+            )
+        })
+        .unwrap_or_default()
     };
     let mut meta: Vec<AnyElement> = Vec::new();
     meta.extend(user_button(

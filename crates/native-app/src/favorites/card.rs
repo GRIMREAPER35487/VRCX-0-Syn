@@ -4,7 +4,9 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, WeakEntity};
+use gpui::{
+    div, prelude::*, AnyElement, App, Div, Entity, FontWeight, SharedString, WeakEntity, Window,
+};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{icon, skeleton, Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::i18n::t;
@@ -31,8 +33,10 @@ pub(crate) struct CardEnv {
     pub page: WeakEntity<FavoritesPage>,
     pub session: Entity<Session>,
     pub config: Config,
-    /// The width of one card.
+    /// The size of one card.
     pub col_w: f32,
+    pub card_h: f32,
+    pub items: Rc<Vec<Item>>,
     /// A selection or the order edit is on: a click selects.
     pub selection_active: bool,
     pub selected: Rc<HashSet<String>>,
@@ -40,6 +44,8 @@ pub(crate) struct CardEnv {
     pub removing: Option<String>,
     /// While the grid is edited, a card has no menu.
     pub editing_order: bool,
+    /// The avatar the signed-in user wears.
+    pub current_avatar: String,
 }
 
 fn glyph(kind: Kind) -> &'static str {
@@ -55,17 +61,8 @@ fn seed_of(item: &Item) -> Option<Value> {
     (!item.seed.is_null()).then(|| item.seed.clone())
 }
 
-/// The avatar the signed-in user wears.
-fn current_avatar(s: &Session) -> String {
-    s.current_user
-        .get("currentAvatar")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string()
-}
-
 /// Opens the card's details (`openHandler`).
-fn open_details(item: &Item, window: &mut gpui::Window, cx: &mut App) {
+fn open_details(item: &Item, window: &mut Window, cx: &mut App) {
     let title = item.title.clone();
     match item.kind {
         Kind::Friend => actions::open_user((item.id.clone(), title), window, cx),
@@ -102,7 +99,7 @@ fn private_label(item: &Item, cx: &App) -> SharedString {
 
 /// `FavoriteInlineStatusIcons`.
 fn inline_icons(item: &Item, show_private: bool, cx: &App) -> Vec<AnyElement> {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     let mut icons = Vec::new();
     if item.is_unavailable || item.is_deleted {
         let (name, color) = if item.is_unavailable {
@@ -139,7 +136,7 @@ fn inline_icons(item: &Item, show_private: bool, cx: &App) -> Vec<AnyElement> {
 
 /// The online dot and count of a world.
 fn player_count(item: &Item, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     div()
         .flex()
         .items_center()
@@ -151,7 +148,6 @@ fn player_count(item: &Item, cx: &App) -> AnyElement {
 
 fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
     let s = env.session.read(cx);
-    let current_avatar = current_avatar(s);
     let game_running = s.game_running;
     let me = s.user_id.to_string();
     let (can_invite, can_boop) = (
@@ -170,7 +166,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
         && friend_actions::can_invite_self(
             &friend_location,
             &s.user_id,
-            &friend_actions::friend_ids(s),
+            |id| s.roster.friends.contains_key(id),
             &s.group_instances,
         );
     let is_me = item.id == me;
@@ -251,7 +247,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
         let (page, id) = (page, item.id.clone());
         entries.push(
             MenuItem::new(t("dialog.avatar.actions.select", cx))
-                .disabled(item.id.is_empty() || item.id == current_avatar)
+                .disabled(item.id.is_empty() || item.id == env.current_avatar)
                 .on_select(move |_, cx| {
                     let id = id.clone();
                     let _ = page.update(cx, |page, cx| page.select_avatar(id, cx));
@@ -369,22 +365,22 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
 }
 
 /// `FavoriteCardActionMenu`.
-fn actions_menu(env: &CardEnv, item: &Item, cx: &App) -> AnyElement {
+fn actions_menu(env: &Rc<CardEnv>, index: usize, id: SharedString, cx: &App) -> DropdownMenu {
+    let item = &env.items[index];
     let removing = env.removing.as_deref() == Some(item.key.as_str());
-    DropdownMenu::new(
-        format!("fav-menu-{}", item.key),
-        Button::new(format!("fav-menu-button-{}", item.key), "")
-            .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::IconSm)
-            .icon("ellipsis")
-            .loading(removing)
-            .disabled(removing)
-            .title(t("common.actions.configure", cx)),
-    )
+    let button = Button::new(format!("fav-menu-button-{}", item.key), "")
+        .variant(ButtonVariant::Secondary)
+        .size(ButtonSize::IconSm)
+        .icon("ellipsis")
+        .loading(removing)
+        .disabled(removing)
+        .title(t("common.actions.configure", cx));
+    let env = env.clone();
+    DropdownMenu::deferred(id, button, move |_, cx| {
+        card_menu_entries(&env, &env.items[index], cx)
+    })
     .align(Align::End)
     .width(224.)
-    .entries(card_menu_entries(env, item, cx))
-    .into_any_element()
 }
 
 /// The select box at a card's corner.
@@ -410,37 +406,34 @@ fn select_box(env: &CardEnv, item: &Item, selected: bool, group: &SharedString) 
         .into_any_element()
 }
 
-/// One card, as the grid lays it out.
-pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElement {
-    let p = theme(cx).palette().clone();
+/// The card of `env.items[index]`, as the grid lays it out.
+pub(crate) fn favorite_card(env: &Rc<CardEnv>, index: usize, cx: &App) -> Div {
+    let item = &env.items[index];
+    let p = theme(cx).palette();
     let muted = p.get("muted-foreground");
     let selected = env.selected.contains(&item.key);
     let group: SharedString = format!("fav-card-{}", item.key).into();
     let is_friend = item.kind == Kind::Friend;
-    let prefs = env.session.read(cx).preferences.clone();
-    let title_color = item.trust.map(|trust| trust_color(trust, &prefs));
-    let current_avatar = current_avatar(env.session.read(cx));
-    let worn = item.kind == Kind::Avatar && !item.id.is_empty() && item.id == current_avatar;
+    let title_color = item
+        .trust
+        .map(|trust| trust_color(trust, &env.session.read(cx).preferences));
+    let worn = item.kind == Kind::Avatar && !item.id.is_empty() && item.id == env.current_avatar;
     let show_players = item.kind == Kind::World && item.player_count > 0;
     let friend_shows_location =
         is_friend && !item.location.is_empty() && item.location != "offline";
 
     // The tile's click: select while a selection is on, else open.
-    let (activate_page, activate_item, selection_active, selected_now) = (
-        env.page.clone(),
-        item.clone(),
-        env.selection_active,
-        selected,
-    );
-    let on_activate = move |window: &mut gpui::Window, cx: &mut App| {
+    let (page, items, selection_active) =
+        (env.page.clone(), env.items.clone(), env.selection_active);
+    let on_activate = move |window: &mut Window, cx: &mut App| {
+        let item = &items[index];
         if selection_active {
             let shift = window.modifiers().shift;
-            let key = activate_item.key.clone();
-            let _ = activate_page.update(cx, |page, cx| {
-                page.select_item(&key, !selected_now, shift, cx)
+            let _ = page.update(cx, |page, cx| {
+                page.select_item(&item.key, !selected, shift, cx)
             });
         } else {
-            open_details(&activate_item, window, cx);
+            open_details(item, window, cx);
         }
     };
 
@@ -460,25 +453,36 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
             ))
     });
 
-    let title_el = |el: gpui::Div| -> AnyElement {
-        if is_friend && !item.is_non_friend {
-            // The hover card's wrapper does not shrink: a box that may holds it.
-            div()
-                .min_w_0()
-                .overflow_hidden()
-                .child(UserHoverCard::new(
-                    format!("fav-hover-{}", item.key),
-                    item.id.clone(),
-                    el,
-                ))
-                .into_any_element()
-        } else {
-            el.into_any_element()
+    // The title and the icons after it.
+    let title_row = |icons: Vec<AnyElement>| -> Div {
+        let title = title_text(item, title_color);
+        let hover_card = is_friend && !item.is_non_friend;
+        if !hover_card && icons.is_empty() {
+            return title.flex_none();
         }
+        let title = if hover_card {
+            // The hover card's wrapper does not shrink: a box that may holds it.
+            div().min_w_0().overflow_hidden().child(UserHoverCard::new(
+                format!("fav-hover-{}", item.key),
+                item.id.clone(),
+                title,
+            ))
+        } else {
+            title
+        };
+        div()
+            .flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .child(title)
+            .children(icons)
     };
 
-    let tile_id = format!("fav-tile-{}", item.key);
-    let body: AnyElement = match env.config {
+    let tile = TileShell::new(format!("fav-tile-{}", item.key), selected, cx)
+        .on_activate(on_activate)
+        .flex();
+    let tile = match env.config {
         Config::Cover {
             image_aspect_ratio, ..
         } => {
@@ -523,6 +527,7 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
                 .bg(p.get("muted"))
                 .when(item.is_unavailable, |el| el.opacity(0.6))
                 .child(media);
+            let has_overlays = show_players || worn || item.is_deleted || item.is_private;
             let mut overlays = div().absolute().inset_0();
             if show_players {
                 overlays = overlays.child(
@@ -640,15 +645,7 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
                         .flex_col()
                         .min_w_0()
                         .gap(px(2.))
-                        .child(
-                            div()
-                                .flex()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(title_el(title_el_base(item, title_color)))
-                                .children(inline_icons(item, false, cx)),
-                        )
+                        .child(title_row(inline_icons(item, false, cx)))
                         .map(|el| match copy_id {
                             Some(button) => el.child(div().child(button)),
                             None => el.child(
@@ -662,13 +659,9 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
                         .into_any_element()
                 })
                 .children(group_label);
-            div()
-                .flex()
-                .flex_col()
-                .size_full()
-                .child(media_box.child(overlays))
+            tile.flex_col()
+                .child(media_box.when(has_overlays, |el| el.child(overlays)))
                 .child(text_area)
-                .into_any_element()
         }
         Config::Row {
             media_width,
@@ -685,7 +678,7 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
                     .presence
                     .as_ref()
                     .filter(|_| !item.is_non_friend)
-                    .and_then(|presence| status_dot(presence, &item.friend_status, &p));
+                    .and_then(|presence| status_dot(presence, &item.friend_status, p));
                 UserStatusAvatar::sized(url, media_width.min(media_height))
                     .dot(dot)
                     .into_any_element()
@@ -733,23 +726,20 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
                 .link(false)
                 .disable_tooltip()
                 .into_any_element()
-            } else {
+            } else if show_players {
                 div()
                     .flex()
                     .min_w_0()
                     .items_center()
                     .gap(px(4.))
-                    .when(show_players, |el| el.child(player_count(item, cx)))
-                    .when(show_players && !item.subtitle.is_empty(), |el| {
-                        el.child("\u{b7}")
-                    })
+                    .child(player_count(item, cx))
+                    .when(!item.subtitle.is_empty(), |el| el.child("\u{b7}"))
                     .child(div().truncate().child(item.subtitle.clone()))
                     .into_any_element()
+            } else {
+                item.subtitle.clone().into_any_element()
             };
-            div()
-                .flex()
-                .size_full()
-                .items_center()
+            tile.items_center()
                 .gap(px(8.))
                 .pl(px(34.))
                 .pr(px(6.))
@@ -766,14 +756,7 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
                             skeleton(format!("fav-sk-t-{}", item.key), 110., 14., false, cx)
                                 .into_any_element()
                         } else {
-                            div()
-                                .flex()
-                                .min_w_0()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(title_el(title_el_base(item, title_color)))
-                                .children(inline_icons(item, true, cx))
-                                .into_any_element()
+                            title_row(inline_icons(item, true, cx)).into_any_element()
                         })
                         .child(
                             div()
@@ -784,38 +767,33 @@ pub(crate) fn favorite_card(env: &CardEnv, item: &Item, cx: &mut App) -> AnyElem
                         )
                         .children(group_label),
                 )
-                .into_any_element()
         }
     };
 
-    let tile = TileShell::new(tile_id, selected, cx)
-        .size_full()
-        .on_activate(on_activate)
-        .child(body);
-
     let menu = (!env.selection_active && !env.editing_order).then(|| {
         let at_cover = matches!(env.config, Config::Cover { .. });
+        let id: SharedString = format!("fav-menu-{}", item.key).into();
         div()
             .absolute()
             .top(px(if at_cover { 6. } else { 4. }))
             .right(px(if at_cover { 6. } else { 4. }))
             .opacity(0.)
             .group_hover(group.clone(), |s| s.opacity(1.))
-            .child(actions_menu(env, item, cx))
+            .child(actions_menu(env, index, id, cx))
     });
     div()
         .group(group.clone())
         .relative()
-        .size_full()
+        .w(px(env.col_w))
+        .h(px(env.card_h))
         .min_w_0()
         .child(tile)
         .child(select_box(env, item, selected, &group))
         .children(menu)
-        .into_any_element()
 }
 
 /// The title text of a card, coloured for a friend's trust rank.
-fn title_el_base(item: &Item, color: Option<gpui::Hsla>) -> gpui::Div {
+fn title_text(item: &Item, color: Option<gpui::Hsla>) -> Div {
     div()
         .truncate()
         .font_weight(FontWeight::MEDIUM)

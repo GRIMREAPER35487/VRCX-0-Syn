@@ -53,17 +53,20 @@ impl FavoritesPage {
         (cols, col_w)
     }
 
-    fn card_env(&self, config: Config, col_w: f32, cx: &Context<Self>) -> CardEnv {
+    fn card_env(&self, config: Config, col_w: f32, card_h: f32, cx: &Context<Self>) -> CardEnv {
         CardEnv {
             page: cx.weak_entity(),
             session: self.session.clone(),
             config,
             col_w,
+            card_h,
+            items: self.content.clone(),
             selection_active: !self.selected.is_empty() || self.order_editing(),
-            selected: Rc::new(self.selected.clone()),
+            selected: self.selected.clone(),
             show_group_label: self.search_active(),
             removing: self.removing.clone(),
             editing_order: self.order_editing(),
+            current_avatar: super::current_avatar(self.session.read(cx)),
         }
     }
 
@@ -364,9 +367,16 @@ impl FavoritesPage {
             self.tag_mode,
             self.query,
         );
-        let keys: Vec<String> = self.content.iter().map(|i| i.key.clone()).collect();
         let same = context == self.list_context;
-        if !same || keys != self.list_keys || col_w.round() != self.list_col_w {
+        let resized = col_w.round() != self.list_col_w;
+        // The content is replaced, never changed in place: most frames hold
+        // the one the keys came from.
+        let keys: Option<Vec<String>> =
+            (!same || resized || !Rc::ptr_eq(&self.content, &self.list_content)).then(|| {
+                self.list_content = self.content.clone();
+                self.content.iter().map(|i| i.key.clone()).collect()
+            });
+        if let Some(keys) = keys.filter(|keys| !same || resized || *keys != self.list_keys) {
             let top = self.list.logical_scroll_top();
             self.list.reset(rows);
             // The card that led the top row keeps its row. At the very top
@@ -387,24 +397,17 @@ impl FavoritesPage {
             self.list_keys = keys;
             self.list_col_w = col_w.round();
         }
-        let env = Rc::new(self.card_env(*config, col_w, cx));
-        let items = self.content.clone();
+        let env = Rc::new(self.card_env(*config, col_w, card_h, cx));
         let rows_list = list(self.list.clone(), move |ix, _, cx| {
             let start = ix * cols;
-            let end = (start + cols).min(items.len());
+            let end = (start + cols).min(env.items.len());
             div()
                 .flex()
                 .w_full()
                 .gap(px(gap))
                 .h(px(card_h))
                 .mb(px(gap))
-                .children(items[start..end].iter().map(|item| {
-                    div()
-                        .flex_none()
-                        .w(px(col_w))
-                        .h(px(card_h))
-                        .child(favorite_card(&env, item, cx))
-                }))
+                .children((start..end).map(|index| favorite_card(&env, index, cx).flex_none()))
                 .into_any_element()
         })
         .size_full();
@@ -447,11 +450,12 @@ impl FavoritesPage {
         config: &Config,
         col_w: f32,
         card_h: f32,
+
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let gap = config.grid_gap();
-        let env = self.card_env(*config, col_w, cx);
+        let env = Rc::new(self.card_env(*config, col_w, card_h, cx));
         let ids: Vec<SharedString> = self
             .content
             .iter()
@@ -462,11 +466,8 @@ impl FavoritesPage {
             .flex_wrap()
             .gap(px(gap))
             .pr(px(LANE));
-        for item in self.content.iter() {
-            let cell = div()
-                .w(px(col_w))
-                .h(px(card_h))
-                .child(favorite_card(&env, item, cx));
+        for (index, item) in self.content.iter().enumerate() {
+            let cell = favorite_card(&env, index, cx);
             area = area.child(
                 SortableItem::new(&self.sortable, SharedString::from(item.key.clone()), cell)
                     .whole(),

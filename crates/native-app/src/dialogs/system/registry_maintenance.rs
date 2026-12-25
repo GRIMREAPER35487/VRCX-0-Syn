@@ -61,7 +61,11 @@ pub fn run(session: &Entity<Session>, reason: &'static str, cx: &mut App) {
             .await;
         IN_FLIGHT.store(false, Ordering::Release);
         let prompt = match result {
-            Some(Ok((needed, date))) => prompt_of(needed, date),
+            Some(Ok((needed, date))) => {
+                // It may have made a backup.
+                cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::ToolsStatus, cx));
+                prompt_of(needed, date)
+            }
             // `console.warn('Failed to run VRChat registry backup
             // maintenance')`, and the command's SQLite error dialog.
             Some(Err(error)) => {

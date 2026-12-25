@@ -15,6 +15,9 @@ use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
 use crate::settings::advanced_ops;
 
+/// The cleanup offer's toast.
+const CLEANUP_TOAST_ID: &str = "data-dir-cleanup";
+
 /// `REPROMPT_INTERVAL_MS`.
 const REPROMPT_INTERVAL_MS: i64 = 3 * 24 * 60 * 60 * 1000;
 
@@ -157,37 +160,48 @@ fn confirm_and_cleanup(
                     })
                     .await
                     .unwrap_or_else(|| Err("runtime stopped".into()));
-                cx.update(|cx| match report {
-                    // Nothing was pending any more.
-                    Ok(Value::Null) => {}
-                    Ok(report) => {
-                        let freed = format_bytes(
-                            report
-                                .get("freedBytes")
-                                .and_then(Value::as_u64)
-                                .unwrap_or(0),
-                        );
-                        let skipped = report
-                            .get("skipped")
-                            .and_then(Value::as_array)
-                            .map_or(0, Vec::len);
-                        let description = if skipped > 0 {
-                            t_with(
-                                "data_dir_migration.cleanup.completed_with_skipped",
-                                &[("size", freed), ("count", skipped.to_string())],
-                                cx,
-                            )
-                        } else {
-                            t_with("data_dir_migration.cleanup.freed", &[("size", freed)], cx)
-                        };
-                        let options = ToastOptions::new(
-                            ToastKind::Success,
-                            t("data_dir_migration.cleanup.completed", cx),
-                        )
-                        .description(description);
-                        show_toast(options, cx);
+                cx.update(|cx| {
+                    // Settings > Advanced shows what is pending.
+                    if report.is_ok() {
+                        if let Some(toaster) = toaster(cx) {
+                            toaster.update(cx, |toaster, cx| {
+                                toaster.dismiss_key(CLEANUP_TOAST_ID, cx)
+                            });
+                        }
+                        crate::revisions::bump(crate::revisions::Topic::ToolsStatus, cx);
                     }
-                    Err(message) => toast(ToastKind::Error, message, cx),
+                    match report {
+                        // Nothing was pending any more.
+                        Ok(Value::Null) => {}
+                        Ok(report) => {
+                            let freed = format_bytes(
+                                report
+                                    .get("freedBytes")
+                                    .and_then(Value::as_u64)
+                                    .unwrap_or(0),
+                            );
+                            let skipped = report
+                                .get("skipped")
+                                .and_then(Value::as_array)
+                                .map_or(0, Vec::len);
+                            let description = if skipped > 0 {
+                                t_with(
+                                    "data_dir_migration.cleanup.completed_with_skipped",
+                                    &[("size", freed), ("count", skipped.to_string())],
+                                    cx,
+                                )
+                            } else {
+                                t_with("data_dir_migration.cleanup.freed", &[("size", freed)], cx)
+                            };
+                            let options = ToastOptions::new(
+                                ToastKind::Success,
+                                t("data_dir_migration.cleanup.completed", cx),
+                            )
+                            .description(description);
+                            show_toast(options, cx);
+                        }
+                        Err(message) => toast(ToastKind::Error, message, cx),
+                    }
                 });
             })
             .detach();
@@ -211,6 +225,9 @@ fn show_cleanup_offer(session: &Entity<Session>, pending: Pending, cx: &mut App)
     .timeout(None)
     // `position: 'bottom-right'`.
     .position(ToastPosition::BottomRight)
+    .key(CLEANUP_TOAST_ID)
+    // The action only asks first: cancelling keeps the offer.
+    .keep_open_on_action()
     .action(
         t_with(
             "data_dir_migration.cleanup.action_with_size",

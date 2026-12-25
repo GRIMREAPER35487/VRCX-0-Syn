@@ -5,8 +5,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use gpui::{App, Context, Entity, Window};
+use gpui::{App, Context, Entity, WeakEntity, Window};
 use serde_json::{json, Value};
+use vrcx_0_contracts::vrchat_api::VrchatResponse;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
@@ -15,12 +16,14 @@ use super::{s, AvatarDialog, GalleryLoad, DIALOG_ID};
 pub(super) use crate::entity::actions::error_text;
 use crate::entity::actions::{copy_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
+use crate::entity::json::{response_error, response_json};
 use crate::entity::modal::{confirm, Confirm};
 use crate::revisions::{self, Topic};
 
 pub(super) type Host = Arc<DesktopRuntimeHostState>;
-pub(super) type Done<T> =
-    Box<dyn FnOnce(Result<T, String>, &mut AvatarDialog, &mut Context<AvatarDialog>)>;
+/// Runs in the app, so its toast and announcements happen even if the dialog
+/// was closed meanwhile; [`settle`] reaches the dialog.
+pub(super) type Done<T> = Box<dyn FnOnce(Result<T, String>, &WeakEntity<AvatarDialog>, &mut App)>;
 
 /// Sets `actionStatus` when idle; false when something is running.
 pub(super) fn begin(this: &Entity<AvatarDialog>, status: &str, cx: &mut App) -> bool {
@@ -39,7 +42,19 @@ pub(super) fn finish(d: &mut AvatarDialog, cx: &mut Context<AvatarDialog>) {
     cx.notify();
 }
 
-/// Runs `f` on the backend, then `done` on the dialog (if still open).
+/// Changes the dialog, if still open, and ends the running action.
+pub(super) fn settle(
+    this: &WeakEntity<AvatarDialog>,
+    cx: &mut App,
+    f: impl FnOnce(&mut AvatarDialog, &mut Context<AvatarDialog>),
+) {
+    let _ = this.update(cx, |d, cx| {
+        f(d, cx);
+        finish(d, cx);
+    });
+}
+
+/// Runs `f` on the backend, then `done`.
 pub(super) fn run<T, F, Fut>(this: &Entity<AvatarDialog>, f: F, done: Done<T>, cx: &mut App)
 where
     T: Send + 'static,
@@ -81,10 +96,12 @@ fn run_then<T, F, Fut>(
                 .unwrap_or_else(|| Err("runtime stopped".into())),
             None => Err("not signed in".into()),
         };
-        if changes && result.is_ok() {
-            cx.update(|cx| revisions::bump(Topic::Avatars, cx));
-        }
-        let _ = weak.update(cx, |d, cx| done(result, d, cx));
+        cx.update(|cx| {
+            if changes && result.is_ok() {
+                revisions::bump(Topic::Avatars, cx);
+            }
+            done(result, &weak, cx);
+        });
     })
     .detach();
 }
@@ -189,23 +206,40 @@ pub(super) fn refresh(this: &Entity<AvatarDialog>, cx: &mut App) {
     let weak = this.downgrade();
     cx.spawn(async move |cx| {
         let result = request.await;
-        let _ = weak.update(cx, |d, cx| {
-            match result {
+        cx.update(|cx| {
+            match &result {
                 Ok(avatar) => {
-                    d.apply_update(avatar);
-                    d.gallery = GalleryLoad::Idle;
-                    d.load_analysis(cx);
-                    toast_ok("dialog.avatar.success.avatar_refreshed", cx);
+                    // The favorites hold their own copy of the card.
+                    crate::favorites::avatar_refreshed(avatar, cx);
+                    let me = session.read(cx).user_id.clone();
+                    if !me.is_empty() && s(Some(avatar), "authorId") == me.as_ref() {
+                        revisions::bump(Topic::Avatars, cx);
+                    }
+                    toast_ok("dialog.avatar.success.avatar_refreshed", cx)
                 }
-                Err(e) => {
-                    toast_failed(&e, "dialog.avatar.toast.failed_to_refresh_avatar", cx);
-                }
+                Err(e) => toast_failed(e, "dialog.avatar.toast.failed_to_refresh_avatar", cx),
             }
-            finish(d, cx);
+            settle(&weak, cx, |d, cx| {
+                let Ok(avatar) = result else {
+                    return;
+                };
+                d.avatars_seen.mark();
+                d.apply_update(avatar);
+                d.detail.clear();
+                d.read_cache();
+                d.load_owned(cx);
+                let menu = d.favorite.clone();
+                sync_favorite_menu(&menu, &d.avatar_id, d.avatar.as_ref(), cx);
+                d.gallery = GalleryLoad::Idle;
+                d.load_analysis(cx);
+            });
         });
     })
     .detach();
 }
+
+/// The message of a refused avatar request that carries none.
+const REQUEST_FAILED: &str = "VRChat avatar request failed";
 
 /// `selectCurrentAvatar` / `selectCurrentFallbackAvatar`: the VRChat call,
 /// which must answer with the current user.
@@ -216,6 +250,10 @@ async fn select_call(h: Host, avatar_id: String, fallback: bool) -> Result<bool,
         h.avatars().select(avatar_id).await
     }
     .map_err(|e| e.to_string())?;
+    let response = &outcome.response;
+    if let Some(message) = response_error(response.status, &response.data, REQUEST_FAILED) {
+        return Err(message);
+    }
     if !outcome.applied {
         return Ok(false);
     }
@@ -235,7 +273,7 @@ pub(super) fn select(this: &Entity<AvatarDialog>, cx: &mut App) {
     run(
         this,
         move |h| select_call(h, id, false),
-        Box::new(|result, d, cx| {
+        Box::new(|result, this, cx| {
             match result {
                 Ok(true) => {
                     toast_ok("dialog.avatar.success.avatar_selected", cx);
@@ -245,7 +283,7 @@ pub(super) fn select(this: &Entity<AvatarDialog>, cx: &mut App) {
                     toast_failed(&e, "dialog.avatar.toast.failed_to_select_avatar", cx);
                 }
             }
-            finish(d, cx);
+            settle(this, cx, |_, _| {});
         }),
         cx,
     );
@@ -280,7 +318,7 @@ pub(super) fn select_fallback(this: &Entity<AvatarDialog>, window: &mut Window, 
             run_change(
                 this,
                 move |h| select_call(h, id, true),
-                Box::new(|result, d, cx| {
+                Box::new(|result, this, cx| {
                     match result {
                         Ok(true) => {
                             toast_ok("dialog.avatar.empty.fallback_avatar_updated", cx);
@@ -294,7 +332,7 @@ pub(super) fn select_fallback(this: &Entity<AvatarDialog>, window: &mut Window, 
                             );
                         }
                     }
-                    finish(d, cx);
+                    settle(this, cx, |_, _| {});
                 }),
                 cx,
             );
@@ -360,18 +398,11 @@ pub(super) fn release_status(
                         .save(id, params)
                         .await
                         .map_err(|e| e.to_string())?;
-                    Ok(serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null))
+                    response_json(&response, REQUEST_FAILED)
                 },
-                Box::new(move |result, d, cx| {
-                    match result {
+                Box::new(move |result, this, cx| {
+                    let saved = match result {
                         Ok(saved) => {
-                            if saved.is_object() {
-                                d.apply_update(saved);
-                            } else if let Some(map) =
-                                d.avatar.as_mut().and_then(Value::as_object_mut)
-                            {
-                                map.insert("releaseStatus".into(), json!(next));
-                            }
                             let text = t(
                                 if public {
                                     "dialog.avatar.toast.avatar_made_public"
@@ -381,6 +412,7 @@ pub(super) fn release_status(
                                 cx,
                             );
                             toast(ToastKind::Success, text, cx);
+                            Some(saved)
                         }
                         Err(e) => {
                             toast_failed(
@@ -388,9 +420,19 @@ pub(super) fn release_status(
                                 "dialog.avatar.toast.failed_to_update_avatar_release_status",
                                 cx,
                             );
+                            None
                         }
-                    }
-                    finish(d, cx);
+                    };
+                    settle(this, cx, |d, _| {
+                        let Some(saved) = saved else {
+                            return;
+                        };
+                        if saved.is_object() {
+                            d.apply_update(saved);
+                        } else if let Some(map) = d.avatar.as_mut().and_then(Value::as_object_mut) {
+                            map.insert("releaseStatus".into(), json!(next));
+                        }
+                    });
                 }),
                 cx,
             );
@@ -449,18 +491,19 @@ pub(super) fn set_block(
                 this,
                 move |h| async move {
                     let avatars = h.avatars();
-                    if enabled {
+                    let response = if enabled {
                         avatars.send_moderation(id).await
                     } else {
                         avatars.delete_moderation(id).await
                     }
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())?;
+                    response_json(&response, REQUEST_FAILED).map(|_| ())
                 },
-                Box::new(move |result, d, cx| {
+                Box::new(move |result, this, cx| {
+                    let done = result.is_ok();
                     match result {
                         Ok(()) => {
-                            d.blocked = enabled;
+                            revisions::bump(Topic::Moderation, cx);
                             let text = t(
                                 if enabled {
                                     "message.avatar.blocked"
@@ -479,7 +522,11 @@ pub(super) fn set_block(
                             );
                         }
                     }
-                    finish(d, cx);
+                    settle(this, cx, |d, _| {
+                        if done {
+                            d.blocked = enabled;
+                        }
+                    });
                 }),
                 cx,
             );
@@ -545,32 +592,48 @@ pub(super) fn imposter(
                 move |h| async move {
                     let avatars = h.avatars();
                     let fail = |e: vrcx_0_runtime_host_desktop::Error| e.to_string();
+                    let done = |response: VrchatResponse| {
+                        response_json(&response, REQUEST_FAILED).map(|_| ())
+                    };
                     match action {
-                        "create" => avatars.create_impostor(id).await.map(|_| ()).map_err(fail),
-                        "delete" => avatars.delete_impostor(id).await.map(|_| ()).map_err(fail),
+                        "create" => done(avatars.create_impostor(id).await.map_err(fail)?)?,
+                        "delete" => done(avatars.delete_impostor(id).await.map_err(fail)?)?,
                         _ => {
-                            avatars.delete_impostor(id.clone()).await.map_err(fail)?;
-                            avatars.create_impostor(id).await.map(|_| ()).map_err(fail)
+                            done(avatars.delete_impostor(id.clone()).await.map_err(fail)?)?;
+                            // The delete went through: a failed create is
+                            // still a change to announce.
+                            let created = avatars.create_impostor(id).await.map_err(fail);
+                            return Ok(created.and_then(done).err());
                         }
                     }
+                    Ok(None)
                 },
-                Box::new(move |result, d, cx| match result {
-                    Ok(()) => {
-                        // `refreshAvatarSnapshot({ force: true })`.
-                        let request =
-                            AvatarDialog::fetch(&d.session, d.avatar_id.clone(), true, cx);
-                        cx.spawn(async move |this, cx| {
-                            let refreshed = match request {
-                                Some(read) => read.await.ok(),
-                                None => None,
-                            };
-                            let _ = this.update(cx, |d, cx| {
-                                let failed = refreshed.is_none();
-                                if let Some(avatar) = refreshed {
-                                    d.apply_update(avatar);
-                                }
+                Box::new(move |result: Result<Option<String>, String>, this, cx| {
+                    let create_error = match result {
+                        Ok(create_error) => create_error,
+                        Err(e) => {
+                            toast_failed(&e, failure, cx);
+                            settle(this, cx, |_, _| {});
+                            return;
+                        }
+                    };
+                    // `refreshAvatarSnapshot({ force: true })`.
+                    let request = this.upgrade().and_then(|d| {
+                        let d = d.read(cx);
+                        AvatarDialog::fetch(&d.session, d.avatar_id.clone(), true, cx)
+                    });
+                    let this = this.clone();
+                    cx.spawn(async move |cx| {
+                        let refreshed = match request {
+                            Some(read) => read.await.ok(),
+                            None => None,
+                        };
+                        cx.update(|cx| {
+                            if let Some(e) = create_error {
+                                toast_failed(&e, failure, cx);
+                            } else {
                                 let text = t(success, cx);
-                                let text = if failed {
+                                let text = if refreshed.is_none() {
                                     t_with(
                                         "dialog.avatar.toast.value_avatar_state_refresh_failed",
                                         &[("value", text.to_string())],
@@ -580,15 +643,15 @@ pub(super) fn imposter(
                                     text
                                 };
                                 toast(ToastKind::Success, text, cx);
-                                finish(d, cx);
+                            }
+                            settle(&this, cx, |d, _| {
+                                if let Some(avatar) = refreshed {
+                                    d.apply_update(avatar);
+                                }
                             });
-                        })
-                        .detach();
-                    }
-                    Err(e) => {
-                        toast_failed(&e, failure, cx);
-                        finish(d, cx);
-                    }
+                        });
+                    })
+                    .detach();
                 }),
                 cx,
             );
@@ -626,27 +689,27 @@ pub(super) fn delete(this: &Entity<AvatarDialog>, window: &mut Window, cx: &mut 
             run_change(
                 &this,
                 move |h| async move {
-                    h.avatars()
-                        .delete(id)
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
+                    let response = h.avatars().delete(id).await.map_err(|e| e.to_string())?;
+                    response_json(&response, REQUEST_FAILED).map(|_| ())
                 },
-                Box::new(move |result, d, cx| {
+                Box::new(move |result, this, cx| {
+                    let deleted = result.is_ok();
                     match result {
-                        Ok(()) => {
-                            toast_ok("message.avatar.deleted", cx);
+                        Ok(()) => toast_ok("message.avatar.deleted", cx),
+                        Err(e) => {
+                            toast_failed(&e, "dialog.avatar.toast.failed_to_delete_avatar", cx);
+                        }
+                    }
+                    // Only a dialog still there is closed.
+                    settle(this, cx, |_, cx| {
+                        if deleted {
                             cx.defer(move |cx| {
                                 let _ = handle.update(cx, |_, window, cx| {
                                     super::super::host::close(DIALOG_ID, window, cx)
                                 });
                             });
                         }
-                        Err(e) => {
-                            toast_failed(&e, "dialog.avatar.toast.failed_to_delete_avatar", cx);
-                        }
-                    }
-                    finish(d, cx);
+                    });
                 }),
                 cx,
             );
@@ -683,26 +746,27 @@ pub(super) fn save_memo(
             Err(e) => {
                 // The failure toast is this dialog's own
                 // (`dialog.avatar.toast.failed_to_save_memo`).
-                let _ = weak.update(cx, |_, cx| {
+                let shown = weak.update(cx, |_, cx| {
                     toast_failed(&e, "dialog.avatar.toast.failed_to_save_memo", cx);
                 });
-                return Ok(());
+                // A closed dialog leaves it to the memo field.
+                return if shown.is_ok() { Ok(()) } else { Err(e) };
             }
         };
+        cx.update(|cx| {
+            revisions::bump(Topic::EntityMemos, cx);
+            let key = if saved.is_empty() {
+                "dialog.avatar.toast.memo_cleared"
+            } else {
+                "dialog.avatar.toast.memo_saved"
+            };
+            toast_ok(key, cx);
+        });
         let _ = weak.update(cx, |d, cx| {
             if let Some(map) = d.avatar.as_mut().and_then(Value::as_object_mut) {
                 map.insert("$memo".into(), json!(saved));
             }
-            let text = t(
-                if saved.is_empty() {
-                    "dialog.avatar.toast.memo_cleared"
-                } else {
-                    "dialog.avatar.toast.memo_saved"
-                },
-                cx,
-            );
             d.memo = saved;
-            toast(ToastKind::Success, text, cx);
             cx.notify();
         });
         Ok(())
@@ -794,26 +858,29 @@ pub(super) fn delete_cache(this: &Entity<AvatarDialog>, cx: &mut App) {
             vrcx_0_host_desktop::asset_bundle_cache::delete_cache(&args.0, args.1, &args.2, args.3);
             Ok::<_, String>(read_cache(&avatar))
         },
-        Box::new(move |result, d, cx| {
-            if d.action_status == "cache" {
-                finish(d, cx);
-            }
-            if d.avatar_id != wanted {
-                return;
-            }
-            match result {
-                Ok((in_cache, size, path)) => {
-                    d.set_cache(in_cache, size, path);
-                    toast(
-                        ToastKind::Success,
-                        t("dialog.avatar.success.avatar_cache_deleted", cx),
-                        cx,
-                    );
+        Box::new(move |result, this, cx| {
+            let cache = match result {
+                Ok(cache) => {
+                    toast_ok("dialog.avatar.success.avatar_cache_deleted", cx);
+                    Some(cache)
                 }
                 Err(e) => {
                     toast_failed(&e, "dialog.avatar.toast.failed_to_delete_avatar_cache", cx);
+                    None
                 }
-            }
+            };
+            let _ = this.update(cx, |d, cx| {
+                if d.action_status == "cache" {
+                    finish(d, cx);
+                }
+                if d.avatar_id != wanted {
+                    return;
+                }
+                if let Some((in_cache, size, path)) = cache {
+                    d.set_cache(in_cache, size, path);
+                    cx.notify();
+                }
+            });
         }),
         cx,
     );

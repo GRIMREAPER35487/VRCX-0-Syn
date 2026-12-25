@@ -387,6 +387,7 @@ impl DetailsDialog {
         let (id, handle) = (self.initial.id.clone(), window.window_handle());
         let mut request = params;
         request.insert("id".into(), json!(id));
+        let on_saved = self.on_saved.clone();
         cx.spawn(async move |this, cx| {
             let id_for_call = id.clone();
             let result = backend
@@ -398,39 +399,41 @@ impl DetailsDialog {
                         .save(id_for_call, params)
                         .await
                         .map_err(|e| e.to_string())?;
-                    Ok::<_, String>(
-                        serde_json::from_str::<Value>(&response.data).unwrap_or(Value::Null),
-                    )
+                    crate::entity::json::response_json(&response, "VRChat avatar request failed")
                 })
                 .await
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = handle.update(cx, |_, window, cx| {
-                // Before `on_saved`: My Avatars marks what it patches.
-                if result.is_ok() {
-                    revisions::bump(Topic::Avatars, cx);
-                }
-                let _ = this.update(cx, |d, cx| {
-                    d.saving = false;
-                    host::set_busy(ID, false, cx);
-                    match result {
-                        Ok(saved) => {
-                            let avatar = if saved.is_object() { saved } else { fallback };
-                            (d.on_saved)(avatar, cx);
-                            let title = t("dialog.avatar.success.avatar_details_updated", cx);
-                            toast(ToastKind::Success, title, cx);
-                            host::close(ID, window, cx);
-                        }
-                        Err(error) => {
-                            let title = error_text(
-                                &error,
-                                "dialog.avatar.toast.failed_to_update_avatar_details",
-                                cx,
-                            );
-                            toast(ToastKind::Error, title, cx);
-                        }
+                host::set_busy(ID, false, cx);
+                // Outside the editor's update: reported even if it is gone.
+                let close = result.is_ok();
+                match result {
+                    Ok(saved) => {
+                        // Before `on_saved`: My Avatars marks what it patches.
+                        revisions::bump(Topic::Avatars, cx);
+                        let avatar = if saved.is_object() { saved } else { fallback };
+                        on_saved(avatar, cx);
+                        let title = t("dialog.avatar.success.avatar_details_updated", cx);
+                        toast(ToastKind::Success, title, cx);
                     }
-                    cx.notify();
-                });
+                    Err(error) => {
+                        let title = error_text(
+                            &error,
+                            "dialog.avatar.toast.failed_to_update_avatar_details",
+                            cx,
+                        );
+                        toast(ToastKind::Error, title, cx);
+                    }
+                }
+                let alive = this
+                    .update(cx, |d, cx| {
+                        d.saving = false;
+                        cx.notify();
+                    })
+                    .is_ok();
+                if close && alive {
+                    host::close(ID, window, cx);
+                }
             });
         })
         .detach();

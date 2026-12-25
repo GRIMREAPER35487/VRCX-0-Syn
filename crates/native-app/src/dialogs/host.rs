@@ -193,6 +193,11 @@ pub fn close(id: &'static str, window: &mut Window, cx: &mut App) {
     if let Some(on_close) = entry.on_close.take() {
         window.defer(cx, move |window, cx| on_close(window, cx));
     }
+    // A field that saves when it loses focus hears about it while the next
+    // frame is drawn: the view has to live that long, or what was typed is
+    // lost.
+    let view = entry.view.clone();
+    window.on_next_frame(move |window, _| window.on_next_frame(move |_, _| drop(view)));
     if was_top {
         if let Some(prev) = entry.restore.as_ref().and_then(|f| f.upgrade()) {
             prev.focus(window, cx);
@@ -201,8 +206,8 @@ pub fn close(id: &'static str, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
-/// Closes every app dialog, busy or not (the harness, between cases).
-#[cfg(feature = "harness")]
+/// Closes every app dialog, busy or not (signing out, and the harness
+/// between cases).
 pub fn close_all(window: &mut Window, cx: &mut App) {
     while let Some(id) = cx
         .try_global::<AppDialogs>()

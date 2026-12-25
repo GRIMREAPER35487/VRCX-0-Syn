@@ -1,4 +1,9 @@
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    future::Future,
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,7 +12,10 @@ use vrcx_0_contracts::vrchat_api::parse_vrchat_json;
 use vrcx_0_contracts::VrchatFavoriteType;
 use vrcx_0_core::json::RawJson;
 
-use vrcx_0_application_core::{AuthenticatedMutationContext, Error, Result, WorldCache};
+use vrcx_0_application_core::{
+    send_batch_request, AuthenticatedMutationContext, BatchSend, Error, Result, WorldCache,
+    RATE_LIMITED_STOP_MESSAGE,
+};
 
 use super::cache_policy::cache_world_snapshot;
 use vrcx_0_application_core::vrchat_api::normalize_text;
@@ -143,6 +151,8 @@ pub(super) struct FavoriteTransferDeps<'a> {
     pub remote: &'a dyn super::FavoriteRemote,
     pub world_cache: &'a WorldCache,
     pub mutation: AuthenticatedMutationContext<'a>,
+    /// Set once VRChat keeps answering 429; the items left are then skipped.
+    pub rate_limited: AtomicBool,
 }
 
 pub(super) struct FavoriteTransferItemOutcome {
@@ -207,7 +217,11 @@ pub(super) async fn transfer_favorites(
     input: FavoriteTransferInput,
 ) -> Result<FavoriteTransferResult> {
     deps.mutation.ensure_current()?;
-    let remote_index = precheck_remote_target(deps, &input).await?;
+    let remote_index = if deps.rate_limited.load(Ordering::Acquire) {
+        None
+    } else {
+        precheck_remote_target(deps, &input).await?
+    };
 
     let mut item_results = Vec::with_capacity(input.items.len());
     let mut succeeded = 0;
@@ -216,7 +230,18 @@ pub(super) async fn transfer_favorites(
     let mut remote_changed = false;
 
     for item in &input.items {
-        let outcome = transfer_item(deps, &input, item, remote_index.as_ref()).await;
+        let outcome = if deps.rate_limited.load(Ordering::Acquire) {
+            failed_outcome(
+                item.key.clone(),
+                normalize_text(&item.entity_id),
+                FavoriteTransferStage::Validate,
+                Error::Custom(RATE_LIMITED_STOP_MESSAGE.into()),
+                false,
+                false,
+            )
+        } else {
+            transfer_item(deps, &input, item, remote_index.as_ref()).await
+        };
         if outcome.result.status == FavoriteTransferItemStatus::Failed {
             failed += 1;
         } else {
@@ -646,20 +671,42 @@ async fn delete_remote_favorite(
     deps.mutation
         .wait_for_remote(FAVORITE_TRANSFER_REMOTE_INTERVAL)
         .await?;
-    let (_, response) = deps
-        .remote
-        .delete(
-            deps.mutation.scope().endpoint.clone(),
-            object_id,
-            Some(super::FavoriteRemoteCommand {
-                name: "app__favorites_transfer.delete_remote",
-                detail: "Deleting a remote favorite.".into(),
-            }),
-        )
-        .await?;
-    deps.mutation.ensure_current()?;
-    ensure_vrchat_response_ok(response.status, &response.data, "delete remote favorite")?;
-    Ok(0)
+    let object_id = object_id.as_str();
+    send_remote_write(deps, || async move {
+        let (_, response) = deps
+            .remote
+            .delete(
+                deps.mutation.scope().endpoint.clone(),
+                object_id.to_string(),
+                Some(super::FavoriteRemoteCommand {
+                    name: "app__favorites_transfer.delete_remote",
+                    detail: "Deleting a remote favorite.".into(),
+                }),
+            )
+            .await?;
+        deps.mutation.ensure_current()?;
+        ensure_vrchat_response_ok(response.status, &response.data, "delete remote favorite")?;
+        Ok::<_, Error>(0)
+    })
+    .await
+}
+
+/// One remote write, sent again after a 429.
+async fn send_remote_write<T, F, Fut>(deps: &FavoriteTransferDeps<'_>, send: F) -> Result<T>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T>>,
+{
+    match send_batch_request(|| !deps.mutation.is_current(), send).await {
+        BatchSend::Answered(answer) => answer,
+        BatchSend::RateLimited(error) => {
+            deps.rate_limited.store(true, Ordering::Release);
+            Err(error)
+        }
+        BatchSend::Stopped => Err(Error::Custom(
+            "Favorite transfer authentication scope changed.".into(),
+        )),
+    }
 }
 
 async fn add_remote_favorite(
@@ -680,24 +727,27 @@ async fn add_remote_favorite_with_group(
     deps.mutation
         .wait_for_remote(FAVORITE_TRANSFER_REMOTE_INTERVAL)
         .await?;
-    let (_, _, response) = deps
-        .remote
-        .add(
-            deps.mutation.scope().endpoint.clone(),
-            super::FavoriteRemoteAddInput {
-                kind: favorite_type,
-                entity_id: normalize_text(&item.entity_id),
-                tags: normalize_text(group),
-            },
-            Some(super::FavoriteRemoteCommand {
-                name: "app__favorites_transfer.add_remote",
-                detail: "Adding a remote favorite.".into(),
-            }),
-        )
-        .await?;
-    deps.mutation.ensure_current()?;
-    ensure_vrchat_response_ok(response.status, &response.data, "add remote favorite")?;
-    Ok(RawJson::from(parse_vrchat_json(&response.data)))
+    send_remote_write(deps, || async move {
+        let (_, _, response) = deps
+            .remote
+            .add(
+                deps.mutation.scope().endpoint.clone(),
+                super::FavoriteRemoteAddInput {
+                    kind: favorite_type,
+                    entity_id: normalize_text(&item.entity_id),
+                    tags: normalize_text(group),
+                },
+                Some(super::FavoriteRemoteCommand {
+                    name: "app__favorites_transfer.add_remote",
+                    detail: "Adding a remote favorite.".into(),
+                }),
+            )
+            .await?;
+        deps.mutation.ensure_current()?;
+        ensure_vrchat_response_ok(response.status, &response.data, "add remote favorite")?;
+        Ok::<_, Error>(RawJson::from(parse_vrchat_json(&response.data)))
+    })
+    .await
 }
 
 fn add_local_favorite(
@@ -1035,7 +1085,10 @@ pub(super) fn ensure_vrchat_response_ok(status: i32, data: &str, action: &str) -
         .or_else(|| parsed.get("message").and_then(Value::as_str))
         .map(str::to_string)
         .unwrap_or_else(|| format!("VRChat favorite transfer failed during {action}."));
-    Err(Error::Custom(message))
+    Err(Error::VrchatApi {
+        status_code: status,
+        message,
+    })
 }
 
 fn cache_world_snapshot_if_safe(

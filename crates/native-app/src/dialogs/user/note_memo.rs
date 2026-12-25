@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, App, Context, Entity, SharedString, Window};
 use gpui_component::input::TextareaState;
+use vrcx_0_core::OwnerId;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::forms::{field, field_description, field_group, label};
 use vrcx_0_native_kit::i18n::t;
@@ -106,18 +107,32 @@ impl NoteMemoDialog {
             user_id.clone(),
             next_memo,
         );
+        let on_saved = self.on_saved.clone();
+        let owner = OwnerId::new(self.session.read(cx).user_id.to_string());
+        let display_name = self.target_label.clone();
         cx.spawn_in(window, async move |this, cx| {
             // `Promise.allSettled([noteSave, memoSave])`.
             let result = call(backend, move |h| async move {
                 let note: Result<(), String> = if note_changed {
                     let target = note_user.clone();
-                    let saved = match h.vrchat_remote().save_user_note(note_user, note_text).await {
+                    let saved = match h
+                        .vrchat_remote()
+                        .save_user_note(note_user, note_text.clone())
+                        .await
+                    {
                         Ok(response) => response_ok(response.status, &response.data),
                         Err(e) => Err(e.to_string()),
                     };
                     if saved.is_ok() {
                         // The cached user still holds the old note.
                         h.invalidate_user_query_cache(&target).await;
+                        // The copy the friend list searches.
+                        let _ = h.local_data().memo_save_user_note(
+                            owner,
+                            target,
+                            display_name,
+                            note_text,
+                        );
                     }
                     saved
                 } else {
@@ -135,22 +150,19 @@ impl NoteMemoDialog {
                 Ok(pair) => pair,
                 Err(e) => (Err(e.clone()), Err(e)),
             };
-            let _ = this.update_in(cx, |d, window, cx| {
-                d.saving = false;
-                super::super::host::set_busy(DIALOG_ID, false, cx);
+            // Told to the app even when the dialog was closed meanwhile.
+            let _ = cx.update(|window, cx| {
                 let saved_note = (note_changed && note_result.is_ok()).then(|| next_note.clone());
                 let saved_memo = memo_result.as_ref().ok().cloned();
-                if note_result.is_ok() {
-                    d.original_note = next_note;
-                }
-                let succeeded = note_result.is_ok() && memo_result.is_ok();
+                let note_saved = note_result.is_ok();
+                let succeeded = note_saved && memo_result.is_ok();
                 let error = note_result
                     .err()
                     .or_else(|| memo_result.as_ref().err().cloned());
                 if saved_note.is_some() || saved_memo.is_some() {
                     revisions::bump(Topic::Notes, cx);
                 }
-                (d.on_saved)(&user_id, saved_note, saved_memo.clone(), cx);
+                on_saved(&user_id, saved_note, saved_memo.clone(), cx);
                 if succeeded {
                     let memo = saved_memo.unwrap_or_default();
                     let key = if memo.is_empty() {
@@ -160,7 +172,6 @@ impl NoteMemoDialog {
                     };
                     let text = t(key, cx);
                     toast(ToastKind::Success, text, cx);
-                    super::super::host::close(DIALOG_ID, window, cx);
                 } else {
                     let text: SharedString = match error.filter(|e| !e.trim().is_empty()) {
                         Some(e) => e.into(),
@@ -168,7 +179,17 @@ impl NoteMemoDialog {
                     };
                     toast(ToastKind::Error, text, cx);
                 }
-                cx.notify();
+                let _ = this.update(cx, |d, cx| {
+                    d.saving = false;
+                    super::super::host::set_busy(DIALOG_ID, false, cx);
+                    if note_saved {
+                        d.original_note = next_note;
+                    }
+                    if succeeded {
+                        super::super::host::close(DIALOG_ID, window, cx);
+                    }
+                    cx.notify();
+                });
             });
         })
         .detach();

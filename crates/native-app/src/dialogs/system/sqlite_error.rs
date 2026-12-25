@@ -173,14 +173,15 @@ pub fn show(message: &str, category: Option<Category>, window: &mut Window, cx: 
     true
 }
 
-/// [`show`] on the active window, for a caller that only has `cx` (a task
+/// [`show`] on the main window (in front or not), for a caller that only has `cx` (a task
 /// that failed). Returns whether a dialog opened.
 pub fn report_error(message: &str, category: Option<Category>, cx: &mut App) -> bool {
     // Don't take the cooldown for an error that is not one of ours.
     if category.is_none() && Category::of_message(message).is_none() {
         return false;
     }
-    let Some(window) = cx.active_window() else {
+    let Some(window) = crate::platform::main_window::current(cx).or_else(|| cx.active_window())
+    else {
         return false;
     };
     window

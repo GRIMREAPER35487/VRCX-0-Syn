@@ -168,25 +168,6 @@ pub fn selectable_user_ids(current_user_id: &str, roster: &Roster) -> Vec<String
     ids
 }
 
-/// A profile's icon (`userIcon`, `profilePicOverride`, then the avatar's
-/// thumbnail), the `iconUrl` the repositories derive.
-pub fn profile_icon(profile: &Value) -> String {
-    [
-        "userIcon",
-        "profilePicOverride",
-        "currentAvatarThumbnailImageUrl",
-    ]
-    .iter()
-    .find_map(|k| {
-        profile
-            .get(*k)
-            .and_then(Value::as_str)
-            .filter(|v| !v.is_empty())
-    })
-    .unwrap_or("")
-    .to_string()
-}
-
 /// The badge `FriendMultiSelectOption.badge` shows: the first favourite
 /// group and `+n` for the rest.
 pub fn group_badge(labels: Option<&Vec<String>>) -> String {
@@ -426,16 +407,5 @@ mod tests {
         assert_eq!(group_badge(None), "");
         assert_eq!(group_badge(Some(&ids(&["A"]))), "A");
         assert_eq!(group_badge(Some(&ids(&["A", "B", "C"]))), "A +2");
-    }
-
-    #[test]
-    fn profile_icon_prefers_the_user_icon() {
-        let p = json!({"currentAvatarThumbnailImageUrl": "c", "profilePicOverride": "p"});
-        assert_eq!(profile_icon(&p), "p");
-        assert_eq!(
-            profile_icon(&json!({"userIcon": "u", "profilePicOverride": "p"})),
-            "u"
-        );
-        assert_eq!(profile_icon(&json!({})), "");
     }
 }

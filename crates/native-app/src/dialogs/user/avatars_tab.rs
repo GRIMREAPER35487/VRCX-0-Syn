@@ -8,11 +8,12 @@
 //! avatars only (`userDialogAvatarSortingOptions`,
 //! `userDialogAvatarReleaseStatusOptions`; `sortAvatarRows`).
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString,
-    Subscription, Window,
+    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
+    Window,
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
@@ -27,11 +28,13 @@ use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::worlds_tab::{
-    auto_grid, child_id, entity_list_state, filter_rows, first_array, row_id, row_image,
-    search_header, search_input, sort_select, Status,
+    child_id, entity_list_state, filter_rows, first_array, row_id, row_image, search_header,
+    search_input, sort_select, Status,
 };
 use super::{s, UserDialog};
+use crate::dialogs::group::{cached, windowed_grid};
 use crate::entity::actions::{open_avatar, AvatarTarget};
+use crate::revisions::{Seen, Topic};
 use crate::search::requests::{normalize_avatar_items, provider_search_url};
 use crate::session::Session;
 
@@ -87,10 +90,7 @@ pub(super) fn sort_avatar_rows(rows: &mut [Value], sort: &str) {
         "createdAt" => rows.sort_by(|l, r| {
             text_of(r, "created_at", "createdAt").cmp(&text_of(l, "created_at", "createdAt"))
         }),
-        _ => rows.sort_by(|l, r| {
-            let name = |row: &Value| s(Some(row), "name").to_lowercase();
-            name(l).cmp(&name(r))
-        }),
+        _ => rows.sort_by_cached_key(|row| s(Some(row), "name").to_lowercase()),
     }
 }
 
@@ -153,7 +153,8 @@ async fn fetch_licensed(h: Host) -> Result<Vec<Value>, String> {
             .licensed_avatars(LICENSED_PAGE_SIZE, page * LICENSED_PAGE_SIZE)
             .await
             .map_err(|e| e.to_string())?;
-        let json: Value = serde_json::from_str(&response.data).unwrap_or(Value::Null);
+        let json =
+            crate::entity::json::response_json(&response, "VRChat licensed avatar request failed")?;
         let rows = json.as_array().cloned().unwrap_or_default();
         let count = rows.len();
         for mut row in rows.into_iter().filter(Value::is_object) {
@@ -282,6 +283,9 @@ fn avatar_row(index: usize, row: &Value, endpoint: &str, cx: &App) -> AnyElement
         .into_any_element()
 }
 
+/// What the shown avatars are built from: revision, query, sort and release.
+type ViewKey = (u64, String, &'static str, &'static str);
+
 /// The Avatars tab's state (`useUserDialogTabData`'s `avatars`).
 pub(super) struct AvatarsTab {
     session: Entity<Session>,
@@ -297,10 +301,17 @@ pub(super) struct AvatarsTab {
     /// `profile.avatars`: shown until the first load lands.
     fallback: Vec<Value>,
     loaded: bool,
+    /// Bumped by each change of `rows` or `fallback`.
+    revision: u64,
+    /// The rows that match, sorted.
+    shown: Option<(ViewKey, Rc<Vec<Value>>)>,
     /// `useHasLicensedAvatars`.
     has_licensed: bool,
     licensed: Option<Vec<Value>>,
     generation: u64,
+    /// Your avatars changed elsewhere, or the search providers for
+    /// someone else's.
+    seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -328,9 +339,16 @@ impl AvatarsTab {
             rows: Vec::new(),
             fallback: Vec::new(),
             loaded: false,
+            revision: 0,
+            shown: None,
             has_licensed: false,
             licensed: None,
             generation: 0,
+            seen: Seen::new(if is_me {
+                Topic::Avatars
+            } else {
+                Topic::AvatarProviders
+            }),
             _subs: vec![sub],
         };
         if is_me {
@@ -439,6 +457,7 @@ impl AvatarsTab {
                             tab.licensed = Some(rows.clone());
                         }
                         tab.rows = rows;
+                        tab.revision += 1;
                         tab.loaded = true;
                         tab.status = Status::Ready;
                     }
@@ -483,6 +502,9 @@ impl AvatarsTab {
 
 impl Render for AvatarsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.seen.changed() {
+            self.load(true, cx);
+        }
         let this = cx.entity();
         let running = self.status == Status::Running;
         let error = match &self.status {
@@ -494,21 +516,28 @@ impl Render for AvatarsTab {
         } else {
             &self.fallback
         };
-        let mut visible = filter_rows(rows, &self.query);
         let release = if self.is_me {
             RELEASE_STATUSES[self.release].1
         } else {
             "all"
         };
-        if release != "all" && release != "licensed" {
-            visible.retain(|avatar| s(Some(avatar), "releaseStatus") == release);
-        }
         let sort = if self.is_me {
             AVATAR_SORTS[self.sort].1
         } else {
             "name"
         };
-        sort_avatar_rows(&mut visible, sort);
+        let total = rows.len();
+        let mut slot = self.shown.take();
+        let key = (self.revision, self.query.clone(), sort, release);
+        let visible = cached(&mut slot, key, |(_, query, sort, release)| {
+            let mut visible = filter_rows(rows, query);
+            if *release != "all" && *release != "licensed" {
+                visible.retain(|avatar| s(Some(avatar), "releaseStatus") == *release);
+            }
+            sort_avatar_rows(&mut visible, sort);
+            visible
+        });
+        self.shown = slot;
         let endpoint = self.session.read(cx).endpoint.clone();
 
         let mut views: Vec<AnyElement> = Vec::new();
@@ -551,7 +580,7 @@ impl Render for AvatarsTab {
         let header = search_header(
             "user-avatars",
             views,
-            rows.len(),
+            total,
             visible.len(),
             &self.query,
             &self.search,
@@ -570,16 +599,12 @@ impl Render for AvatarsTab {
                 cx,
             )
         } else {
-            let cells = visible
-                .iter()
-                .enumerate()
-                .map(|(i, row)| avatar_row(i, row, &endpoint, cx))
-                .collect();
-            auto_grid(
+            let rows = visible.clone();
+            windowed_grid(
                 child_id("user-avatars-list", "grid"),
-                176.,
-                4.,
-                cells,
+                rows.len(),
+                Rc::default(),
+                move |i, _, cx| avatar_row(i, &rows[i], &endpoint, cx),
                 window,
                 cx,
             )
@@ -595,21 +620,34 @@ impl Render for AvatarsTab {
 
 /// `UserDialogAvatarsTab` for the dialog's user.
 pub(super) fn avatars_tab(
-    d: &UserDialog,
+    d: &mut UserDialog,
     window: &mut Window,
     cx: &mut Context<UserDialog>,
 ) -> AnyElement {
-    let (session, user_id, is_me) = (d.session.clone(), d.user_id.clone(), d.is_current_user(cx));
-    let key = ElementId::Name(format!("user-dialog-avatars-state:{user_id}").into());
-    let tab = window.use_keyed_state(key, cx, |window, cx| {
-        AvatarsTab::new(session, user_id, is_me, window, cx)
-    });
-    let fallback = d
-        .profile
-        .as_ref()
-        .map(|p| first_array(p, &["avatars", "$avatars"]))
-        .unwrap_or_default();
-    tab.update(cx, |tab, _| tab.fallback = fallback);
+    let tab = match d.tab_views.avatars.clone() {
+        Some(tab) => tab,
+        None => {
+            let (session, user_id, is_me) =
+                (d.session.clone(), d.user_id.clone(), d.is_current_user(cx));
+            let tab = cx.new(|cx| AvatarsTab::new(session, user_id, is_me, window, cx));
+            d.tab_views.avatars = Some(tab.clone());
+            tab
+        }
+    };
+    // `profile.avatars` stands in until the first load lands.
+    if !tab.read(cx).loaded {
+        let fallback = d
+            .profile
+            .as_ref()
+            .map(|p| first_array(p, &["avatars", "$avatars"]))
+            .unwrap_or_default();
+        tab.update(cx, |tab, _| {
+            if tab.fallback != fallback {
+                tab.fallback = fallback;
+                tab.revision += 1;
+            }
+        });
+    }
     tab.into_any_element()
 }
 

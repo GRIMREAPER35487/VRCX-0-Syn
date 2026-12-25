@@ -2,7 +2,10 @@ use serde_json::json;
 use vrcx_0_core::OwnerId;
 
 use super::super::test_support::{runtime_with_active_session, seed_friend_baseline};
-use super::{decline_response_data, invite_automation_send_body, AutoDeclineAction};
+use super::{
+    automation_request_outcome, decline_response_data, invite_automation_send_body,
+    AutoDeclineAction,
+};
 use crate::realtime::{
     RealtimeNotificationOutput, RealtimeNotificationProjection, RealtimeNotificationUpsert,
 };
@@ -226,4 +229,13 @@ fn auto_invite_body_attaches_message_slot_only_when_chosen() {
     let with = invite_automation_send_body("wrld_a:1", "wrld_a", "World", Some(3));
     assert_eq!(with["messageSlot"], 3);
     assert_eq!(with["rsvp"], true);
+}
+
+#[test]
+fn a_refused_automatic_decline_is_not_treated_as_done() {
+    assert!(automation_request_outcome("test", 200).unwrap());
+    assert!(!automation_request_outcome("test", 404).unwrap());
+    for status in [400, 401, 403, 429, 500] {
+        assert!(automation_request_outcome("test", status).is_err());
+    }
 }

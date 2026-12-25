@@ -201,3 +201,24 @@ fn prepare_input_deduplicates_groups_and_rejects_invalid_ids() {
     assert!(prepare_input(input(GroupMembershipBatchAction::Leave, &["usr_a"])).is_err());
     assert!(prepare_input(input(GroupMembershipBatchAction::Leave, &[])).is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_429_is_retried_on_the_same_group_before_going_on() {
+    let actions = FakeActions::new(vec![Err(Error::VrchatApi {
+        status_code: 429,
+        message: "slow down".into(),
+    })]);
+
+    let result = run_group_membership_batch_with_actions(
+        &actions,
+        input(GroupMembershipBatchAction::Leave, &["grp_a", "grp_b"]),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.succeeded, 2);
+    assert_eq!(
+        *actions.calls.lock().unwrap(),
+        vec!["leave:grp_a", "leave:grp_a", "leave:grp_b"]
+    );
+}

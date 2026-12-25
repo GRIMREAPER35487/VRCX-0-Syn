@@ -4,6 +4,7 @@
 
 mod nav;
 mod nav_peek;
+pub mod part;
 mod status_bar;
 mod title_bar;
 
@@ -70,6 +71,8 @@ pub struct Shell {
     session: Entity<Session>,
     /// The routed page (`useLocation().pathname` as a nav key).
     route: SharedString,
+    /// The route last drawn.
+    last_route: SharedString,
     /// The route last drawn in sidebar window mode.
     sidebar_last_route: SharedString,
     /// `useAppZoomShortcuts`' ctrl+wheel gesture.
@@ -79,6 +82,7 @@ pub struct Shell {
     folders: HashMap<String, bool>,
     main: AnyElementFactory,
     side: AnyElementFactory,
+    parts: part::Parts,
     toaster: Entity<vrcx_0_native_kit::panels::Toaster>,
     /// The side panel resizer is being dragged.
     resizing: bool,
@@ -246,12 +250,14 @@ impl Shell {
             route_open: HashMap::new(),
             route_open_requested: false,
             route,
+            last_route: SharedString::default(),
             sidebar_last_route: SharedString::default(),
             wheel_zoom: Default::default(),
             wheel_clock: std::time::Instant::now(),
             folders: HashMap::new(),
             main,
             side,
+            parts: part::Parts::new(cx),
             resizing: false,
             nav_resizing: false,
             nav_peek: Default::default(),
@@ -559,6 +565,12 @@ impl Shell {
 const MAIN_CONTENT_PREFERRED_MIN: f32 = 720.;
 const SIDE_PANEL_MIN: f32 = 240.;
 
+/// Whether the menu dot of `key` should go: its page is open, or it is the
+/// Friend Log's and that dot is turned off.
+fn menu_mark_stale(key: &str, route: &str, friend_log_dot: bool) -> bool {
+    key == route || (key == "friend-log" && !friend_log_dot)
+}
+
 /// `max(min-width, min(preferred, 100% - main-min - resizer))`; the
 /// preferred width while the workspace is unmeasured.
 fn responsive_side_width(preferred: f32, workspace: f32, resizer: f32) -> f32 {
@@ -695,7 +707,25 @@ impl Render for Shell {
         }
         let resizing = self.resizing;
         let shell_for_resize = cx.entity().downgrade();
-        let main = (self.main)(&self.route, window, cx);
+        if self.last_route != self.route {
+            self.last_route = self.route.clone();
+            crate::revisions::route_changed();
+        }
+        // `notifyShellMenu` leaves the page that is open without a dot, and
+        // turning the Friend Log dot off takes the lit one away.
+        let s = self.session.read(cx);
+        let friend_log_dot = s.pref_bool("friendLogNotificationDot", true);
+        let stale = |key: &String| menu_mark_stale(key, &self.route, friend_log_dot);
+        if s.notified_menus.iter().any(stale) {
+            let (session, route) = (self.session.clone(), self.route.clone());
+            window.defer(cx, move |_, cx| {
+                session.update(cx, |s, cx| {
+                    s.notified_menus
+                        .retain(|key| !menu_mark_stale(key, &route, friend_log_dot));
+                    cx.notify();
+                });
+            });
+        }
         // Sidebar window mode: only the side panel, full width, no nav
         // (`AppShellLayout`'s `sidebarWindowMode`). Leaving the route the
         // mode was entered on restores the normal window
@@ -706,7 +736,9 @@ impl Render for Shell {
         }
         self.sidebar_last_route = self.route.clone();
         self.sync_nav_peek(cx);
-        let side = (right_open || sidebar).then(|| (self.side)(&self.route, window, cx));
+        self.sync_parts(sidebar, cx);
+        let main = self.parts.draw(part::Kind::Main, cx);
+        let side = (right_open || sidebar).then(|| self.parts.draw(part::Kind::Side, cx));
         // `--vrcx-0-main-content-gutter` / `-radius` / `--vrcx-0-side-panel-
         // resizer-width`: a theme's size hooks, else the defaults.
         let gutter = metric("vrcx-0-main-content-gutter", GUTTER);
@@ -855,8 +887,12 @@ impl Render for Shell {
         let (nav, nav_peek) = if sidebar {
             (None, None)
         } else {
-            let (nav, peek) = self.nav(window, cx);
-            (Some(nav), peek)
+            let nav = self.parts.draw(part::Kind::Nav, cx);
+            if self.nav_peeking(cx) {
+                (Some(nav::rail()), Some(nav))
+            } else {
+                (Some(nav), None)
+            }
         };
         let nav_resizer = self.nav_resizer(cx);
         let shell = cx.entity().downgrade();
@@ -972,7 +1008,7 @@ impl Render for Shell {
             .bg(p.get("vrcx-0-app-surface"))
             .text_color(p.get("foreground"))
             .children(crate::themes::background_layer(window, cx))
-            .child(self.title_bar(window, cx))
+            .child(self.parts.draw(part::Kind::Title, cx))
             .child(
                 div()
                     .relative()
@@ -1002,13 +1038,25 @@ impl Render for Shell {
                     .children(nav_peek)
                     .children(nav_resizer.filter(|_| !sidebar)),
             )
-            .child(self.status_bar(window, cx))
+            .child(self.parts.draw(part::Kind::Status, cx))
             .children(crate::notifications::drawer(window, cx))
             .children(crate::privacy_lock::overlay(&self.session, window, cx))
             .children(self.collapsed_hints(window, cx))
-            .children(crate::dialogs::host::host(window, cx))
-            .children(crate::dialogs::shortcuts::host(cx))
-            .children(crate::entity::modal::modal_host(window, cx))
+            .child(self.parts.draw(part::Kind::Dialogs, cx))
             .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_dots_of_the_open_page_or_a_turned_off_log_go() {
+        assert!(menu_mark_stale("notification", "notification", true));
+        assert!(menu_mark_stale("friend-log", "friend-log", true));
+        assert!(menu_mark_stale("friend-log", "feed", false));
+        assert!(!menu_mark_stale("friend-log", "feed", true));
+        assert!(!menu_mark_stale("notification", "feed", false));
     }
 }

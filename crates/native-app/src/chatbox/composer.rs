@@ -9,7 +9,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, MoveDown, MoveUp, TextareaState};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Switch};
-use vrcx_0_native_kit::i18n::{t, t_with, LOCALES};
+use vrcx_0_native_kit::i18n::{on_locale_change, t, t_with, LOCALES};
 use vrcx_0_native_kit::input::text_area;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, Popover, Select, Tipped};
 use vrcx_0_native_kit::panels::ToastKind;
@@ -121,6 +121,9 @@ pub struct Composer {
     translate_on: bool,
     translation_enabled: bool,
     translation: Option<Translation>,
+    /// Counts what makes a reply still on the way out of date: an edit,
+    /// another target or the switch.
+    request: u64,
     busy: Option<Busy>,
     clear_pending: bool,
     _subs: Vec<Subscription>,
@@ -157,6 +160,12 @@ impl Composer {
                 },
             ),
         ];
+        on_locale_change(window, cx, |this: &mut Self, window, cx| {
+            let placeholder = t("view.tools.chatbox.composer.placeholder", cx);
+            this.input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx)
+            });
+        });
         Self {
             page,
             session,
@@ -168,6 +177,7 @@ impl Composer {
             translate_on: false,
             translation_enabled: false,
             translation: None,
+            request: 0,
             busy: None,
             clear_pending: false,
             _subs: subs,
@@ -200,11 +210,15 @@ impl Composer {
             if let Some((enabled, target, on)) = loaded {
                 let _ = this.update(cx, |this, cx| {
                     this.translation_enabled = enabled;
-                    this.target = if LOCALES.contains(&target.as_str()) {
+                    let target = if LOCALES.contains(&target.as_str()) {
                         target
                     } else {
                         DEFAULT_TARGET.to_string()
                     };
+                    if this.target != target || this.translate_on != on {
+                        this.request += 1;
+                    }
+                    this.target = target;
                     this.translate_on = on;
                     cx.notify();
                 });
@@ -237,8 +251,14 @@ impl Composer {
     fn after_edit(&mut self, cx: &mut Context<Self>) {
         let typing = !self.text(cx).trim().is_empty();
         self.set_typing(typing, cx);
-        self.translation = None;
+        self.drop_translation();
         cx.notify();
+    }
+
+    /// The shown translation and any reply still on the way no longer fit.
+    fn drop_translation(&mut self) {
+        self.translation = None;
+        self.request += 1;
     }
 
     fn set_text(&mut self, value: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -321,7 +341,7 @@ impl Composer {
 
     fn change_target(&mut self, target: &str, cx: &mut Context<Self>) {
         self.target = target.to_string();
-        self.translation = None;
+        self.drop_translation();
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(TARGET_CONFIG_KEY, target.to_string())], cx)
         });
@@ -330,7 +350,7 @@ impl Composer {
 
     fn change_translate_on(&mut self, on: bool, cx: &mut Context<Self>) {
         self.translate_on = on;
-        self.translation = None;
+        self.drop_translation();
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(TRANSLATE_ON_CONFIG_KEY, on.to_string())], cx)
         });
@@ -405,17 +425,20 @@ impl Composer {
         self.busy = Some(Busy::Translate);
         cx.notify();
         let target = self.target.clone();
+        let request = self.request;
         cx.spawn(async move |this, cx| {
             let result = translate(backend, source.clone(), target, None).await;
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
                 match result {
                     Ok(Translated { text, openai, .. }) => {
-                        this.translation = Some(Translation {
-                            source,
-                            text,
-                            openai,
-                        });
+                        if this.request == request {
+                            this.translation = Some(Translation {
+                                source,
+                                text,
+                                openai,
+                            });
+                        }
                     }
                     Err(_) => this.translation_failed(cx),
                 }
@@ -436,6 +459,7 @@ impl Composer {
         self.busy = Some(Busy::Shorten);
         cx.notify();
         let target = self.target.clone();
+        let request = self.request;
         cx.spawn(async move |this, cx| {
             let result = translate(
                 backend,
@@ -448,10 +472,12 @@ impl Composer {
                 this.busy = None;
                 match result {
                     Ok(done) => {
-                        this.translation = Some(Translation {
-                            text: done.text,
-                            ..current
-                        });
+                        if this.request == request {
+                            this.translation = Some(Translation {
+                                text: done.text,
+                                ..current
+                            });
+                        }
                     }
                     Err(_) => this.translation_failed(cx),
                 }
@@ -865,7 +891,7 @@ impl Render for Composer {
                     .size(ButtonSize::Sm)
                     .on_click(move |_, _, cx| {
                         cancel_this.update(cx, |this, cx| {
-                            this.translation = None;
+                            this.drop_translation();
                             cx.notify();
                         })
                     }),

@@ -3,11 +3,12 @@
 //! image URLs and `useRecentlyOnline`.
 
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, SharedString,
-    Window,
+    canvas, div, point, prelude::*, AnyElement, App, Bounds, ClickEvent, Div, ElementId,
+    FontWeight, Hsla, PathBuilder, Pixels, SharedString, Window,
 };
 use serde_json::Value;
 use vrcx_0_native_kit::components::icon;
@@ -20,6 +21,28 @@ use crate::roster::{status_of, Kind, Presence, Trust};
 
 /// `VRCHAT_API_DEFAULT_ENDPOINT`.
 pub const DEFAULT_ENDPOINT: &str = "https://api.vrchat.cloud/api/1";
+
+/// The fields that can hold a person's picture: `iconUrl`, then the older
+/// ones in the order the web's `userImage` read them.
+const ICON_KEYS: [&str; 7] = [
+    "iconUrl",
+    "userIcon",
+    "profilePicOverrideThumbnail",
+    "profilePicOverride",
+    "thumbnailUrl",
+    "currentAvatarThumbnailImageUrl",
+    "currentAvatarImageUrl",
+];
+
+/// A person's picture from a user record, `""` without one.
+pub fn person_icon(record: &Value) -> &str {
+    ICON_KEYS
+        .iter()
+        .filter_map(|k| record.get(*k).and_then(Value::as_str))
+        .map(str::trim)
+        .find(|url| !url.is_empty())
+        .unwrap_or("")
+}
 
 /// `convertFileUrlToImageUrl`: a VRChat `file/<id>/<ver>[/file]` or
 /// `image/<id>/<ver>/<n>` URL as `{endpoint}/image/<id>/<ver>/<resolution>`.
@@ -144,27 +167,161 @@ pub enum DotVariant {
 }
 
 /// `UserStatusDot`: `size` is the whole element (for the avatar variant,
-/// the ring included).
+/// the ring included). With the accessible indicators on, join me, ask me
+/// and busy have their own shapes.
 pub fn user_status_dot(dot: StatusDot, size: f32, variant: DotVariant, p: &Palette) -> Div {
-    let fill = |el: Div| {
-        if dot.hollow {
-            el.border_2()
-                .border_color(dot.color)
-                .bg(p.get("background"))
-        } else {
-            el.bg(dot.color)
-        }
+    let background = p.get("background");
+    let shape = ACCESSIBLE_STATUS
+        .load(Ordering::Relaxed)
+        .then(|| dot_shape(dot.color, p))
+        .flatten();
+    let fill = |el: Div| match shape {
+        Some(shape) => el.child(shaped_dot(shape, dot, background)),
+        None if dot.hollow => el
+            .rounded_full()
+            .border_2()
+            .border_color(dot.color)
+            .bg(background),
+        None => el.rounded_full().bg(dot.color),
     };
     match variant {
-        DotVariant::Inline => fill(div().flex_none().size(px(size)).rounded_full()),
+        DotVariant::Inline => fill(div().flex_none().size(px(size))),
         DotVariant::Avatar => div()
             .flex_none()
             .size(px(size))
             .rounded_full()
-            .bg(p.get("background"))
+            .bg(background)
             .p(px(3.))
-            .child(fill(div().size_full().rounded_full())),
+            .child(fill(div().size_full())),
     }
+}
+
+// ------------------------------------------------------------ Shapes
+
+/// The web's `accessible-status-indicators` class on the document root.
+static ACCESSIBLE_STATUS: AtomicBool = AtomicBool::new(false);
+
+/// Follows the `accessibleStatusIndicators` preference; every window is
+/// redrawn when it changes.
+pub fn set_accessible_status(on: bool, cx: &mut App) {
+    if ACCESSIBLE_STATUS.swap(on, Ordering::Relaxed) != on {
+        cx.refresh_windows();
+    }
+}
+
+/// The statuses the web masks (`assets/masks/*.svg`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DotShape {
+    JoinMe,
+    AskMe,
+    Busy,
+}
+
+/// The shape of a dot, told by its status colour.
+fn dot_shape(color: Hsla, p: &Palette) -> Option<DotShape> {
+    [
+        ("status-joinme", DotShape::JoinMe),
+        ("status-askme", DotShape::AskMe),
+        ("status-busy", DotShape::Busy),
+    ]
+    .into_iter()
+    .find(|(token, _)| p.get(token) == color)
+    .map(|(_, shape)| shape)
+}
+
+/// The dot cut to `shape`; a hollow one keeps its 2px ring.
+fn shaped_dot(shape: DotShape, dot: StatusDot, background: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            if let Some(path) = shape_path(shape, bounds) {
+                window.paint_path(path, dot.color);
+            }
+            if dot.hollow {
+                let inset = px(2.);
+                let inner = Bounds {
+                    origin: point(bounds.origin.x + inset, bounds.origin.y + inset),
+                    size: gpui::size(
+                        bounds.size.width - inset * 2.,
+                        bounds.size.height - inset * 2.,
+                    ),
+                };
+                window
+                    .paint_quad(gpui::fill(inner, background).corner_radii(inner.size.width / 2.));
+            }
+        },
+    )
+    .size_full()
+}
+
+/// The circle of a dot less the mask's cut, in the masks' 512px square.
+fn shape_path(shape: DotShape, bounds: Bounds<Pixels>) -> Option<gpui::Path> {
+    let at = |x: f32, y: f32| {
+        point(
+            bounds.origin.x + bounds.size.width * (x / 512.),
+            bounds.origin.y + bounds.size.height * (y / 512.),
+        )
+    };
+    let mut path = PathBuilder::fill();
+    // Each curve: two controls, then the end.
+    let mut outline = |start: (f32, f32), curves: &[[f32; 6]]| {
+        path.move_to(at(start.0, start.1));
+        for c in curves {
+            path.cubic_bezier_to(at(c[4], c[5]), at(c[0], c[1]), at(c[2], c[3]));
+        }
+        path.close();
+    };
+    const CIRCLE: [[f32; 6]; 4] = [
+        [512., 397.4, 397.4, 512., 256., 512.],
+        [114.6, 512., 0., 397.4, 0., 256.],
+        [0., 114.6, 114.6, 0., 256., 0.],
+        [397.4, 0., 512., 114.6, 512., 256.],
+    ];
+    match shape {
+        // A circle with a rounded triangle cut out of it (even-odd fill).
+        DotShape::JoinMe => {
+            outline((512., 256.), &CIRCLE);
+            outline(
+                (84., 291.),
+                &[
+                    [131., 231., 177., 171., 224., 112.],
+                    [240., 92., 272., 92., 288., 108.],
+                    [334., 169., 380., 231., 426., 292.],
+                    [446., 317., 425., 350., 386., 350.],
+                    [297., 350., 208., 350., 119., 350.],
+                    [80., 350., 64., 316., 84., 291.],
+                ],
+            );
+        }
+        // A circle with the lower left bitten out.
+        DotShape::AskMe => outline(
+            (0., 239.),
+            &[
+                [6., 105., 119., 0., 256., 0.],
+                [397.4, 0., 512., 114.6, 512., 256.],
+                [512., 390., 408., 503., 277., 511.],
+                [317.5, 409.8, 313.9, 313.6, 257.6, 257.3],
+                [200.8, 200.5, 103.3, 197.3, 0., 239.],
+            ],
+        ),
+        // A circle with a bar cut out of it.
+        DotShape::Busy => {
+            outline((512., 256.), &CIRCLE);
+            outline(
+                (456., 272.),
+                &[
+                    [456., 294., 438., 313., 416., 313.],
+                    [309., 313., 203., 313., 96., 313.],
+                    [74., 313., 56., 294., 56., 272.],
+                    [56., 261., 56., 251., 56., 240.],
+                    [56., 218., 74., 199., 96., 199.],
+                    [203., 199., 309., 199., 416., 199.],
+                    [438., 199., 456., 218., 456., 240.],
+                ],
+            );
+        }
+    }
+    path.build().ok()
 }
 
 // ------------------------------------------------------------ Avatar
@@ -544,6 +701,30 @@ pub fn recently_online(online_at_ms: Option<f64>, now_ms: f64) -> Option<Duratio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_person_icon_is_the_icon_url_before_the_older_fields() {
+        use serde_json::json;
+        let avatar = json!({ "currentAvatarThumbnailImageUrl": "c", "iconUrl": "i" });
+        assert_eq!(person_icon(&avatar), "i");
+        let old = json!({ "iconUrl": "", "profilePicOverride": "p", "userIcon": "u" });
+        assert_eq!(person_icon(&old), "u");
+        assert_eq!(person_icon(&json!({ "currentAvatarImageUrl": "a" })), "a");
+        assert_eq!(person_icon(&json!({})), "");
+    }
+
+    #[test]
+    fn accessible_shapes_build_at_dot_sizes() {
+        for size in [8., 15.] {
+            let bounds = Bounds {
+                origin: point(gpui::px(0.), gpui::px(0.)),
+                size: gpui::size(gpui::px(size), gpui::px(size)),
+            };
+            for shape in [DotShape::JoinMe, DotShape::AskMe, DotShape::Busy] {
+                assert!(shape_path(shape, bounds).is_some());
+            }
+        }
+    }
 
     #[test]
     fn image_urls_resize_vrchat_files() {

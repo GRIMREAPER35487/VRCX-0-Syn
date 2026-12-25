@@ -857,11 +857,7 @@ pub(crate) fn normalize_language_keys(values: &[String]) -> Vec<String> {
 
 /// `fallbackLanguageDisplayName`.
 fn fallback_language_name(key: &str) -> String {
-    FALLBACK_NAMES
-        .iter()
-        .find(|(k, _)| *k == key)
-        .map(|(_, v)| (*v).to_string())
-        .unwrap_or_else(|| key.to_uppercase())
+    crate::entity::instance::native_language_name(key)
 }
 
 /// `normalizeLanguageOptionsFromConfig`: `constants.LANGUAGE.SPOKEN_LANGUAGE_OPTIONS`
@@ -941,78 +937,6 @@ const LANGUAGE_KEYS: &[&str] = &[
     "ell", "est", "fil", "gla", "gle", "hin", "hmn", "hye", "isl", "lav", "lit", "ltz", "mar",
     "mkd", "msa", "sco", "slk", "slv", "tel", "mri", "wuu", "yue", "tws", "asf", "nzs", "gsg",
     "epo", "tok",
-];
-
-/// `fallbackLanguageDisplayNames`.
-const FALLBACK_NAMES: &[(&str, &str)] = &[
-    ("afr", "Afrikaans"),
-    ("ara", "العربية"),
-    ("ase", "American Sign Language"),
-    ("asf", "Auslan (Australian Sign Language)"),
-    ("ben", "বাংলা"),
-    ("bfi", "British Sign Language"),
-    ("bul", "български"),
-    ("ces", "Čeština"),
-    ("cmn", "官话"),
-    ("cym", "Cymraeg"),
-    ("dan", "Dansk"),
-    ("deu", "Deutsch"),
-    ("dse", "Nederlandse Gebarentaal"),
-    ("ell", "Ελληνικά"),
-    ("eng", "English"),
-    ("epo", "Esperanto"),
-    ("est", "eesti"),
-    ("fil", "Filipino"),
-    ("fin", "Suomi"),
-    ("fra", "Français"),
-    ("fsl", "langue des signes française"),
-    ("gla", "Gàidhlig"),
-    ("gle", "Gaeilge"),
-    ("gsg", "Deutsche Gebärdensprache"),
-    ("heb", "עברית"),
-    ("hin", "हिन्दी"),
-    ("hmn", "Hmoob"),
-    ("hrv", "hrvatski"),
-    ("hun", "Magyar"),
-    ("hye", "հայերեն"),
-    ("ind", "Bahasa Indonesia"),
-    ("isl", "íslenska"),
-    ("ita", "Italiano"),
-    ("jpn", "日本語"),
-    ("jsl", "日本手話"),
-    ("kor", "한국어"),
-    ("kvk", "한국 수화 언어"),
-    ("lav", "Latviešu"),
-    ("lit", "lietuvių"),
-    ("ltz", "Lëtzebuergesch"),
-    ("mar", "मराठी"),
-    ("mkd", "македонски"),
-    ("mlt", "Malti"),
-    ("mri", "Māori"),
-    ("msa", "Bahasa Melayu"),
-    ("nld", "Nederlands"),
-    ("nor", "Norsk"),
-    ("nzs", "New Zealand Sign Language"),
-    ("pol", "Polski"),
-    ("por", "Português"),
-    ("ron", "Română"),
-    ("rus", "Русский"),
-    ("sco", "Scots"),
-    ("slk", "slovenčina"),
-    ("slv", "slovenščina"),
-    ("spa", "Español"),
-    ("swe", "Svenska"),
-    ("tel", "తెలుగు"),
-    ("tha", "ภาษาไทย"),
-    ("tok", "toki pona"),
-    ("tur", "Türkçe"),
-    ("tws", "潮州話"),
-    ("ukr", "украї́нська"),
-    ("vie", "Tiếng Việt"),
-    ("wuu", "吳語"),
-    ("yue", "廣東話"),
-    ("zho", "中文"),
-    ("zxx", "No linguistic content"),
 ];
 
 #[cfg(test)]

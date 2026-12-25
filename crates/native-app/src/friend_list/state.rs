@@ -97,6 +97,8 @@ pub struct SavedLayout {
     pub order: Vec<String>,
     /// `columnSizing`: whole-pixel widths by column id.
     pub sizing: std::collections::BTreeMap<String, u32>,
+    /// `pageSize`: rows per page, once stored.
+    pub page_size: Option<usize>,
 }
 
 impl SavedLayout {
@@ -134,6 +136,7 @@ impl SavedLayout {
                 .unwrap_or(false),
             order: table.column_order,
             sizing: table.column_sizing,
+            page_size: table.page_size,
         }
     }
 
@@ -142,14 +145,17 @@ impl SavedLayout {
             .sort
             .clone()
             .unwrap_or((DEFAULT_SORT.0.to_string(), DEFAULT_SORT.1));
-        serde_json::json!({
+        let mut value = serde_json::json!({
             "hidden": self.hidden,
             "sorting": [{ "id": id, "desc": desc }],
             "columnOrderLocked": self.locked,
             "columnOrder": self.order,
             "columnSizing": self.sizing,
-        })
-        .to_string()
+        });
+        if let Some(size) = self.page_size {
+            value["pageSize"] = size.into();
+        }
+        value.to_string()
     }
 }
 
@@ -211,6 +217,7 @@ mod tests {
             locked: true,
             order: vec!["avatar".into(), "friendNumber".into()],
             sizing: [("avatar".to_string(), 64)].into(),
+            page_size: Some(100),
         };
         assert_eq!(SavedLayout::parse(&layout.to_json()), layout);
         assert_eq!(SavedLayout::parse("not json"), SavedLayout::default());

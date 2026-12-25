@@ -199,14 +199,13 @@ impl GroupInviteDialog {
                 }
             })
             .await;
-            let _ = this.update_in(cx, |d, window, cx| {
-                d.sending = false;
-                super::super::host::set_busy(DIALOG_ID, false, cx);
-                match result {
+            // Told to the app even when the dialog was closed meanwhile.
+            let _ = cx.update(|window, cx| {
+                match &result {
                     Ok(()) => {
+                        crate::revisions::bump(crate::revisions::Topic::Groups, cx);
                         let text = t("dialog.user.success.group_invite_sent", cx);
                         toast(ToastKind::Success, text, cx);
-                        super::super::host::close(DIALOG_ID, window, cx);
                     }
                     Err(e) => {
                         let (status, message) = e
@@ -221,7 +220,14 @@ impl GroupInviteDialog {
                         toast(ToastKind::Error, t(key, cx), cx);
                     }
                 }
-                cx.notify();
+                let _ = this.update(cx, |d, cx| {
+                    d.sending = false;
+                    super::super::host::set_busy(DIALOG_ID, false, cx);
+                    if result.is_ok() {
+                        super::super::host::close(DIALOG_ID, window, cx);
+                    }
+                    cx.notify();
+                });
             });
         })
         .detach();

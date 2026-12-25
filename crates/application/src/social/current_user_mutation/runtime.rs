@@ -17,6 +17,18 @@ use vrcx_0_contracts::vrchat_requests::{
     CurrentUserProfileUpdateRequest, CurrentUserUpdateRequest,
 };
 
+/// Where the user is. A mutation reply leaves these out, and an empty default
+/// would overwrite what the session knows.
+const PRESENCE_FIELDS: [&str; 7] = [
+    "location",
+    "worldId",
+    "instanceId",
+    "platform",
+    "travelingToInstance",
+    "travelingToLocation",
+    "travelingToWorld",
+];
+
 /// Shapes a successful user response; `sent` fields fill keys the response omits.
 pub(crate) fn shape_user_response(
     mut response: VrchatResponse,
@@ -35,7 +47,13 @@ pub(crate) fn shape_user_response(
             user.entry(key.clone()).or_insert_with(|| value.clone());
         }
     }
+    let absent = PRESENCE_FIELDS.map(|key| (key, !user.contains_key(key)));
     vrcx_0_core::user_profile::shape_user_profile(&mut user);
+    for (key, absent) in absent {
+        if absent {
+            user.remove(key);
+        }
+    }
     if let Ok(data) = serde_json::to_string(&user) {
         response.data = data;
     }

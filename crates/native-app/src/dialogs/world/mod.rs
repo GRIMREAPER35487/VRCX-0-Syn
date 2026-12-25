@@ -39,13 +39,17 @@ mod visit_history_tab;
 /// The language picker and its options, shared with the group dialog's
 /// profile editor (`ProfileLanguagesField`).
 pub(crate) use instance_model::language_items;
+/// Shared with the user dialog's presence panel.
+pub(crate) use instances_tab::same_instance;
 pub(crate) use new_instance::multi_select;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::Mutex;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, EntityId, Subscription, Window};
 use serde_json::{json, Value};
 use vrcx_0_contracts::browse_history::BrowseHistoryEntityKind;
 use vrcx_0_contracts::feed::WorldFriendVisitsOutput;
@@ -104,17 +108,24 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
         && super::host::is_open(DIALOG_ID, cx)
         && cx
             .try_global::<ActiveWorld>()
-            .is_some_and(|active| active.0 == id)
+            .is_some_and(|active| active.id == id)
     {
         super::host::raise(DIALOG_ID, window, cx);
         return;
     }
     let seed = seed.filter(Value::is_object);
-    let active = id.clone();
+    let active_id = id.clone();
     let view = cx.new(|cx| {
         let mut dialog = WorldDialog::new(id, target, session, cx);
         dialog.world = seed.clone();
         dialog.seed = seed;
+        // The star shows before the load ends, and if it fails over a seed.
+        actions::sync_favorite_menu(
+            &dialog.favorite,
+            &dialog.profile_id,
+            dialog.world.as_ref(),
+            cx,
+        );
         dialog
     });
     {
@@ -136,6 +147,10 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
             cx,
         );
     }
+    let active = ActiveWorld {
+        id: active_id,
+        view: view.entity_id(),
+    };
     super::host::open(
         DIALOG_ID,
         view,
@@ -146,13 +161,24 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
         window,
         cx,
     );
-    cx.set_global(ActiveWorld(active));
+    cx.set_global(active);
 }
 
-/// The target of the world dialog opened last.
-struct ActiveWorld(String);
+/// The world dialog opened last: its target and its view.
+struct ActiveWorld {
+    id: String,
+    view: EntityId,
+}
 
 impl gpui::Global for ActiveWorld {}
+
+/// Whether `view` is still the open world dialog (covered or not).
+fn is_current(view: EntityId, cx: &App) -> bool {
+    super::host::is_open(DIALOG_ID, cx)
+        && cx
+            .try_global::<ActiveWorld>()
+            .is_some_and(|active| active.view == view)
+}
 
 // ------------------------------------------------------------ Helpers
 
@@ -243,6 +269,8 @@ pub struct WorldDialog {
     seed: Option<Value>,
     pub(super) load: Load,
     pub(super) detail: String,
+    /// The error `detail` took from a failed read the seed covered.
+    load_error: String,
     pub(super) memo: String,
     /// Whether the Info tab's AI disclosure shows in full.
     pub(super) ai_disclosure_expanded: bool,
@@ -259,9 +287,12 @@ pub struct WorldDialog {
     pub(super) tab: String,
     /// `actionStatus`: `idle` or the running action.
     pub(super) action_status: String,
+    /// The new instance form's lists are loading.
+    pub(super) new_instance_loading: bool,
     /// The instance records fetched per location (`useWorldDialogInstanceData`).
-    pub(super) details: HashMap<String, Value>,
+    pub(super) details: HashMap<String, Rc<Value>>,
     requested: HashSet<String>,
+    friends_here: RefCell<instances_tab::FriendsHere>,
     pub(super) filter: Filter,
     /// `WorldSidebarPinButton`: whether the world is pinned, once read.
     pub(super) pinned: Option<bool>,
@@ -269,6 +300,12 @@ pub struct WorldDialog {
     layout_seen: ConfigSeen,
     /// Deleted visit records (`previous`).
     game_log_seen: Seen,
+    /// The world changed on another screen (or here).
+    worlds_seen: Seen,
+    /// Its memo or rating saved on another screen (or here).
+    memos_seen: Seen,
+    /// Screenshots deleted or added.
+    screenshots_seen: Seen,
     /// `useWorldDialogCurrentInstance`'s player list.
     live: Option<current_instance::Live>,
     live_loading: bool,
@@ -328,6 +365,7 @@ impl WorldDialog {
             seed: None,
             load: Load::Running,
             detail: String::new(),
+            load_error: String::new(),
             memo: String::new(),
             ai_disclosure_expanded: false,
             previous: Vec::new(),
@@ -340,12 +378,17 @@ impl WorldDialog {
             rating_busy: false,
             tab,
             action_status: "idle".into(),
+            new_instance_loading: false,
             details: HashMap::new(),
             requested: HashSet::new(),
+            friends_here: RefCell::default(),
             filter: Filter::default(),
             pinned: None,
             layout_seen: ConfigSeen::new(&[crate::sidepanel_tabs::LAYOUT_KEY]),
             game_log_seen: Seen::new(Topic::GameLog),
+            worlds_seen: Seen::new(Topic::Worlds),
+            memos_seen: Seen::new(Topic::EntityMemos),
+            screenshots_seen: Seen::new(Topic::Screenshots),
             live: None,
             live_loading: false,
             owner: None,
@@ -536,12 +579,78 @@ impl WorldDialog {
                         } else {
                             e
                         };
+                        d.load_error = d.detail.clone();
                         d.after_world(cx);
                     }
                     Err(e) => {
                         d.load = Load::Error;
                         d.detail = load_error(&e, &d.profile_id, cx);
                     }
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// The world read again after a change, over the shown one, which stays
+    /// on a failure. While the first load runs, that one is started again.
+    fn reload_world(&mut self, cx: &mut Context<Self>) {
+        if self.load != Load::Ready {
+            self.load_world(true, cx);
+            return;
+        }
+        let id = self.profile_id.clone();
+        let wanted = id.clone();
+        self.run(
+            cx,
+            move |h| fetch_world(h, id, true),
+            move |d, result: Result<Value, String>, cx| {
+                if d.profile_id != wanted {
+                    return;
+                }
+                let Some(world) = result.ok().filter(Value::is_object) else {
+                    return;
+                };
+                let name = s(Some(&world), "name");
+                if !name.is_empty() {
+                    let names = d.session.read(cx).names.clone();
+                    names.set_world(&d.profile_id, name, cx);
+                }
+                d.world = Some(world);
+                // The read's own error only: an editor's message stays.
+                if d.detail == d.load_error {
+                    d.detail.clear();
+                }
+                let menu = d.favorite.clone();
+                actions::sync_favorite_menu(&menu, &d.profile_id, d.world.as_ref(), cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// The memo and the rating read again.
+    fn reload_memo_and_rating(&mut self, cx: &mut Context<Self>) {
+        let id = self.profile_id.clone();
+        self.run(
+            cx,
+            move |h| async move {
+                let memo = h
+                    .local_data()
+                    .memo_get_world(id.clone())
+                    .ok()
+                    .map(|m| m.map(|m| m.memo).unwrap_or_default());
+                let rating = match h.worlds().rating_get(id).await {
+                    Ok(response) => response_json(&response, "").ok().map(|j| rating_of(&j)),
+                    Err(_) => None,
+                };
+                (memo, rating)
+            },
+            |d, (memo, rating), cx| {
+                if let Some(memo) = memo {
+                    d.memo = memo;
+                }
+                if rating.is_some() {
+                    d.rating = rating;
                 }
                 cx.notify();
             },
@@ -611,12 +720,7 @@ impl WorldDialog {
                     move |h| async move {
                         let response = h.worlds().rating_get(wid).await.ok()?;
                         let json = response_json(&response, "").ok()?;
-                        Some(
-                            json.get("value")
-                                .and_then(Value::as_str)
-                                .filter(|v| *v == "like" || *v == "dislike")
-                                .map(str::to_string),
-                        )
+                        Some(rating_of(&json))
                     },
                     |d, rating, cx| {
                         if let Some(rating) = rating {
@@ -689,7 +793,7 @@ impl WorldDialog {
                 },
                 move |d, instance, cx| {
                     if let Some(instance) = instance {
-                        d.details.insert(key, instance);
+                        d.details.insert(key, Rc::new(instance));
                         cx.notify();
                     }
                 },
@@ -866,6 +970,15 @@ impl Render for WorldDialog {
         if self.game_log_seen.changed() {
             self.load_previous(cx);
         }
+        if self.worlds_seen.changed() {
+            self.reload_world(cx);
+        }
+        if self.memos_seen.changed() {
+            self.reload_memo_and_rating(cx);
+        }
+        if self.screenshots_seen.changed() {
+            self.reload_screenshots(cx);
+        }
         if let Some((follow_up, seed)) = self.pending_new_instance.take() {
             let this = cx.entity();
             // `window.defer`, not `cx.defer_in`: the latter runs with this
@@ -876,6 +989,14 @@ impl Render for WorldDialog {
         }
         self.body(window, cx)
     }
+}
+
+/// A rating reply's `like` or `dislike`; `None` when unrated.
+fn rating_of(json: &Value) -> Option<String> {
+    json.get("value")
+        .and_then(Value::as_str)
+        .filter(|v| *v == "like" || *v == "dislike")
+        .map(str::to_string)
 }
 
 /// `worldLoadErrorDescription`.
@@ -962,6 +1083,16 @@ mod tests {
         assert_eq!(group_digits(1234), "1,234");
         assert_eq!(group_digits(1_234_567), "1,234,567");
         assert_eq!(group_digits(-1000), "-1,000");
+    }
+
+    #[test]
+    fn only_like_and_dislike_are_ratings() {
+        assert_eq!(
+            rating_of(&json!({"value": "like"})),
+            Some("like".to_string())
+        );
+        assert_eq!(rating_of(&json!({"value": "none"})), None);
+        assert_eq!(rating_of(&Value::Null), None);
     }
 
     #[test]

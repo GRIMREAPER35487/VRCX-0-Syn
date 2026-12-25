@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, AnyElement, App, ClickEvent, Entity, FontWeight, SharedString, Window,
@@ -16,7 +17,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
-use super::card::{decorated_avatar, AvatarSpec};
+use super::card::{decorated_avatar, redraw_when_over, AvatarSpec, Wakes};
 use super::model::{DensityConfig, WorldGroup, WorldInstance};
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::hover_card::{instance_counts, Population};
@@ -42,14 +43,40 @@ pub enum Pop {
     Missing,
 }
 
-/// `useInstancePopulation`'s results, by location: the friend count they
-/// were fetched at (`refreshKey`) and the answer.
+/// How long an answer is shown before the instance is asked again.
+const POPULATION_AGE: Duration = Duration::from_secs(60);
+/// The same after a failed fetch.
+const POPULATION_RETRY: Duration = Duration::from_secs(20);
+
+#[derive(Clone, Copy)]
+struct Fetched {
+    /// The friend count asked at (`refreshKey`).
+    friend_count: usize,
+    pop: Pop,
+    /// When the fetch last started or settled.
+    at: Instant,
+    fetching: bool,
+    failed: bool,
+}
+
+/// Whether the entry still answers for `friend_count`.
+fn is_fresh(entry: &Fetched, friend_count: usize, age: Duration) -> bool {
+    let limit = if entry.failed {
+        POPULATION_RETRY
+    } else {
+        POPULATION_AGE
+    };
+    entry.fetching || (entry.friend_count == friend_count && age < limit)
+}
+
+/// `useInstancePopulation`'s results, by location.
 #[derive(Clone, Default)]
-pub struct Populations(Rc<RefCell<HashMap<String, (usize, Pop)>>>);
+pub struct Populations(Rc<RefCell<HashMap<String, Fetched>>>);
 
 impl Populations {
-    /// The location's population; the first call (and each change of the
-    /// friend count) fetches it through `instance_get`.
+    /// The location's population. The first read, a change of the friend
+    /// count and a read of an old answer fetch it through `instance_get`;
+    /// the last known answer stays on show meanwhile.
     pub fn get(
         &self,
         location: &str,
@@ -58,27 +85,34 @@ impl Populations {
         notify: Rc<dyn Fn(&mut App)>,
         cx: &mut App,
     ) -> Pop {
+        // Only a real instance gets an entry, so a kept one needs no parsing.
+        let previous = self.0.borrow().get(location).copied();
+        if let Some(entry) = previous {
+            if is_fresh(&entry, friend_count, entry.at.elapsed()) {
+                return entry.pop;
+            }
+        }
         let place = Place::parse(location);
         if !place.is_real_instance || place.world_id.is_empty() || place.instance_id.is_empty() {
             return Pop::Missing;
         }
-        let previous = self.0.borrow().get(location).copied();
-        if let Some((count, pop)) = previous {
-            if count == friend_count {
-                return pop;
-            }
-        }
         let Some(backend) = session.read(cx).backend.clone() else {
             return Pop::Missing;
         };
-        // Keep the last answer on show while it refreshes.
-        let shown = match previous {
-            Some((_, pop @ Pop::Known(_))) => pop,
+        let shown = match previous.map(|e| e.pop) {
+            Some(pop @ Pop::Known(_)) => pop,
             _ => Pop::Loading,
         };
-        self.0
-            .borrow_mut()
-            .insert(location.to_string(), (friend_count, shown));
+        self.0.borrow_mut().insert(
+            location.to_string(),
+            Fetched {
+                friend_count,
+                pop: shown,
+                at: Instant::now(),
+                fetching: true,
+                failed: false,
+            },
+        );
         let (cache, key) = (self.0.clone(), location.to_string());
         let (world_id, instance_id) = (place.world_id, place.instance_id);
         cx.spawn(async move |cx| {
@@ -92,11 +126,23 @@ impl Populations {
                 })
                 .await
                 .flatten();
-            let pop = json
-                .as_ref()
-                .and_then(instance_counts)
-                .map_or(Pop::Missing, Pop::Known);
-            cache.borrow_mut().insert(key, (friend_count, pop));
+            let answer = json.as_ref().and_then(instance_counts);
+            let pop = match answer {
+                Some(population) => Pop::Known(population),
+                // A failed refresh keeps the last count until the retry.
+                None if matches!(shown, Pop::Known(_)) => shown,
+                None => Pop::Missing,
+            };
+            cache.borrow_mut().insert(
+                key,
+                Fetched {
+                    friend_count,
+                    pop,
+                    at: Instant::now(),
+                    fetching: false,
+                    failed: answer.is_none(),
+                },
+            );
             cx.update(|cx| notify(cx));
         })
         .detach();
@@ -105,9 +151,9 @@ impl Populations {
 }
 
 /// What the worlds view shares.
-#[derive(Clone)]
 pub struct WorldCtx {
     pub session: Entity<Session>,
+    pub wakes: Wakes,
     pub density: DensityConfig,
     pub populations: Populations,
     /// Redraws the page.
@@ -127,16 +173,25 @@ pub fn chip_columns(width: f32) -> usize {
 fn friend_chip(
     ctx: &WorldCtx,
     friend: &Friend,
-    favorite: bool,
     two_line: bool,
     id: &str,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    let (endpoint, recently) = {
+    let p = theme(cx).palette();
+    let (surface, hover_bg, chip_bg) = (
+        p.get("object-surface"),
+        p.get("state-hover-surface"),
+        p.alpha("foreground", 4.),
+    );
+    let (foreground, muted) = (p.get("foreground"), p.get("muted-foreground"));
+    let (endpoint, recently, favorite) = {
         let s = ctx.session.read(cx);
-        (s.endpoint.clone(), s.recently_online(&friend.id))
+        (
+            s.endpoint.clone(),
+            s.recently_online(&friend.id),
+            s.roster.favorites.contains(friend.id.trim()),
+        )
     };
     let id = SharedString::from(format!("{id}:{}", friend.id));
     let hovered = window.use_keyed_state(
@@ -145,12 +200,7 @@ fn friend_chip(
         |_, _| false,
     );
     if let Some(left) = recently {
-        let session = ctx.session.downgrade();
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(left).await;
-            let _ = session.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+        redraw_when_over(&ctx.wakes, &friend.id, left, &ctx.session, cx);
     }
     let traveling = !friend.presence.traveling_tag().is_empty();
     let active = *hovered.read(cx) || recently.is_some() || traveling;
@@ -172,11 +222,7 @@ fn friend_chip(
             active,
             avatar_size: size,
             nameplate_radius: 6.,
-            backdrop: p.get("object-surface").blend(if *hovered.read(cx) {
-                p.get("state-hover-surface")
-            } else {
-                p.alpha("foreground", 4.)
-            }),
+            backdrop: surface.blend(if *hovered.read(cx) { hover_bg } else { chip_bg }),
             session: &ctx.session,
             endpoint: &endpoint,
         },
@@ -184,7 +230,6 @@ fn friend_chip(
         cx,
     );
     let (user_id, name) = (friend.id.clone(), friend.display_name.clone());
-    let hover_bg = p.get("state-hover-surface");
     let chip = div()
         .id(SharedString::from(format!("{id}-chip")))
         .relative()
@@ -198,7 +243,7 @@ fn friend_chip(
         .pl(px(4.))
         .pr(px(12.))
         .rounded(px(6.))
-        .bg(p.alpha("foreground", 4.))
+        .bg(chip_bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .when(pending, |el| el.opacity(0.6))
@@ -230,12 +275,12 @@ fn friend_chip(
                         .min_w(px(0.))
                         .text_size(px(text::SM))
                         .line_height(px(16.))
-                        .text_color(p.get("foreground"))
+                        .text_color(foreground)
                         .children(traveling.then(|| {
                             vrcx_0_native_kit::components::spinner_sized(
                                 SharedString::from(format!("{id}-spin")),
                                 12.,
-                                p.get("foreground"),
+                                foreground,
                             )
                         }))
                         .child(
@@ -256,7 +301,7 @@ fn friend_chip(
                         .truncate()
                         .text_size(px(text::XS))
                         .line_height(px(16.))
-                        .text_color(p.get("muted-foreground"))
+                        .text_color(muted)
                         .child(status)
                 })),
         );
@@ -290,20 +335,11 @@ pub fn friend_chips(
     cx: &mut App,
 ) -> AnyElement {
     let columns = chip_columns(width);
-    let favorites = ctx.session.read(cx).roster.favorites.clone();
     let mut rows = div().flex().flex_col().gap(px(CHIP_GAP)).min_w(px(0.));
     for chunk in friends.chunks(columns) {
         let mut row = div().flex().gap(px(CHIP_GAP)).min_w(px(0.));
         for friend in chunk {
-            row = row.child(friend_chip(
-                ctx,
-                friend,
-                favorites.contains(friend.id.trim()),
-                two_line,
-                id,
-                window,
-                cx,
-            ));
+            row = row.child(friend_chip(ctx, friend, two_line, id, window, cx));
         }
         rows = rows.child(row);
     }
@@ -317,12 +353,12 @@ fn visited_badge(
     cx: &App,
     session: &Entity<Session>,
 ) -> Option<AnyElement> {
-    let key = instance_location_key(location)?;
     let s = session.read(cx);
+    let key = instance_location_key(location)?;
+    let at = s.last_joined_at.get(&key).copied().filter(|a| *a > 0.)?;
     if instance_location_key(&s.current_location).as_deref() == Some(key.as_str()) {
         return None;
     }
-    let at = s.last_joined_at.get(&key).copied().filter(|a| *a > 0.)?;
     let now = crate::session::now_ms();
     let elapsed = (now - at).max(0.);
     if elapsed > VISITED_TTL_MS {
@@ -385,10 +421,9 @@ fn instance_row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    let muted = p.get("muted-foreground");
-    let foreground = p.get("foreground");
-    let place = Place::parse(&instance.location);
+    let p = theme(cx).palette();
+    let (muted, foreground) = (p.get("muted-foreground"), p.get("foreground"));
+    let place = &instance.place;
     let id = SharedString::from(format!("{id}:{}", instance.location));
     let label = [
         access_label(&place.access_type_name, cx),
@@ -571,7 +606,9 @@ pub fn world_section(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
+    let (muted, foreground) = (p.get("muted-foreground"), p.get("foreground"));
+    let (thumb_bg, thumb_border) = (p.get("muted"), p.alpha("foreground", 10.));
     let id = format!("world:{}", group.world_id);
     let names = ctx.session.read(cx).names.clone();
     let lookup = names.world_lookup(&group.world_id, &ctx.session, cx);
@@ -605,7 +642,7 @@ pub fn world_section(
             .flex()
             .items_center()
             .justify_center()
-            .child(icon("globe", 20., p.get("muted-foreground")))
+            .child(icon("globe", 20., muted))
     };
     let thumb_el: AnyElement = match thumbnail.filter(|u| !u.is_empty()) {
         Some(url) => RemoteImage::new(image_url(&url, 256, &endpoint))
@@ -654,9 +691,9 @@ pub fn world_section(
                 .rounded(px(8.))
                 .w(px(thumb_width))
                 .h(px(thumb_height))
-                .bg(p.get("muted"))
+                .bg(thumb_bg)
                 .border_1()
-                .border_color(p.alpha("foreground", 10.))
+                .border_color(thumb_border)
                 .cursor_pointer()
                 .on_click(open.clone())
                 .child(thumb_el),
@@ -684,7 +721,7 @@ pub fn world_section(
                                 .text_size(px(text::SM))
                                 .line_height(px(20.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.get("foreground"))
+                                .text_color(foreground)
                                 .on_click(open)
                                 .child(name_el),
                         )
@@ -699,7 +736,7 @@ pub fn world_section(
                                 )[1]))
                                 .text_size(px(text::XS))
                                 .line_height(px(text::XS_LINE))
-                                .text_color(p.get("muted-foreground"))
+                                .text_color(muted)
                                 .child(t_count(
                                     "view.friends_locations.world_instances",
                                     group.instances.len() as i64,
@@ -716,6 +753,24 @@ pub fn world_section(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn populations_age_out() {
+        let mut entry = Fetched {
+            friend_count: 2,
+            pop: Pop::Missing,
+            at: Instant::now(),
+            fetching: false,
+            failed: false,
+        };
+        assert!(is_fresh(&entry, 2, Duration::from_secs(30)));
+        assert!(!is_fresh(&entry, 3, Duration::ZERO));
+        assert!(!is_fresh(&entry, 2, POPULATION_AGE));
+        entry.failed = true;
+        assert!(!is_fresh(&entry, 2, Duration::from_secs(30)));
+        entry.fetching = true;
+        assert!(is_fresh(&entry, 3, POPULATION_AGE));
+    }
 
     #[test]
     fn chip_columns_fill_the_width() {

@@ -18,6 +18,7 @@ use super::state::{default_int, Prefs};
 use super::TabEnv;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
+use crate::revisions::{self, Topic};
 
 const HEADER: &str = "view.settings.advanced.advanced";
 
@@ -131,11 +132,14 @@ fn delete_all_metadata(env: &TabEnv, window: &mut Window, cx: &mut App) {
                         .map_err(|e| e.to_string())
                 },
                 |result, cx| match result {
-                    Ok(()) => toast(
-                        ToastKind::Success,
-                        t("view.settings.success.screenshot_metadata_removed", cx),
-                        cx,
-                    ),
+                    Ok(()) => {
+                        revisions::bump(Topic::Screenshots, cx);
+                        toast(
+                            ToastKind::Success,
+                            t("view.settings.success.screenshot_metadata_removed", cx),
+                            cx,
+                        )
+                    }
                     Err(error) => toast(ToastKind::Error, error, cx),
                 },
                 cx,
@@ -220,11 +224,14 @@ fn set_crop_prints(env: &TabEnv, enabled: bool, window: &mut Window, cx: &mut Ap
                         .map_err(|e| e.to_string())
                 },
                 |result, cx| match result {
-                    Ok(()) => toast(
-                        ToastKind::Success,
-                        t("view.settings.label.existing_saved_prints_cropped", cx),
-                        cx,
-                    ),
+                    Ok(()) => {
+                        revisions::bump(Topic::Screenshots, cx);
+                        toast(
+                            ToastKind::Success,
+                            t("view.settings.label.existing_saved_prints_cropped", cx),
+                            cx,
+                        )
+                    }
                     Err(error) => toast(
                         ToastKind::Error,
                         if error.is_empty() {

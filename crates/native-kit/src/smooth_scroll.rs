@@ -8,13 +8,15 @@
 //! the smallest hovered one that can still move takes the notch (claimed in
 //! the capture phase), so an inner list wins over the page around it.
 
+use std::cell::Cell;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::scale::px;
 use gpui::{
     canvas, div, point, prelude::*, App, DispatchPhase, Div, Element, ElementId, Global,
-    HitboxBehavior, HitboxId, ListState, ScrollEvent, ScrollHandle, Stateful, Window,
+    HitboxBehavior, HitboxId, ListState, Pixels, Point, ScrollEvent, ScrollHandle, Stateful,
+    Window,
 };
 
 /// What a [`smooth_wheel`] overlay scrolls.
@@ -66,6 +68,8 @@ const TAU_MS: f32 = 40.;
 struct Glide {
     /// Where the content is heading, while gliding.
     target: Option<f32>,
+    /// Where the last step left the content.
+    at: f32,
     /// When the last step ran.
     last: Option<Instant>,
 }
@@ -78,6 +82,26 @@ struct Glide {
 struct WheelClaim(Option<(HitboxId, f32, Instant)>);
 impl Global for WheelClaim {}
 
+/// How long after a scroll step a frame still counts as scrolling.
+const SCROLLING: Duration = Duration::from_millis(100);
+
+thread_local! {
+    /// The last scroll step, and where the pointer scrolled.
+    static LAST_SCROLL: Cell<Option<(Instant, Point<Pixels>)>> = const { Cell::new(None) };
+}
+
+/// Something is scrolling, by wheel or touchpad.
+pub fn scrolling() -> bool {
+    LAST_SCROLL
+        .get()
+        .is_some_and(|(at, _)| at.elapsed() < SCROLLING)
+}
+
+/// Where the pointer was for the last scroll event.
+pub fn scroll_position() -> Option<Point<Pixels>> {
+    LAST_SCROLL.get().map(|(_, position)| position)
+}
+
 /// The next scroll position from `top` toward `target` after `dt_ms`;
 /// `None` once there.
 fn step(top: f32, target: f32, dt_ms: f32) -> Option<f32> {
@@ -87,6 +111,19 @@ fn step(top: f32, target: f32, dt_ms: f32) -> Option<f32> {
     }
     let k = 1. - (-dt_ms.max(1.) / TAU_MS).exp();
     Some(top + gap * k)
+}
+
+/// The goal after the content moved on its own from `at` to `top`: a list
+/// measures rows above the view as it goes (all of them after a width
+/// change), which shifts every offset below them. The glide keeps the
+/// distance left, not the offset.
+fn rebase(goal: f32, at: f32, top: f32) -> f32 {
+    let moved = top - at;
+    if moved.abs() > 1. {
+        goal + moved
+    } else {
+        goal
+    }
 }
 
 /// An overlay (absolute, filling its parent) that eases wheel scrolling of
@@ -224,13 +261,13 @@ fn listen(
             .last
             .map(|t| now.duration_since(t).as_secs_f32() * 1000.)
             .unwrap_or(16.);
-        let next = step(target.top(), goal, dt);
-        glide.update(cx, |g, _| {
-            g.last = Some(now);
-            if next.is_none() {
-                g.target = None;
-            }
-        });
+        let top = target.top();
+        let goal = match target {
+            ScrollTarget::List(_) => rebase(goal, state.at, top),
+            ScrollTarget::Handle(_) => goal,
+        };
+        let next = step(top, goal, dt);
+        LAST_SCROLL.set(LAST_SCROLL.get().map(|(_, position)| (now, position)));
         match next {
             Some(top) => {
                 target.set(top);
@@ -238,16 +275,24 @@ fn listen(
             }
             None => target.set(goal),
         }
+        let at = target.top();
+        glide.update(cx, |g, _| {
+            g.last = Some(now);
+            g.at = at;
+            g.target = next.map(|_| goal);
+        });
     }
 
     let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
     let area = f32::from(bounds.size.width) * f32::from(bounds.size.height);
     let id = hitbox.id;
+    let view = window.current_view();
     window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
         if ev.delta.precise() || ev.modifiers.shift || cx.reduce_motion() {
             // Touchpads (and reduced motion) scroll directly; stop
             // any glide so the two don't fight.
             if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                LAST_SCROLL.set(Some((Instant::now(), ev.position)));
                 glide.update(cx, |g, _| g.target = None);
             }
             return;
@@ -285,14 +330,18 @@ fn listen(
                 }
                 cx.set_global(WheelClaim(None));
                 let goal = (from + dy).clamp(0., max);
+                let at = target.top();
                 glide.update(cx, |g, _| {
                     if g.target.is_none() {
                         g.last = Some(Instant::now());
+                        g.at = at;
                     }
                     g.target = Some(goal);
                 });
+                LAST_SCROLL.set(Some((Instant::now(), ev.position)));
                 cx.stop_propagation();
-                window.refresh();
+                // Only the scrolled view: a refresh would redraw every other.
+                cx.notify(view);
             }
         }
     });
@@ -406,6 +455,13 @@ mod tests {
             top(&inner)
         );
         assert_eq!(top(&outer), 0.);
+    }
+
+    #[test]
+    fn the_goal_follows_content_that_shifts() {
+        // Rows measured above pushed the view's offset down by 400.
+        assert_eq!(rebase(220., 320., 720.), 620.);
+        assert_eq!(rebase(220., 320., 320.), 220.);
     }
 
     #[test]

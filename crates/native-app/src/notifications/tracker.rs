@@ -2,7 +2,8 @@
 //! notifications, whichever page is open:
 //!
 //! - the sign-in sync (`AppNavMenu`'s effect: `refreshVrcNotificationsForCurrentUser`
-//!   once the session is ready runs `appNotificationSync`);
+//!   once the session is ready runs `appNotificationSync`), run again after a
+//!   reconnect (`socket.onopen`'s `refreshNotifications`);
 //! - the unseen count (`vrcNotificationStore.unseenCount`) re-read when the
 //!   session's `notifications_revision` moves;
 //! - the tray and taskbar dots (`shellNotificationDotService.ts`
@@ -15,7 +16,7 @@ use vrcx_0_contracts::notifications::NotificationListQueryInput;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::model;
-use crate::platform::taskbar;
+use crate::platform::{main_window, taskbar};
 use crate::session::Session;
 
 /// `NOTIFICATION_LIST_LOAD_LIMIT`.
@@ -28,18 +29,44 @@ const TICK: Duration = Duration::from_millis(500);
 const SETTLE: Duration = Duration::from_millis(400);
 /// The safety-net re-read.
 const FALLBACK: Duration = Duration::from_secs(30);
+/// The least time between a sync and the one a reconnect asks for.
+const RECONNECT_SYNC_GAP: Duration = Duration::from_secs(180);
 
 /// What the loop reads from the session each tick.
 struct Snapshot {
     user: String,
     ready: bool,
     revision: u64,
+    connection: u64,
     backend: Option<crate::backend::Backend>,
     friend_log_dot: bool,
     notification_dot: bool,
     center_layout: bool,
     tray_dot_enabled: bool,
     taskbar_dot_enabled: bool,
+}
+
+/// The socket seen last, and whether a later one still owes a sync.
+#[derive(Default)]
+struct ReconnectSync {
+    connection: u64,
+    pending: bool,
+}
+
+impl ReconnectSync {
+    /// `connection` is 0 until a socket has connected. The first one is
+    /// covered by the sign-in sync.
+    fn observe(&mut self, connection: u64) {
+        if connection == 0 || connection == self.connection {
+            return;
+        }
+        self.pending |= self.connection != 0;
+        self.connection = connection;
+    }
+
+    fn due(&self, since_sync: Option<Duration>) -> bool {
+        self.pending && since_sync.is_none_or(|since| since >= RECONNECT_SYNC_GAP)
+    }
 }
 
 /// `notificationDotActive`: unread VRChat notifications, or a menu dot (the
@@ -55,6 +82,11 @@ pub fn dot_active(
         return unread || friend_log_menu;
     }
     unread || notification_menu || friend_log_menu
+}
+
+/// Whether the window was built again since the last look.
+fn window_returned(was_destroyed: &mut bool, destroyed: bool) -> bool {
+    std::mem::replace(was_destroyed, destroyed) && !destroyed
 }
 
 /// The tray and the taskbar dots for `active`
@@ -84,11 +116,14 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
     let session = session.clone();
     cx.spawn(async move |cx| {
         let mut synced_for = String::new();
+        let mut reconnect = ReconnectSync::default();
+        let mut last_sync: Option<Instant> = None;
         let mut seen_revision = u64::MAX;
         let mut last_read = Instant::now() - FALLBACK;
         let mut unseen = 0usize;
         // The dots as last applied (`force` applies both once).
         let mut applied: Option<(bool, bool)> = None;
+        let mut was_destroyed = false;
         let mut published = 0usize;
         loop {
             cx.background_executor().timer(TICK).await;
@@ -98,6 +133,7 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
                     user: s.user_id.to_string(),
                     ready: s.ready(),
                     revision: s.notifications_revision,
+                    connection: s.realtime_connection,
                     backend: s.backend.clone(),
                     friend_log_dot: s.notified_menus.iter().any(|k| k == "friend-log"),
                     notification_dot: s.notified_menus.iter().any(|k| k == "notification"),
@@ -107,18 +143,37 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
                 }
             });
 
+            // Background mode cleared the tray's dot and destroyed the
+            // window with the taskbar button: apply both again.
+            if window_returned(&mut was_destroyed, main_window::is_destroyed()) {
+                applied = None;
+            }
+
             // Signed out (`resetVrcNotificationState`).
             if !snap.ready {
                 synced_for.clear();
+                reconnect = ReconnectSync::default();
                 seen_revision = u64::MAX;
                 unseen = 0;
             }
 
             // `refreshVrcNotificationsForCurrentUser` once the session is
-            // ready: `appNotificationSync`, then the rows are read again.
-            if snap.ready && synced_for != snap.user {
+            // ready: `appNotificationSync`, then the rows are read again. A
+            // reconnect syncs again for what arrived while the socket was down.
+            let signed_in = snap.ready && synced_for != snap.user;
+            if signed_in {
+                reconnect = ReconnectSync::default();
+            }
+            if snap.ready {
+                reconnect.observe(snap.connection);
+            }
+            let reconnected =
+                snap.ready && !signed_in && reconnect.due(last_sync.map(|at| at.elapsed()));
+            if signed_in || reconnected {
                 if let Some(backend) = snap.backend.clone() {
                     synced_for = snap.user.clone();
+                    reconnect.pending = false;
+                    last_sync = Some(Instant::now());
                     let result = backend
                         .call_async(|h| async move {
                             h.sync_notifications()
@@ -128,7 +183,9 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
                         })
                         .await;
                     if let Some(Err(error)) = result {
-                        tracing::warn!(%error, "notification sync failed after sign-in");
+                        tracing::warn!(%error, "notification sync failed");
+                        // A reconnect's sync is tried again after the gap.
+                        reconnect.pending |= reconnected;
                     }
                     // The pages and the bell follow this revision.
                     cx.update(|cx| {
@@ -192,7 +249,7 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
                     }
                 }
                 if taskbar_changed {
-                    cx.update(|cx| taskbar::set_notification(next.1, cx));
+                    taskbar::set_notification(next.1);
                 }
             }
         }
@@ -216,6 +273,29 @@ mod tests {
         assert!(dot_active(0, false, true, false));
         assert!(!dot_active(0, false, false, false));
         assert!(dot_active(0, false, false, true));
+    }
+
+    #[test]
+    fn only_a_later_socket_asks_for_a_sync_and_not_too_often() {
+        let mut reconnect = ReconnectSync::default();
+        reconnect.observe(0);
+        reconnect.observe(3);
+        reconnect.observe(3);
+        assert!(!reconnect.due(None));
+        reconnect.observe(4);
+        assert!(!reconnect.due(Some(Duration::from_secs(10))));
+        assert!(reconnect.due(Some(RECONNECT_SYNC_GAP)));
+        assert!(reconnect.due(None));
+    }
+
+    #[test]
+    fn the_dots_are_applied_again_once_the_window_returns() {
+        let mut was = false;
+        assert!(!window_returned(&mut was, false));
+        assert!(!window_returned(&mut was, true));
+        assert!(!window_returned(&mut was, true));
+        assert!(window_returned(&mut was, false));
+        assert!(!window_returned(&mut was, false));
     }
 
     #[test]

@@ -624,6 +624,8 @@ impl Pane {
 pub struct FeedColumns {
     session: Entity<Session>,
     active: bool,
+    /// A route asked for the table: shown instead, the saved mode kept.
+    table_for_visit: bool,
     /// The user changed the mode before the saved one was read.
     touched: bool,
     read_started: bool,
@@ -634,7 +636,7 @@ pub struct FeedColumns {
     panes: HashMap<String, Pane>,
     sortable: Entity<SortableState>,
     /// What the panes' queries were last derived from.
-    stamp: Option<(u64, SharedString, Vec<String>, bool, u64)>,
+    stamp: Option<(u64, SharedString, Vec<String>, bool, u64, bool)>,
     columns_rev: u64,
     requery_pending: bool,
     /// The saved mode, columns and density, which the other feed view
@@ -681,6 +683,7 @@ impl FeedColumns {
         let mut columns = Self {
             session,
             active: false,
+            table_for_visit: false,
             touched: false,
             read_started: false,
             ready: false,
@@ -704,8 +707,19 @@ impl FeedColumns {
         columns
     }
 
+    /// Whether the columns are the view shown.
     pub fn active(&self) -> bool {
-        self.active
+        self.active && !self.table_for_visit
+    }
+
+    /// Shows the table without saving `feedViewMode` (a route to a user's
+    /// feed), or goes back to the saved view.
+    pub(super) fn show_table_for_visit(&mut self, table: bool, cx: &mut Context<Self>) {
+        if self.table_for_visit != table {
+            self.table_for_visit = table;
+            self.on_session(cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn columns(&self) -> &[Column] {
@@ -722,7 +736,13 @@ impl FeedColumns {
 
     /// `FeedViewModeToggle`'s `onValueChange`: stored as `feedViewMode`.
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        // A choice in the toggle ends a route's table view.
+        let was_forced = std::mem::take(&mut self.table_for_visit);
         if self.active == active {
+            if was_forced {
+                self.on_session(cx);
+                cx.notify();
+            }
             return;
         }
         self.active = active;
@@ -955,12 +975,15 @@ impl FeedColumns {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let s = self.session.read(cx);
         let hide_all = s.pref_bool("feedHiddenUsersHideAll", false);
+        // Feed history turned off or on changes what the queries return.
+        let persistence_off = s.pref_bool("feedPersistenceDisabled", false);
         let stamp = (
             s.roster_revision,
             s.user_id.clone(),
             crate::entity::friend_actions::feed_hidden_users(s),
             hide_all,
             self.columns_rev,
+            persistence_off,
         );
         let feed_rev = s.feed_revision;
         let rebuild = self.stamp.as_ref() != Some(&stamp);
@@ -981,6 +1004,7 @@ impl FeedColumns {
                         lists.excluded,
                         lists.location_hidden,
                         ready,
+                        persistence_off,
                     ]))
                     .unwrap_or_default();
                     (column.id.clone(), sig, lists, ready, has_rows)

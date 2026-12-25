@@ -27,7 +27,7 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
-use super::limits::{fetch_config, group_config_limits};
+use super::limits::{fetch_config, group_config_limits, input_max_length, textarea_max_length};
 use super::role_rules::*;
 use super::{response_json, s, GroupDialog};
 use crate::dialogs::chrome::width_5xl;
@@ -93,6 +93,8 @@ impl RolesDialog {
         cx.observe(&name, |_, _, cx| cx.notify()).detach();
         let description = textarea_state("", window, cx);
         cx.observe(&description, |_, _, cx| cx.notify()).detach();
+        input_max_length(&name, GROUP_ROLE_NAME_MAX, window, cx).detach();
+        textarea_max_length(&description, GROUP_ROLE_DESCRIPTION_MAX, window, cx).detach();
         let mut this = Self {
             group,
             roles: Vec::new(),
@@ -236,11 +238,12 @@ impl RolesDialog {
         cx.notify();
     }
 
-    /// `runMutation`: runs `job`, reloads, and refreshes the group; on
-    /// failure toasts `failure_key`.
+    /// `runMutation`: runs `job`, reloads, and refreshes the group; toasts
+    /// `success_key`, or on failure `failure_key`.
     fn mutate<Fut>(
         &mut self,
         failure_key: &'static str,
+        success_key: Option<&'static str>,
         job: impl FnOnce(Arc<DesktopRuntimeHostState>) -> Fut + Send + 'static,
         done: impl FnOnce(&mut Self, Value, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
@@ -252,28 +255,43 @@ impl RolesDialog {
         };
         self.saving = true;
         cx.notify();
+        let group = self.group.clone();
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(job)
                 .await
                 .unwrap_or_else(|| Err(String::new()));
-            let _ = this.update(cx, |d, cx| {
-                d.saving = false;
-                match result {
-                    Ok(json) => {
-                        done(d, json, cx);
-                        d.load(cx);
-                        d.group.update(cx, |g, cx| {
-                            // Members reread once the group has its new roles.
-                            super::members_tab::roles_changed(g);
-                            g.load_group(cx);
-                        });
+            // Announced and toasted even if the dialog was closed meanwhile.
+            // A failed job may have changed some roles, so the group is read
+            // again either way.
+            cx.update(|cx| {
+                group.update(cx, |g, cx| {
+                    // Your own roles are edited here too.
+                    let me = g.current_user_id(cx);
+                    crate::revisions::note_members(&g.group_id, [me]);
+                    g.announce(cx);
+                    // Members reread once the group has its new roles.
+                    super::members_tab::roles_changed(g);
+                    g.load_group(cx);
+                });
+                match &result {
+                    Ok(_) => {
+                        if let Some(key) = success_key {
+                            toast(ToastKind::Success, t(&format!("{I18N}.{key}"), cx), cx);
+                        }
                     }
                     Err(message) => {
                         let fallback = t(&format!("{I18N}.{failure_key}"), cx);
-                        toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
+                        toast(ToastKind::Error, user_facing_error(message, &fallback), cx);
                     }
                 }
+            });
+            let _ = this.update(cx, |d, cx| {
+                d.saving = false;
+                if let Ok(json) = result {
+                    done(d, json, cx);
+                }
+                d.load(cx);
                 cx.notify();
             });
         })
@@ -302,6 +320,7 @@ impl RolesDialog {
         let role = self.selected.clone();
         self.mutate(
             "save_failed",
+            Some("saved"),
             move |h| async move {
                 let response = if creating {
                     let input: VrchatGroupRoleCreateInput =
@@ -318,12 +337,11 @@ impl RolesDialog {
                 .map_err(|e| e.to_string())?;
                 response_json(&response, "")
             },
-            move |d, json, cx| {
+            move |d, json, _| {
                 if creating {
                     let created = json.get("id").and_then(Value::as_str).unwrap_or("");
                     d.selected = created.to_string();
                 }
-                toast(ToastKind::Success, t(&format!("{I18N}.saved"), cx), cx);
             },
             cx,
         );
@@ -361,6 +379,7 @@ impl RolesDialog {
                     let was_selected = d.selected == id;
                     d.mutate(
                         "delete_failed",
+                        Some("deleted"),
                         move |h| async move {
                             let input: VrchatGroupRoleInput = serde_json::from_value(
                                 json!({ "groupId": group_id, "roleId": role }),
@@ -373,12 +392,11 @@ impl RolesDialog {
                                 .map_err(|e| e.to_string())?;
                             response_json(&response, "")
                         },
-                        move |d, _, cx| {
+                        move |d, _, _| {
                             if was_selected {
                                 d.selected.clear();
                                 d.form = RoleForm::default();
                             }
-                            toast(ToastKind::Success, t(&format!("{I18N}.deleted"), cx), cx);
                         },
                         cx,
                     );
@@ -400,8 +418,14 @@ impl RolesDialog {
         let group_id = self.group_id(cx);
         let ids = self.my_role_ids.clone();
         let role = id.clone();
+        let success_key = if assigned {
+            "self_role_removed"
+        } else {
+            "self_role_added"
+        };
         self.mutate(
             "self_role_failed",
+            Some(success_key),
             move |h| async move {
                 let input: VrchatGroupMemberRoleInput = serde_json::from_value(
                     json!({ "groupId": group_id, "userId": user_id, "roleId": role }),
@@ -415,7 +439,7 @@ impl RolesDialog {
                 .map_err(|e| e.to_string())?;
                 response_json(&response, "")
             },
-            move |d, json, cx| {
+            move |d, json, _| {
                 d.my_role_ids = if json.is_array() {
                     string_list(Some(&json))
                 } else if assigned {
@@ -425,12 +449,6 @@ impl RolesDialog {
                     next.push(id.clone());
                     next
                 };
-                let key = if assigned {
-                    "self_role_removed"
-                } else {
-                    "self_role_added"
-                };
-                toast(ToastKind::Success, t(&format!("{I18N}.{key}"), cx), cx);
             },
             cx,
         );
@@ -459,6 +477,7 @@ impl RolesDialog {
         let group_id = self.group_id(cx);
         self.mutate(
             "save_failed",
+            None,
             move |h| async move {
                 for (role, order) in updates {
                     let input: VrchatGroupRoleUpdateInput = serde_json::from_value(json!({

@@ -799,6 +799,8 @@ struct ThemeRuntime {
     community_rev: Option<u64>,
     background_rev: Option<u64>,
     forced: Option<Mode>,
+    /// `reducedMotionAndBlur` as the CSS was last evaluated with.
+    reduce_motion: bool,
     wallpaper: Wallpaper,
     report: CssReport,
     /// The crossfade from the previous app wallpaper, while one runs.
@@ -894,9 +896,15 @@ fn on_session(session: &gpui::Entity<Session>, cx: &mut App) {
             s.ancillary["backgroundImageState"]["revision"].as_u64(),
         )
     };
-    let (loaded, loading, known_community, known_background) = {
+    let (loaded, loading, known_community, known_background, known_motion) = {
         let rt = cx.global::<ThemeRuntime>();
-        (rt.loaded, rt.loading, rt.community_rev, rt.background_rev)
+        (
+            rt.loaded,
+            rt.loading,
+            rt.community_rev,
+            rt.background_rev,
+            rt.reduce_motion,
+        )
     };
     if !loaded {
         if !loading && has_backend {
@@ -906,7 +914,9 @@ fn on_session(session: &gpui::Entity<Session>, cx: &mut App) {
     }
     let community_changed = community_rev.is_some() && community_rev != known_community;
     let background_changed = background_rev.is_some() && background_rev != known_background;
-    if !community_changed && !background_changed {
+    // The CSS's `prefers-reduced-motion` follows the setting.
+    let motion_changed = session.read(cx).pref_bool("reducedMotionAndBlur", false) != known_motion;
+    if !community_changed && !background_changed && !motion_changed {
         return;
     }
     let (community, background) = {
@@ -1087,6 +1097,7 @@ fn recompute(cx: &mut App) {
         }
     }
     rt.report = computed.report;
+    rt.reduce_motion = env.reduce_motion;
     cx.refresh_windows();
 }
 

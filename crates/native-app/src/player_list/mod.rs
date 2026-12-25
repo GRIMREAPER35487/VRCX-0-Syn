@@ -31,7 +31,7 @@ use vrcx_0_application::social::{
 use vrcx_0_contracts::resolve_config_key;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::data_table::{
-    table_column_visibility_menu, Column, DataTable, DataTableState, Sort,
+    table_column_visibility_menu, Column, ColumnLabel, DataTable, DataTableState, Sort,
 };
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
@@ -40,8 +40,7 @@ use vrcx_0_native_kit::layout::{user_facing_error, Empty};
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu, MenuItem};
 use vrcx_0_native_kit::page::{
     loading_state, page_scaffold, page_toolbar, page_toolbar_row, toolbar_actions,
-    toolbar_icon_button, toolbar_search_state, toolbar_tabs, toolbar_views, SegmentOption,
-    ToolbarSearch,
+    toolbar_icon_button, toolbar_tabs, toolbar_views, SegmentOption, ToolbarSearch,
 };
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
@@ -55,7 +54,7 @@ use self::rows::{
 };
 use crate::entity::actions::{self, toast};
 use crate::mutual_graph::context::GraphContext;
-use crate::revisions::{ConfigSeen, Seen, Topic};
+use crate::revisions::{ConfigSeen, MembersSeen, Seen, Topic};
 use crate::roster::{locale_compare, Place};
 use crate::session::{now_ms, Session};
 
@@ -152,10 +151,33 @@ struct GroupRoles {
     members: HashMap<(String, String), Option<Vec<String>>>,
     members_requested: HashSet<(String, String)>,
     queue: VecDeque<(String, String)>,
+    /// How often a member changed: a lookup sent before is dropped.
+    changes: HashMap<(String, String), u32>,
     inflight: usize,
     /// `getUserGroups` for the picker: id, name, icon url.
     options: Vec<(String, String, String)>,
     options_for: String,
+}
+
+impl GroupRoles {
+    /// Your groups or one of their rosters changed: reads the group list and
+    /// the roster again. The players' role ids are kept (one request each)
+    /// but for the `members` that changed, whose old ones stay shown until
+    /// the new ones arrive.
+    fn groups_changed(&mut self, members: Vec<(String, String)>) {
+        self.options_for.clear();
+        self.roster_requested.clear();
+        for member in members {
+            if self.members_requested.remove(&member) {
+                self.queue.retain(|queued| *queued != member);
+                *self.changes.entry(member).or_default() += 1;
+            }
+        }
+    }
+
+    fn change_of(&self, member: &(String, String)) -> u32 {
+        self.changes.get(member).copied().unwrap_or_default()
+    }
 }
 
 /// What the page reads from the runtime (`usePlayerListRuntime`).
@@ -195,6 +217,13 @@ pub struct PlayerListPage {
     moderation_for: String,
     /// Blocks and mutes changed elsewhere.
     moderation_seen: Seen,
+    /// Notes, worlds and groups changed elsewhere.
+    notes_seen: Seen,
+    worlds_seen: Seen,
+    groups_seen: Seen,
+    members_seen: MembersSeen,
+    /// Whether the group roles column was shown when last looked at.
+    roles_shown: bool,
     /// Stored profile links by user id, and the load they were read for.
     bio_links: HashMap<String, Vec<String>>,
     bio_links_for: String,
@@ -231,9 +260,12 @@ pub struct PlayerListPage {
 
 impl PlayerListPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = t("view.player_list.label.search_placeholder", cx).to_string();
-        let search = toolbar_search_state(Some(&placeholder), window, cx);
-        let columns = Self::columns(&session, cx);
+        let search = vrcx_0_native_kit::input::localized_input_state(
+            "view.player_list.label.search_placeholder",
+            window,
+            cx,
+        );
+        let columns = Self::columns(&session);
         let table = cx.new(|_| {
             let mut state = DataTableState::new(columns, Vec::new())
                 .sort_by("timer", true)
@@ -256,6 +288,7 @@ impl PlayerListPage {
             cx.observe(&table, |page, _, cx| {
                 page.on_table(cx);
                 page.sync_mutual_column(cx);
+                page.sync_roles_column(cx);
                 cx.notify();
             }),
             cx.observe(&mutual_context, |page, _, cx| page.rebuild(cx)),
@@ -289,6 +322,11 @@ impl PlayerListPage {
             moderation: HashMap::new(),
             moderation_for: String::new(),
             moderation_seen: Seen::new(Topic::Moderation),
+            notes_seen: Seen::new(Topic::Notes),
+            worlds_seen: Seen::new(Topic::Worlds),
+            groups_seen: Seen::new(Topic::Groups),
+            members_seen: MembersSeen::new(),
+            roles_shown: false,
             bio_links: HashMap::new(),
             bio_links_for: String::new(),
             clock_now: now_ms(),
@@ -335,7 +373,7 @@ impl PlayerListPage {
     // -------------------------------------------------------- Columns
 
     /// `usePlayerListColumns`.
-    fn columns(session: &Entity<Session>, cx: &App) -> Vec<Column<Row>> {
+    fn columns(session: &Entity<Session>) -> Vec<Column<Row>> {
         let text_of = |f: fn(&Row) -> String| move |r: &Row| SharedString::from(f(r));
         let by_f64 = |f: fn(&Row) -> f64| {
             move |a: &Row, b: &Row| f(a).partial_cmp(&f(b)).unwrap_or(std::cmp::Ordering::Equal)
@@ -346,7 +384,7 @@ impl PlayerListPage {
         vec![
             Column::new(
                 "avatar",
-                t("table.playerList.avatar", cx),
+                ColumnLabel::Key("table.playerList.avatar"),
                 72.,
                 text_of(|r| r.avatar_url.clone()),
             )
@@ -356,7 +394,7 @@ impl PlayerListPage {
             .cell(move |row, _, _, cx| cells::avatar(row, &s_avatar, cx)),
             Column::new(
                 "timer",
-                t("table.playerList.timer", cx),
+                ColumnLabel::Key("table.playerList.timer"),
                 96.,
                 text_of(|r| r.timer_ms.to_string()),
             )
@@ -365,7 +403,7 @@ impl PlayerListPage {
             .cell(|row, _, _, _| cells::timer(row)),
             Column::new(
                 "displayName",
-                t("table.playerList.displayName", cx),
+                ColumnLabel::Key("table.playerList.displayName"),
                 280.,
                 text_of(|r| r.display_name.clone()),
             )
@@ -375,7 +413,7 @@ impl PlayerListPage {
             .cell(move |row, _, _, cx| cells::display_name(row, &s_name, cx)),
             Column::new(
                 "mutualFriends",
-                t("table.playerList.mutualFriends", cx),
+                ColumnLabel::Key("table.playerList.mutualFriends"),
                 140.,
                 text_of(|r| {
                     r.mutuals
@@ -402,7 +440,7 @@ impl PlayerListPage {
             .cell(|row, _, _, cx| cells::mutual_friends(row, cx)),
             Column::new(
                 "rank",
-                t("table.playerList.rank", cx),
+                ColumnLabel::Key("table.playerList.rank"),
                 120.,
                 text_of(|r| r.trust_sort.to_string()),
             )
@@ -411,7 +449,7 @@ impl PlayerListPage {
             .cell(move |row, _, _, cx| cells::rank(row, &s_rank, cx)),
             Column::new(
                 "groupRoles",
-                t("table.playerList.groupRoles", cx),
+                ColumnLabel::Key("table.playerList.groupRoles"),
                 180.,
                 text_of(|r| r.display_name.clone()),
             )
@@ -424,7 +462,7 @@ impl PlayerListPage {
             .cell(|row, _, _, cx| cells::group_roles(row, cx)),
             Column::new(
                 "status",
-                t("table.playerList.status", cx),
+                ColumnLabel::Key("table.playerList.status"),
                 220.,
                 text_of(|r| r.status_description.clone()),
             )
@@ -432,7 +470,7 @@ impl PlayerListPage {
             .cell(|row, _, _, cx| cells::status(row, cx)),
             Column::new(
                 "icon",
-                t("table.playerList.icon", cx),
+                ColumnLabel::Key("table.playerList.icon"),
                 160.,
                 text_of(|_| String::new()),
             )
@@ -440,14 +478,14 @@ impl PlayerListPage {
             .cell(|row, _, _, cx| cells::flags(row, cx)),
             Column::new(
                 "platform",
-                t("table.playerList.platform", cx),
+                ColumnLabel::Key("table.playerList.platform"),
                 120.,
                 text_of(|r| r.platform_label.clone()),
             )
             .cell(|row, _, _, cx| cells::platform(row, cx)),
             Column::new(
                 "language",
-                t("table.playerList.language", cx),
+                ColumnLabel::Key("table.playerList.language"),
                 176.,
                 text_of(|r| {
                     r.languages
@@ -461,7 +499,7 @@ impl PlayerListPage {
             .cell(|row, _, _, cx| cells::languages(row, cx)),
             Column::new(
                 "bioLink",
-                t("table.playerList.bioLink", cx),
+                ColumnLabel::Key("table.playerList.bioLink"),
                 120.,
                 text_of(|r| r.bio_links.join("\0")),
             )
@@ -469,7 +507,7 @@ impl PlayerListPage {
             .cell(|row, _, _, cx| cells::bio_links(row, cx)),
             Column::new(
                 "note",
-                t("table.playerList.note", cx),
+                ColumnLabel::Key("table.playerList.note"),
                 180.,
                 text_of(|r| r.note.clone()),
             )
@@ -516,6 +554,17 @@ impl PlayerListPage {
             self.read_layout(cx);
         }
         let rt = self.runtime(cx);
+
+        if self.follow_account(&rt.user_id, cx) {
+            self.profiles.clear();
+            self.profile_requested.clear();
+            self.profile_queue.clear();
+            self.roles.context.clear();
+            self.roles.options_for.clear();
+            self.roles.members.clear();
+            self.roles.members_requested.clear();
+            self.roles.queue.clear();
+        }
 
         // `usePlayerListLogLocation`.
         if rt.tail as i64 != self.log_tail {
@@ -1057,6 +1106,44 @@ impl PlayerListPage {
         !self.table.read(cx).is_hidden(COL_GROUP_ROLES)
     }
 
+    /// Turning the group roles column on reads the roles at once.
+    fn sync_roles_column(&mut self, cx: &mut Context<Self>) {
+        let shown = self.group_roles_visible(cx);
+        if std::mem::replace(&mut self.roles_shown, shown) != shown && shown {
+            self.rebuild(cx);
+        }
+    }
+
+    /// Reloads what another screen changed since the page was last drawn;
+    /// what is shown stays until the new data arrives.
+    fn reload_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let notes = self.notes_seen.changed();
+        let groups = self.groups_seen.changed();
+        if self.worlds_seen.changed() {
+            self.world_for.clear();
+            let rt = self.runtime(cx);
+            let (world, open) = (self.world.clone(), self.description_open);
+            self.ensure_header(&rt, cx);
+            if rt.game_running && self.world.is_none() {
+                self.world = world;
+                self.description_open = open;
+            }
+        }
+        if notes {
+            // The edited user's profile is no longer cached; the rest are
+            // answered from the cache.
+            self.profile_requested.clear();
+            self.profile_queue.clear();
+        }
+        if groups {
+            let members = self.members_seen.take();
+            self.roles.groups_changed(members);
+        }
+        if notes || groups {
+            cx.defer_in(window, |page, _, cx| page.rebuild(cx));
+        }
+    }
+
     /// `usePlayerListGroupRoles`: the selected group (`auto` is the
     /// instance's own group), its roles and each player's role ids.
     fn apply_group_roles(&mut self, rows: &mut [Row], rt: &Runtime, cx: &mut Context<Self>) {
@@ -1151,6 +1238,7 @@ impl PlayerListPage {
                 break;
             };
             self.roles.inflight += 1;
+            let change = self.roles.change_of(&(group.clone(), user.clone()));
             let backend = backend.clone();
             cx.spawn(async move |this, cx| {
                 let key = (group.clone(), user.clone());
@@ -1170,7 +1258,9 @@ impl PlayerListPage {
                 let _ = this.update(cx, |page, cx| {
                     page.roles.inflight = page.roles.inflight.saturating_sub(1);
                     // A lookup that failed stays unknown (no retry).
-                    page.roles.members.insert(key, ids);
+                    if page.roles.change_of(&key) == change {
+                        page.roles.members.insert(key, ids);
+                    }
                     page.rebuild(cx);
                 });
             })
@@ -1740,6 +1830,7 @@ impl Render for PlayerListPage {
         if std::mem::take(&mut self.clear_search) {
             self.search.update(cx, |s, cx| s.set_value("", window, cx));
         }
+        self.reload_changed(window, cx);
         if self.layout_saved.is_some() && self.config_seen.changed() {
             self.read_layout(cx);
         }
@@ -1784,5 +1875,42 @@ impl Render for PlayerListPage {
             .track_focus(&self.focus)
             .children(header)
             .child(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_change_keeps_the_role_ids_already_read() {
+        let key = ("grp_1".to_string(), "usr_1".to_string());
+        let mut roles = GroupRoles::default();
+        roles.roster_requested.insert(key.0.clone());
+        roles.members_requested.insert(key.clone());
+        roles.members.insert(key.clone(), None);
+        roles.groups_changed(Vec::new());
+        assert!(roles.roster_requested.is_empty());
+        assert!(roles.members_requested.contains(&key));
+        assert!(roles.members.contains_key(&key));
+    }
+
+    #[test]
+    fn a_changed_member_is_looked_up_again_and_older_replies_dropped() {
+        let changed = ("grp_1".to_string(), "usr_1".to_string());
+        let other = ("grp_1".to_string(), "usr_2".to_string());
+        let unknown = ("grp_1".to_string(), "usr_3".to_string());
+        let mut roles = GroupRoles::default();
+        for key in [&changed, &other] {
+            roles.members_requested.insert(key.clone());
+            roles.members.insert(key.clone(), Some(Vec::new()));
+        }
+        let sent = roles.change_of(&changed);
+        roles.groups_changed(vec![changed.clone(), unknown.clone()]);
+        assert!(!roles.members_requested.contains(&changed));
+        assert!(roles.members.contains_key(&changed), "shown until then");
+        assert_ne!(roles.change_of(&changed), sent);
+        assert!(roles.members_requested.contains(&other));
+        assert_eq!(roles.change_of(&unknown), 0);
     }
 }

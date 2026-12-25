@@ -3,6 +3,7 @@
 //! headers, selection and favorite buttons, and the scroll container the
 //! page's lists share.
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -13,8 +14,8 @@ use gpui::{
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_core::screenshots::{ScreenshotExternalDirectory, ScreenshotLibraryImage};
 use vrcx_0_native_kit::components::{icon, spinner, Checkbox};
-use vrcx_0_native_kit::dates::format_screenshot_date_time;
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::dates::{format_screenshot_date_time, format_screenshot_day, DatePrefs};
+use vrcx_0_native_kit::i18n::{active_locale, t};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
@@ -44,6 +45,11 @@ pub(super) struct GridView {
     pub list: ListState,
     key: String,
     rows: Rc<Vec<GridRow>>,
+    /// The images of `rows`, to find the same photo after a rebuild.
+    images: Rc<Vec<ScreenshotLibraryImage>>,
+    /// The grid's measured width and height: kept here, so that they survive
+    /// the frames the grid is not drawn.
+    size: Rc<Cell<(f32, f32)>>,
     /// The timeline scrubber's month marks of `rows`.
     marks: Rc<Vec<Mark>>,
     count: usize,
@@ -61,6 +67,8 @@ impl GridView {
             list: ListState::new(0, gpui::ListAlignment::Top, px(360.)),
             key: String::new(),
             rows: Rc::default(),
+            images: Rc::default(),
+            size: Rc::default(),
             marks: Rc::default(),
             count: 0,
             dirty: true,
@@ -80,6 +88,43 @@ impl GridView {
         self.dirty = true;
         self.to_top = true;
     }
+}
+
+/// The first photo on screen: its path and how far below the top of its row
+/// the view is. `None` at the very top, so that new photos there are seen.
+fn scroll_anchor(
+    rows: &[GridRow],
+    images: &[ScreenshotLibraryImage],
+    top: f32,
+) -> Option<(String, f32)> {
+    if top <= 0.5 {
+        return None;
+    }
+    let first = rows.iter().rposition(|r| r.top <= top).unwrap_or_default();
+    rows[first..].iter().find_map(|row| match row.kind {
+        GridRowKind::Cards { start, .. } => images
+            .get(start)
+            .map(|image| (image.path.clone(), top - row.top)),
+        GridRowKind::Header(_) => None,
+    })
+}
+
+/// The scroll top that shows the anchor's photo where it was, or `fallback`
+/// when the photo is gone.
+fn anchored_top(
+    rows: &[GridRow],
+    images: &[ScreenshotLibraryImage],
+    anchor: Option<&(String, f32)>,
+    fallback: f32,
+) -> f32 {
+    let found = anchor.and_then(|(path, below)| {
+        let index = images.iter().position(|i| &i.path == path)?;
+        let row = rows.iter().find(|r| {
+            matches!(r.kind, GridRowKind::Cards { start, end } if (start..end).contains(&index))
+        })?;
+        Some((row.top + below).max(0.))
+    });
+    found.unwrap_or(fallback)
 }
 
 /// The scroll container of a gpui `list`: a thin always-on scrollbar and the
@@ -162,20 +207,14 @@ fn scroll_top_at(list: &ListState, rows: &[GridRow]) -> Option<f32> {
 }
 
 /// `formatScreenshotDay` for a timeline section.
-fn day_label(time_ms: i64, iso: bool) -> String {
-    use chrono::TimeZone;
-    let key = day_key(time_ms);
-    if key.is_empty() {
-        return "\u{2014}".to_string();
-    }
-    if iso {
-        return key;
-    }
-    chrono::Local
-        .timestamp_millis_opt(time_ms)
-        .single()
-        .map(|d| d.format("%A, %B %-d, %Y").to_string())
-        .unwrap_or(key)
+fn day_label(time_ms: i64, prefs: &DatePrefs) -> String {
+    jiff::Timestamp::from_millisecond(time_ms)
+        .ok()
+        .filter(|_| time_ms > 0)
+        .map_or_else(
+            || "\u{2014}".to_string(),
+            |at| format_screenshot_day(at, None, prefs),
+        )
 }
 
 impl ScreenshotMetadataPage {
@@ -200,10 +239,8 @@ impl ScreenshotMetadataPage {
             GridKind::Gallery => "screenshot-gallery-grid",
             GridKind::Results => "screenshot-results-grid",
         };
-        let width = window.use_keyed_state(format!("{id}-width"), cx, |_, _| 0f32);
-        let height = window.use_keyed_state(format!("{id}-height"), cx, |_, _| 0f32);
-        let measured = *width.read(cx);
-        let measured_height = *height.read(cx);
+        let size = self.grid_view(kind).size.clone();
+        let (measured, measured_height) = size.get();
         let density = self.density;
         let gap = density.grid_gap();
         let card_height = density.card_height();
@@ -211,19 +248,26 @@ impl ScreenshotMetadataPage {
         let card_width = ((measured - GRID_HORIZONTAL_INSET - LANE - gap * (columns as f32 - 1.))
             / columns as f32)
             .max(density.card_min_width().min(80.));
-        let iso = self.session.read(cx).pref_bool("dtIsoFormat", false);
+        let prefs = date_prefs(self.session.read(cx));
 
+        // `iso` and the locale: the section headers' day format.
         let key = format!(
-            "{columns}:{}:{sections}:{}:{}",
+            "{columns}:{}:{sections}:{}:{}:{}:{}",
             density.value(),
+            prefs.iso,
+            active_locale(),
             images.len(),
             images.first().map(|i| i.path.as_str()).unwrap_or("")
         );
         let view = self.grid_view(kind);
-        if view.dirty || view.key != key {
+        // Nothing is laid out (or scrolled to) before the width is known.
+        if measured > 0. && (view.dirty || view.key != key) {
+            // Where the view is now, to stay there.
+            let top = scroll_top_at(&view.list, &view.rows).unwrap_or(0.);
+            let anchor = scroll_anchor(&view.rows, &view.images, top);
             let section_of = |index: usize| {
                 let time = captured_time(&images[index]);
-                (day_key(time), day_label(time, iso))
+                (day_key(time), day_label(time, &prefs))
             };
             let (rows, _) = build_grid_rows(
                 images.len(),
@@ -240,6 +284,7 @@ impl ScreenshotMetadataPage {
                 Vec::new()
             });
             view.rows = Rc::new(rows);
+            view.images = images.clone();
             view.key = key;
             view.dirty = false;
             view.list.splice(0..old, view.count);
@@ -249,14 +294,18 @@ impl ScreenshotMetadataPage {
                     item_ix: 0,
                     offset_in_item: px(0.),
                 });
+            } else if top > 0. {
+                let top = anchored_top(&view.rows, &view.images, anchor.as_ref(), top);
+                scroll_list_to(&view.list, &view.rows, top);
             }
         }
-        if !view.rows.is_empty() {
+        let ready = measured > 0. && !view.rows.is_empty();
+        if ready {
             if let Some(top) = view.restore.take() {
                 scroll_list_to(&view.list, &view.rows, top);
             }
         }
-        if let Some(path) = view.reveal.take() {
+        if let Some(path) = ready.then(|| view.reveal.take()).flatten() {
             if let Some(index) = images.iter().position(|i| i.path == path) {
                 if let Some(row) = view.rows.iter().position(|r| {
                     matches!(&r.kind, GridRowKind::Cards { start, end } if (*start..*end).contains(&index))
@@ -287,7 +336,13 @@ impl ScreenshotMetadataPage {
             GridKind::Results => self.search_sel.set.clone(),
         };
         let favorites = self.favorite_paths.clone();
-        let paths: Rc<Vec<String>> = Rc::new(images.iter().map(|i| i.path.clone()).collect());
+        // `keys` is `images`' paths, unless a search row has no image.
+        let keys = self.keys(kind);
+        let paths = if keys.iter().eq(images.iter().map(|i| &i.path)) {
+            keys
+        } else {
+            Rc::new(images.iter().map(|i| i.path.clone()).collect())
+        };
         // The external folders whose screenshots get the badge: in the
         // gallery only the loaded lists (timeline, favorites) mix folders.
         let external = match kind {
@@ -341,21 +396,14 @@ impl ScreenshotMetadataPage {
         )
         .size_full();
 
+        let owner = window.current_view();
         let measure = canvas(
             move |bounds, _, cx| {
-                let w = css(bounds.size.width);
-                if (w - *width.read(cx)).abs() > 0.5 {
-                    width.update(cx, |v, cx| {
-                        *v = w;
-                        cx.notify();
-                    });
-                }
-                let h = css(bounds.size.height);
-                if (h - *height.read(cx)).abs() > 0.5 {
-                    height.update(cx, |v, cx| {
-                        *v = h;
-                        cx.notify();
-                    });
+                let (w, h) = (css(bounds.size.width), css(bounds.size.height));
+                let (old_w, old_h) = size.get();
+                if (w - old_w).abs() > 0.5 || (h - old_h).abs() > 0.5 {
+                    size.set((w, h));
+                    cx.notify(owner);
                 }
             },
             |_, _, _, _| {},
@@ -704,4 +752,50 @@ fn thumbnail_card(
                 .child(media),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn photos(names: &[&str]) -> Vec<ScreenshotLibraryImage> {
+        names
+            .iter()
+            .map(|name| ScreenshotLibraryImage {
+                path: (*name).to_string(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    fn rows(count: usize, columns: usize) -> Vec<GridRow> {
+        let section = |_: usize| ("day".to_string(), "Day".to_string());
+        let section: &dyn Fn(usize) -> (String, String) = &section;
+        build_grid_rows(count, columns, 100., 10., Some(section)).0
+    }
+
+    #[test]
+    fn a_rebuilt_grid_stays_on_the_same_photo() {
+        let images = photos(&["a", "b", "c", "d", "e", "f"]);
+        let old = rows(6, 2);
+        // 30px into the second row of cards ("c" and "d").
+        let top = old[2].top + 30.;
+        let anchor = scroll_anchor(&old, &images, top);
+        assert_eq!(anchor, Some(("c".to_string(), 30.)));
+        // One column: "c" is the third row of cards.
+        let new = rows(6, 1);
+        assert_eq!(
+            anchored_top(&new, &images, anchor.as_ref(), top),
+            new[3].top + 30.
+        );
+    }
+
+    #[test]
+    fn a_deleted_anchor_keeps_the_pixel_top_and_the_top_stays_the_top() {
+        let images = photos(&["a", "b"]);
+        let old = rows(2, 1);
+        assert_eq!(scroll_anchor(&old, &images, 0.), None);
+        let anchor = Some(("gone".to_string(), 5.));
+        assert_eq!(anchored_top(&old, &images, anchor.as_ref(), 77.), 77.);
+    }
 }

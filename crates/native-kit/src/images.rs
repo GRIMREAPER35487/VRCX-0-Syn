@@ -10,13 +10,15 @@
 //!   size hint ([`RemoteImage::size_hint`]), rounded up to a step
 //!   ([`decode_step`]), and the decode shrinks to it (animation frames
 //!   too). The cache key is the source plus that step.
+//! - The fullscreen viewer alone asks for the original size
+//!   ([`full_image_state`]) and frees it itself ([`release_full_image`]).
 //! - Decoded images stay in memory up to a byte budget; the least recently
 //!   drawn are dropped (and freed on the GPU) past it, never one drawn in
 //!   the last [`RECENT`].
 //! - [`RemoteImage`] draws one, fading in over 200ms the first time it
 //!   arrives (`FadeInImage`); [`EntityAvatar`] is the app's `EntityAvatar`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -62,12 +64,19 @@ pub const RECENT: Duration = Duration::from_secs(2);
 const STEPS: [u32; 7] = [32, 64, 128, 256, 512, 1024, 2048];
 /// The longest side any still image keeps, hinted or not.
 const MAX_SIDE: u32 = 2048;
+/// The step of [`full_image_state`]: the image as it is.
+const FULL_STEP: u32 = u32::MAX;
+/// The longest side a full image keeps: past every VRChat screenshot (8K)
+/// and within the GPU's texture limit.
+const FULL_MAX_SIDE: u32 = 8192;
 /// An animation larger than this once shrunk keeps only its first frame.
 const ANIMATION_BUDGET: usize = 32 * 1024 * 1024;
 /// Files kept in the disk cache; the oldest go past it.
 pub const DISK_LIMIT: usize = 2000;
 /// `transition-opacity duration-200 ease-out`.
 const FADE: Duration = Duration::from_millis(200);
+/// The wait after a first failed load.
+const RETRY_FIRST: Duration = Duration::from_secs(30);
 
 /// A source at one decode step (`0`: unhinted, full size up to
 /// [`MAX_SIDE`]).
@@ -88,7 +97,18 @@ enum Entry {
         drawn_at: Instant,
         bytes: usize,
     },
-    Failed,
+    /// The load failed; it is tried again when drawn after [`retry_delay`].
+    Failed {
+        /// When to try again; `None` while that try runs.
+        retry_at: Option<Instant>,
+        attempts: u32,
+    },
+}
+
+/// The wait after the `attempts`th failure in a row: 30s, doubling up to 16
+/// minutes, so a broken URL is not asked for over and over.
+fn retry_delay(attempts: u32) -> Duration {
+    RETRY_FIRST * (1 << attempts.saturating_sub(1).min(5))
 }
 
 pub struct RemoteImages {
@@ -235,7 +255,37 @@ pub fn image_state_hinted(
     window: &mut Window,
     cx: &mut App,
 ) -> ImageState {
-    let key = key_for(source, hint, window);
+    state_of(key_for(source, hint, window), window, cx)
+}
+
+/// `source` at its own size (up to [`FULL_MAX_SIDE`]), for the fullscreen
+/// viewer. Kept outside the memory budget: give it back with
+/// [`release_full_image`] when it is no longer shown.
+pub fn full_image_state(source: &SharedString, window: &mut Window, cx: &mut App) -> ImageState {
+    let key = Key {
+        source: source.clone(),
+        step: FULL_STEP,
+    };
+    state_of(key, window, cx)
+}
+
+/// Frees what [`full_image_state`] loaded for `source`, on the GPU too. A
+/// load still running is thrown away when it ends.
+pub fn release_full_image(source: &SharedString, cx: &mut App) {
+    if !cx.has_global::<RemoteImages>() {
+        return;
+    }
+    let key = Key {
+        source: source.clone(),
+        step: FULL_STEP,
+    };
+    if let Some(Entry::Ready { image, .. }) = cx.global_mut::<RemoteImages>().entries.remove(&key) {
+        // Deferred: a window being updated right now would be skipped.
+        cx.defer(move |cx| cx.drop_image(image, None));
+    }
+}
+
+fn state_of(key: Key, window: &mut Window, cx: &mut App) -> ImageState {
     let images = store(cx);
     images.clock += 1;
     let now = images.clock;
@@ -265,7 +315,14 @@ pub fn image_state_hinted(
             ImageState::Ready(image.clone(), opacity)
         }
         Some(Entry::Loading) => ImageState::Loading,
-        Some(Entry::Failed) => ImageState::Failed,
+        Some(Entry::Failed { retry_at, .. }) => {
+            // Still drawn as failed while the new try runs.
+            if retry_at.is_some_and(|at| Instant::now() >= at) {
+                *retry_at = None;
+                start_load(key, cx);
+            }
+            ImageState::Failed
+        }
         None => {
             images.entries.insert(key.clone(), Entry::Loading);
             start_load(key, cx);
@@ -283,38 +340,47 @@ fn start_load(key: Key, cx: &mut App) {
     let disk = images.disk.clone();
     let task = cx.background_spawn({
         async move {
-            let bytes = if remote {
+            if remote {
                 let cached = disk.as_ref().map(|dir| dir.join(cache_name(&source)));
-                match cached.as_ref().and_then(|path| std::fs::read(path).ok()) {
-                    Some(bytes) => {
-                        // Touch it, so pruning keeps recently used files.
-                        if let Some(path) = &cached {
-                            let _ = std::fs::File::options()
-                                .append(true)
-                                .open(path)
-                                .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                if let Some(path) = &cached {
+                    if let Ok(bytes) = std::fs::read(path) {
+                        match decode_sized(&bytes, step) {
+                            Ok(image) => {
+                                // Touch it, so pruning keeps recently used files.
+                                let _ = std::fs::File::options()
+                                    .append(true)
+                                    .open(path)
+                                    .and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                                return Ok(image);
+                            }
+                            // A bad file must not fail every later try.
+                            Err(_) => {
+                                let _ = std::fs::remove_file(path);
+                            }
                         }
-                        bytes
-                    }
-                    None => {
-                        let fetch = fetch.ok_or("no image fetcher for http(s) images")?;
-                        let bytes = fetch.fetch(&source).await?;
-                        if let Some(path) = &cached {
-                            let _ = std::fs::write(path, &bytes);
-                        }
-                        bytes
                     }
                 }
+                let fetch = fetch.ok_or("no image fetcher for http(s) images")?;
+                let bytes = fetch.fetch(&source).await?;
+                let image = decode_sized(&bytes, step)?;
+                // Only what decodes is kept: an error page is asked for again.
+                if let Some(path) = &cached {
+                    let _ = std::fs::write(path, &bytes);
+                }
+                Ok(image)
             } else {
-                read_local(&source)?
-            };
-            decode_sized(&bytes, step)
+                decode_sized(&read_local(&source)?, step)
+            }
         }
     });
     cx.spawn(async move |cx| {
         let result = task.await;
         cx.update(|cx| {
             let images = cx.global_mut::<RemoteImages>();
+            // Released while loading, or already loaded by a later request.
+            if matches!(images.entries.get(&key), None | Some(Entry::Ready { .. })) {
+                return;
+            }
             images.clock += 1;
             let entry = match result {
                 Ok(image) => Entry::Ready {
@@ -324,7 +390,16 @@ fn start_load(key: Key, cx: &mut App) {
                     last_used: images.clock,
                     drawn_at: Instant::now(),
                 },
-                Err(_) => Entry::Failed,
+                Err(_) => {
+                    let attempts = match images.entries.get(&key) {
+                        Some(Entry::Failed { attempts, .. }) => attempts + 1,
+                        _ => 1,
+                    };
+                    Entry::Failed {
+                        retry_at: Some(Instant::now() + retry_delay(attempts)),
+                        attempts,
+                    }
+                }
             };
             images.entries.insert(key, entry);
             evict(cx);
@@ -351,6 +426,9 @@ fn evict(cx: &mut App) {
     let mut ready: Vec<(u64, Key, usize, Instant)> = images
         .entries
         .iter()
+        // A full image is its viewer's to free, and must not push out the
+        // page's thumbnails.
+        .filter(|(key, _)| key.step != FULL_STEP)
         .filter_map(|(key, entry)| match entry {
             Entry::Ready {
                 last_used,
@@ -529,9 +607,12 @@ fn decode_animation(bytes: &[u8], step: u32) -> Option<RenderImage> {
 
 /// How much to scale a `w`x`h` image for `step` (`<= 1`): its shorter side
 /// down to the step (cover-fit stays sharp), its longer side within
-/// [`MAX_SIDE`].
+/// [`MAX_SIDE`]; [`FULL_STEP`] only within [`FULL_MAX_SIDE`].
 fn shrink_factor(w: u32, h: u32, step: u32) -> f32 {
     let (short, long) = (w.min(h).max(1) as f32, w.max(h).max(1) as f32);
+    if step == FULL_STEP {
+        return (FULL_MAX_SIDE as f32 / long).min(1.);
+    }
     let mut factor = (MAX_SIDE as f32 / long).min(1.);
     if step > 0 {
         factor = factor.min(step as f32 / short);
@@ -843,17 +924,20 @@ impl RenderOnce for EntityAvatar {
     }
 }
 
-/// Sources that failed, to retry them (e.g. after signing in).
+/// Makes every failed source due again (after signing in or reconnecting);
+/// each is retried when next drawn.
 pub fn retry_failed(cx: &mut App) {
     let images = store(cx);
-    let failed: HashSet<Key> = images
-        .entries
-        .iter()
-        .filter(|(_, e)| matches!(e, Entry::Failed))
-        .map(|(k, _)| k.clone())
-        .collect();
-    for key in failed {
-        images.entries.remove(&key);
+    let now = Instant::now();
+    for entry in images.entries.values_mut() {
+        if let Entry::Failed {
+            retry_at: Some(at),
+            attempts,
+        } = entry
+        {
+            *at = now;
+            *attempts = 0;
+        }
     }
     cx.refresh_windows();
 }
@@ -875,12 +959,20 @@ pub fn is_loaded(source: &str, cx: &App) -> bool {
 
 /// Whether `source` failed to load at any size, without starting a load.
 pub fn is_failed(source: &str, cx: &App) -> bool {
-    any_entry(source, cx, |e| matches!(e, Entry::Failed))
+    any_entry(source, cx, |e| matches!(e, Entry::Failed { .. }))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_image_keeps_its_own_size() {
+        assert_eq!(shrink_factor(3840, 2160, 0), 2048. / 3840.);
+        assert_eq!(shrink_factor(3840, 2160, FULL_STEP), 1.);
+        assert_eq!(shrink_factor(7680, 4320, FULL_STEP), 1.);
+        assert_eq!(shrink_factor(16384, 100, FULL_STEP), 0.5);
+    }
 
     const PNG_1X1: &[u8] = &[
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
@@ -917,6 +1009,14 @@ mod tests {
         assert_eq!(shrink_factor(4096, 1024, 0), 0.5);
         let big = image::RgbaImage::from_pixel(400, 200, image::Rgba([1, 2, 3, 255]));
         assert_eq!(shrink(big, 0.5).dimensions(), (200, 100));
+    }
+
+    #[test]
+    fn retries_back_off_and_stop_growing() {
+        assert_eq!(retry_delay(1), Duration::from_secs(30));
+        assert_eq!(retry_delay(2), Duration::from_secs(60));
+        assert_eq!(retry_delay(6), Duration::from_secs(960));
+        assert_eq!(retry_delay(60), Duration::from_secs(960));
     }
 
     #[test]

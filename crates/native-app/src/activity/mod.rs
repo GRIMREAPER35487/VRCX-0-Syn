@@ -19,6 +19,7 @@ mod model;
 mod style;
 
 use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDateTime, TimeZone};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, FocusHandle, SharedString, Window};
@@ -44,6 +45,7 @@ use self::model::{
     window_date_range, window_ends_now, Range, WindowOverride, RANGE_OPTIONS,
 };
 use crate::entity::text::date_prefs;
+use crate::revisions::{Seen, Topic, Visit};
 use crate::session::Session;
 pub(super) use vrcx_0_native_kit::dates::now_ms;
 
@@ -87,6 +89,19 @@ pub struct ActivityPage {
     pub(super) heat_request: u64,
     pub(super) avatar_key: Option<String>,
     pub(super) avatars: Vec<AvatarUsageRow>,
+    pub(super) avatar_request: u64,
+    /// The next heatmap read adds everything up again.
+    pub(super) heat_force: bool,
+    // What makes the data old (`check_changes`).
+    pub(super) log_seen: Seen,
+    pub(super) friend_log_seen: Seen,
+    pub(super) avatars_seen: Seen,
+    pub(super) worlds_seen: Seen,
+    pub(super) photos_seen: Seen,
+    pub(super) visit: Visit,
+    pub(super) drawn: bool,
+    pub(super) loaded_at: Instant,
+    pub(super) loaded_log_ms: f64,
     // Entities the exhibits show.
     pub(super) worlds: HashMap<String, WorldInfo>,
     pub(super) worlds_requested: HashSet<String>,
@@ -130,6 +145,17 @@ impl ActivityPage {
             heat_request: 0,
             avatar_key: None,
             avatars: Vec::new(),
+            avatar_request: 0,
+            heat_force: false,
+            log_seen: Seen::new(Topic::GameLog),
+            friend_log_seen: Seen::new(Topic::FriendLog),
+            avatars_seen: Seen::new(Topic::Avatars),
+            worlds_seen: Seen::new(Topic::Worlds),
+            photos_seen: Seen::new(Topic::Screenshots),
+            visit: Visit::new(Duration::ZERO),
+            drawn: false,
+            loaded_at: Instant::now(),
+            loaded_log_ms: 0.,
             worlds: HashMap::new(),
             worlds_requested: HashSet::new(),
             faces: HashMap::new(),
@@ -259,10 +285,7 @@ impl ActivityPage {
 
     /// The refresh button: the current view's.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        match self.mode {
-            Some(PageMode::Journey) => self.refresh_journey(cx),
-            _ => self.load_overview(true, cx),
-        }
+        self.refresh_all(cx);
         cx.notify();
     }
 
@@ -517,6 +540,7 @@ pub(super) fn naive_ms(time: NaiveDateTime) -> i64 {
 
 impl Render for ActivityPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.check_changes(cx);
         let toolbar = self.toolbar(cx);
         let body: AnyElement = match self.mode {
             None => div().into_any_element(),

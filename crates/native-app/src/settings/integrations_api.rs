@@ -3,6 +3,8 @@
 //! port, status and access token. The state lives in the runtime's
 //! `integration_api()`; this view holds the last status it returned.
 
+use std::time::Duration;
+
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
     Window,
@@ -20,6 +22,7 @@ use super::fields::{self, card, Row};
 use super::TabEnv;
 use crate::dialogs::settings_integration_info;
 use crate::entity::actions::{copy_text, toast};
+use crate::revisions::Visit;
 
 /// `DEFAULT_INTEGRATION_API_PORT`.
 const DEFAULT_PORT: u16 = 8799;
@@ -77,6 +80,11 @@ pub struct ApiCard {
     busy: bool,
     error: Option<String>,
     port: Entity<InputState>,
+    /// The server's state and connections change outside the page.
+    visit: Visit,
+    /// It waits for the game, so it is read again when the game starts or
+    /// stops.
+    game_running: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -84,7 +92,10 @@ pub fn new(env: &TabEnv, window: &mut Window, cx: &mut App) -> Entity<ApiCard> {
     let env = env.clone();
     cx.new(|cx| {
         let port = fields::number_state(DEFAULT_PORT as i64, window, cx);
+        let game_running = env.session.read(cx).game_running;
         let mut card = ApiCard {
+            visit: Visit::new(Duration::from_secs(60)),
+            game_running,
             env,
             status: None,
             busy: false,
@@ -98,10 +109,14 @@ pub fn new(env: &TabEnv, window: &mut Window, cx: &mut App) -> Entity<ApiCard> {
 }
 
 impl ApiCard {
-    fn apply(&mut self, status: Status, cx: &mut Context<Self>) {
+    fn apply(&mut self, status: Status, keep_typing: bool, cx: &mut Context<Self>) {
+        // A plain status read leaves a half-typed port alone.
+        let same_port = keep_typing && self.status.as_ref().is_some_and(|s| s.port == status.port);
         self.error = status.last_error.clone();
         self.status = Some(status);
-        self.sync_port(cx);
+        if !same_port {
+            self.sync_port(cx);
+        }
     }
 
     /// `runCommand`: runs `op`, applies the returned status, and on failure
@@ -148,7 +163,7 @@ impl ApiCard {
                 card.busy = false;
                 match result {
                     Some(Ok(value)) => {
-                        card.apply(Status::from_json(&value), cx);
+                        card.apply(Status::from_json(&value), matches!(op, Op::Status), cx);
                         if rotated {
                             toast(
                                 ToastKind::Success,
@@ -162,7 +177,7 @@ impl ApiCard {
                     }
                     Some(Err(message)) => {
                         if let Some(value) = refreshed {
-                            card.apply(Status::from_json(&value), cx);
+                            card.apply(Status::from_json(&value), false, cx);
                         }
                         let message = localized_error(&message, cx);
                         card.error = Some(message.clone());
@@ -281,6 +296,12 @@ fn localized_error(message: &str, cx: &App) -> String {
 
 impl Render for ApiCard {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let game_running = self.env.session.read(cx).game_running;
+        let reopened = self.visit.reopened();
+        if !self.busy && (reopened || game_running != self.game_running) {
+            self.game_running = game_running;
+            self.run(Op::Status, false, cx);
+        }
         let p = theme(cx).palette().clone();
         let prefs = self.env.prefs.clone();
         let this = cx.entity();

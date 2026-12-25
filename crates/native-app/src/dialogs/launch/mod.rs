@@ -45,6 +45,7 @@ use crate::entity::actions::{copy_text, error_text, toast, LaunchDialogTarget};
 use crate::entity::friend_actions::can_invite;
 use crate::entity::hover_card::AppSession;
 use crate::entity::location::access_label;
+use crate::revisions::{Seen, Topic};
 use crate::roster::Place;
 use crate::session::Session;
 
@@ -93,7 +94,10 @@ pub fn open_with(
         window,
         cx,
     );
-    let dialog = cx.new(|_| LaunchDialog::new(session.clone(), target, profile_input, query));
+    let dialog = cx.new(|cx| {
+        let favorites = session.read(cx).favorites_revision;
+        LaunchDialog::new(session.clone(), target, profile_input, query, favorites)
+    });
     let footer_dialog = dialog.clone();
     host::open(
         DIALOG,
@@ -178,6 +182,9 @@ struct LaunchDialog {
     busy: &'static str,
     profile: ProfileOption,
     avatars: AvatarSwitch,
+    /// Your avatars and favorites as the switch list was read.
+    avatars_seen: Seen,
+    favorites_revision: u64,
 }
 
 /// A snapshot of what the footer and the body derive their text from.
@@ -296,6 +303,7 @@ impl LaunchDialog {
         target: LaunchTarget,
         profile_input: Entity<InputState>,
         query: Entity<InputState>,
+        favorites_revision: u64,
     ) -> Self {
         Self {
             session,
@@ -305,6 +313,8 @@ impl LaunchDialog {
             busy: "",
             profile: ProfileOption::new(profile_input),
             avatars: AvatarSwitch::new(query),
+            avatars_seen: Seen::new(Topic::Avatars),
+            favorites_revision,
         }
     }
 
@@ -473,6 +483,7 @@ impl LaunchDialog {
         self.avatars.picker_open = !self.avatars.picker_open;
         self.avatars.highlighted = None;
         if self.avatars.picker_open {
+            self.avatars.scroll.set_offset(Default::default());
             let query = self.avatars.query.clone();
             query.update(cx, |s, cx| {
                 s.set_value("", window, cx);
@@ -510,6 +521,7 @@ impl LaunchDialog {
             (Some(i), true) => (i + 1) % count,
             (Some(i), false) => (i + count - 1) % count,
         });
+        self.avatars.follow.set(true);
         cx.notify();
     }
 
@@ -890,6 +902,18 @@ impl Render for LaunchDialog {
                 LaunchDialog::load_profile(&this, window, cx)
             });
         }
+        // The switch list changed elsewhere: read it again, now when it is
+        // open, else when it next opens.
+        let favorites = self.session.read(cx).favorites_revision;
+        if !self.avatars.fetching
+            && (self.avatars_seen.changed() | (favorites != self.favorites_revision))
+        {
+            self.favorites_revision = favorites;
+            if self.avatars.loaded_at.take().is_some() && self.avatars.open {
+                let this = cx.entity();
+                cx.defer(move |cx| avatar_switch::load(&this, cx));
+            }
+        }
         let this = cx.entity();
         let p = theme(cx).palette().clone();
         let inputs = self.inputs(cx);
@@ -967,7 +991,15 @@ impl Render for LaunchDialog {
 
         let (avatar_value, _) = self.avatar_value(cx);
         let avatar_row = self.session.clone().update(cx, |s, cx| {
-            avatar_switch::render(&this, &self.avatars, s, &avatar_value, !busy.is_empty(), cx)
+            avatar_switch::render(
+                &this,
+                &self.avatars,
+                s,
+                &avatar_value,
+                !busy.is_empty(),
+                window,
+                cx,
+            )
         });
         // `sm:max-w-md` less the dialog's padding, the row's and the hint.
         let field_width = width_md(css_size(window.viewport_size())) - 32. - 30.;

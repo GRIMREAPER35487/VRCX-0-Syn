@@ -14,7 +14,7 @@
 //! (palette and Louvain), [`layout`] (ForceAtlas2, noverlap, community
 //! separation), [`label_placement`] (label sides without overlaps),
 //! [`strangers`] (circles of non-friends), [`view`] (scene, camera, hit
-//! test, paint), [`fetch`] (the
+//! test), [`painting`] (the links and nodes on the stage), [`fetch`] (the
 //! backend calls and the fetch status) and [`panels`] (HUD, legend, node
 //! card, settings sheet, stage overlays).
 
@@ -25,7 +25,9 @@ mod fetch;
 mod label_placement;
 mod layout;
 pub mod model;
+mod painting;
 mod panels;
+mod raster;
 mod stage;
 pub mod strangers;
 mod view;
@@ -42,28 +44,32 @@ use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::input::input_state;
+use vrcx_0_native_kit::input::localized_input_state;
 use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::theme;
 
 use self::community::{assign, hsla, GraphTheme};
+use self::context::{friend_label, labels_current};
 use self::fetch::{FetchStatus, Outcome, Progress};
 use self::label_placement::{place_node_labels, LabelPlacementNode, LabelSide, Viewport};
 use self::layout::{fallback_layout, node_sizes, run_layout, LayoutRequest, MIN_NODE_SIZE};
 use self::model::{
     apply_view_filters, build_base_graph, build_exclude_picker_options, clamp_number,
-    normalize_ids, FriendInfo, Graph, LayoutKey, LayoutSettings, PickerOption, Snapshot,
-    ViewFilters, EXCLUDED_FRIENDS_KEY, LAYOUT_DEFAULTS, MIN_DEGREE_MAX, MIN_DEGREE_MIN,
+    count_isolated, count_unknown, normalize_ids, Coverage, FriendInfo, Graph, IsolatedCounts,
+    LayoutKey, LayoutSettings, PickerOption, Snapshot, ViewFilters, EXCLUDED_FRIENDS_KEY,
+    LAYOUT_DEFAULTS, MIN_DEGREE_MAX, MIN_DEGREE_MIN,
 };
+use self::painting::{StageLook, StagePainter};
 use self::stage::Stage;
 use self::view::{
-    choose_labels, lit_set, node_look, paint_stage, Camera, Frame, Scene, Transition, SELECTION_MS,
+    choose_labels, lit_set, node_look, Camera, Frame, Scene, Transition, SELECTION_MS,
 };
 use crate::entity::actions::{open_user, toast};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::user::image_url;
+use crate::revisions::{self, ConfigSeen, Seen, Topic};
 use crate::roster::locale_compare;
 use crate::session::Session;
 
@@ -97,6 +103,13 @@ fn measure_label(text: &str, window: &Window) -> f64 {
         .width))
 }
 
+/// The saved settings the page shows.
+fn watched_config() -> ConfigSeen {
+    let mut keys: Vec<&str> = LayoutKey::ALL.iter().map(|k| k.storage_key()).collect();
+    keys.push(EXCLUDED_FRIENDS_KEY);
+    ConfigSeen::new(&keys)
+}
+
 /// `MutualFriendsSnapshotStatus`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SnapshotStatus {
@@ -123,6 +136,22 @@ struct LayoutKeyed {
     spacing: u32,
 }
 
+/// What the exclude picker's options are built from.
+#[derive(PartialEq)]
+struct ExcludeKey {
+    snapshot: u64,
+    roster: u64,
+    endpoint: String,
+    user_id: String,
+}
+
+/// The legend's coverage and what it was counted from.
+struct CoverageCache {
+    snapshot: u64,
+    friend_ids: Vec<String>,
+    coverage: Rc<Coverage>,
+}
+
 pub struct MutualGraphPage {
     session: Entity<Session>,
     user_id: String,
@@ -131,10 +160,19 @@ pub struct MutualGraphPage {
     enabling_sharing: bool,
     // The snapshot.
     snapshot: Snapshot,
+    /// Bumped whenever `snapshot` is replaced.
+    snapshot_revision: u64,
+    /// The exclude picker's options, kept between frames.
+    exclude_cache: Option<(ExcludeKey, Rc<Vec<PickerOption>>)>,
+    coverage_cache: Option<CoverageCache>,
     status: SnapshotStatus,
     detail: String,
     load_generation: u64,
     config_loaded: bool,
+    /// Snapshots saved elsewhere, and settings written by a user dialog's
+    /// graph.
+    snapshot_seen: Seen,
+    config_seen: ConfigSeen,
     // View settings.
     layout: LayoutSettings,
     excluded: Vec<String>,
@@ -146,9 +184,13 @@ pub struct MutualGraphPage {
     labels: HashMap<String, String>,
     roster_revision: u64,
     base: Graph,
+    /// Counted from `base`, for the legend.
+    isolated: IsolatedCounts,
+    unknown: usize,
     assignment: community::Assignment,
     filtered: Graph,
     scene: Option<Rc<Scene>>,
+    painter: StagePainter,
     layout_keyed: Option<LayoutKeyed>,
     layout_running: bool,
     layout_generation: u64,
@@ -176,14 +218,13 @@ pub struct MutualGraphPage {
 
 impl MutualGraphPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = t("view.charts.mutual_friend.actions.find_friend", cx).to_string();
-        let search = input_state(&placeholder, "", window, cx);
-        let exclude_placeholder = t(
+        let search =
+            localized_input_state("view.charts.mutual_friend.actions.find_friend", window, cx);
+        let exclude_search = localized_input_state(
             "view.charts.mutual_friend.settings.exclude_friends_placeholder",
+            window,
             cx,
-        )
-        .to_string();
-        let exclude_search = input_state(&exclude_placeholder, "", window, cx);
+        );
         let subscriptions = vec![
             cx.observe(&session, |this, _, cx| this.sync_session(cx)),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {
@@ -209,10 +250,15 @@ impl MutualGraphPage {
             sharing_off: false,
             enabling_sharing: false,
             snapshot: Snapshot::default(),
+            snapshot_revision: 0,
+            exclude_cache: None,
+            coverage_cache: None,
             status: SnapshotStatus::Idle,
             detail: String::new(),
             load_generation: 0,
             config_loaded: false,
+            snapshot_seen: Seen::new(Topic::MutualGraph),
+            config_seen: watched_config(),
             layout: LAYOUT_DEFAULTS,
             excluded: Vec::new(),
             filters: ViewFilters::default(),
@@ -222,9 +268,12 @@ impl MutualGraphPage {
             labels: HashMap::new(),
             roster_revision: u64::MAX,
             base: Graph::default(),
+            isolated: IsolatedCounts::default(),
+            unknown: 0,
             assignment: community::Assignment::default(),
             filtered: Graph::default(),
             scene: None,
+            painter: StagePainter::default(),
             layout_keyed: None,
             layout_running: false,
             layout_generation: 0,
@@ -287,9 +336,9 @@ impl MutualGraphPage {
         }
         if revision != self.roster_revision {
             self.roster_revision = revision;
-            let labels = self.friend_labels(cx);
-            if labels != self.labels {
-                self.labels = labels;
+            let current = labels_current(&self.session.read(cx).roster, &self.labels);
+            if !current {
+                self.labels = self.friend_labels(cx);
                 if self.status == SnapshotStatus::Ready {
                     self.refresh_graph(cx);
                 }
@@ -302,18 +351,10 @@ impl MutualGraphPage {
 
     /// `useMutualFriendLabels`.
     fn friend_labels(&self, cx: &App) -> HashMap<String, String> {
-        self.session
-            .read(cx)
-            .roster
-            .friends
+        let friends = &self.session.read(cx).roster.friends;
+        friends
             .iter()
-            .map(|(id, f)| {
-                let label = [f.display_name.as_str(), f.username.as_str(), id.as_str()]
-                    .into_iter()
-                    .find(|s| !s.is_empty())
-                    .unwrap_or("");
-                (id.clone(), label.to_string())
-            })
+            .map(|(id, f)| (id.clone(), friend_label(id, f).to_string()))
             .collect()
     }
 
@@ -323,6 +364,7 @@ impl MutualGraphPage {
             return;
         };
         cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(context::CONFIG_SETTLE).await;
             let values = backend
                 .call(|h| {
                     let layout: Vec<(LayoutKey, String)> = LayoutKey::ALL
@@ -365,6 +407,7 @@ impl MutualGraphPage {
             if owner.is_empty() {
                 self.status = SnapshotStatus::Idle;
                 self.snapshot = Snapshot::default();
+                self.snapshot_revision += 1;
                 self.refresh_graph(cx);
             }
             return;
@@ -384,11 +427,13 @@ impl MutualGraphPage {
                 match result {
                     Ok(output) => {
                         page.snapshot = Snapshot::from_output(&output);
+                        page.snapshot_revision += 1;
                         page.status = SnapshotStatus::Ready;
                         page.detail.clear();
                     }
                     Err(error) => {
                         page.snapshot = Snapshot::default();
+                        page.snapshot_revision += 1;
                         page.status = SnapshotStatus::Error;
                         page.detail = error;
                     }
@@ -406,6 +451,8 @@ impl MutualGraphPage {
     /// lays it out again when its structure or the layout settings changed.
     fn refresh_graph(&mut self, cx: &mut Context<Self>) {
         self.base = build_base_graph(&self.snapshot, &self.labels, &self.excluded);
+        self.isolated = count_isolated(&self.base);
+        self.unknown = count_unknown(&self.base);
         let palette_len = GraphTheme::new(true).palette.len();
         self.assignment = assign(&self.base, palette_len);
         let (filtered, _) =
@@ -588,12 +635,13 @@ impl MutualGraphPage {
         self.refresh_graph(cx);
     }
 
-    fn persist_layout(&self, keys: &[LayoutKey], cx: &mut Context<Self>) {
+    fn persist_layout(&mut self, keys: &[LayoutKey], cx: &mut Context<Self>) {
         let entries: Vec<(&str, String)> = keys
             .iter()
             .map(|k| (k.storage_key(), format!("{}", self.layout.get(*k))))
             .collect();
         self.session.update(cx, |s, cx| s.set_config(entries, cx));
+        self.config_seen.mark();
     }
 
     /// `CommitSlider`'s `onValueChange`: the draft is shown.
@@ -618,6 +666,7 @@ impl MutualGraphPage {
         self.session.update(cx, |s, cx| {
             s.set_config(vec![(EXCLUDED_FRIENDS_KEY, json)], cx)
         });
+        self.config_seen.mark();
         self.refresh_graph(cx);
     }
 
@@ -637,8 +686,19 @@ impl MutualGraphPage {
     }
 
     /// `buildMutualFriendExcludePickerOptions`.
-    fn exclude_options(&self, cx: &App) -> Vec<PickerOption> {
+    fn exclude_options(&mut self, cx: &App) -> Rc<Vec<PickerOption>> {
         let s = self.session.read(cx);
+        let key = ExcludeKey {
+            snapshot: self.snapshot_revision,
+            roster: s.roster_revision,
+            endpoint: s.endpoint.clone(),
+            user_id: self.user_id.clone(),
+        };
+        if let Some((built_for, options)) = &self.exclude_cache {
+            if *built_for == key {
+                return options.clone();
+            }
+        }
         let friends: HashMap<String, FriendInfo> = s
             .roster
             .friends
@@ -654,7 +714,14 @@ impl MutualGraphPage {
                 )
             })
             .collect();
-        build_exclude_picker_options(&self.snapshot, &friends, &self.user_id, locale_compare)
+        let options = Rc::new(build_exclude_picker_options(
+            &self.snapshot,
+            &friends,
+            &self.user_id,
+            locale_compare,
+        ));
+        self.exclude_cache = Some((key, options.clone()));
+        options
     }
 
     // ------------------------------------------------------------ Fetching
@@ -676,6 +743,9 @@ impl MutualGraphPage {
                 } else {
                     owner
                 };
+                // The player list and the dialogs' graphs read it too.
+                revisions::bump(Topic::MutualGraph, cx);
+                self.snapshot_seen.mark();
                 self.reload_snapshot(String::new(), owner, cx);
             }
             Outcome::Failed(error) => {
@@ -881,6 +951,10 @@ impl MutualGraphPage {
             let result = fetch::refresh_friend(&backend, owner.clone(), id).await;
             let _ = this.update(cx, |page, cx| {
                 page.refreshing.clear();
+                if result.is_ok() {
+                    revisions::bump(Topic::MutualGraph, cx);
+                    page.snapshot_seen.mark();
+                }
                 if page.user_id != owner {
                     cx.notify();
                     return;
@@ -1078,27 +1152,17 @@ impl MutualGraphPage {
 
         // Node pictures for the hovered node and its neighbours.
         let images = self.hover_images(&scene, &frame, &lit, cx);
-        let curvature = self.layout.edge_curvature;
-        {
-            let (scene, theme, images) = (scene.clone(), graph_theme.clone(), images.clone());
-            let paint = canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    paint_stage(
-                        &scene,
-                        &frame,
-                        &theme,
-                        curvature,
-                        &|i| images.contains_key(&i),
-                        bounds,
-                        window,
-                    );
-                },
-            )
-            .absolute()
-            .size_full();
-            stage = stage.child(paint);
-        }
+        let mut pictured: Vec<usize> = images.keys().copied().collect();
+        pictured.sort_unstable();
+        let look = StageLook {
+            scene: scene.clone(),
+            frame,
+            dark,
+            curvature: self.layout.edge_curvature,
+            images: pictured,
+            size: (w, h),
+        };
+        stage = stage.children(self.painter.layers(look, window, cx));
         if w > 0. && h > 0. {
             stage = self.overlays(
                 window,
@@ -1375,6 +1439,13 @@ impl Render for MutualGraphPage {
             if let Some(params) = crate::route_params::take(route, cx) {
                 self.auto_fetch |= wants_auto_fetch(&params);
             }
+        }
+        // Saved from a user's dialog or a player list scan.
+        if self.snapshot_seen.changed() {
+            self.reload_snapshot(String::new(), self.user_id.clone(), cx);
+        }
+        if self.config_seen.changed() && self.config_loaded {
+            self.load_config(cx);
         }
         if self.auto_fetch && !self.user_id.is_empty() {
             self.auto_fetch = false;

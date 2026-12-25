@@ -7,14 +7,14 @@ use std::rc::Rc;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Subscription,
-    Window,
+    div, prelude::*, AnyElement, Context, Entity, FontWeight, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::Value;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Checkbox};
 use vrcx_0_native_kit::data_table::{
-    log_filter_entries, Column, DataTable, DataTableState, LogFilterCommands, LogFilterTarget,
+    log_filter_entries, Column, ColumnLabel, DataTable, DataTableState, LogFilterCommands,
+    LogFilterTarget,
 };
 use vrcx_0_native_kit::date_range_filter::DateRangeFilter;
 use vrcx_0_native_kit::dates::{to_iso_range_end, to_iso_range_start, DateFilter};
@@ -63,7 +63,10 @@ pub struct LogsPanel {
     group_id: String,
     group_name: String,
     types: Vec<String>,
-    rows: Vec<Value>,
+    /// Shared with the JSON button, the row menu and the export dialog.
+    rows: Rc<Vec<Value>>,
+    /// How many rows the search keeps.
+    shown: usize,
     loading: bool,
     error: String,
     request: u64,
@@ -72,6 +75,8 @@ pub struct LogsPanel {
     /// What the rows were loaded for (`None`: stale).
     loaded: Option<(LogFilters, u64)>,
     reload: u64,
+    /// The next load is an automatic reload: the rows stay shown.
+    quiet: bool,
     selected_types: Vec<String>,
     date_from: String,
     date_to: String,
@@ -100,16 +105,27 @@ impl LogsPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = t_with(
-            "dialog.group.dynamic.search_value",
-            &[(
-                "value",
-                t("dialog.group_member_moderation.logs", cx).to_lowercase(),
-            )],
+        let placeholder = |cx: &gpui::App| {
+            t_with(
+                "dialog.group.dynamic.search_value",
+                &[(
+                    "value",
+                    t("dialog.group_member_moderation.logs", cx).to_lowercase(),
+                )],
+                cx,
+            )
+        };
+        let search = vrcx_0_native_kit::input::input_state(&placeholder(cx), "", window, cx);
+        vrcx_0_native_kit::i18n::on_locale_change(
+            window,
             cx,
+            move |logs: &mut Self, window, cx| {
+                let text = placeholder(cx);
+                logs.search
+                    .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+            },
         );
-        let search = vrcx_0_native_kit::input::input_state(&placeholder, "", window, cx);
-        let columns = Self::columns(&session, cx);
+        let columns = Self::columns(&session);
         let table = cx.new(|_| {
             DataTableState::new(columns, Vec::new()).same_row(|a: &Value, b: &Value| {
                 a.get("id").is_some_and(|id| Some(id) == b.get("id"))
@@ -150,6 +166,7 @@ impl LogsPanel {
                         let value = input.read(cx).value().to_string();
                         if panel.query != value {
                             panel.query = value;
+                            panel.table.update(cx, |table, _| table.first_page());
                             panel.sync_table(cx);
                             cx.notify();
                         }
@@ -163,7 +180,8 @@ impl LogsPanel {
             group_id,
             group_name,
             types: Vec::new(),
-            rows: Vec::new(),
+            rows: Rc::default(),
+            shown: 0,
             loading: false,
             error: String::new(),
             request: 0,
@@ -171,6 +189,7 @@ impl LogsPanel {
             types_loaded: false,
             loaded: None,
             reload: 0,
+            quiet: false,
             selected_types: Vec::new(),
             date_from: String::new(),
             date_to: String::new(),
@@ -190,12 +209,12 @@ impl LogsPanel {
 
     // ----------------------------------------------------------- Columns
 
-    fn columns(session: &Entity<Session>, cx: &App) -> Vec<Column<Value>> {
+    fn columns(session: &Entity<Session>) -> Vec<Column<Value>> {
         let session = session.clone();
         vec![
             Column::new(
                 "created",
-                t("dialog.group_member_moderation.created_at", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.created_at"),
                 180.,
                 |r: &Value| SharedString::from(field(r, "created_at").to_string()),
             )
@@ -228,7 +247,7 @@ impl LogsPanel {
             }),
             Column::new(
                 "type",
-                t("dialog.group_member_moderation.type", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.type"),
                 190.,
                 |r: &Value| SharedString::from(field(r, "eventType").to_string()),
             )
@@ -247,7 +266,7 @@ impl LogsPanel {
             }),
             Column::new(
                 "actor",
-                t("dialog.group_member_moderation.display_name", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.display_name"),
                 180.,
                 |r: &Value| {
                     let name = r
@@ -289,7 +308,7 @@ impl LogsPanel {
             }),
             Column::new(
                 "description",
-                t("dialog.group_member_moderation.description", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.description"),
                 320.,
                 |r: &Value| SharedString::from(field(r, "description").to_string()),
             )
@@ -322,7 +341,7 @@ impl LogsPanel {
             }),
             Column::new(
                 "data",
-                t("dialog.group_member_moderation.data", cx),
+                ColumnLabel::Key("dialog.group_member_moderation.data"),
                 320.,
                 |r: &Value| SharedString::from(format_log_data(r.get("data"))),
             )
@@ -373,6 +392,7 @@ impl LogsPanel {
             .into_iter()
             .cloned()
             .collect();
+        self.shown = rows.len();
         self.table.update(cx, |table, _| table.set_rows(rows));
     }
 
@@ -382,6 +402,7 @@ impl LogsPanel {
         if !self.active || self.group_id.is_empty() {
             return;
         }
+        let quiet = std::mem::take(&mut self.quiet);
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -407,6 +428,11 @@ impl LogsPanel {
             .detach();
         }
         let filters = self.filters();
+        // Only the reload token moved: the rows shown are still right.
+        let reloading = self
+            .loaded
+            .as_ref()
+            .is_some_and(|(loaded, _)| *loaded == filters);
         let key = (filters.clone(), self.reload);
         if self.loaded.as_ref() == Some(&key) {
             return;
@@ -414,7 +440,8 @@ impl LogsPanel {
         self.loaded = Some(key);
         self.request += 1;
         let request = self.request;
-        self.loading = true;
+        // A filter load still in flight keeps its spinner.
+        self.loading = self.loading || !(quiet && reloading) || self.rows.is_empty();
         self.error.clear();
         let group_id = self.group_id.clone();
         cx.spawn(async move |this, cx| {
@@ -428,7 +455,8 @@ impl LogsPanel {
                 }
                 panel.loading = false;
                 match result {
-                    Ok(rows) => panel.rows = rows,
+                    Ok(rows) => panel.rows = Rc::new(rows),
+                    Err(_) if reloading && !panel.rows.is_empty() => {}
                     Err(message) => {
                         panel.error = if message.is_empty() {
                             t_with(
@@ -443,7 +471,7 @@ impl LogsPanel {
                         } else {
                             message
                         };
-                        panel.rows.clear();
+                        panel.rows = Rc::default();
                     }
                 }
                 panel.sync_table(cx);
@@ -496,10 +524,26 @@ impl LogsPanel {
         .detach();
     }
 
+    /// The group's staff roles changed.
+    pub fn set_staff(&mut self, role_ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.staff_role_ids != role_ids {
+            self.staff_role_ids = role_ids;
+            if self.active {
+                self.load_moderators(cx);
+            }
+        }
+    }
+
     /// The reload token: refetch with the same filters.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload += 1;
         self.ensure_loaded(cx);
+    }
+
+    /// [`Self::reload`] without the spinner over rows already shown.
+    pub fn reload_quietly(&mut self, cx: &mut Context<Self>) {
+        self.quiet = true;
+        self.reload(cx);
     }
 
     /// `setLogsTargetUser`.
@@ -594,10 +638,7 @@ impl LogsPanel {
 
     fn open_export(&self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.rows.clone();
-        let dialog = cx.new(|_| ExportDialog {
-            rows,
-            selected: EXPORT_COLUMNS.iter().map(|c| c.key.to_string()).collect(),
-        });
+        let dialog = cx.new(|_| ExportDialog::new(rows));
         host::open(
             EXPORT_DIALOG,
             dialog,
@@ -640,7 +681,7 @@ impl LogsPanel {
                     .icon("download")
                     .disabled(no_rows)
                     .on_click(move |_, _, cx| {
-                        save_json(file.clone(), Value::Array(rows_for_json.clone()), cx);
+                        save_json(file.clone(), Value::Array(rows_for_json.to_vec()), cx);
                     }),
             )
             .child(
@@ -689,11 +730,7 @@ impl LogsPanel {
                     .text_size(px(text::SM))
                     .text_color(theme(cx).palette().get("muted-foreground"))
                     .font_features(text_features(&["tnum"]))
-                    .child(format!(
-                        "{}/{}",
-                        filter_logs(&self.rows, &self.query).len(),
-                        self.rows.len()
-                    )),
+                    .child(format!("{}/{}", self.shown, self.rows.len())),
             );
         let right = div()
             .flex()
@@ -845,20 +882,50 @@ fn short_name(name: &str) -> String {
 
 /// `GroupModerationLogsExportDialog`.
 struct ExportDialog {
-    rows: Vec<Value>,
+    rows: Rc<Vec<Value>>,
     selected: Vec<String>,
+    /// The CSV of `rows` in `selected`, built when the columns change.
+    content: Rc<String>,
+    preview: SharedString,
 }
 
 impl ExportDialog {
-    fn content(&self) -> String {
-        build_audit_log_csv(&self.rows, &self.selected)
+    fn new(rows: Rc<Vec<Value>>) -> Self {
+        let mut dialog = Self {
+            rows,
+            selected: EXPORT_COLUMNS.iter().map(|c| c.key.to_string()).collect(),
+            content: Rc::default(),
+            preview: SharedString::default(),
+        };
+        dialog.rebuild();
+        dialog
     }
+
+    fn rebuild(&mut self) {
+        let content = build_audit_log_csv(&self.rows, &self.selected);
+        self.preview = preview_of(&content).into();
+        self.content = Rc::new(content);
+    }
+}
+
+/// The text of a long export is cut for the preview only.
+fn preview_of(content: &str) -> String {
+    const PREVIEW_LINES: usize = 200;
+    let mut lines = content.lines();
+    let mut preview = lines
+        .by_ref()
+        .take(PREVIEW_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if lines.next().is_some() {
+        preview.push_str("\n…");
+    }
+    preview
 }
 
 impl Render for ExportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
-        let content = self.content();
         let mut columns = div().flex().flex_col().gap(px(8.));
         for column in EXPORT_COLUMNS {
             let page = cx.weak_entity();
@@ -885,6 +952,7 @@ impl Render for ExportDialog {
                                     EXPORT_COLUMNS.iter().position(|c| c.key == k).unwrap_or(0)
                                 };
                                 d.selected.sort_by_key(order);
+                                d.rebuild();
                                 cx.notify();
                             });
                         }),
@@ -892,18 +960,7 @@ impl Render for ExportDialog {
                     .child(t(column.label_key, cx)),
             );
         }
-        // The text of a long export is cut for the preview only.
-        const PREVIEW_LINES: usize = 200;
-        let lines = content.lines().count();
-        let mut preview: String = content
-            .lines()
-            .take(PREVIEW_LINES)
-            .collect::<Vec<_>>()
-            .join("\n");
-        if lines > PREVIEW_LINES {
-            preview.push_str("\n…");
-        }
-        let copy_content = content.clone();
+        let copy_content = self.content.clone();
         div()
             .flex()
             .flex_col()
@@ -926,7 +983,7 @@ impl Render for ExportDialog {
                     .p(px(8.))
                     .font_family("Consolas")
                     .text_size(px(text::XS))
-                    .child(SharedString::from(preview)),
+                    .child(self.preview.clone()),
             )
             .child(
                 div().flex().child(
@@ -934,7 +991,7 @@ impl Render for ExportDialog {
                         .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
                         .icon("copy")
-                        .disabled(content.is_empty())
+                        .disabled(self.content.is_empty())
                         .on_click(move |_, _, cx| {
                             copy_text(
                                 &copy_content,
@@ -944,5 +1001,19 @@ impl Render for ExportDialog {
                         }),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_long_export_preview_is_cut() {
+        assert_eq!(preview_of("a\nb"), "a\nb");
+        let long = vec!["x"; 201].join("\n");
+        let preview = preview_of(&long);
+        assert_eq!(preview.lines().count(), 201);
+        assert!(preview.ends_with("x\n\u{2026}"));
     }
 }

@@ -696,22 +696,24 @@ pub fn game_log_query(
             if user_ids.is_empty() && display_names.is_empty() {
                 return Ok(GameLogQueryOutput::AllUserStats(Vec::new()));
             }
-            let mut db_params = scoped_param_map(owner_id);
-            let mut clauses = Vec::new();
-            let user_placeholders = add_list_params(&mut db_params, &user_ids, "stat_user_id");
-            if !user_placeholders.is_empty() {
-                clauses.push(format!("g.user_id IN ({})", user_placeholders.join(", ")));
-            }
-            let name_placeholders =
-                add_list_params(&mut db_params, &display_names, "stat_display_name");
-            if !name_placeholders.is_empty() {
-                clauses.push(format!(
-                    "((g.user_id IS NULL OR g.user_id = '') AND g.display_name IN ({}))",
-                    name_placeholders.join(", ")
-                ));
-            }
-            Ok(GameLogQueryOutput::AllUserStats(
-                db.execute(
+            // Two reads, as no row answers to both: joined by an OR they would
+            // scan the whole table instead of using its indexes.
+            let mut stats = Vec::new();
+            for (values, prefix, column, unless_identified) in [
+                (&user_ids, "stat_user_id", "g.user_id", ""),
+                (
+                    &display_names,
+                    "stat_display_name",
+                    "g.display_name",
+                    "AND (g.user_id IS NULL OR g.user_id = '')",
+                ),
+            ] {
+                if values.is_empty() {
+                    continue;
+                }
+                let mut db_params = scoped_param_map(owner_id);
+                let placeholders = add_list_params(&mut db_params, values, prefix).join(", ");
+                let rows = db.execute(
                     &format!(
                         "SELECT
                                 g.created_at,
@@ -724,26 +726,25 @@ pub fn game_log_query(
                                 gamelog_join_leave g
                             WHERE
                                 g.owner_id IN (0, @owner_id)
-                                AND ({})
+                                AND {column} IN ({placeholders})
+                                {unless_identified}
                             GROUP BY
                                 g.user_id,
                                 g.display_name
                             ORDER BY
-                                g.user_id DESC",
-                        clauses.join("\n                OR ")
+                                g.user_id DESC"
                     ),
                     &db_params,
-                )?
-                .into_iter()
-                .map(|row| GameLogAllUserStatsOutput {
+                )?;
+                stats.extend(rows.into_iter().map(|row| GameLogAllUserStatsOutput {
                     last_seen: row_string(&row, 0),
                     user_id: row_string(&row, 1),
                     time_spent: row_i64(&row, 2),
                     join_count: row_i64(&row, 3),
                     display_name: row_string(&row, 4),
-                })
-                .collect(),
-            ))
+                }));
+            }
+            Ok(GameLogQueryOutput::AllUserStats(stats))
         }
         GameLogQuery::LastDate {} => {
             let mut dates = Vec::new();

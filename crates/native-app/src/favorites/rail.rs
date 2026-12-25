@@ -39,7 +39,6 @@ impl FavoritesPage {
             .child(self.rail_section(
                 Source::Remote,
                 config.remote_section_title,
-                "cloud",
                 self.view.remote_groups.clone(),
                 remote_loading,
                 cx,
@@ -47,7 +46,6 @@ impl FavoritesPage {
             .child(self.rail_section(
                 Source::Local,
                 config.local_section_title,
-                "hard-drive",
                 self.view.local_groups.clone(),
                 self.refreshing,
                 cx,
@@ -56,7 +54,6 @@ impl FavoritesPage {
             rail = rail.child(self.rail_section(
                 Source::History,
                 t("view.favorite.avatars.local_history", cx).to_string(),
-                "history",
                 self.view.history_groups.clone(),
                 self.history_loading,
                 cx,
@@ -69,7 +66,6 @@ impl FavoritesPage {
         &mut self,
         source: Source,
         title: String,
-        glyph: &'static str,
         groups: Vec<GroupView>,
         loading: bool,
         cx: &mut Context<Self>,
@@ -77,16 +73,19 @@ impl FavoritesPage {
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let name = source.key();
-        let (empty_title, empty_description) = match source {
+        let (glyph, empty_title, empty_description) = match source {
             Source::Remote => (
+                "cloud",
                 "empty_state.favorite_remote_groups_title",
                 "empty_state.favorite_remote_groups_description",
             ),
             Source::Local => (
+                "hard-drive",
                 "empty_state.favorite_local_groups_title",
                 "empty_state.favorite_local_groups_description",
             ),
             Source::History => (
+                "history",
                 "empty_state.avatar_history_title",
                 "empty_state.avatar_history_description",
             ),
@@ -309,7 +308,9 @@ impl FavoritesPage {
                     .child(count),
             );
 
-        let menu = self.group_menu(group, cx);
+        let menu_id: SharedString =
+            format!("favorites-group-menu-{}-{}", group.source.key(), group.key).into();
+        let menu = self.group_menu(group, &menu_id, cx);
         div()
             .group(hover_group.clone())
             .flex()
@@ -333,7 +334,39 @@ impl FavoritesPage {
     }
 
     /// `GroupMenu`.
-    fn group_menu(&self, group: &GroupView, cx: &mut Context<Self>) -> AnyElement {
+    fn group_menu(
+        &self,
+        group: &GroupView,
+        id: &SharedString,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let button = Button::new(
+            format!(
+                "favorites-group-menu-button-{}-{}",
+                group.source.key(),
+                group.key
+            ),
+            "",
+        )
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::IconXs)
+        .icon("ellipsis")
+        .title(t("common.actions.configure", cx));
+        let (page, target) = (cx.weak_entity(), group.clone());
+        DropdownMenu::deferred(id.clone(), button, move |_, cx| {
+            page.update(cx, |page, cx| page.group_menu_entries(&target, cx))
+                .unwrap_or_default()
+        })
+        .align(Align::Start)
+        .width(if group.source == Source::Remote {
+            208.
+        } else {
+            192.
+        })
+        .into_any_element()
+    }
+
+    fn group_menu_entries(&self, group: &GroupView, cx: &mut Context<Self>) -> Vec<MenuEntry> {
         let share = self.kind == Kind::World && group.source != Source::History;
         let mut entries: Vec<MenuEntry> = Vec::new();
         let target = group.clone();
@@ -415,28 +448,6 @@ impl FavoritesPage {
                 );
             }
         }
-        DropdownMenu::new(
-            format!("favorites-group-menu-{}-{}", group.source.key(), group.key),
-            Button::new(
-                format!(
-                    "favorites-group-menu-button-{}-{}",
-                    group.source.key(),
-                    group.key
-                ),
-                "",
-            )
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconXs)
-            .icon("ellipsis")
-            .title(t("common.actions.configure", cx)),
-        )
-        .align(Align::Start)
-        .width(if group.source == Source::Remote {
-            208.
-        } else {
-            192.
-        })
-        .entries(entries)
-        .into_any_element()
+        entries
     }
 }

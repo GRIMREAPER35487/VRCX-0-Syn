@@ -29,6 +29,7 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 use super::{fetch_group, response_json, s, Collection, GroupDialog, DIALOG_ID};
 use crate::entity::actions::{copy_text, error_text, toast};
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
+use crate::revisions::Topic;
 
 type Host = Arc<DesktopRuntimeHostState>;
 
@@ -76,7 +77,7 @@ fn run_here<T, F, Fut>(
     F: FnOnce(Host) -> Fut + Send + 'static,
     Fut: Future<Output = T> + Send + 'static,
 {
-    this.update(cx, |d, cx| d.run(cx, f, done));
+    this.update(cx, |d, cx| d.run_change(cx, f, done));
 }
 
 /// A group request's response body, or its failure.
@@ -91,6 +92,9 @@ fn group_json<E: ToString>(response: Result<VrchatResponse, E>) -> Result<Value,
 struct Then {
     /// `bumpMyGroupsRevision()`: My Groups reloads when next drawn.
     bump_my_groups: bool,
+    /// How the mutation's reply changes the shown group when the refresh
+    /// yields none.
+    reply: Reply,
     /// Runs with whether the action went through (after the dialog's own
     /// update, so it may update other entities and windows).
     done: Option<Box<dyn FnOnce(bool, &mut App)>>,
@@ -100,7 +104,54 @@ impl Then {
     fn bump() -> Self {
         Self {
             bump_my_groups: true,
-            done: None,
+            ..Self::default()
+        }
+    }
+}
+
+/// What a mutation's reply is, for a group that could not be read again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Reply {
+    /// Nothing of the group: it stays as shown.
+    #[default]
+    Other,
+    /// Your new member record (`join`).
+    Joined,
+    /// An acknowledgement of leaving.
+    Left,
+    /// The changed group (`update`).
+    Group,
+}
+
+/// Puts what `reply` says about the change onto the shown `group`, which
+/// keeps everything the reply doesn't name.
+fn apply_reply(group: &mut Value, kind: Reply, reply: &Value) {
+    let Some(group) = group.as_object_mut() else {
+        return;
+    };
+    match kind {
+        Reply::Other => {}
+        Reply::Joined => {
+            let status = s(Some(reply), "membershipStatus");
+            if !status.is_empty() {
+                group.insert("membershipStatus".into(), status.into());
+                group.insert("myMember".into(), reply.clone());
+            }
+        }
+        Reply::Left => {
+            group.remove("myMember");
+            group.insert("membershipStatus".into(), "inactive".into());
+        }
+        Reply::Group => {
+            let Some(reply) = reply.as_object() else {
+                return;
+            };
+            // Derived from the name and short code, so derived again.
+            if reply.contains_key("name") {
+                group.remove("displayName");
+            }
+            group.extend(reply.iter().map(|(k, v)| (k.clone(), v.clone())));
+            vrcx_0_core::entity_profile::shape_group_profile(group);
         }
     }
 }
@@ -108,8 +159,9 @@ impl Then {
 /// The shared tail of the web's actions: `call` (the mutation), then
 /// `refreshGroupProfile()` (a forced profile fetch), then the success
 /// toast. A failing refresh is an error when `refresh_required` (every
-/// action but join and leave), else the mutation's response body becomes
-/// the group (`commitGroupSnapshot`). The caller has set `actionStatus`.
+/// action but join, leave and the profile update), else the shown group takes
+/// what the mutation's reply says ([`Reply`]). The caller has set
+/// `actionStatus`.
 fn perform<F, Fut>(
     this: &Entity<GroupDialog>,
     fail_key: &'static str,
@@ -174,6 +226,17 @@ fn perform_then<F, Fut>(
                         break 'run false;
                     }
                 };
+                // The change went through whatever the refresh says.
+                if then.bump_my_groups {
+                    let me = d.current_user_id(cx);
+                    crate::revisions::note_members(&d.group_id, [me]);
+                }
+                d.announce(cx);
+                d.group_request += 1;
+                if then.bump_my_groups {
+                    crate::my_groups::notify_changed();
+                }
+                d.reload_tabs(cx);
                 match refreshed {
                     Some(Ok(group)) if group.is_object() => d.group = Some(group),
                     Some(Err(e)) if refresh_required => {
@@ -182,16 +245,13 @@ fn perform_then<F, Fut>(
                         break 'run false;
                     }
                     _ => {
-                        if let Value::Object(mut object) = json.clone() {
-                            vrcx_0_core::entity_profile::shape_group_profile(&mut object);
-                            d.group = Some(Value::Object(object));
+                        if let Some(group) = d.group.as_mut() {
+                            apply_reply(group, then.reply, &json);
                         }
                     }
                 }
                 d.note_group(cx);
-                if then.bump_my_groups {
-                    crate::my_groups::notify_changed();
-                }
+                super::members_tab::sync_staff(d, cx);
                 let text = success(&json, cx);
                 toast(ToastKind::Success, text, cx);
                 true
@@ -221,8 +281,12 @@ pub(super) fn refresh(this: &Entity<GroupDialog>, cx: &mut App) {
             }
             match result {
                 Ok(group) if group.is_object() => {
+                    d.group_request += 1;
                     d.group = Some(group);
+                    d.load = super::Load::Ready;
                     d.note_group(cx);
+                    super::members_tab::sync_staff(d, cx);
+                    d.retry_posts();
                     toast(
                         ToastKind::Success,
                         t("dialog.group.success.group_refreshed", cx),
@@ -253,7 +317,10 @@ pub(super) fn join(this: &Entity<GroupDialog>, cx: &mut App) {
         this,
         "dialog.group.toast.failed_to_join_group",
         false,
-        Then::bump(),
+        Then {
+            reply: Reply::Joined,
+            ..Then::bump()
+        },
         |json, cx| {
             let next = s(Some(json), "membershipStatus").to_lowercase();
             if next == "requested" {
@@ -297,7 +364,10 @@ pub(super) fn leave(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut Ap
                 &this,
                 "dialog.group.toast.failed_to_leave_group",
                 false,
-                Then::bump(),
+                Then {
+                    reply: Reply::Left,
+                    ..Then::bump()
+                },
                 |_, cx| t("dialog.group.label.group_left", cx).to_string(),
                 move |h| async move {
                     group_json(h.groups().leave(VrchatGroupIdInput { group_id: id }).await)
@@ -347,13 +417,22 @@ pub(super) fn delete(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut A
                     finish(d, cx);
                     match result {
                         Ok(()) => {
+                            d.announce(cx);
                             crate::my_groups::notify_changed();
+                            let deleted = d.group_id.clone();
                             toast(
                                 ToastKind::Success,
                                 t("dialog.group.toast.group_deleted", cx),
                                 cx,
                             );
                             cx.defer(move |cx| {
+                                // Not a dialog opened for another group since.
+                                if cx
+                                    .try_global::<super::ActiveGroup>()
+                                    .is_some_and(|active| active.0 != deleted)
+                                {
+                                    return;
+                                }
                                 let _ = cx.update_window(handle, |_, window, cx| {
                                     super::super::host::close(DIALOG_ID, window, cx)
                                 });
@@ -623,12 +702,15 @@ pub(super) fn invite(this: &Entity<GroupDialog>, window: &mut Window, cx: &mut A
                     )
                     .map(|_| ())
                 },
-                |_, result: Result<(), String>, cx| match result {
-                    Ok(()) => toast(
-                        ToastKind::Success,
-                        t("dialog.group.success.group_invite_sent", cx),
-                        cx,
-                    ),
+                |d, result: Result<(), String>, cx| match result {
+                    Ok(()) => {
+                        d.announce(cx);
+                        toast(
+                            ToastKind::Success,
+                            t("dialog.group.success.group_invite_sent", cx),
+                            cx,
+                        );
+                    }
                     Err(e) => {
                         let text =
                             error_text(&e, "dialog.group.toast.failed_to_send_group_invite", cx);
@@ -681,6 +763,7 @@ pub(super) fn update_profile(
         false,
         Then {
             bump_my_groups: true,
+            reply: Reply::Group,
             done: Some(Box::new(done)),
         },
         |_, cx| t("dialog.group.toast.group_profile_updated", cx).to_string(),
@@ -760,7 +843,11 @@ where
             d.saved_busy = false;
             match result {
                 // `window.dispatchEvent(SAVED_GROUP_FAVORITES_CHANGED_EVENT)`.
-                Ok(()) => crate::saved_groups::notify_changed(),
+                Ok(()) => {
+                    crate::saved_groups::notify_changed();
+                    crate::revisions::bump(Topic::SavedGroups, cx);
+                    d.saved_seen.mark();
+                }
                 Err(e) => toast(ToastKind::Error, e, cx),
             }
             load_saved(d, cx);
@@ -854,4 +941,39 @@ pub(super) fn create_and_add(this: &Entity<GroupDialog>, window: &mut Window, cx
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_reply_changes_only_what_it_names() {
+        let shown = json!({ "id": "grp_a", "name": "Old", "displayName": "Old", "roles": [{ "id": "grol_a" }] });
+        let mut group = shown.clone();
+        apply_reply(
+            &mut group,
+            Reply::Joined,
+            &json!({ "userId": "usr_a", "membershipStatus": "member" }),
+        );
+        assert_eq!(group["name"], "Old");
+        assert_eq!(group["membershipStatus"], "member");
+        assert_eq!(group["myMember"]["userId"], "usr_a");
+
+        apply_reply(&mut group, Reply::Left, &json!({ "success": true }));
+        assert_eq!(group["membershipStatus"], "inactive");
+        assert!(group.get("myMember").is_none());
+        assert_eq!(group["roles"][0]["id"], "grol_a");
+
+        let mut group = shown.clone();
+        apply_reply(&mut group, Reply::Group, &json!({ "name": "New" }));
+        assert_eq!(group["name"], "New");
+        assert_eq!(group["displayName"], "New");
+        assert_eq!(group["roles"][0]["id"], "grol_a");
+
+        let mut group = shown.clone();
+        apply_reply(&mut group, Reply::Other, &json!({ "name": "" }));
+        assert_eq!(group, shown);
+    }
 }

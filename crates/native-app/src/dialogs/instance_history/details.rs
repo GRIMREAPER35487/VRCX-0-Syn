@@ -18,7 +18,7 @@ use vrcx_0_native_kit::components::{
     alert, avatar_group_count, icon, spinner_sized, AlertVariant, AvatarGroup, AvatarSize, Button,
     ButtonSize, ButtonVariant,
 };
-use vrcx_0_native_kit::data_table::{Column, DataTable, DataTableState};
+use vrcx_0_native_kit::data_table::{Column, ColumnLabel, DataTable, DataTableState};
 use vrcx_0_native_kit::dates::{
     format_clock, format_compact_date_time, format_date_filter_or_fallback, DateFilter,
 };
@@ -83,7 +83,7 @@ impl DetailsPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let start = row.created_ms();
-        let columns = player_columns(&session, start, cx);
+        let columns = player_columns(&session, start);
         let table = cx.new(|_| DataTableState::new(columns, Vec::new()));
         let observe = cx.observe(&session, |_, _, cx| cx.notify());
         let mut panel = Self {
@@ -105,6 +105,17 @@ impl DetailsPanel {
         panel.load(cx);
         panel.load_avatar_segments(cx);
         panel
+    }
+
+    /// The visit the panel shows.
+    pub fn row(&self) -> &InstanceRow {
+        &self.row
+    }
+
+    /// Reads the visit's players and avatars again, keeping the shown ones.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load(cx);
+        self.load_avatar_segments(cx);
     }
 
     pub fn set_max_height(&mut self, height: f32) {
@@ -163,6 +174,8 @@ impl DetailsPanel {
                         };
                         s.status = Status::Ready;
                     }
+                    // A reload that failed leaves the players as they were.
+                    Err(_) if s.status == Status::Ready => {}
                     Err(error) => {
                         s.players.clear();
                         s.details.clear();
@@ -705,11 +718,7 @@ fn player_timestamp(ms: f64, instance_start: f64, session: &Session) -> String {
 }
 
 /// `usePreviousInstancePlayerColumns`.
-fn player_columns(
-    session: &Entity<Session>,
-    instance_start: f64,
-    cx: &App,
-) -> Vec<Column<PlayerRow>> {
+fn player_columns(session: &Entity<Session>, instance_start: f64) -> Vec<Column<PlayerRow>> {
     let numeric = |text: String| {
         div()
             .w_full()
@@ -723,7 +732,7 @@ fn player_columns(
     vec![
         Column::new(
             "displayName",
-            t("table.previous_instances.display_name", cx),
+            ColumnLabel::Key("table.previous_instances.display_name"),
             220.,
             |r: &PlayerRow| SharedString::from(r.shown_name.clone()),
         )
@@ -734,7 +743,7 @@ fn player_columns(
         .cell(|r, _, _, cx| player_name_cell(r, cx)),
         Column::new(
             "visits",
-            t("dialog.world.info.visits", cx),
+            ColumnLabel::Key("dialog.world.info.visits"),
             80.,
             |r: &PlayerRow| SharedString::from(visits_text(r)),
         )
@@ -744,7 +753,7 @@ fn player_columns(
         .cell(move |r, _, _, _| numeric(visits_text(r))),
         Column::new(
             "joined",
-            t("table.previous_instances.joined", cx),
+            ColumnLabel::Key("table.previous_instances.joined"),
             128.,
             |r: &PlayerRow| SharedString::from(r.join_ms().to_string()),
         )
@@ -763,7 +772,7 @@ fn player_columns(
         }),
         Column::new(
             "left",
-            t("table.previous_instances.left", cx),
+            ColumnLabel::Key("table.previous_instances.left"),
             128.,
             |r: &PlayerRow| SharedString::from(r.leave_ms().to_string()),
         )
@@ -782,7 +791,7 @@ fn player_columns(
         }),
         Column::new(
             "time",
-            t("table.previous_instances.time", cx),
+            ColumnLabel::Key("table.previous_instances.time"),
             112.,
             |r: &PlayerRow| SharedString::from(stay_text(r)),
         )

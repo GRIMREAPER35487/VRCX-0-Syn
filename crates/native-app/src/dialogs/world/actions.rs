@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use gpui::{App, AppContext as _, Context, Entity, Window};
+use gpui::{App, AppContext as _, Context, Entity, WeakEntity, Window};
 use serde_json::{json, Value};
 use vrcx_0_contracts::vrchat_requests::WorldRatingValue;
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -131,37 +131,83 @@ fn run_here<T, F, Fut>(
     this.update(cx, |d, cx| d.run(cx, f, done));
 }
 
+/// [`run_here`] for a change: `done` runs in the app, so its announcement and
+/// toast happen even if the dialog was closed meanwhile; it reaches the
+/// dialog through the weak handle.
+fn run_change<T, F, Fut>(
+    this: &Entity<WorldDialog>,
+    f: F,
+    done: impl FnOnce(Result<T, String>, &WeakEntity<WorldDialog>, &mut App) + 'static,
+    cx: &mut App,
+) where
+    T: Send + 'static,
+    F: FnOnce(std::sync::Arc<vrcx_0_runtime_host_desktop::DesktopRuntimeHostState>) -> Fut
+        + Send
+        + 'static,
+    Fut: std::future::Future<Output = Result<T, String>> + Send + 'static,
+{
+    let backend = this.read(cx).session.read(cx).backend.clone();
+    let weak = this.downgrade();
+    cx.spawn(async move |cx| {
+        let result = match backend {
+            Some(backend) => backend
+                .call_async(f)
+                .await
+                .unwrap_or_else(|| Err("runtime stopped".into())),
+            None => Err("not signed in".into()),
+        };
+        cx.update(|cx| done(result, &weak, cx));
+    })
+    .detach();
+}
+
 /// `refreshWorldProfile`.
 pub(super) fn refresh(this: &Entity<WorldDialog>, cx: &mut App) {
     if this.read(cx).world.is_none() || !begin(this, "refresh", cx) {
         return;
     }
     let id = this.read(cx).profile_id.clone();
-    let wanted = id.clone();
-    run_here(
+    run_change(
         this,
-        move |h| super::fetch_world(h, id, true),
-        move |d, result, cx| {
-            finish(d, cx);
-            if d.profile_id != wanted {
-                return;
+        move |h| async move {
+            let world = super::fetch_world(h.clone(), id, true).await?;
+            // The favorites draw their own copy of the card.
+            if world.is_object() {
+                h.refresh_favorite_world_card(&world).await;
             }
-            match result {
+            Ok(world)
+        },
+        |result: Result<Value, String>, this, cx| {
+            let world = match result {
                 Ok(world) if world.is_object() => {
-                    d.world = Some(world);
-                    d.after_world(cx);
+                    revisions::bump(Topic::Worlds, cx);
                     toast(
                         ToastKind::Success,
                         t("dialog.world.success.world_refreshed", cx),
                         cx,
                     );
+                    Some(world)
                 }
-                Ok(_) => {}
+                Ok(_) => None,
                 Err(e) => {
                     let text = error_text(&e, "dialog.world.toast.failed_to_refresh_world", cx);
                     toast(ToastKind::Error, text, cx);
+                    None
                 }
-            }
+            };
+            let _ = this.update(cx, |d, cx| {
+                finish(d, cx);
+                let Some(world) = world else {
+                    return;
+                };
+                d.world = Some(world);
+                d.detail.clear();
+                d.after_world(cx);
+                let menu = d.favorite.clone();
+                sync_favorite_menu(&menu, &d.profile_id, d.world.as_ref(), cx);
+                // Already fresh here.
+                d.worlds_seen.mark();
+            });
         },
         cx,
     );
@@ -364,40 +410,47 @@ pub(super) fn delete_cache(this: &Entity<WorldDialog>, cx: &mut App) {
         return;
     }
     let wanted = this.read(cx).profile_id.clone();
-    run_here(
+    run_change(
         this,
         move |_| async move {
             let args = asset_args(&world).ok_or_else(String::new)?;
             vrcx_0_host_desktop::asset_bundle_cache::delete_cache(&args.0, args.1, &args.2, args.3);
             Ok::<Cache, String>(read_cache(&world))
         },
-        move |d, result, cx| {
-            if d.action_status == "cache" {
-                finish(d, cx);
-            }
-            if d.profile_id != wanted {
-                return;
-            }
-            match result {
+        move |result, this, cx| {
+            let cache = match result {
                 Ok(cache) => {
-                    d.cache = cache;
                     toast(
                         ToastKind::Success,
                         t("dialog.world.success.world_cache_deleted", cx),
                         cx,
                     );
+                    Some(cache)
                 }
-                Err(e) if e.is_empty() => toast(
-                    ToastKind::Error,
-                    t("dialog.world.error.world_cache_location_unavailable", cx),
-                    cx,
-                ),
+                Err(e) if e.is_empty() => {
+                    toast(
+                        ToastKind::Error,
+                        t("dialog.world.error.world_cache_location_unavailable", cx),
+                        cx,
+                    );
+                    None
+                }
                 Err(e) => {
                     let text =
                         error_text(&e, "dialog.world.toast.failed_to_delete_world_cache", cx);
                     toast(ToastKind::Error, text, cx);
+                    None
                 }
-            }
+            };
+            let _ = this.update(cx, |d, cx| {
+                if d.action_status == "cache" {
+                    finish(d, cx);
+                }
+                if let Some(cache) = cache.filter(|_| d.profile_id == wanted) {
+                    d.cache = cache;
+                    cx.notify();
+                }
+            });
         },
         cx,
     );
@@ -443,8 +496,7 @@ pub(super) fn publish(this: &Entity<WorldDialog>, next: bool, window: &mut Windo
             if !ok || !begin(&this, "publish-world", cx) {
                 return;
             }
-            let wanted = world_id.clone();
-            run_here(
+            run_change(
                 &this,
                 move |h| async move {
                     let response = if next {
@@ -457,17 +509,9 @@ pub(super) fn publish(this: &Entity<WorldDialog>, next: bool, window: &mut Windo
                     h.refresh_favorite_world_card(&world).await;
                     Ok(world)
                 },
-                move |d, result: Result<Value, String>, cx| {
-                    finish(d, cx);
-                    if d.world_id() != wanted {
-                        return;
-                    }
-                    match result {
-                        Ok(mut json) => {
-                            if let Some(object) = json.as_object_mut() {
-                                vrcx_0_core::entity_profile::shape_world_profile(object);
-                                d.world = Some(json);
-                            }
+                move |result: Result<Value, String>, this, cx| {
+                    let world = match result {
+                        Ok(json) => {
                             revisions::bump(Topic::Worlds, cx);
                             toast(
                                 ToastKind::Success,
@@ -481,6 +525,7 @@ pub(super) fn publish(this: &Entity<WorldDialog>, next: bool, window: &mut Windo
                                 ),
                                 cx,
                             );
+                            Some(json)
                         }
                         Err(e) => {
                             let text = error_text(
@@ -489,8 +534,16 @@ pub(super) fn publish(this: &Entity<WorldDialog>, next: bool, window: &mut Windo
                                 cx,
                             );
                             toast(ToastKind::Error, text, cx);
+                            None
                         }
-                    }
+                    };
+                    let _ = this.update(cx, |d, cx| {
+                        finish(d, cx);
+                        if let Some(Value::Object(mut object)) = world {
+                            vrcx_0_core::entity_profile::shape_world_profile(&mut object);
+                            d.world = Some(Value::Object(object));
+                        }
+                    });
                 },
                 cx,
             );
@@ -523,8 +576,7 @@ pub(super) fn delete_persistent(this: &Entity<WorldDialog>, window: &mut Window,
             if !ok || !begin(&this, "persistent-data", cx) {
                 return;
             }
-            let wanted = world_id.clone();
-            run_here(
+            run_change(
                 &this,
                 move |h| async move {
                     let response = h
@@ -534,17 +586,10 @@ pub(super) fn delete_persistent(this: &Entity<WorldDialog>, window: &mut Window,
                         .map_err(|e| e.to_string())?;
                     response_json(&response, "VRChat world request failed").map(|_| ())
                 },
-                move |d, result: Result<(), String>, cx| {
-                    finish(d, cx);
-                    if d.world_id() != wanted {
-                        return;
-                    }
+                move |result: Result<(), String>, this, cx| {
+                    let deleted = result.is_ok();
                     match result {
                         Ok(()) => {
-                            if let Some(world) = d.world.as_mut().and_then(Value::as_object_mut) {
-                                world.insert("hasPersistData".into(), Value::Bool(false));
-                            }
-                            d.has_persist = false;
                             toast(
                                 ToastKind::Success,
                                 t("dialog.world.success.world_persistent_data_deleted", cx),
@@ -560,6 +605,16 @@ pub(super) fn delete_persistent(this: &Entity<WorldDialog>, window: &mut Window,
                             toast(ToastKind::Error, text, cx);
                         }
                     }
+                    let _ = this.update(cx, |d, cx| {
+                        finish(d, cx);
+                        if !deleted {
+                            return;
+                        }
+                        if let Some(world) = d.world.as_mut().and_then(Value::as_object_mut) {
+                            world.insert("hasPersistData".into(), Value::Bool(false));
+                        }
+                        d.has_persist = false;
+                    });
                 },
                 cx,
             );
@@ -592,7 +647,7 @@ pub(super) fn delete_world(this: &Entity<WorldDialog>, window: &mut Window, cx: 
             if !ok || !begin(&this, "delete", cx) {
                 return;
             }
-            run_here(
+            run_change(
                 &this,
                 move |h| async move {
                     let deleted = world_id.clone();
@@ -605,8 +660,8 @@ pub(super) fn delete_world(this: &Entity<WorldDialog>, window: &mut Window, cx: 
                     h.mark_favorite_world_card_deleted(&deleted).await;
                     Ok(())
                 },
-                move |d, result: Result<(), String>, cx| {
-                    finish(d, cx);
+                move |result: Result<(), String>, this, cx| {
+                    let deleted = result.is_ok();
                     match result {
                         Ok(()) => {
                             revisions::bump(Topic::Worlds, cx);
@@ -615,11 +670,6 @@ pub(super) fn delete_world(this: &Entity<WorldDialog>, window: &mut Window, cx: 
                                 t("dialog.world.success.world_deleted", cx),
                                 cx,
                             );
-                            cx.defer(move |cx| {
-                                let _ = cx.update_window(handle, |_, window, cx| {
-                                    super::super::host::close(DIALOG_ID, window, cx)
-                                });
-                            });
                         }
                         Err(e) => {
                             let text =
@@ -627,6 +677,18 @@ pub(super) fn delete_world(this: &Entity<WorldDialog>, window: &mut Window, cx: 
                             toast(ToastKind::Error, text, cx);
                         }
                     }
+                    // Only a dialog still there is closed: another world's
+                    // may be open by now.
+                    let _ = this.update(cx, |d, cx| {
+                        finish(d, cx);
+                        if deleted {
+                            cx.defer(move |cx| {
+                                let _ = cx.update_window(handle, |_, window, cx| {
+                                    super::super::host::close(DIALOG_ID, window, cx)
+                                });
+                            });
+                        }
+                    });
                 },
                 cx,
             );
@@ -654,7 +716,7 @@ pub(super) fn set_rating(this: &Entity<WorldDialog>, value: Option<&'static str>
             WorldRatingValue::Dislike
         }
     });
-    run_here(
+    run_change(
         this,
         move |h| async move {
             let response = h
@@ -664,23 +726,30 @@ pub(super) fn set_rating(this: &Entity<WorldDialog>, value: Option<&'static str>
                 .map_err(|e| e.to_string())?;
             response_json(&response, "VRChat world request failed")
         },
-        |d, result: Result<Value, String>, cx| {
-            d.rating_busy = false;
-            match result {
+        |result: Result<Value, String>, this, cx| {
+            let rating = match result {
                 Ok(json) => {
-                    d.rating = Some(
+                    revisions::bump(Topic::EntityMemos, cx);
+                    Some(
                         json.get("value")
                             .and_then(Value::as_str)
                             .filter(|v| *v == "like" || *v == "dislike")
                             .map(str::to_string),
-                    );
+                    )
                 }
                 Err(e) => {
                     let text = error_text(&e, "dialog.world.toast.failed_to_update_rating", cx);
                     toast(ToastKind::Error, text, cx);
+                    None
                 }
-            }
-            cx.notify();
+            };
+            let _ = this.update(cx, |d, cx| {
+                d.rating_busy = false;
+                if rating.is_some() {
+                    d.rating = rating;
+                }
+                cx.notify();
+            });
         },
         cx,
     );
@@ -711,6 +780,7 @@ pub(super) fn save_memo(this: &Entity<WorldDialog>) -> SaveMemo {
             match result {
                 Ok(memo) => {
                     cx.update(|cx| {
+                        revisions::bump(Topic::EntityMemos, cx);
                         let cleared = memo.is_empty();
                         this.update(cx, |d, cx| {
                             d.memo = memo;

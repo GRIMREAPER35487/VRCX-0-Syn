@@ -13,6 +13,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
+use vrcx_0_application::auth::LoginSessionState;
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant, Expandable};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::{input_state, TextInput};
@@ -72,6 +73,8 @@ struct SelfHeader {
     presets: Vec<Preset>,
     accounts: Vec<Account>,
     loading_accounts: bool,
+    /// The user the accounts were read for.
+    accounts_for: String,
 }
 
 impl SelfHeader {
@@ -83,6 +86,7 @@ impl SelfHeader {
             presets: Vec::new(),
             accounts: Vec::new(),
             loading_accounts: false,
+            accounts_for: String::new(),
         };
         this.refresh_presets(cx);
         this.load_accounts(cx);
@@ -105,6 +109,15 @@ impl SelfHeader {
         .detach();
     }
 
+    /// The right-click menu's rows, read as they are when it opens.
+    fn context_entries(&self, cx: &App) -> Vec<MenuEntry> {
+        let user = &self.session.read(cx).current_user;
+        let Some(me) = current_user(user) else {
+            return Vec::new();
+        };
+        action_entries(&self.session, &me, &status_history(user), &self.presets, cx)
+    }
+
     /// `authRepository.getSavedAuthSnapshot` for the account menu.
     fn load_accounts(&mut self, cx: &mut Context<Self>) {
         if self.loading_accounts {
@@ -114,6 +127,7 @@ impl SelfHeader {
             return;
         };
         self.loading_accounts = true;
+        self.accounts_for = self.session.read(cx).user_id.to_string();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let accounts: Vec<Account> = backend
@@ -431,7 +445,12 @@ fn activate(session: &Entity<Session>, account: &Account, window: &mut Window, c
             })
             .await
             .unwrap_or_else(|| Err(String::new()));
-        if let Err(e) = result {
+        let failure = match result {
+            Ok(LoginSessionState::Failed { reason, .. }) => Some(reason),
+            Ok(_) => None,
+            Err(e) => Some(e),
+        };
+        if let Some(e) = failure {
             cx.update(|cx| {
                 let title = error_text(
                     &e,
@@ -558,6 +577,26 @@ fn account_entries(
     entries
 }
 
+fn presence_value(user: &Value) -> Option<&Value> {
+    user.get("$presence").filter(|v| v.is_object())
+}
+
+/// The signed-in user's record as a friend.
+fn current_user(user: &Value) -> Option<Friend> {
+    Friend::from_record(user, presence_value(user))
+}
+
+/// The ten latest status descriptions.
+fn status_history(user: &Value) -> Vec<String> {
+    user.get("statusHistory")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .take(10)
+        .map(|r| r.as_str().unwrap_or("").to_string())
+        .collect()
+}
+
 /// The name and chevron (`DropdownMenuTrigger`).
 #[derive(IntoElement)]
 struct NameTrigger {
@@ -615,33 +654,32 @@ impl Render for SelfHeader {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
         let session = self.session.clone();
-        let (user, endpoint, show_frame, show_nameplate, name_color) = {
+        // Another sign-in saved an account or changed which one is current.
+        if !self.loading_accounts && self.accounts_for != session.read(cx).user_id.as_ref() {
+            self.edit = None;
+            self.load_accounts(cx);
+        }
+        // The user's record lists every friend: only what is drawn is copied.
+        let (me, history, name_color, has_presence, endpoint, show_frame, show_nameplate) = {
             let s = session.read(cx);
+            let Some(me) = current_user(&s.current_user) else {
+                return div().into_any_element();
+            };
+            let name_color = trust_color(me.trust, &s.preferences);
             (
-                s.current_user.clone(),
+                me,
+                status_history(&s.current_user),
+                name_color,
+                presence_value(&s.current_user).is_some(),
                 s.endpoint.clone(),
                 s.pref_bool("showSidebarAvatarFrame", true),
                 s.pref_bool("showSidebarNameplate", true),
-                s.preferences.clone(),
             )
         };
-        let presence_value = user.get("$presence").filter(|v| v.is_object());
-        let Some(me) = Friend::from_record(&user, presence_value) else {
-            return div().into_any_element();
-        };
-        let name_color = trust_color(me.trust, &name_color);
-        let dot = presence_value.and_then(|_| status_dot(&me.presence, &me.status, &p));
+        let dot = has_presence
+            .then(|| status_dot(&me.presence, &me.status, &p))
+            .flatten();
         let muted = p.get("content-tertiary");
-        let history: Vec<String> = user
-            .get("statusHistory")
-            .and_then(Value::as_array)
-            .map(|rows| {
-                rows.iter()
-                    .take(10)
-                    .map(|r| r.as_str().unwrap_or("").to_string())
-                    .collect()
-            })
-            .unwrap_or_default();
 
         // `resolveFriendRowLocationState` for the current user.
         let presence = &me.presence;
@@ -835,11 +873,16 @@ impl Render for SelfHeader {
             );
         // The menu wrapper takes the body's size, so it needs its own
         // `flex-1` to keep the `…` button at the right edge.
+        let header = cx.weak_entity();
         let body = div().flex().flex_1().min_w(px(0.)).child(
-            ContextMenu::new("self-header-context", body)
-                .fill()
-                .width(224.)
-                .entries(action_entries(&session, &me, &history, &self.presets, cx)),
+            ContextMenu::deferred("self-header-context", body, move |_, cx| {
+                header
+                    .upgrade()
+                    .map(|header| header.read(cx).context_entries(cx))
+                    .unwrap_or_default()
+            })
+            .fill()
+            .width(224.),
         );
 
         // `SidePanelSelfAccountMenu`: `w-9`, a ghost `icon-sm` `…`.
@@ -860,7 +903,8 @@ impl Render for SelfHeader {
         .entries(account_entries(
             &session,
             &self.accounts,
-            self.loading_accounts,
+            // A refresh keeps the list on show.
+            self.loading_accounts && self.accounts.is_empty(),
             cx,
         ));
 

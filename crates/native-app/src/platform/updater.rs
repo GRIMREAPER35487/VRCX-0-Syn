@@ -619,6 +619,10 @@ fn install_nsis(bytes: &[u8], version: &str, before_exit: Option<&BeforeExit>) -
         )
     };
     if result as isize <= 32 {
+        // The runtime is stopped by now: the app has to start again.
+        if before_exit.is_some() {
+            super::post(super::PlatformEvent::InstallFailed);
+        }
         return Err(Error::Custom(format!(
             "Failed to install pending update: ShellExecute failed with code {}",
             result as isize

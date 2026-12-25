@@ -169,6 +169,8 @@ use remote::{fetch_friend_statuses_concurrent, fetch_paged_array};
 pub struct SyncedFriendRosterBaseline {
     pub output: SocialFriendRosterBaselineOutput,
     pub friends_by_id: Option<HashMap<String, FriendRecord>>,
+    /// The `auth/user` reply the baseline was built from, if it was fetched.
+    pub current_user: Option<Value>,
 }
 
 pub async fn build_synced_friend_roster_baseline(
@@ -179,12 +181,17 @@ pub async fn build_synced_friend_roster_baseline(
     let endpoint = input.endpoint.clone();
     let websocket = input.websocket.clone();
     let watermark = runtime.capture_friend_baseline_watermark()?;
-    let baseline = build_friend_roster_baseline(deps.clone(), input).await?;
+    // With a roster already loaded, a failed `auth/user` must not fall back to
+    // the older friend lists of the caller's copy.
+    let require_current_user = runtime.has_friend_roster_for(input.user_id.trim());
+    let baseline = build_friend_roster_baseline(deps.clone(), input, require_current_user).await?;
+    let current_user = baseline.current_user;
     let mut output = baseline.output;
     let Some(friends_by_id) = baseline.friends_by_id else {
         return Ok(SyncedFriendRosterBaseline {
             output,
             friends_by_id: None,
+            current_user,
         });
     };
     let verdicts =
@@ -202,10 +209,12 @@ pub async fn build_synced_friend_roster_baseline(
         return Ok(SyncedFriendRosterBaseline {
             output,
             friends_by_id: None,
+            current_user,
         });
     };
     Ok(SyncedFriendRosterBaseline {
         output,
         friends_by_id: Some(friends_by_id),
+        current_user,
     })
 }

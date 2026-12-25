@@ -4,6 +4,17 @@ use vrcx_0_mcp::UserChoiceRequest;
 
 use crate::pending::PendingReplies;
 
+/// A pick-a-person question the turn is waiting on, so a dialog opened later
+/// can still show its card.
+#[derive(Clone, Debug, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantPendingChoice {
+    pub choice_id: String,
+    pub tool_call_id: String,
+    pub query: String,
+    pub candidates: Vec<AssistantChoiceCandidate>,
+}
+
 #[derive(Clone, Debug, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantChoiceCandidate {

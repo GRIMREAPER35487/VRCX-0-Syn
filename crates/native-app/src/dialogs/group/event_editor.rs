@@ -27,6 +27,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::event_form::*;
 use super::gallery_field::GalleryField;
+use super::limits::{input_max_length, textarea_max_length};
 use super::{response_json, s, GroupDialog};
 use crate::dialogs::chrome::{band, width_2xl};
 use crate::entity::actions::toast;
@@ -122,10 +123,7 @@ pub(super) fn delete_event(
                 return;
             }
             if let Some(editor) = &editor {
-                editor.update(cx, |e, cx| {
-                    e.saving = true;
-                    cx.notify();
-                });
+                editor.update(cx, |e, cx| e.set_saving(true, cx));
             }
             let (backend, group_id) = {
                 let g = group.read(cx);
@@ -146,10 +144,7 @@ pub(super) fn delete_event(
                     .unwrap_or_else(|| Err(String::new()));
                 cx.update(|cx| {
                     if let Some(editor) = &editor {
-                        editor.update(cx, |e, cx| {
-                            e.saving = false;
-                            cx.notify();
-                        });
+                        editor.update(cx, |e, cx| e.set_saving(false, cx));
                     }
                     match result {
                         Ok(()) => {
@@ -158,7 +153,10 @@ pub(super) fn delete_event(
                             if editor.is_some() {
                                 close_editor(cx);
                             }
-                            group.update(cx, |d, cx| d.load_events(cx));
+                            group.update(cx, |d, cx| {
+                                d.announce(cx);
+                                d.load_events(cx);
+                            });
                         }
                         Err(message) => {
                             let fallback = t(&format!("{I18N}.delete_error"), cx);
@@ -176,11 +174,9 @@ pub(super) fn delete_event(
 
 /// Closes the editor from a task.
 fn close_editor(cx: &mut App) {
-    if let Some(window) = cx.active_window() {
-        let _ = window.update(cx, |_, window, cx| {
-            super::super::host::close(DIALOG_ID, window, cx)
-        });
-    }
+    crate::dialogs::system::with_window(cx, |window, cx| {
+        super::super::host::close(DIALOG_ID, window, cx)
+    });
 }
 
 pub(super) struct EventEditor {
@@ -276,6 +272,8 @@ impl EventEditor {
             s.set_value(form.description.clone(), window, cx)
         });
         cx.observe(&description, |_, _, cx| cx.notify()).detach();
+        input_max_length(&title, GROUP_EVENT_TITLE_MAX, window, cx).detach();
+        textarea_max_length(&description, GROUP_EVENT_DESCRIPTION_MAX, window, cx).detach();
 
         // `useSpokenLanguageSelection`: the options, then chosen keys the
         // options lack (as `KEY`).
@@ -295,11 +293,28 @@ impl EventEditor {
                 ChipItem::new(k.clone(), format!("{name} ({})", k.to_uppercase()))
             }),
         );
-        let selected: Vec<SharedString> = form.languages.iter().cloned().map(Into::into).collect();
+        let selected: Vec<SharedString> = form
+            .languages
+            .iter()
+            .take(GROUP_EVENT_LANGUAGE_LIMIT)
+            .cloned()
+            .map(Into::into)
+            .collect();
         let placeholder = t("dialog.user.label.languages", cx);
         let languages =
             cx.new(|cx| ChipsComboboxState::new(&placeholder, items, selected, window, cx));
         cx.observe(&languages, |_, _, cx| cx.notify()).detach();
+        // `PROFILE_LIST_LIMIT`: a pick past the limit is taken back.
+        let picker = languages.downgrade();
+        languages.update(cx, |state, _| {
+            state.on_change(move |mut selected, window, cx| {
+                if selected.len() <= GROUP_EVENT_LANGUAGE_LIMIT {
+                    return;
+                }
+                selected.truncate(GROUP_EVENT_LANGUAGE_LIMIT);
+                let _ = picker.update(cx, |state, cx| state.set_selected(selected, window, cx));
+            })
+        });
         let gallery = {
             let session = session.clone();
             let image = form.image_id.clone();
@@ -392,8 +407,9 @@ impl EventEditor {
                 return;
             }
         };
-        self.saving = true;
-        cx.notify();
+        self.set_saving(true, cx);
+        // Held here so the result is handled even if the editor is gone.
+        let group = self.group.clone();
         let edit = form.mode == Mode::Edit;
         let event_id = form.event_id;
         cx.spawn(async move |this, cx| {
@@ -413,29 +429,37 @@ impl EventEditor {
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
-            let _ = this.update(cx, |d, cx| {
-                d.saving = false;
-                match result {
-                    Ok(()) => {
-                        let key = if edit {
-                            "edit_success"
-                        } else {
-                            "create_success"
-                        };
-                        toast(ToastKind::Success, t(&format!("{I18N}.{key}"), cx), cx);
-                        let group = d.group.clone();
+            let editor = this.update(cx, |d, cx| d.set_saving(false, cx));
+            cx.update(|cx| match result {
+                Ok(()) => {
+                    let key = if edit {
+                        "edit_success"
+                    } else {
+                        "create_success"
+                    };
+                    toast(ToastKind::Success, t(&format!("{I18N}.{key}"), cx), cx);
+                    if editor.is_ok() {
                         close_editor(cx);
-                        group.update(cx, |g, cx| g.load_events(cx));
                     }
-                    Err(message) => {
-                        let fallback = t(&format!("{I18N}.save_error"), cx);
-                        toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
-                    }
+                    group.update(cx, |g, cx| {
+                        g.announce(cx);
+                        g.load_events(cx);
+                    });
                 }
-                cx.notify();
+                Err(message) => {
+                    let fallback = t(&format!("{I18N}.save_error"), cx);
+                    toast(ToastKind::Error, user_facing_error(&message, &fallback), cx);
+                }
             });
         })
         .detach();
+    }
+
+    /// The editor cannot be closed while a request is out.
+    fn set_saving(&mut self, saving: bool, cx: &mut Context<Self>) {
+        self.saving = saving;
+        super::super::host::set_busy(DIALOG_ID, saving, cx);
+        cx.notify();
     }
 
     fn patch(&mut self, f: impl FnOnce(&mut GroupEventForm), cx: &mut Context<Self>) {

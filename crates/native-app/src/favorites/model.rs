@@ -180,14 +180,14 @@ pub use crate::entity::compare::normalize_entity_id;
 
 /// `localeCompare(.., { sensitivity: 'base' })`: case-insensitive.
 fn base_compare(a: &str, b: &str) -> Ordering {
-    let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
-    fold(a).cmp(&fold(b))
+    a.chars()
+        .flat_map(char::to_lowercase)
+        .cmp(b.chars().flat_map(char::to_lowercase))
 }
 
 /// `sortFavoriteItems`: a stable sort, as `Array.prototype.sort`.
-pub fn sort_items(items: &[Item], sort: SortValue) -> Vec<Item> {
-    let mut out = items.to_vec();
-    out.sort_by(|left, right| {
+pub fn sort_items(mut items: Vec<Item>, sort: SortValue) -> Vec<Item> {
+    items.sort_by(|left, right| {
         if sort == SortValue::Players {
             return right.player_count.cmp(&left.player_count);
         }
@@ -211,7 +211,7 @@ pub fn sort_items(items: &[Item], sort: SortValue) -> Vec<Item> {
         }
         base_compare(&left.title, &right.title).then_with(|| base_compare(&left.id, &right.id))
     });
-    out
+    items
 }
 
 /// `favoriteGroupType`: the VRChat favourite type of a group.
@@ -256,8 +256,8 @@ mod tests {
 
     #[test]
     fn sorts_by_name_then_id() {
-        let items = [item("b", "beta"), item("a2", "Alpha"), item("a1", "alpha")];
-        let sorted = sort_items(&items, SortValue::Name);
+        let items = vec![item("b", "beta"), item("a2", "Alpha"), item("a1", "alpha")];
+        let sorted = sort_items(items, SortValue::Name);
         let ids: Vec<_> = sorted.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["a1", "a2", "b"]);
     }
@@ -269,7 +269,7 @@ mod tests {
         let mut second = item("b", "a");
         second.order_index = Some(0);
         let third = item("c", "a");
-        let sorted = sort_items(&[first, third, second], SortValue::Date);
+        let sorted = sort_items(vec![first, third, second], SortValue::Date);
         let ids: Vec<_> = sorted.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["b", "a", "c"]);
     }
@@ -282,7 +282,7 @@ mod tests {
         b.player_count = 9;
         let c = item("c", "c");
         let d = item("d", "d");
-        let sorted = sort_items(&[c, a, d, b], SortValue::Players);
+        let sorted = sort_items(vec![c, a, d, b], SortValue::Players);
         let ids: Vec<_> = sorted.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["b", "a", "c", "d"]);
     }
@@ -294,7 +294,7 @@ mod tests {
         let mut b = item("b", "b");
         b.custom_index = Some(0);
         let c = item("c", "c");
-        let sorted = sort_items(&[a, b, c], SortValue::Custom);
+        let sorted = sort_items(vec![a, b, c], SortValue::Custom);
         let ids: Vec<_> = sorted.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(ids, ["c", "b", "a"]);
     }

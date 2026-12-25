@@ -5,7 +5,7 @@
 
 use crate::dialogs::assistant::{Draft, DraftTopic, MentionTarget};
 use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Window};
-use vrcx_0_core::screenshots::ScreenshotPeopleMatch;
+use vrcx_0_core::screenshots::{ScreenshotFacet, ScreenshotPeopleMatch};
 use vrcx_0_native_kit::chips_combobox::{ChipItem, ChipsCombobox, ChipsComboboxState, QueryReason};
 use vrcx_0_native_kit::components::{
     icon, kbd, spinner_sized, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant,
@@ -25,6 +25,9 @@ use super::{ScreenshotMetadataPage, SearchLayout};
 use crate::entity::actions;
 
 const WORLD_PREFIX: &str = "wrld_";
+/// How many unpicked people and worlds the list offers.
+const PEOPLE_CANDIDATES: usize = 30;
+const WORLD_CANDIDATES: usize = 20;
 
 /// The search box's combobox, empty.
 pub(super) fn search_state(
@@ -97,21 +100,28 @@ impl ScreenshotMetadataPage {
                 }
             });
         }
-        // The facet lists change after a scan: the combobox's items follow.
-        let sizes = (self.people_facets.len(), self.world_facets.len());
-        if sizes == self.combo_synced {
+        // The items follow the typed text, the chips and the facet lists.
+        let query = self.draft.trim().to_lowercase();
+        let selected = self.combo.read(cx).selected();
+        if matches!(&self.combo_synced, Some((q, s)) if *q == query && s.as_slice() == selected) {
             return;
         }
-        self.combo_synced = sizes;
-        let items: Vec<ChipItem> = self
-            .people_facets
-            .iter()
-            .chain(self.world_facets.iter())
-            .map(|f| {
-                let label = if f.name.is_empty() { &f.id } else { &f.name };
-                ChipItem::new(f.id.clone(), label.clone())
-            })
-            .collect();
+        let selected = selected.to_vec();
+        let items: Vec<ChipItem> =
+            candidates(&self.people_facets, &query, &selected, PEOPLE_CANDIDATES)
+                .into_iter()
+                .chain(candidates(
+                    &self.world_facets,
+                    &query,
+                    &selected,
+                    WORLD_CANDIDATES,
+                ))
+                .map(|f| {
+                    let label = if f.name.is_empty() { &f.id } else { &f.name };
+                    ChipItem::new(f.id.clone(), label.clone())
+                })
+                .collect();
+        self.combo_synced = Some((query, selected));
         self.combo.update(cx, |state, _| state.set_items(items));
     }
 
@@ -421,6 +431,22 @@ impl ScreenshotMetadataPage {
     }
 }
 
+/// The facets the list offers: every picked one (its chip needs the label)
+/// and the first `limit` others whose name contains `query` (lowercase).
+fn candidates<'a>(
+    facets: &'a [ScreenshotFacet],
+    query: &str,
+    selected: &[SharedString],
+    limit: usize,
+) -> Vec<&'a ScreenshotFacet> {
+    let picked = |f: &ScreenshotFacet| selected.iter().any(|id| id.as_ref() == f.id.as_str());
+    let others = facets
+        .iter()
+        .filter(|f| !picked(f) && (query.is_empty() || f.name.to_lowercase().contains(query)))
+        .take(limit);
+    facets.iter().filter(|f| picked(f)).chain(others).collect()
+}
+
 /// The chips the search scope asks for (`selectedKeys`): people, then worlds.
 fn scope_picks(scope: &SearchScope) -> Vec<SharedString> {
     scope
@@ -445,6 +471,31 @@ fn same_picks(selected: &[SharedString], scope: &SearchScope) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn candidates_filter_by_name_and_keep_the_picks() {
+        let facet = |id: &str, name: &str| ScreenshotFacet {
+            id: id.into(),
+            name: name.into(),
+            count: 1,
+            last_captured_at_ms: 0,
+            cover_path: String::new(),
+        };
+        let facets = [
+            facet("usr_a", "Akari"),
+            facet("usr_b", "Ben"),
+            facet("usr_c", "Kara"),
+            facet("usr_d", "Karl"),
+        ];
+        let ids =
+            |found: Vec<&ScreenshotFacet>| found.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+        let picked: [SharedString; 1] = ["usr_b".into()];
+        assert_eq!(
+            ids(candidates(&facets, "kar", &picked, 2)),
+            ["usr_b", "usr_a", "usr_c"]
+        );
+        assert_eq!(ids(candidates(&facets, "zz", &[], 2)), Vec::<String>::new());
+    }
 
     #[test]
     fn chips_follow_the_scope_without_reordering_picks() {

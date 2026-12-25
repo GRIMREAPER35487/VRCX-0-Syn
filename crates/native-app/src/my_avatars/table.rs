@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
-use vrcx_0_native_kit::data_table::{Column, DataTable};
+use vrcx_0_native_kit::data_table::{Column, ColumnLabel, DataTable};
 use vrcx_0_native_kit::dates::{time_to_text, DateFilter, TimeUnitLabels};
-use vrcx_0_native_kit::i18n::{t, t_count};
+use vrcx_0_native_kit::i18n::t_count;
 use vrcx_0_native_kit::overlay::{Align, DropdownMenu};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
@@ -44,29 +44,29 @@ pub(super) fn columns(
     session: &Entity<Session>,
     busy: &Rc<RefCell<Busy>>,
     dispatch: &Dispatch,
-    cx: &mut Context<MyAvatarsPage>,
 ) -> Vec<Column<Avatar>> {
-    let perf = |id: &'static str, label: &str, size: f32, min: f32, platform: &'static str| {
+    let perf =
+        |id: &'static str, label: &'static str, size: f32, min: f32, platform: &'static str| {
+            sortable(
+                Column::new(id, ColumnLabel::Key(label), size, move |r: &Avatar| {
+                    SharedString::from(performance_rating(&r.packages, platform))
+                })
+                .min(min)
+                .cell(move |row, _, _, _| {
+                    div()
+                        .truncate()
+                        .child(performance_label(&performance_rating(
+                            &row.packages,
+                            platform,
+                        )))
+                        .into_any_element()
+                }),
+                id,
+            )
+        };
+    let date = |id: &'static str, label: &'static str, pick: fn(&Avatar) -> &str| {
         sortable(
-            Column::new(id, label.to_string(), size, move |r: &Avatar| {
-                SharedString::from(performance_rating(&r.packages, platform))
-            })
-            .min(min)
-            .cell(move |row, _, _, _| {
-                div()
-                    .truncate()
-                    .child(performance_label(&performance_rating(
-                        &row.packages,
-                        platform,
-                    )))
-                    .into_any_element()
-            }),
-            id,
-        )
-    };
-    let date = |id: &'static str, label: &str, pick: fn(&Avatar) -> &str| {
-        sortable(
-            Column::new(id, label.to_string(), 170., move |r: &Avatar| {
+            Column::new(id, ColumnLabel::Key(label), 170., move |r: &Avatar| {
                 SharedString::from(pick(r).to_string())
             })
             .min(130.)
@@ -89,7 +89,7 @@ pub(super) fn columns(
         sortable(
             Column::new(
                 "name",
-                t("dialog.avatar.info.name", cx),
+                ColumnLabel::Key("dialog.avatar.info.name"),
                 240.,
                 |r: &Avatar| SharedString::from(r.name.clone()),
             )
@@ -102,7 +102,7 @@ pub(super) fn columns(
         sortable(
             Column::new(
                 "customTags",
-                t("dialog.avatar.info.tags", cx),
+                ColumnLabel::Key("dialog.avatar.info.tags"),
                 180.,
                 |r: &Avatar| SharedString::from(tags_text(r)),
             )
@@ -115,7 +115,7 @@ pub(super) fn columns(
         ),
         Column::new(
             "platforms",
-            t("dialog.avatar.info.platform", cx),
+            ColumnLabel::Key("dialog.avatar.info.platform"),
             90.,
             |r: &Avatar| SharedString::from(if r.packages.is_empty() { "0" } else { "1" }),
         )
@@ -125,7 +125,7 @@ pub(super) fn columns(
         sortable(
             Column::new(
                 "visibility",
-                t("dialog.avatar.info.visibility", cx),
+                ColumnLabel::Key("dialog.avatar.info.visibility"),
                 96.,
                 |r: &Avatar| SharedString::from(r.release_status.clone()),
             )
@@ -136,7 +136,7 @@ pub(super) fn columns(
         sortable(
             Column::new(
                 "timeSpent",
-                t("dialog.avatar.info.time_spent", cx),
+                ColumnLabel::Key("dialog.avatar.info.time_spent"),
                 116.,
                 |r: &Avatar| SharedString::from(format!("{:020.0}", r.time_spent)),
             )
@@ -155,7 +155,7 @@ pub(super) fn columns(
         sortable(
             Column::new(
                 "version",
-                t("dialog.avatar.info.version", cx),
+                ColumnLabel::Key("dialog.avatar.info.version"),
                 80.,
                 |r: &Avatar| SharedString::from(format!("{:020}", r.version.unwrap_or(0))),
             )
@@ -172,37 +172,35 @@ pub(super) fn columns(
         ),
         perf(
             "pcPerf",
-            &t("dialog.avatar.info.pc_performance", cx),
+            "dialog.avatar.info.pc_performance",
             140.,
             110.,
             "standalonewindows",
         ),
         perf(
             "androidPerf",
-            &t("dialog.avatar.info.android_performance", cx),
+            "dialog.avatar.info.android_performance",
             160.,
             130.,
             "android",
         ),
         perf(
             "iosPerf",
-            &t("dialog.avatar.info.ios_performance", cx),
+            "dialog.avatar.info.ios_performance",
             140.,
             110.,
             "ios",
         ),
-        date(
-            "updated_at",
-            &t("dialog.avatar.info.last_updated", cx),
-            |r| &r.updated_at,
-        )
+        date("updated_at", "dialog.avatar.info.last_updated", |r| {
+            &r.updated_at
+        })
         .stretch(),
-        date("created_at", &t("dialog.avatar.info.created_at", cx), |r| {
+        date("created_at", "dialog.avatar.info.created_at", |r| {
             &r.created_at
         }),
         Column::new(
             "actions",
-            t("table.import.action", cx),
+            ColumnLabel::Key("table.import.action"),
             80.,
             |r: &Avatar| SharedString::from(r.id.clone()),
         )

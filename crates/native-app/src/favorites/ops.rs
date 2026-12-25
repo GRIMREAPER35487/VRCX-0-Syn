@@ -4,6 +4,7 @@
 //! `useFavoritesItemActions`, `useLocalFavoriteCustomOrder`).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui::{Context, Focusable, SharedString, Window};
 use serde_json::{json, Value};
@@ -20,7 +21,7 @@ use vrcx_0_native_kit::sortable::{array_move, DragEnd};
 use super::load::error_title;
 use super::model::{group_type, GroupView, Item, SortValue, Source};
 use super::transfer::{self, Mode};
-use super::{bulk, FavoritesPage, Kind};
+use super::{bulk, load, FavoritesPage, Kind};
 use crate::entity::actions::{self, toast, EntityActions};
 use crate::entity::modal::{confirm, prompt, Confirm, Prompt};
 
@@ -109,13 +110,11 @@ impl FavoritesPage {
 
     /// `reconcilePendingFavoriteRevision`: a remote change came without its
     /// details (a bulk removal, a move), so 400 ms after the last such event
-    /// the baseline is fetched again, silently, once per revision.
+    /// the baseline is fetched again, silently, by one page for all
+    /// ([`super::RefreshClaim`]).
     pub(crate) fn schedule_pending_refresh(&mut self, cx: &mut Context<Self>) {
-        let (pending, revision) = {
-            let s = self.session.read(cx);
-            (s.favorites_remote_refresh_pending, s.favorites_revision)
-        };
-        if !pending || self.refreshing || revision <= self.refresh_attempted_revision {
+        let s = self.session.read(cx);
+        if !s.favorites_remote_refresh_pending || !s.favorites_refresh.wanted() {
             return;
         }
         self.pending_refresh = Some(cx.spawn(async move |this, cx| {
@@ -124,29 +123,43 @@ impl FavoritesPage {
                 .await;
             let _ = this.update(cx, |page, cx| {
                 page.pending_refresh = None;
-                let revision = page.session.read(cx).favorites_revision;
-                if page.refreshing || revision <= page.refresh_attempted_revision {
-                    return;
+                if page.session.read(cx).favorites_remote_refresh_pending {
+                    page.refresh_with(true, cx);
                 }
-                page.refresh_attempted_revision = revision;
-                page.refresh_with(true, cx);
             });
         }));
     }
 
-    /// `refreshFavorites({ silent })`: silent skips the success toast and the
-    /// local world details, and acknowledges the pending remote change.
+    /// `refreshFavorites({ silent })`: silent is the pending remote change's
+    /// refetch, which takes the session's claim and skips the success toast
+    /// and the local world details.
     fn refresh_with(&mut self, silent: bool, cx: &mut Context<Self>) {
         if self.refreshing {
             return;
         }
-        let started_at = self.session.read(cx).favorites_revision;
-        let Some(backend) = self.session.read(cx).backend.clone() else {
+        let session = self.session.clone();
+        let (backend, user, asked) = {
+            let s = session.read(cx);
+            (
+                s.backend.clone(),
+                s.user_id.clone(),
+                s.favorites_refresh.asked(),
+            )
+        };
+        let Some(backend) = backend else {
             return;
         };
+        if silent && !session.update(cx, |s, _| s.favorites_refresh.claim()) {
+            return;
+        }
         self.refreshing = true;
         cx.notify();
         let kind = self.kind;
+        if !silent {
+            // The refresh button reads details and profiles again.
+            self.avatar_read = None;
+            load::Profiles::retry_failed(cx);
+        }
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
@@ -162,52 +175,70 @@ impl FavoritesPage {
                     Ok::<_, String>(output.favorites_snapshot.map(|s| s.into_value()))
                 })
                 .await
-                .unwrap_or_else(|| Err("runtime stopped".into()));
-            let _ = this.update(cx, |page, cx| {
-                page.refreshing = false;
-                match result {
-                    Ok(snapshot) => {
-                        // `acknowledge(revision)`: only if nothing newer came.
-                        page.session.update(cx, |s, _| {
-                            if s.favorites_revision == started_at {
-                                s.favorites_remote_refresh_pending = false;
+                .unwrap_or_else(|| Err("runtime stopped".into()))
+                .map(|snapshot| snapshot.filter(Value::is_object));
+            // One update, so the pages' observers run once all is in place.
+            cx.update(move |cx| {
+                let current = session.read(cx).user_id == user;
+                // The session's part is done even if this page is gone.
+                session.update(cx, |s, cx| {
+                    if silent {
+                        s.favorites_refresh.release();
+                    }
+                    let Ok(snapshot) = &result else {
+                        return;
+                    };
+                    if !current {
+                        return;
+                    }
+                    // `acknowledge(revision)`: only if nothing newer came.
+                    if s.favorites_refresh.asked() == asked {
+                        s.favorites_remote_refresh_pending = false;
+                    }
+                    if let Some(snapshot) = snapshot {
+                        s.replace_favorites_baseline(snapshot);
+                        cx.notify();
+                    }
+                });
+                let _ = this.update(cx, |page, cx| {
+                    page.refreshing = false;
+                    match result {
+                        Ok(snapshot) if current => {
+                            if let Some(snapshot) = snapshot {
+                                // Seen: the session's bump is this refresh.
+                                page.favorites_revision = page.session.read(cx).favorites_revision;
+                                page.apply_remote(&snapshot, cx);
+                            } else {
+                                page.load_remote(cx);
                             }
-                        });
-                        if let Some(snapshot) = snapshot.filter(Value::is_object) {
-                            page.session.update(cx, |s, cx| {
-                                s.replace_favorites_baseline(&snapshot);
-                                cx.notify();
-                            });
-                            // Seen: the session's bump is this refresh.
-                            page.favorites_revision = page.session.read(cx).favorites_revision;
-                            page.refresh_attempted_revision = page.favorites_revision;
-                            page.apply_remote(&snapshot, cx);
-                        } else {
-                            page.load_remote(cx);
+                            page.load_local(cx);
+                            page.load_custom_order(cx);
+                            if page.kind == Kind::Avatar {
+                                page.load_history(cx);
+                            }
+                            if !silent {
+                                toast(
+                                    ToastKind::Success,
+                                    t("view.favorite.success.favorites_refreshed", cx),
+                                    cx,
+                                );
+                            }
                         }
-                        page.load_local(cx);
-                        page.load_custom_order(cx);
-                        if page.kind == Kind::Avatar {
-                            page.load_history(cx);
-                        }
-                        if !silent {
-                            toast(
-                                ToastKind::Success,
-                                t("view.favorite.success.favorites_refreshed", cx),
+                        // Another account signed in meanwhile.
+                        Ok(_) => {}
+                        Err(message) => {
+                            let title = error_title(
+                                &message,
+                                "view.favorites.toast.failed_to_refresh_favorites",
                                 cx,
                             );
+                            toast(ToastKind::Error, title, cx);
                         }
                     }
-                    Err(message) => {
-                        let title = error_title(
-                            &message,
-                            "view.favorites.toast.failed_to_refresh_favorites",
-                            cx,
-                        );
-                        toast(ToastKind::Error, title, cx);
-                    }
-                }
-                cx.notify();
+                    // A change that came while this ran.
+                    page.schedule_pending_refresh(cx);
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -385,7 +416,7 @@ impl FavoritesPage {
                 match result {
                     Ok(output) => {
                         let removed = bulk::bulk_remove_successful_keys(&output);
-                        page.selected.retain(|k| !removed.contains(k));
+                        Rc::make_mut(&mut page.selected).retain(|k| !removed.contains(k));
                         let count_of =
                             |key: &str| output.get(key).and_then(Value::as_u64).unwrap_or_default();
                         let (succeeded, failed) = (count_of("succeeded"), count_of("failed"));
@@ -571,7 +602,7 @@ impl FavoritesPage {
             .unwrap_or_default();
         if succeeded > 0 {
             let done: HashSet<String> = transfer::successful_keys(&results).into_iter().collect();
-            self.selected.retain(|k| !done.contains(k));
+            Rc::make_mut(&mut self.selected).retain(|k| !done.contains(k));
         }
         let summary = transfer::summarize(&results);
         let notices = Self::transfer_notices(&summary, cx);
@@ -1221,6 +1252,7 @@ impl FavoritesPage {
         };
         let Some(backend) = backend else { return };
         cx.spawn(async move |this, cx| {
+            let cleared_for = user_id.clone();
             let result = backend
                 .call(move |h| {
                     h.local_data()
@@ -1231,11 +1263,18 @@ impl FavoritesPage {
                 .unwrap_or_else(|| Err("runtime stopped".into()));
             let _ = this.update(cx, |page, cx| match result {
                 Ok(()) => {
-                    page.data.avatar_history.clear();
-                    if page.source == Source::History {
-                        page.group_key.clear();
+                    // Not another user's history, if the account changed.
+                    if page.history_is_for(&cleared_for) {
+                        // A load in flight may have read the old entries.
+                        page.drop_history_loads();
+                        page.data.avatar_history.clear();
+                        if page.source == Source::History {
+                            page.group_key.clear();
+                        }
+                        page.rebuild(cx);
                     }
-                    page.rebuild(cx);
+                    // The other view of this page reads it again.
+                    crate::revisions::bump(crate::revisions::Topic::Avatars, cx);
                     toast(
                         ToastKind::Success,
                         t("view.favorite.success.avatar_history_cleared", cx),
@@ -1270,6 +1309,7 @@ impl FavoritesPage {
                         .select(avatar_id)
                         .await
                         .map_err(|e| e.to_string())?;
+                    check_response(&outcome.response)?;
                     if !outcome.applied {
                         return Ok(false);
                     }

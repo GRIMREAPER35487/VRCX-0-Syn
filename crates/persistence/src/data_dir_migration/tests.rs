@@ -128,9 +128,11 @@ fn required_bytes_counts_only_migrated_data() -> Result<()> {
     fs::create_dir(dir.path.join("ImageCache"))?;
     fs::write(dir.path.join("ImageCache").join("ignored"), b"cache")?;
 
+    fs::write(dir.path.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE), b"undo")?;
+
     assert_eq!(
         data_dir_migration_required_bytes(&dir.path)?,
-        8 + 3 + 6 + 8 + 5
+        8 + 3 + 6 + 8 + 5 + 4
     );
     Ok(())
 }
@@ -286,6 +288,7 @@ fn replacing_existing_profile_preserves_target_files() -> Result<()> {
         target.join("ScreenshotThumbs").join("old.webp"),
         b"old-thumbnail",
     )?;
+    fs::write(target.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE), b"old-undo")?;
     let frozen = FrozenDatabase {
         db_path,
         db_bytes: 12,
@@ -303,6 +306,11 @@ fn replacing_existing_profile_preserves_target_files() -> Result<()> {
         fs::read(replaced.join("ScreenshotThumbs").join("old.webp"))?,
         b"old-thumbnail"
     );
+    assert_eq!(
+        fs::read(replaced.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE))?,
+        b"old-undo"
+    );
+    assert!(!target.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE).exists());
     Ok(())
 }
 
@@ -327,6 +335,7 @@ fn finalize_is_idempotent_copies_best_effort_data_and_removes_only_pure_caches()
     fs::write(source.join("ImageCache").join("cached.bin"), b"cache")?;
     fs::write(source.join("ws-events.jsonl"), b"events")?;
     fs::write(source.join("unknown.txt"), b"unknown")?;
+    fs::write(source.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE), b"undo")?;
     fs::write(target.join("VRCX-0.sqlite3"), b"target-db")?;
     let journal = switched_journal(&source, &target);
 
@@ -340,6 +349,10 @@ fn finalize_is_idempotent_copies_best_effort_data_and_removes_only_pure_caches()
     assert_eq!(
         fs::read(target.join("ScreenshotThumbs").join("thumb.webp"))?,
         b"thumbnail"
+    );
+    assert_eq!(
+        fs::read(target.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE))?,
+        b"undo"
     );
     assert_eq!(fs::read(source.join("VRCX-0.sqlite3"))?, b"source-db");
     assert_eq!(fs::read(source.join("VRCX-0.json"))?, b"source-config");
@@ -441,6 +454,13 @@ fn cleanup_removes_only_manifest_entries_and_preserves_control_and_unknown_files
     ));
     fs::create_dir(&replaced)?;
     fs::write(replaced.join("old.db"), b"replaced")?;
+    // A copy kept when the old folder was itself the target of a move.
+    let earlier = old.join(format!(
+        "{DATA_DIR_MIGRATION_REPLACED_PREFIX}20260101-000000"
+    ));
+    fs::create_dir(&earlier)?;
+    fs::write(earlier.join("VRCX-0.sqlite3"), b"earlier")?;
+    assert_eq!(cleanup_manifest_size(&old)?, 2 + 6 + 5);
     let pending = DataDirCleanupPending {
         old_dir: old.to_string_lossy().into_owned(),
         bytes: 0,
@@ -454,16 +474,74 @@ fn cleanup_removes_only_manifest_entries_and_preserves_control_and_unknown_files
     let report = cleanup_migrated_data(&old, &current, &pending)?;
 
     assert!(report.skipped.is_empty());
-    assert_eq!(report.freed_bytes, 2 + 6 + 5 + 8);
+    assert_eq!(report.freed_bytes, 2 + 6 + 5);
     assert!(!old.join("VRCX-0.sqlite3").exists());
     assert!(!old.join("VRCX-0.json").exists());
     assert!(!old.join("ScreenshotThumbs").exists());
-    assert!(!replaced.exists());
+    assert_eq!(fs::read(replaced.join("old.db"))?, b"replaced");
+    assert_eq!(fs::read(earlier.join("VRCX-0.sqlite3"))?, b"earlier");
     assert_eq!(fs::read(old.join("unknown.txt"))?, b"unknown");
     assert_eq!(fs::read(old.join("VRCX-0.data-dir.json"))?, b"pointer");
     assert!(old.join(DATA_DIR_MIGRATION_JOURNAL_FILE_NAME).exists());
     assert!(old.join(DATA_DIR_MIGRATION_RESULT_FILE_NAME).exists());
     assert!(!old.join(DATA_DIR_CLEANUP_PENDING_FILE_NAME).exists());
+    Ok(())
+}
+
+#[test]
+fn finalize_warns_when_the_backfill_undo_log_cannot_be_copied() -> Result<()> {
+    let dir = TestDir::new("finalize-undo-warning");
+    let control = dir.path.join("control");
+    let source = dir.path.join("source");
+    let target = dir.path.join("target");
+    for path in [&control, &source, &target] {
+        fs::create_dir(path)?;
+    }
+    fs::create_dir(source.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE))?;
+    let journal = switched_journal(&source, &target);
+
+    let outcome = finalize_data_dir_migration(&control, &journal)?;
+
+    assert_eq!(
+        outcome.warnings,
+        vec![DataDirMigrationWarning::GalleryCopyFailed]
+    );
+    Ok(())
+}
+
+#[test]
+fn cleanup_removes_the_old_undo_log_only_once_it_is_carried_over() -> Result<()> {
+    for (name, current_log, removed) in [
+        ("undo-missing", None, false),
+        ("undo-other", Some("new\n"), false),
+        ("undo-carried", Some("old\nnew\n"), true),
+    ] {
+        let dir = TestDir::new(name);
+        let old = dir.path.join("old");
+        let current = dir.path.join("current");
+        fs::create_dir(&old)?;
+        fs::create_dir(&current)?;
+        fs::write(old.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE), b"old\n")?;
+        if let Some(log) = current_log {
+            fs::write(current.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE), log)?;
+        }
+        let pending = DataDirCleanupPending {
+            old_dir: old.to_string_lossy().into_owned(),
+            bytes: 0,
+            migrated_at: "2026-07-18T00:00:00Z".into(),
+            last_prompted_at: None,
+            dismissed: false,
+            replaced_dir: None,
+        };
+
+        let report = cleanup_migrated_data(&dir.path, &current, &pending)?;
+
+        assert!(report.skipped.is_empty());
+        assert_eq!(
+            !old.join(SCREENSHOT_BACKFILL_UNDO_LOG_FILE).exists(),
+            removed
+        );
+    }
     Ok(())
 }
 

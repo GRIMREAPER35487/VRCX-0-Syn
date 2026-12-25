@@ -17,11 +17,16 @@
 //! - `NNN-<case>.png`: the window after the case settled;
 //! - `summary.md`: the failures, then every case.
 //!
+//! `--big` times the pages on a very large made-up account instead ([`perf`]).
+//!
 //! Cases live in [`cases`], the fixture session in [`fixture`].
 
 mod cases;
 mod fixture;
+mod own_desktop;
+pub mod perf;
 mod runner;
+mod sampler;
 mod synthetic;
 
 use std::io::Write as _;
@@ -44,6 +49,11 @@ pub struct Options {
     /// `--live`: the real backend, signed in with the profile in
     /// `--data-dir` (which must be a copy, never the real profile).
     pub live: bool,
+    /// `--big`: times the pages on the profile in `--data-dir`, which the
+    /// `big_profile` example wrote (see [`perf`]).
+    pub big: bool,
+    /// `--profile`: with `--big`, also where the time goes ([`sampler`]).
+    pub profile: bool,
     /// `--data-dir <dir>`: passed on to the child, which the backend reads.
     pub data_dir: Option<PathBuf>,
 }
@@ -74,6 +84,8 @@ impl Options {
                 "--child" => options.child = true,
                 "--fixture" => options.fixture = rest.next().map(PathBuf::from),
                 "--live" => options.live = true,
+                "--big" => options.big = true,
+                "--profile" => options.profile = true,
                 "--data-dir" => options.data_dir = rest.next().map(PathBuf::from),
                 _ => {}
             }
@@ -112,7 +124,16 @@ impl Options {
 /// code then, `None` for a normal start.
 pub fn main_if_requested() -> Option<i32> {
     let options = Options::parse(std::env::args())?;
-    Some(if options.child {
+    // Before anything makes a window.
+    if options.child || options.big {
+        if let Err(error) = own_desktop::enter() {
+            eprintln!("harness: {error}");
+            return Some(2);
+        }
+    }
+    Some(if options.big {
+        perf::run(options)
+    } else if options.child {
         runner::run_child(options)
     } else {
         supervise(&options)

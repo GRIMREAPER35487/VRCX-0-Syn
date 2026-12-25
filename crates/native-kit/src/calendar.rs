@@ -3,6 +3,7 @@
 //! disabled, today marked. The date range filter and the date-time range
 //! picker build on it. Gallery: `--page calendar|datetime`.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use crate::scale::px;
@@ -117,6 +118,8 @@ pub struct CalendarState {
     today: NaiveDate,
     locale: CalendarLocale,
     disabled_after: Option<NaiveDate>,
+    /// Days with a dot under their number (`modifiers`).
+    marked: Rc<HashSet<NaiveDate>>,
     max_days: Option<u32>,
     selection: Selection,
     /// The day keyboard focus is on (react-day-picker's roving focus).
@@ -145,6 +148,7 @@ impl CalendarState {
             today,
             locale: CalendarLocale::EnUs,
             disabled_after: None,
+            marked: Rc::default(),
             max_days: None,
             selection,
             focused: None,
@@ -172,8 +176,16 @@ impl CalendarState {
         self.max_days = Some(days);
         self
     }
+    /// The day highlighted as today, for a calendar kept past midnight.
+    pub fn set_today(&mut self, today: NaiveDate) {
+        self.today = today;
+    }
     pub fn set_disabled_after(&mut self, date: Option<NaiveDate>) {
         self.disabled_after = date;
+    }
+    /// The days that get a dot, e.g. those with records.
+    pub fn set_marked(&mut self, days: Rc<HashSet<NaiveDate>>) {
+        self.marked = days;
     }
     pub fn set_max_days(&mut self, days: Option<u32>) {
         self.max_days = days;
@@ -287,6 +299,7 @@ struct DayLook {
     start: bool,
     end: bool,
     middle: bool,
+    marked: bool,
 }
 
 impl DayLook {
@@ -471,6 +484,7 @@ fn day_look(s: &CalendarState, date: NaiveDate, month: NaiveDate) -> DayLook {
         outside: date.month() != month.month() || date.year() != month.year(),
         disabled: s.disabled(date),
         today: date == s.today,
+        marked: s.marked.contains(&date),
         ..DayLook::default()
     };
     match s.selection {
@@ -586,7 +600,17 @@ fn day_cell(
     if let Some(bg) = cell_bg {
         cell = cell.bg(bg);
     }
-    cell.child(button)
+    cell.child(button).when(look.marked, |el| {
+        el.child(
+            div()
+                .absolute()
+                .bottom(px(3.))
+                .left(px(CELL / 2. - 2.))
+                .size(px(4.))
+                .rounded_full()
+                .bg(fg),
+        )
+    })
 }
 
 /// Focuses `state`'s day grid.

@@ -3,11 +3,10 @@
 //! `loadUserDialogTabData`'s `favorite-worlds` branch: the user's world
 //! favorite groups, then each group's worlds.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{
-    prelude::*, AnyElement, Context, ElementId, Entity, SharedString, Subscription, Window,
-};
+use gpui::{prelude::*, AnyElement, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::Tabs;
@@ -21,6 +20,7 @@ use super::worlds_tab::{
     search_input, world_list, Status,
 };
 use super::{s, UserDialog};
+use crate::dialogs::group::cached;
 use crate::session::Session;
 
 /// One group's tab: its key, label, visibility and rows.
@@ -29,7 +29,13 @@ struct GroupView {
     label: String,
     visibility: String,
     limit: f64,
-    rows: Vec<Value>,
+    rows: Rc<Vec<Value>>,
+}
+
+/// The groups and the rows that match the query.
+struct Shown {
+    groups: Vec<GroupView>,
+    filtered: Rc<Vec<Value>>,
 }
 
 /// `favoriteGroupLimit`.
@@ -63,14 +69,15 @@ fn grouped(groups: &[Value], rows: &[Value]) -> Vec<GroupView> {
                     key: name.to_string(),
                     visibility: s(Some(g), "visibility").to_string(),
                     limit: group_limit(g),
-                    rows: rows
-                        .iter()
-                        .filter(|w| {
-                            s(Some(w), "$favoriteGroupKey") == name
-                                || s(Some(w), "$favoriteGroup") == label
-                        })
-                        .cloned()
-                        .collect(),
+                    rows: Rc::new(
+                        rows.iter()
+                            .filter(|w| {
+                                s(Some(w), "$favoriteGroupKey") == name
+                                    || s(Some(w), "$favoriteGroup") == label
+                            })
+                            .cloned()
+                            .collect(),
+                    ),
                     label,
                 }
             })
@@ -83,13 +90,13 @@ fn grouped(groups: &[Value], rows: &[Value]) -> Vec<GroupView> {
             k => k.to_string(),
         };
         match out.iter_mut().find(|g| g.key == key) {
-            Some(g) => g.rows.push(world.clone()),
+            Some(g) => Rc::make_mut(&mut g.rows).push(world.clone()),
             None => out.push(GroupView {
                 label: key.clone(),
                 key,
                 visibility: String::new(),
                 limit: 0.,
-                rows: vec![world.clone()],
+                rows: Rc::new(vec![world.clone()]),
             }),
         }
     }
@@ -106,6 +113,10 @@ pub(super) struct FavoriteWorldsTab {
     rows: Vec<Value>,
     fallback: Vec<Value>,
     loaded: bool,
+    /// Bumped by each change of `rows`, `groups` or `fallback`.
+    revision: u64,
+    /// What is shown, by revision and query.
+    shown: Option<((u64, String), Rc<Shown>)>,
     active: String,
     generation: u64,
     _subs: Vec<Subscription>,
@@ -132,6 +143,8 @@ impl FavoriteWorldsTab {
             rows: Vec::new(),
             fallback: Vec::new(),
             loaded: false,
+            revision: 0,
+            shown: None,
             active: String::new(),
             generation: 0,
             _subs: vec![sub],
@@ -219,6 +232,7 @@ impl FavoriteWorldsTab {
                     Ok((groups, rows)) => {
                         tab.groups = groups;
                         tab.rows = rows;
+                        tab.revision += 1;
                         tab.loaded = true;
                         tab.status = Status::Ready;
                     }
@@ -244,10 +258,20 @@ impl Render for FavoriteWorldsTab {
         } else {
             &self.fallback
         };
-        let filtered = filter_rows(rows, &self.query);
+        let total = rows.len();
+        let mut slot = self.shown.take();
+        let shown = cached(
+            &mut slot,
+            (self.revision, self.query.clone()),
+            |(_, query)| Shown {
+                groups: grouped(&self.groups, rows),
+                filtered: Rc::new(filter_rows(rows, query)),
+            },
+        );
+        self.shown = slot;
+        let (groups, filtered) = (&shown.groups, &shown.filtered);
         let searching = !self.query.trim().is_empty();
         let endpoint = self.session.read(cx).endpoint.clone();
-        let groups = grouped(&self.groups, rows);
         if !groups.is_empty() && !groups.iter().any(|g| g.key == self.active) {
             self.active = groups[0].key.clone();
         }
@@ -300,7 +324,7 @@ impl Render for FavoriteWorldsTab {
         let header = search_header(
             "user-favorite-worlds",
             views,
-            rows.len(),
+            total,
             filtered.len(),
             &self.query,
             &self.search,
@@ -311,7 +335,7 @@ impl Render for FavoriteWorldsTab {
         );
         let body = if show_groups {
             let group = groups.iter().find(|g| g.key == self.active);
-            let empty = Vec::new();
+            let empty = Rc::default();
             world_list(
                 "user-favorite-worlds-list",
                 group.map_or(&empty, |g| &g.rows),
@@ -321,7 +345,7 @@ impl Render for FavoriteWorldsTab {
                 window,
                 cx,
             )
-        } else if rows.is_empty() || !error.is_empty() || (searching && filtered.is_empty()) {
+        } else if total == 0 || !error.is_empty() || (searching && filtered.is_empty()) {
             let title = t("dialog.user.empty.no_worlds", cx);
             entity_list_state(
                 "user-favorite-worlds-state",
@@ -331,10 +355,10 @@ impl Render for FavoriteWorldsTab {
                 cx,
             )
         } else {
-            let list: &[Value] = if searching { &filtered } else { rows };
+            // Without a query every row is in `filtered`.
             world_list(
                 "user-favorite-worlds-list",
-                list,
+                filtered,
                 running,
                 &error,
                 &endpoint,
@@ -354,20 +378,32 @@ impl Render for FavoriteWorldsTab {
 
 /// `UserDialogFavoriteWorldsTab` for the dialog's user.
 pub(super) fn favorite_worlds_tab(
-    d: &UserDialog,
+    d: &mut UserDialog,
     window: &mut Window,
     cx: &mut Context<UserDialog>,
 ) -> AnyElement {
-    let (session, user_id) = (d.session.clone(), d.user_id.clone());
-    let key = ElementId::Name(format!("user-dialog-favorite-worlds-state:{user_id}").into());
-    let tab = window.use_keyed_state(key, cx, |window, cx| {
-        FavoriteWorldsTab::new(session, user_id, window, cx)
-    });
-    let fallback = d
-        .profile
-        .as_ref()
-        .map(|p| first_array(p, &["favoriteWorlds", "$favoriteWorlds"]))
-        .unwrap_or_default();
-    tab.update(cx, |tab, _| tab.fallback = fallback);
+    let tab = match d.tab_views.favorite_worlds.clone() {
+        Some(tab) => tab,
+        None => {
+            let (session, user_id) = (d.session.clone(), d.user_id.clone());
+            let tab = cx.new(|cx| FavoriteWorldsTab::new(session, user_id, window, cx));
+            d.tab_views.favorite_worlds = Some(tab.clone());
+            tab
+        }
+    };
+    // `profile.favoriteWorlds` stands in until the first load lands.
+    if !tab.read(cx).loaded {
+        let fallback = d
+            .profile
+            .as_ref()
+            .map(|p| first_array(p, &["favoriteWorlds", "$favoriteWorlds"]))
+            .unwrap_or_default();
+        tab.update(cx, |tab, _| {
+            if tab.fallback != fallback {
+                tab.fallback = fallback;
+                tab.revision += 1;
+            }
+        });
+    }
     tab.into_any_element()
 }

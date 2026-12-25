@@ -123,10 +123,10 @@ struct TranslationDialog {
 pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let prefs = Prefs::new(session.clone());
     let bio = prefs.string("bioLanguage", cx);
-    let api_type = normalize_type(&prefs.string("translationApiType", cx));
-    let prompt_text = prefs.string("translationApiPrompt", cx);
+    let api_type = normalize_type(&prefs.string("translationAPIType", cx));
+    let prompt_text = prefs.string("translationAPIPrompt", cx);
     let endpoint_id = prefs.string("translationEndpointId", cx).trim().to_string();
-    let model = prefs.string("translationApiModel", cx).trim().to_string();
+    let model = prefs.string("translationAPIModel", cx).trim().to_string();
     let assigned = !endpoint_id.is_empty() && !model.is_empty();
     let placeholder = if api_type == "deepl" {
         "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx:fx"
@@ -139,7 +139,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             .default_value(prompt_text)
             .auto_grow(3, 12)
     });
-    let effort = prefs.string("translationApiReasoningEffort", cx);
+    let effort = prefs.string("translationAPIReasoningEffort", cx);
     let dialog = cx.new(|_| TranslationDialog {
         session: session.clone(),
         bio_language: if bio.is_empty() { "en".into() } else { bio },
@@ -356,11 +356,11 @@ fn save(dialog: &Entity<TranslationDialog>, window: &mut Window, cx: &mut App) {
     Prefs::new(session.clone()).set_many_or(
         vec![
             ("bioLanguage", json!(bio), bio),
-            ("translationApiType", json!(api_type), api_type.to_string()),
+            ("translationAPIType", json!(api_type), api_type.to_string()),
             ("translationEndpointId", json!(endpoint_id), endpoint_id),
-            ("translationApiModel", json!(model), model),
-            ("translationApiPrompt", json!(prompt), prompt),
-            ("translationApiReasoningEffort", json!(effort), effort),
+            ("translationAPIModel", json!(model), model),
+            ("translationAPIPrompt", json!(prompt), prompt),
+            ("translationAPIReasoningEffort", json!(effort), effort),
         ],
         "view.settings.toast.failed_to_save_translation_settings",
         cx,

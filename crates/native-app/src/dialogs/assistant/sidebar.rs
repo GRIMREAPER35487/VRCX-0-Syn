@@ -246,6 +246,15 @@ impl AssistantDialog {
                 .child(
                     div()
                         .mr(px(6.))
+                        .capture_any_mouse_down(cx.listener({
+                            let id = session.id.clone();
+                            move |d, _, _, _| {
+                                // The open menu leaves closing to this click.
+                                if d.row_menu.as_ref() == Some(&id) {
+                                    d.row_trigger_pressed = true;
+                                }
+                            }
+                        }))
                         .when(!menu_open, |el| {
                             el.invisible().group_hover(group.clone(), |s| s.visible())
                         })
@@ -373,8 +382,10 @@ impl AssistantDialog {
                     .occlude()
                     .on_mouse_down_out(move |_, _, cx| {
                         let _ = close.update(cx, |d, cx| {
-                            d.row_menu = None;
-                            cx.notify();
+                            if !std::mem::take(&mut d.row_trigger_pressed) {
+                                d.row_menu = None;
+                                cx.notify();
+                            }
                         });
                     })
                     .child(pin)

@@ -3,6 +3,8 @@
 //! search and sort, and the timeline's rows.
 
 use std::collections::HashMap;
+use std::ops::Deref;
+use std::rc::Rc;
 
 use vrcx_0_contracts::game_log::GameLogPreviousInstanceWorldOutput;
 use vrcx_0_contracts::game_log_query::{GameLogInstancePlayerOutput, GameLogPlayerDetailOutput};
@@ -11,6 +13,72 @@ use vrcx_0_native_kit::dates::{time_to_text, DateValue, TimeUnitLabels};
 
 use crate::entity::format::info_chart_height;
 use crate::roster::Place;
+
+/// Rows with a revision that every change bumps, so that data derived from
+/// them knows when to be built again. Read it as a slice.
+#[derive(Debug)]
+pub struct Tracked<T> {
+    items: Vec<T>,
+    rev: u64,
+}
+
+impl<T> From<Vec<T>> for Tracked<T> {
+    fn from(items: Vec<T>) -> Self {
+        Self { items, rev: 0 }
+    }
+}
+
+impl<T> Deref for Tracked<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.items
+    }
+}
+
+impl<T> Tracked<T> {
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    pub fn set(&mut self, items: Vec<T>) {
+        self.items = items;
+        self.rev += 1;
+    }
+
+    pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
+        self.items.retain(keep);
+        self.rev += 1;
+    }
+}
+
+/// Whether `row` stays after `deleted` was removed, which drops every
+/// recorded visit of its instance `location`. The pinned current instance
+/// has no record, so it stays unless it was the one removed.
+pub fn survives_delete(row: &InstanceRow, deleted: &InstanceRow, location: &str) -> bool {
+    row != deleted && (row.created_at.is_empty() || row.location() != location)
+}
+
+/// The last value built and the inputs (`key`) it was built from.
+pub struct Memo<K, V>(Option<(K, Rc<V>)>);
+
+impl<K, V> Default for Memo<K, V> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<K: PartialEq, V> Memo<K, V> {
+    /// The value for `key`, built only when the key changed.
+    pub fn get(&mut self, key: K, build: impl FnOnce(&K) -> V) -> Rc<V> {
+        if let Some((_, value)) = self.0.as_ref().filter(|(k, _)| *k == key) {
+            return value.clone();
+        }
+        let value = Rc::new(build(&key));
+        self.0 = Some((key, value.clone()));
+        value
+    }
+}
 
 /// `DIALOG_INSTANCE_HISTORY_LIMIT`.
 pub const LIMIT: usize = 50;
@@ -206,11 +274,8 @@ pub fn matches_search(row: &InstanceRow, query: &str, displayed: &str) -> bool {
 
 /// `sortPreviousInstanceRows(rows, 'date', true)`: newest first, stable.
 pub fn sort_by_date_desc(rows: &mut [InstanceRow]) {
-    rows.sort_by(|a, b| {
-        b.created_ms()
-            .partial_cmp(&a.created_ms())
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    // `created_ms` is a whole, non-negative number of milliseconds.
+    rows.sort_by_cached_key(|row| std::cmp::Reverse(row.created_ms() as i64));
 }
 
 /// `useLocationPreviousInstancesDialog`'s rows: the current instance first
@@ -680,6 +745,58 @@ mod tests {
         assert!(matches_search(&r, "usr_x", ""));
         assert!(matches_search(&r, "alice", "Alice"));
         assert!(!matches_search(&r, "bob", "Alice"));
+    }
+
+    #[test]
+    fn deleting_a_visit_drops_every_visit_of_its_instance() {
+        let first = row("wrld_a:1", "2024-01-01T00:00:00Z", 1);
+        let rejoin = row("wrld_a:1", "2024-01-02T00:00:00Z", 2);
+        let other = row("wrld_a:2", "2024-01-03T00:00:00Z", 3);
+        let current = row("wrld_a:1", "", 0);
+        assert!(!survives_delete(&first, &first, "wrld_a:1"));
+        assert!(!survives_delete(&rejoin, &first, "wrld_a:1"));
+        assert!(survives_delete(&other, &first, "wrld_a:1"));
+        assert!(survives_delete(&current, &first, "wrld_a:1"));
+        assert!(!survives_delete(&current, &current, "wrld_a:1"));
+    }
+
+    #[test]
+    fn every_change_to_tracked_rows_bumps_the_revision() {
+        let mut rows = Tracked::from(vec![1, 2, 3]);
+        assert_eq!(rows.rev(), 0);
+        rows.set(vec![4, 5, 6]);
+        assert_eq!((rows.rev(), rows.len()), (1, 3));
+        rows.retain(|n| *n != 5);
+        assert_eq!((rows.rev(), rows.len()), (2, 2));
+    }
+
+    #[test]
+    fn a_memo_builds_again_only_for_a_new_key() {
+        let mut memo: Memo<u64, u64> = Memo::default();
+        let first = memo.get(1, |k| *k * 10);
+        let same = memo.get(1, |_| 0);
+        assert!(Rc::ptr_eq(&first, &same));
+        assert_eq!(*memo.get(2, |k| *k * 10), 20);
+    }
+
+    #[test]
+    fn filtering_sorted_rows_keeps_the_filter_then_sort_order() {
+        let rows = vec![
+            row("wrld_a:1", "2024-01-01T00:00:00Z", 1),
+            row("wrld_b:1", "2024-03-01T00:00:00Z", 2),
+            row("wrld_a:2", "2024-01-01T00:00:00Z", 3),
+            row("wrld_a:3", "", 4),
+            row("wrld_a:4", "2024-02-01T00:00:00Z", 5),
+        ];
+        let keep = |r: &&InstanceRow| matches_search(r, "wrld_a", "");
+        let mut before: Vec<InstanceRow> = rows.iter().filter(keep).cloned().collect();
+        sort_by_date_desc(&mut before);
+        let mut sorted = rows.clone();
+        sort_by_date_desc(&mut sorted);
+        let after: Vec<InstanceRow> = sorted.iter().filter(keep).cloned().collect();
+        assert_eq!(before, after);
+        let order: Vec<_> = after.iter().map(|r| r.time).collect();
+        assert_eq!(order, [5, 1, 3, 4]);
     }
 
     #[test]

@@ -1844,3 +1844,20 @@ fn economy_update_emits_the_wallet_balance_for_the_session_user() -> Result<()> 
     );
     Ok(())
 }
+
+#[test]
+fn a_reconnect_keeps_the_live_current_user_instead_of_the_sign_in_copy() -> Result<()> {
+    let (_dir, runtime, session) = runtime_with_active_session("reconnect-current-user")?;
+    seed_online_friend(&runtime, &session)?;
+    runtime.runtime().current_user.set_snapshot(
+        session.user_id.clone(),
+        active_transport(&runtime).generation,
+        json!({"id": session.user_id, "status": "busy"}),
+    );
+
+    reconnect_with_friend_at(&runtime, &session, 2, "wrld_old:123")?;
+
+    let record = runtime.runtime().current_user_snapshot().unwrap();
+    assert_eq!(record["status"], "busy");
+    Ok(())
+}

@@ -56,6 +56,8 @@ pub struct SessionView {
     pub dto: Rc<SessionDto>,
     pub key: String,
     pub durations: Durations,
+    /// The times of the oldest and the newest event (empty: none).
+    span: (String, String),
 }
 
 impl SessionView {
@@ -63,6 +65,7 @@ impl SessionView {
         let key = rows::session_key(&dto);
         Self {
             durations: rows::build_durations(&dto.player_duration_rows),
+            span: event_span(&dto.events),
             key: if key.is_empty() {
                 format!("session:{index}")
             } else {
@@ -70,6 +73,12 @@ impl SessionView {
             },
             dto,
         }
+    }
+
+    /// The key of event `ei`, counted from the oldest: events are newest
+    /// first, so a new one would shift a count from the top.
+    fn event_key(&self, ei: usize) -> String {
+        format!("{}:{}", self.key, self.dto.events.len() - 1 - ei)
     }
 
     /// The events drawn as player rows (`SessionEventGroups`).
@@ -157,7 +166,7 @@ pub fn build_entries(views: &[SessionView], open: &OpenState) -> (Vec<Entry>, Ve
         let mut any = false;
         for (ei, event) in view.player_events() {
             any = true;
-            let ek = format!("{}:{ei}", view.key);
+            let ek = view.event_key(ei);
             push(Entry::Event(si, ei), format!("e:{ek}"));
             if matches!(event.kind.as_str(), "JoinGroup" | "LeftGroup") && open.groups.contains(&ek)
             {
@@ -174,7 +183,7 @@ pub fn build_entries(views: &[SessionView], open: &OpenState) -> (Vec<Entry>, Ve
                 let all = open.videos_all.contains(&view.key);
                 let shown = if all { videos.len() } else { VIDEO_LANE_ROWS };
                 for ei in videos.iter().take(shown) {
-                    push(Entry::Video(si, *ei), format!("v:{}:{ei}", view.key));
+                    push(Entry::Video(si, *ei), format!("v:{}", view.event_key(*ei)));
                 }
                 if all || videos.len() > VIDEO_LANE_ROWS {
                     push(Entry::VideosMore(si), format!("vm:{}", view.key));
@@ -548,24 +557,31 @@ fn day_divider(view: &SessionView, ctx: &Ctx, cx: &mut App) -> AnyElement {
         .into_any_element()
 }
 
-/// `buildSessionSummary` and `formatSessionEventRange`.
-fn event_range(view: &SessionView, cx: &App) -> String {
-    let prefs = date_prefs_of(cx);
+/// `buildSessionSummary`: the times of the oldest and the newest event.
+fn event_span(events: &[Event]) -> (String, String) {
     let epoch = |s: &str| parse_date(s).map(|t| t.as_millisecond());
-    let (mut first, mut last) = (String::new(), String::new());
-    for event in &view.dto.events {
+    let mut first: (&str, Option<i64>) = ("", None);
+    let mut last = first;
+    for event in events {
         let time = event.created_at.as_str();
         if time.is_empty() {
             continue;
         }
         let at = epoch(time);
-        if first.is_empty() || matches!((at, epoch(&first)), (Some(a), Some(f)) if a < f) {
-            first = time.to_string();
+        if first.0.is_empty() || matches!((at, first.1), (Some(a), Some(f)) if a < f) {
+            first = (time, at);
         }
-        if last.is_empty() || matches!((at, epoch(&last)), (Some(a), Some(l)) if a > l) {
-            last = time.to_string();
+        if last.0.is_empty() || matches!((at, last.1), (Some(a), Some(l)) if a > l) {
+            last = (time, at);
         }
     }
+    (first.0.to_string(), last.0.to_string())
+}
+
+/// `formatSessionEventRange`.
+fn event_range(view: &SessionView, cx: &App) -> String {
+    let prefs = date_prefs_of(cx);
+    let (first, last) = &view.span;
     if !first.is_empty() && !last.is_empty() && first != last {
         let (a, b) = (local_day_key(first.as_str()), local_day_key(last.as_str()));
         let format = if !a.is_empty() && a == b {
@@ -650,8 +666,9 @@ fn header(si: usize, view: &SessionView, ctx: &Ctx, cx: &mut App) -> AnyElement 
     }
     meta.retain(|m| !m.is_empty());
 
-    let friend_set: HashSet<String> = s.roster.friends.keys().cloned().collect();
-    let friends = rows::session_friends(&dto.events, &s.roster.favorites, &friend_set);
+    let friends = rows::session_friends(&dto.events, &s.roster.favorites, |id| {
+        s.roster.friends.contains_key(id)
+    });
 
     // Live duration: refresh the header every 30s while it counts.
     if live > 0 || (effective <= 0 && latest && game_running) {
@@ -1116,7 +1133,7 @@ fn row_box(id: &str, min_h: f32, cx: &App) -> gpui::Stateful<gpui::Div> {
 
 /// `SessionEventRow`.
 fn event_row(view: &SessionView, ei: usize, event: &Event, ctx: &Ctx, cx: &mut App) -> AnyElement {
-    let key = format!("{}:{ei}", view.key);
+    let key = view.event_key(ei);
     match event.kind.as_str() {
         "JoinGroup" | "LeftGroup" => group_row(&key, event, ctx, cx),
         "OnPlayerJoined" | "OnPlayerLeft" => {
@@ -1563,7 +1580,7 @@ mod tests {
         group.members = Some(vec![Member::default(), Member::default()]);
         let views = vec![view(1, vec![group])];
         let mut open = OpenState::default();
-        open.groups.insert(format!("{}:0", views[0].key));
+        open.groups.insert(views[0].event_key(0));
         let (entries, _) = build_entries(&views, &open);
         assert_eq!(
             entries
@@ -1571,6 +1588,50 @@ mod tests {
                 .filter(|e| matches!(e, Entry::Member(..)))
                 .count(),
             2
+        );
+    }
+
+    #[test]
+    fn a_new_event_keeps_the_open_group_and_the_keys_below_it() {
+        let mut group = ev("JoinGroup");
+        group.members = Some(vec![Member::default(), Member::default()]);
+        let before = vec![view(1, vec![group.clone(), ev("OnPlayerLeft")])];
+        let after = vec![view(
+            1,
+            vec![ev("OnPlayerJoined"), group, ev("OnPlayerLeft")],
+        )];
+        let mut open = OpenState::default();
+        open.groups.insert(before[0].event_key(0));
+        let (_, old) = build_entries(&before, &open);
+        let (_, new) = build_entries(&after, &open);
+        // Everything from the group down is as it was.
+        let group_at = |keys: &[SharedString]| {
+            keys.iter()
+                .position(|k| k.starts_with("e:"))
+                .unwrap_or_default()
+        };
+        assert_eq!(old[group_at(&old)..], new[group_at(&new) + 1..]);
+    }
+
+    #[test]
+    fn the_span_runs_from_the_oldest_to_the_newest_event() {
+        let at = |time: &str| Event {
+            created_at: time.into(),
+            ..ev("OnPlayerJoined")
+        };
+        assert_eq!(event_span(&[]), (String::new(), String::new()));
+        let events = [
+            at("2026-12-05T12:00:00Z"),
+            at(""),
+            at("2026-12-05T14:00:00Z"),
+            at("2026-12-05T11:00:00Z"),
+        ];
+        assert_eq!(
+            event_span(&events),
+            (
+                "2026-12-05T11:00:00Z".to_string(),
+                "2026-12-05T14:00:00Z".to_string()
+            )
         );
     }
 

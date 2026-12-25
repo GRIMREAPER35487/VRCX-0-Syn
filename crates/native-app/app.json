@@ -1,6 +1,6 @@
 {
     "productName": "VRCX-0",
-    "version": "2.38.0-syn.1",
+    "version": "2.38.0-syn.2",
     "identifier": "com.vrcx-0.app",
     "plugins": {
         "updater": {

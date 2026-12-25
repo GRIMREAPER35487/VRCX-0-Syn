@@ -1245,6 +1245,15 @@ pub fn set_window(window: AnyWindowHandle, cx: &mut App) {
     if cx.has_global::<ModeCtx>() {
         cx.global_mut::<ModeCtx>().window = window;
     }
+    // The new window starts neither topmost nor without its maximize box.
+    if always_on_top() {
+        window_control::set_always_on_top(true);
+    }
+    if SIDEBAR.load(Ordering::Acquire) {
+        if let Some(handle) = window_control::raw_handle() {
+            win::set_maximizable(handle, false);
+        }
+    }
 }
 
 pub fn init(session: &Entity<Session>, backend: &Backend, window: AnyWindowHandle, cx: &mut App) {

@@ -8,9 +8,9 @@ use vrcx_0_contracts::vrchat_api::parse_vrchat_json;
 use vrcx_0_contracts::VrchatFavoriteType;
 
 use super::favorite_transfer::{
-    ensure_vrchat_response_ok, favorite_group_count_key, fetch_favorite_group_capacity,
-    fetch_online_favorite_index, kind_equivalent_favorite_types, run_remote_to_remote_move,
-    string_field, FavoriteTransferDeps, OnlineFavoriteIndex, FAVORITE_TRANSFER_REMOTE_INTERVAL,
+    ensure_vrchat_response_ok, favorite_group_count_key, fetch_online_favorite_index,
+    kind_equivalent_favorite_types, run_remote_to_remote_move, string_field, FavoriteTransferDeps,
+    OnlineFavoriteIndex, FAVORITE_TRANSFER_REMOTE_INTERVAL,
 };
 use super::{
     FavoriteTransferInput, FavoriteTransferItem, FavoriteTransferItemStatus,
@@ -110,14 +110,29 @@ pub(super) struct FavoriteRemoteMoveOutcome {
 struct RemoteSnapshot {
     index: OnlineFavoriteIndex,
     groups: Vec<FavoriteRemoteGroup>,
+    limits: Value,
 }
 
 impl RemoteSnapshot {
     async fn fetch(deps: &FavoriteTransferDeps<'_>, kind: FavoriteEntityKind) -> Result<Self> {
+        let index = fetch_online_favorite_index(deps, kind.as_str()).await?;
+        let recorded = fetch_remote_groups(deps, kind).await?;
+        let limits = fetch_favorite_limits(deps).await?;
         Ok(Self {
-            index: fetch_online_favorite_index(deps, kind.as_str()).await?,
-            groups: fetch_remote_groups(deps, kind).await?,
+            index,
+            groups: with_group_slots(kind, &limits, recorded),
+            limits,
         })
+    }
+
+    fn capacity(&self, favorite_type: &str) -> i64 {
+        limit_of(&self.limits, "maxFavoritesPerGroup", favorite_type)
+            .filter(|capacity| *capacity > 0)
+            .unwrap_or(match favorite_type {
+                "friend" => 150,
+                "avatar" => 50,
+                _ => 100,
+            })
     }
 
     fn group_of(&self, entity_id: &str) -> Option<FavoriteRemoteGroup> {
@@ -181,8 +196,7 @@ pub(super) async fn move_remote_favorites(
         .filter(|item| item.status == FavoriteRemoteMoveStatus::WouldMove)
         .count() as i64;
     if moving > 0 {
-        let capacity = fetch_favorite_group_capacity(deps, target.favorite_type.as_str()).await?;
-        let free = capacity - snapshot.count(&target);
+        let free = snapshot.capacity(target.favorite_type.as_str()) - snapshot.count(&target);
         if moving > free {
             return Err(Error::Custom(format!(
                 "The favorite group {} has {} free slots, but {moving} favorites would move into it.",
@@ -265,23 +279,12 @@ pub(super) async fn list_remote_favorites(
         .map(|group| resolve_group(&snapshot.groups, group))
         .transpose()?;
 
-    let mut capacities = HashMap::new();
-    for group in &snapshot.groups {
-        let favorite_type = group.favorite_type.as_str();
-        if !capacities.contains_key(favorite_type) {
-            let capacity = fetch_favorite_group_capacity(deps, favorite_type).await?;
-            capacities.insert(favorite_type, capacity);
-        }
-    }
     let mut groups = snapshot
         .groups
         .iter()
         .map(|group| FavoriteRemoteGroupSummary {
             count: snapshot.count(group),
-            capacity: capacities
-                .get(group.favorite_type.as_str())
-                .copied()
-                .unwrap_or(0),
+            capacity: snapshot.capacity(group.favorite_type.as_str()),
             group: group.clone(),
         })
         .collect::<Vec<_>>();
@@ -531,6 +534,83 @@ async fn fetch_remote_groups(
         offset += FAVORITE_GROUPS_PAGE_SIZE;
     }
     Ok(groups)
+}
+
+async fn fetch_favorite_limits(deps: &FavoriteTransferDeps<'_>) -> Result<Value> {
+    deps.mutation
+        .wait_for_remote(FAVORITE_TRANSFER_REMOTE_INTERVAL)
+        .await?;
+    let response = deps
+        .remote
+        .limits(
+            deps.mutation.scope().endpoint.clone(),
+            Some(super::FavoriteRemoteCommand {
+                name: "app__favorites_remote.limits",
+                detail: "Loading remote favorite limits.".into(),
+            }),
+        )
+        .await?;
+    deps.mutation.ensure_current()?;
+    ensure_vrchat_response_ok(response.status, &response.data, "get favorite limits")?;
+    Ok(parse_vrchat_json(&response.data))
+}
+
+fn limit_of(limits: &Value, section: &str, favorite_type: &str) -> Option<i64> {
+    limits.get(section)?.get(favorite_type)?.as_i64()
+}
+
+/// Every group slot the account's limits allow, as the app's own favorite
+/// pages list them, with the recorded groups' names laid over. VRChat's
+/// group list is not relied on to hold a slot that was never renamed.
+fn with_group_slots(
+    kind: FavoriteEntityKind,
+    limits: &Value,
+    recorded: Vec<FavoriteRemoteGroup>,
+) -> Vec<FavoriteRemoteGroup> {
+    let mut groups = Vec::new();
+    for &type_name in kind_equivalent_favorite_types(kind.as_str()) {
+        let Some(favorite_type) = VrchatFavoriteType::from_remote_type(type_name) else {
+            continue;
+        };
+        let default_slots = match type_name {
+            "friend" => 3,
+            "avatar" => 6,
+            _ => 4,
+        };
+        let slots = limit_of(limits, "maxFavoriteGroups", type_name)
+            .unwrap_or(default_slots)
+            .clamp(0, 50);
+        for index in 0..slots {
+            let number = index + 1;
+            let name = match type_name {
+                "friend" => format!("group_{index}"),
+                _ => format!("{type_name}s{number}"),
+            };
+            let display_name = match type_name {
+                "vrcPlusWorld" => format!("VRC+ Group {number}"),
+                _ => format!("Group {number}"),
+            };
+            groups.push(FavoriteRemoteGroup {
+                name,
+                display_name,
+                favorite_type,
+            });
+        }
+    }
+    for group in recorded {
+        match groups
+            .iter_mut()
+            .find(|slot| slot.name == group.name && slot.favorite_type == group.favorite_type)
+        {
+            Some(slot) => {
+                if !group.display_name.is_empty() {
+                    slot.display_name = group.display_name;
+                }
+            }
+            None => groups.push(group),
+        }
+    }
+    groups
 }
 
 fn resolve_group(groups: &[FavoriteRemoteGroup], requested: &str) -> Result<FavoriteRemoteGroup> {

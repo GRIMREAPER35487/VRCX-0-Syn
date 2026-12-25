@@ -41,12 +41,14 @@ use self::discover::Discover;
 use self::event_row::{event_row, OnOpen, RowProps, Variant};
 use self::model::{
     build_events_by_date, build_followed_count_by_date, date_key, date_key_to_local_date,
-    event_group_id, event_id, events_by_group, format_calendar_request_date, local_midnight_ms,
-    month_date_from_key, now_ms, s, today_key, update_set_value,
+    event_group_id, event_id, events_by_group, followed_outside_month,
+    format_calendar_request_date, local_midnight_ms, month_date_from_key, now_ms, s, today_key,
+    update_set_value,
 };
 use crate::entity::actions::{self, toast};
 use crate::entity::text::date_prefs;
 use crate::entity::user::image_url;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// `sm:max-w-7xl`.
@@ -95,6 +97,8 @@ pub(super) struct GroupCalendarDialog {
     collapsed: HashSet<String>,
     loading: bool,
     request: u64,
+    /// Events were created, edited or followed on another screen.
+    groups_seen: Seen,
     rows: RowState,
     discover: Discover,
     timeline_scroll: ScrollHandle,
@@ -152,6 +156,7 @@ impl GroupCalendarDialog {
             collapsed: HashSet::new(),
             loading: false,
             request: 0,
+            groups_seen: Seen::new(Topic::Groups),
             rows: RowState::default(),
             discover: Discover::default(),
             timeline_scroll: ScrollHandle::new(),
@@ -221,7 +226,10 @@ impl GroupCalendarDialog {
                             .filter(Value::is_object)
                             .map(|e| normalize_event(&e))
                             .collect();
+                        let kept =
+                            followed_outside_month(&d.following, &d.discover.events, &d.events);
                         d.following = snapshot.following_event_ids.into_iter().collect();
+                        d.following.extend(kept);
                         d.group_names.extend(snapshot.group_names);
                         d.group_profiles.extend(
                             snapshot
@@ -285,9 +293,16 @@ impl GroupCalendarDialog {
                 })
                 .await
                 .unwrap_or_else(|| Err(String::new()));
+            // Announced even if the calendar was closed meanwhile.
+            if result.is_ok() {
+                cx.update(|cx| crate::revisions::bump(Topic::Groups, cx));
+            }
             let _ = this.update(cx, |d, cx| {
                 match result {
-                    Ok(()) => update_set_value(&mut d.following, &id, next),
+                    Ok(()) => {
+                        d.groups_seen.mark();
+                        update_set_value(&mut d.following, &id, next);
+                    }
                     Err(message) => {
                         let fallback = t(
                             "host.tools_dialogs.toast.failed_to_update_group_event_follow_state",
@@ -391,6 +406,9 @@ pub(super) fn switch_field(
 
 impl Render for GroupCalendarDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.groups_seen.changed() {
+            self.load_calendar(cx);
+        }
         let p = theme(cx).palette().clone();
         let this = cx.entity();
 

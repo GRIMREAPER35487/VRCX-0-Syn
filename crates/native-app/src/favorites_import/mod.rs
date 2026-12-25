@@ -244,6 +244,10 @@ pub struct FavoriteImportPage {
     watch: Option<Watch>,
     /// The session's `favorite_import_revision` last handled.
     seen_import_revision: u64,
+    /// Whose groups and rows the page holds.
+    account: SharedString,
+    /// The session's `favorites_revision` the groups were read at.
+    favorites_revision: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -255,6 +259,11 @@ impl FavoriteImportPage {
                 .placeholder(placeholder)
                 .auto_grow(8, 16)
         });
+        vrcx_0_native_kit::i18n::on_locale_change(window, cx, |page: &mut Self, window, cx| {
+            let text = t("dialog.favorite_import.placeholder.paste_ids", cx);
+            page.input
+                .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+        });
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {
@@ -264,6 +273,8 @@ impl FavoriteImportPage {
             }),
         ];
         let seen_import_revision = session.read(cx).favorite_import_revision;
+        let account = session.read(cx).user_id.clone();
+        let favorites_revision = session.read(cx).favorites_revision;
         Self {
             session,
             input,
@@ -287,6 +298,8 @@ impl FavoriteImportPage {
             session_id: 0,
             watch: None,
             seen_import_revision,
+            account,
+            favorites_revision,
             _subs: subs,
         }
     }
@@ -344,11 +357,40 @@ impl FavoriteImportPage {
 
     fn on_session(&mut self, cx: &mut Context<Self>) {
         self.on_import_event(cx);
+        self.follow_session(cx);
         if self.kind_valid
             && self.opened_for.is_some()
             && !self.groups_ready
             && self.session.read(cx).ready()
         {
+            self.load_groups(cx);
+        }
+    }
+
+    /// Another account starts the page over; changed favorite groups are
+    /// read again.
+    fn follow_session(&mut self, cx: &mut Context<Self>) {
+        let (account, revision) = {
+            let s = self.session.read(cx);
+            (s.user_id.clone(), s.favorites_revision)
+        };
+        let switched = account != self.account;
+        if !switched && revision == self.favorites_revision {
+            return;
+        }
+        self.account = account;
+        self.favorites_revision = revision;
+        if self.opened_for.is_none() || !self.kind_valid {
+            return;
+        }
+        if switched {
+            self.request_cancel(cx);
+            self.session_id += 1;
+            self.watch = None;
+            self.reset();
+            cx.notify();
+        }
+        if self.session.read(cx).ready() {
             self.load_groups(cx);
         }
     }
@@ -404,6 +446,15 @@ impl FavoriteImportPage {
                 if let Some(local) = local {
                     page.local_groups = local;
                 }
+                // A group deleted meanwhile is no longer chosen.
+                let remote = &page.remote_groups;
+                if !remote.iter().any(|g| g.name == page.remote_group) {
+                    page.remote_group.clear();
+                }
+                let local = &page.local_groups;
+                page.local_group = page
+                    .local_group
+                    .filter(|id| local.iter().any(|(other, _)| other == id));
                 cx.notify();
             });
         })
@@ -608,10 +659,10 @@ impl FavoriteImportPage {
         status: StatusView,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A newer run's watch stays: an earlier run's poll may still wake.
         let Some(mut watch) = self
             .watch
-            .take()
-            .filter(|w| w.run_id == run_id && w.session_id == session_id)
+            .take_if(|w| w.run_id == run_id && w.session_id == session_id)
         else {
             return false;
         };
@@ -760,10 +811,9 @@ impl FavoriteImportPage {
             return;
         }
         self.location = location;
-        match location {
-            Location::Remote => self.remote_group.clear(),
-            Location::Local => self.local_group = None,
-        }
+        // Both sides: the import target takes a chosen VRChat group first.
+        self.remote_group.clear();
+        self.local_group = None;
         cx.notify();
     }
 

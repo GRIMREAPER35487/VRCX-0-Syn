@@ -15,7 +15,7 @@ use gpui::{
     ElementId, Entity, Focusable as _, FontWeight, KeyDownEvent, Pixels, SharedString,
     Subscription, Window,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{IndentInline, Input, InputEvent, InputState, OutdentInline};
 use gpui_component::Sizable as _;
 
 use crate::components::{icon, text_sm, text_xs, Ring};
@@ -107,6 +107,16 @@ impl ChipsComboboxState {
         };
         this.sync_placeholder(window, cx);
         this
+    }
+    /// Replaces the placeholder (the app's language changed).
+    pub fn set_placeholder(
+        &mut self,
+        text: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = text.into();
+        self.sync_placeholder(window, cx);
     }
     /// `ComboboxChipsInput` shows its placeholder only while nothing is
     /// chosen.
@@ -232,6 +242,10 @@ impl ChipsComboboxState {
 
     fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
         self.open = open;
+        // Enter must not pick a row of a list that is no longer shown.
+        if !open {
+            self.highlighted = None;
+        }
         cx.notify();
     }
 
@@ -699,6 +713,7 @@ impl RenderOnce for ChipsCombobox {
         });
 
         let keys = self.state.clone();
+        let (tab, back_tab) = (self.state.clone(), self.state.clone());
         div()
             .id(self.id)
             .relative()
@@ -706,6 +721,14 @@ impl RenderOnce for ChipsCombobox {
             .flex_col()
             .w_full()
             .when(self.inline, |el| el.gap(px(8.)))
+            // Tabbing away closes the list. Tab is a key binding, so no key
+            // listener hears it; the input's action passes here first.
+            .capture_action(move |_: &IndentInline, _, cx| {
+                tab.update(cx, |s, cx| s.set_open(false, cx));
+            })
+            .capture_action(move |_: &OutdentInline, _, cx| {
+                back_tab.update(cx, |s, cx| s.set_open(false, cx));
+            })
             .capture_key_down(move |ev: &KeyDownEvent, window, cx| {
                 match ev.keystroke.key.as_str() {
                     "down" | "up" => {

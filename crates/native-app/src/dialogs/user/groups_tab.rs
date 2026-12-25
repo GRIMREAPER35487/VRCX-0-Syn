@@ -4,6 +4,8 @@
 //! `splitUserGroups`). The data is `groupProfileRepository.getUserGroups`.
 
 use std::cmp::Ordering;
+use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui::{
     div, prelude::*, AnyElement, App, Context, ElementId, Entity, FontWeight, SharedString,
@@ -12,6 +14,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use serde_json::{json, Map, Value};
 use vrcx_0_application::social::VrchatGroupUserGroupsInput;
+use vrcx_0_host_desktop::vrchat_registry::get_group_order;
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::entity_dialog::{entity_blank, entity_dialog_tab_content};
 use vrcx_0_native_kit::i18n::{t, t_count};
@@ -22,13 +25,15 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, text_features, theme};
 
 use super::worlds_tab::{
-    auto_grid, child_id, count_of, entity_list_state, filter_rows, first_array, response_json,
-    row_id, row_image, search_header, search_input, sort_select, Status,
+    child_id, count_of, entity_list_state, filter_rows, first_array, response_json, row_id,
+    row_image, search_header, search_input, sort_select, Status,
 };
 use super::{s, UserDialog};
+use crate::dialogs::group::{cached, windowed_grid};
 use crate::entity::actions::open_group;
 use crate::entity::json::text_of;
 use crate::entity::user::hex;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 // ------------------------------------------------------------ Rows
@@ -389,28 +394,73 @@ fn sort_rows(rows: &[Value], sort: usize, order: &[String]) -> Vec<Value> {
 
 #[derive(Default)]
 struct Sections {
-    own: Vec<Value>,
-    mutual: Vec<Value>,
-    remaining: Vec<Value>,
+    own: Rc<Vec<Value>>,
+    mutual: Rc<Vec<Value>>,
+    remaining: Rc<Vec<Value>>,
 }
 
 /// `splitUserGroups`.
 fn split_groups(rows: &[Value], user_id: &str, is_me: bool) -> Sections {
-    let mut out = Sections::default();
+    let (mut own, mut mutuals, mut remaining) = (Vec::new(), Vec::new(), Vec::new());
     for row in rows {
         let owned = is_owned_group(row, user_id);
         let mutual = !is_me && is_mutual_group(row);
         if owned {
-            out.own.push(row.clone());
+            own.push(row.clone());
         }
         if mutual {
-            out.mutual.push(row.clone());
+            mutuals.push(row.clone());
         }
         if !owned && !mutual {
-            out.remaining.push(row.clone());
+            remaining.push(row.clone());
         }
     }
-    out
+    Sections {
+        own: own.into(),
+        mutual: mutuals.into(),
+        remaining: remaining.into(),
+    }
+}
+
+/// What the tab shows of its rows, kept until one of [`ShownKey`] changes.
+struct Shown {
+    total: usize,
+    /// The rows the query matches, each with whether it is owned and mutual.
+    filtered: Rc<Vec<(Value, (bool, bool))>>,
+    sections: Sections,
+}
+
+/// [`GroupsTab::revision`], whether the loaded rows show, sort and query.
+type ShownKey = (u64, bool, usize, String);
+
+impl Shown {
+    fn new(
+        raw: &[Value],
+        order: &[String],
+        sort: usize,
+        query: &str,
+        user_id: &str,
+        is_me: bool,
+    ) -> Self {
+        let rows: Vec<Value> = raw.iter().map(normalize_row).collect();
+        let sorted = sort_rows(&rows, sort, order);
+        let sections = split_groups(&sorted, user_id, is_me);
+        let ids =
+            |rows: &[Value]| -> HashSet<String> { rows.iter().map(group_id_for_row).collect() };
+        let (own, mutual) = (ids(&sections.own), ids(&sections.mutual));
+        let filtered = filter_rows(&sorted, query)
+            .into_iter()
+            .map(|row| {
+                let id = group_id_for_row(&row);
+                (row, (own.contains(&id), mutual.contains(&id)))
+            })
+            .collect();
+        Self {
+            total: rows.len(),
+            filtered: Rc::new(filtered),
+            sections,
+        }
+    }
 }
 
 /// `formatCountText`.
@@ -627,12 +677,18 @@ pub(super) struct GroupsTab {
     sort: usize,
     status: Status,
     rows: Vec<Value>,
+    /// The profile's own groups, until the first load lands.
     fallback: Vec<Value>,
     loaded: bool,
+    /// Bumped when `rows`, `fallback` or `order` changes.
+    revision: u64,
+    shown: Option<(ShownKey, Rc<Shown>)>,
+    /// Your in-game group order; empty for anyone else.
+    order: Vec<String>,
     limits: Limits,
     generation: u64,
-    /// [`crate::my_groups::revision`] as of the last load.
-    revision: u64,
+    /// Groups changed: a join or leave, a kick or ban, representing one.
+    groups_seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -660,9 +716,12 @@ impl GroupsTab {
             rows: Vec::new(),
             fallback: Vec::new(),
             loaded: false,
+            revision: 0,
+            shown: None,
+            order: Vec::new(),
             limits: Limits::default(),
             generation: 0,
-            revision: 0,
+            groups_seen: Seen::new(Topic::Groups),
             _subs: vec![sub],
         };
         this.load(cx);
@@ -704,7 +763,6 @@ impl GroupsTab {
 
     /// `loadTab('groups', { force: true })`.
     fn load(&mut self, cx: &mut Context<Self>) {
-        self.revision = crate::my_groups::revision();
         self.generation += 1;
         let generation = self.generation;
         let Some(backend) = self.session.read(cx).backend.clone() else {
@@ -714,7 +772,16 @@ impl GroupsTab {
         self.status = Status::Running;
         cx.notify();
         let user_id = self.user_id.clone();
+        let order_of = self.is_me.then(|| user_id.clone());
         cx.spawn(async move |this, cx| {
+            // A read that fails keeps the order shown.
+            let order = match order_of {
+                Some(id) => backend
+                    .call(move |_| get_group_order(&id).ok())
+                    .await
+                    .flatten(),
+                None => None,
+            };
             let result = backend
                 .call_async(move |h| async move {
                     let response = h
@@ -735,12 +802,18 @@ impl GroupsTab {
                 if tab.generation != generation {
                     return;
                 }
+                tab.revision += 1;
+                if let Some(order) = order {
+                    tab.order = order;
+                }
                 match result {
                     Ok(rows) => {
                         tab.rows = rows;
                         tab.loaded = true;
                         tab.status = Status::Ready;
                     }
+                    // A reload that fails keeps the groups shown.
+                    Err(_) if tab.loaded => tab.status = Status::Ready,
                     Err(e) => tab.status = Status::Error(e),
                 }
                 cx.notify();
@@ -754,7 +827,7 @@ impl GroupsTab {
         &self,
         id: &'static str,
         title: SharedString,
-        rows: &[Value],
+        rows: &Rc<Vec<Value>>,
         count: Option<String>,
         endpoint: &str,
         window: &mut Window,
@@ -764,11 +837,17 @@ impl GroupsTab {
             return None;
         }
         let p = theme(cx).palette().clone();
-        let cells = rows
-            .iter()
-            .enumerate()
-            .map(|(i, r)| group_card(id, i, r, None, endpoint, cx))
-            .collect();
+        let grid = {
+            let (rows, endpoint) = (rows.clone(), endpoint.to_string());
+            windowed_grid(
+                child_id(id, "grid"),
+                rows.len(),
+                Rc::default(),
+                move |i, _, cx| group_card(id, i, &rows[i], None, &endpoint, cx),
+                window,
+                cx,
+            )
+        };
         Some(
             div()
                 .flex()
@@ -798,7 +877,7 @@ impl GroupsTab {
                                 .child(count.unwrap_or_else(|| rows.len().to_string())),
                         ),
                 )
-                .child(auto_grid(child_id(id, "grid"), 176., 4., cells, window, cx))
+                .child(grid)
                 .into_any_element(),
         )
     }
@@ -812,24 +891,24 @@ impl Render for GroupsTab {
             Status::Error(e) => e.clone(),
             _ => String::new(),
         };
-        let raw: Vec<Value> = if self.loaded || self.status == Status::Ready {
-            self.rows.clone()
-        } else {
-            first_array(
-                &self.fallback_profile(),
-                &["groups", "groupMemberships", "$groups"],
-            )
-        };
-        let profile_groups: Vec<Value> = raw.iter().map(normalize_row).collect();
-        // `effectiveGroupSort`; the in-game order is not tracked natively,
-        // so it sorts by name as with an empty order.
+        // `effectiveGroupSort`: the in-game order is only yours.
         let sort = if !self.is_me && self.sort == 2 {
             0
         } else {
             self.sort
         };
-        let sorted = sort_rows(&profile_groups, sort, &[]);
-        let filtered = filter_rows(&sorted, &self.query);
+        let own_rows = self.loaded || self.status == Status::Ready;
+        let mut slot = self.shown.take();
+        let shown = cached(
+            &mut slot,
+            (self.revision, own_rows, sort, self.query.clone()),
+            |(_, _, sort, query)| {
+                let raw = if own_rows { &self.rows } else { &self.fallback };
+                Shown::new(raw, &self.order, *sort, query, &self.user_id, self.is_me)
+            },
+        );
+        self.shown = slot;
+        let (filtered, sections) = (&shown.filtered, &shown.sections);
         let searching = !self.query.trim().is_empty();
         let endpoint = self.session.read(cx).endpoint.clone();
 
@@ -875,7 +954,7 @@ impl Render for GroupsTab {
         let header = search_header(
             "user-groups",
             vec![select],
-            profile_groups.len(),
+            shown.total,
             filtered.len(),
             &self.query,
             &self.search,
@@ -885,8 +964,7 @@ impl Render for GroupsTab {
             cx,
         );
 
-        let sections = split_groups(&sorted, &self.user_id, self.is_me);
-        let body: AnyElement = if (running && profile_groups.is_empty()) || !error.is_empty() {
+        let body: AnyElement = if (running && shown.total == 0) || !error.is_empty() {
             let title = t("dialog.user.empty.no_groups", cx);
             entity_list_state(
                 "user-groups-state",
@@ -900,22 +978,15 @@ impl Render for GroupsTab {
                 let title = t("dialog.user.empty.no_groups", cx);
                 entity_list_state("user-groups-state", &title, false, "", cx)
             } else {
-                let own: Vec<String> = sections.own.iter().map(group_id_for_row).collect();
-                let mutual: Vec<String> = sections.mutual.iter().map(group_id_for_row).collect();
-                let cells = filtered
-                    .iter()
-                    .enumerate()
-                    .map(|(i, r)| {
-                        let id = group_id_for_row(r);
-                        let marks = (own.contains(&id), mutual.contains(&id));
-                        group_card("user-groups-search", i, r, Some(marks), &endpoint, cx)
-                    })
-                    .collect();
-                auto_grid(
+                let (rows, endpoint) = (filtered.clone(), endpoint.clone());
+                windowed_grid(
                     child_id("user-groups-search", "grid"),
-                    176.,
-                    4.,
-                    cells,
+                    rows.len(),
+                    Rc::default(),
+                    move |i, _, cx| {
+                        let (row, marks) = &rows[i];
+                        group_card("user-groups-search", i, row, Some(*marks), &endpoint, cx)
+                    },
                     window,
                     cx,
                 )
@@ -996,32 +1067,79 @@ impl Render for GroupsTab {
     }
 }
 
-impl GroupsTab {
-    fn fallback_profile(&self) -> Value {
-        self.fallback.first().cloned().unwrap_or(Value::Null)
-    }
-}
-
 /// `UserDialogGroupsTab` for the dialog's user.
 pub(super) fn groups_tab(
-    d: &UserDialog,
+    d: &mut UserDialog,
     window: &mut Window,
     cx: &mut Context<UserDialog>,
 ) -> AnyElement {
-    let (session, user_id, is_me) = (d.session.clone(), d.user_id.clone(), d.is_current_user(cx));
-    let key = ElementId::Name(format!("user-dialog-groups-state:{user_id}").into());
-    let tab = window.use_keyed_state(key, cx, |window, cx| {
-        GroupsTab::new(session, user_id, is_me, window, cx)
-    });
+    let tab = match d.tab_views.groups.clone() {
+        Some(tab) => tab,
+        None => {
+            let (session, user_id, is_me) =
+                (d.session.clone(), d.user_id.clone(), d.is_current_user(cx));
+            let tab = cx.new(|cx| GroupsTab::new(session, user_id, is_me, window, cx));
+            d.tab_views.groups = Some(tab.clone());
+            tab
+        }
+    };
     // `profile` stands in until the first load lands.
-    let profile = d.profile.clone().unwrap_or(Value::Null);
+    let fallback = (!tab.read(cx).loaded).then(|| {
+        d.profile
+            .as_ref()
+            .map(|p| first_array(p, &["groups", "groupMemberships", "$groups"]))
+            .unwrap_or_default()
+    });
     tab.update(cx, |tab, cx| {
-        tab.fallback = vec![profile];
-        // You joined, left or represented a group since the list was read.
-        let revision = crate::my_groups::revision();
-        if tab.is_me && tab.revision != revision {
+        if let Some(fallback) = fallback.filter(|f| *f != tab.fallback) {
+            tab.fallback = fallback;
+            tab.revision += 1;
+        }
+        // Groups changed since the list was read: yours, or this user's
+        // (kicked or banned from here).
+        if tab.groups_seen.changed() {
             tab.load(cx);
         }
     });
     tab.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_game_sort_follows_the_stored_order_then_names() {
+        let rows = vec![
+            json!({ "groupId": "grp_a", "name": "Alpha" }),
+            json!({ "groupId": "grp_b", "name": "Beta" }),
+            json!({ "groupId": "grp_c", "name": "Cat" }),
+        ];
+        let order = ["grp_c".to_string(), "grp_b".to_string()];
+        let ids: Vec<String> = sort_rows(&rows, 2, &order)
+            .iter()
+            .map(group_id_for_row)
+            .collect();
+        assert_eq!(ids, ["grp_c", "grp_b", "grp_a"]);
+    }
+
+    #[test]
+    fn shown_rows_are_split_matched_and_marked() {
+        let raw = [
+            json!({ "groupId": "grp_b", "name": "Beta", "ownerId": "usr_x" }),
+            json!({ "groupId": "grp_a", "name": "Alpha", "mutualGroup": true }),
+            json!({ "groupId": "grp_c", "name": "Cat" }),
+        ];
+        let ids = |rows: &[Value]| -> Vec<String> { rows.iter().map(group_id_for_row).collect() };
+        let shown = Shown::new(&raw, &[], 0, "a", "usr_x", false);
+        assert_eq!(shown.total, 3);
+        assert_eq!(ids(&shown.sections.own), ["grp_b"]);
+        assert_eq!(ids(&shown.sections.mutual), ["grp_a"]);
+        assert_eq!(ids(&shown.sections.remaining), ["grp_c"]);
+        let marks: Vec<(bool, bool)> = shown.filtered.iter().map(|(_, m)| *m).collect();
+        assert_eq!(marks, [(false, true), (true, false), (false, false)]);
+        assert!(Shown::new(&raw, &[], 0, "zzz", "usr_x", false)
+            .filtered
+            .is_empty());
+    }
 }

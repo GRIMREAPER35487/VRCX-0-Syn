@@ -97,6 +97,10 @@ pub enum LoginSessionState {
         #[specta(type = String)]
         mode: TwoFactorMethod,
         error: Option<String>,
+        /// The last code was wrong. False with an `error` means VRChat could
+        /// not check it (429, 5xx).
+        #[serde(rename = "codeRefused")]
+        code_refused: bool,
     },
     DeviceApproval {
         #[serde(rename = "attemptId")]

@@ -13,7 +13,7 @@
 //! switches the kit's locale. The zoom level scales the whole UI
 //! (`platform::zoom`) and the font choices set the UI font
 //! (`vrcx_0_native_kit::fonts`). Settings with no native consumer yet
-//! (accessible status dots, user-name colours, trust colours, ctrl+wheel
+//! (user-name colours, trust colours, ctrl+wheel
 //! zoom, table page sizes and entry limits) are persisted in the
 //! TSX's config keys and formats, ready for their consumers.
 

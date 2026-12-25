@@ -11,7 +11,7 @@ use gpui::{
     Focusable, FontWeight, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     Pixels, SharedString, TextAlign, Window,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{IndentInline, Input, InputEvent, InputState, OutdentInline};
 
 use crate::components::{corners, icon, tab_stop, Ring};
 use crate::theme::{radius_lg, text, text_features, theme};
@@ -293,6 +293,7 @@ impl RenderOnce for NumberField {
             }
         };
         let keys = state.clone();
+        let (tab, back_tab) = (state.clone(), state.clone());
         // Leaving the field puts an out-of-range value back in range.
         let blur = state.clone();
         let tnum = text_features(&["tnum"]);
@@ -325,15 +326,18 @@ impl RenderOnce for NumberField {
                 let steps = match event.keystroke.key.as_str() {
                     "up" => 1.,
                     "down" => -1.,
-                    // Tabbing away is a blur too.
-                    "tab" => {
-                        clamp_on_blur(&keys, b, window, cx);
-                        return;
-                    }
                     _ => return,
                 };
                 step_value(&keys, steps, b, window, cx);
                 cx.stop_propagation();
+            })
+            // Tabbing away is a blur too. Tab is a key binding, so the
+            // listener above never hears it; the input's action does.
+            .capture_action(move |_: &IndentInline, window, cx| {
+                clamp_on_blur(&tab, b, window, cx);
+            })
+            .capture_action(move |_: &OutdentInline, window, cx| {
+                clamp_on_blur(&back_tab, b, window, cx);
             })
             .on_mouse_down_out(move |_, window, cx| {
                 // A press elsewhere is a blur only for the focused field.

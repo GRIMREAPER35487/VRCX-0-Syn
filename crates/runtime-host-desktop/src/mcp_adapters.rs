@@ -1,5 +1,7 @@
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
+use vrcx_0_application::remote::VrchatRequestPort;
 use vrcx_0_application::social::{
     MutualGraphFetchRuntime, MutualGraphFetchStartInput, MutualGraphFetchStatus,
 };
@@ -140,19 +142,62 @@ pub(crate) struct DesktopMcpOwnContentAdapter {
     avatars: crate::avatar::DesktopAvatarRuntime,
     worlds: vrcx_0_application::remote::WorldRemoteRuntime,
     realtime: Arc<vrcx_0_application_realtime::RealtimeHostRuntime>,
+    web: Arc<vrcx_0_application_core::WebClient>,
+    auth_scope: vrcx_0_application_core::RuntimeAuthScope,
 }
+
+/// The own profile page as last read, kept for [`OWN_PROFILE_TTL`] so that
+/// repeated questions do not repeat the request (also after a failure).
+struct OwnProfileRead {
+    user_id: String,
+    endpoint: String,
+    read_at: Instant,
+    result: Result<serde_json::Value, String>,
+}
+
+const OWN_PROFILE_TTL: Duration = Duration::from_secs(60);
+
+static OWN_PROFILE: tokio::sync::Mutex<Option<OwnProfileRead>> =
+    tokio::sync::Mutex::const_new(None);
 
 impl DesktopMcpOwnContentAdapter {
     pub(crate) fn new(
         avatars: crate::avatar::DesktopAvatarRuntime,
         worlds: vrcx_0_application::remote::WorldRemoteRuntime,
         realtime: Arc<vrcx_0_application_realtime::RealtimeHostRuntime>,
+        web: Arc<vrcx_0_application_core::WebClient>,
+        auth_scope: vrcx_0_application_core::RuntimeAuthScope,
     ) -> Self {
         Self {
             avatars,
             worlds,
             realtime,
+            web,
+            auth_scope,
         }
+    }
+
+    async fn read_own_profile(
+        &self,
+        endpoint: &str,
+        user_id: &str,
+    ) -> vrcx_0_application_core::Result<serde_json::Value> {
+        let (_, request) = vrcx_0_vrchat_protocol::users::profile_get_input(
+            endpoint.to_string(),
+            user_id.to_string(),
+            true,
+        )
+        .map_err(|error| vrcx_0_application_core::Error::Custom(error.to_string()))?;
+        let response = vrcx_0_outbound_adapters::VrchatRequestAdapter::new(Arc::clone(&self.web))
+            .send(request, vrcx_0_contracts::vrchat_api::VrchatScope::Vrchat)
+            .await?;
+        if !(200..=299).contains(&response.status) {
+            return Err(vrcx_0_application_core::Error::Custom(format!(
+                "VRChat returned HTTP {}",
+                response.status
+            )));
+        }
+        serde_json::from_str(&response.data).map_err(vrcx_0_application_core::Error::Json)
     }
 }
 
@@ -165,6 +210,46 @@ impl McpOwnContentPort for DesktopMcpOwnContentAdapter {
         self.realtime
             .current_user_snapshot()
             .filter(serde_json::Value::is_object)
+    }
+
+    fn my_profile(
+        &self,
+        user_id: String,
+    ) -> McpFuture<'_, vrcx_0_application_core::Result<serde_json::Value>> {
+        Box::pin(async move {
+            let account_changed =
+                || vrcx_0_application_core::Error::Custom("The signed-in account changed.".into());
+            let scope = self.auth_scope.snapshot();
+            if scope.current_user_id != user_id {
+                return Err(account_changed());
+            }
+            // Held over the request so that calls at once send only one.
+            let mut last = OWN_PROFILE.lock().await;
+            if let Some(read) = last.as_ref().filter(|read| {
+                read.user_id == user_id
+                    && read.endpoint == scope.endpoint
+                    && read.read_at.elapsed() < OWN_PROFILE_TTL
+            }) {
+                return read
+                    .result
+                    .clone()
+                    .map_err(vrcx_0_application_core::Error::Custom);
+            }
+            let result = self
+                .read_own_profile(&scope.endpoint, &user_id)
+                .await
+                .map_err(|error| error.to_string());
+            if self.auth_scope.snapshot().current_user_id != user_id {
+                return Err(account_changed());
+            }
+            *last = Some(OwnProfileRead {
+                user_id,
+                endpoint: scope.endpoint.clone(),
+                read_at: Instant::now(),
+                result: result.clone(),
+            });
+            result.map_err(vrcx_0_application_core::Error::Custom)
+        })
     }
 
     fn my_avatars(&self) -> McpFuture<'_, vrcx_0_application_core::Result<Vec<serde_json::Value>>> {
@@ -306,7 +391,7 @@ impl McpMutualGraphPort for DesktopMcpMutualGraphAdapter {
         &self,
         input: MutualGraphFetchStartInput,
     ) -> vrcx_0_application_core::Result<MutualGraphFetchStatus> {
-        self.runtime.start(
+        self.runtime.start_partial(
             input,
             Arc::new(vrcx_0_outbound_adapters::LocalMutualGraphStore::new(
                 Arc::clone(&self.db),
@@ -530,6 +615,16 @@ impl DesktopMcpFriendLocalDataAdapter {
 }
 
 impl McpFriendLocalDataPort for DesktopMcpFriendLocalDataAdapter {
+    fn stored_profile_bio(
+        &self,
+        owner_user_id: OwnerId,
+        user_id: &str,
+    ) -> vrcx_0_application_core::Result<Option<String>> {
+        vrcx_0_persistence::profile_bio::profile_bio_get(self.db.as_ref(), &owner_user_id, user_id)
+            .map(|record| record.map(|record| record.bio))
+            .map_err(Into::into)
+    }
+
     fn memo_get_user(
         &self,
         user_id: String,

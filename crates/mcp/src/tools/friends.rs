@@ -352,7 +352,17 @@ impl VrcxMcpServer {
         let time_window: social_aggregates::TimeWindow = time_window_params.clone().into();
         let mut recent_changes =
             self.friend_profile_changes(&owner_user_id, &user_id, time_window.clone())?;
-        let latest_bio = latest_bio_from_changes(&recent_changes);
+        // The stored profile bio wins: a change event only covers the window.
+        let latest_bio = match self
+            .runtime
+            .friend_local_data
+            .stored_profile_bio(owner_user_id.clone(), &user_id)
+            .map_err(map_application_query_error)?
+        {
+            Some(bio) => Some(bio).filter(|bio| !bio.trim().is_empty()),
+            None => latest_bio_from_changes(&recent_changes),
+        };
+        let bio_unknown = latest_bio.is_none();
         for change in &mut recent_changes {
             if change.kind == "bio" {
                 change.recent_events.clear();
@@ -472,7 +482,7 @@ impl VrcxMcpServer {
             .collect();
         let current = current
             .or_else(|| fallback_friend_profile_current(&user_id, &relationship, latest_bio));
-        Ok(FriendProfileOutput {
+        let mut output = FriendProfileOutput {
             user_id: user_id.clone(),
             current,
             relationship,
@@ -494,7 +504,14 @@ impl VrcxMcpServer {
                     activity_buckets::utc_offset_label(input.utc_offset_minutes.unwrap_or(0))
                 ),
             ],
-        })
+        };
+        if bio_unknown {
+            output.caveats.push(
+                "No bio text is held for this person (not read yet, unreadable, or empty). Do not state that they have no bio."
+                    .into(),
+            );
+        }
+        Ok(output)
     }
     fn friend_relationship_profile(
         &self,

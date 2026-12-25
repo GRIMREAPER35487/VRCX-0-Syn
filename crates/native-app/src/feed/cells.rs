@@ -64,13 +64,18 @@ fn candidate(value: &str, user_id: &str) -> String {
 pub fn display_name(row: &FeedRowOutput, session: &Session) -> String {
     let user_id = user_id_of(row);
     let own = candidate(&s(&row.display_name), &user_id);
+    name_or_friends(own, &user_id, session)
+}
+
+/// `own`, the row's own name, else the friend record's, else "Unknown".
+fn name_or_friends(own: String, user_id: &str, session: &Session) -> String {
     if !own.is_empty() {
         return own;
     }
     let friend = session
         .roster
         .friends
-        .get(&user_id)
+        .get(user_id)
         .map(|f| {
             if f.display_name.is_empty() {
                 f.username.clone()
@@ -79,7 +84,7 @@ pub fn display_name(row: &FeedRowOutput, session: &Session) -> String {
             }
         })
         .unwrap_or_default();
-    let friend = candidate(&friend, &user_id);
+    let friend = candidate(&friend, user_id);
     if friend.is_empty() {
         UNKNOWN.into()
     } else {
@@ -178,7 +183,15 @@ fn status_label(status: &str, cx: &App) -> String {
 fn status_badge(id: SharedString, status: &str, label: Option<String>, cx: &App) -> AnyElement {
     let p = theme(cx).palette();
     let dot = status_color(status, p).map(|c| {
-        let dot = div().flex_none().size(px(10.)).rounded_full().bg(c);
+        let dot = crate::entity::user::user_status_dot(
+            crate::entity::user::StatusDot {
+                color: c,
+                hollow: false,
+            },
+            10.,
+            crate::entity::user::DotVariant::Inline,
+            p,
+        );
         if label.is_none() {
             Tooltip::new(id, dot, status_label(status, cx)).into_any_element()
         } else {
@@ -215,7 +228,8 @@ pub fn user_link(
     let p = theme(cx).palette();
     let s_ = session.read(cx);
     let user_id = user_id_of(row);
-    let name = display_name(row, s_);
+    let own_name = candidate(&s(&row.display_name), &user_id);
+    let name = name_or_friends(own_name.clone(), &user_id, s_);
     let open = {
         let (user_id, name) = (user_id.clone(), name.clone());
         move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
@@ -239,25 +253,22 @@ pub fn user_link(
         .when(user_id.is_empty(), |el| el.opacity(0.5))
         .child(name);
     let (session, commands) = (session.clone(), commands.clone());
-    let target = filter_target(row, s_, cx);
-    let row = row.clone();
     ContextMenu::deferred(id, link, move |_, cx| {
-        user_menu(&row, &target, &session, &commands, cx)
+        let name = name_or_friends(own_name.clone(), &user_id, session.read(cx));
+        user_menu(user_id.clone(), name, &session, &commands, cx)
     })
     .width(224.)
     .into_any_element()
 }
 
 fn user_menu(
-    row: &FeedRowOutput,
-    target: &LogFilterTarget,
+    user_id: String,
+    name: String,
     session: &Entity<Session>,
     commands: &LogFilterCommands,
     cx: &App,
 ) -> Vec<MenuEntry> {
     let s_ = session.read(cx);
-    let user_id = user_id_of(row);
-    let name = display_name(row, s_);
     let friend = s_.roster.friends.get(&user_id);
     // `resolveFriendPresenceLocation(friend, { preferTraveling: true })`.
     let location = friend
@@ -279,7 +290,7 @@ fn user_menu(
         && friend_actions::can_invite_self(
             &location,
             &s_.user_id,
-            &friend_actions::friend_ids(s_),
+            |id| s_.roster.friends.contains_key(id),
             &s_.group_instances,
         );
     let hidden = friend_actions::feed_hidden_users(s_).contains(&user_id);
@@ -432,7 +443,7 @@ fn user_menu(
         );
     }
     let user_only = LogFilterTarget {
-        user_id: target.user_id.clone(),
+        user_id,
         user_name: if name.is_empty() {
             UNKNOWN.into()
         } else {

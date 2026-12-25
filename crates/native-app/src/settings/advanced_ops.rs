@@ -190,11 +190,16 @@ pub fn data_dir_plan(host: &Host, path: String) -> Result<Value, String> {
 }
 
 /// `requestDataDirMigration`; `mode` is `migrate`, `adoptExisting` or
-/// `freshStart`. The outcome is `{ accepted, status, error }`.
+/// `freshStart`. The outcome is `{ accepted, status, error }`, plus
+/// `databaseClosed`: a move that got as far as the copy leaves the database
+/// closed until the app restarts, whether or not it then succeeded.
 pub fn data_dir_request(host: &Host, path: String, mode: &str) -> Result<Value, String> {
     let mode = serde_json::from_value(json!(mode)).map_err(err)?;
     let outcome = host.data_dir().request_migration(path, mode).map_err(err)?;
-    serde_json::to_value(outcome).map_err(err)
+    let mut outcome = serde_json::to_value(outcome).map_err(err)?;
+    // Loading the preferences reads the database, so it fails when closed.
+    outcome["databaseClosed"] = json!(host.preferences_load().is_err());
+    Ok(outcome)
 }
 
 /// `cancelDataDirMigration`.

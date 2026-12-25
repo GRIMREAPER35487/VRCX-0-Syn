@@ -564,6 +564,10 @@ impl BackfillDialog {
                 })
                 .await;
             cx.update(|cx| host::set_busy(DIALOG, false, cx));
+            // Players were written into the photos.
+            if matches!(result, Some(Ok(_))) {
+                let _ = page.update(cx, |page, cx| page.players_written(cx));
+            }
             if let Some(Ok((_, Some(status)))) = &result {
                 let status = status.clone();
                 let _ = page.update(cx, |page, cx| page.follow_backfill_scan(status, cx));
@@ -613,6 +617,9 @@ impl BackfillDialog {
                 })
                 .await;
             cx.update(|cx| host::set_busy(DIALOG, false, cx));
+            if matches!(&result, Some(Ok((outcome, ..))) if outcome.restored > 0) {
+                let _ = page.update(cx, |page, cx| page.players_written(cx));
+            }
             if let Some(Ok((_, _, Some(status)))) = &result {
                 let status = status.clone();
                 let _ = page.update(cx, |page, cx| page.follow_backfill_scan(status, cx));
@@ -701,6 +708,16 @@ impl BackfillDialog {
 }
 
 impl ScreenshotMetadataPage {
+    /// Photos were written: the other screens are told, and the open
+    /// screenshot's details are read again.
+    fn players_written(&mut self, cx: &mut Context<Self>) {
+        self.changed_here(cx);
+        if !self.route_path.is_empty() {
+            let path = self.route_path.clone();
+            self.load_screenshot(&path, cx);
+        }
+    }
+
     /// Follows the scan the write started, as the web page follows its
     /// status events.
     fn follow_backfill_scan(

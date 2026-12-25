@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use gpui::Pixels;
 use serde_json::{json, Value};
 use vrcx_0_host_desktop::vrchat_log::{VrchatLogEntryOutput, VrchatLogFileOutput};
 
@@ -373,6 +374,16 @@ pub fn toggle_level(current: &[String], level: &str, checked: bool) -> Vec<Strin
         .collect()
 }
 
+/// The entry at the top of the view and how far into it: list item `item_ix`
+/// after `shift` rows above the entries. On the "Load older" row itself it is
+/// the first entry.
+pub fn top_entry(item_ix: usize, offset: Pixels, shift: usize) -> (usize, Pixels) {
+    match item_ix.checked_sub(shift) {
+        Some(ix) => (ix, offset),
+        None => (0, Pixels::ZERO),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -638,6 +649,10 @@ mod tests {
         assert_eq!(older_page(0), None);
         assert_eq!(older_offset_after(300), Some(300));
         assert_eq!(older_offset_after(0), None);
+        let into = gpui::px(5.);
+        assert_eq!(top_entry(3, into, 1), (2, into));
+        assert_eq!(top_entry(0, into, 1), (0, Pixels::ZERO));
+        assert_eq!(top_entry(0, into, 0), (0, into));
     }
 
     #[test]

@@ -203,6 +203,12 @@ impl MyGroupsPage {
                     page.batch.run == run && s.user_id == owner && s.endpoint == endpoint
                 };
                 let is_current = current(page, cx);
+                // Announced even for a batch of an account since left.
+                let changed = result.as_ref().is_ok_and(|batch| batch.succeeded > 0);
+                if changed {
+                    super::notify_changed();
+                    crate::revisions::bump(crate::revisions::Topic::Groups, cx);
+                }
                 match result {
                     Ok(batch) if is_current => {
                         if batch.owner_user_id.as_str() == owner && batch.endpoint == endpoint {
@@ -250,6 +256,7 @@ impl MyGroupsPage {
                         // `onCompleted`.
                         page.selection.clear();
                         page.load_groups(true, cx);
+                        page.groups_seen.mark();
                     }
                 }
                 cx.notify();

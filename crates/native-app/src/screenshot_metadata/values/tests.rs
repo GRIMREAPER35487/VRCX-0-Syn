@@ -75,7 +75,6 @@ fn row(path: &str, world: &str, players: usize, date: &str) -> SearchRow {
     SearchRow {
         file_path: path.into(),
         date_ms: parse_rfc3339_ms(date),
-        date_label: String::new(),
         world: world.into(),
         author: String::new(),
         player_count: players,
@@ -284,7 +283,7 @@ fn builds_a_result_row_naming_the_matched_people() {
         text: "ava".into(),
         ..Default::default()
     };
-    let row = library_image_search_row(&image, &scope, |ms| ms.to_string());
+    let row = library_image_search_row(&image, &scope);
     assert_eq!(row.file_path, "C:\\VRChat\\shot.png");
     assert_eq!(row.world, "Night Pier");
     assert_eq!(row.author, "Me");
@@ -372,10 +371,10 @@ fn groups_people_in_order() {
     let groups = group_people(
         &facets,
         "usr_me",
-        &HashSet::from(["usr_a".to_string()]),
+        |id| id == "usr_a",
         &HashSet::from(["usr_b".to_string()]),
     );
-    let ids = |g: &Vec<ScreenshotFacet>| g.iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+    let ids = |g: &Vec<usize>| g.iter().map(|&i| facets[i].id.clone()).collect::<Vec<_>>();
     assert_eq!(ids(&groups[0]), ["usr_a"]);
     assert_eq!(ids(&groups[1]), ["usr_b"]);
     assert_eq!(ids(&groups[2]), ["usr_c"]);

@@ -15,8 +15,8 @@ use vrcx_0_native_kit::theme::{text, theme};
 use super::mutuals::Mutuals;
 use super::rows::Row;
 use crate::entity::hover_card::UserHoverCard;
+use crate::entity::instance::{language_detail, language_short_code};
 use crate::entity::name_colour::name_colour;
-use crate::entity::text::language_name;
 use crate::entity::user::{status_dot, trust_color, user_status_dot, DotVariant, StatusDot};
 use crate::friend_list::cells::avatar_size;
 use crate::mutual_graph::community::{hsla as mutual_hsla, GraphTheme};
@@ -328,22 +328,11 @@ pub fn platform(row: &Row, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// `languageShortCode`: the key in capitals.
-fn short_code(key: &str) -> String {
-    key.to_uppercase()
-}
-
 /// `LanguageCodeBadge`.
 fn language_badge(row_key: &str, key: &str, native: &str, cx: &App) -> AnyElement {
     let p = theme(cx).palette();
-    let code = short_code(key);
-    let name = language_name(key);
-    let native = native.trim();
-    let tip = if !native.is_empty() && native != name {
-        format!("{name} \u{b7} {native} ({code})")
-    } else {
-        format!("{name} ({code})")
-    };
+    let code = language_short_code(key);
+    let tip = language_detail(key, native, cx);
     hint_tooltip(
         SharedString::from(format!("player-lang-{row_key}-{key}")),
         div()

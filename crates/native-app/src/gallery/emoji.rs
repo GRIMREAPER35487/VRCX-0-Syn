@@ -10,11 +10,11 @@
 
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui::{
-    div, img, prelude::*, relative, AnyElement, App, Context, Entity, ImageSource, ObjectFit,
-    SharedString, Subscription, Window,
+    div, img, prelude::*, relative, Animation, AnyElement, App, Context, ElementId, Entity,
+    ImageSource, ObjectFit, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -265,9 +265,9 @@ pub fn emoji_image(
         frame / layout.frames_per_line,
     );
     let scale = layout.frames_per_line as f32;
-    window.request_animation_frame();
     let p = theme(cx).palette().clone();
-    div()
+    let next_frame = ElementId::from((id.clone(), "next-frame"));
+    let sheet = div()
         .id(id.clone())
         .relative()
         .size_full()
@@ -283,8 +283,12 @@ pub fn emoji_image(
                 .w(relative(scale))
                 .h(relative(scale))
                 .object_fit(ObjectFit::Fill),
-        )
-        .into_any_element()
+        );
+    // Drawn again when the sheet's next frame is due, not every frame.
+    let clock = Animation::new(Duration::from_secs(1))
+        .repeat()
+        .with_max_fps(fps as f32);
+    vrcx_0_native_kit::idle::looping(sheet, next_frame, clock, |sheet, _| sheet)
 }
 
 /// `onCreateAnimatedEmoji`'s link.

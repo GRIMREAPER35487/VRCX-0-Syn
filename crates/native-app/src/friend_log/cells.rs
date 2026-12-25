@@ -54,7 +54,7 @@ pub fn type_label(kind: &str, cx: &App) -> String {
 /// `FriendLogTypeIndicator`: the icon and the label (the raw type when it
 /// is not a known one).
 pub fn type_indicator(kind: &str, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     let label = type_label(kind, cx);
     let label = if label.is_empty() {
         kind.to_string()
@@ -82,7 +82,7 @@ pub fn type_indicator(kind: &str, cx: &App) -> AnyElement {
 /// The name as a link that opens the user (`openUserDialog`), plain text
 /// when the row has no user id.
 fn user_label(id: String, row: &FriendLogRow, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     let (uid, name) = (row.user_id.clone(), row.shown_name().to_string());
     div()
         .id(SharedString::from(id))
@@ -104,8 +104,7 @@ fn user_label(id: String, row: &FriendLogRow, cx: &App) -> AnyElement {
 /// `renderUserCell`: a display-name change reads `previous -> name`, a
 /// trust change `name previous -> current`.
 pub fn user_cell(id: String, row: &FriendLogRow, cx: &App) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    let muted = p.get("muted-foreground");
+    let muted = theme(cx).palette().get("muted-foreground");
     let label = user_label(format!("{id}-u"), row, cx);
     match row.kind.as_str() {
         "DisplayName" => div()
@@ -171,7 +170,7 @@ pub fn delete_action(
     let deleting = *shared.deleting.borrow() == key;
     let disabled = current.is_empty() || owner != current || shared.running.get() || deleting;
     let shift = window.modifiers().shift;
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     let color = if shift {
         p.get("destructive")
     } else {

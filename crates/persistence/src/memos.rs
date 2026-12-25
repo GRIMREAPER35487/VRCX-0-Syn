@@ -110,6 +110,48 @@ pub fn memo_list_user_notes(
         .collect())
 }
 
+/// Keeps the owner's local copy of a VRChat note (an empty one removes it),
+/// which the friend list and quick search read.
+pub fn memo_save_user_note(
+    db: &DatabaseService,
+    owner_user_id: OwnerId,
+    user_id: String,
+    display_name: String,
+    note: String,
+) -> Result<(), Error> {
+    let owner_user_id = normalize_text(owner_user_id.as_str());
+    let user_id = normalize_text(user_id);
+    if owner_user_id.is_empty() || user_id.is_empty() {
+        return Ok(());
+    }
+    let user_prefix = normalize_user_table_prefix(&owner_user_id)?;
+    ensure_user_store_tables(db, &user_prefix)?;
+    if note.is_empty() {
+        db.execute_non_query(
+            &format!("DELETE FROM {user_prefix}_notes WHERE user_id = @user_id"),
+            &ParamsBuilder::new().set("user_id", user_id).build(),
+        )?;
+        return Ok(());
+    }
+    db.execute_non_query(
+        &format!(
+            "INSERT INTO {user_prefix}_notes (user_id, display_name, note, created_at)
+             VALUES (@user_id, @display_name, @note, @created_at)
+             ON CONFLICT(user_id) DO UPDATE SET
+                 display_name = excluded.display_name,
+                 note = excluded.note,
+                 created_at = excluded.created_at"
+        ),
+        &ParamsBuilder::new()
+            .set("user_id", user_id)
+            .set("display_name", display_name)
+            .set("note", note)
+            .set("created_at", now_iso())
+            .build(),
+    )?;
+    Ok(())
+}
+
 pub fn memo_get_world(
     db: &DatabaseService,
     world_id: String,

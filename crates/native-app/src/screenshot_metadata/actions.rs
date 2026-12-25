@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, Window};
+use gpui::{App, Context, Entity, ListOffset, Window};
 use serde_json::Value;
 use vrcx_0_core::screenshots::{ScreenshotExportProgress, ScreenshotLibraryImage};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -22,8 +22,8 @@ use super::values::{
 use super::{ScreenshotMetadataPage, ViewMode};
 use crate::dialogs::screenshot_share::{copy_saved_print, open_print};
 use crate::entity::actions::{toast, EntityActions};
+use crate::entity::json::response_json;
 use crate::entity::modal::{confirm, Confirm};
-use crate::entity::text::date_prefs;
 use crate::revisions::{self, Topic};
 
 /// `useScreenshotBulkDelete`'s upload limit counterpart: files over this
@@ -158,7 +158,12 @@ impl ScreenshotMetadataPage {
         }
         self.search_request += 1;
         let request = self.search_request;
-        self.search_loading = true;
+        // A refresh that takes over a search still loading answers for it:
+        // its results are new ones.
+        let fresh = !keep_view || self.search_loading;
+        if fresh {
+            self.search_loading = true;
+        }
         if !keep_view {
             self.view_mode = ViewMode::Results;
         }
@@ -177,17 +182,10 @@ impl ScreenshotMetadataPage {
                 page.search_loading = false;
                 match result {
                     Ok(found) => {
-                        let prefs = date_prefs(page.session.read(cx));
                         page.search_rows = found
                             .images
                             .iter()
-                            .map(|image| {
-                                library_image_search_row(image, &scope, |ms| {
-                                    vrcx_0_native_kit::dates::format_screenshot_date_time(
-                                        ms, None, &prefs,
-                                    )
-                                })
-                            })
+                            .map(|image| library_image_search_row(image, &scope))
                             .collect();
                         page.search_images = found.images;
                         page.without_people = found.without_people;
@@ -204,9 +202,9 @@ impl ScreenshotMetadataPage {
                         Self::error_toast(error, cx);
                     }
                 }
-                if keep_view {
+                if !fresh {
                     // The same results again: the selection keeps what is
-                    // still there and the grid its scroll.
+                    // still there and the list its scroll.
                     let kept: HashSet<&str> =
                         page.search_images.iter().map(|i| i.path.as_str()).collect();
                     let gone: Vec<String> = page
@@ -218,11 +216,11 @@ impl ScreenshotMetadataPage {
                         .collect();
                     page.search_sel.remove(&gone);
                     page.rebuild_search();
-                    page.results_grid.invalidate();
+                    page.sync_viewer(cx);
                 } else {
                     page.search_sel.clear();
                     page.rebuild_search();
-                    page.results_grid.reset();
+                    page.reset_results_scroll();
                 }
                 cx.notify();
             },
@@ -243,6 +241,8 @@ impl ScreenshotMetadataPage {
 
     /// `resetSearchResults`: back to the viewer or the gallery.
     pub(super) fn reset_search_results(&mut self, clear_query: bool) {
+        // The search box must drop its old text too (`sync_combo`).
+        self.combo_text_stale |= clear_query;
         self.search_rows.clear();
         self.search_images.clear();
         self.without_people = 0;
@@ -283,10 +283,17 @@ impl ScreenshotMetadataPage {
         self.rebuild_search();
     }
 
+    /// New results or another order start at the top.
+    fn reset_results_scroll(&mut self) {
+        self.results_grid.reset();
+        self.results_list.scroll_to(ListOffset::default());
+    }
+
     /// `toggleSearchSort`.
     pub(super) fn toggle_search_sort(&mut self, key: &str, cx: &mut Context<Self>) {
         self.search_sort = self.search_sort.toggled(key);
         self.rebuild_search();
+        self.reset_results_scroll();
         cx.notify();
     }
 
@@ -408,6 +415,8 @@ impl ScreenshotMetadataPage {
                             error
                         };
                         page.metadata_error = message.clone();
+                        // The picture is gone or unreadable.
+                        page.close_viewer(cx);
                         Self::error_toast(message, cx);
                     }
                 }
@@ -572,6 +581,13 @@ impl ScreenshotMetadataPage {
         });
     }
 
+    /// Closes the open fullscreen viewer: its picture is gone.
+    fn close_viewer(&mut self, cx: &mut Context<Self>) {
+        if let Some(viewer) = self.viewer.take().and_then(|v| v.upgrade()) {
+            viewer.update(cx, |viewer, cx| viewer.dismiss(cx));
+        }
+    }
+
     /// `useFileDropTarget`'s `onDrop`: the first dropped file opens in the
     /// viewer (a virtual folder follows the file to its own folder).
     pub(super) fn drop_files(&mut self, paths: &[std::path::PathBuf], cx: &mut Context<Self>) {
@@ -722,6 +738,11 @@ impl ScreenshotMetadataPage {
                         );
                         page.image_version += 1;
                         page.load_screenshot(&path, cx);
+                        // The grid's and the search's world and people.
+                        let scope = page.scope.clone();
+                        page.run_search_with(scope, true, cx);
+                        page.changed_here(cx);
+                        page.rescan(cx);
                     }
                     Ok(false) => {
                         Self::error_toast(t("message.screenshot_metadata.delete_failed", cx), cx)
@@ -810,7 +831,13 @@ impl ScreenshotMetadataPage {
                         } else {
                             page.selected_path.clear();
                             page.open_gallery_route();
+                            page.close_viewer(cx);
                         }
+                        // The folder tree's, the albums' and the facets'
+                        // counts.
+                        page.load_tree(true, cx);
+                        // Last, once the page no longer shows the file.
+                        page.changed_here(cx);
                     }
                     Err(error) => {
                         let message = error_or(error, || {
@@ -901,6 +928,7 @@ impl ScreenshotMetadataPage {
                     page.forget_favorite_paths(&deleted);
                     page.browse_sel.remove(&deleted);
                     page.load_tree(true, cx);
+                    page.changed_here(cx);
                 }
                 let count = deleted.len();
                 if failed > 0 {
@@ -1120,11 +1148,13 @@ impl ScreenshotMetadataPage {
                     .map_err(|e| e.to_string())?;
                 let body = vrcx_0_host_desktop::shell_actions::file_base64(&path)
                     .map_err(|e| e.to_string())?;
-                h.vrchat_remote()
+                let response = h
+                    .vrchat_remote()
                     .upload_gallery_image(body)
                     .await
-                    .map(|_| ())
-                    .map_err(|e| e.to_string())
+                    .map_err(|e| e.to_string())?;
+                // A refusal is a reply too; empty takes the fallback below.
+                response_json(&response, "").map(|_| ())
             },
             |page, result: Result<(), String>, cx| {
                 page.uploading = false;

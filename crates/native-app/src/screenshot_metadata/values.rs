@@ -157,7 +157,6 @@ pub fn parse_filter_param(value: &str) -> Option<ScreenshotFilter> {
 pub struct SearchRow {
     pub file_path: String,
     pub date_ms: Option<i64>,
-    pub date_label: String,
     pub world: String,
     pub author: String,
     pub player_count: usize,
@@ -165,12 +164,8 @@ pub struct SearchRow {
     pub match_text: String,
 }
 
-/// `libraryImageSearchRow`; `date_label` formats the capture time.
-pub fn library_image_search_row(
-    image: &ScreenshotLibraryImage,
-    scope: &SearchScope,
-    date_label: impl Fn(i64) -> String,
-) -> SearchRow {
+/// `libraryImageSearchRow`; the table formats the capture time itself.
+pub fn library_image_search_row(image: &ScreenshotLibraryImage, scope: &SearchScope) -> SearchRow {
     let players = image
         .metadata
         .as_ref()
@@ -195,7 +190,6 @@ pub fn library_image_search_row(
     SearchRow {
         file_path: image.path.clone(),
         date_ms,
-        date_label: date_ms.map(&date_label).unwrap_or_else(dash),
         world: image
             .world_name
             .clone()
@@ -1009,26 +1003,26 @@ pub fn selection_range_keys(keys: &[String], from: usize, to: usize) -> Vec<Stri
 // ------------------------------------------------------------ People
 
 /// `groupScreenshotPeople`: friends, former friends and others, without the
-/// current user.
+/// current user, as indices into `facets`.
 pub fn group_people(
     facets: &[ScreenshotFacet],
     current_user_id: &str,
-    friend_ids: &HashSet<String>,
+    is_friend: impl Fn(&str) -> bool,
     unfriended_ids: &HashSet<String>,
-) -> [Vec<ScreenshotFacet>; 3] {
-    let mut groups: [Vec<ScreenshotFacet>; 3] = Default::default();
-    for facet in facets {
+) -> [Vec<usize>; 3] {
+    let mut groups: [Vec<usize>; 3] = Default::default();
+    for (index, facet) in facets.iter().enumerate() {
         if facet.id == current_user_id {
             continue;
         }
-        let slot = if friend_ids.contains(&facet.id) {
+        let slot = if is_friend(&facet.id) {
             0
         } else if unfriended_ids.contains(&facet.id) {
             1
         } else {
             2
         };
-        groups[slot].push(facet.clone());
+        groups[slot].push(index);
     }
     groups
 }

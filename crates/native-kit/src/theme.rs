@@ -3,6 +3,7 @@
 //! `exportNativeTheme()`).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::scale::px;
 use gpui::{App, Global, Hsla, Pixels, Window};
@@ -230,8 +231,10 @@ pub enum Mode {
     Dark,
 }
 
+/// Nearly every element clones the palette to draw with, so the entries are
+/// shared and copied only when one is [`set`](Self::set).
 #[derive(Clone, Debug, Default)]
-pub struct Palette(HashMap<String, Hsla>);
+pub struct Palette(Arc<HashMap<String, Hsla>>);
 
 impl Palette {
     /// A colour by its CSS variable name without `--` (`"primary"`), or a
@@ -265,7 +268,7 @@ impl Palette {
 
     /// Replaces (or adds) one entry.
     pub fn set(&mut self, name: &str, color: Hsla) {
-        self.0.insert(name.to_string(), color);
+        Arc::make_mut(&mut self.0).insert(name.to_string(), color);
     }
 }
 
@@ -301,8 +304,9 @@ fn derived_alpha(key: &str) -> Option<(&str, f32)> {
 /// `base` with `overrides` on top.
 fn layered(base: &Palette, overrides: &HashMap<String, Hsla>) -> Palette {
     let mut palette = base.clone();
+    let colors = Arc::make_mut(&mut palette.0);
     for (name, color) in overrides {
-        palette.0.insert(name.clone(), *color);
+        colors.insert(name.clone(), *color);
     }
     // `primary/80` and the like follow an overridden base colour.
     let derived: Vec<(String, Hsla)> = base
@@ -316,7 +320,7 @@ fn layered(base: &Palette, overrides: &HashMap<String, Hsla>) -> Palette {
             Some((key.clone(), color))
         })
         .collect();
-    palette.0.extend(derived);
+    colors.extend(derived);
     palette
 }
 
@@ -395,12 +399,12 @@ fn parse_hex(hex: &str) -> Option<Hsla> {
 }
 
 fn palette(colors: &HashMap<String, String>) -> Palette {
-    Palette(
+    Palette(Arc::new(
         colors
             .iter()
             .filter_map(|(name, hex)| parse_hex(hex).map(|color| (name.clone(), color)))
             .collect(),
-    )
+    ))
 }
 
 pub struct KitTheme {
@@ -571,6 +575,16 @@ mod tests {
             assert!(parse_hex(hex).is_some(), "{name} = {hex}");
         }
         assert_eq!(file.light.len(), file.dark.len());
+    }
+
+    #[test]
+    fn setting_a_colour_leaves_clones_alone() {
+        let kit = KitTheme::load(Mode::Dark);
+        let mut changed = kit.palette().clone();
+        let blue = parse_hex("#155dfc").unwrap();
+        changed.set("primary", blue);
+        assert_eq!(changed.get("primary"), blue);
+        assert_ne!(kit.palette().get("primary"), blue);
     }
 
     #[test]

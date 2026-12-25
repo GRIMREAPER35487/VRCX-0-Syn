@@ -6,6 +6,7 @@
 //! `loadUserDialogTabData`'s `worlds` branch
 //! (`worldProfileRepository.getAllWorldsByUser`).
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -29,9 +30,11 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{text, text_features, theme};
 
 use super::{s, UserDialog};
+use crate::dialogs::group::{cached, windowed_grid};
 use crate::entity::actions::{open_world, WorldTarget};
 use crate::entity::json::first_text;
 use crate::entity::user::image_url;
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 // ------------------------------------------------------------ Shared
@@ -445,10 +448,11 @@ fn world_row(index: usize, row: &Value, endpoint: &str, cx: &App) -> AnyElement 
         .into_any_element()
 }
 
-/// `EntityList` with `kind="world"`.
+/// `EntityList` with `kind="world"`; only the rows near the viewport are
+/// built.
 pub(super) fn world_list(
     id: &'static str,
-    rows: &[Value],
+    rows: &Rc<Vec<Value>>,
     loading: bool,
     error: &str,
     endpoint: &str,
@@ -459,12 +463,15 @@ pub(super) fn world_list(
         let title = t("dialog.user.empty.no_worlds", cx);
         return entity_list_state(id, &title, loading && error.is_empty(), error, cx);
     }
-    let cells = rows
-        .iter()
-        .enumerate()
-        .map(|(i, row)| world_row(i, row, endpoint, cx))
-        .collect();
-    auto_grid(child_id(id, "grid"), 176., 4., cells, window, cx)
+    let (rows, endpoint) = (rows.clone(), endpoint.to_string());
+    windowed_grid(
+        child_id(id, "grid"),
+        rows.len(),
+        Rc::default(),
+        move |i, _, cx| world_row(i, &rows[i], &endpoint, cx),
+        window,
+        cx,
+    )
 }
 
 // ------------------------------------------------------------ Worlds
@@ -490,6 +497,9 @@ const WORLD_SORTS: [(&str, WorldSearchSort); 5] = [
     ),
 ];
 
+/// The matching rows with the revision and query they were found for.
+type Shown = ((u64, String), Rc<Vec<Value>>);
+
 /// The Worlds tab's state (`useUserDialogTabData`'s `worlds`).
 pub(super) struct WorldsTab {
     session: Entity<Session>,
@@ -504,7 +514,13 @@ pub(super) struct WorldsTab {
     /// `profile.worlds`: shown until the first load lands.
     fallback: Vec<Value>,
     loaded: bool,
+    /// Bumped by each change of `rows` or `fallback`.
+    revision: u64,
+    /// The rows that match, by revision and query.
+    shown: Option<Shown>,
     generation: u64,
+    /// Your worlds edited or deleted elsewhere.
+    seen: Seen,
     _subs: Vec<Subscription>,
 }
 
@@ -533,7 +549,10 @@ impl WorldsTab {
             rows: Vec::new(),
             fallback: Vec::new(),
             loaded: false,
+            revision: 0,
+            shown: None,
             generation: 0,
+            seen: Seen::new(Topic::Worlds),
             _subs: vec![sub],
         };
         this.load(cx);
@@ -593,6 +612,7 @@ impl WorldsTab {
                 match result {
                     Ok(rows) => {
                         tab.rows = rows;
+                        tab.revision += 1;
                         tab.loaded = true;
                         tab.status = Status::Ready;
                     }
@@ -607,6 +627,9 @@ impl WorldsTab {
 
 impl Render for WorldsTab {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.seen.changed() && self.is_me {
+            self.load(cx);
+        }
         let this = cx.entity();
         let running = self.status == Status::Running;
         let error = match &self.status {
@@ -618,7 +641,14 @@ impl Render for WorldsTab {
         } else {
             &self.fallback
         };
-        let filtered = filter_rows(rows, &self.query);
+        let total = rows.len();
+        let mut slot = self.shown.take();
+        let filtered = cached(
+            &mut slot,
+            (self.revision, self.query.clone()),
+            |(_, query)| filter_rows(rows, query),
+        );
+        self.shown = slot;
         let endpoint = self.session.read(cx).endpoint.clone();
 
         let labels: Vec<SharedString> = WORLD_SORTS.iter().map(|(k, _)| t(k, cx)).collect();
@@ -665,7 +695,7 @@ impl Render for WorldsTab {
         let header = search_header(
             "user-worlds",
             vec![sort, order_button],
-            rows.len(),
+            total,
             filtered.len(),
             &self.query,
             &self.search,
@@ -694,20 +724,33 @@ impl Render for WorldsTab {
 
 /// `UserDialogWorldsTab` for the dialog's user.
 pub(super) fn worlds_tab(
-    d: &UserDialog,
+    d: &mut UserDialog,
     window: &mut Window,
     cx: &mut Context<UserDialog>,
 ) -> AnyElement {
-    let (session, user_id, is_me) = (d.session.clone(), d.user_id.clone(), d.is_current_user(cx));
-    let key = ElementId::Name(format!("user-dialog-worlds-state:{user_id}").into());
-    let tab = window.use_keyed_state(key, cx, |window, cx| {
-        WorldsTab::new(session, user_id, is_me, window, cx)
-    });
-    let fallback = d
-        .profile
-        .as_ref()
-        .map(|p| first_array(p, &["worlds", "$worlds", "recentWorlds"]))
-        .unwrap_or_default();
-    tab.update(cx, |tab, _| tab.fallback = fallback);
+    let tab = match d.tab_views.worlds.clone() {
+        Some(tab) => tab,
+        None => {
+            let (session, user_id, is_me) =
+                (d.session.clone(), d.user_id.clone(), d.is_current_user(cx));
+            let tab = cx.new(|cx| WorldsTab::new(session, user_id, is_me, window, cx));
+            d.tab_views.worlds = Some(tab.clone());
+            tab
+        }
+    };
+    // `profile.worlds` stands in until the first load lands.
+    if !tab.read(cx).loaded {
+        let fallback = d
+            .profile
+            .as_ref()
+            .map(|p| first_array(p, &["worlds", "$worlds", "recentWorlds"]))
+            .unwrap_or_default();
+        tab.update(cx, |tab, _| {
+            if tab.fallback != fallback {
+                tab.fallback = fallback;
+                tab.revision += 1;
+            }
+        });
+    }
     tab.into_any_element()
 }

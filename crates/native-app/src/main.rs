@@ -168,6 +168,10 @@ fn main() {
                                 appears_transparent: true,
                                 ..Default::default()
                             }),
+                            // Scrolling works in an unfocused window too, and
+                            // the default holds that at 30 fps. The session
+                            // paces what draws there on its own.
+                            inactive_frame_interval: None,
                             ..Default::default()
                         },
                         |window, cx| app_window::build(&session, window, cx),

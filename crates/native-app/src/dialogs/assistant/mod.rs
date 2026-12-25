@@ -4,9 +4,10 @@
 //! when open, the panel of the people and worlds the answers mentioned.
 //!
 //! The runtime's `assistant*` events arrive through [`ingest`] (called by the
-//! session for every runtime event). They queue while the dialog is open and
-//! the dialog drains the queue every frame-ish tick, which also coalesces the
-//! streamed deltas (the web's one commit per animation frame).
+//! session for every runtime event). The chat view is kept across openings:
+//! once there is one, events queue and it drains them every frame-ish tick
+//! (slower while closed), which also coalesces the streamed deltas (the web's
+//! one commit per animation frame).
 
 mod charts;
 mod composer;
@@ -25,7 +26,7 @@ pub use prompts::DraftTopic;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -35,6 +36,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use serde_json::Value;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use vrcx_0_assistant::{LlmEndpointDetectModelsInput, LlmEndpointDto, PlaybookMode};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{current_locale, t};
@@ -49,6 +51,7 @@ use vrcx_0_native_kit::theme::{radius_xl, text, theme};
 use super::host;
 use super::settings_llm_endpoints::assistant_call;
 use crate::entity::actions::{toast, EntityActions};
+use crate::revisions::Topic;
 use crate::session::Session;
 use composer::MentionQuery;
 use logic::{effective_reasoning_effort, model_reasoning, show_reasoning_effort};
@@ -65,21 +68,42 @@ const UNDO_DELETE: Duration = Duration::from_millis(5000);
 /// A turn with no event for this long is read back from the runtime.
 const STALE_AFTER: Duration = Duration::from_secs(2);
 const TICK: Duration = Duration::from_millis(33);
+/// The tick while the dialog is closed.
+const IDLE_TICK: Duration = Duration::from_millis(250);
+/// How often a pending delete looks whether its undo toast is still up.
+const UNDO_POLL: Duration = Duration::from_millis(100);
 /// `isEndpointRemovedError`.
 const ENDPOINT_REMOVED: &str = "assistant endpoint was removed";
 
 // ------------------------------------------------------------ Event queue
 
-static OPEN: AtomicBool = AtomicBool::new(false);
+/// A chat view exists to read the queue.
+static LIVE: AtomicBool = AtomicBool::new(false);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static QUEUE: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
 /// `pendingDeletes`: chats hidden while their undo toast shows.
 static PENDING_DELETES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// A runtime event. Only `assistant*` events are kept, and only while the
-/// dialog is open (the dialog reads a session's state back when it opens).
+/// The tool calls that write shared data and have not answered, by call id.
+static WRITES: Mutex<Option<HashMap<String, Topic>>> = Mutex::new(None);
+/// Where a finished write's topic goes ([`watch_writes`]).
+static WRITTEN: OnceLock<UnboundedSender<Topic>> = OnceLock::new();
+
+/// A runtime event. Writes are noted whether or not the dialog is open. Only
+/// `assistant*` events are queued, once the dialog has been opened (it reads
+/// a session's state back when it opens one).
 pub fn ingest(name: &str, payload: &Value) {
-    if !name.starts_with("assistant") || !OPEN.load(Ordering::Acquire) {
+    if !name.starts_with("assistant") {
+        return;
+    }
+    let written = {
+        let mut calls = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        note_write(calls.get_or_insert_with(HashMap::new), name, payload)
+    };
+    if let (Some(topic), Some(sender)) = (written, WRITTEN.get()) {
+        let _ = sender.send(topic);
+    }
+    if !LIVE.load(Ordering::Acquire) {
         return;
     }
     if let Ok(mut queue) = QUEUE.lock() {
@@ -158,6 +182,10 @@ pub struct AssistantDialog {
     pub(super) mention_dismissed: Option<usize>,
     pub(super) mention_index: usize,
     pub(super) menu: Option<Menu>,
+    /// The press now being handled is on the open menu's trigger, so the menu
+    /// leaves closing to the trigger's click.
+    pub(super) menu_trigger_pressed: bool,
+    pub(super) row_trigger_pressed: bool,
     pub(super) model_search: Entity<InputState>,
     pub(super) row_menu: Option<String>,
     pub(super) renaming: Option<Renaming>,
@@ -171,6 +199,8 @@ pub struct AssistantDialog {
     last_event: Instant,
     resynced: bool,
     generation: u64,
+    /// The account the chats were read for.
+    user: String,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -193,21 +223,59 @@ pub fn open_with_draft(session: &Entity<Session>, draft: Draft, window: &mut Win
     open_with(session, Some(draft), window, cx);
 }
 
+/// The chat view of the last opening: the open chat, the running ones and
+/// their waiting cards stay (the web's global store).
+struct KeptChat {
+    dialog: Entity<AssistantDialog>,
+    window: gpui::AnyWindowHandle,
+}
+
+impl gpui::Global for KeptChat {}
+
 fn open_with(session: &Entity<Session>, draft: Option<Draft>, window: &mut Window, cx: &mut App) {
-    if let Ok(mut queue) = QUEUE.lock() {
-        queue.clear();
-    }
-    OPEN.store(true, Ordering::Release);
-    let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
-    let dialog = cx.new(|cx| AssistantDialog::new(session.clone(), draft, generation, window, cx));
-    dialog.update(cx, |d, cx| d.start(window, cx));
-    let mut spec = host::DialogSpec::panel(dialog_width, dialog_height);
-    spec.on_close = Some(Box::new(move |_, _| {
-        // A newer dialog may have replaced this one.
-        if GENERATION.load(Ordering::Acquire) == generation {
-            OPEN.store(false, Ordering::Release);
+    watch_writes(cx);
+    let handle = window.window_handle();
+    let kept = cx
+        .try_global::<KeptChat>()
+        .map(|k| (k.dialog.clone(), k.window))
+        .filter(|(dialog, _)| dialog.read(cx).session == *session);
+    let dialog = match kept {
+        Some((dialog, shown_in)) if shown_in == handle => {
+            dialog.update(cx, |d, cx| d.reopen(draft, window, cx));
+            dialog
         }
-    }));
+        kept => {
+            // Its window is gone (or there is none yet): a new view takes
+            // over the chats, and the events still queued.
+            if kept.is_none() {
+                if let Ok(mut queue) = QUEUE.lock() {
+                    queue.clear();
+                }
+            }
+            LIVE.store(true, Ordering::Release);
+            let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+            let previous = kept.map(|(old, _)| {
+                old.update(cx, |d, _| {
+                    (std::mem::take(&mut d.store), std::mem::take(&mut d.user))
+                })
+            });
+            let dialog = cx.new(|cx| AssistantDialog::new(session.clone(), generation, window, cx));
+            dialog.update(cx, |d, cx| {
+                if let Some((store, user)) = previous {
+                    d.store = store;
+                    d.user = user;
+                    d.sync_list(true, cx);
+                }
+                d.start(draft, window, cx);
+            });
+            cx.set_global(KeptChat {
+                dialog: dialog.clone(),
+                window: handle,
+            });
+            dialog
+        }
+    };
+    let spec = host::DialogSpec::panel(dialog_width, dialog_height);
     host::open(DIALOG, dialog, spec, window, cx);
 }
 
@@ -225,6 +293,54 @@ fn selection_of(session: &Value) -> Selection {
     }
 }
 
+/// Remembers a call that writes, and gives its topic once it succeeded.
+fn note_write(calls: &mut HashMap<String, Topic>, name: &str, payload: &Value) -> Option<Topic> {
+    let text = |key: &str| payload.get(key).and_then(Value::as_str);
+    let flag = |key: &str| payload.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let id = text("toolCallId")?;
+    match name {
+        "assistantToolCall" => {
+            let topic = text("name").and_then(topic_written_by)?;
+            calls.insert(id.to_string(), topic);
+            None
+        }
+        "assistantToolResult" => {
+            let topic = calls.remove(id)?;
+            (flag("ok") && !flag("denied")).then_some(topic)
+        }
+        _ => None,
+    }
+}
+
+/// Bumps the topics of the assistant's writes for as long as the app runs: a
+/// tool can finish after the dialog closed. Turns only start from the dialog,
+/// so starting this when it first opens is early enough.
+fn watch_writes(cx: &mut App) {
+    if WRITTEN.get().is_some() {
+        return;
+    }
+    let (sender, mut written) = unbounded_channel();
+    if WRITTEN.set(sender).is_err() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        while let Some(topic) = written.recv().await {
+            cx.update(|cx| crate::revisions::bump(topic, cx));
+        }
+    })
+    .detach();
+}
+
+/// The data a tool that writes changed. Favorites and the chatbox report
+/// their own changes.
+fn topic_written_by(tool: &str) -> Option<Topic> {
+    match tool {
+        "set_friend_note" => Some(Topic::Notes),
+        "update_my_avatar" => Some(Topic::Avatars),
+        _ => None,
+    }
+}
+
 /// A session read back from the runtime, as the JSON the TS bindings give.
 type Loaded = (LoadedSession, Selection);
 
@@ -238,7 +354,6 @@ fn load(session: &impl serde::Serialize) -> Option<Loaded> {
 impl AssistantDialog {
     fn new(
         session: Entity<Session>,
-        draft: Option<Draft>,
         generation: u64,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -275,7 +390,9 @@ impl AssistantDialog {
                 }
             }),
         ];
-        let mut dialog = Self {
+        let user = session.read(cx).user_id.to_string();
+        Self {
+            user,
             session,
             store: Store::default(),
             endpoints: Vec::new(),
@@ -295,6 +412,8 @@ impl AssistantDialog {
             mention_dismissed: None,
             mention_index: 0,
             menu: None,
+            menu_trigger_pressed: false,
+            row_trigger_pressed: false,
             model_search,
             row_menu: None,
             renaming: None,
@@ -309,24 +428,78 @@ impl AssistantDialog {
             resynced: false,
             generation,
             _subscriptions: subscriptions,
-        };
-        if let Some(draft) = draft {
-            if let Some(target) = draft.target.clone() {
-                let text = format!("@{} ", target.name);
-                dialog.mentions.insert(target.name.clone(), target);
-                dialog.input.update(cx, |input, cx| {
-                    input.set_value(text.clone(), window, cx);
-                    input.set_selected_range(text.len()..text.len(), cx);
-                });
-            }
-            dialog.draft = Some(draft);
         }
-        dialog
+    }
+
+    /// The composer starts with the draft's target mentioned.
+    fn apply_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(target) = draft.target.clone() {
+            let text = format!("@{} ", target.name);
+            self.mentions.clear();
+            self.mentions.insert(target.name.clone(), target);
+            self.input.update(cx, |input, cx| {
+                input.set_value(text.clone(), window, cx);
+                input.set_selected_range(text.len()..text.len(), cx);
+            });
+        }
+        self.draft = Some(draft);
+    }
+
+    /// The first opening: what is read on every opening, and the event pump.
+    fn start(&mut self, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) {
+        match draft {
+            Some(draft) => self.start_draft(draft, window, cx),
+            None => self.refresh(window, cx),
+        }
+        // The event pump.
+        cx.spawn_in(window, async move |this, cx| {
+            let mut wait = TICK;
+            loop {
+                cx.background_executor().timer(wait).await;
+                let Ok(next) = this.update_in(cx, |this, window, cx| this.pump(window, cx)) else {
+                    break;
+                };
+                wait = next;
+            }
+        })
+        .detach();
+    }
+
+    /// Shown again: what was open stays, unless a draft starts a new chat.
+    fn reopen(&mut self, draft: Option<Draft>, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        self.row_menu = None;
+        self.renaming = None;
+        self.mention = None;
+        self.draft = None;
+        self.resynced = false;
+        match draft {
+            Some(draft) => self.start_draft(draft, window, cx),
+            None => {
+                self.refresh(window, cx);
+                // The chat's runtime may have changed since.
+                if let Some(id) = self.store.active.clone() {
+                    self.fetch_session(id, false, window, cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// `startAssistantDraft`: the draft goes to a new chat.
+    fn start_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self.store.active.clone() {
+            self.store.evict(&previous);
+            self.store.set_active(None);
+            self.sync_list(true, cx);
+        }
+        self.apply_draft(draft, window, cx);
+        self.refresh(window, cx);
     }
 
     /// The effects of `open`: the sessions, endpoints, reasoning effort and
-    /// default runtime are read, and the event pump starts.
-    fn start(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// default runtime are read.
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.input.update(cx, |input, cx| input.focus(window, cx));
         self.refresh_sessions(window, cx);
         self.refresh_endpoints(cx);
@@ -356,13 +529,29 @@ impl AssistantDialog {
             });
         })
         .detach();
-        // The event pump.
-        cx.spawn_in(window, async move |this, cx| loop {
-            cx.background_executor().timer(TICK).await;
-            let alive = this.update_in(cx, |this, window, cx| this.pump(window, cx));
-            if alive.is_err() {
-                break;
-            }
+    }
+
+    /// The default runtime, read again once no chat is open.
+    fn apply_default_runtime(&mut self, cx: &mut Context<Self>) {
+        let backend = self.session.read(cx).backend.clone();
+        cx.spawn(async move |this, cx| {
+            let result = assistant_call(backend, |a| async move {
+                a.runtime_status()
+                    .map(|s| s.last_selection)
+                    .map_err(|e| e.to_string())
+            })
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                if let (Ok(last), true) = (result, this.store.active.is_none()) {
+                    this.selection = Selection {
+                        endpoint_id: last.endpoint_id,
+                        model: last.model,
+                        mode: last.playbook_mode,
+                    };
+                    this.check_health(cx);
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -549,13 +738,15 @@ impl AssistantDialog {
             self.store.evict(&previous);
         }
         self.store.set_active(Some(id.clone()));
+        self.resynced = false;
         self.sync_list(true, cx);
         self.fetch_session(id, true, window, cx);
         cx.notify();
     }
 
     /// `appAssistantGetSession`: hydrates the chat when it has no messages
-    /// yet (`force`: anyway) and takes its runtime selection.
+    /// yet (`hydrate`) and takes its runtime selection. A resync replaces the
+    /// messages too, unless an event arrived while it was reading.
     fn fetch_session(
         &mut self,
         id: String,
@@ -564,6 +755,8 @@ impl AssistantDialog {
         cx: &mut Context<Self>,
     ) {
         let backend = self.session.read(cx).backend.clone();
+        let asked = Instant::now();
+        let resync = self.resynced;
         cx.spawn_in(window, async move |this, cx| {
             let wanted = id.clone();
             let result = assistant_call(backend, move |a| async move {
@@ -578,7 +771,8 @@ impl AssistantDialog {
                 if this.store.active.as_deref() != Some(id.as_str()) {
                     return;
                 }
-                if hydrate && !this.store.messages.contains_key(&id) {
+                let quiet = resync && this.last_event <= asked;
+                if hydrate && (quiet || !this.store.loaded.contains(&id)) {
                     this.store.hydrate(&loaded);
                     let running = loaded
                         .active_turn
@@ -586,7 +780,6 @@ impl AssistantDialog {
                         .is_some_and(|t| t.status == "running");
                     this.store.mark_busy(&id, running);
                     this.last_event = Instant::now();
-                    this.resynced = false;
                 }
                 this.selection = selection;
                 this.check_health(cx);
@@ -708,10 +901,14 @@ impl AssistantDialog {
         self.store.remove(&id);
         if was_active {
             self.sync_list(true, cx);
+            // The next message starts a chat with the default runtime.
+            self.apply_default_runtime(cx);
         }
         cx.notify();
         let undone = Arc::new(AtomicBool::new(false));
+        let key = format!("assistant-delete-{id}");
         let options = ToastOptions::new(ToastKind::Info, t("assistant.session_deleted", cx))
+            .key(key.clone())
             .timeout(Some(UNDO_DELETE))
             .action(t("assistant.undo", cx), {
                 let (undone, id, this) = (undone.clone(), id.clone(), cx.weak_entity());
@@ -721,10 +918,10 @@ impl AssistantDialog {
                     let _ = this.update(cx, |d, cx| d.refresh_sessions(window, cx));
                 }
             });
-        if let Some(toaster) = cx
+        let toaster = cx
             .try_global::<EntityActions>()
-            .and_then(|a| a.toaster.clone())
-        {
+            .and_then(|a| a.toaster.clone());
+        if let Some(toaster) = &toaster {
             toaster.update(cx, |t, cx| {
                 t.show(options, cx);
             });
@@ -735,7 +932,18 @@ impl AssistantDialog {
         let this = cx.weak_entity();
         let _ = window;
         cx.spawn(async move |_, cx| {
-            cx.background_executor().timer(UNDO_DELETE).await;
+            // The toast's countdown pauses while it is hovered, so wait for
+            // the toast itself to close.
+            match toaster {
+                Some(toaster) => {
+                    while !undone.load(Ordering::Acquire)
+                        && cx.update(|cx| toaster.read(cx).find(&key).is_some())
+                    {
+                        cx.background_executor().timer(UNDO_POLL).await;
+                    }
+                }
+                None => cx.background_executor().timer(UNDO_DELETE).await,
+            }
             if undone.load(Ordering::Acquire) {
                 return;
             }
@@ -880,6 +1088,7 @@ impl AssistantDialog {
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(result_id) => {
                     if session_id.as_deref() != Some(result_id.as_str()) {
+                        this.store.loaded.insert(result_id.clone());
                         this.store.append_user(&result_id, &text);
                         this.store.mark_busy(&result_id, true);
                         this.last_event = Instant::now();
@@ -1017,16 +1226,33 @@ impl AssistantDialog {
     // --------------------------------------------------------- Events
 
     /// One tick: the queued events are applied, and a turn that went quiet
-    /// is read back once.
-    fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// is read back once. Returns the wait until the next tick.
+    fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Duration {
+        let wait = if host::is_open(DIALOG, cx) {
+            TICK
+        } else {
+            IDLE_TICK
+        };
+        // A newer view reads the queue.
+        if GENERATION.load(Ordering::Acquire) != self.generation {
+            return IDLE_TICK;
+        }
         let events = match QUEUE.lock() {
             Ok(mut queue) => std::mem::take(&mut *queue),
             Err(_) => Vec::new(),
         };
-        if GENERATION.load(Ordering::Acquire) != self.generation {
-            return;
-        }
         let user = self.session.read(cx).user_id.to_string();
+        if self.user != user {
+            // Chats belong to the account that wrote them.
+            self.user = user.clone();
+            self.store = Store::default();
+            self.mentions.clear();
+            self.draft = None;
+            self.sync_list(true, cx);
+            self.refresh_sessions(window, cx);
+            self.apply_default_runtime(cx);
+            cx.notify();
+        }
         let mut changed = false;
         let mut finished = false;
         for (name, payload) in events {
@@ -1050,15 +1276,23 @@ impl AssistantDialog {
                 self.refresh_sessions(window, cx);
             }
             cx.notify();
-        } else if self.busy() && !self.resynced && self.last_event.elapsed() > STALE_AFTER {
+        } else if self.busy()
+            && !self.resynced
+            && self.last_event.elapsed() > STALE_AFTER
+            && !self
+                .store
+                .active
+                .as_deref()
+                .is_some_and(|id| self.store.awaiting_user(id))
+        {
             // No event for a while on a busy turn: the runtime may have
             // finished while the events were not being read.
             self.resynced = true;
             if let Some(id) = self.store.active.clone() {
-                self.store.messages.remove(&id);
                 self.fetch_session(id, true, window, cx);
             }
         }
+        wait
     }
 
     // ----------------------------------------------------- Transcript
@@ -1439,5 +1673,30 @@ impl Render for AssistantDialog {
             }))
             .child(self.header(cx))
             .child(div().flex().flex_1().min_h_0().child(panels))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_write_is_reported_once_it_succeeds() {
+        let mut calls = HashMap::new();
+        let call = |id: &str, name: &str| json!({ "toolCallId": id, "name": name });
+        let result = |id: &str, ok: bool, denied: bool| json!({ "toolCallId": id, "ok": ok, "denied": denied });
+        for payload in [
+            call("a", "set_friend_note"),
+            call("b", "update_my_avatar"),
+            call("c", "find_user"),
+        ] {
+            assert_eq!(note_write(&mut calls, "assistantToolCall", &payload), None);
+        }
+        let mut finish = |payload: Value| note_write(&mut calls, "assistantToolResult", &payload);
+        assert_eq!(finish(result("a", true, false)), Some(Topic::Notes));
+        assert_eq!(finish(result("a", true, false)), None);
+        assert_eq!(finish(result("b", false, true)), None);
+        assert_eq!(finish(result("c", true, false)), None);
     }
 }

@@ -54,6 +54,7 @@ pub struct NotificationRemoteActionError {
     message: String,
     retryable: bool,
     not_found: bool,
+    rate_limited: bool,
 }
 
 impl NotificationRemoteActionError {
@@ -62,6 +63,7 @@ impl NotificationRemoteActionError {
             message: error.to_string(),
             retryable: false,
             not_found: false,
+            rate_limited: false,
         }
     }
 
@@ -70,6 +72,7 @@ impl NotificationRemoteActionError {
             message: response_error_message(payload, status),
             retryable: status == 429 || status >= 500,
             not_found: status == 404,
+            rate_limited: status == 429,
         }
     }
 }
@@ -102,8 +105,18 @@ async fn mark_notifications_seen_batch_with_delay(
     let mut succeeded = 0;
     let mut failed = 0;
     let mut last_error = None;
+    let mut rate_limited = false;
     for item in items {
-        let (attempts, result) = mark_remote_with_backoff(actions, &item, base_delay).await;
+        // Still refused after the retries: leave VRChat alone for the rest.
+        let (attempts, result) = if rate_limited {
+            (
+                0,
+                Err(NotificationRemoteActionError::response(&Value::Null, 429)),
+            )
+        } else {
+            mark_remote_with_backoff(actions, &item, base_delay).await
+        };
+        rate_limited |= result.as_ref().is_err_and(|error| error.rate_limited);
         let attempts = crate::wire_count(attempts);
         let (state, message) = match result {
             Ok(()) => (NotificationMarkSeenItemState::Succeeded, String::new()),
@@ -318,24 +331,24 @@ mod tests {
     #[tokio::test]
     async fn remote_failure_keeps_the_local_read_and_does_not_stop_later_rows() {
         let actions = FakeActions::new(vec![
-            ("rate-limited", RemoteFailure::Retryable(10)),
+            ("limited-briefly", RemoteFailure::Retryable(1)),
             ("rejected", RemoteFailure::Terminal),
         ]);
 
         let output = run(
             &actions,
-            vec![item("rate-limited", 2), item("rejected", 2), item("ok", 2)],
+            vec![
+                item("limited-briefly", 2),
+                item("rejected", 2),
+                item("ok", 2),
+            ],
         )
         .await;
 
         assert_eq!(actions.local_reads.lock().unwrap().len(), 3);
-        assert_eq!(output.succeeded, 1);
-        assert_eq!(output.failed, 2);
-        assert_eq!(output.items[0].attempts, 4);
-        assert_eq!(
-            output.items[0].state,
-            NotificationMarkSeenItemState::RemoteFailed
-        );
+        assert_eq!(output.succeeded, 2);
+        assert_eq!(output.failed, 1);
+        assert_eq!(output.items[0].attempts, 2);
         assert_eq!(output.items[1].attempts, 1);
         assert_eq!(
             output.items[1].state,
@@ -344,6 +357,24 @@ mod tests {
         assert_eq!(
             output.items[2].state,
             NotificationMarkSeenItemState::Succeeded
+        );
+    }
+
+    #[tokio::test]
+    async fn a_lasting_429_leaves_the_later_rows_unsent_but_read_locally() {
+        let actions = FakeActions::new(vec![("rate-limited", RemoteFailure::Retryable(10))]);
+
+        let output = run(&actions, vec![item("rate-limited", 2), item("later", 2)]).await;
+
+        assert_eq!(actions.local_reads.lock().unwrap().len(), 2);
+        assert_eq!(*actions.calls.lock().unwrap(), vec!["rate-limited"; 4]);
+        assert_eq!(output.succeeded, 0);
+        assert_eq!(output.failed, 2);
+        assert_eq!(output.items[0].attempts, 4);
+        assert_eq!(output.items[1].attempts, 0);
+        assert_eq!(
+            output.items[1].state,
+            NotificationMarkSeenItemState::RemoteFailed
         );
     }
 

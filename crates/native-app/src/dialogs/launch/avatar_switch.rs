@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     anchored, canvas, deferred, div, prelude::*, AnyElement, App, Bounds, ElementId, Entity,
-    KeyDownEvent, Pixels, SharedString,
+    KeyDownEvent, Pixels, ScrollHandle, SharedString, Window,
 };
 use gpui_component::input::InputState;
 use serde_json::{json, Value};
@@ -18,11 +18,11 @@ use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::input::TextInput;
-use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::ring_shadow_md;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
+use super::super::instance_invite::tracked_list;
 use super::profile::{info_hint, toggle_button};
 use super::LaunchDialog;
 use crate::entity::json::s;
@@ -229,6 +229,10 @@ pub(super) struct AvatarSwitch {
     pub picker_open: bool,
     pub query: Entity<InputState>,
     pub highlighted: Option<usize>,
+    /// The popup's list, and whether it is to show the highlight (an arrow
+    /// key moved it).
+    pub scroll: ScrollHandle,
+    pub follow: Cell<bool>,
     pub own: Vec<AvatarOption>,
     pub favorites: Vec<AvatarOption>,
     pub fetching: bool,
@@ -247,6 +251,8 @@ impl AvatarSwitch {
             picker_open: false,
             query,
             highlighted: None,
+            scroll: ScrollHandle::new(),
+            follow: Cell::new(false),
             own: Vec::new(),
             favorites: Vec::new(),
             fetching: false,
@@ -422,6 +428,7 @@ pub(super) fn render(
     session: &Session,
     value: &str,
     disabled: bool,
+    window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
@@ -544,6 +551,12 @@ pub(super) fn render(
                 let at = position;
                 position += 1;
                 let chosen = value == id;
+                if switch.highlighted == Some(at) && switch.follow.replace(false) {
+                    // The smooth-scroll canvas is child 0; the first option
+                    // brings its group's heading with it.
+                    let child = if at == 0 { 1 } else { rows.len() + 1 };
+                    switch.scroll.scroll_to_item(child);
+                }
                 rows.push(
                     div()
                         .id(ElementId::from(SharedString::from(format!(
@@ -620,6 +633,18 @@ pub(super) fn render(
                     t("common.no_matching_records", cx)
                 })
         });
+        let viewport = div()
+            .id("launch-avatar-list")
+            .size_full()
+            .min_h_0()
+            .max_h(px(LIST_HEIGHT))
+            .flex()
+            .flex_col()
+            .p(px(4.));
+        let list = tracked_list(viewport, &switch.scroll, rows, window, cx)
+            .flex()
+            .flex_col()
+            .max_h(px(LIST_HEIGHT));
         let close_dialog = dialog.clone();
         let trigger_bounds = switch.trigger.clone();
         div().absolute().top_full().left_0().child(
@@ -651,11 +676,7 @@ pub(super) fn render(
                         })
                         .child(div().m(px(4.)).mb_0().child(TextInput::new(&switch.query)))
                         .children(empty)
-                        .child(
-                            ScrollArea::new("launch-avatar-list")
-                                .max_h(px(LIST_HEIGHT))
-                                .child(div().flex().flex_col().p(px(4.)).children(rows)),
-                        ),
+                        .child(list),
                 ),
             )
             .with_priority(1),

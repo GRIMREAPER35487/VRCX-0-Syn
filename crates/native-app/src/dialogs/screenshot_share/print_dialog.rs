@@ -3,18 +3,20 @@
 //! (one).
 
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, Context, Entity, FontWeight, ObjectFit, ScrollHandle,
-    SharedString, Subscription, Task, Window,
+    div, img, prelude::*, AnyElement, App, Context, Entity, FontWeight, ImageSource, ObjectFit,
+    RenderImage, ScrollHandle, SharedString, Subscription, Task, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
+use image::{Frame, RgbaImage};
 use vrcx_0_core::screenshots::ScreenshotShareFacts;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::images::{AnimatedImage, RemoteImage};
+use vrcx_0_native_kit::images::AnimatedImage;
 use vrcx_0_native_kit::input::{input_state, TextInput};
 use vrcx_0_native_kit::overlay::Select;
 use vrcx_0_native_kit::page::{at_least, MD};
@@ -59,8 +61,8 @@ struct PrintDialog {
     search: Entity<InputState>,
     facts: Vec<ScreenshotShareFacts>,
     selected_people: Option<Vec<String>>,
-    /// The caption preview (base64 PNG).
-    caption: String,
+    /// The caption preview, decoded, so that a new one replaces it at once.
+    caption: Option<Arc<RenderImage>>,
     generation: u64,
     people_scroll: ScrollHandle,
     preview_task: Option<Task<()>>,
@@ -120,12 +122,21 @@ pub fn open(session: &Entity<Session>, paths: Vec<String>, window: &mut Window, 
             search,
             facts: Vec::new(),
             selected_people: None,
-            caption: String::new(),
+            caption: None,
             generation: 0,
             people_scroll: ScrollHandle::new(),
             preview_task: None,
             _subscriptions: subscriptions,
         }
+    });
+    // The window keeps a drawn image until told to drop it.
+    dialog.update(cx, |_, cx| {
+        cx.on_release(|d: &mut PrintDialog, cx| {
+            if let Some(image) = d.caption.take() {
+                cx.drop_image(image, None);
+            }
+        })
+        .detach();
     });
     // `loadScreenshotPrintOptions`.
     let options = service::load_print_options(session, cx);
@@ -222,16 +233,16 @@ impl PrintDialog {
             }
             let rendered = cx
                 .background_spawn(async move {
-                    super::raster::render_caption(&fact, &options, &content, &text)
+                    let image = super::raster::caption_image(&fact, &options, &content, &text);
+                    preview_image(image)
                 })
                 .await;
             let _ = this.update(cx, |d, cx| {
                 if d.generation != generation {
                     return;
                 }
-                match rendered {
-                    Ok(data) => d.caption = data,
-                    Err(error) => tracing::warn!("Print preview failed: {error}"),
+                if let Some(old) = d.caption.replace(rendered) {
+                    cx.drop_image(old, None);
                 }
                 cx.notify();
             });
@@ -252,6 +263,14 @@ impl PrintDialog {
         });
         self.refresh(cx);
     }
+}
+
+/// The caption as GPUI draws it (BGRA).
+fn preview_image(mut image: RgbaImage) -> Arc<RenderImage> {
+    for pixel in image.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Arc::new(RenderImage::new(vec![Frame::new(image)]))
 }
 
 fn field(title: SharedString, control: AnyElement, cx: &App) -> gpui::Div {
@@ -343,17 +362,18 @@ impl PrintDialog {
                         .size_hint(inner * 0.9375),
                 )
         });
-        let caption = (!self.caption.is_empty()).then(|| {
+        let caption = self.caption.clone().map(|image| {
             div()
                 .absolute()
                 .bottom_0()
                 .left_0()
                 .w_full()
                 .h(px(inner_height * 0.2021))
-                .child(RemoteImage::new(format!(
-                    "data:image/png;base64,{}",
-                    self.caption
-                )))
+                .child(
+                    img(ImageSource::Render(image))
+                        .size_full()
+                        .object_fit(ObjectFit::Cover),
+                )
         });
         div()
             .relative()

@@ -15,7 +15,7 @@ mod table;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use gpui::{
@@ -70,6 +70,9 @@ const SORT_IDS: [&str; 2] = ["created_at", "type"];
 const ROUTE: &str = "game-log";
 /// How often the page checks whether it was left.
 const LEAVE_CHECK: Duration = Duration::from_secs(15);
+/// A page not painted for this long is not on screen (two checks, each of
+/// which makes a shown page paint).
+const HIDDEN_AFTER: Duration = Duration::from_secs(30);
 
 /// `GAME_LOG_SESSION_HEAD_QUERY_LIMIT`.
 const HEAD_QUERY_LIMIT: usize = 3;
@@ -183,7 +186,7 @@ pub(super) fn open_game_log_user(
                     cx,
                 );
                 actions::toast(ToastKind::Info, message, cx);
-            } else if let Some(window) = cx.active_window() {
+            } else if let Some(window) = crate::platform::main_window::current(cx) {
                 let _ = window.update(cx, |_, window, cx| {
                     actions::open_user((id, name), window, cx)
                 });
@@ -249,6 +252,8 @@ pub struct GameLogPage {
     reset_key: u64,
     /// Whom the rows were loaded for.
     loaded_for: Option<SharedString>,
+    /// The last account that was signed in.
+    account: SharedString,
     /// Waiting for the favourites (`isFavoritesLoaded`).
     waiting_favorites: bool,
     /// The last query sessions were loaded with (`liveSessionQueryRef`).
@@ -265,12 +270,17 @@ pub struct GameLogPage {
     search_cursor: Option<GameLogRowCursor>,
     has_more: bool,
     loading_older: bool,
+    /// The table page the next search page failed to load on: not asked
+    /// for again until the table leaves it.
+    failed_page: Option<usize>,
     /// Deleted rows, so a head re-read does not bring them back
     /// (`removedRowKeysRef`).
     removed: HashSet<String>,
     /// `loadAllSearchResults` of the loaded search.
     load_all: bool,
     last_log_ms: f64,
+    /// [`Session::game_log_rows`] as last seen.
+    last_log_rows: u64,
     /// The saved column layout, sorting and page size.
     store: TableStore,
     /// The inputs the rows were loaded with.
@@ -280,6 +290,8 @@ pub struct GameLogPage {
     saved_seen: ConfigSeen,
     /// Records deleted or imported.
     log_seen: Seen,
+    /// When the page was last drawn (on its route or in a dashboard).
+    last_paint: Instant,
     _subs: Vec<Subscription>,
 }
 
@@ -300,7 +312,7 @@ impl GameLogPage {
         .detach();
         let page = cx.entity().downgrade();
         let deleting: Rc<RefCell<String>> = Rc::default();
-        let columns = table::columns(&session, page, deleting.clone(), cx);
+        let columns = table::columns(&session, page, deleting.clone());
         let table = cx.new(|_| {
             DataTableState::new(columns, Vec::new())
                 .page_size(DEFAULT_PAGE_SIZES[1])
@@ -366,6 +378,7 @@ impl GameLogPage {
             request: 0,
             reset_key: 0,
             loaded_for: None,
+            account: SharedString::default(),
             waiting_favorites: false,
             live_query: None,
             live_pending: false,
@@ -376,13 +389,16 @@ impl GameLogPage {
             search_cursor: None,
             has_more: false,
             loading_older: false,
+            failed_page: None,
             removed: HashSet::new(),
             load_all: false,
             last_log_ms: 0.,
+            last_log_rows: 0,
             store,
             inputs_for: SessionInputs::default(),
             saved_seen,
             log_seen: Seen::new(Topic::GameLog),
+            last_paint: Instant::now(),
             _subs: subs,
         };
         page.on_session(cx);
@@ -465,9 +481,24 @@ impl GameLogPage {
         let compact = s.pref_str("tableDensity") == "compact";
         let user = s.user_id.clone();
         let log_ms = s.status.last_game_log_ms;
+        let log_rows = s.game_log_rows;
         let loaded = s.roster.loaded;
         let ready = s.ready() && !s.preferences.is_null();
         self.table.update(cx, |t, _| t.set_compact(compact));
+        if !user.is_empty() && self.account != user {
+            // The search was the previous account's.
+            if !std::mem::replace(&mut self.account, user.clone()).is_empty() {
+                self.query.clear();
+                let input = self.search.clone();
+                cx.defer(move |cx| {
+                    if let Some(window) = crate::platform::main_window::current(cx) {
+                        let _ = window.update(cx, |_, window, cx| {
+                            input.update(cx, |s, cx| s.set_value("", window, cx))
+                        });
+                    }
+                });
+            }
+        }
         if !ready {
             if user.is_empty() && self.loaded_for.is_some() {
                 self.loaded_for = None;
@@ -484,6 +515,7 @@ impl GameLogPage {
         if !self.prefs_ready {
             self.prefs_ready = true;
             self.last_log_ms = log_ms;
+            self.last_log_rows = log_rows;
             self.read_saved(cx);
             return;
         }
@@ -491,8 +523,9 @@ impl GameLogPage {
             self.reload(true, cx);
         } else if self.loaded_for.is_some() && self.session_inputs(cx) != self.inputs_for {
             self.reload(false, cx);
-        } else if log_ms != self.last_log_ms {
+        } else if log_ms != self.last_log_ms || log_rows != self.last_log_rows {
             self.last_log_ms = log_ms;
+            self.last_log_rows = log_rows;
             self.schedule_live(cx);
         }
         cx.notify();
@@ -667,7 +700,7 @@ impl GameLogPage {
         let input = self.search.clone();
         let text = value.clone();
         cx.defer(move |cx| {
-            if let Some(window) = cx.active_window() {
+            if let Some(window) = crate::platform::main_window::current(cx) {
                 let _ = window.update(cx, |_, window, cx| {
                     input.update(cx, |s, cx| s.set_value(text, window, cx))
                 });
@@ -870,6 +903,7 @@ impl GameLogPage {
         self.search_cursor = None;
         self.has_more = false;
         self.loading_older = false;
+        self.failed_page = None;
     }
 
     /// The table is on its last loaded page: the next search page.
@@ -878,7 +912,13 @@ impl GameLogPage {
             return;
         }
         let table = self.table.read(cx);
-        let shown = (table.page() + 1) * table.rows_per_page();
+        let page = table.page();
+        let shown = (page + 1) * table.rows_per_page();
+        // Called from `render`: a failed load must not ask again by itself.
+        if self.failed_page == Some(page) {
+            return;
+        }
+        self.failed_page = None;
         if shown >= self.rows.len() {
             self.load_older(cx);
         }
@@ -907,13 +947,22 @@ impl GameLogPage {
                     return;
                 }
                 page.loading_older = false;
-                // After a failure `has_more` stays: turning the page asks again.
-                if let Some(Ok(out)) = result {
-                    page.has_more = out.next_cursor.is_some();
-                    page.search_cursor = out.next_cursor;
-                    append_unique_rows(&mut page.rows, out.rows);
-                    let rows = page.rows.clone();
-                    page.table.update(cx, |t, _| t.set_rows(rows));
+                match result {
+                    Some(Ok(out)) => {
+                        page.has_more = out.next_cursor.is_some();
+                        page.search_cursor = out.next_cursor;
+                        append_unique_rows(&mut page.rows, out.rows);
+                        let rows = page.rows.clone();
+                        page.table.update(cx, |t, _| t.set_rows(rows));
+                    }
+                    // `has_more` stays: coming back to this page asks again.
+                    failed => {
+                        page.failed_page = Some(page.table.read(cx).page());
+                        let error = failed.and_then(Result::err).unwrap_or_default();
+                        let fallback = t("view.game_log.error.game_log_failed_to_load", cx);
+                        let message = user_facing_error(&error, &fallback);
+                        actions::toast(ToastKind::Error, message, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -993,8 +1042,8 @@ impl GameLogPage {
         self.list.set_rows(keys, format!("gl-{}", self.reset_key));
     }
 
-    /// Off the game log page: keep only the first page of sessions
-    /// (`sessionLimit` back to its default, as the web page's unmount).
+    /// Off screen: keep only the first page of sessions (`sessionLimit`
+    /// back to its default, as the web page's unmount).
     fn drop_sessions_when_left(&mut self, cx: &mut Context<Self>) {
         if self.session_limit <= SESSION_PAGE_SIZE && self.sessions.len() <= SESSION_PAGE_SIZE {
             return;
@@ -1003,7 +1052,13 @@ impl GameLogPage {
             .try_global::<crate::platform::main_window::RouteReader>()
             .map(|reader| reader.0.clone())
             .and_then(|read| read(cx));
-        if route.as_deref() == Some(ROUTE) || self.load == Load::Running {
+        // A dashboard panel shows this page under another route.
+        if route.as_deref() == Some(ROUTE)
+            || self.load == Load::Running
+            || self.last_paint.elapsed() <= HIDDEN_AFTER
+        {
+            // A page still on screen paints again before the next check.
+            cx.notify();
             return;
         }
         self.session_limit = SESSION_PAGE_SIZE;
@@ -1936,6 +1991,7 @@ impl GameLogPage {
 
 impl Render for GameLogPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.last_paint = Instant::now();
         // The other game log view wrote the saved filters or layout.
         if self.prefs_ready && self.saved_seen.changed() {
             self.read_saved(cx);

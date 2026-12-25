@@ -588,6 +588,24 @@ async fn remote_move_into_a_vrc_plus_group_uses_its_favorite_type() {
 }
 
 #[tokio::test]
+async fn remote_move_reaches_a_group_slot_the_server_has_no_record_of() {
+    let remote = world_move_remote(Vec::new());
+    let harness = harness_with_remote(Arc::clone(&remote));
+
+    let output = harness
+        .coordinator
+        .move_remote(world_move(&["wrld_a"], "worlds4", false))
+        .await
+        .unwrap();
+
+    assert_eq!(output.target.display_name, "Group 4");
+    assert_eq!(
+        remote.remote_writes(),
+        vec!["delete wrld_a", "add world wrld_a worlds4"]
+    );
+}
+
+#[tokio::test]
 async fn remote_listing_counts_every_group_and_names_uncached_worlds() {
     let harness = harness_with_remote(Arc::new(
         world_move_fixture(Vec::new()).and_favorite_worlds([(
@@ -617,9 +635,13 @@ async fn remote_listing_counts_every_group_and_names_uncached_worlds() {
         groups,
         vec![
             ("vrcPlusWorlds1", 0, 100),
+            ("vrcPlusWorlds2", 0, 100),
+            ("vrcPlusWorlds3", 0, 100),
+            ("vrcPlusWorlds4", 0, 100),
             ("worlds1", 1, 100),
             ("worlds2", 1, 100),
             ("worlds3", 1, 100),
+            ("worlds4", 0, 100),
         ]
     );
     let names = listing

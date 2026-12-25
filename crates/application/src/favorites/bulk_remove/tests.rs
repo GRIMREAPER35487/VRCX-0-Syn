@@ -307,3 +307,40 @@ fn input_enforces_item_limit() {
 
     assert!(normalize_items(FavoriteEntityKind::World, items).is_err());
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_lasting_429_stops_the_bulk_remove() {
+    let refused = || {
+        Err(Error::VrchatApi {
+            status_code: 429,
+            message: "slow down".into(),
+        })
+    };
+    let actions = FakeActions {
+        local_outcomes: Mutex::new(VecDeque::new()),
+        remote_outcomes: Mutex::new(vec![refused(), refused(), refused(), refused()].into()),
+        scope_current: AtomicBool::new(true),
+    };
+
+    let result = run_favorite_bulk_remove(
+        &actions,
+        OwnerId::new("usr_self"),
+        FavoriteEntityKind::World,
+        vec![
+            item("first", FavoriteBulkRemoveSource::Remote),
+            item("second", FavoriteBulkRemoveSource::Remote),
+        ],
+    )
+    .await;
+
+    assert!(actions.remote_outcomes.lock().unwrap().is_empty());
+    assert_eq!(result.items[0].state, FavoriteBulkRemoveItemState::Failed);
+    assert_eq!(
+        result.items[1].state,
+        FavoriteBulkRemoveItemState::NotAttempted
+    );
+    assert_eq!(
+        result.last_error.as_deref(),
+        Some(RATE_LIMITED_STOP_MESSAGE)
+    );
+}

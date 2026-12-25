@@ -11,7 +11,7 @@ use gpui::{
 };
 use vrcx_0_contracts::game_log_query::GameLogRowOutput;
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
-use vrcx_0_native_kit::data_table::{log_filter_menu_items, Column};
+use vrcx_0_native_kit::data_table::{log_filter_menu_items, Column, ColumnLabel};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Side, Tooltip};
 use vrcx_0_native_kit::scale::px;
@@ -30,7 +30,6 @@ pub fn columns(
     session: &Entity<Session>,
     page: WeakEntity<GameLogPage>,
     deleting: Rc<RefCell<String>>,
-    cx: &App,
 ) -> Vec<Column<GameLogRowOutput>> {
     let user_session = session.clone();
     let detail_session = session.clone();
@@ -46,7 +45,7 @@ pub fn columns(
         .cell(|_, _, _, _| div().into_any_element()),
         Column::new(
             "created_at",
-            t("table.gameLog.date", cx),
+            ColumnLabel::Key("table.gameLog.date"),
             140.,
             |r: &GameLogRowOutput| SharedString::from(r.created_at.clone()),
         )
@@ -65,14 +64,14 @@ pub fn columns(
         }),
         Column::new(
             "type",
-            t("table.gameLog.type", cx),
+            ColumnLabel::Key("table.gameLog.type"),
             150.,
             |r: &GameLogRowOutput| SharedString::from(r.r#type.clone()),
         )
         .cell(|row, _, _, cx| type_cell(row, cx)),
         Column::new(
             "displayName",
-            t("table.gameLog.user", cx),
+            ColumnLabel::Key("table.gameLog.user"),
             200.,
             |r: &GameLogRowOutput| {
                 SharedString::from(
@@ -89,7 +88,7 @@ pub fn columns(
         .cell(move |row, _, _, cx| user_cell(row, &user_session, cx)),
         Column::new(
             "detail",
-            t("table.gameLog.detail", cx),
+            ColumnLabel::Key("table.gameLog.detail"),
             300.,
             |r: &GameLogRowOutput| SharedString::from(rows::describe_detail(r)),
         )
@@ -98,7 +97,7 @@ pub fn columns(
         .cell(move |row, _, _, cx| detail_cell(row, &detail_session, cx)),
         Column::new(
             "action",
-            t("table.gameLog.action", cx),
+            ColumnLabel::Key("table.gameLog.action"),
             90.,
             |_: &GameLogRowOutput| SharedString::default(),
         )

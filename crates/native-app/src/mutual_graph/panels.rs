@@ -6,6 +6,7 @@
 //! (`MutualFriendsStageOverlay`).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{
@@ -27,10 +28,10 @@ use vrcx_0_native_kit::theme::theme;
 
 use super::community::GraphTheme;
 use super::model::{
-    build_coverage, count_isolated, count_unknown, option_matches, truncate_label, LayoutKey,
-    MIN_DEGREE_MAX, MIN_DEGREE_MIN,
+    build_coverage, option_matches, truncate_label, Coverage, LayoutKey, MIN_DEGREE_MAX,
+    MIN_DEGREE_MIN,
 };
-use super::{MutualGraphPage, Slot, SnapshotStatus};
+use super::{CoverageCache, MutualGraphPage, Slot, SnapshotStatus};
 use crate::entity::text::date_prefs;
 use crate::entity::user::{image_url, UserStatusAvatar};
 
@@ -319,6 +320,28 @@ impl MutualGraphPage {
         column.into_any_element()
     }
 
+    /// `buildMutualFriendsCoverage` of the snapshot and the friends list,
+    /// kept until one of them changes: it reads a date for every friend.
+    fn coverage(&mut self, cx: &App) -> Rc<Coverage> {
+        let friend_ids = self.session.read(cx).roster.order();
+        if let Some(kept) = &self.coverage_cache {
+            if kept.snapshot == self.snapshot_revision && kept.friend_ids == friend_ids {
+                return kept.coverage.clone();
+            }
+        }
+        let coverage = Rc::new(build_coverage(
+            &self.snapshot.meta,
+            friend_ids,
+            parse_time_ms,
+        ));
+        self.coverage_cache = Some(CoverageCache {
+            snapshot: self.snapshot_revision,
+            friend_ids: friend_ids.to_vec(),
+            coverage: coverage.clone(),
+        });
+        coverage
+    }
+
     /// `MutualFriendsLegend`.
     pub(super) fn legend(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.base.nodes.is_empty() || self.filtered.nodes.is_empty() {
@@ -340,10 +363,8 @@ impl MutualGraphPage {
             .filter(|c| !c.is_named && c.size > 1)
             .count();
         let focused = self.filters.focused_community;
-        let isolated = count_isolated(&self.base);
-        let unknown = count_unknown(&self.base);
-        let friend_ids: Vec<String> = self.session.read(cx).roster.order().to_vec();
-        let coverage = build_coverage(&self.snapshot.meta, &friend_ids, parse_time_ms);
+        let (isolated, unknown) = (self.isolated, self.unknown);
+        let coverage = self.coverage(cx);
         let muted = p.get("muted-foreground");
 
         let mut communities = div().mt(px(8.)).flex().flex_col().gap(px(2.));
