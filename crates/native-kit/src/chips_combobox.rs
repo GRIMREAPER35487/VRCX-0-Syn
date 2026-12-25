@@ -108,6 +108,16 @@ impl ChipsComboboxState {
         this.sync_placeholder(window, cx);
         this
     }
+    /// Replaces the placeholder (the app's language changed).
+    pub fn set_placeholder(
+        &mut self,
+        text: impl Into<SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = text.into();
+        self.sync_placeholder(window, cx);
+    }
     /// `ComboboxChipsInput` shows its placeholder only while nothing is
     /// chosen.
     fn sync_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {

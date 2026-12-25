@@ -3,7 +3,8 @@
 //! plays their animations (`useDecorationHover`).
 //!
 //! Templates come from the slot's cosmetics index, else the inventory
-//! template (`getProfileDecorationTemplate`), fetched once per session.
+//! template (`getProfileDecorationTemplate`), fetched once per session; a
+//! failed fetch is tried again after a while.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -26,6 +27,13 @@ use crate::session::Session;
 /// `DECORATION_FADE_OUT_MS`: the animation fades out over this once the
 /// hover ends.
 const FADE_OUT: Duration = Duration::from_millis(500);
+
+/// How long a failed template fetch is left before the next one.
+const RETRY_AFTER: Duration = Duration::from_secs(5 * 60);
+
+fn retry_due(failed: Instant, now: Instant) -> bool {
+    now.duration_since(failed) >= RETRY_AFTER
+}
 
 /// A decoration template: its still and animated drawings and, for
 /// nameplates, the gradient behind them.
@@ -76,7 +84,8 @@ impl Decoration {
 enum Lookup {
     Pending,
     Known(Rc<Decoration>),
-    Missing,
+    /// The fetch failed at this time.
+    Missing(Instant),
 }
 
 fn slot_key(slot: ProfileDecorationEquipSlot) -> u8 {
@@ -107,22 +116,30 @@ impl Decorations {
         let key = (slot_key(slot), id.to_string());
         match self.0.borrow().get(&key) {
             Some(Lookup::Known(item)) => return Some(item.clone()),
+            Some(Lookup::Missing(failed)) if retry_due(*failed, Instant::now()) => {}
             Some(_) => return None,
             None => {}
         }
-        self.0.borrow_mut().insert(key.clone(), Lookup::Pending);
+        // Without a backend the key stays absent and is asked again.
         let backend = session.read(cx).backend.clone()?;
+        self.0.borrow_mut().insert(key.clone(), Lookup::Pending);
         let (cache, weak, lookup) = (self.0.clone(), session.downgrade(), id.to_string());
         cx.spawn(async move |cx| {
             let item = backend
                 .call_async(move |h| async move {
                     let remote = h.vrchat_remote();
-                    let parse = |data: &str| serde_json::from_str::<Value>(data).ok();
+                    // An error reply is often JSON too, so the status decides.
+                    let parse = |status: i32, data: &str| {
+                        (200..300)
+                            .contains(&status)
+                            .then(|| serde_json::from_str::<Value>(data).ok())
+                            .flatten()
+                    };
                     let index = remote
                         .cosmetics_index(slot)
                         .await
                         .ok()
-                        .and_then(|r| parse(&r.data));
+                        .and_then(|r| parse(r.status, &r.data));
                     let found = index
                         .as_ref()
                         .and_then(Value::as_array)
@@ -138,7 +155,7 @@ impl Decorations {
                             .inventory_template(lookup)
                             .await
                             .ok()
-                            .and_then(|r| parse(&r.data)),
+                            .and_then(|r| parse(r.status, &r.data)),
                     }
                 })
                 .await
@@ -147,7 +164,7 @@ impl Decorations {
                 key,
                 match item {
                     Some(item) => Lookup::Known(Rc::new(Decoration::from_item(&item))),
-                    None => Lookup::Missing,
+                    None => Lookup::Missing(Instant::now()),
                 },
             );
             let _ = weak.update(cx, |_, cx| cx.notify());
@@ -408,6 +425,14 @@ fn object_fit(cover: bool) -> ObjectFit {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_failed_fetch_is_retried_later() {
+        let failed = Instant::now();
+        assert!(!retry_due(failed, failed));
+        assert!(!retry_due(failed, failed + RETRY_AFTER / 2));
+        assert!(retry_due(failed, failed + RETRY_AFTER));
+    }
 
     #[test]
     fn decoration_reads_assets_and_gradient() {

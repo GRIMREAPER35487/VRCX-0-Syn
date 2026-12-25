@@ -176,6 +176,10 @@ impl CalendarState {
         self.max_days = Some(days);
         self
     }
+    /// The day highlighted as today, for a calendar kept past midnight.
+    pub fn set_today(&mut self, today: NaiveDate) {
+        self.today = today;
+    }
     pub fn set_disabled_after(&mut self, date: Option<NaiveDate>) {
         self.disabled_after = date;
     }

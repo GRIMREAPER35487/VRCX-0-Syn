@@ -59,6 +59,23 @@ struct Applied {
     added: Vec<String>,
 }
 
+impl Applied {
+    /// Moves the written parts of `original` to what was sent; `languages`
+    /// are the current user's after the tag writes.
+    fn rebase(&self, original: &mut Details, draft: &Details, languages: Vec<String>) {
+        if self.profile {
+            original.bio = draft.bio.clone();
+            original.bio_links = draft.bio_links.clone();
+        }
+        if self.user {
+            original.pronouns = draft.pronouns.clone();
+        }
+        if !self.added.is_empty() || !self.removed.is_empty() {
+            original.languages = languages;
+        }
+    }
+}
+
 fn dialog_height(viewport: gpui::Size<gpui::Pixels>) -> f32 {
     (f32::from(viewport.height) * 0.85).min(720.)
 }
@@ -416,6 +433,10 @@ impl ProfileEditDialog {
                 }
                 let _ = this.update(cx, |d, cx| {
                     d.saving = false;
+                    // What went through is what the next save compares to;
+                    // the inputs keep what is typed.
+                    let languages = read_details(&d.session.read(cx).current_user).languages;
+                    applied.rebase(&mut d.original, &draft, languages);
                     cx.notify();
                 });
             });
@@ -734,4 +755,38 @@ pub fn open(window: &mut Window, cx: &mut App) {
     spec.height = Some(dialog_height);
     spec.close_button = false;
     host::open(DIALOG_ID, state, spec, window, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_partly_failed_save_moves_only_what_was_written() {
+        let details = |bio: &str, pronouns: &str, language: &str| Details {
+            bio: bio.into(),
+            bio_links: vec![format!("https://{bio}")],
+            pronouns: pronouns.into(),
+            languages: vec![language.into()],
+        };
+        let draft = details("new", "they", "jpn");
+        let mut original = details("old", "she", "eng");
+        let applied = Applied {
+            profile: true,
+            ..Applied::default()
+        };
+        applied.rebase(&mut original, &draft, vec!["fra".into()]);
+        assert_eq!(original.bio, "new");
+        assert_eq!(original.bio_links, draft.bio_links);
+        assert_eq!(original.pronouns, "she");
+        assert_eq!(original.languages, ["eng"]);
+        let applied = Applied {
+            user: true,
+            added: vec!["language_fra".into()],
+            ..Applied::default()
+        };
+        applied.rebase(&mut original, &draft, vec!["fra".into()]);
+        assert_eq!(original.pronouns, "they");
+        assert_eq!(original.languages, ["fra"]);
+    }
 }

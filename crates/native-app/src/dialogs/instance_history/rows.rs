@@ -46,15 +46,17 @@ impl<T> Tracked<T> {
         self.rev += 1;
     }
 
-    pub fn remove(&mut self, index: usize) {
-        self.items.remove(index);
-        self.rev += 1;
-    }
-
     pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
         self.items.retain(keep);
         self.rev += 1;
     }
+}
+
+/// Whether `row` stays after `deleted` was removed, which drops every
+/// recorded visit of its instance `location`. The pinned current instance
+/// has no record, so it stays unless it was the one removed.
+pub fn survives_delete(row: &InstanceRow, deleted: &InstanceRow, location: &str) -> bool {
+    row != deleted && (row.created_at.is_empty() || row.location() != location)
 }
 
 /// The last value built and the inputs (`key`) it was built from.
@@ -746,15 +748,26 @@ mod tests {
     }
 
     #[test]
+    fn deleting_a_visit_drops_every_visit_of_its_instance() {
+        let first = row("wrld_a:1", "2024-01-01T00:00:00Z", 1);
+        let rejoin = row("wrld_a:1", "2024-01-02T00:00:00Z", 2);
+        let other = row("wrld_a:2", "2024-01-03T00:00:00Z", 3);
+        let current = row("wrld_a:1", "", 0);
+        assert!(!survives_delete(&first, &first, "wrld_a:1"));
+        assert!(!survives_delete(&rejoin, &first, "wrld_a:1"));
+        assert!(survives_delete(&other, &first, "wrld_a:1"));
+        assert!(survives_delete(&current, &first, "wrld_a:1"));
+        assert!(!survives_delete(&current, &current, "wrld_a:1"));
+    }
+
+    #[test]
     fn every_change_to_tracked_rows_bumps_the_revision() {
         let mut rows = Tracked::from(vec![1, 2, 3]);
         assert_eq!(rows.rev(), 0);
         rows.set(vec![4, 5, 6]);
         assert_eq!((rows.rev(), rows.len()), (1, 3));
-        rows.remove(0);
-        assert_eq!((rows.rev(), rows.len()), (2, 2));
         rows.retain(|n| *n != 5);
-        assert_eq!((rows.rev(), rows.len()), (3, 1));
+        assert_eq!((rows.rev(), rows.len()), (2, 2));
     }
 
     #[test]

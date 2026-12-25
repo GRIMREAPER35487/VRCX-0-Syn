@@ -112,6 +112,12 @@ impl DetailsPanel {
         &self.row
     }
 
+    /// Reads the visit's players and avatars again, keeping the shown ones.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        self.load(cx);
+        self.load_avatar_segments(cx);
+    }
+
     pub fn set_max_height(&mut self, height: f32) {
         self.max_height = height;
     }
@@ -168,6 +174,8 @@ impl DetailsPanel {
                         };
                         s.status = Status::Ready;
                     }
+                    // A reload that failed leaves the players as they were.
+                    Err(_) if s.status == Status::Ready => {}
                     Err(error) => {
                         s.players.clear();
                         s.details.clear();

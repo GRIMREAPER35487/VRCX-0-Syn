@@ -518,6 +518,10 @@ impl OfflineRecordDialog {
                     d.busy = false;
                     if removed {
                         revisions::bump(Topic::ToolsStatus, cx);
+                        // Setup starts again on the address step.
+                        d.entering_password = false;
+                        d.connect_error.clear();
+                        d.password.update(cx, |s, cx| s.set_value("", window, cx));
                         d.probe_order.supersede();
                         d.probe = None;
                         d.refresh(window, cx);

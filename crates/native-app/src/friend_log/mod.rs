@@ -48,9 +48,9 @@ use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use self::cells::{delete_action, type_indicator, type_label, user_cell, Shared};
 use self::logic::{
-    append_older, compare_dates, excluded_types, iso_range, name_candidate, ordered_rows,
-    parse_type_filters, FriendLogRow, DEFAULT_PAGE_SIZES, FRIEND_LOG_TYPES, FRIEND_LOG_TYPE_GROUPS,
-    HISTORY_PAGE_SIZE, UNKNOWN_NAME,
+    account_switched, append_older, compare_dates, excluded_types, iso_range, name_candidate,
+    ordered_rows, parse_type_filters, FriendLogRow, DEFAULT_PAGE_SIZES, FRIEND_LOG_TYPES,
+    FRIEND_LOG_TYPE_GROUPS, HISTORY_PAGE_SIZE, UNKNOWN_NAME,
 };
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::table_prefs;
@@ -96,6 +96,10 @@ pub struct FriendLogPage {
     hydrating: bool,
     selected_types: Vec<String>,
     target: Option<(String, String)>,
+    /// The last signed-in user: the user filter, search and dates are theirs.
+    filter_user: String,
+    /// The search field is emptied on the next frame (it needs the window).
+    clear_search_field: bool,
     /// `searchQuery`, committed with Enter.
     query: String,
     date_from: String,
@@ -175,6 +179,8 @@ impl FriendLogPage {
             hydrating: false,
             selected_types: Vec::new(),
             target: None,
+            filter_user: String::new(),
+            clear_search_field: false,
             query: String::new(),
             date_from: String::new(),
             date_to: String::new(),
@@ -326,6 +332,7 @@ impl FriendLogPage {
             self.read_saved_state(cx);
             return;
         }
+        self.watch_account(cx);
         let roster_changed = self.watch_roster(cx);
         if self.loaded_key.as_deref() != Some(self.query_key(cx).as_str()) {
             self.load(true, cx);
@@ -334,6 +341,23 @@ impl FriendLogPage {
             self.rebuild(cx);
         }
         cx.notify();
+    }
+
+    /// Another account: its predecessor's user filter, search and date range
+    /// are dropped. The saved type filters stay.
+    fn watch_account(&mut self, cx: &App) {
+        let (user, _) = self.user_and_endpoint(cx);
+        if user.is_empty() {
+            return;
+        }
+        if account_switched(&self.filter_user, &user) {
+            self.target = None;
+            self.query.clear();
+            self.date_from.clear();
+            self.date_to.clear();
+            self.clear_search_field = true;
+        }
+        self.filter_user = user;
     }
 
     /// `useFriendLogStore.revision`: the roster's friends, names or trust
@@ -848,10 +872,12 @@ impl FriendLogPage {
                 if page.name_request.as_ref().map(|r| r.id.as_str()) != Some(id.as_str()) {
                     return;
                 }
+                // Settled either way: after a failure the next rebuild asks
+                // again.
+                page.name_request = None;
                 let Some(Ok(found)) = result else {
                     return;
                 };
-                page.name_request = None;
                 page.attempted.extend(asked.iter().cloned());
                 for (user_id, name) in found {
                     if asked.contains(&user_id) {
@@ -1376,7 +1402,10 @@ impl FriendLogPage {
 }
 
 impl Render for FriendLogPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.clear_search_field) {
+            self.search.update(cx, |s, cx| s.set_value("", window, cx));
+        }
         // The other friend log view wrote the saved types or layout.
         if self.hydrated && self.saved_seen.changed() {
             self.read_saved_state(cx);

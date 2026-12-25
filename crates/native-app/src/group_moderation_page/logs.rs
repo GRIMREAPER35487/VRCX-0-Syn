@@ -72,6 +72,8 @@ pub struct LogsPanel {
     /// What the rows were loaded for (`None`: stale).
     loaded: Option<(LogFilters, u64)>,
     reload: u64,
+    /// The next load is an automatic reload: the rows stay shown.
+    quiet: bool,
     selected_types: Vec<String>,
     date_from: String,
     date_to: String,
@@ -182,6 +184,7 @@ impl LogsPanel {
             types_loaded: false,
             loaded: None,
             reload: 0,
+            quiet: false,
             selected_types: Vec::new(),
             date_from: String::new(),
             date_to: String::new(),
@@ -393,6 +396,7 @@ impl LogsPanel {
         if !self.active || self.group_id.is_empty() {
             return;
         }
+        let quiet = std::mem::take(&mut self.quiet);
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
@@ -430,7 +434,8 @@ impl LogsPanel {
         self.loaded = Some(key);
         self.request += 1;
         let request = self.request;
-        self.loading = true;
+        // A filter load still in flight keeps its spinner.
+        self.loading = self.loading || !(quiet && reloading) || self.rows.is_empty();
         self.error.clear();
         let group_id = self.group_id.clone();
         cx.spawn(async move |this, cx| {
@@ -527,6 +532,12 @@ impl LogsPanel {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload += 1;
         self.ensure_loaded(cx);
+    }
+
+    /// [`Self::reload`] without the spinner over rows already shown.
+    pub fn reload_quietly(&mut self, cx: &mut Context<Self>) {
+        self.quiet = true;
+        self.reload(cx);
     }
 
     /// `setLogsTargetUser`.

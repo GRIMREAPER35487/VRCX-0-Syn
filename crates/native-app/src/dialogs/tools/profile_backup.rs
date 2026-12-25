@@ -42,7 +42,7 @@ use crate::backend::Backend;
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::text::date_prefs;
-use crate::revisions::{self, Topic};
+use crate::revisions::{self, Seen, Topic};
 use crate::session::Session;
 
 const DIALOG: &str = "tool-profile-backup";
@@ -322,6 +322,8 @@ pub struct ProfileBackupDialog {
     action_running: bool,
     /// `(count, cleanupAllowed)`.
     rollback: Option<(u32, bool)>,
+    /// The restore toast can clear the rollback data under this dialog.
+    rollback_seen: Seen,
     cleanup_running: bool,
     interval: Entity<InputState>,
     keep: Entity<InputState>,
@@ -369,6 +371,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             status: Status::default(),
             action_running: false,
             rollback: None,
+            rollback_seen: Seen::new(Topic::ToolsStatus),
             cleanup_running: false,
             interval: interval.clone(),
             keep: keep.clone(),
@@ -463,6 +466,35 @@ impl ProfileBackupDialog {
                     break;
                 }
             }
+        })
+        .detach();
+    }
+
+    /// The rollback state alone, without restarting the poll.
+    fn refresh_rollback(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        let generation = self.generation;
+        cx.spawn(async move |this, cx| {
+            let state = backend
+                .call(|h| {
+                    h.profile_backup()
+                        .restore_rollback_state()
+                        .ok()
+                        .and_then(|s| serde_json::to_value(s).ok())
+                })
+                .await
+                .flatten();
+            let _ = this.update(cx, |d, cx| {
+                if d.generation != generation {
+                    return;
+                }
+                if let Some(state) = state {
+                    d.rollback = Some(rollback_of(&state));
+                    cx.notify();
+                }
+            });
         })
         .detach();
     }
@@ -929,6 +961,8 @@ impl ProfileBackupDialog {
                             d.rollback = Some(rollback_of(state));
                         }
                         if rollback_accepted(&value) {
+                            revisions::bump(Topic::ToolsStatus, cx);
+                            d.rollback_seen.mark();
                             dismiss_rollback_toast(cx);
                             let title = t("profile_backup.rollback_cleanup_succeeded", cx);
                             toast(ToastKind::Success, title, cx);
@@ -985,6 +1019,7 @@ pub fn confirm_and_clear_rollback(session: &Entity<Session>, window: &mut Window
                     .await;
                 cx.update(|cx| {
                     if outcome.as_ref().is_some_and(rollback_accepted) {
+                        revisions::bump(Topic::ToolsStatus, cx);
                         dismiss_rollback_toast(cx);
                         let title = t("profile_backup.rollback_cleanup_succeeded", cx);
                         toast(ToastKind::Success, title, cx);
@@ -1334,6 +1369,9 @@ impl ProfileBackupDialog {
 
 impl Render for ProfileBackupDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.rollback_seen.changed() {
+            self.refresh_rollback(cx);
+        }
         let p = theme(cx).palette().clone();
         let muted = p.get("muted-foreground");
         let disabled = self.disabled();

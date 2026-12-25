@@ -300,6 +300,11 @@ impl MutualTab {
                 .await
                 .flatten()
                 .unwrap_or_default();
+            // The graph was stored, whether or not this tab is still shown.
+            let announce = !follows && matches!(&result, Ok((_, true)));
+            if announce {
+                cx.update(|cx| crate::revisions::bump(Topic::MutualGraph, cx));
+            }
             let _ = this.update(cx, |t, cx| {
                 if t.generation != generation {
                     return;
@@ -307,7 +312,6 @@ impl MutualTab {
                 match result {
                     Ok((rows, stored)) => {
                         if stored && !follows {
-                            crate::revisions::bump(Topic::MutualGraph, cx);
                             t.graph_seen.mark();
                         }
                         t.rows = rows

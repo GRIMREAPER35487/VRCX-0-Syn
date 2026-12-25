@@ -19,6 +19,7 @@ mod toolbar;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{div, prelude::*, AnyElement, Context, Entity, SharedString, Subscription, Window};
 use gpui_component::input::{InputEvent, InputState};
@@ -36,7 +37,7 @@ use self::rows::{FriendRow, Sources};
 use self::state::{COLUMN_IDS, HIDEABLE};
 use crate::entity::actions as entity_actions;
 use crate::entity::table_prefs;
-use crate::revisions::{ConfigSeen, Seen, Topic};
+use crate::revisions::{ConfigSeen, Seen, Topic, Visit};
 use crate::session::Session;
 
 /// The saved table layout. The WebView keeps it in localStorage; the
@@ -75,6 +76,9 @@ pub struct FriendListPage {
     /// What the rows were last built from.
     built_for: (u64, usize),
     extras_sig: (usize, String),
+    /// A hash of each friend's record, to read again the ones a live
+    /// profile update changed.
+    record_marks: HashMap<String, u64>,
     /// Friends added since the baseline whose record fields were read.
     filled: HashSet<String>,
     /// The roster's ids when last looked at, to drop removed friends'
@@ -112,6 +116,8 @@ pub struct FriendListPage {
     notes_seen: Seen,
     /// Game log records deleted or imported: the visit stats change.
     game_log_seen: Seen,
+    /// The game log and the stored bios grow while the app runs.
+    visit: Visit,
     _subs: Vec<Subscription>,
 }
 
@@ -163,6 +169,7 @@ impl FriendListPage {
             filtered: 0,
             built_for: (u64::MAX, 0),
             extras_sig: (usize::MAX, String::new()),
+            record_marks: HashMap::new(),
             filled: HashSet::new(),
             listed: HashSet::new(),
             friend_log_seen: Seen::new(Topic::FriendLog),
@@ -183,6 +190,7 @@ impl FriendListPage {
             layout_seen: ConfigSeen::new(&[LAYOUT_KEY]),
             notes_seen: Seen::new(Topic::Notes),
             game_log_seen: Seen::new(Topic::GameLog),
+            visit: Visit::preloaded(Duration::from_secs(60)),
             _subs: subs,
         };
         page.on_session(cx);

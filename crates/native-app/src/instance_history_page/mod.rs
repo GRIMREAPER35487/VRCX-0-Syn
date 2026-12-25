@@ -373,6 +373,8 @@ impl InstanceHistoryPage {
 
     /// The `?id=`, `?q=` and `?day=` the other screens link with.
     pub fn show(&mut self, request: Show, window: &mut Window, cx: &mut Context<Self>) {
+        let has_user = request.user_id.is_some();
+        let has_search = request.search.as_ref().is_some_and(|s| !s.is_empty());
         if let Some(user_id) = request.user_id {
             let user_id = user_id.trim().to_string();
             let current = self.session.read(cx).user_id.to_string();
@@ -388,6 +390,20 @@ impl InstanceHistoryPage {
                 .update(cx, |input, cx| input.set_value(search, window, cx));
         }
         if let Some(day) = request.day.filter(|d| !d.is_empty()) {
+            // A visit link names the whole view: what it leaves out is you
+            // and no search, not what was looked at last.
+            if !has_user {
+                self.target.clear();
+            }
+            if !has_search {
+                self.clear_search(window, cx);
+            }
+            // The day is not to be checked against lists read earlier.
+            self.dates.clear();
+            self.dates_key.clear();
+            self.rows_key.clear();
+            self.rows_subject.clear();
+            self.rows.set(Vec::new());
             self.mode = Mode::Day;
             self.selected_day = day;
             self.pending_visit = request.visit.filter(|(location, _)| !location.is_empty());
@@ -1027,10 +1043,9 @@ impl InstanceHistoryPage {
     /// After a reload: the open visit closes if its records are gone, and is
     /// read again if they changed.
     fn follow_detail(&mut self, cx: &mut Context<Self>) {
-        let Some((uid, panel)) = &self.detail else {
+        let Some((uid, panel)) = self.detail.clone() else {
             return;
         };
-        let uid = *uid;
         let Some(row) = self.rows.iter().find(|r| r.uid == uid).cloned() else {
             self.detail = None;
             return;
@@ -1038,6 +1053,9 @@ impl InstanceHistoryPage {
         if *panel.read(cx).row() != row.base {
             self.detail = None;
             self.set_detail(&row, false, cx);
+        } else {
+            // Players come and go without the visit's row changing.
+            panel.update(cx, |panel, cx| panel.reload(cx));
         }
     }
 

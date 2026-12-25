@@ -16,7 +16,7 @@ use crate::approvals::{
     AssistantFavoriteMoveStatus, PendingApprovals, ToolApprovalPolicy,
 };
 use crate::charts::{tool_charts, AssistantChart};
-use crate::choices::{choice_candidates, PendingChoices};
+use crate::choices::{choice_candidates, AssistantPendingChoice, PendingChoices};
 use crate::entities::{extract_entities, surfaced_entities, Entity};
 use crate::events::AssistantEmitter;
 use crate::playbook;
@@ -707,13 +707,19 @@ async fn ask_user_choice(
     let receiver = ctx
         .choices
         .register(choice_id.clone(), ctx.session_id.clone());
-    ctx.emitter.choice_request(
-        tool_call_id,
-        &choice_id,
-        &choice.query,
-        choice_candidates(choice),
+    let candidates = choice_candidates(choice);
+    ctx.sessions.add_pending_choice(
+        &ctx.session_id,
+        AssistantPendingChoice {
+            choice_id: choice_id.clone(),
+            tool_call_id: tool_call_id.to_string(),
+            query: choice.query.trim().to_string(),
+            candidates: candidates.clone(),
+        },
     );
-    tokio::select! {
+    ctx.emitter
+        .choice_request(tool_call_id, &choice_id, &choice.query, candidates);
+    let answer = tokio::select! {
         picked = receiver => match picked.ok().flatten() {
             Some(user_id) if choice.accepts(&user_id) => UserChoice::Picked(user_id),
             _ => UserChoice::Skipped,
@@ -722,7 +728,10 @@ async fn ask_user_choice(
             ctx.choices.remove(&choice_id);
             UserChoice::Cancelled
         }
-    }
+    };
+    ctx.sessions
+        .clear_pending_choice(&ctx.session_id, &choice_id);
+    answer
 }
 
 fn record_tool_call(ctx: &TurnContext, call: &ToolCall) {

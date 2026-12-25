@@ -115,6 +115,49 @@ pub(crate) enum LoadStatus {
     Error(String),
 }
 
+/// The refetch of the favourites baseline that a remote change without its
+/// details asks for. It is kept on the [`Session`], so one change is fetched
+/// once however many favorites pages and panels there are.
+#[derive(Debug, Default)]
+pub(crate) struct RefreshClaim {
+    /// How many such changes came.
+    asked: u64,
+    /// The last of them a fetch was started for.
+    tried: u64,
+    running: bool,
+}
+
+impl RefreshClaim {
+    pub(crate) fn ask(&mut self) {
+        self.asked += 1;
+    }
+
+    pub(crate) fn asked(&self) -> u64 {
+        self.asked
+    }
+
+    /// Whether a change came that no fetch was started for.
+    fn wanted(&self) -> bool {
+        self.asked > self.tried
+    }
+
+    /// Takes the fetch: false when another page runs one, or nothing new
+    /// came since the last one (a failed one is not repeated).
+    fn claim(&mut self) -> bool {
+        if self.running || !self.wanted() {
+            return false;
+        }
+        self.running = true;
+        self.tried = self.asked;
+        true
+    }
+
+    /// The fetch ended, well or not.
+    fn release(&mut self) {
+        self.running = false;
+    }
+}
+
 /// The avatar the signed-in user wears.
 fn current_avatar(session: &Session) -> String {
     session
@@ -176,10 +219,9 @@ pub struct FavoritesPage {
     roster_revision: u64,
     /// `Session::favorites_revision` last seen.
     favorites_revision: u64,
-    /// `reconcilePendingFavoriteRevision`: the debounced silent refresh, and
-    /// the revision it last tried (it is not retried until a newer one).
+    /// `reconcilePendingFavoriteRevision`: the debounced silent refresh
+    /// ([`RefreshClaim`] lets one page run it).
     pending_refresh: Option<gpui::Task<()>>,
-    refresh_attempted_revision: u64,
     /// Guards the details request against a newer one.
     pub(crate) details_seq: u64,
     /// The stored sort, group and coachmark flag, which the other view of
@@ -208,16 +250,13 @@ impl FavoritesPage {
     ) -> Self {
         let placeholder = data::page_config(kind, &|key| t(key, cx).to_string()).search_placeholder;
         let search = toolbar_search_state(Some(&placeholder), window, cx);
-        vrcx_0_native_kit::i18n::on_locale_change(
-            window,
-            cx,
-            move |page: &mut Self, window, cx| {
-                let text =
-                    data::page_config(kind, &|key| t(key, cx).to_string()).search_placeholder;
-                page.search
-                    .update(cx, |input, cx| input.set_placeholder(text, window, cx));
-            },
-        );
+        vrcx_0_native_kit::i18n::on_locale_change(window, cx, |page: &mut Self, window, cx| {
+            let text = page.search_placeholder(cx);
+            page.search
+                .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+            // The built rows hold translated text too.
+            page.rebuild(cx);
+        });
         let new_group = vrcx_0_native_kit::input::localized_input_state(
             "view.favorite.worlds.new_group",
             window,
@@ -292,6 +331,12 @@ impl FavoritesPage {
                     page.roster_revision = revision;
                     if page.kind == Kind::Friend {
                         page.rebuild(cx);
+                        // Someone unfriended needs their profile. Not while
+                        // signed out: the empty roster would ask for everyone.
+                        let s = session.read(cx);
+                        if s.roster.loaded && !s.user_id.is_empty() {
+                            page.fetch_unknown_users(cx);
+                        }
                     }
                 }
                 cx.notify();
@@ -339,7 +384,6 @@ impl FavoritesPage {
             roster_revision,
             favorites_revision,
             pending_refresh: None,
-            refresh_attempted_revision: 0,
             details_seq: 0,
             saved_seen: ConfigSeen::new(&[
                 kind.sort_config_key(),
@@ -710,6 +754,28 @@ pub(crate) fn kept_top(old: &[String], new: &[String], top: usize) -> Option<(us
         .enumerate()
         .chain(old[..top].iter().rev().map(|key| (1, key)))
         .find_map(|(after, key)| at.get(key.as_str()).map(|&index| (index, after == 0)))
+}
+
+#[cfg(test)]
+mod refresh_claim_tests {
+    use super::RefreshClaim;
+
+    #[test]
+    fn one_change_is_fetched_once_and_a_failure_frees_the_claim() {
+        let mut claim = RefreshClaim::default();
+        assert!(!claim.claim(), "nothing changed");
+        claim.ask();
+        assert!(claim.claim());
+        assert!(!claim.claim(), "another page");
+        claim.ask();
+        assert!(!claim.claim(), "still running");
+        claim.release();
+        assert!(claim.claim(), "the change that came meanwhile");
+        claim.release();
+        assert!(!claim.claim(), "a failed fetch is not repeated");
+        claim.ask();
+        assert!(claim.claim(), "a later change runs");
+    }
 }
 
 #[cfg(test)]

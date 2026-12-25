@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{App, Context, Entity, Window};
+use gpui::{App, Context, Entity, ListOffset, Window};
 use serde_json::Value;
 use vrcx_0_core::screenshots::{ScreenshotExportProgress, ScreenshotLibraryImage};
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -23,7 +23,6 @@ use super::{ScreenshotMetadataPage, ViewMode};
 use crate::dialogs::screenshot_share::{copy_saved_print, open_print};
 use crate::entity::actions::{toast, EntityActions};
 use crate::entity::modal::{confirm, Confirm};
-use crate::entity::text::date_prefs;
 use crate::revisions::{self, Topic};
 
 /// `useScreenshotBulkDelete`'s upload limit counterpart: files over this
@@ -158,7 +157,12 @@ impl ScreenshotMetadataPage {
         }
         self.search_request += 1;
         let request = self.search_request;
-        self.search_loading = true;
+        // A refresh that takes over a search still loading answers for it:
+        // its results are new ones.
+        let fresh = !keep_view || self.search_loading;
+        if fresh {
+            self.search_loading = true;
+        }
         if !keep_view {
             self.view_mode = ViewMode::Results;
         }
@@ -177,17 +181,10 @@ impl ScreenshotMetadataPage {
                 page.search_loading = false;
                 match result {
                     Ok(found) => {
-                        let prefs = date_prefs(page.session.read(cx));
                         page.search_rows = found
                             .images
                             .iter()
-                            .map(|image| {
-                                library_image_search_row(image, &scope, |ms| {
-                                    vrcx_0_native_kit::dates::format_screenshot_date_time(
-                                        ms, None, &prefs,
-                                    )
-                                })
-                            })
+                            .map(|image| library_image_search_row(image, &scope))
                             .collect();
                         page.search_images = found.images;
                         page.without_people = found.without_people;
@@ -204,9 +201,9 @@ impl ScreenshotMetadataPage {
                         Self::error_toast(error, cx);
                     }
                 }
-                if keep_view {
+                if !fresh {
                     // The same results again: the selection keeps what is
-                    // still there and the grid its scroll.
+                    // still there and the list its scroll.
                     let kept: HashSet<&str> =
                         page.search_images.iter().map(|i| i.path.as_str()).collect();
                     let gone: Vec<String> = page
@@ -222,7 +219,7 @@ impl ScreenshotMetadataPage {
                 } else {
                     page.search_sel.clear();
                     page.rebuild_search();
-                    page.results_grid.reset();
+                    page.reset_results_scroll();
                 }
                 cx.notify();
             },
@@ -283,12 +280,17 @@ impl ScreenshotMetadataPage {
         self.rebuild_search();
     }
 
+    /// New results or another order start at the top.
+    fn reset_results_scroll(&mut self) {
+        self.results_grid.reset();
+        self.results_list.scroll_to(ListOffset::default());
+    }
+
     /// `toggleSearchSort`.
     pub(super) fn toggle_search_sort(&mut self, key: &str, cx: &mut Context<Self>) {
         self.search_sort = self.search_sort.toggled(key);
         self.rebuild_search();
-        // Another order starts at the top.
-        self.results_grid.reset();
+        self.reset_results_scroll();
         cx.notify();
     }
 
@@ -828,6 +830,9 @@ impl ScreenshotMetadataPage {
                             page.open_gallery_route();
                             page.close_viewer(cx);
                         }
+                        // The folder tree's, the albums' and the facets'
+                        // counts.
+                        page.load_tree(true, cx);
                         // Last, once the page no longer shows the file.
                         page.changed_here(cx);
                     }

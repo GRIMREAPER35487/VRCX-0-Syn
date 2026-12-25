@@ -53,7 +53,7 @@ use crate::dialogs::settings_avatar_provider::{self, AvatarProviderModel};
 use crate::entity::actions::{self, toast, AvatarTarget, WorldTarget};
 use crate::entity::instance::language_name;
 use crate::entity::user::{hex, image_url, trust_color};
-use crate::revisions::{self, Seen, Topic, Visit};
+use crate::revisions::{self, ConfigSeen, Seen, Topic, Visit};
 use crate::roster::{trust_of, Kind};
 use crate::session::Session;
 
@@ -197,6 +197,9 @@ pub struct SearchPage {
     hot_mode: HotMode,
     /// Your worlds edited or deleted.
     worlds_seen: Seen,
+    /// The page sizes, which the other view (page or dashboard panel) writes
+    /// too.
+    sizes_seen: ConfigSeen,
     visit: Visit,
     /// The account the state belongs to.
     account: String,
@@ -209,11 +212,13 @@ pub struct SearchPage {
 
 impl SearchPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = vrcx_0_native_kit::input::localized_input_state(
-            "view.search.search_placeholder",
-            window,
-            cx,
-        );
+        let tab = Tab::Hot;
+        let input =
+            vrcx_0_native_kit::input::input_state(&t(placeholder_key(tab), cx), "", window, cx);
+        // The placeholder depends on the tab.
+        vrcx_0_native_kit::i18n::on_locale_change(window, cx, |this: &mut Self, window, cx| {
+            this.apply_placeholder(window, cx)
+        });
         let subscriptions = vec![
             cx.subscribe_in(
                 &input,
@@ -246,7 +251,7 @@ impl SearchPage {
         Self {
             session,
             focus: cx.focus_handle(),
-            tab: Tab::Hot,
+            tab,
             input,
             search_text: String::new(),
             sort_by_last_login: false,
@@ -262,12 +267,30 @@ impl SearchPage {
             hot_reloading: false,
             hot_mode: HotMode::Active,
             worlds_seen: Seen::new(Topic::Worlds),
+            sizes_seen: ConfigSeen::new(&[PAGE_SIZES_KEY]),
             visit: Visit::new(std::time::Duration::from_secs(60)),
             account: String::new(),
             ready: false,
             content_width: 0.,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Reads the page sizes another view wrote. The shown results stay.
+    fn reload_page_sizes(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let Some(sizes) = backend.call(|h| h.config_string(PAGE_SIZES_KEY, "")).await else {
+                return;
+            };
+            let _ = this.update(cx, |page, cx| {
+                page.page_sizes = read_page_sizes(&sizes);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// `resetSearchPageState`: the account changed or signed out.
@@ -639,6 +662,14 @@ impl SearchPage {
         self.input.update(cx, |s, cx| s.set_value(text, window, cx));
     }
 
+    /// The field's placeholder for the tab, in the app's language. The typed
+    /// text stays.
+    fn apply_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = t(placeholder_key(self.tab), cx);
+        self.input
+            .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+    }
+
     /// `setActiveTab` and the effect that searches again on a new tab.
     fn set_tab(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         if self.tab == tab {
@@ -647,13 +678,7 @@ impl SearchPage {
         let from_hot = self.tab == Tab::Hot;
         self.tab = tab;
         self.hot.attempted = [false; 2];
-        let placeholder = if tab == Tab::Avatar {
-            t("view.search.avatar.search_placeholder_avatar", cx)
-        } else {
-            t("view.search.search_placeholder", cx)
-        };
-        self.input
-            .update(cx, |s, cx| s.set_placeholder(placeholder, window, cx));
+        self.apply_placeholder(window, cx);
         let text = self.search_text.trim();
         if tab != Tab::Hot
             && !text.is_empty()
@@ -784,6 +809,7 @@ impl SearchPage {
                 cx,
             )
         });
+        self.sizes_seen.mark();
         if let Some(request) = self.slots[i].request.clone() {
             match request {
                 Request::Avatar { .. } => {
@@ -1510,6 +1536,10 @@ impl Render for SearchPage {
                 self.set_tab(Tab::from_param(tab), window, cx);
             }
         }
+        // Before the first read there is nothing to read again.
+        if self.sizes_seen.changed() && self.ready {
+            self.reload_page_sizes(cx);
+        }
         self.ensure_ready(cx);
         // Both are asked every draw, so neither change is kept for later.
         let reopened = self.visit.reopened();
@@ -1679,6 +1709,15 @@ fn profile_languages(profile: &Value) -> Vec<String> {
     keys
 }
 
+/// The search field's placeholder on `tab`.
+fn placeholder_key(tab: Tab) -> &'static str {
+    if tab == Tab::Avatar {
+        "view.search.avatar.search_placeholder_avatar"
+    } else {
+        "view.search.search_placeholder"
+    }
+}
+
 /// `readSearchPageSizes`: the stored sizes that are options, else the
 /// default.
 fn read_page_sizes(stored: &str) -> [usize; 4] {
@@ -1800,6 +1839,17 @@ mod tests {
         assert_eq!(Tab::from_param("user"), Tab::User);
         assert_eq!(Tab::from_param("group"), Tab::Group);
         assert_eq!(Tab::from_param("bogus"), Tab::Hot);
+    }
+
+    #[test]
+    fn only_the_avatar_tab_has_its_own_placeholder() {
+        assert_eq!(
+            placeholder_key(Tab::Avatar),
+            "view.search.avatar.search_placeholder_avatar"
+        );
+        for tab in [Tab::Hot, Tab::User, Tab::World, Tab::Group] {
+            assert_eq!(placeholder_key(tab), "view.search.search_placeholder");
+        }
     }
 
     #[test]

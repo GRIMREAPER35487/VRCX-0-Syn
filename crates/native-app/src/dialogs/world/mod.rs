@@ -243,6 +243,8 @@ pub struct WorldDialog {
     seed: Option<Value>,
     pub(super) load: Load,
     pub(super) detail: String,
+    /// The error `detail` took from a failed read the seed covered.
+    load_error: String,
     pub(super) memo: String,
     /// Whether the Info tab's AI disclosure shows in full.
     pub(super) ai_disclosure_expanded: bool,
@@ -334,6 +336,7 @@ impl WorldDialog {
             seed: None,
             load: Load::Running,
             detail: String::new(),
+            load_error: String::new(),
             memo: String::new(),
             ai_disclosure_expanded: false,
             previous: Vec::new(),
@@ -545,6 +548,7 @@ impl WorldDialog {
                         } else {
                             e
                         };
+                        d.load_error = d.detail.clone();
                         d.after_world(cx);
                     }
                     Err(e) => {
@@ -582,6 +586,10 @@ impl WorldDialog {
                     names.set_world(&d.profile_id, name, cx);
                 }
                 d.world = Some(world);
+                // The read's own error only: an editor's message stays.
+                if d.detail == d.load_error {
+                    d.detail.clear();
+                }
                 let menu = d.favorite.clone();
                 actions::sync_favorite_menu(&menu, &d.profile_id, d.world.as_ref(), cx);
                 cx.notify();

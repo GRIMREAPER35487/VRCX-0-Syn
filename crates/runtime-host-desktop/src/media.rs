@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use serde_json::Value;
+
 use vrcx_0_application::media::{
     self as application_media, InventoryItemsCollectDeps, InventoryItemsCollectInput,
     InventoryItemsCollectOutput, LegacyEntityImageKind, LegacyEntityImageUploadInput,
@@ -11,19 +13,35 @@ use vrcx_0_application::social::{
     PrintFavoriteState, PrintFavoritesStore,
 };
 use vrcx_0_application_core::{
-    save_ugc_image_to_file, AuthenticatedMutationContext, ImageCache, RemoteMutationGate,
-    RuntimeAuthScope, RuntimeDiagnostics, RuntimeOperationStatus,
+    save_ugc_image_to_file, AuthenticatedMutationContext, AvatarCache, ImageCache,
+    RemoteMutationGate, RuntimeAuthScope, RuntimeAuthScopeSnapshot, RuntimeDiagnostics,
+    RuntimeOperationStatus,
 };
 use vrcx_0_contracts::UgcCategory;
 use vrcx_0_platform::app_paths::AppPaths;
 
 use crate::{HostFileAccess, Result};
 
+/// Replaces the cached record of an avatar after a write, so it is not served
+/// again; without the saved record the next read fetches it.
+pub(crate) fn replace_cached_avatar(
+    cache: &AvatarCache,
+    scope: &RuntimeAuthScopeSnapshot,
+    avatar_id: &str,
+    saved: Option<Value>,
+) {
+    cache.invalidate(&scope.current_user_id, &scope.endpoint, avatar_id);
+    if let Some(avatar) = saved {
+        cache.hydrate_from_payload(&scope.current_user_id, &scope.endpoint, avatar);
+    }
+}
+
 #[derive(Clone)]
 pub struct DesktopMediaRuntime {
     pub(crate) file_access: HostFileAccess,
     pub(crate) paths: AppPaths,
     pub(crate) image_cache: Arc<ImageCache>,
+    pub(crate) avatar_cache: Arc<AvatarCache>,
     pub(crate) print_adapter: Arc<dyn PrintFavoritesStore>,
     pub(crate) media_upload_adapter: Arc<vrcx_0_outbound_adapters::LocalMediaUploadAdapter>,
     pub(crate) inventory_remote: vrcx_0_outbound_adapters::VrchatRequestAdapter,
@@ -101,6 +119,8 @@ impl DesktopMediaRuntime {
             &self.remote_mutations,
             "Legacy media mutation",
         )?;
+        let scope = mutation.scope().clone();
+        let entity_id = input.entity_id.clone();
         self.diagnostics.record_command(
             command,
             RuntimeOperationStatus::Running,
@@ -112,6 +132,15 @@ impl DesktopMediaRuntime {
             kind,
         )
         .await;
+        if kind == LegacyEntityImageKind::Avatar {
+            // Also after a failure: VRChat may have changed the record.
+            let saved = result
+                .as_ref()
+                .ok()
+                .and_then(|response| serde_json::from_str::<Value>(&response.data).ok())
+                .and_then(|mut payload| payload.get_mut("avatar").map(Value::take));
+            replace_cached_avatar(&self.avatar_cache, &scope, &entity_id, saved);
+        }
         match &result {
             Ok(response) => self.diagnostics.record_command(
                 command,

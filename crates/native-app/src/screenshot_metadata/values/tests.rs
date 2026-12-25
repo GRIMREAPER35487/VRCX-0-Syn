@@ -75,7 +75,6 @@ fn row(path: &str, world: &str, players: usize, date: &str) -> SearchRow {
     SearchRow {
         file_path: path.into(),
         date_ms: parse_rfc3339_ms(date),
-        date_label: String::new(),
         world: world.into(),
         author: String::new(),
         player_count: players,
@@ -284,7 +283,7 @@ fn builds_a_result_row_naming_the_matched_people() {
         text: "ava".into(),
         ..Default::default()
     };
-    let row = library_image_search_row(&image, &scope, |ms| ms.to_string());
+    let row = library_image_search_row(&image, &scope);
     assert_eq!(row.file_path, "C:\\VRChat\\shot.png");
     assert_eq!(row.world, "Night Pier");
     assert_eq!(row.author, "Me");

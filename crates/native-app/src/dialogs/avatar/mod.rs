@@ -552,7 +552,9 @@ impl AvatarDialog {
                 }
                 if let Ok(avatar) = result {
                     d.avatar = Some(avatar);
+                    d.detail.clear();
                     d.read_cache();
+                    d.load_owned(cx);
                     let menu = d.favorite.clone();
                     actions::sync_favorite_menu(&menu, &d.avatar_id, d.avatar.as_ref(), cx);
                     cx.notify();

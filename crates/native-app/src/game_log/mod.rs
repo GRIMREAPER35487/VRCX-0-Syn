@@ -276,6 +276,8 @@ pub struct GameLogPage {
     /// `loadAllSearchResults` of the loaded search.
     load_all: bool,
     last_log_ms: f64,
+    /// [`Session::game_log_rows`] as last seen.
+    last_log_rows: u64,
     /// The saved column layout, sorting and page size.
     store: TableStore,
     /// The inputs the rows were loaded with.
@@ -386,6 +388,7 @@ impl GameLogPage {
             removed: HashSet::new(),
             load_all: false,
             last_log_ms: 0.,
+            last_log_rows: 0,
             store,
             inputs_for: SessionInputs::default(),
             saved_seen,
@@ -472,6 +475,7 @@ impl GameLogPage {
         let compact = s.pref_str("tableDensity") == "compact";
         let user = s.user_id.clone();
         let log_ms = s.status.last_game_log_ms;
+        let log_rows = s.game_log_rows;
         let loaded = s.roster.loaded;
         let ready = s.ready() && !s.preferences.is_null();
         self.table.update(cx, |t, _| t.set_compact(compact));
@@ -505,6 +509,7 @@ impl GameLogPage {
         if !self.prefs_ready {
             self.prefs_ready = true;
             self.last_log_ms = log_ms;
+            self.last_log_rows = log_rows;
             self.read_saved(cx);
             return;
         }
@@ -512,8 +517,9 @@ impl GameLogPage {
             self.reload(true, cx);
         } else if self.loaded_for.is_some() && self.session_inputs(cx) != self.inputs_for {
             self.reload(false, cx);
-        } else if log_ms != self.last_log_ms {
+        } else if log_ms != self.last_log_ms || log_rows != self.last_log_rows {
             self.last_log_ms = log_ms;
+            self.last_log_rows = log_rows;
             self.schedule_live(cx);
         }
         cx.notify();

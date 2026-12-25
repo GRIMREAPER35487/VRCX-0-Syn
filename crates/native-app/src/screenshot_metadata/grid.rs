@@ -256,8 +256,9 @@ impl ScreenshotMetadataPage {
             .max(density.card_min_width().min(80.));
         let iso = self.session.read(cx).pref_bool("dtIsoFormat", false);
 
+        // `iso`: the section headers' day format.
         let key = format!(
-            "{columns}:{}:{sections}:{}:{}",
+            "{columns}:{}:{sections}:{iso}:{}:{}",
             density.value(),
             images.len(),
             images.first().map(|i| i.path.as_str()).unwrap_or("")

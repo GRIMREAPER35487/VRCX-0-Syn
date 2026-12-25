@@ -101,6 +101,17 @@ pub(crate) fn notify_changed(session: &Entity<Session>, cx: &mut gpui::App) {
     });
 }
 
+/// Everything was marked as read: the menu's "notification" dot goes too
+/// (`removeShellMenuNotify('notification')`).
+pub(crate) fn clear_menu_mark(session: &Entity<Session>, cx: &mut gpui::App) {
+    session.update(cx, |s, cx| {
+        if s.notified_menus.iter().any(|key| key == "notification") {
+            s.notified_menus.retain(|key| key != "notification");
+            cx.notify();
+        }
+    });
+}
+
 /// What a failed list read reports: the error, else the generic message.
 fn load_failure<T, E: ToString>(result: Option<Result<T, E>>, cx: &gpui::App) -> String {
     let message = match result {

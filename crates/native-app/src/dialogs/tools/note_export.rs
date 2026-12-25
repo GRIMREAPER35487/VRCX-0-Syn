@@ -11,13 +11,14 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, relative, AnyElement, App, Context, Entity, FontWeight, SharedString,
-    Subscription, Window,
+    div, prelude::*, relative, AnyElement, App, AsyncApp, Context, Entity, FontWeight,
+    SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
 use serde_json::json;
 use vrcx_0_application::social::{
-    NoteExportItemState, NoteExportStartInput, NoteExportState, NoteExportStatus,
+    NoteExportItemState, NoteExportItemStatus, NoteExportStartInput, NoteExportState,
+    NoteExportStatus,
 };
 use vrcx_0_core::OwnerId;
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
@@ -32,6 +33,7 @@ use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 use super::super::chrome::width_3xl;
 use super::super::host;
 use super::export_lists::{current_user_id, dialog_header, friend_ids, memo_map};
+use crate::backend::Backend;
 use crate::entity::actions::{image_preview, open_user, toast};
 use crate::entity::compare::name_or_id;
 use crate::entity::user::image_url;
@@ -85,6 +87,51 @@ fn is_active(state: &NoteExportState) -> bool {
     )
 }
 
+/// Drops the cached users, which still hold the old note, and keeps the local
+/// copies of the written notes, then announces them.
+async fn announce_notes(
+    backend: Backend,
+    owner: OwnerId,
+    items: Vec<NoteExportItemStatus>,
+    cx: &mut AsyncApp,
+) {
+    backend
+        .call_async(move |h| async move {
+            for item in items {
+                h.invalidate_user_query_cache(&item.user_id).await;
+                if item.state == NoteExportItemState::Succeeded {
+                    let _ = h.local_data().memo_save_user_note(
+                        owner.clone(),
+                        item.user_id,
+                        item.display_name,
+                        item.note,
+                    );
+                }
+            }
+        })
+        .await;
+    cx.update(|cx| revisions::bump(Topic::Notes, cx));
+}
+
+/// Cancels the run, waits for the save on its way to land and announces what
+/// was written before the dialog closed.
+fn cancel_and_announce(backend: Backend, owner: OwnerId, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let mut status = backend.call(|h| h.cancel_note_export()).await;
+        // Half a minute at most.
+        for _ in 0..60 {
+            if !status.as_ref().is_some_and(|s| is_active(&s.status)) {
+                break;
+            }
+            cx.background_executor().timer(POLL).await;
+            status = backend.call(|h| h.note_export_status()).await;
+        }
+        let items = status.map(|s| s.items).unwrap_or_default();
+        announce_notes(backend, owner, items, cx).await;
+    })
+    .detach();
+}
+
 /// A `NoteExportRow`.
 #[derive(Clone)]
 struct Row {
@@ -133,10 +180,6 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let mut spec = host::DialogSpec::popover(width_3xl);
     // Closing still cancels an active run.
     spec.on_close = Some(Box::new(move |_, cx| {
-        // Notes written before the close stay written.
-        if !closing.read(cx).active_run_id.is_empty() {
-            revisions::bump(Topic::Notes, cx);
-        }
         let (session, active) = {
             let d = closing.read(cx);
             (d.session.clone(), !d.active_run_id.is_empty())
@@ -146,11 +189,10 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
             d.poll_generation += 1;
         });
         if active {
-            if let Some(backend) = session.read(cx).backend.clone() {
-                cx.spawn(async move |_| {
-                    let _ = backend.call(|h| h.cancel_note_export()).await;
-                })
-                .detach();
+            let s = session.read(cx);
+            let owner = OwnerId::new(s.user_id.to_string());
+            if let Some(backend) = s.backend.clone() {
+                cancel_and_announce(backend, owner, cx);
             }
         }
     }));
@@ -354,8 +396,17 @@ impl NoteExportDialog {
             self.terminal_run_id = status.run_id;
             self.active_run_id.clear();
             self.poll_generation += 1;
-            if !succeeded.is_empty() {
-                revisions::bump(Topic::Notes, cx);
+            let items: Vec<NoteExportItemStatus> = status
+                .items
+                .iter()
+                .filter(|i| i.state == NoteExportItemState::Succeeded)
+                .cloned()
+                .collect();
+            let s = self.session.read(cx);
+            let owner = OwnerId::new(s.user_id.to_string());
+            if let (false, Some(backend)) = (items.is_empty(), s.backend.clone()) {
+                cx.spawn(async move |_, cx| announce_notes(backend, owner, items, cx).await)
+                    .detach();
             }
         }
         cx.notify();

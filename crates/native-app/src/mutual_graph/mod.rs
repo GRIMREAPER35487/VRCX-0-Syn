@@ -42,7 +42,7 @@ use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
-use vrcx_0_native_kit::input::input_state;
+use vrcx_0_native_kit::input::localized_input_state;
 use vrcx_0_native_kit::layout::Empty;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
@@ -201,14 +201,13 @@ pub struct MutualGraphPage {
 
 impl MutualGraphPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let placeholder = t("view.charts.mutual_friend.actions.find_friend", cx).to_string();
-        let search = input_state(&placeholder, "", window, cx);
-        let exclude_placeholder = t(
+        let search =
+            localized_input_state("view.charts.mutual_friend.actions.find_friend", window, cx);
+        let exclude_search = localized_input_state(
             "view.charts.mutual_friend.settings.exclude_friends_placeholder",
+            window,
             cx,
-        )
-        .to_string();
-        let exclude_search = input_state(&exclude_placeholder, "", window, cx);
+        );
         let subscriptions = vec![
             cx.observe(&session, |this, _, cx| this.sync_session(cx)),
             cx.subscribe_in(&search, window, |this, input, event: &InputEvent, _, cx| {

@@ -20,7 +20,7 @@ pub use approvals::{
     AssistantApproval, AssistantApprovalField, AssistantFavoriteGroup, AssistantFavoriteMoveItem,
     AssistantFavoriteMovePreview, AssistantFavoriteMoveStatus,
 };
-pub use choices::AssistantChoiceCandidate;
+pub use choices::{AssistantChoiceCandidate, AssistantPendingChoice};
 pub use config::PlaybookMode;
 pub use endpoints::{
     resolve_reasoning_effort, AssistantRuntimeSelection, AssistantRuntimeStatus, EndpointStore,

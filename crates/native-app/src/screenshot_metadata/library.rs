@@ -442,6 +442,8 @@ impl ScreenshotMetadataPage {
                 if let Some(worlds) = worlds {
                     page.world_facets = worlds;
                 }
+                // The search box's choices follow.
+                page.combo_synced = (usize::MAX, usize::MAX);
                 albums_changed();
                 cx.notify();
             },

@@ -31,7 +31,7 @@ use crate::entity::actions::toast;
 use crate::entity::json::{is_vrc_plus, response_error};
 use crate::entity::user::image_url;
 use crate::entity::AppSession;
-use crate::revisions::{self, Seen, Topic};
+use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 
 /// `RECENT_BOOP_EMOJIS_CONFIG_KEY` / `_LIMIT` (`boopRecentService`).
@@ -556,6 +556,7 @@ fn deliver(session: &Entity<Session>, user_id: String, choice: Option<Choice>, c
     };
     let owner = s.user_id.trim().to_string();
     let dismisses = !owner.is_empty();
+    let session = session.clone();
     cx.spawn(async move |cx| {
         let result = backend
             .call_async(move |h| async move {
@@ -595,7 +596,7 @@ fn deliver(session: &Entity<Session>, user_id: String, choice: Option<Choice>, c
         cx.update(|cx| {
             // Their boop notifications were dismissed before the send.
             if dismisses {
-                revisions::bump(Topic::Notifications, cx);
+                crate::notifications::notify_changed(&session, cx);
             }
             match result {
                 Ok(()) => toast(

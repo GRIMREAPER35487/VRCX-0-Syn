@@ -97,9 +97,11 @@ pub struct DashboardPage {
 
 impl DashboardPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t("view.dashboard.label.dashboard_name", cx))
-        });
+        let name_input = vrcx_0_native_kit::input::localized_input_state(
+            "view.dashboard.label.dashboard_name",
+            window,
+            cx,
+        );
         let subs = vec![
             cx.observe(&session, |page, _, cx| {
                 page.sync(cx);

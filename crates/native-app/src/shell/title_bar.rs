@@ -679,6 +679,7 @@ impl Shell {
                         cx,
                     ),
                     Some(Ok(_)) => {
+                        crate::notifications::clear_menu_mark(&shell.session, cx);
                         shell.unseen = 0;
                         shell.can_mark_all = false;
                     }

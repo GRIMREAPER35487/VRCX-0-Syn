@@ -25,7 +25,7 @@ pub use prompts::DraftTopic;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use gpui::{
@@ -35,6 +35,7 @@ use gpui::{
 use gpui_component::input::{InputEvent, InputState, TextareaState};
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use serde_json::Value;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 use vrcx_0_assistant::{LlmEndpointDetectModelsInput, LlmEndpointDto, PlaybookMode};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::{current_locale, t};
@@ -77,10 +78,26 @@ static QUEUE: Mutex<Vec<(String, Value)>> = Mutex::new(Vec::new());
 /// `pendingDeletes`: chats hidden while their undo toast shows.
 static PENDING_DELETES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 
-/// A runtime event. Only `assistant*` events are kept, and only while the
-/// dialog is open (the dialog reads a session's state back when it opens).
+/// The tool calls that write shared data and have not answered, by call id.
+static WRITES: Mutex<Option<HashMap<String, Topic>>> = Mutex::new(None);
+/// Where a finished write's topic goes ([`watch_writes`]).
+static WRITTEN: OnceLock<UnboundedSender<Topic>> = OnceLock::new();
+
+/// A runtime event. Writes are noted whether or not the dialog is open. Only
+/// `assistant*` events are queued, and only while the dialog is open (the
+/// dialog reads a session's state back when it opens).
 pub fn ingest(name: &str, payload: &Value) {
-    if !name.starts_with("assistant") || !OPEN.load(Ordering::Acquire) {
+    if !name.starts_with("assistant") {
+        return;
+    }
+    let written = {
+        let mut calls = WRITES.lock().unwrap_or_else(|e| e.into_inner());
+        note_write(calls.get_or_insert_with(HashMap::new), name, payload)
+    };
+    if let (Some(topic), Some(sender)) = (written, WRITTEN.get()) {
+        let _ = sender.send(topic);
+    }
+    if !OPEN.load(Ordering::Acquire) {
         return;
     }
     if let Ok(mut queue) = QUEUE.lock() {
@@ -201,6 +218,7 @@ fn open_with(session: &Entity<Session>, draft: Option<Draft>, window: &mut Windo
         queue.clear();
     }
     OPEN.store(true, Ordering::Release);
+    watch_writes(cx);
     let generation = GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
     let dialog = cx.new(|cx| AssistantDialog::new(session.clone(), draft, generation, window, cx));
     dialog.update(cx, |d, cx| d.start(window, cx));
@@ -226,6 +244,44 @@ fn selection_of(session: &Value) -> Selection {
             _ => PlaybookMode::Auto,
         },
     }
+}
+
+/// Remembers a call that writes, and gives its topic once it succeeded.
+fn note_write(calls: &mut HashMap<String, Topic>, name: &str, payload: &Value) -> Option<Topic> {
+    let text = |key: &str| payload.get(key).and_then(Value::as_str);
+    let flag = |key: &str| payload.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let id = text("toolCallId")?;
+    match name {
+        "assistantToolCall" => {
+            let topic = text("name").and_then(topic_written_by)?;
+            calls.insert(id.to_string(), topic);
+            None
+        }
+        "assistantToolResult" => {
+            let topic = calls.remove(id)?;
+            (flag("ok") && !flag("denied")).then_some(topic)
+        }
+        _ => None,
+    }
+}
+
+/// Bumps the topics of the assistant's writes for as long as the app runs: a
+/// tool can finish after the dialog closed. Turns only start from the dialog,
+/// so starting this when it first opens is early enough.
+fn watch_writes(cx: &mut App) {
+    if WRITTEN.get().is_some() {
+        return;
+    }
+    let (sender, mut written) = unbounded_channel();
+    if WRITTEN.set(sender).is_err() {
+        return;
+    }
+    cx.spawn(async move |cx| {
+        while let Some(topic) = written.recv().await {
+            cx.update(|cx| crate::revisions::bump(topic, cx));
+        }
+    })
+    .detach();
 }
 
 /// The data a tool that writes changed. Favorites and the chatbox report
@@ -623,7 +679,7 @@ impl AssistantDialog {
                     return;
                 }
                 let quiet = resync && this.last_event <= asked;
-                if hydrate && (quiet || !this.store.messages.contains_key(&id)) {
+                if hydrate && (quiet || !this.store.loaded.contains(&id)) {
                     this.store.hydrate(&loaded);
                     let running = loaded
                         .active_turn
@@ -926,6 +982,7 @@ impl AssistantDialog {
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(result_id) => {
                     if session_id.as_deref() != Some(result_id.as_str()) {
+                        this.store.loaded.insert(result_id.clone());
                         this.store.append_user(&result_id, &text);
                         this.store.mark_busy(&result_id, true);
                         this.last_event = Instant::now();
@@ -1098,17 +1155,7 @@ impl AssistantDialog {
             if event.session_id() == self.store.active.as_deref().unwrap_or("") {
                 self.last_event = Instant::now();
             }
-            let written = match &event {
-                ChatEvent::ToolResult(e) if e.ok && !e.denied => self
-                    .store
-                    .tool_name(&e.session_id, &e.tool_call_id)
-                    .and_then(topic_written_by),
-                _ => None,
-            };
             self.store.apply(event);
-            if let Some(topic) = written {
-                crate::revisions::bump(topic, cx);
-            }
             changed = true;
         }
         if changed {
@@ -1513,5 +1560,30 @@ impl Render for AssistantDialog {
             }))
             .child(self.header(cx))
             .child(div().flex().flex_1().min_h_0().child(panels))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_write_is_reported_once_it_succeeds() {
+        let mut calls = HashMap::new();
+        let call = |id: &str, name: &str| json!({ "toolCallId": id, "name": name });
+        let result = |id: &str, ok: bool, denied: bool| json!({ "toolCallId": id, "ok": ok, "denied": denied });
+        for payload in [
+            call("a", "set_friend_note"),
+            call("b", "update_my_avatar"),
+            call("c", "find_user"),
+        ] {
+            assert_eq!(note_write(&mut calls, "assistantToolCall", &payload), None);
+        }
+        let mut finish = |payload: Value| note_write(&mut calls, "assistantToolResult", &payload);
+        assert_eq!(finish(result("a", true, false)), Some(Topic::Notes));
+        assert_eq!(finish(result("a", true, false)), None);
+        assert_eq!(finish(result("b", false, true)), None);
+        assert_eq!(finish(result("c", true, false)), None);
     }
 }

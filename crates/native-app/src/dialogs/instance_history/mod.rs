@@ -42,7 +42,8 @@ use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use self::details::DetailsPanel;
 use self::rows::{
-    format_count, matches_search, sort_by_date_desc, with_current, InstanceRow, Memo, Tracked,
+    format_count, matches_search, sort_by_date_desc, survives_delete, with_current, InstanceRow,
+    Memo, Tracked,
 };
 use crate::entity::actions::{self, copy_text, toast};
 use crate::entity::instance::{InstanceActionBar, InstanceTarget};
@@ -779,10 +780,11 @@ impl InstanceHistory {
                 };
                 let (this, row, location) = (this.clone(), row.clone(), location);
                 cx.spawn(async move |cx| {
+                    let deleted = location.clone();
                     let result = backend
                         .call(move |h| {
                             h.local_data()
-                                .game_log_instance_delete_by_location(location)
+                                .game_log_instance_delete_by_location(deleted)
                                 .map_err(|e| e.to_string())
                         })
                         .await
@@ -790,10 +792,8 @@ impl InstanceHistory {
                     cx.update(|cx| match result {
                         Ok(_) => {
                             this.update(cx, |s, cx| {
-                                if let Some(i) = s.rows.iter().position(|r| *r == row) {
-                                    s.rows.remove(i);
-                                }
-                                if s.detail.as_ref().is_some_and(|(r, _)| *r == row) {
+                                s.rows.retain(|r| survives_delete(r, &row, &location));
+                                if s.detail.as_ref().is_some_and(|(r, _)| !s.rows.contains(r)) {
                                     s.detail = None;
                                 }
                                 revisions::bump(Topic::GameLog, cx);

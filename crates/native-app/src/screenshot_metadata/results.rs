@@ -3,6 +3,7 @@
 
 use gpui::{div, list, prelude::*, AnyElement, App, Context, FontWeight, SharedString, Window};
 use vrcx_0_native_kit::components::{icon, spinner_sized, Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::dates::format_screenshot_date_time;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::overlay::Tooltip;
@@ -12,6 +13,7 @@ use vrcx_0_native_kit::theme::{radius_lg, text, theme};
 
 use super::grid::{scrolling_list, GridKind};
 use super::{ScreenshotMetadataPage, SearchLayout};
+use crate::entity::text::date_prefs;
 
 /// A table row: `h-10`.
 const ROW_HEIGHT: f32 = 40.;
@@ -203,7 +205,10 @@ impl ScreenshotMetadataPage {
         let key = format!("{}:{}", self.sorted_rows.len(), show_match);
         if self.results_list_key != key {
             let old = self.results_list.item_count();
+            // The splice would send a place inside it back to the start.
+            let top = self.results_list.logical_scroll_top();
             self.results_list.splice(0..old, self.sorted_rows.len());
+            self.results_list.scroll_to(top);
             self.results_list_key = key;
         }
 
@@ -255,7 +260,7 @@ impl ScreenshotMetadataPage {
         let show = show_match;
         let rows_list = list(
             self.results_list.clone(),
-            cx.processor(move |_this, ix: usize, _window, cx| {
+            cx.processor(move |this, ix: usize, _window, cx| {
                 let Some(row) = rows.get(ix) else {
                     return div().into_any_element();
                 };
@@ -280,8 +285,14 @@ impl ScreenshotMetadataPage {
                     .filter(|c| show || c.sort_key != Some("match"))
                 {
                     let content = match (column.sort_key, column.label) {
+                        // Formatted here, to follow the date settings.
                         (Some("dateTime"), _) => {
-                            div().child(row.date_label.clone()).into_any_element()
+                            let prefs = date_prefs(this.session.read(cx));
+                            let date = row.date_ms.map_or_else(
+                                || "\u{2014}".to_string(),
+                                |ms| format_screenshot_date_time(ms, None, &prefs),
+                            );
+                            div().child(date).into_any_element()
                         }
                         (Some("world"), _) => div().child(row.world.clone()).into_any_element(),
                         (Some("match"), _) => {

@@ -79,10 +79,11 @@ fn galleries(group: Option<&Value>) -> Vec<(String, String)> {
         .collect()
 }
 
-/// `gallerySignature`: the gallery ids, joined.
+/// `gallerySignature`, with the names: each photo keeps its gallery's name,
+/// so a rename reads them again.
 fn gallery_signature(list: &[(String, String)]) -> String {
     list.iter()
-        .map(|(id, _)| id.as_str())
+        .map(|(id, name)| format!("{id}={name}"))
         .collect::<Vec<_>>()
         .join("|")
 }
@@ -569,6 +570,15 @@ fn gallery_toolbar(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn renaming_a_gallery_changes_the_signature() {
+        let list = |name: &str| vec![("gal_1".to_string(), name.to_string())];
+        assert_ne!(
+            gallery_signature(&list("Old")),
+            gallery_signature(&list("New"))
+        );
+    }
 
     #[test]
     fn a_gallery_that_fails_to_reload_keeps_its_rows() {

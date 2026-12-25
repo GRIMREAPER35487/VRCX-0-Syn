@@ -562,6 +562,12 @@ impl Shell {
 const MAIN_CONTENT_PREFERRED_MIN: f32 = 720.;
 const SIDE_PANEL_MIN: f32 = 240.;
 
+/// Whether the menu dot of `key` should go: its page is open, or it is the
+/// Friend Log's and that dot is turned off.
+fn menu_mark_stale(key: &str, route: &str, friend_log_dot: bool) -> bool {
+    key == route || (key == "friend-log" && !friend_log_dot)
+}
+
 /// `max(min-width, min(preferred, 100% - main-min - resizer))`; the
 /// preferred width while the workspace is unmeasured.
 fn responsive_side_width(preferred: f32, workspace: f32, resizer: f32) -> f32 {
@@ -702,13 +708,17 @@ impl Render for Shell {
             self.last_route = self.route.clone();
             crate::revisions::route_changed();
         }
-        // `notifyShellMenu` leaves the page that is open without a dot.
-        let notified = &self.session.read(cx).notified_menus;
-        if notified.iter().any(|key| key == self.route.as_ref()) && self.route == "friend-log" {
-            let session = self.session.clone();
+        // `notifyShellMenu` leaves the page that is open without a dot, and
+        // turning the Friend Log dot off takes the lit one away.
+        let s = self.session.read(cx);
+        let friend_log_dot = s.pref_bool("friendLogNotificationDot", true);
+        let stale = |key: &String| menu_mark_stale(key, &self.route, friend_log_dot);
+        if s.notified_menus.iter().any(stale) {
+            let (session, route) = (self.session.clone(), self.route.clone());
             window.defer(cx, move |_, cx| {
                 session.update(cx, |s, cx| {
-                    s.notified_menus.retain(|key| key != "friend-log");
+                    s.notified_menus
+                        .retain(|key| !menu_mark_stale(key, &route, friend_log_dot));
                     cx.notify();
                 });
             });
@@ -1028,5 +1038,19 @@ impl Render for Shell {
             .children(crate::dialogs::shortcuts::host(cx))
             .children(crate::entity::modal::modal_host(window, cx))
             .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_dots_of_the_open_page_or_a_turned_off_log_go() {
+        assert!(menu_mark_stale("notification", "notification", true));
+        assert!(menu_mark_stale("friend-log", "friend-log", true));
+        assert!(menu_mark_stale("friend-log", "feed", false));
+        assert!(!menu_mark_stale("friend-log", "feed", true));
+        assert!(!menu_mark_stale("notification", "feed", false));
     }
 }

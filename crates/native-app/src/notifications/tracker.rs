@@ -15,7 +15,7 @@ use vrcx_0_contracts::notifications::NotificationListQueryInput;
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::model;
-use crate::platform::taskbar;
+use crate::platform::{main_window, taskbar};
 use crate::session::Session;
 
 /// `NOTIFICATION_LIST_LOAD_LIMIT`.
@@ -57,6 +57,11 @@ pub fn dot_active(
     unread || notification_menu || friend_log_menu
 }
 
+/// Whether the window was built again since the last look.
+fn window_returned(was_destroyed: &mut bool, destroyed: bool) -> bool {
+    std::mem::replace(was_destroyed, destroyed) && !destroyed
+}
+
 /// The tray and the taskbar dots for `active`
 /// (`notificationIconDot && active`, `taskbarIconDot && active`).
 pub fn dots(active: bool, tray_enabled: bool, taskbar_enabled: bool) -> (bool, bool) {
@@ -89,6 +94,7 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
         let mut unseen = 0usize;
         // The dots as last applied (`force` applies both once).
         let mut applied: Option<(bool, bool)> = None;
+        let mut was_destroyed = false;
         let mut published = 0usize;
         loop {
             cx.background_executor().timer(TICK).await;
@@ -106,6 +112,12 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
                     taskbar_dot_enabled: s.pref_bool("taskbarIconDot", true),
                 }
             });
+
+            // Background mode cleared the tray's dot and destroyed the
+            // window with the taskbar button: apply both again.
+            if window_returned(&mut was_destroyed, main_window::is_destroyed()) {
+                applied = None;
+            }
 
             // Signed out (`resetVrcNotificationState`).
             if !snap.ready {
@@ -192,7 +204,7 @@ pub fn start(session: &Entity<Session>, cx: &mut App) {
                     }
                 }
                 if taskbar_changed {
-                    cx.update(|cx| taskbar::set_notification(next.1, cx));
+                    taskbar::set_notification(next.1);
                 }
             }
         }
@@ -216,6 +228,16 @@ mod tests {
         assert!(dot_active(0, false, true, false));
         assert!(!dot_active(0, false, false, false));
         assert!(dot_active(0, false, false, true));
+    }
+
+    #[test]
+    fn the_dots_are_applied_again_once_the_window_returns() {
+        let mut was = false;
+        assert!(!window_returned(&mut was, false));
+        assert!(!window_returned(&mut was, true));
+        assert!(!window_returned(&mut was, true));
+        assert!(window_returned(&mut was, false));
+        assert!(!window_returned(&mut was, false));
     }
 
     #[test]

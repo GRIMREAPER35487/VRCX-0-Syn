@@ -37,7 +37,7 @@ use super::TabEnv;
 use crate::dialogs::{settings_data_dir_migration, settings_gamelog_import, settings_purge};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
-use crate::revisions::Visit;
+use crate::revisions::{Seen, Topic, Visit};
 use crate::session::Session;
 
 pub fn view(env: &TabEnv, _window: &mut Window, cx: &mut App) -> AnyView {
@@ -93,6 +93,8 @@ struct AdvancedTab {
     table_sizes_user: String,
     /// The data folder, retention and deep link also change outside the page.
     visit: Visit,
+    /// The old data folder was cleaned up from the startup toast.
+    data_dir_seen: Seen,
     /// `onlineVisitCount` and `activeInstanceCount`.
     online_visits: Option<i64>,
     active_instances: Option<i64>,
@@ -122,6 +124,7 @@ impl AdvancedTab {
             table_sizes: None,
             table_sizes_user: String::new(),
             visit: Visit::new(Duration::from_secs(60)),
+            data_dir_seen: Seen::new(Topic::ToolsStatus),
             online_visits: None,
             active_instances: None,
             config: None,
@@ -1614,6 +1617,10 @@ impl Render for AdvancedTab {
         if self.table_sizes.is_some() && self.table_sizes_user != session.read(cx).user_id.as_ref()
         {
             self.table_sizes = None;
+        }
+        if self.data_dir_seen.changed() {
+            let tab = this.clone();
+            cx.defer(move |cx| Self::refresh_data_dir(&tab, |_, _| {}, cx));
         }
         if self.visit.reopened() {
             let tab = this.clone();

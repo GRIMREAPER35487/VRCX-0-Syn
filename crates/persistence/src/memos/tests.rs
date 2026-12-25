@@ -195,6 +195,35 @@ fn memo_list_user_notes_reads_the_owners_notes_table() {
 }
 
 #[test]
+fn memo_save_user_note_replaces_and_removes_the_owners_copy() {
+    let (_dir, db) = test_db("notes-save");
+    let save = |note: &str| {
+        memo_save_user_note(
+            &db,
+            OwnerId::new("usr_self"),
+            "usr_alice".into(),
+            "Alice".into(),
+            note.into(),
+        )
+        .unwrap()
+    };
+
+    save("first");
+    save("second");
+    let notes = memo_list_user_notes(&db, OwnerId::new("usr_self")).unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].note, "second");
+    assert!(memo_list_user_notes(&db, OwnerId::new("usr_other"))
+        .unwrap()
+        .is_empty());
+
+    save("");
+    assert!(memo_list_user_notes(&db, OwnerId::new("usr_self"))
+        .unwrap()
+        .is_empty());
+}
+
+#[test]
 fn memo_count_users_and_list_users_agree_on_an_empty_table() {
     let (_dir, db) = test_db("count-empty");
 

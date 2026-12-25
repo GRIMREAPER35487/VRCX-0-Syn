@@ -546,6 +546,7 @@ impl InstanceHistoryPage {
                             }
                         }
                         state.set_week_start(week);
+                        state.set_today(today);
                         state.set_disabled_after(Some(today));
                         state.set_marked(marked.clone());
                         let (this, close) = (this.clone(), close.clone());

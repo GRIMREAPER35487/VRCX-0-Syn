@@ -200,21 +200,26 @@ impl ReportDialog {
                 response_ok(response.status, &response.data)
             })
             .await;
-            let _ = this.update_in(cx, |d, window, cx| {
-                d.submitting = false;
-                super::super::host::set_busy(DIALOG_ID, false, cx);
-                match result {
+            // Reported even when the dialog was closed meanwhile.
+            let _ = cx.update(|window, cx| {
+                match &result {
                     Ok(()) => {
                         let text = t("dialog.user.success.report_sent", cx);
                         toast(ToastKind::Success, text, cx);
-                        super::super::host::close(DIALOG_ID, window, cx);
                     }
                     Err(e) => {
-                        let text = error_text(&e, "dialog.user.toast.failed_to_report_user", cx);
+                        let text = error_text(e, "dialog.user.toast.failed_to_report_user", cx);
                         toast(ToastKind::Error, text, cx);
                     }
                 }
-                cx.notify();
+                let _ = this.update(cx, |d, cx| {
+                    d.submitting = false;
+                    super::super::host::set_busy(DIALOG_ID, false, cx);
+                    if result.is_ok() {
+                        super::super::host::close(DIALOG_ID, window, cx);
+                    }
+                    cx.notify();
+                });
             });
         })
         .detach();

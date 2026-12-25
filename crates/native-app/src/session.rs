@@ -85,6 +85,8 @@ pub struct Session {
     /// A remote change came without its details (`requiresRefresh`): the
     /// favorites page refetches the baseline (`pendingRemote`).
     pub favorites_remote_refresh_pending: bool,
+    /// Which favorites page runs that refetch.
+    pub(crate) favorites_refresh: crate::favorites::RefreshClaim,
     /// A local friend favorite or group changed: the baseline's copy is read
     /// again (`refreshLocalFavoritesForKinds`), by the latest request only.
     local_friends_stale: bool,
@@ -95,6 +97,9 @@ pub struct Session {
     pub group_instance_count: usize,
     /// Bumped when live feed entries arrive (`realtimeFeedProjection`).
     pub feed_revision: u64,
+    /// Bumped by `addGameLogEvent`: a game log row was written, some (video
+    /// plays) after their batch's `gameLogProjection`.
+    pub game_log_rows: u64,
     /// World and group names for locations.
     pub names: crate::names::Names,
     /// `groupInstances.instances`: the cached instance records locations
@@ -700,6 +705,7 @@ impl Session {
         let unknown = payload.get("kind").and_then(Value::as_str) == Some("unknown");
         if flag("requiresRefresh") && (flag("remote") || unknown) {
             self.favorites_remote_refresh_pending = true;
+            self.favorites_refresh.ask();
         }
         self.local_friends_stale |= flag("local")
             && (unknown || payload.get("kind").and_then(Value::as_str) == Some("friend"));
@@ -2036,6 +2042,7 @@ impl Session {
                 }
                 self.group_instances_error = json::s(Some(payload), "error").to_string();
             }
+            "addGameLogEvent" => self.game_log_rows += 1,
             "gameLogProjection" => {
                 if let Some(location) = payload.get("currentLocation").and_then(Value::as_str) {
                     self.current_location = location.to_string();
@@ -2631,6 +2638,15 @@ mod event_tests {
         off.apply("realtimeFriendProjection", &changed);
         assert!(off.friend_log_changed);
         assert!(off.notified_menus.is_empty());
+    }
+
+    #[test]
+    fn a_written_game_log_row_is_counted() {
+        let mut s = Session::default();
+        s.apply("addGameLogEvent", &json!({}));
+        s.apply("addGameLogEvent", &json!({}));
+        assert_eq!(s.game_log_rows, 2);
+        assert_eq!(s.status.last_game_log_ms, 0.);
     }
 
     #[test]

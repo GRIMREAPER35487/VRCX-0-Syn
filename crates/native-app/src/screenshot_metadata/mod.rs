@@ -40,7 +40,7 @@ use vrcx_0_core::screenshots::{
 use vrcx_0_host_desktop::host_capabilities::current_host_capabilities;
 use vrcx_0_native_kit::chips_combobox::ChipsComboboxState;
 use vrcx_0_native_kit::components::icon;
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::i18n::{self, t};
 use vrcx_0_native_kit::input::TEXT_ENTRY_CONTEXT;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, page_scaffold};
@@ -400,6 +400,15 @@ impl ScreenshotMetadataPage {
             _subs: subs,
         };
         page.wire_combo(cx);
+        // The search box keeps the placeholder it was built with: another
+        // language builds it again, and `sync_combo` fills it.
+        i18n::on_locale_change(window, cx, |page, window, cx| {
+            page.combo = toolbar::search_state(window, cx);
+            page.wire_combo(cx);
+            page.combo_synced = (usize::MAX, usize::MAX);
+            page.combo_text_stale = true;
+            cx.notify();
+        });
         page.on_session(cx);
         page
     }

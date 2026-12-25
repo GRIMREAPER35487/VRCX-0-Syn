@@ -336,6 +336,13 @@ fn friendship_change(before: Option<bool>, now: bool) -> Option<bool> {
     before.filter(|before| *before != now).map(|_| now)
 }
 
+/// Whether a change moves the tab counts: joining or leaving a group (or
+/// kicking the shown user from one), or a change to your own worlds or avatars
+/// on your dialog.
+fn recount_tabs(me: bool, groups: bool, worlds: bool, avatars: bool) -> bool {
+    groups || (me && (worlds || avatars))
+}
+
 /// The status and status message to show: the live friend's, else the
 /// profile's (`overlayFriendPresence`).
 fn overlay_status<'a>(
@@ -660,12 +667,13 @@ impl UserDialog {
         if self.log_seen.changed() {
             self.reload_friendship(cx);
         }
-        if self.groups_seen.changed() {
+        let groups = self.groups_seen.changed();
+        if groups {
             self.load_represented(cx);
         }
         let worlds = self.worlds_seen.changed();
         let avatars = self.avatars_seen.changed();
-        if me && (worlds || avatars) {
+        if recount_tabs(me, groups, worlds, avatars) {
             self.load_tab_counts(self.generation, true, cx);
         }
         if me && avatars {
@@ -1276,6 +1284,15 @@ mod tests {
         assert_eq!(friendship_change(Some(true), true), None);
         assert_eq!(friendship_change(Some(true), false), Some(false));
         assert_eq!(friendship_change(Some(false), true), Some(true));
+    }
+
+    #[test]
+    fn group_changes_recount_every_dialog_and_own_content_only_yours() {
+        assert!(recount_tabs(false, true, false, false));
+        assert!(recount_tabs(true, false, true, false));
+        assert!(recount_tabs(true, false, false, true));
+        assert!(!recount_tabs(false, false, true, true));
+        assert!(!recount_tabs(true, false, false, false));
     }
 
     #[test]

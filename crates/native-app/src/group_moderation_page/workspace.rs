@@ -60,6 +60,19 @@ pub struct Rows {
     pub status: Status,
     pub error: String,
     pub request: u64,
+    /// The reply to `request` has not arrived.
+    pub pending: bool,
+}
+
+impl Rows {
+    /// Makes the reply still awaited an old one. True when there was one.
+    fn drop_pending(&mut self) -> bool {
+        let pending = std::mem::take(&mut self.pending);
+        if pending {
+            self.request += 1;
+        }
+        pending
+    }
 }
 
 /// The paged members (`useGroupMemberPages`).
@@ -182,6 +195,10 @@ impl Workspace {
                 let text = Self::search_placeholder(*tab, cx);
                 input.update(cx, |input, cx| input.set_placeholder(text, window, cx));
             }
+            let text = t("dialog.group_member_moderation.note_placeholder", cx);
+            w.bulk
+                .note
+                .update(cx, |note, cx| note.set_placeholder(text, window, cx));
         });
         let mut searches = HashMap::new();
         for tab in [Tab::Bans, Tab::Invites, Tab::Requests, Tab::Blocked] {
@@ -325,7 +342,7 @@ impl Workspace {
         self.groups_seen.mark();
         match self.active {
             Some(Tab::Members) => self.refresh_members(cx),
-            Some(Tab::Logs) => self.logs.update(cx, |logs, cx| logs.reload(cx)),
+            Some(Tab::Logs) => self.logs.update(cx, |logs, cx| logs.reload_quietly(cx)),
             Some(tab) => self.load_tab(tab, true, cx),
             None => {}
         }
@@ -338,11 +355,19 @@ impl Workspace {
         let staff = staff_role_ids(&group);
         self.logs.update(cx, |logs, cx| logs.set_staff(staff, cx));
         self.group = group;
+        // Deleted roles leave the bulk choice and the members filter.
+        let role_gone = prune_roles(
+            &role_names(&self.group),
+            &mut self.bulk.role_ids,
+            &mut self.member_role,
+        );
         let active = resolve_active_tab(self.active.unwrap_or(Tab::Members), &self.tabs);
         if active != self.active {
             self.active = active;
             self.bulk.reset();
             self.load_active(cx);
+        } else if role_gone && active == Some(Tab::Members) {
+            self.load_members_first(cx);
         }
         for tab in Tab::ALL.into_iter().filter(|t| *t != Tab::Logs) {
             self.sync_table(tab, cx);
@@ -380,6 +405,7 @@ impl Workspace {
         };
         self.members.rows.request += 1;
         let request = self.members.rows.request;
+        self.members.rows.pending = true;
         self.members.loading_more = false;
         let pages = self.members.offset.div_ceil(PAGE_SIZE).max(1);
         let (group_id, desc, role) = (
@@ -417,9 +443,11 @@ impl Workspace {
                 if w.members.rows.request != request {
                     return;
                 }
+                w.members.rows.pending = false;
                 let Some(Ok((rows, offset, has_more))) = result else {
                     return;
                 };
+                w.members.rows.error.clear();
                 w.members.rows.rows = rows;
                 w.members.offset = offset;
                 w.members.has_more = has_more;
@@ -446,6 +474,7 @@ impl Workspace {
         };
         let state = self.tab_rows.entry(tab).or_default();
         state.request += 1;
+        state.pending = true;
         let request = state.request;
         let quiet = quiet && state.status == Status::Ready;
         if !quiet {
@@ -463,6 +492,7 @@ impl Workspace {
                 if state.request != request {
                     return;
                 }
+                state.pending = false;
                 match result {
                     Ok(rows) => {
                         state.rows = rows;
@@ -497,6 +527,7 @@ impl Workspace {
         self.members.rows.request += 1;
         let request = self.members.rows.request;
         self.members.loading_more = false;
+        self.members.rows.pending = false;
         self.members.rows.error.clear();
         let query = self.member_search();
         if !query.is_empty() && query.chars().count() < MIN_SEARCH_LENGTH {
@@ -508,6 +539,7 @@ impl Workspace {
             return;
         }
         self.members.rows.status = Status::Running;
+        self.members.rows.pending = true;
         let (group_id, desc, role) = (
             self.group_id.clone(),
             self.member_sort_desc,
@@ -524,6 +556,7 @@ impl Workspace {
                 if w.members.rows.request != request {
                     return;
                 }
+                w.members.rows.pending = false;
                 match result {
                     Ok(page) => {
                         w.members.offset = page.len();
@@ -800,6 +833,7 @@ impl Workspace {
             format!("{}:{}:{user_id}", tab.value(), action.key.value());
         let group_id = self.group_id.clone();
         let (key, uid) = (action.key, user_id.clone());
+        let acted_group = group_id.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = backend
@@ -808,7 +842,12 @@ impl Workspace {
                 .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
             // Announced even if the workspace was left meanwhile.
             if result.is_ok() {
-                cx.update(|cx| crate::revisions::bump(Topic::Groups, cx));
+                cx.update(|cx| {
+                    crate::revisions::bump(Topic::Groups, cx);
+                    if tab == Tab::Requests {
+                        join_counts::invalidate_group(&acted_group, cx);
+                    }
+                });
             }
             let _ = this.update(cx, |w, cx| {
                 w.shared.borrow_mut().action_key.clear();
@@ -816,8 +855,10 @@ impl Workspace {
                     Ok(()) => {
                         w.groups_seen.mark();
                         w.remove_row(tab, &user_id, cx);
-                        if tab == Tab::Requests {
-                            join_counts::invalidate_group(&w.group_id, cx);
+                        // A list asked for before the action would put the
+                        // row back: drop it and read again.
+                        if w.drop_in_flight(tab) {
+                            w.reload_quietly(cx);
                         }
                         toast(
                             ToastKind::Success,
@@ -859,6 +900,19 @@ impl Workspace {
             state.error.clear();
         }
         self.sync_table(tab, cx);
+    }
+
+    /// Forgets the tab's unanswered load. True when there was one.
+    fn drop_in_flight(&mut self, tab: Tab) -> bool {
+        if tab == Tab::Members {
+            let more = std::mem::take(&mut self.members.loading_more);
+            if more {
+                self.members.rows.pending = true;
+            }
+            self.members.rows.drop_pending()
+        } else {
+            self.tab_rows.entry(tab).or_default().drop_pending()
+        }
     }
 
     /// `showUserHistory`: the logs tab filtered to the user.
@@ -1183,6 +1237,18 @@ impl Workspace {
     }
 }
 
+/// Drops the chosen roles the group no longer has. True when the members
+/// filter was one of them.
+fn prune_roles(roles: &[(String, String)], chosen: &mut Vec<String>, filter: &mut String) -> bool {
+    let exists = |id: &String| roles.iter().any(|(role, _)| role == id);
+    chosen.retain(exists);
+    let gone = !filter.is_empty() && !exists(filter);
+    if gone {
+        filter.clear();
+    }
+    gone
+}
+
 /// `appendUniqueMemberRows`.
 fn append_unique_members(rows: &mut Vec<Value>, page: Vec<Value>) {
     let mut seen: HashSet<String> = rows.iter().map(member_key).collect();
@@ -1250,5 +1316,32 @@ impl Render for Workspace {
             .children(bulk)
             .child(content)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn deleted_roles_are_pruned() {
+        let roles = [("a".to_string(), "A".to_string())];
+        let mut chosen = vec!["a".to_string(), "b".to_string()];
+        let mut filter = "b".to_string();
+        assert!(prune_roles(&roles, &mut chosen, &mut filter));
+        assert_eq!(chosen, ["a"]);
+        assert!(filter.is_empty());
+        assert!(!prune_roles(&roles, &mut chosen, &mut filter));
+    }
+
+    #[test]
+    fn only_an_awaited_reply_is_made_old() {
+        let mut rows = Rows::default();
+        assert!(!rows.drop_pending());
+        assert_eq!(rows.request, 0);
+        rows.pending = true;
+        assert!(rows.drop_pending());
+        assert_eq!(rows.request, 1);
+        assert!(!rows.pending);
     }
 }

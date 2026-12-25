@@ -190,6 +190,8 @@ pub struct FeedPage {
     arrivals: Rc<RefCell<HashMap<String, Instant>>>,
     /// The [`Self::user_lists`] the rows were loaded with.
     lists_for: (Vec<String>, Vec<String>, Vec<String>),
+    /// Whether feed history was off when they were loaded.
+    persistence_off_for: bool,
     /// The saved filters and layout, which the other feed view writes too.
     saved_seen: ConfigSeen,
     /// The results table needs the new rows.
@@ -210,6 +212,12 @@ impl FeedPage {
         let placeholder = t("view.feed.search_placeholder", cx).to_string();
         let search = cx.new(|cx| {
             ChipsComboboxState::new(&placeholder, Vec::new(), Vec::new(), window, cx).no_filter()
+        });
+        // The saved language is applied after the page is built.
+        vrcx_0_native_kit::i18n::on_locale_change(window, cx, |page: &mut Self, window, cx| {
+            let text = t("view.feed.search_placeholder", cx);
+            page.search
+                .update(cx, |s, cx| s.set_placeholder(text, window, cx));
         });
         let page = cx.entity().downgrade();
         search.update(cx, |s, _| {
@@ -306,6 +314,7 @@ impl FeedPage {
             new_count: 0,
             arrivals: Rc::default(),
             lists_for: Default::default(),
+            persistence_off_for: false,
             saved_seen,
             table_dirty: false,
             store,
@@ -411,7 +420,8 @@ impl FeedPage {
     }
 
     /// Loads once signed in (after reading the saved filters), again for
-    /// a new user or new [`Self::user_lists`], and merges live entries as they
+    /// a new user, new [`Self::user_lists`] or feed history turned off or
+    /// on, and merges live entries as they
     /// arrive (`subscribeFeedLiveMerge`), counting the new ones while
     /// scrolled away.
     fn on_session(&mut self, cx: &mut Context<Self>) {
@@ -424,6 +434,7 @@ impl FeedPage {
             return;
         }
         let key = (s.user_id.clone(), s.feed_revision);
+        let persistence_off = s.pref_bool("feedPersistenceDisabled", false);
         let lists = self.user_lists(cx);
         match &self.loaded_for {
             None => self.reload(cx),
@@ -431,7 +442,9 @@ impl FeedPage {
                 self.clear_account_view(cx);
                 self.reload(cx);
             }
-            _ if lists != self.lists_for => self.reload(cx),
+            _ if lists != self.lists_for || persistence_off != self.persistence_off_for => {
+                self.reload(cx)
+            }
             Some((_, rev))
                 if *rev != key.1 && !self.search_mode() && self.load != Load::Running =>
             {
@@ -644,6 +657,10 @@ impl FeedPage {
         self.new_count = 0;
         self.arrivals.borrow_mut().clear();
         self.lists_for = self.user_lists(cx);
+        self.persistence_off_for = self
+            .session
+            .read(cx)
+            .pref_bool("feedPersistenceDisabled", false);
         // `setPagination({ pageIndex: 0 })` on any filter change.
         self.table.update(cx, |t, _| t.first_page());
         if self.search_mode() {

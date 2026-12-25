@@ -123,6 +123,22 @@ pub fn update_set_value(values: &mut HashSet<String>, value: &str, checked: bool
     }
 }
 
+/// The followed events a calendar snapshot says nothing about: the ones
+/// Discover shows that are not among the month's `month` events. The new
+/// follow set keeps them.
+pub fn followed_outside_month(
+    following: &HashSet<String>,
+    discovered: &[Value],
+    month: &[Value],
+) -> Vec<String> {
+    let month: HashSet<String> = month.iter().map(event_id).collect();
+    discovered
+        .iter()
+        .map(event_id)
+        .filter(|id| following.contains(id) && !month.contains(id))
+        .collect()
+}
+
 // ------------------------------------------------------------ Timeline
 
 /// `GANTT_COLORS`: Tailwind's 500 shades.
@@ -612,5 +628,18 @@ mod tests {
                 .date_naive();
             assert_eq!(back, date, "{key}");
         }
+    }
+
+    #[test]
+    fn followed_events_outside_the_month_stay_followed() {
+        let row = |id: &str| json!({ "id": id });
+        let following: HashSet<String> = ["a", "b", "c"].map(String::from).into();
+        let discovered = [row("a"), row("b"), row("d")];
+        // `b` is in the month, so the snapshot decides about it.
+        let month = [row("b")];
+        assert_eq!(
+            followed_outside_month(&following, &discovered, &month),
+            ["a"]
+        );
     }
 }

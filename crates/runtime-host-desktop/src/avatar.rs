@@ -26,6 +26,21 @@ pub struct DesktopAvatarRuntime {
 }
 
 impl DesktopAvatarRuntime {
+    /// An impostor was made or removed: the cached record lists the old
+    /// packages, so the next read fetches it again.
+    fn forget_on_success(
+        &self,
+        deps: &AvatarRemoteMutationDeps<'_>,
+        avatar_id: &str,
+        response: &VrchatResponse,
+    ) {
+        if (200..300).contains(&response.status) {
+            let scope = deps.mutation.scope();
+            self.avatar_cache
+                .invalidate(&scope.current_user_id, &scope.endpoint, avatar_id);
+        }
+    }
+
     fn mutation_deps(&self) -> Result<AvatarRemoteMutationDeps<'_>> {
         Ok(AvatarRemoteMutationDeps::new(
             &self.application_adapter,
@@ -118,25 +133,33 @@ impl DesktopAvatarRuntime {
     pub async fn create_impostor(&self, avatar_id: String) -> Result<VrchatResponse> {
         let deps = self.mutation_deps()?;
         let avatar_id = avatar_id.trim().to_string();
-        Ok(application::execute_avatar_remote_mutation(
+        let response = application::execute_avatar_remote_mutation(
             &deps,
             "app__vrchat_avatar_impostor_create",
             format!("Creating avatar impostor for {avatar_id}."),
-            AvatarRemoteMutation::CreateImpostor { avatar_id },
+            AvatarRemoteMutation::CreateImpostor {
+                avatar_id: avatar_id.clone(),
+            },
         )
-        .await?)
+        .await?;
+        self.forget_on_success(&deps, &avatar_id, &response);
+        Ok(response)
     }
 
     pub async fn delete_impostor(&self, avatar_id: String) -> Result<VrchatResponse> {
         let deps = self.mutation_deps()?;
         let avatar_id = avatar_id.trim().to_string();
-        Ok(application::execute_avatar_remote_mutation(
+        let response = application::execute_avatar_remote_mutation(
             &deps,
             "app__vrchat_avatar_impostor_delete",
             format!("Deleting avatar impostor for {avatar_id}."),
-            AvatarRemoteMutation::DeleteImpostor { avatar_id },
+            AvatarRemoteMutation::DeleteImpostor {
+                avatar_id: avatar_id.clone(),
+            },
         )
-        .await?)
+        .await?;
+        self.forget_on_success(&deps, &avatar_id, &response);
+        Ok(response)
     }
 
     pub async fn send_moderation(&self, avatar_id: String) -> Result<VrchatResponse> {

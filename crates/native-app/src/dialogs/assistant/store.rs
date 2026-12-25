@@ -444,9 +444,22 @@ pub struct LoadedSession {
     #[serde(default)]
     pub pending_approval: Option<Approval>,
     #[serde(default)]
+    pub pending_choices: Vec<LoadedChoice>,
+    #[serde(default)]
     pub entity_panel_open: bool,
     #[serde(default)]
     pub surfaced_entities: Vec<Entity>,
+}
+
+/// A choice card the runtime is still waiting on.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedChoice {
+    pub choice_id: String,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub candidates: Vec<ChoiceCandidate>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -600,8 +613,8 @@ fn attach_running_turn(mut folded: Vec<UiMessage>, session: &LoadedSession) -> V
     folded
 }
 
-/// The runtime's transcript has no choice cards, so the ones still waiting
-/// move to the reloaded message of their turn.
+/// The transcript has no choice cards, so the ones still waiting here move
+/// to the reloaded message of their turn.
 fn keep_pending_choices(old: &[UiMessage], new: &mut [UiMessage]) {
     for message in old {
         let Some(target) = new.iter_mut().rev().find(|m| {
@@ -617,6 +630,57 @@ fn keep_pending_choices(old: &[UiMessage], new: &mut [UiMessage]) {
                 .cloned(),
         );
     }
+}
+
+/// Adds the cards the runtime waits on that this chat does not have (it was
+/// read after the dialog was closed). One answered here is not asked again.
+fn add_waiting_choices(
+    old: &[UiMessage],
+    new: &mut Vec<UiMessage>,
+    session: &LoadedSession,
+    turn_id: &str,
+) {
+    for choice in &session.pending_choices {
+        let answered = old
+            .iter()
+            .flat_map(|m| &m.choices)
+            .any(|c| c.id == choice.choice_id && c.status != ChoiceStatus::Pending);
+        if answered || has_choice(new, &choice.choice_id) {
+            continue;
+        }
+        assistant_message(new, turn_id).choices.push(UiChoice {
+            id: choice.choice_id.clone(),
+            session_id: session.id.clone(),
+            query: choice.query.clone(),
+            candidates: choice.candidates.clone(),
+            status: ChoiceStatus::Pending,
+            picked_user_id: None,
+        });
+    }
+}
+
+/// The running reply's text is not in the transcript until the turn ends, so
+/// what has streamed here stays.
+fn keep_streamed_text(old: &[UiMessage], new: &mut Vec<UiMessage>, turn_id: &str) {
+    let Some(streamed) = old.iter().find(|m| {
+        m.role == Role::Assistant
+            && m.streaming
+            && m.turn_id.as_deref() == Some(turn_id)
+            && !m.text.is_empty()
+    }) else {
+        return;
+    };
+    let message = assistant_message(new, turn_id);
+    if message.text.is_empty() {
+        message.text = streamed.text.clone();
+    }
+}
+
+fn has_choice(messages: &[UiMessage], choice_id: &str) -> bool {
+    messages
+        .iter()
+        .flat_map(|m| &m.choices)
+        .any(|c| c.id == choice_id)
 }
 
 // ------------------------------------------------------------------ Store
@@ -663,6 +727,9 @@ pub struct Store {
     pub sessions: Vec<SessionSummary>,
     pub active: Option<String>,
     pub messages: HashMap<String, Vec<UiMessage>>,
+    /// The chats read from the runtime (or started here). `messages` alone
+    /// may hold only the events that arrived since the dialog opened.
+    pub loaded: HashSet<String>,
     pub surfaced: HashMap<String, Vec<Entity>>,
     pub panel_open: HashMap<String, bool>,
     pub busy: HashMap<String, bool>,
@@ -708,6 +775,7 @@ impl Store {
 
     fn drop_data(&mut self, session_id: &str) {
         self.messages.remove(session_id);
+        self.loaded.remove(session_id);
         self.surfaced.remove(session_id);
         self.panel_open.remove(session_id);
         self.busy.remove(session_id);
@@ -724,29 +792,27 @@ impl Store {
 
     /// `hydrateSession`.
     pub fn hydrate(&mut self, session: &LoadedSession) {
-        let running = session
+        let turn = session
             .active_turn
             .as_ref()
-            .is_some_and(|t| t.status == "running");
-        let mut folded = attach_running_turn(fold_transcript(&session.messages, running), session);
-        if let Some(old) = self.messages.get(&session.id) {
-            keep_pending_choices(old, &mut folded);
+            .filter(|t| t.status == "running");
+        let mut folded =
+            attach_running_turn(fold_transcript(&session.messages, turn.is_some()), session);
+        let old = self
+            .messages
+            .get(&session.id)
+            .map_or(&[][..], Vec::as_slice);
+        keep_pending_choices(old, &mut folded);
+        if let Some(turn) = turn {
+            keep_streamed_text(old, &mut folded, &turn.turn_id);
+            add_waiting_choices(old, &mut folded, session, &turn.turn_id);
         }
+        self.loaded.insert(session.id.clone());
         self.messages.insert(session.id.clone(), folded);
         self.panel_open
             .insert(session.id.clone(), session.entity_panel_open);
         self.surfaced
             .insert(session.id.clone(), session.surfaced_entities.clone());
-    }
-
-    /// The tool a call of the chat runs.
-    pub fn tool_name(&self, session_id: &str, call_id: &str) -> Option<&str> {
-        self.messages
-            .get(session_id)?
-            .iter()
-            .flat_map(|m| &m.tool_calls)
-            .find(|call| call.id == call_id)
-            .map(|call| call.name.as_str())
     }
 
     /// Whether a choice card or an approval waits for the user.
@@ -874,7 +940,12 @@ impl Store {
                 message.streaming = true;
             }),
             ChatEvent::ToolCall(e) => self.update(&e.session_id, |messages| {
-                assistant_message(messages, &e.turn_id)
+                let message = assistant_message(messages, &e.turn_id);
+                // A reload can already hold what a queued event carries.
+                if message.tool_calls.iter().any(|c| c.id == e.tool_call_id) {
+                    return;
+                }
+                message
                     .tool_calls
                     .push(UiToolCall::pending(e.tool_call_id, e.name, e.args));
             }),
@@ -891,6 +962,9 @@ impl Store {
                 }
             }),
             ChatEvent::ChoiceRequest(e) => self.update(&e.session_id, |messages| {
+                if has_choice(messages, &e.choice_id) {
+                    return;
+                }
                 assistant_message(messages, &e.turn_id)
                     .choices
                     .push(UiChoice {
@@ -1138,6 +1212,40 @@ mod tests {
         assert!(store.awaiting_user("s1"));
         store.hydrate(&session);
         assert!(store.awaiting_user("s1"));
+        store.resolve_choice("s1", "k", None);
+        store.hydrate(&session);
+        assert!(!store.awaiting_user("s1"));
+    }
+
+    #[test]
+    fn reading_a_running_chat_keeps_streamed_text_and_the_waiting_choice() {
+        let session: LoadedSession = serde_json::from_value(json!({
+            "id": "s1",
+            "activeTurn": { "turnId": "t", "status": "running" },
+            "pendingChoices": [{ "choiceId": "k", "toolCallId": "c", "query": "Al",
+                                 "candidates": [] }],
+            "messages": [{ "id": "m1", "role": "user", "content": "hi" }]
+        }))
+        .unwrap();
+        let mut store = Store::default();
+        // Only what arrived since the dialog opened.
+        store.apply(
+            ChatEvent::parse(
+                "assistantDelta",
+                &json!({ "sessionId": "s1", "turnId": "t", "text": "tail" }),
+            )
+            .unwrap(),
+        );
+        assert!(!store.loaded.contains("s1"));
+        store.hydrate(&session);
+        assert!(store.loaded.contains("s1"));
+        let messages = &store.messages["s1"];
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1].text, "tail");
+        assert_eq!(messages[1].choices.len(), 1);
+        store.hydrate(&session);
+        assert_eq!(store.messages["s1"][1].choices.len(), 1);
+        // Answered here before the runtime took the answer.
         store.resolve_choice("s1", "k", None);
         store.hydrate(&session);
         assert!(!store.awaiting_user("s1"));

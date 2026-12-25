@@ -4,12 +4,12 @@
 
 use std::future::Future;
 
-use gpui::{App, AppContext, Context, Entity, PathPromptOptions, Window};
+use gpui::{App, AppContext, Entity, PathPromptOptions, Window};
 use serde_json::Value;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 
-use super::actions::{begin, error_text, finish, label, run, Host};
+use super::actions::{begin, error_text, label, run, settle, Host};
 use super::crop_image::base64;
 use super::image_upload::{validate, Problem};
 use super::{gallery_url, s, AvatarDialog, GalleryLoad};
@@ -116,13 +116,21 @@ fn endpoint(this: &Entity<AvatarDialog>, cx: &App) -> String {
     this.read(cx).session.read(cx).endpoint.clone()
 }
 
-/// Runs `action` then re-reads the gallery; the dialog shows the new rows
-/// and `success` runs. Errors toast with `failure`'s text.
+/// What a gallery action did.
+enum Done {
+    /// A file was added or removed: announced, with this toast.
+    Files(&'static str),
+    /// The image moved to this place.
+    Moved(usize),
+}
+
+/// Runs `action` then re-reads the gallery; the dialog shows the new rows.
+/// Errors toast with `failure`'s text.
 fn run_and_refresh<F, Fut>(
     this: &Entity<AvatarDialog>,
     action: F,
     failure: &'static str,
-    success: impl FnOnce(&mut AvatarDialog, &mut Context<AvatarDialog>) + 'static,
+    done: Done,
     cx: &mut App,
 ) where
     F: FnOnce(Host, String) -> Fut + Send + 'static,
@@ -132,18 +140,31 @@ fn run_and_refresh<F, Fut>(
     run(
         this,
         move |h| action(h, id),
-        Box::new(move |result, d, cx| {
-            match result {
+        Box::new(move |result, this, cx| {
+            let rows = match result {
                 Ok(rows) => {
-                    apply_rows(d, rows, &endpoint);
-                    success(d, cx);
+                    if let Done::Files(key) = done {
+                        revisions::bump(Topic::Gallery, cx);
+                        let text = t(key, cx);
+                        toast(ToastKind::Success, text, cx);
+                    }
+                    Some(rows)
                 }
                 Err(error) => {
                     let text = error_text(&error, failure, cx);
                     toast(ToastKind::Error, text, cx);
+                    None
                 }
-            }
-            finish(d, cx);
+            };
+            settle(this, cx, |d, _| {
+                let Some(rows) = rows else {
+                    return;
+                };
+                apply_rows(d, rows, &endpoint);
+                if let Done::Moved(index) = done {
+                    d.gallery_index = index;
+                }
+            });
         }),
         cx,
     );
@@ -220,11 +241,7 @@ fn send(this: &Entity<AvatarDialog>, bytes: Vec<u8>, cx: &mut App) {
             fetch_rows(&h, id).await
         },
         "dialog.avatar.toast.failed_to_upload_avatar_gallery_image",
-        |_, cx| {
-            revisions::bump(Topic::Gallery, cx);
-            let text = t("dialog.avatar.label.avatar_gallery_image_uploaded", cx);
-            toast(ToastKind::Success, text, cx);
-        },
+        Done::Files("dialog.avatar.label.avatar_gallery_image_uploaded"),
         cx,
     );
 }
@@ -262,7 +279,7 @@ pub(super) fn move_image(this: &Entity<AvatarDialog>, direction: isize, cx: &mut
             fetch_rows(&h, id).await
         },
         "dialog.avatar.toast.failed_to_reorder_avatar_gallery",
-        move |d, _| d.gallery_index = target,
+        Done::Moved(target),
         cx,
     );
 }
@@ -312,11 +329,7 @@ pub(super) fn delete_image(this: &Entity<AvatarDialog>, window: &mut Window, cx:
                     fetch_rows(&h, id).await
                 },
                 "dialog.avatar.toast.failed_to_delete_avatar_gallery_image",
-                |_, cx| {
-                    revisions::bump(Topic::Gallery, cx);
-                    let text = t("dialog.avatar.label.avatar_gallery_image_deleted", cx);
-                    toast(ToastKind::Success, text, cx);
-                },
+                Done::Files("dialog.avatar.label.avatar_gallery_image_deleted"),
                 cx,
             );
         },

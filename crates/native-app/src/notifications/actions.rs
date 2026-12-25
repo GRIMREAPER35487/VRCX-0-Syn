@@ -232,7 +232,7 @@ impl NotificationsPage {
                         ),
                         cx,
                     ),
-                    Some(Ok(_)) => {}
+                    Some(Ok(_)) => super::clear_menu_mark(&page.session, cx),
                     other => {
                         let message = other.and_then(Result::err).unwrap_or_default();
                         toast(

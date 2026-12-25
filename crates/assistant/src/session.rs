@@ -7,6 +7,7 @@ use specta::Type;
 
 use crate::approvals::AssistantApproval;
 use crate::charts::AssistantChart;
+use crate::choices::AssistantPendingChoice;
 use crate::config::PlaybookMode;
 use crate::endpoints::AssistantRuntimeSelection;
 use crate::entities::Entity;
@@ -157,6 +158,8 @@ pub struct Session {
     pub messages: Vec<Message>,
     pub active_turn: Option<ActiveTurn>,
     pub pending_approval: Option<AssistantApproval>,
+    /// Read-only calls run side by side, so more than one can wait.
+    pub pending_choices: Vec<AssistantPendingChoice>,
     pub endpoint_id: Option<String>,
     pub model: Option<String>,
     pub playbook_mode: PlaybookMode,
@@ -183,6 +186,7 @@ struct StoredSession {
     pinned: bool,
     active_turn: Option<ActiveTurn>,
     pending_approval: Option<AssistantApproval>,
+    pending_choices: Vec<AssistantPendingChoice>,
     endpoint_id: Option<String>,
     model: Option<String>,
     playbook_mode: PlaybookMode,
@@ -200,6 +204,7 @@ impl StoredSession {
             messages,
             active_turn: self.active_turn.clone(),
             pending_approval: self.pending_approval.clone(),
+            pending_choices: self.pending_choices.clone(),
             endpoint_id: self.endpoint_id.clone(),
             model: self.model.clone(),
             playbook_mode: self.playbook_mode,
@@ -325,6 +330,7 @@ impl SessionStore {
                             pinned: entry.pinned,
                             active_turn: None,
                             pending_approval: None,
+                            pending_choices: Vec::new(),
                             endpoint_id: optional_string(entry.endpoint_id),
                             model: optional_string(entry.model),
                             playbook_mode: PlaybookMode::parse(&entry.playbook_mode),
@@ -505,6 +511,7 @@ impl SessionStore {
             pinned: false,
             active_turn: None,
             pending_approval: None,
+            pending_choices: Vec::new(),
             endpoint_id: normalize_optional(runtime.endpoint_id),
             model: normalize_optional(runtime.model),
             playbook_mode: runtime.playbook_mode,
@@ -730,6 +737,22 @@ impl SessionStore {
             {
                 session.pending_approval = None;
             }
+        }
+    }
+
+    pub(crate) fn add_pending_choice(&self, session_id: &str, choice: AssistantPendingChoice) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(session) = state.sessions.get_mut(session_id) {
+            session.pending_choices.push(choice);
+        }
+    }
+
+    pub(crate) fn clear_pending_choice(&self, session_id: &str, choice_id: &str) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(session) = state.sessions.get_mut(session_id) {
+            session
+                .pending_choices
+                .retain(|choice| choice.choice_id != choice_id);
         }
     }
 

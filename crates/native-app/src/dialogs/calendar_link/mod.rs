@@ -194,6 +194,9 @@ impl CalendarLinkDialog {
         let location = self.location.clone();
         let linking = event.is_some();
         let window_handle = window.window_handle();
+        // The instance and the toast follow the reply even when the dialog
+        // was closed while it was on the way.
+        let on_linked = self.on_linked.clone();
         cx.spawn(async move |this, cx| {
             let result = backend
                 .call_async(move |h| async move {
@@ -208,37 +211,37 @@ impl CalendarLinkDialog {
             if result.is_ok() {
                 cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::Groups, cx));
             }
-            let closed = this
+            let saved = result.is_ok();
+            cx.update(|cx| match result {
+                Ok(json) => {
+                    if let Some(on_linked) = on_linked {
+                        if json.is_object() {
+                            on_linked(&json, cx);
+                        }
+                    }
+                    let key = if linking {
+                        "component.instance_action_bar.calendar_link.linked"
+                    } else {
+                        "component.instance_action_bar.calendar_link.unlinked"
+                    };
+                    toast(ToastKind::Success, t(key, cx), cx);
+                }
+                Err(message) => {
+                    let title = if message.trim().is_empty() {
+                        t("component.instance_action_bar.calendar_link.failed", cx)
+                    } else {
+                        SharedString::from(message)
+                    };
+                    toast(ToastKind::Error, title, cx);
+                }
+            });
+            let open = this
                 .update(cx, |d, cx| {
                     d.busy = false;
                     cx.notify();
-                    match result {
-                        Ok(json) => {
-                            if let Some(on_linked) = d.on_linked.clone() {
-                                if json.is_object() {
-                                    on_linked(&json, cx);
-                                }
-                            }
-                            let key = if linking {
-                                "component.instance_action_bar.calendar_link.linked"
-                            } else {
-                                "component.instance_action_bar.calendar_link.unlinked"
-                            };
-                            toast(ToastKind::Success, t(key, cx), cx);
-                            true
-                        }
-                        Err(message) => {
-                            let title = if message.trim().is_empty() {
-                                t("component.instance_action_bar.calendar_link.failed", cx)
-                            } else {
-                                SharedString::from(message)
-                            };
-                            toast(ToastKind::Error, title, cx);
-                            false
-                        }
-                    }
                 })
-                .unwrap_or(false);
+                .is_ok();
+            let closed = saved && open;
             if closed {
                 cx.update(|cx| {
                     let _ = window_handle.update(cx, |_, window, cx| host::close(ID, window, cx));

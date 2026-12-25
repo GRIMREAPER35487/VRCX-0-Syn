@@ -197,6 +197,7 @@ impl Decorations {
         self.overrides[slot] = Some(item);
         cx.notify();
         let equip = inventory_id.is_some();
+        let session = self.session.clone();
         cx.spawn(async move |this, cx| {
             let result = parts::call(Some(backend.clone()), move |h| async move {
                 let remote = h.vrchat_remote();
@@ -214,23 +215,22 @@ impl Decorations {
                     .call_async(|h| async move { h.refresh_current_user().await.ok() })
                     .await;
             }
-            let _ = this.update(cx, |d, cx| {
-                d.pending.clear();
-                match result {
+            // Told to the app even when the editor was closed meanwhile.
+            cx.update(|cx| {
+                match &result {
                     Ok(()) => {
                         // The decoration fields are the profile endpoint's,
                         // and it leaves an empty slot out.
                         if !equip {
-                            d.session.update(cx, |s, cx| {
+                            session.update(cx, |s, cx| {
                                 if let Some(user) = s.current_user.as_object_mut() {
                                     user.insert(SLOTS[slot].into(), json!(""));
                                 }
                                 cx.notify();
                             });
                         }
-                        service::refresh_appearance(&d.session, |_, _| {}, cx);
+                        service::refresh_appearance(&session, |_, _| {}, cx);
                         revisions::bump(Topic::Inventory, cx);
-                        d.seen.mark();
                         let key = if equip {
                             "dialog.inventory.equipped_success"
                         } else {
@@ -239,16 +239,22 @@ impl Decorations {
                         toast(ToastKind::Success, t(key, cx), cx);
                     }
                     Err(message) => {
-                        d.overrides[slot] = previous;
                         let title = error_text(
-                            &message,
+                            message,
                             "dialog.inventory.failed_to_update_profile_decoration",
                             cx,
                         );
                         toast(ToastKind::Error, title, cx);
                     }
                 }
-                cx.notify();
+                let _ = this.update(cx, |d, cx| {
+                    d.pending.clear();
+                    match result {
+                        Ok(()) => d.seen.mark(),
+                        Err(_) => d.overrides[slot] = previous,
+                    }
+                    cx.notify();
+                });
             });
         })
         .detach();

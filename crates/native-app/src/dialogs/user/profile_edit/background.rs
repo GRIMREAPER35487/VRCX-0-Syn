@@ -34,6 +34,8 @@ pub(super) struct BackgroundPicker {
     bottom: Entity<InputState>,
     /// `showGradientEditor`.
     show_editor: bool,
+    /// The saved background the inputs and editor were last set from.
+    saved: Saved,
     _subs: Vec<Subscription>,
 }
 
@@ -45,12 +47,16 @@ impl BackgroundPicker {
         cx: &mut Context<Self>,
     ) -> Self {
         let profile = session.read(cx).current_user.clone();
-        let (top_color, bottom_color) = gradient_colors(&profile);
-        let top = input_state("#rrggbb", &top_color, window, cx);
-        let bottom = input_state("#rrggbb", &bottom_color, window, cx);
-        let show_editor = background_type(&profile) == "gradient";
+        let saved = Saved::of(&profile);
+        let top = input_state("#rrggbb", &saved.top, window, cx);
+        let bottom = input_state("#rrggbb", &saved.bottom, window, cx);
+        let show_editor = saved.kind == "gradient";
         let subs = vec![
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            // The appearance profile can arrive after the tab is built.
+            cx.observe_in(&session, window, |this, session, window, cx| {
+                this.follow_saved(&session, window, cx);
+                cx.notify();
+            }),
             cx.observe(&decorations, |_, _, cx| cx.notify()),
             cx.observe(&top, |_, _, cx| cx.notify()),
             cx.observe(&bottom, |_, _, cx| cx.notify()),
@@ -61,7 +67,47 @@ impl BackgroundPicker {
             top,
             bottom,
             show_editor,
+            saved,
             _subs: subs,
+        }
+    }
+
+    /// Takes a changed saved background; other session changes keep what is
+    /// typed.
+    fn follow_saved(
+        &mut self,
+        session: &Entity<Session>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let next = Saved::of(&session.read(cx).current_user);
+        if next == self.saved {
+            return;
+        }
+        let (top, bottom) = (next.top.clone(), next.bottom.clone());
+        self.top.update(cx, |s, cx| s.set_value(top, window, cx));
+        self.bottom
+            .update(cx, |s, cx| s.set_value(bottom, window, cx));
+        self.show_editor = next.kind == "gradient";
+        self.saved = next;
+    }
+}
+
+/// The background saved on the profile.
+#[derive(Debug, PartialEq)]
+struct Saved {
+    top: String,
+    bottom: String,
+    kind: String,
+}
+
+impl Saved {
+    fn of(profile: &serde_json::Value) -> Self {
+        let (top, bottom) = gradient_colors(profile);
+        Self {
+            top,
+            bottom,
+            kind: background_type(profile),
         }
     }
 }
@@ -276,4 +322,24 @@ pub(super) fn background_picker(
 ) -> Entity<BackgroundPicker> {
     let (session, decorations) = (session.clone(), decorations.clone());
     cx.new(|cx| BackgroundPicker::new(session, decorations, window, cx))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_background_change_moves_the_saved_values() {
+        let user = json!({
+            "bio": "a",
+            "backgroundType": "gradient",
+            "backgroundGradientTop": "#112233",
+            "backgroundGradientBottom": "#445566",
+        });
+        let mut other = user.clone();
+        other["bio"] = json!("b");
+        assert_eq!(Saved::of(&user), Saved::of(&other));
+        assert_ne!(Saved::of(&user), Saved::of(&json!({})));
+    }
 }

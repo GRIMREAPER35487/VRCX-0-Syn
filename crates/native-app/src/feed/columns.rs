@@ -634,7 +634,7 @@ pub struct FeedColumns {
     panes: HashMap<String, Pane>,
     sortable: Entity<SortableState>,
     /// What the panes' queries were last derived from.
-    stamp: Option<(u64, SharedString, Vec<String>, bool, u64)>,
+    stamp: Option<(u64, SharedString, Vec<String>, bool, u64, bool)>,
     columns_rev: u64,
     requery_pending: bool,
     /// The saved mode, columns and density, which the other feed view
@@ -955,12 +955,15 @@ impl FeedColumns {
     fn sync(&mut self, cx: &mut Context<Self>) {
         let s = self.session.read(cx);
         let hide_all = s.pref_bool("feedHiddenUsersHideAll", false);
+        // Feed history turned off or on changes what the queries return.
+        let persistence_off = s.pref_bool("feedPersistenceDisabled", false);
         let stamp = (
             s.roster_revision,
             s.user_id.clone(),
             crate::entity::friend_actions::feed_hidden_users(s),
             hide_all,
             self.columns_rev,
+            persistence_off,
         );
         let feed_rev = s.feed_revision;
         let rebuild = self.stamp.as_ref() != Some(&stamp);
@@ -981,6 +984,7 @@ impl FeedColumns {
                         lists.excluded,
                         lists.location_hidden,
                         ready,
+                        persistence_off,
                     ]))
                     .unwrap_or_default();
                     (column.id.clone(), sig, lists, ready, has_rows)

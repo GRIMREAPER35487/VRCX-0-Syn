@@ -41,8 +41,9 @@ use self::discover::Discover;
 use self::event_row::{event_row, OnOpen, RowProps, Variant};
 use self::model::{
     build_events_by_date, build_followed_count_by_date, date_key, date_key_to_local_date,
-    event_group_id, event_id, events_by_group, format_calendar_request_date, local_midnight_ms,
-    month_date_from_key, now_ms, s, today_key, update_set_value,
+    event_group_id, event_id, events_by_group, followed_outside_month,
+    format_calendar_request_date, local_midnight_ms, month_date_from_key, now_ms, s, today_key,
+    update_set_value,
 };
 use crate::entity::actions::{self, toast};
 use crate::entity::text::date_prefs;
@@ -225,7 +226,10 @@ impl GroupCalendarDialog {
                             .filter(Value::is_object)
                             .map(|e| normalize_event(&e))
                             .collect();
+                        let kept =
+                            followed_outside_month(&d.following, &d.discover.events, &d.events);
                         d.following = snapshot.following_event_ids.into_iter().collect();
+                        d.following.extend(kept);
                         d.group_names.extend(snapshot.group_names);
                         d.group_profiles.extend(
                             snapshot

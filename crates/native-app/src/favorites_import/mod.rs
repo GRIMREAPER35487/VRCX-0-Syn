@@ -259,6 +259,11 @@ impl FavoriteImportPage {
                 .placeholder(placeholder)
                 .auto_grow(8, 16)
         });
+        vrcx_0_native_kit::i18n::on_locale_change(window, cx, |page: &mut Self, window, cx| {
+            let text = t("dialog.favorite_import.placeholder.paste_ids", cx);
+            page.input
+                .update(cx, |input, cx| input.set_placeholder(text, window, cx));
+        });
         let subs = vec![
             cx.observe(&session, |page, _, cx| page.on_session(cx)),
             cx.subscribe_in(&input, window, |_, _, event: &InputEvent, _, cx| {

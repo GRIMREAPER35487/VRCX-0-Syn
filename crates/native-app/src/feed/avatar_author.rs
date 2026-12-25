@@ -5,6 +5,7 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use gpui::{App, Entity, Window};
 use serde_json::Value;
@@ -19,8 +20,22 @@ use crate::session::Session;
 #[derive(Clone)]
 enum Lookup {
     Running,
-    Ready { name: String, owner: String },
+    Ready {
+        name: String,
+        owner: String,
+    },
+    /// The metadata request brought nothing back, at this time.
+    Missing(Instant),
     Failed,
+}
+
+/// The backend's `FILE_RESOLVE_FAILURE_TTL`: how long it answers a failed
+/// request with nothing before it asks VRChat again.
+const RETRY_AFTER: Duration = Duration::from_secs(3600);
+
+/// Whether a lookup that found nothing at `at` is asked for again.
+fn retry_due(at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(at) >= RETRY_AFTER
 }
 
 thread_local! {
@@ -70,6 +85,9 @@ pub fn avatar_info(
                 ..Default::default()
             }
         }
+        Some(Lookup::Missing(at)) if !retry_due(at, Instant::now()) => {
+            return AvatarInfo::default()
+        }
         Some(Lookup::Failed) => {
             return AvatarInfo {
                 failed: true,
@@ -82,7 +100,7 @@ pub fn avatar_info(
                 ..Default::default()
             }
         }
-        None => {}
+        Some(Lookup::Missing(_)) | None => {}
     }
     CACHE.with(|c| c.borrow_mut().insert(key.clone(), Lookup::Running));
     let url = image_url.to_string();
@@ -91,13 +109,11 @@ pub fn avatar_info(
             .call_async(move |h| async move { h.local_data().file_metadata_get(url).await })
             .await;
         let next = match file {
-            Some(file) => {
-                let file = file.unwrap_or_default();
-                Lookup::Ready {
-                    name: file.avatar_name.unwrap_or_default().trim().to_string(),
-                    owner: file.owner_id.trim().to_string(),
-                }
-            }
+            Some(Some(file)) => Lookup::Ready {
+                name: file.avatar_name.unwrap_or_default().trim().to_string(),
+                owner: file.owner_id.trim().to_string(),
+            },
+            Some(None) => Lookup::Missing(Instant::now()),
             None => Lookup::Failed,
         };
         CACHE.with(|c| c.borrow_mut().insert(key, next));
@@ -290,6 +306,14 @@ pub fn open_author(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_missing_lookup_is_asked_again_after_the_backend_forgets_the_failure() {
+        let at = Instant::now();
+        assert!(!retry_due(at, at));
+        assert!(!retry_due(at, at + RETRY_AFTER - Duration::from_secs(1)));
+        assert!(retry_due(at, at + RETRY_AFTER));
+    }
 
     #[test]
     fn an_avatar_matches_by_the_file_of_its_image_or_thumbnail() {

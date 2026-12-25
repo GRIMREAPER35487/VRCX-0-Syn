@@ -128,14 +128,21 @@ impl DesktopRuntimeHostState {
             self.runtime.desktop_assembly().remote_mutations(),
             "Batch mutation",
         )?;
-        Ok(vrcx_0_application::social::run_avatar_content_tags_batch(
+        let scope = mutation.scope().clone();
+        let result = vrcx_0_application::social::run_avatar_content_tags_batch(
             &vrcx_0_application::social::VrchatBatchMutationActions::new(
                 &self.vrchat_requests,
                 mutation,
             ),
             input,
         )
-        .await?)
+        .await?;
+        let cache = self.runtime.desktop_assembly().avatar_cache();
+        for item in &result.items {
+            let saved = item.entity.as_ref().map(|entity| entity.as_value().clone());
+            crate::media::replace_cached_avatar(cache, &scope, &item.id, saved);
+        }
+        Ok(result)
     }
 
     pub async fn run_group_membership_batch(

@@ -724,6 +724,15 @@ fn note_line(icon_name: &str, label: SharedString, text: String, p: &Palette) ->
         .into_any_element()
 }
 
+/// The key of a card's data. Rows are keyed by position, so the user is part
+/// of it: another one moved under the pointer starts fresh.
+fn data_key(id: &ElementId, user_id: &str) -> ElementId {
+    ElementId::NamedChild(
+        std::sync::Arc::new(id.clone()),
+        format!("data-{user_id}").into(),
+    )
+}
+
 /// `UserHoverCardContent`.
 fn card_content(
     id: ElementId,
@@ -752,7 +761,7 @@ fn card_content(
         )
     };
     let show_mutuals = !is_friend && user_id != current_user;
-    let data = window.use_keyed_state((id.clone(), "data"), cx, {
+    let data = window.use_keyed_state(data_key(&id, user_id), cx, {
         let (uid, session) = (user_id.to_string(), session.clone());
         move |_, cx| CardData::new(uid, is_friend, show_mutuals, &session, cx)
     });
@@ -1394,6 +1403,13 @@ fn mutuals_section(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn card_data_is_keyed_by_row_and_user() {
+        let row = ElementId::from(("member", 1usize));
+        assert_eq!(data_key(&row, "usr_a"), data_key(&row, "usr_a"));
+        assert_ne!(data_key(&row, "usr_a"), data_key(&row, "usr_b"));
+    }
 
     #[test]
     fn counts_read_the_first_usable_number() {

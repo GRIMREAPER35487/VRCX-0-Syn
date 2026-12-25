@@ -621,6 +621,10 @@ impl VrchatLogPage {
                 self.last_line_number = response.last_line_number;
                 self.last_file_size = response.file_size;
                 self.last_file_modified_at = response.file_modified_at.clone();
+                // Whole-file counts, so the chips follow the log too.
+                if let Some(counts) = response.level_counts.clone() {
+                    self.level_counts = counts;
+                }
                 if response.entries.is_empty() {
                     return;
                 }

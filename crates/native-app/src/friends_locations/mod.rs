@@ -86,6 +86,8 @@ struct BuildKey {
     me: Option<Friend>,
     /// `Names::known_count` while searching.
     names: usize,
+    /// The language of the titles and card labels in the rows.
+    locale: &'static str,
 }
 
 pub struct FriendsLocationsPage {
@@ -364,6 +366,7 @@ impl FriendsLocationsPage {
             self.session.read(cx).names.known_count()
         };
         let key = BuildKey {
+            locale: vrcx_0_native_kit::i18n::current_locale(cx),
             names,
             revision,
             prefs_rev: self.prefs_rev,

@@ -20,7 +20,7 @@ use gpui_component::input::{InputEvent, InputState};
 use vrcx_0_assistant::{AssistantRuntimeSelection, LlmEndpointDto, PlaybookMode};
 use vrcx_0_mcp::McpServerStatus;
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
-use vrcx_0_native_kit::i18n::{t, t_count};
+use vrcx_0_native_kit::i18n::{current_locale, t, t_count};
 use vrcx_0_native_kit::input::TextInput;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::panels::{Combobox, ComboboxState};
@@ -112,6 +112,8 @@ struct AiTab {
     model_select: Entity<ComboboxState>,
     /// The combobox's items as (endpoint id, model).
     model_refs: Vec<(String, String)>,
+    /// The language the combobox's placeholder is in.
+    locale: &'static str,
     mcp: Option<McpServerStatus>,
     mcp_busy: bool,
     mcp_error: Option<String>,
@@ -177,6 +179,7 @@ impl AiTab {
             proxy_busy: false,
             model_select,
             model_refs: Vec::new(),
+            locale: current_locale(cx),
             mcp: None,
             mcp_busy: false,
             mcp_error: None,
@@ -489,6 +492,10 @@ impl Render for AiTab {
         }
         if reopened && !self.mcp_busy {
             self.mcp_run(McpAction::Status, None, window, cx);
+        }
+        // The combobox keeps the placeholder it was built with.
+        if fields::locale_changed(&mut self.locale, cx) {
+            self.rebuild_model_select(window, cx);
         }
         let prefs = &self.prefs;
         let tab: WeakEntity<Self> = cx.entity().downgrade();

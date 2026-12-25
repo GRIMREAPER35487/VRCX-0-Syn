@@ -73,6 +73,8 @@ pub struct GameLogWidget {
     detail: String,
     loaded_for: Option<LoadKey>,
     last_log_ms: f64,
+    /// [`Session::game_log_rows`] as last seen.
+    last_log_rows: u64,
     live_pending: bool,
     request: u64,
     /// Records deleted or imported.
@@ -146,6 +148,7 @@ impl GameLogWidget {
     ) -> Self {
         let sub = cx.observe(&session, |widget, _, cx| widget.on_session(cx));
         let last_log_ms = session.read(cx).status.last_game_log_ms;
+        let last_log_rows = session.read(cx).game_log_rows;
         let mut widget = Self {
             session,
             id: id.into(),
@@ -156,6 +159,7 @@ impl GameLogWidget {
             detail: String::new(),
             loaded_for: None,
             last_log_ms,
+            last_log_rows,
             live_pending: false,
             request: 0,
             log_seen: Seen::new(Topic::GameLog),
@@ -189,12 +193,15 @@ impl GameLogWidget {
     fn on_session(&mut self, cx: &mut Context<Self>) {
         let key = self.key(cx);
         let log_ms = self.session.read(cx).status.last_game_log_ms;
+        let log_rows = self.session.read(cx).game_log_rows;
         if self.loaded_for.as_ref() != Some(&key) {
             self.loaded_for = Some(key);
             self.last_log_ms = log_ms;
+            self.last_log_rows = log_rows;
             self.reload(cx);
-        } else if log_ms != self.last_log_ms {
+        } else if log_ms != self.last_log_ms || log_rows != self.last_log_rows {
             self.last_log_ms = log_ms;
+            self.last_log_rows = log_rows;
             self.schedule_live(cx);
         }
         cx.notify();

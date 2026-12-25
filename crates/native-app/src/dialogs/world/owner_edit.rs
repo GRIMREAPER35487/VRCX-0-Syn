@@ -431,6 +431,7 @@ fn save_patch(
     let mut request = patch.clone();
     request.insert("id".into(), json!(world_id));
     let weak = this.downgrade();
+    let names = this.read(cx).session.read(cx).names.clone();
     cx.spawn(async move |cx| {
         let id = world_id.clone();
         let result: Result<Value, String> = backend
@@ -450,40 +451,46 @@ fn save_patch(
             .unwrap_or_else(|| Err("runtime stopped".into()));
         cx.update(|cx| {
             let saved = result.is_ok();
+            // Announced even if the dialog was closed meanwhile.
+            match &result {
+                Ok(json) => {
+                    let name = json
+                        .get("name")
+                        .or_else(|| patch.get("name"))
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if !name.is_empty() {
+                        names.set_world(&world_id, name, cx);
+                    }
+                    revisions::bump(Topic::Worlds, cx);
+                    toast(ToastKind::Success, t(success_key, cx), cx);
+                }
+                Err(e) => {
+                    let text = actions::error_text(e, failed_key, cx);
+                    toast(ToastKind::Error, text, cx);
+                }
+            }
             if let Some(this) = weak.upgrade() {
                 this.update(cx, |d, cx| {
                     d.action_status = "idle".into();
                     if d.world_id() == world_id {
-                        match result {
-                            Ok(json) => {
-                                let next = match json {
-                                    Value::Object(mut object) => {
-                                        vrcx_0_core::entity_profile::shape_world_profile(
-                                            &mut object,
-                                        );
-                                        Some(Value::Object(object))
-                                    }
-                                    _ => d.world.clone().map(|mut world| {
-                                        if let Some(object) = world.as_object_mut() {
-                                            for (key, value) in patch {
-                                                object.insert(key, value);
-                                            }
-                                        }
-                                        world
-                                    }),
-                                };
-                                if next.is_some() {
-                                    d.world = next;
+                        if let Ok(json) = result {
+                            let next = match json {
+                                Value::Object(mut object) => {
+                                    vrcx_0_core::entity_profile::shape_world_profile(&mut object);
+                                    Some(Value::Object(object))
                                 }
-                                let world = d.world.as_ref();
-                                let names = d.session.read(cx).names.clone();
-                                names.set_world(super::s(world, "id"), super::s(world, "name"), cx);
-                                revisions::bump(Topic::Worlds, cx);
-                                toast(ToastKind::Success, t(success_key, cx), cx);
-                            }
-                            Err(e) => {
-                                let text = actions::error_text(&e, failed_key, cx);
-                                toast(ToastKind::Error, text, cx);
+                                _ => d.world.clone().map(|mut world| {
+                                    if let Some(object) = world.as_object_mut() {
+                                        for (key, value) in patch {
+                                            object.insert(key, value);
+                                        }
+                                    }
+                                    world
+                                }),
+                            };
+                            if next.is_some() {
+                                d.world = next;
                             }
                         }
                     }
@@ -1375,6 +1382,27 @@ fn upload(this: &Entity<WorldDialog>, world: Value, bytes: Vec<u8>, done: Done, 
             .await
             .unwrap_or_else(|| Err("runtime stopped".into()));
         cx.update(|cx| {
+            // Announced even if the dialog was closed meanwhile.
+            let error = match &result {
+                Ok(_) => {
+                    revisions::bump(Topic::Worlds, cx);
+                    toast(
+                        ToastKind::Success,
+                        t("dialog.world.success.world_image_updated", cx),
+                        cx,
+                    );
+                    String::new()
+                }
+                Err(error) => {
+                    let message = actions::error_text(
+                        error,
+                        "dialog.world.toast.failed_to_upload_world_image",
+                        cx,
+                    );
+                    toast(ToastKind::Error, message.clone(), cx);
+                    message
+                }
+            };
             if let Some(this) = weak.upgrade() {
                 this.update(cx, |d, cx| {
                     d.action_status = "idle".into();
@@ -1382,7 +1410,6 @@ fn upload(this: &Entity<WorldDialog>, world: Value, bytes: Vec<u8>, done: Done, 
                     let current = d.world_id() == world_id;
                     match result {
                         Ok(payload) => {
-                            revisions::bump(Topic::Worlds, cx);
                             if current {
                                 if let Some(Value::Object(mut object)) =
                                     payload.get("world").cloned()
@@ -1397,21 +1424,8 @@ fn upload(this: &Entity<WorldDialog>, world: Value, bytes: Vec<u8>, done: Done, 
                                 )
                                 .to_string();
                             }
-                            toast(
-                                ToastKind::Success,
-                                t("dialog.world.success.world_image_updated", cx),
-                                cx,
-                            );
                         }
-                        Err(error) => {
-                            let message = actions::error_text(
-                                &error,
-                                "dialog.world.toast.failed_to_upload_world_image",
-                                cx,
-                            );
-                            d.detail = message.clone();
-                            toast(ToastKind::Error, message, cx);
-                        }
+                        Err(_) => d.detail = error,
                     }
                     cx.notify();
                 });

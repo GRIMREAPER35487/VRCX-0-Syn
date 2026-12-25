@@ -3,10 +3,11 @@
 //! `useFriendListTableState`, `useFriendListFilters`).
 
 use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::time::Duration;
 
 use gpui::{App, Context};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use vrcx_0_contracts::game_log_query::{GameLogQuery, GameLogQueryOutput};
 use vrcx_0_core::OwnerId;
 use vrcx_0_native_kit::data_table::{Sort, TableLayout};
@@ -87,6 +88,9 @@ impl FriendListPage {
             let s = self.session.read(cx);
             (s.roster_revision, s.roster.favorites.len())
         };
+        if !extras_changed && revision.0 != self.built_for.0 {
+            self.refresh_patched(cx);
+        }
         if extras_changed || revision != self.built_for {
             self.built_for = revision;
             self.rebuild_rows(cx);
@@ -210,7 +214,7 @@ impl FriendListPage {
     /// The record fields the roster does not keep, from the friend
     /// baseline the runtime last sent.
     fn refresh_extras(&mut self, cx: &mut Context<Self>) -> bool {
-        let (extras, sig) = {
+        let (extras, marks, sig) = {
             let s = self.session.read(cx);
             let Some(map) = s
                 .phase_snapshot
@@ -231,22 +235,46 @@ impl FriendListPage {
             }
             let extras: HashMap<String, Extra> = map
                 .iter()
-                .map(|(key, record)| {
-                    let id = record
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .filter(|id| !id.is_empty())
-                        .unwrap_or(key);
-                    (normalize_id(id), Extra::from_record(record))
-                })
+                .map(|(key, record)| (record_id(key, record), Extra::from_record(record)))
                 .collect();
-            (extras, sig)
+            let marks = map
+                .iter()
+                .map(|(key, record)| (record_id(key, record), record_mark(record)))
+                .collect();
+            (extras, marks, sig)
         };
         self.sources.extras = extras;
+        self.record_marks = marks;
         self.extras_sig = sig;
         // The new records may lack friends added after the baseline.
         self.filled.clear();
         true
+    }
+
+    /// A live profile update changes records in place, which the baseline's
+    /// signature does not show: the changed ones are read again. The rows are
+    /// rebuilt by the caller.
+    fn refresh_patched(&mut self, cx: &App) {
+        let changed = {
+            let s = self.session.read(cx);
+            let Some(map) = s
+                .phase_snapshot
+                .pointer("/friendBaseline/snapshot/friendsById")
+                .and_then(Value::as_object)
+            else {
+                return;
+            };
+            changed_records(map, &self.sources.extras, &self.record_marks)
+        };
+        for (id, mark, mut record) in changed {
+            if let Some(old) = self.sources.extras.get(&id) {
+                // A friend added since the baseline has only what its
+                // updates carried.
+                keep_known(&mut record, old, self.filled.contains(&id));
+            }
+            self.record_marks.insert(id.clone(), mark);
+            self.sources.extras.insert(id, record);
+        }
     }
 
     /// `rosterRows`: the roster in its order with the sources applied, then
@@ -347,6 +375,14 @@ impl FriendListPage {
         }
         if self.layout_seen.changed() && self.layout_requested {
             self.read_layout(true, cx);
+        }
+        // Opened again: the stats and stored bios are read again (local
+        // reads), the old values staying until they arrive.
+        if self.visit.reopened() && !self.loaded_user.is_empty() {
+            self.stats_key.clear();
+            self.stats_names.clear();
+            self.refresh_stats(cx);
+            self.load_bios(self.loaded_user.clone(), cx);
         }
     }
 
@@ -729,6 +765,88 @@ impl FriendListPage {
     }
 }
 
+/// The user id of a baseline record stored under `key`.
+fn record_id(key: &str, record: &Value) -> String {
+    let id = record
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .unwrap_or(key);
+    normalize_id(id)
+}
+
+/// A hash of a record, without allocating.
+fn record_mark(record: &Value) -> u64 {
+    fn walk(value: &Value, state: &mut impl Hasher) {
+        std::mem::discriminant(value).hash(state);
+        match value {
+            Value::Null => {}
+            Value::Bool(b) => b.hash(state),
+            Value::Number(n) => n.as_f64().map(f64::to_bits).hash(state),
+            Value::String(s) => s.hash(state),
+            Value::Array(a) => {
+                a.len().hash(state);
+                for item in a {
+                    walk(item, state);
+                }
+            }
+            Value::Object(o) => {
+                o.len().hash(state);
+                for (key, item) in o {
+                    key.hash(state);
+                    walk(item, state);
+                }
+            }
+        }
+    }
+    let mut state = std::collections::hash_map::DefaultHasher::new();
+    walk(record, &mut state);
+    state.finish()
+}
+
+/// The already read records whose hash differs from the one they were read
+/// with: (id, new hash, fields). Friends without a record are left to
+/// `fill_new_friends`, which also finds their friend number.
+fn changed_records(
+    map: &Map<String, Value>,
+    read: &HashMap<String, Extra>,
+    marks: &HashMap<String, u64>,
+) -> Vec<(String, u64, Extra)> {
+    map.iter()
+        .filter_map(|(key, record)| {
+            let id = record_id(key, record);
+            if !read.contains_key(&id) {
+                return None;
+            }
+            let mark = record_mark(record);
+            (marks.get(&id) != Some(&mark)).then(|| (id, mark, Extra::from_record(record)))
+        })
+        .collect()
+}
+
+/// What a record read again does not take away: the friend number filled
+/// from the friend log and, for a `partial` record, the fields it lacks.
+fn keep_known(record: &mut Extra, old: &Extra, partial: bool) {
+    if record.friend_number == 0 {
+        record.friend_number = old.friend_number;
+    }
+    if !partial {
+        return;
+    }
+    if record.languages.is_empty() {
+        record.languages.clone_from(&old.languages);
+    }
+    if record.bio.is_empty() {
+        record.bio.clone_from(&old.bio);
+    }
+    if record.bio_links.is_empty() {
+        record.bio_links.clone_from(&old.bio_links);
+    }
+    if record.date_joined.is_empty() {
+        record.date_joined.clone_from(&old.date_joined);
+    }
+}
+
 /// The friends with no record fields that have not been asked for.
 fn missing_records(
     friends: &HashSet<String>,
@@ -885,6 +1003,44 @@ mod tests {
             [pair("usr_a", "Renamed"), pair("usr_c", "Charlie")]
         );
         assert_eq!(removed, ["usr_b"]);
+    }
+
+    #[test]
+    fn only_changed_records_are_read_again_and_keep_their_number() {
+        let map = |bio: &str| {
+            serde_json::json!({
+                "a": { "id": "a", "bio": bio },
+                "b": { "id": "b", "bio": "same" },
+                "new": { "id": "new" },
+            })
+        };
+        let (before, after) = (map("old"), map("new bio"));
+        let (before, after) = (before.as_object().unwrap(), after.as_object().unwrap());
+        let read = HashMap::from([
+            ("a".to_string(), super::Extra::default()),
+            ("b".to_string(), super::Extra::default()),
+        ]);
+        let marks: HashMap<String, u64> = before
+            .iter()
+            .map(|(key, r)| (super::record_id(key, r), super::record_mark(r)))
+            .collect();
+        assert!(super::changed_records(before, &read, &marks).is_empty());
+        let changed = super::changed_records(after, &read, &marks);
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0].0, "a");
+        assert_eq!(changed[0].2.bio, "new bio");
+
+        let old = super::Extra {
+            friend_number: 7,
+            bio: "kept".into(),
+            ..Default::default()
+        };
+        let mut full = super::Extra::default();
+        super::keep_known(&mut full, &old, false);
+        assert_eq!((full.friend_number, full.bio.as_str()), (7, ""));
+        let mut partial = super::Extra::default();
+        super::keep_known(&mut partial, &old, true);
+        assert_eq!(partial.bio, "kept");
     }
 
     #[test]

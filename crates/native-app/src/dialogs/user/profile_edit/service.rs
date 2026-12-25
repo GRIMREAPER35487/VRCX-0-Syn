@@ -42,7 +42,8 @@ const APPEARANCE_FIELDS: [&str; 17] = [
 
 /// Copies the appearance fields an appearance profile has onto the current
 /// user. `userIcon` and `bannerCustomUrl` always replace (empty when
-/// missing, `mergeCurrentUserMediaFields`).
+/// missing, `mergeCurrentUserMediaFields`), and so do the three decoration
+/// slots, which are missing once nothing is equipped.
 pub(super) fn merge_appearance(user: &mut Value, appearance: &Value) {
     let Some(user) = user.as_object_mut() else {
         return;
@@ -52,7 +53,11 @@ pub(super) fn merge_appearance(user: &mut Value, appearance: &Value) {
             Some(value) => {
                 user.insert(key.into(), value.clone());
             }
-            None if key == "userIcon" || key == "bannerCustomUrl" => {
+            None if matches!(
+                key,
+                "userIcon" | "bannerCustomUrl" | "iconFrame" | "nameplateEffect" | "profileEffect"
+            ) =>
+            {
                 user.insert(key.into(), json!(""));
             }
             None => {}

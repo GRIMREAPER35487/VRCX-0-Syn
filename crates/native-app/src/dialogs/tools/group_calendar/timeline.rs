@@ -297,7 +297,8 @@ pub(super) fn timeline(
     let hour_w = width / 24.;
 
     // `initialCenter`: now on today, else the day's first event.
-    if !d.timeline_centered {
+    // Not while the day's events are still being read.
+    if !d.timeline_centered && !d.loading {
         d.timeline_centered = true;
         let target = if is_today {
             Some(axis_x(now, start, end, width))

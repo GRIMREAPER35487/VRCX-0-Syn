@@ -298,26 +298,26 @@ impl GroupModerationDialog {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             // Announced even if the dialog was closed meanwhile.
-            if result.is_ok() {
-                cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::Groups, cx));
-            }
+            cx.update(|cx| match &result {
+                Ok(()) => {
+                    crate::revisions::bump(crate::revisions::Topic::Groups, cx);
+                    let text = t_with(
+                        "dialog.user.group_moderation.kick_success",
+                        &[("value", group.display_name().to_string())],
+                        cx,
+                    );
+                    toast(ToastKind::Success, text, cx);
+                }
+                Err(e) => {
+                    let fallback = t("dialog.user.group_moderation.kick_failed", cx);
+                    toast(ToastKind::Error, user_facing_error(e, &fallback), cx);
+                }
+            });
             let _ = this.update(cx, |d, cx| {
                 d.kick_busy.clear();
-                match result {
-                    Ok(()) => {
-                        d.kick_groups.retain(|g| g.group_id != group.group_id);
-                        d.pending_kick.clear();
-                        let text = t_with(
-                            "dialog.user.group_moderation.kick_success",
-                            &[("value", group.display_name().to_string())],
-                            cx,
-                        );
-                        toast(ToastKind::Success, text, cx);
-                    }
-                    Err(e) => {
-                        let fallback = t("dialog.user.group_moderation.kick_failed", cx);
-                        toast(ToastKind::Error, user_facing_error(&e, &fallback), cx);
-                    }
+                if result.is_ok() {
+                    d.kick_groups.retain(|g| g.group_id != group.group_id);
+                    d.pending_kick.clear();
                 }
                 cx.notify();
             });
@@ -339,34 +339,34 @@ impl GroupModerationDialog {
         let target = self.target_id.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            if result.is_ok() {
-                cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::Groups, cx));
-            }
+            cx.update(|cx| match &result {
+                Ok(()) => {
+                    crate::revisions::bump(crate::revisions::Topic::Groups, cx);
+                    let value = if group.name.is_empty() {
+                        [group.group_id.as_str(), target.as_str()]
+                            .into_iter()
+                            .find(|v| !v.is_empty())
+                            .unwrap_or("")
+                            .to_string()
+                    } else {
+                        group.name.clone()
+                    };
+                    let text = t_with(
+                        "dialog.user.group_moderation.ban_success",
+                        &[("value", value)],
+                        cx,
+                    );
+                    toast(ToastKind::Success, text, cx);
+                }
+                Err(e) => {
+                    let fallback = t("dialog.user.group_moderation.ban_failed", cx);
+                    toast(ToastKind::Error, user_facing_error(e, &fallback), cx);
+                }
+            });
             let _ = this.update(cx, |d, cx| {
                 d.ban_busy = false;
-                match result {
-                    Ok(()) => {
-                        d.pending_ban.clear();
-                        let value = if group.name.is_empty() {
-                            [group.group_id.as_str(), target.as_str()]
-                                .into_iter()
-                                .find(|v| !v.is_empty())
-                                .unwrap_or("")
-                                .to_string()
-                        } else {
-                            group.name.clone()
-                        };
-                        let text = t_with(
-                            "dialog.user.group_moderation.ban_success",
-                            &[("value", value)],
-                            cx,
-                        );
-                        toast(ToastKind::Success, text, cx);
-                    }
-                    Err(e) => {
-                        let fallback = t("dialog.user.group_moderation.ban_failed", cx);
-                        toast(ToastKind::Error, user_facing_error(&e, &fallback), cx);
-                    }
+                if result.is_ok() {
+                    d.pending_ban.clear();
                 }
                 cx.notify();
             });

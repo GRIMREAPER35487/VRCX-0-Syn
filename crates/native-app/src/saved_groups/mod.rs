@@ -71,6 +71,8 @@ pub(crate) fn revision() -> u64 {
 /// `gap-3`).
 const CARD_MIN: f32 = 280.;
 const CARD_GAP: f32 = 12.;
+/// How many group profiles are asked for at a time.
+const PROFILE_CHUNK: usize = 4;
 
 /// One `SavedGroupCollection`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +129,14 @@ fn unique_group_ids(collections: &[Collection]) -> Vec<String> {
         .collect()
 }
 
+/// The groups a load asks profiles for: every one, or those not held yet.
+fn profiles_to_fetch<T>(ids: &[String], held: &HashMap<String, T>, all: bool) -> Vec<String> {
+    ids.iter()
+        .filter(|id| all || !held.contains_key(id.as_str()))
+        .cloned()
+        .collect()
+}
+
 /// `unwrapVrchatResponse` of the group request.
 fn group_json(response: &VrchatResponse) -> Result<Value, String> {
     response_json(response, "VRChat group request failed")
@@ -169,6 +179,10 @@ pub struct SavedGroupsPage {
     loading: bool,
     busy: bool,
     request: u64,
+    /// The running load asks for every profile again, not only missing ones.
+    refetching: bool,
+    /// A group changed while loading: load once more after it.
+    reload_pending: bool,
     /// The user the data was requested for.
     loaded_for: String,
     /// The saved collections changed on another screen.
@@ -240,6 +254,8 @@ impl SavedGroupsPage {
             loading: true,
             busy: false,
             request: 0,
+            refetching: false,
+            reload_pending: false,
             loaded_for: String::new(),
             saved_seen: Seen::new(Topic::SavedGroups),
             groups_seen: Seen::new(Topic::Groups),
@@ -269,7 +285,7 @@ impl SavedGroupsPage {
             self.collections.clear();
             self.profiles.clear();
             self.selected.clear();
-            self.load(cx);
+            self.load(true, cx);
         }
     }
 
@@ -298,8 +314,13 @@ impl SavedGroupsPage {
         }
     }
 
-    /// `load`: the snapshot, then every saved group's profile.
-    fn load(&mut self, cx: &mut Context<Self>) {
+    /// `load`: the snapshot, then the saved groups' profiles, a few at a
+    /// time: every one with `refetch`, else only those not shown yet.
+    fn load(&mut self, refetch: bool, cx: &mut Context<Self>) {
+        // A full load this one replaces is still owed.
+        let refetch = refetch || (self.loading && self.refetching);
+        self.refetching = refetch;
+        self.reload_pending = false;
         self.request += 1;
         let request = self.request;
         let backend = self.session.read(cx).backend.clone();
@@ -350,49 +371,62 @@ impl SavedGroupsPage {
                 }
             };
             let ids = unique_group_ids(&collections);
-            let fresh = this
+            let wanted = this
                 .update(cx, |page, cx| {
                     if page.request != request {
-                        return false;
+                        return None;
                     }
                     page.collections = collections;
                     page.profiles.retain(|id, _| ids.contains(id));
                     page.fix_selection();
                     cx.notify();
-                    true
+                    Some(profiles_to_fetch(&ids, &page.profiles, refetch))
                 })
-                .unwrap_or(false);
-            if !fresh {
+                .ok()
+                .flatten();
+            let Some(wanted) = wanted else {
                 return;
-            }
-            // `Promise.allSettled`: every request starts now, each profile
-            // shows as it arrives.
-            let pending: Vec<_> = ids
-                .iter()
-                .map(|id| {
-                    let group_id = id.clone();
-                    (
-                        id.clone(),
-                        backend
-                            .call_async(move |h| async move { fetch_profile(h, group_id).await }),
-                    )
-                })
-                .collect();
-            for (id, result) in pending {
-                let result = result.await;
-                let _ = this.update(cx, |page, cx| {
-                    if page.request != request {
-                        return;
-                    }
-                    if let Some(Ok(profile)) = result {
-                        page.profiles.insert(id, profile);
-                        cx.notify();
-                    }
-                });
+            };
+            // `Promise.allSettled`, a chunk at a time: each profile shows as
+            // it arrives.
+            for chunk in wanted.chunks(PROFILE_CHUNK) {
+                let current = this
+                    .update(cx, |page, _| page.request == request)
+                    .unwrap_or(false);
+                if !current {
+                    return;
+                }
+                let pending: Vec<_> = chunk
+                    .iter()
+                    .map(|id| {
+                        let group_id = id.clone();
+                        (
+                            id.clone(),
+                            backend.call_async(
+                                move |h| async move { fetch_profile(h, group_id).await },
+                            ),
+                        )
+                    })
+                    .collect();
+                for (id, result) in pending {
+                    let result = result.await;
+                    let _ = this.update(cx, |page, cx| {
+                        if page.request != request {
+                            return;
+                        }
+                        if let Some(Ok(profile)) = result {
+                            page.profiles.insert(id, profile);
+                            cx.notify();
+                        }
+                    });
+                }
             }
             let _ = this.update(cx, |page, cx| {
                 if page.request == request {
                     page.loading = false;
+                    if page.reload_pending {
+                        page.load(true, cx);
+                    }
                     cx.notify();
                 }
             });
@@ -425,7 +459,8 @@ impl SavedGroupsPage {
                 notify_changed();
                 crate::revisions::bump(Topic::SavedGroups, cx);
                 page.saved_seen.mark();
-                page.load(cx);
+                // Only the collections changed here.
+                page.load(false, cx);
             });
         })
         .detach();
@@ -552,7 +587,7 @@ impl SavedGroupsPage {
             self.loading,
             false,
             move |_, cx| {
-                let _ = page.update(cx, |p, cx| p.load(cx));
+                let _ = page.update(cx, |p, cx| p.load(true, cx));
             },
             cx,
         );
@@ -1086,8 +1121,16 @@ impl Render for SavedGroupsPage {
         let saved = self.saved_seen.changed();
         let groups = self.groups_seen.changed();
         let reopened = self.visit.reopened() && !self.loading;
-        if saved || groups || reopened {
-            self.load(cx);
+        // A group change during a load waits for it, so rounds don't stack.
+        if reopened || (groups && !self.loading) {
+            self.load(true, cx);
+        } else {
+            if saved {
+                self.load(false, cx);
+            }
+            if groups {
+                self.reload_pending = true;
+            }
         }
         let toolbar = self.toolbar(cx);
         let rail = self.rail(window, cx);
@@ -1140,6 +1183,14 @@ mod tests {
         let (cols, cell) = grid_columns(1000., 280., 12.);
         assert_eq!(cols, 3);
         assert!((cell * 3. + 24. - 1000.).abs() < 0.01);
+    }
+
+    #[test]
+    fn only_missing_profiles_unless_refetching() {
+        let groups = ids(&["g1", "g2"]);
+        let held = HashMap::from([("g1".to_string(), ())]);
+        assert_eq!(profiles_to_fetch(&groups, &held, false), ["g2"]);
+        assert_eq!(profiles_to_fetch(&groups, &held, true), groups);
     }
 
     #[test]
