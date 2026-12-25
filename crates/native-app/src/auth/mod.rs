@@ -135,6 +135,9 @@ pub struct LoginPage {
     pub(crate) expired_account: bool,
     /// Bumped per attempt so a late answer for a cancelled one is ignored.
     pub(crate) attempt: u64,
+    /// The attempt still waiting for its answer when the session got its
+    /// user, and what it was: the runtime's phase event can beat the reply.
+    overtaken: Option<(u64, Busy)>,
     was_ready: bool,
     _subs: Vec<Subscription>,
 }
@@ -143,23 +146,25 @@ impl LoginPage {
     pub fn new(session: Entity<Session>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let username = input_state("", "", window, cx);
         let password = secret_input_state("", "", window, cx);
-        let mut subs = vec![cx.observe(&session, |this, session, cx| {
-            let ready = session.read(cx).ready();
-            if ready && !this.was_ready {
-                this.signed_in(cx);
-            } else if !ready && this.was_ready {
-                // Signed out: the saved accounts may have changed.
-                this.accounts_loaded = false;
-            }
-            this.was_ready = ready;
-            // `authSessionExpired` `failed`: the startup task's error text.
-            let failure = session.update(cx, |s, _| std::mem::take(&mut s.auth_failure));
-            if !failure.is_empty() {
-                this.failure = Some(failure);
-            }
-            this.load_accounts(cx);
-            cx.notify();
-        })];
+        let mut subs = vec![
+            cx.observe_in(&session, window, |this, session, window, cx| {
+                let ready = session.read(cx).ready();
+                if ready && !this.was_ready {
+                    this.signed_in(window, cx);
+                } else if !ready && this.was_ready {
+                    // Signed out: the saved accounts may have changed.
+                    this.accounts_loaded = false;
+                }
+                this.was_ready = ready;
+                // `authSessionExpired` `failed`: the startup task's error text.
+                let failure = session.update(cx, |s, _| std::mem::take(&mut s.auth_failure));
+                if !failure.is_empty() {
+                    this.failure = Some(failure);
+                }
+                this.load_accounts(cx);
+                cx.notify();
+            }),
+        ];
         // `databaseReady` changing enables or disables the controls.
         subs.push(cx.observe_global::<DatabaseReady>(|_, cx| cx.notify()));
         // The startup auto-login's results for this page (`render` takes them).
@@ -210,6 +215,7 @@ impl LoginPage {
             device: None,
             expired_account: false,
             attempt: 0,
+            overtaken: None,
             was_ready,
             _subs: subs,
         };
@@ -217,8 +223,23 @@ impl LoginPage {
         page
     }
 
+    /// The typed username and password are not kept past a sign-in.
+    fn clear_form(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for input in [&self.username, &self.password] {
+            input.update(cx, |i, cx| i.set_value("", window, cx));
+        }
+        self.username_error = SharedString::default();
+        self.password_error = SharedString::default();
+    }
+
     /// The session got its user: the gate shows the shell now.
-    fn signed_in(&mut self, cx: &mut Context<Self>) {
+    fn signed_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = matches!(
+            self.busy,
+            Busy::Submitting | Busy::Saved(_) | Busy::Verifying | Busy::Device
+        );
+        self.overtaken = waiting.then(|| (self.attempt, self.busy.clone()));
+        self.clear_form(window, cx);
         self.busy = Busy::Idle;
         self.challenge = None;
         self.last_input = None;
@@ -246,7 +267,6 @@ impl LoginPage {
         if let Some(pending) = handoff.pending {
             // `onCancelAutoLogin` + `onPrepareSavedAccount` +
             // `setPreparedAccountExpired` + `setManualLoginSelected`.
-            auto_login::cancel_pending(cx);
             self.use_other_account(Some(&pending.account), window, cx);
             self.expired_account = pending.expired;
         } else if let Some(challenge) = handoff.challenge {
@@ -360,6 +380,7 @@ impl Render for AuthGate {
                 window.defer(cx, |window, cx| {
                     crate::entity::modal::dismiss_all(window, cx);
                     crate::dialogs::host::close_all(window, cx);
+                    crate::notifications::set_open(false, cx);
                 });
             }
             self.on_login = Some(!ready);

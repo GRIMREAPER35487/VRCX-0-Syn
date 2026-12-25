@@ -155,12 +155,15 @@ fn run_import(dialog: &Entity<ImportDialog>, cx: &mut App) {
         d.running = true;
         cx.notify();
     });
+    // The results are only shown here, so the dialog stays until they're in.
+    host::set_busy(DIALOG, true, cx);
     let dialog = dialog.clone();
     advanced_ops::call(
         &session,
         move |host| advanced_ops::game_log_import(host, paths, unverified, mismatch),
         move |result, cx| {
             let failed = result.as_ref().err().cloned();
+            host::set_busy(DIALOG, false, cx);
             dialog.update(cx, |d, cx| {
                 d.running = false;
                 if let Ok(files) = &result {

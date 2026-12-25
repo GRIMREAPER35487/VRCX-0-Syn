@@ -255,7 +255,7 @@ impl IntegrationsTab {
             &self.prefs,
             "integrations.translation.enabled",
             t("view.settings.advanced.advanced.translation_api.enable", cx),
-            "translationApi",
+            "translationAPI",
             cx,
         ))
         .row(button_row(
@@ -286,7 +286,7 @@ impl IntegrationsTab {
             &self.prefs,
             "integrations.youtube.enabled",
             t("view.settings.advanced.advanced.youtube_api.enable", cx),
-            "youtubeApi",
+            "youtubeAPI",
             cx,
         ))
         .row(button_row(

@@ -31,6 +31,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
 use super::gallery_field::GalleryField;
+use super::limits::{input_max_length, textarea_max_length};
 use super::{response_json, s, strings};
 use crate::dialogs::chrome::band;
 use crate::dialogs::host;
@@ -381,6 +382,8 @@ impl GalleryForm {
             .unwrap_or("")
             .to_string();
         description.update(cx, |st, cx| st.set_value(text_value, window, cx));
+        input_max_length(&name, NAME_MAX, window, cx).detach();
+        textarea_max_length(&description, DESCRIPTION_MAX, window, cx).detach();
         Self {
             target,
             gallery_id: s(g, "id").to_string(),

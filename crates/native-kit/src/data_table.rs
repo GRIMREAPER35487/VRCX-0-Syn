@@ -1768,6 +1768,8 @@ fn header_cell<T: 'static>(
     c: usize,
     content: AnyElement,
     can_reorder: bool,
+    // Off in a live list, which draws its own rows in their own order.
+    can_sort: bool,
     (resizing, dragging): (Option<usize>, Option<ColumnDrag>),
     fade: f32,
     entity: &Entity<DataTableState<T>>,
@@ -1823,7 +1825,7 @@ fn header_cell<T: 'static>(
             window,
             cx,
         ));
-    let menu = column_menu(id, c, entity).child_of(cell);
+    let menu = column_menu(id, c, can_sort, entity).child_of(cell);
     (v.widths[c], menu.into_any_element())
 }
 
@@ -1866,6 +1868,7 @@ pub(crate) fn live_header<T: 'static>(
             c,
             content,
             can_reorder,
+            false,
             (resizing, dragging),
             fades[c].0,
             entity,
@@ -1977,6 +1980,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                 c,
                 content,
                 can_reorder,
+                true,
                 (resizing, dragging),
                 fades[c].0,
                 &entity,
@@ -2354,6 +2358,7 @@ fn layout_menu<T: 'static>(
 /// ascending / descending / clear, move left / right, hide, then the
 /// layout items.
 struct ColumnMenu<T: 'static> {
+    can_sort: bool,
     id: ElementId,
     column: usize,
     state: Entity<DataTableState<T>>,
@@ -2362,9 +2367,11 @@ struct ColumnMenu<T: 'static> {
 fn column_menu<T: 'static>(
     table: &ElementId,
     column: usize,
+    can_sort: bool,
     state: &Entity<DataTableState<T>>,
 ) -> ColumnMenu<T> {
     ColumnMenu {
+        can_sort,
         id: ElementId::NamedChild(Arc::new(table.clone()), format!("menu-{column}").into()),
         column,
         state: state.clone(),
@@ -2391,13 +2398,14 @@ impl<T: 'static> RenderOnce for ContextMenuHolder<T> {
         let ColumnMenu {
             id,
             column: c,
+            can_sort,
             state,
         } = self.menu;
         let s = state.read(cx);
         let col = &s.columns[c];
         let mut menu = ContextMenu::new(id, self.cell);
         let mut groups = 0;
-        if col.sortable {
+        if can_sort && col.sortable {
             let sorted = s.sort.filter(|(sc, _)| *sc == c).map(|(_, d)| d);
             let item = |label: SharedString, to: Option<Sort>, e: Entity<DataTableState<T>>| {
                 MenuItem::new(label).on_select(move |_, cx| {

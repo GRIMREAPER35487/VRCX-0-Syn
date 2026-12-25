@@ -53,11 +53,16 @@ const GRID_TOP: f32 = 6.;
 const GRID_BOTTOM: f32 = 32.;
 
 /// The tab views the dialog keeps while it is open (the web keeps the tab
-/// panels mounted, so a tab does not reload when it is shown again).
+/// data at dialog level, so a tab does not reload, or forget its search and
+/// sort, when it is shown again).
 #[derive(Default)]
 pub struct TabViews {
     pub(super) activity: Option<Entity<ActivityTab>>,
     pub(super) mutual: Option<Entity<super::mutual_tab::MutualTab>>,
+    pub(super) worlds: Option<Entity<super::worlds_tab::WorldsTab>>,
+    pub(super) favorite_worlds: Option<Entity<super::favorite_worlds_tab::FavoriteWorldsTab>>,
+    pub(super) groups: Option<Entity<super::groups_tab::GroupsTab>>,
+    pub(super) avatars: Option<Entity<super::avatars_tab::AvatarsTab>>,
 }
 
 /// The tab's panel (`EntityDialogTabContent`).

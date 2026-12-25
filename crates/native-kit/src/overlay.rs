@@ -20,6 +20,17 @@ use gpui_base::Popover as BasePopover;
 
 pub use gpui_base::DialogHandle;
 
+/// Takes `gpui_base`'s Enter binding off the dialogs and sheets: it closed
+/// them (a typed prompt was lost, a focused button never ran). Enter goes to
+/// the focused control, as in the web app; Escape still cancels.
+pub(crate) fn init(cx: &mut App) {
+    cx.bind_keys([gpui::KeyBinding::new(
+        "enter",
+        gpui::NoAction,
+        Some("Dialog"),
+    )]);
+}
+
 use crate::components::{icon, text_sm, text_xs, tracked, Expandable, TRACKING_WIDEST_XS};
 use crate::theme::{radius_lg, radius_md, radius_xl, text, theme, Palette};
 

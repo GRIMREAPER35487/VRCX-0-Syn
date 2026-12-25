@@ -17,10 +17,14 @@ use crate::entity::actions::{error_text, toast};
 use crate::entity::json::response_json;
 use crate::session::Session;
 
-/// What `profile/{id}` owns and the editor shows: the media and background
-/// fields (`mergeCurrentUserMediaFields` and the profile-endpoint
-/// appearance fields).
-const APPEARANCE_FIELDS: [&str; 17] = [
+/// What `profile/{id}` owns and the editor shows: the bio, the links and the
+/// pronouns, which the signed-in user's own record can lack, and the media
+/// and background fields (`mergeCurrentUserMediaFields` and the
+/// profile-endpoint appearance fields).
+const APPEARANCE_FIELDS: [&str; 20] = [
+    "bio",
+    "bioLinks",
+    "pronouns",
     "userIcon",
     "bannerCustomUrl",
     "iconUrl",
@@ -98,13 +102,17 @@ pub(super) fn refresh_appearance(
     }
     let session = session.clone();
     cx.spawn(async move |cx| {
+        let asked_for = user_id.clone();
         let result = fetch_appearance(backend, user_id).await;
         cx.update(|cx| {
             let ok = match result {
                 Ok(appearance) if appearance.is_object() => {
                     session.update(cx, |s, cx| {
-                        merge_appearance(&mut s.current_user, &appearance);
-                        cx.notify();
+                        // Another account can have signed in meanwhile.
+                        if s.user_id.as_ref() == asked_for {
+                            merge_appearance(&mut s.current_user, &appearance);
+                            cx.notify();
+                        }
                     });
                     true
                 }
@@ -235,6 +243,21 @@ mod tests {
         assert_eq!(user["bannerType"], "color");
         assert_eq!(user["bannerColor"], "2cc968");
         assert_eq!(user["backgroundType"], "gradient");
+    }
+
+    #[test]
+    fn the_details_come_from_the_profile() {
+        // The signed-in user's own record has no bio or links.
+        let mut user = json!({ "id": "usr_1", "tags": ["language_eng"] });
+        merge_appearance(
+            &mut user,
+            &json!({ "bio": "hi", "bioLinks": ["https://a.example"], "pronouns": "they" }),
+        );
+        let details = super::super::model::read_details(&user);
+        assert_eq!(details.bio, "hi");
+        assert_eq!(details.bio_links, ["https://a.example"]);
+        assert_eq!(details.pronouns, "they");
+        assert_eq!(details.languages, ["eng"]);
     }
 
     #[test]

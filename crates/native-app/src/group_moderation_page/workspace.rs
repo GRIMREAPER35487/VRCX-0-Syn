@@ -56,7 +56,8 @@ pub enum Status {
 /// The rows of a tab and how they loaded.
 #[derive(Default)]
 pub struct Rows {
-    pub rows: Vec<Value>,
+    /// Shared with the toolbar's JSON button, so drawing copies no row.
+    pub rows: Rc<Vec<Value>>,
     pub status: Status,
     pub error: String,
     pub request: u64,
@@ -72,6 +73,27 @@ impl Rows {
             self.request += 1;
         }
         pending
+    }
+}
+
+/// What a tab's search keeps, worked out when its rows or search change.
+#[derive(Default)]
+struct Visible {
+    count: usize,
+    /// The non-empty user ids of the kept rows.
+    ids: Vec<String>,
+}
+
+impl Visible {
+    fn of(rows: &[Value]) -> Self {
+        Self {
+            count: rows.len(),
+            ids: rows
+                .iter()
+                .map(row_user_id)
+                .filter(|id| !id.is_empty())
+                .collect(),
+        }
     }
 }
 
@@ -95,6 +117,7 @@ pub struct Workspace {
     pub(super) members: Members,
     pub(super) tab_rows: HashMap<Tab, Rows>,
     tables: HashMap<Tab, Entity<DataTableState<Value>>>,
+    visible: HashMap<Tab, Visible>,
     /// Each table's saved layout and sorting (`group-moderation:<tab>`).
     stores: HashMap<Tab, TableStore>,
     member_input: Entity<InputState>,
@@ -211,6 +234,10 @@ impl Workspace {
                         let value = input.read(cx).value().to_string();
                         if w.queries.get(&tab).map(String::as_str) != Some(value.as_str()) {
                             w.queries.insert(tab, value);
+                            // A new search starts on its first matches.
+                            if let Some(table) = w.tables.get(&tab) {
+                                table.update(cx, |table, _| table.first_page());
+                            }
                             w.sync_table(tab, cx);
                             cx.notify();
                         }
@@ -259,6 +286,7 @@ impl Workspace {
             members: Members::default(),
             tab_rows: HashMap::new(),
             tables,
+            visible: HashMap::new(),
             stores,
             member_input,
             member_query: String::new(),
@@ -364,7 +392,7 @@ impl Workspace {
         let active = resolve_active_tab(self.active.unwrap_or(Tab::Members), &self.tabs);
         if active != self.active {
             self.active = active;
-            self.bulk.reset();
+            self.bulk.clear_form();
             self.load_active(cx);
         } else if role_gone && active == Some(Tab::Members) {
             self.load_members_first(cx);
@@ -448,7 +476,7 @@ impl Workspace {
                     return;
                 };
                 w.members.rows.error.clear();
-                w.members.rows.rows = rows;
+                w.members.rows.rows = Rc::new(rows);
                 w.members.offset = offset;
                 w.members.has_more = has_more;
                 w.sync_table(Tab::Members, cx);
@@ -495,7 +523,7 @@ impl Workspace {
                 state.pending = false;
                 match result {
                     Ok(rows) => {
-                        state.rows = rows;
+                        state.rows = Rc::new(rows);
                         state.status = Status::Ready;
                     }
                     Err(_) if quiet => {}
@@ -531,7 +559,7 @@ impl Workspace {
         self.members.rows.error.clear();
         let query = self.member_search();
         if !query.is_empty() && query.chars().count() < MIN_SEARCH_LENGTH {
-            self.members.rows.rows.clear();
+            self.members.rows.rows = Rc::default();
             self.members.rows.status = Status::Ready;
             self.members.has_more = false;
             self.members.offset = 0;
@@ -561,11 +589,11 @@ impl Workspace {
                     Ok(page) => {
                         w.members.offset = page.len();
                         w.members.has_more = page.len() >= PAGE_SIZE;
-                        w.members.rows.rows = page;
+                        w.members.rows.rows = Rc::new(page);
                         w.members.rows.status = Status::Ready;
                     }
                     Err(message) => {
-                        w.members.rows.rows.clear();
+                        w.members.rows.rows = Rc::default();
                         w.members.has_more = false;
                         let fallback = t("dialog.group.members.failed_to_load", cx);
                         w.members.rows.error = user_facing_error(&message, &fallback);
@@ -617,7 +645,7 @@ impl Workspace {
                     Ok(page) => {
                         w.members.offset = offset + page.len();
                         w.members.has_more = page.len() >= PAGE_SIZE;
-                        append_unique_members(&mut w.members.rows.rows, page);
+                        append_unique_members(Rc::make_mut(&mut w.members.rows.rows), page);
                     }
                     Err(message) => {
                         let fallback = t("dialog.group.members.failed_to_load", cx);
@@ -657,7 +685,7 @@ impl Workspace {
     /// The rows the tab's table shows.
     fn tab_rows_filtered(&self, tab: Tab) -> Vec<Value> {
         if tab == Tab::Members {
-            return self.members.rows.rows.clone();
+            return self.members.rows.rows.to_vec();
         }
         let rows = self.loaded_rows(tab);
         let query = self
@@ -676,6 +704,7 @@ impl Workspace {
             return;
         };
         let rows = self.tab_rows_filtered(tab);
+        self.visible.insert(tab, Visible::of(&rows));
         table.update(cx, |table, _| table.set_rows(rows));
     }
 
@@ -685,6 +714,19 @@ impl Workspace {
             Some(Tab::Members) => &self.members.rows.rows,
             Some(tab) => self.loaded_rows(tab),
             None => &[],
+        }
+    }
+
+    /// [`Self::current_rows`] to keep without copying them.
+    fn current_rows_shared(&self) -> Rc<Vec<Value>> {
+        match self.active {
+            Some(Tab::Members) => self.members.rows.rows.clone(),
+            Some(tab) => self
+                .tab_rows
+                .get(&tab)
+                .map(|r| r.rows.clone())
+                .unwrap_or_default(),
+            None => Rc::default(),
         }
     }
 
@@ -720,24 +762,22 @@ impl Workspace {
         cx.notify();
     }
 
-    fn visible_user_ids(&self, tab: Tab) -> Vec<String> {
-        self.tab_rows_filtered(tab)
-            .iter()
-            .map(row_user_id)
-            .filter(|id| !id.is_empty())
-            .collect()
+    fn visible_user_ids(&self, tab: Tab) -> &[String] {
+        self.visible
+            .get(&tab)
+            .map(|v| v.ids.as_slice())
+            .unwrap_or_default()
     }
 
     fn toggle_all_visible(&mut self, tab: Tab, checked: bool, cx: &mut Context<Self>) {
-        let ids = self.visible_user_ids(tab);
         {
             let mut shared = self.shared.borrow_mut();
             let set = shared.selected.entry(tab).or_default();
-            for id in ids {
+            for id in self.visible_user_ids(tab) {
                 if checked {
-                    set.insert(id);
+                    set.insert(id.clone());
                 } else {
-                    set.remove(&id);
+                    set.remove(id);
                 }
             }
         }
@@ -746,31 +786,35 @@ impl Workspace {
 
     fn all_visible_selected(&self, tab: Tab) -> bool {
         let ids = self.visible_user_ids(tab);
-        !ids.is_empty()
-            && ids
-                .iter()
-                .all(|id| self.shared.borrow().is_selected(tab, id))
+        let shared = self.shared.borrow();
+        !ids.is_empty() && ids.iter().all(|id| shared.is_selected(tab, id))
     }
 
-    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
-        if let Some(tab) = self.active {
-            self.shared
-                .borrow_mut()
-                .selected
-                .insert(tab, HashSet::new());
-        }
+    pub(super) fn clear_selection(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.shared
+            .borrow_mut()
+            .selected
+            .insert(tab, HashSet::new());
         cx.notify();
     }
 
     /// `selectedRows`.
-    pub(super) fn selected_rows(&self) -> Vec<Value> {
+    pub(super) fn selected_rows(&self) -> Vec<&Value> {
         let Some(tab) = self.active else {
             return Vec::new();
         };
+        let nothing = self
+            .shared
+            .borrow()
+            .selected
+            .get(&tab)
+            .is_none_or(HashSet::is_empty);
+        if nothing {
+            return Vec::new();
+        }
         self.current_rows()
             .iter()
             .filter(|row| self.shared.borrow().is_selected(tab, &row_user_id(row)))
-            .cloned()
             .collect()
     }
 
@@ -890,12 +934,12 @@ impl Workspace {
     fn remove_row(&mut self, tab: Tab, user_id: &str, cx: &mut Context<Self>) {
         if tab == Tab::Members {
             let before = self.members.rows.rows.len();
-            self.members.rows.rows.retain(|r| row_user_id(r) != user_id);
+            Rc::make_mut(&mut self.members.rows.rows).retain(|r| row_user_id(r) != user_id);
             let removed = before - self.members.rows.rows.len();
             self.members.offset = self.members.offset.saturating_sub(removed);
         } else {
             let state = self.tab_rows.entry(tab).or_default();
-            state.rows.retain(|r| row_user_id(r) != user_id);
+            Rc::make_mut(&mut state.rows).retain(|r| row_user_id(r) != user_id);
             state.status = Status::Ready;
             state.error.clear();
         }
@@ -928,8 +972,11 @@ impl Workspace {
         let Some(resolved) = resolve_active_tab(tab, &self.tabs) else {
             return;
         };
+        if self.active != Some(resolved) {
+            // The note and roles belong to one tab; a running batch goes on.
+            self.bulk.clear_form();
+        }
         self.active = Some(resolved);
-        self.bulk.reset();
         self.load_active(cx);
     }
 
@@ -945,14 +992,15 @@ impl Workspace {
                 .get(&tab)
                 .is_some_and(|r| r.status == Status::Running)
         };
-        let rows = self.current_rows().to_vec();
+        let rows = self.current_rows_shared();
         let (reload_page, import_page) = (page.clone(), page);
         let file = format!("{}_{}.json", self.group_id, tab.value());
         let has_rows = !rows.is_empty();
+        let shown = self.visible.get(&tab).map_or(0, |v| v.count);
         let count: String = if tab == Tab::Members {
-            self.members.rows.rows.len().to_string()
+            shown.to_string()
         } else {
-            format!("{}/{}", self.tab_rows_filtered(tab).len(), rows.len())
+            format!("{shown}/{}", rows.len())
         };
 
         let mut left = div()
@@ -977,7 +1025,7 @@ impl Workspace {
                     .icon("download")
                     .disabled(!has_rows)
                     .on_click(move |_, _, cx| {
-                        save_json(file.clone(), Value::Array(rows.clone()), cx);
+                        save_json(file.clone(), Value::Array(rows.to_vec()), cx);
                     }),
             );
         if tab == Tab::Bans && has_group_permission(&self.group, "group-bans-manage") {
@@ -1332,6 +1380,17 @@ mod tests {
         assert_eq!(chosen, ["a"]);
         assert!(filter.is_empty());
         assert!(!prune_roles(&roles, &mut chosen, &mut filter));
+    }
+
+    #[test]
+    fn visible_rows_count_all_but_list_only_known_users() {
+        let rows = [
+            serde_json::json!({ "userId": "usr_a" }),
+            serde_json::json!({}),
+        ];
+        let visible = Visible::of(&rows);
+        assert_eq!(visible.count, 2);
+        assert_eq!(visible.ids, ["usr_a"]);
     }
 
     #[test]

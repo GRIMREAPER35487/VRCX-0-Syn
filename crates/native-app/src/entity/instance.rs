@@ -229,18 +229,188 @@ pub fn can_rename(instance: Option<&Value>, user_id: &str) -> bool {
 
 // ------------------------------------------------------------ Languages
 
+/// `translatedLanguageNameKeys`.
+const TRANSLATED_LANGUAGES: [&str; 11] = [
+    "ase", "asf", "bfi", "cmn", "dse", "fsl", "gsg", "jsl", "kvk", "nzs", "tws",
+];
+
+/// `fallbackLanguageDisplayNames`: each language in its own words.
+const NATIVE_LANGUAGE_NAMES: &[(&str, &str)] = &[
+    ("afr", "Afrikaans"),
+    ("ara", "العربية"),
+    ("ase", "American Sign Language"),
+    ("asf", "Auslan (Australian Sign Language)"),
+    ("ben", "বাংলা"),
+    ("bfi", "British Sign Language"),
+    ("bul", "български"),
+    ("ces", "Čeština"),
+    ("cmn", "官话"),
+    ("cym", "Cymraeg"),
+    ("dan", "Dansk"),
+    ("deu", "Deutsch"),
+    ("dse", "Nederlandse Gebarentaal"),
+    ("ell", "Ελληνικά"),
+    ("eng", "English"),
+    ("epo", "Esperanto"),
+    ("est", "eesti"),
+    ("fil", "Filipino"),
+    ("fin", "Suomi"),
+    ("fra", "Français"),
+    ("fsl", "langue des signes française"),
+    ("gla", "Gàidhlig"),
+    ("gle", "Gaeilge"),
+    ("gsg", "Deutsche Gebärdensprache"),
+    ("heb", "עברית"),
+    ("hin", "हिन्दी"),
+    ("hmn", "Hmoob"),
+    ("hrv", "hrvatski"),
+    ("hun", "Magyar"),
+    ("hye", "հայերեն"),
+    ("ind", "Bahasa Indonesia"),
+    ("isl", "íslenska"),
+    ("ita", "Italiano"),
+    ("jpn", "日本語"),
+    ("jsl", "日本手話"),
+    ("kor", "한국어"),
+    ("kvk", "한국 수화 언어"),
+    ("lav", "Latviešu"),
+    ("lit", "lietuvių"),
+    ("ltz", "Lëtzebuergesch"),
+    ("mar", "मराठी"),
+    ("mkd", "македонски"),
+    ("mlt", "Malti"),
+    ("mri", "Māori"),
+    ("msa", "Bahasa Melayu"),
+    ("nld", "Nederlands"),
+    ("nor", "Norsk"),
+    ("nzs", "New Zealand Sign Language"),
+    ("pol", "Polski"),
+    ("por", "Português"),
+    ("ron", "Română"),
+    ("rus", "Русский"),
+    ("sco", "Scots"),
+    ("slk", "slovenčina"),
+    ("slv", "slovenščina"),
+    ("spa", "Español"),
+    ("swe", "Svenska"),
+    ("tel", "తెలుగు"),
+    ("tha", "ภาษาไทย"),
+    ("tok", "toki pona"),
+    ("tur", "Türkçe"),
+    ("tws", "潮州話"),
+    ("ukr", "украї́нська"),
+    ("vie", "Tiếng Việt"),
+    ("wuu", "吳語"),
+    ("yue", "廣東話"),
+    ("zho", "中文"),
+    ("zxx", "No linguistic content"),
+];
+
+/// The two-letter codes `Intl.getCanonicalLocales` gives for the spoken
+/// language keys.
+const SHORT_LANGUAGE_CODES: &[(&str, &str)] = &[
+    ("eng", "en"),
+    ("kor", "ko"),
+    ("rus", "ru"),
+    ("spa", "es"),
+    ("por", "pt"),
+    ("zho", "zh"),
+    ("deu", "de"),
+    ("jpn", "ja"),
+    ("fra", "fr"),
+    ("swe", "sv"),
+    ("nld", "nl"),
+    ("pol", "pl"),
+    ("dan", "da"),
+    ("nor", "no"),
+    ("ita", "it"),
+    ("tha", "th"),
+    ("fin", "fi"),
+    ("hun", "hu"),
+    ("ces", "cs"),
+    ("tur", "tr"),
+    ("ara", "ar"),
+    ("ron", "ro"),
+    ("vie", "vi"),
+    ("ukr", "uk"),
+    ("mlt", "mt"),
+    ("ind", "id"),
+    ("hrv", "hr"),
+    ("heb", "he"),
+    ("afr", "af"),
+    ("ben", "bn"),
+    ("bul", "bg"),
+    ("cym", "cy"),
+    ("ell", "el"),
+    ("est", "et"),
+    ("gla", "gd"),
+    ("gle", "ga"),
+    ("hin", "hi"),
+    ("hye", "hy"),
+    ("isl", "is"),
+    ("lav", "lv"),
+    ("lit", "lt"),
+    ("ltz", "lb"),
+    ("mar", "mr"),
+    ("mkd", "mk"),
+    ("msa", "ms"),
+    ("slk", "sk"),
+    ("slv", "sl"),
+    ("tel", "te"),
+    ("mri", "mi"),
+    ("epo", "eo"),
+];
+
+/// `normalizeLanguageKey`.
+fn language_key(key: &str) -> String {
+    let key = key.trim().to_lowercase();
+    key.strip_prefix("language_").unwrap_or(&key).to_string()
+}
+
+/// `fallbackLanguageDisplayName`: the native name, else the key in capitals.
+pub fn native_language_name(key: &str) -> String {
+    let key = language_key(key);
+    NATIVE_LANGUAGE_NAMES
+        .iter()
+        .find(|(k, _)| *k == key)
+        .map(|(_, name)| (*name).to_string())
+        .unwrap_or_else(|| key.to_uppercase())
+}
+
+/// `languageShortCode`: the two-letter code where there is one, in capitals.
+pub fn language_short_code(key: &str) -> String {
+    let key = language_key(key);
+    SHORT_LANGUAGE_CODES
+        .iter()
+        .find(|(k, _)| *k == key && !TRANSLATED_LANGUAGES.contains(k))
+        .map_or(key.as_str(), |(_, short)| *short)
+        .to_uppercase()
+}
+
+/// `languageDetail`, a language badge's tooltip: the name, the native name
+/// when it says more, and the short code.
+pub fn language_detail(key: &str, native: &str, cx: &App) -> String {
+    let name = language_name(key, cx);
+    let native = match native.trim() {
+        "" => native_language_name(key),
+        native => native.to_string(),
+    };
+    let code = language_short_code(key);
+    if !native.is_empty() && native != name {
+        format!("{name} \u{b7} {native} ({code})")
+    } else {
+        format!("{name} ({code})")
+    }
+}
+
 /// `createLanguageNamer` for English: `Intl.DisplayNames(['en'])` names,
 /// the translated sign-language names, else the native name or the code.
 pub fn language_name(key: &str, cx: &App) -> String {
-    let key = key.trim().to_lowercase();
-    let key = key.strip_prefix("language_").unwrap_or(&key).to_string();
+    let key = language_key(key);
     if key.is_empty() {
         return String::new();
     }
-    const TRANSLATED: [&str; 11] = [
-        "ase", "asf", "bfi", "cmn", "dse", "fsl", "gsg", "jsl", "kvk", "nzs", "tws",
-    ];
-    if TRANSLATED.contains(&key.as_str()) {
+    if TRANSLATED_LANGUAGES.contains(&key.as_str()) {
         let name = t(&format!("common.spoken_language.{key}"), cx);
         if !name.is_empty() && name.as_ref() != format!("common.spoken_language.{key}") {
             return name.to_string();
@@ -309,19 +479,7 @@ pub fn language_name(key: &str, cx: &App) -> String {
     if !english.is_empty() {
         return english.to_string();
     }
-    // `fallbackLanguageDisplayName`.
-    match key.as_str() {
-        "asf" => "Auslan (Australian Sign Language)".into(),
-        "bfi" => "British Sign Language".into(),
-        "dse" => "Nederlandse Gebarentaal".into(),
-        "fsl" => "langue des signes française".into(),
-        "gsg" => "Deutsche Gebärdensprache".into(),
-        "jsl" => "日本手話".into(),
-        "kvk" => "한국 수화 언어".into(),
-        "nzs" => "New Zealand Sign Language".into(),
-        "tws" => "潮州話".into(),
-        other => other.to_uppercase(),
-    }
+    native_language_name(&key)
 }
 
 /// `InstanceLanguageRow`.
@@ -1552,6 +1710,16 @@ mod tests {
         assert!(!can_rename(Some(&instance), "usr_me"));
         assert!(can_rename(Some(&json!({ "ownerId": "usr_me" })), "usr_me"));
         assert!(!can_link_calendar(Some(&instance)));
+    }
+
+    #[test]
+    fn spoken_language_keys_get_short_codes_and_native_names() {
+        assert_eq!(language_short_code("eng"), "EN");
+        assert_eq!(language_short_code("language_jpn"), "JA");
+        assert_eq!(language_short_code("cmn"), "CMN");
+        assert_eq!(language_short_code("yue"), "YUE");
+        assert_eq!(native_language_name("jpn"), "日本語");
+        assert_eq!(native_language_name("xyz"), "XYZ");
     }
 
     #[test]

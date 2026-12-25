@@ -14,8 +14,8 @@ use gpui::{
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_core::screenshots::{ScreenshotExternalDirectory, ScreenshotLibraryImage};
 use vrcx_0_native_kit::components::{icon, spinner, Checkbox};
-use vrcx_0_native_kit::dates::format_screenshot_date_time;
-use vrcx_0_native_kit::i18n::t;
+use vrcx_0_native_kit::dates::{format_screenshot_date_time, format_screenshot_day, DatePrefs};
+use vrcx_0_native_kit::i18n::{active_locale, t};
 use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
@@ -207,20 +207,14 @@ fn scroll_top_at(list: &ListState, rows: &[GridRow]) -> Option<f32> {
 }
 
 /// `formatScreenshotDay` for a timeline section.
-fn day_label(time_ms: i64, iso: bool) -> String {
-    use chrono::TimeZone;
-    let key = day_key(time_ms);
-    if key.is_empty() {
-        return "\u{2014}".to_string();
-    }
-    if iso {
-        return key;
-    }
-    chrono::Local
-        .timestamp_millis_opt(time_ms)
-        .single()
-        .map(|d| d.format("%A, %B %-d, %Y").to_string())
-        .unwrap_or(key)
+fn day_label(time_ms: i64, prefs: &DatePrefs) -> String {
+    jiff::Timestamp::from_millisecond(time_ms)
+        .ok()
+        .filter(|_| time_ms > 0)
+        .map_or_else(
+            || "\u{2014}".to_string(),
+            |at| format_screenshot_day(at, None, prefs),
+        )
 }
 
 impl ScreenshotMetadataPage {
@@ -254,12 +248,14 @@ impl ScreenshotMetadataPage {
         let card_width = ((measured - GRID_HORIZONTAL_INSET - LANE - gap * (columns as f32 - 1.))
             / columns as f32)
             .max(density.card_min_width().min(80.));
-        let iso = self.session.read(cx).pref_bool("dtIsoFormat", false);
+        let prefs = date_prefs(self.session.read(cx));
 
-        // `iso`: the section headers' day format.
+        // `iso` and the locale: the section headers' day format.
         let key = format!(
-            "{columns}:{}:{sections}:{iso}:{}:{}",
+            "{columns}:{}:{sections}:{}:{}:{}:{}",
             density.value(),
+            prefs.iso,
+            active_locale(),
             images.len(),
             images.first().map(|i| i.path.as_str()).unwrap_or("")
         );
@@ -271,7 +267,7 @@ impl ScreenshotMetadataPage {
             let anchor = scroll_anchor(&view.rows, &view.images, top);
             let section_of = |index: usize| {
                 let time = captured_time(&images[index]);
-                (day_key(time), day_label(time, iso))
+                (day_key(time), day_label(time, &prefs))
             };
             let (rows, _) = build_grid_rows(
                 images.len(),

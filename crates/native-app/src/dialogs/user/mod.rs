@@ -189,7 +189,7 @@ pub struct UserDialog {
     feed_epoch: u32,
     /// Bumped each time the hidden instance history tab opens, so it reloads.
     history_epoch: u32,
-    /// The Activity and Mutual friends tab views, kept while the dialog is open.
+    /// The tab views that keep their data while the dialog is open.
     pub(super) tab_views: activity_tab::TabViews,
     /// `getFriendStatus`: `isFriend`, `incomingRequest`, `outgoingRequest`
     /// of a non-friend, merged into the profile.
@@ -270,7 +270,7 @@ pub(super) fn b(v: Option<&Value>, k: &str) -> bool {
 }
 
 /// `PROFILE_ENDPOINT_FIELDS`: what `profile/{id}` owns over `users/{id}`.
-const PROFILE_ENDPOINT_FIELDS: [&str; 25] = [
+pub(crate) const PROFILE_ENDPOINT_FIELDS: [&str; 25] = [
     "ageVerificationStatus",
     "ageVerified",
     "backgroundGradientBottom",

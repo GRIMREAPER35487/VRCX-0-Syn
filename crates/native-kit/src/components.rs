@@ -247,14 +247,28 @@ pub fn tab_stop_with(
         el = el.child(ring.outline(radius));
     }
     match activate {
-        Some(activate) => el.on_key_down(move |event: &KeyDownEvent, window, cx| {
-            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                activate(window, cx);
-                cx.stop_propagation();
-            }
-        }),
+        // GPUI also clicks a focused element when Enter or Space comes up.
+        // That would run the action twice (a switch flips back), so the
+        // key down, which runs it here, claims the key first: in the capture
+        // phase, before GPUI's own listener.
+        Some(activate) => el
+            .capture_key_down(move |event: &KeyDownEvent, window, _| {
+                if is_activation_key(event) && focus.is_focused(window) {
+                    window.prevent_default();
+                }
+            })
+            .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                if is_activation_key(event) {
+                    activate(window, cx);
+                    cx.stop_propagation();
+                }
+            }),
         None => el,
     }
+}
+
+fn is_activation_key(event: &KeyDownEvent) -> bool {
+    matches!(event.keystroke.key.as_str(), "enter" | "space")
 }
 
 /// `shadow-sm/5`.
@@ -1987,4 +2001,60 @@ fn paint_dashed(
     let perimeter =
         2. * (r - l - 2. * rc) + 2. * (bt - t - 2. * rc) + 2. * std::f32::consts::PI * rc;
     stroke(path, perimeter, true, window);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{KeyUpEvent, Keystroke, TestAppContext};
+
+    /// A tab stop that is also clickable, as the kit's buttons are.
+    struct Probe {
+        focus: FocusHandle,
+        runs: Rc<std::cell::Cell<u32>>,
+    }
+
+    impl gpui::Render for Probe {
+        fn render(&mut self, window: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let (click, key) = (self.runs.clone(), self.runs.clone());
+            let el = div()
+                .id("probe")
+                .size(gpui::px(20.))
+                .on_click(move |_, _, _| click.set(click.get() + 1));
+            let activate: Activate = Rc::new(move |_, _| key.set(key.get() + 1));
+            tab_stop_with(
+                el,
+                self.focus.clone(),
+                Ring::Inset(gpui::black()),
+                gpui::px(0.),
+                Some(activate),
+                window,
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn enter_and_space_run_the_action_once(cx: &mut TestAppContext) {
+        let runs = Rc::new(std::cell::Cell::new(0));
+        let focus = cx.update(|cx| cx.focus_handle());
+        let (probe_runs, probe_focus) = (runs.clone(), focus.clone());
+        let (_, cx) = cx.add_window_view(move |_, _| Probe {
+            focus: probe_focus,
+            runs: probe_runs,
+        });
+        let draw = |window: &mut Window, cx: &mut App| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        };
+        cx.update(|window, cx| focus.focus(window, cx));
+        for (n, key) in [(1, "enter"), (2, "space")] {
+            cx.update(draw);
+            cx.simulate_keystrokes(key);
+            cx.update(draw);
+            cx.simulate_event(KeyUpEvent {
+                keystroke: Keystroke::parse(key).expect("a key"),
+            });
+            assert_eq!(runs.get(), n, "{key}");
+        }
+    }
 }

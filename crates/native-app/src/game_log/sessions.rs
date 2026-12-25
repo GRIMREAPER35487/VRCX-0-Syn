@@ -72,6 +72,12 @@ impl SessionView {
         }
     }
 
+    /// The key of event `ei`, counted from the oldest: events are newest
+    /// first, so a new one would shift a count from the top.
+    fn event_key(&self, ei: usize) -> String {
+        format!("{}:{}", self.key, self.dto.events.len() - 1 - ei)
+    }
+
     /// The events drawn as player rows (`SessionEventGroups`).
     fn player_events(&self) -> impl Iterator<Item = (usize, &Event)> {
         self.dto.events.iter().enumerate().filter(|(_, e)| {
@@ -157,7 +163,7 @@ pub fn build_entries(views: &[SessionView], open: &OpenState) -> (Vec<Entry>, Ve
         let mut any = false;
         for (ei, event) in view.player_events() {
             any = true;
-            let ek = format!("{}:{ei}", view.key);
+            let ek = view.event_key(ei);
             push(Entry::Event(si, ei), format!("e:{ek}"));
             if matches!(event.kind.as_str(), "JoinGroup" | "LeftGroup") && open.groups.contains(&ek)
             {
@@ -174,7 +180,7 @@ pub fn build_entries(views: &[SessionView], open: &OpenState) -> (Vec<Entry>, Ve
                 let all = open.videos_all.contains(&view.key);
                 let shown = if all { videos.len() } else { VIDEO_LANE_ROWS };
                 for ei in videos.iter().take(shown) {
-                    push(Entry::Video(si, *ei), format!("v:{}:{ei}", view.key));
+                    push(Entry::Video(si, *ei), format!("v:{}", view.event_key(*ei)));
                 }
                 if all || videos.len() > VIDEO_LANE_ROWS {
                     push(Entry::VideosMore(si), format!("vm:{}", view.key));
@@ -1116,7 +1122,7 @@ fn row_box(id: &str, min_h: f32, cx: &App) -> gpui::Stateful<gpui::Div> {
 
 /// `SessionEventRow`.
 fn event_row(view: &SessionView, ei: usize, event: &Event, ctx: &Ctx, cx: &mut App) -> AnyElement {
-    let key = format!("{}:{ei}", view.key);
+    let key = view.event_key(ei);
     match event.kind.as_str() {
         "JoinGroup" | "LeftGroup" => group_row(&key, event, ctx, cx),
         "OnPlayerJoined" | "OnPlayerLeft" => {
@@ -1563,7 +1569,7 @@ mod tests {
         group.members = Some(vec![Member::default(), Member::default()]);
         let views = vec![view(1, vec![group])];
         let mut open = OpenState::default();
-        open.groups.insert(format!("{}:0", views[0].key));
+        open.groups.insert(views[0].event_key(0));
         let (entries, _) = build_entries(&views, &open);
         assert_eq!(
             entries
@@ -1572,6 +1578,28 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[test]
+    fn a_new_event_keeps_the_open_group_and_the_keys_below_it() {
+        let mut group = ev("JoinGroup");
+        group.members = Some(vec![Member::default(), Member::default()]);
+        let before = vec![view(1, vec![group.clone(), ev("OnPlayerLeft")])];
+        let after = vec![view(
+            1,
+            vec![ev("OnPlayerJoined"), group, ev("OnPlayerLeft")],
+        )];
+        let mut open = OpenState::default();
+        open.groups.insert(before[0].event_key(0));
+        let (_, old) = build_entries(&before, &open);
+        let (_, new) = build_entries(&after, &open);
+        // Everything from the group down is as it was.
+        let group_at = |keys: &[SharedString]| {
+            keys.iter()
+                .position(|k| k.starts_with("e:"))
+                .unwrap_or_default()
+        };
+        assert_eq!(old[group_at(&old)..], new[group_at(&new) + 1..]);
     }
 
     #[test]

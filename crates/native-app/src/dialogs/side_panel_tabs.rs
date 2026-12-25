@@ -115,6 +115,9 @@ impl TabsDialog {
 
     /// `toggleCollectionSource`.
     fn toggle_source(&mut self, id: &str, key: &str, checked: bool, cx: &mut Context<Self>) {
+        // A list that is open only because nothing was ticked stays open
+        // (`defaultOpen` is read once).
+        self.sources_open.insert(id.to_string(), true);
         self.update(
             id,
             |item| {

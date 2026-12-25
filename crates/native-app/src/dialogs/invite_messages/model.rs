@@ -119,7 +119,11 @@ pub(crate) fn normalize_rows(
 
 /// `getInviteCooldownLabel`: the time left of the hour a template cannot
 /// be edited again, or empty.
-pub(crate) fn cooldown_label(updated_at: Option<&Value>, now_ms: f64) -> String {
+pub(crate) fn cooldown_label(
+    updated_at: Option<&Value>,
+    now_ms: f64,
+    units: &TimeUnitLabels,
+) -> String {
     let Some(updated_at) = updated_at.filter(|v| truthy(v)) else {
         return String::new();
     };
@@ -138,7 +142,7 @@ pub(crate) fn cooldown_label(updated_at: Option<&Value>, now_ms: f64) -> String 
         return String::new();
     }
     let rounded = (remaining / MINUTE_MS).ceil() * MINUTE_MS;
-    time_to_text(rounded, false, &TimeUnitLabels::default(), " ")
+    time_to_text(rounded, false, units, " ")
 }
 
 /// `inviteMessageDialogTitle`'s key.
@@ -303,12 +307,19 @@ mod tests {
         let at = DateTime::parse_from_rfc3339("2024-01-01T00:30:00Z")
             .unwrap()
             .timestamp_millis() as f64;
-        assert_eq!(cooldown_label(Some(&updated), at), "30m");
+        let en = TimeUnitLabels::default();
+        assert_eq!(cooldown_label(Some(&updated), at, &en), "30m");
         let later = at + HOUR_MS;
-        assert_eq!(cooldown_label(Some(&updated), later), "");
-        assert_eq!(cooldown_label(None, at), "");
+        assert_eq!(cooldown_label(Some(&updated), later, &en), "");
+        assert_eq!(cooldown_label(None, at, &en), "");
         // An unreadable date shows as it came.
-        assert_eq!(cooldown_label(Some(&json!("soon")), at), "soon");
+        assert_eq!(cooldown_label(Some(&json!("soon")), at, &en), "soon");
+        // The units are the caller's (the app's language).
+        let ko = TimeUnitLabels {
+            m: "분".into(),
+            ..TimeUnitLabels::default()
+        };
+        assert_eq!(cooldown_label(Some(&updated), at, &ko), "30분");
     }
 
     #[test]

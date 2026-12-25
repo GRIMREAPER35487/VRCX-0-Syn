@@ -63,7 +63,10 @@ pub struct LogsPanel {
     group_id: String,
     group_name: String,
     types: Vec<String>,
-    rows: Vec<Value>,
+    /// Shared with the JSON button, the row menu and the export dialog.
+    rows: Rc<Vec<Value>>,
+    /// How many rows the search keeps.
+    shown: usize,
     loading: bool,
     error: String,
     request: u64,
@@ -163,6 +166,7 @@ impl LogsPanel {
                         let value = input.read(cx).value().to_string();
                         if panel.query != value {
                             panel.query = value;
+                            panel.table.update(cx, |table, _| table.first_page());
                             panel.sync_table(cx);
                             cx.notify();
                         }
@@ -176,7 +180,8 @@ impl LogsPanel {
             group_id,
             group_name,
             types: Vec::new(),
-            rows: Vec::new(),
+            rows: Rc::default(),
+            shown: 0,
             loading: false,
             error: String::new(),
             request: 0,
@@ -387,6 +392,7 @@ impl LogsPanel {
             .into_iter()
             .cloned()
             .collect();
+        self.shown = rows.len();
         self.table.update(cx, |table, _| table.set_rows(rows));
     }
 
@@ -449,7 +455,7 @@ impl LogsPanel {
                 }
                 panel.loading = false;
                 match result {
-                    Ok(rows) => panel.rows = rows,
+                    Ok(rows) => panel.rows = Rc::new(rows),
                     Err(_) if reloading && !panel.rows.is_empty() => {}
                     Err(message) => {
                         panel.error = if message.is_empty() {
@@ -465,7 +471,7 @@ impl LogsPanel {
                         } else {
                             message
                         };
-                        panel.rows.clear();
+                        panel.rows = Rc::default();
                     }
                 }
                 panel.sync_table(cx);
@@ -632,10 +638,7 @@ impl LogsPanel {
 
     fn open_export(&self, window: &mut Window, cx: &mut Context<Self>) {
         let rows = self.rows.clone();
-        let dialog = cx.new(|_| ExportDialog {
-            rows,
-            selected: EXPORT_COLUMNS.iter().map(|c| c.key.to_string()).collect(),
-        });
+        let dialog = cx.new(|_| ExportDialog::new(rows));
         host::open(
             EXPORT_DIALOG,
             dialog,
@@ -678,7 +681,7 @@ impl LogsPanel {
                     .icon("download")
                     .disabled(no_rows)
                     .on_click(move |_, _, cx| {
-                        save_json(file.clone(), Value::Array(rows_for_json.clone()), cx);
+                        save_json(file.clone(), Value::Array(rows_for_json.to_vec()), cx);
                     }),
             )
             .child(
@@ -727,11 +730,7 @@ impl LogsPanel {
                     .text_size(px(text::SM))
                     .text_color(theme(cx).palette().get("muted-foreground"))
                     .font_features(text_features(&["tnum"]))
-                    .child(format!(
-                        "{}/{}",
-                        filter_logs(&self.rows, &self.query).len(),
-                        self.rows.len()
-                    )),
+                    .child(format!("{}/{}", self.shown, self.rows.len())),
             );
         let right = div()
             .flex()
@@ -883,20 +882,50 @@ fn short_name(name: &str) -> String {
 
 /// `GroupModerationLogsExportDialog`.
 struct ExportDialog {
-    rows: Vec<Value>,
+    rows: Rc<Vec<Value>>,
     selected: Vec<String>,
+    /// The CSV of `rows` in `selected`, built when the columns change.
+    content: Rc<String>,
+    preview: SharedString,
 }
 
 impl ExportDialog {
-    fn content(&self) -> String {
-        build_audit_log_csv(&self.rows, &self.selected)
+    fn new(rows: Rc<Vec<Value>>) -> Self {
+        let mut dialog = Self {
+            rows,
+            selected: EXPORT_COLUMNS.iter().map(|c| c.key.to_string()).collect(),
+            content: Rc::default(),
+            preview: SharedString::default(),
+        };
+        dialog.rebuild();
+        dialog
     }
+
+    fn rebuild(&mut self) {
+        let content = build_audit_log_csv(&self.rows, &self.selected);
+        self.preview = preview_of(&content).into();
+        self.content = Rc::new(content);
+    }
+}
+
+/// The text of a long export is cut for the preview only.
+fn preview_of(content: &str) -> String {
+    const PREVIEW_LINES: usize = 200;
+    let mut lines = content.lines();
+    let mut preview = lines
+        .by_ref()
+        .take(PREVIEW_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
+    if lines.next().is_some() {
+        preview.push_str("\n…");
+    }
+    preview
 }
 
 impl Render for ExportDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = theme(cx).palette().clone();
-        let content = self.content();
         let mut columns = div().flex().flex_col().gap(px(8.));
         for column in EXPORT_COLUMNS {
             let page = cx.weak_entity();
@@ -923,6 +952,7 @@ impl Render for ExportDialog {
                                     EXPORT_COLUMNS.iter().position(|c| c.key == k).unwrap_or(0)
                                 };
                                 d.selected.sort_by_key(order);
+                                d.rebuild();
                                 cx.notify();
                             });
                         }),
@@ -930,18 +960,7 @@ impl Render for ExportDialog {
                     .child(t(column.label_key, cx)),
             );
         }
-        // The text of a long export is cut for the preview only.
-        const PREVIEW_LINES: usize = 200;
-        let lines = content.lines().count();
-        let mut preview: String = content
-            .lines()
-            .take(PREVIEW_LINES)
-            .collect::<Vec<_>>()
-            .join("\n");
-        if lines > PREVIEW_LINES {
-            preview.push_str("\n…");
-        }
-        let copy_content = content.clone();
+        let copy_content = self.content.clone();
         div()
             .flex()
             .flex_col()
@@ -964,7 +983,7 @@ impl Render for ExportDialog {
                     .p(px(8.))
                     .font_family("Consolas")
                     .text_size(px(text::XS))
-                    .child(SharedString::from(preview)),
+                    .child(self.preview.clone()),
             )
             .child(
                 div().flex().child(
@@ -972,7 +991,7 @@ impl Render for ExportDialog {
                         .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
                         .icon("copy")
-                        .disabled(content.is_empty())
+                        .disabled(self.content.is_empty())
                         .on_click(move |_, _, cx| {
                             copy_text(
                                 &copy_content,
@@ -982,5 +1001,19 @@ impl Render for ExportDialog {
                         }),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_long_export_preview_is_cut() {
+        assert_eq!(preview_of("a\nb"), "a\nb");
+        let long = vec!["x"; 201].join("\n");
+        let preview = preview_of(&long);
+        assert_eq!(preview.lines().count(), 201);
+        assert!(preview.ends_with("x\n\u{2026}"));
     }
 }

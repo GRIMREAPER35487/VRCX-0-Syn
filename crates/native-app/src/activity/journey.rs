@@ -16,7 +16,7 @@ use vrcx_0_core::screenshots::{
     ScreenshotLibraryImage, ScreenshotTimeWindow, ScreenshotWindowImages,
 };
 use vrcx_0_core::OwnerId;
-use vrcx_0_native_kit::components::{icon, spinner};
+use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{
     format_clock, format_date_label, format_date_time, time_to_text, DateOptions, DatePrefs,
     MonthStyle, Numeric, TimeUnitLabels,
@@ -80,13 +80,14 @@ enum JourneyRow {
 }
 
 impl JourneyRow {
-    fn key(&self, loaded_days: usize) -> SharedString {
+    fn key(&self, loaded_days: usize, failed: bool) -> SharedString {
         match self {
             JourneyRow::Day { day_key, .. } => format!("day:{day_key}"),
             JourneyRow::Visit { view, .. } => format!("visit:{}", view.key),
             // Measured again after each page, so it is drawn (and asks for
             // the next page) as soon as it is near the viewport.
-            JourneyRow::More => format!("more:{loaded_days}"),
+            // A failed page draws a retry row of another height.
+            JourneyRow::More => format!("more:{loaded_days}:{failed}"),
         }
         .into()
     }
@@ -456,6 +457,14 @@ impl ActivityPage {
         self.load_page(generation, start, cx);
     }
 
+    /// Asks again for the page that failed.
+    fn retry_page(&mut self, cx: &mut Context<Self>) {
+        self.journey.error.clear();
+        self.journey.revision += 1;
+        self.load_more(cx);
+        cx.notify();
+    }
+
     /// `loadPage`: a window of days' visits, then their screenshots.
     fn load_page(&mut self, generation: u64, start: usize, cx: &mut Context<Self>) {
         let (from, to) = self.journey_range_ms();
@@ -491,6 +500,7 @@ impl ActivityPage {
                         if p.journey.generation == generation {
                             p.journey.error = error;
                             p.journey.loading = false;
+                            p.journey.revision += 1;
                             cx.notify();
                         }
                     });
@@ -647,6 +657,8 @@ impl ActivityPage {
         if self.mode != Some(super::journey_model::PageMode::Journey)
             || !self.journey.days_loaded
             || self.journey.loading
+            // A failed page waits for the retry button.
+            || !self.journey.error.is_empty()
             || !self.journey.has_more()
             || !self.journey.more_drawn.get()
         {
@@ -789,8 +801,11 @@ impl ActivityPage {
             &home,
             self.density.limits(),
         );
+        let failed = !journey.error.is_empty();
         journey.list.set_rows(
-            rows.iter().map(|r| r.key(journey.loaded_days)).collect(),
+            rows.iter()
+                .map(|r| r.key(journey.loaded_days, failed))
+                .collect(),
             format!("{}:{}", journey.generation, self.density.name()),
         );
         journey.rows = Rc::new(rows);
@@ -838,11 +853,31 @@ impl ActivityPage {
             JourneyRow::More => {
                 self.journey.more_drawn.set(true);
                 let loading = self.journey.is_loading(&self.owner);
+                let failed = !loading && !self.journey.error.is_empty();
+                let retry = failed.then(|| {
+                    let page = cx.weak_entity();
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(8.))
+                        .text_size(px(text::SM))
+                        .child(t("view.activity.error.failed_to_load", cx))
+                        .child(
+                            Button::new("act-journey-retry", t("common.action.retry", cx))
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .on_click(move |_, _, cx| {
+                                    let _ = page.update(cx, |page, cx| page.retry_page(cx));
+                                }),
+                        )
+                });
                 div()
                     .flex()
                     .justify_center()
                     .py(px(16.))
                     .children(loading.then(|| spinner("act-journey-spin", cx)))
+                    .children(retry)
                     .into_any_element()
             }
         };
@@ -1751,8 +1786,8 @@ mod tests {
                 "more"
             ]
         );
-        let keys: HashSet<SharedString> = rows.iter().map(|r| r.key(7)).collect();
+        let keys: HashSet<SharedString> = rows.iter().map(|r| r.key(7, false)).collect();
         assert_eq!(keys.len(), rows.len());
-        assert_ne!(rows[5].key(7), rows[5].key(14));
+        assert_ne!(rows[5].key(7, false), rows[5].key(14, false));
     }
 }

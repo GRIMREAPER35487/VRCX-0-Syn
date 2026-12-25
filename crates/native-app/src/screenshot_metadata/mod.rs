@@ -69,6 +69,51 @@ const FOLDER_KEY: &str = "screenshotGalleryFolder";
 const LAYOUT_KEY: &str = "screenshotSearchResultLayout";
 /// `MAX_ACTIVE_THUMBNAIL_REQUESTS`.
 const MAX_ACTIVE_THUMBNAILS: usize = 2;
+/// How many paths wait for a thumbnail: more than one screen shows.
+const MAX_QUEUED_THUMBNAILS: usize = 256;
+
+/// The paths waiting for a thumbnail. Those asked for in the latest frame
+/// (on screen) load first, in the order asked; the rest were scrolled past,
+/// and the oldest of them are dropped.
+#[derive(Default)]
+struct ThumbQueue {
+    /// Frame last asked for and path, oldest frame first.
+    entries: VecDeque<(u64, String)>,
+    frame: u64,
+}
+
+impl ThumbQueue {
+    fn next_frame(&mut self) {
+        self.frame += 1;
+    }
+
+    /// Queues `path`; returns a path that no longer fits.
+    fn push(&mut self, path: &str) -> Option<String> {
+        self.entries.push_back((self.frame, path.to_string()));
+        if self.entries.len() > MAX_QUEUED_THUMBNAILS {
+            return self.entries.pop_front().map(|(_, path)| path);
+        }
+        None
+    }
+
+    /// `path` was asked for again: if still waiting, it is on screen now.
+    fn touch(&mut self, path: &str) {
+        let Some(index) = self.entries.iter().position(|(_, p)| p == path) else {
+            return;
+        };
+        if self.entries[index].0 != self.frame {
+            if let Some((_, path)) = self.entries.remove(index) {
+                self.entries.push_back((self.frame, path));
+            }
+        }
+    }
+
+    fn pop(&mut self) -> Option<String> {
+        let newest = self.entries.back()?.0;
+        let first = self.entries.partition_point(|(frame, _)| *frame < newest);
+        self.entries.remove(first).map(|(_, path)| path)
+    }
+}
 
 /// A thumbnail's request (`useScreenshotThumbnailUrl`'s `loadState`).
 #[derive(Clone, Debug)]
@@ -212,8 +257,9 @@ pub struct ScreenshotMetadataPage {
     sorted_images: Rc<Vec<ScreenshotLibraryImage>>,
     search_paths: Rc<Vec<String>>,
     search_sel: Selection,
-    /// The facets the combobox lists were built from.
-    combo_synced: (usize, usize),
+    /// The typed text and chips the combobox's items were built for; `None`
+    /// after the facets change.
+    combo_synced: Option<(String, Vec<SharedString>)>,
 
     // The viewer.
     metadata: Option<NormalizedMetadata>,
@@ -288,7 +334,7 @@ pub struct ScreenshotMetadataPage {
 
     // Thumbnails (`screenshotThumbnailQueueService`).
     thumbs: HashMap<String, Thumb>,
-    queue: VecDeque<String>,
+    queue: ThumbQueue,
     active_thumbs: usize,
 
     // Layout.
@@ -336,7 +382,7 @@ impl ScreenshotMetadataPage {
             sorted_images: Rc::default(),
             search_paths: Rc::default(),
             search_sel: Selection::default(),
-            combo_synced: (usize::MAX, usize::MAX),
+            combo_synced: None,
             metadata: None,
             metadata_error: String::new(),
             metadata_request: 0,
@@ -387,7 +433,7 @@ impl ScreenshotMetadataPage {
             directory_poll: None,
             external_directories_polled: false,
             thumbs: HashMap::new(),
-            queue: VecDeque::new(),
+            queue: ThumbQueue::default(),
             active_thumbs: 0,
             gallery_grid: grid::GridView::new(),
             results_grid: grid::GridView::new(),
@@ -405,7 +451,7 @@ impl ScreenshotMetadataPage {
         i18n::on_locale_change(window, cx, |page, window, cx| {
             page.combo = toolbar::search_state(window, cx);
             page.wire_combo(cx);
-            page.combo_synced = (usize::MAX, usize::MAX);
+            page.combo_synced = None;
             page.combo_text_stale = true;
             cx.notify();
         });
@@ -661,17 +707,25 @@ impl ScreenshotMetadataPage {
 
     /// `requestScreenshotThumbnail`: queued, two at a time.
     pub(crate) fn request_thumbnail(&mut self, path: &str, cx: &mut Context<Self>) {
-        if path.is_empty() || self.thumbs.contains_key(path) {
+        if path.is_empty() {
+            return;
+        }
+        if let Some(thumb) = self.thumbs.get(path) {
+            if matches!(thumb, Thumb::Loading) {
+                self.queue.touch(path);
+            }
             return;
         }
         self.thumbs.insert(path.to_string(), Thumb::Loading);
-        self.queue.push_back(path.to_string());
+        if let Some(dropped) = self.queue.push(path) {
+            self.thumbs.remove(&dropped);
+        }
         self.pump_thumbnails(cx);
     }
 
     fn pump_thumbnails(&mut self, cx: &mut Context<Self>) {
         while self.active_thumbs < MAX_ACTIVE_THUMBNAILS {
-            let Some(path) = self.queue.pop_front() else {
+            let Some(path) = self.queue.pop() else {
                 return;
             };
             self.active_thumbs += 1;
@@ -857,6 +911,7 @@ impl ScreenshotMetadataPage {
 
 impl Render for ScreenshotMetadataPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.queue.next_frame();
         let (available, reason) = Self::cache_status();
         if !available {
             return self.unavailable(reason, cx);
@@ -938,6 +993,25 @@ mod route_tests {
         let scope = scope.unwrap();
         assert_eq!(scope.people, vec!["usr_1".to_string()]);
         assert_eq!(scope.text, "hi");
+    }
+
+    #[test]
+    fn thumbnails_on_screen_load_first_and_old_ones_drop() {
+        let mut queue = ThumbQueue::default();
+        queue.push("a");
+        queue.push("b");
+        queue.next_frame();
+        queue.push("c");
+        queue.touch("a");
+        queue.touch("gone");
+        assert_eq!(queue.pop().as_deref(), Some("c"));
+        assert_eq!(queue.pop().as_deref(), Some("a"));
+        assert_eq!(queue.pop().as_deref(), Some("b"));
+        assert_eq!(queue.pop(), None);
+        for index in 0..MAX_QUEUED_THUMBNAILS {
+            assert_eq!(queue.push(&index.to_string()), None);
+        }
+        assert_eq!(queue.push("last").as_deref(), Some("0"));
     }
 
     #[test]

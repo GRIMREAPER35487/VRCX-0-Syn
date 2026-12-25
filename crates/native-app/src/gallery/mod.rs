@@ -215,8 +215,7 @@ impl GalleryPage {
         if self.tab != tab {
             self.tab = tab;
             // The selection starts over with the tab (`resetToken`), except
-            // while a bulk delete runs: its progress and Cancel are on the
-            // selection bar.
+            // while a bulk delete runs.
             if self.bulk_progress.is_none() {
                 self.selections[tab.index()].clear();
             }

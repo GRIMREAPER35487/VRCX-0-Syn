@@ -1,7 +1,8 @@
 ; Windows installer for the native app (crates/native-app).
 ;
-; Built by .github/workflows/release-windows.yml. Locally:
-;   makensis -DVERSION=2.36.0 -DEXE=<path>\vrcx-0-native.exe -DOUTFILE=<path>\setup.exe crates\native-app\installer\vrcx-0-syn.nsi
+; Built by .github/workflows/release-windows.yml. Locally, after the build:
+;   node scripts\generate-third-party-licenses.ts <path>\licenses
+;   makensis -DVERSION=2.36.0 -DEXE=<path>\vrcx-0-native.exe -DLICENSES=<path>\licenses -DOUTFILE=<path>\setup.exe crates\native-app\installer\vrcx-0-syn.nsi
 ;
 ; Per-user install, no admin prompt: %LOCALAPPDATA%\Programs\VRCX-0-Syn.
 ; It sits beside a WebView (Tauri) VRCX-0 install and shares its data
@@ -25,6 +26,9 @@ RequestExecutionLevel user
 !ifndef EXE
     !error "Pass -DEXE=<path to vrcx-0-native.exe>"
 !endif
+!ifndef LICENSES
+    !error "Pass -DLICENSES=<folder written by scripts\generate-third-party-licenses.ts>"
+!endif
 !ifndef OUTFILE
     !define OUTFILE "VRCX-0-Syn_${VERSION}_windows_x86_64-setup.exe"
 !endif
@@ -36,6 +40,10 @@ RequestExecutionLevel user
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT}"
 ; Toasts (src/platform/desktop_notifier.rs APP_ID).
 !define AUMID "com.vrcx-0.app"
+; `vrcx-0://` links. The installer never writes this: the app does when the
+; user presses Repair (Settings > Advanced), so an install here takes the
+; links from no other app by itself.
+!define LINK_KEY "Software\Classes\vrcx-0"
 !define AUMID_KEY "Software\Classes\AppUserModelId\${AUMID}"
 ; Start with Windows (src/platform/autostart.rs APP_NAME).
 !define RUN_KEY "Software\Microsoft\Windows\CurrentVersion\Run"
@@ -149,6 +157,10 @@ Section "Install"
 
     File "/oname=${EXE_NAME}" "${EXE}"
     File "/oname=icon.png" "${ROOT}\crates\native-app\assets\icons\128x128.png"
+    ; The "Open source licenses" dialog reads these from beside the exe.
+    CreateDirectory "$INSTDIR\licenses"
+    File "/oname=licenses\third-party-licenses.json" "${LICENSES}\third-party-licenses.json"
+    File "/oname=licenses\THIRD_PARTY_NOTICES.txt" "${LICENSES}\THIRD_PARTY_NOTICES.txt"
     WriteUninstaller "$INSTDIR\uninstall.exe"
 
     CreateShortcut "$SMPROGRAMS\${PRODUCT}.lnk" "$INSTDIR\${EXE_NAME}"
@@ -186,6 +198,9 @@ Section "Uninstall"
     Delete "$INSTDIR\${EXE_NAME}"
     Delete "$INSTDIR\icon.png"
     Delete "$INSTDIR\uninstall.exe"
+    Delete "$INSTDIR\licenses\third-party-licenses.json"
+    Delete "$INSTDIR\licenses\THIRD_PARTY_NOTICES.txt"
+    RMDir "$INSTDIR\licenses"
     RMDir "$INSTDIR"
     Delete "$SMPROGRAMS\${PRODUCT}.lnk"
     Delete "$DESKTOP\${PRODUCT}.lnk"
@@ -201,6 +216,12 @@ Section "Uninstall"
     ReadRegStr $0 HKCU "${AUMID_KEY}" "IconUri"
     ${If} $0 == "$INSTDIR\icon.png"
         DeleteRegKey HKCU "${AUMID_KEY}"
+    ${EndIf}
+    ; `vrcx-0://` links, if Repair pointed them at this install.
+    ReadRegStr $0 HKCU "${LINK_KEY}\shell\open\command" ""
+    ${UnStrStr} $1 $0 "$INSTDIR\${EXE_NAME}"
+    ${If} $1 != ""
+        DeleteRegKey HKCU "${LINK_KEY}"
     ${EndIf}
     ; The data folder (%APPDATA%\VRCX-0) stays: the WebView app uses it too.
 SectionEnd

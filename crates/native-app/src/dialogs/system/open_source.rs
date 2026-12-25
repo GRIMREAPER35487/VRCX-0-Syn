@@ -2,7 +2,8 @@
 //! A search field, the package list on the left and the chosen package's
 //! license text on the right. The manifest is
 //! `licenses/third-party-licenses.json`, read from beside the executable (or
-//! the repository's `dist` / `public` folders when run from the source tree).
+//! the repository's `dist` / `public` folders when run from the source tree),
+//! written by `scripts/generate-third-party-licenses.ts`.
 
 use std::path::PathBuf;
 
@@ -385,19 +386,23 @@ impl Render for OpenSourceDialog {
                         Empty::new(t("dialog.open_source.notice_unavailable", cx))
                             .into_any_element()
                     } else {
-                        ScrollArea::new("open-source-notice")
-                            .flex_1()
-                            .min_h_0()
-                            .rounded(radius_md())
-                            .bg(p.get("muted"))
-                            .child(
-                                div()
-                                    .p(px(12.))
-                                    .text_size(px(text::XS))
-                                    .line_height(px(text::XS_LINE))
-                                    .child(SharedString::from(entry.notice_text.clone())),
-                            )
-                            .into_any_element()
+                        // Each package has its own scroll, starting at the top.
+                        ScrollArea::new(SharedString::from(format!(
+                            "open-source-notice-{}",
+                            entry.id
+                        )))
+                        .flex_1()
+                        .min_h_0()
+                        .rounded(radius_md())
+                        .bg(p.get("muted"))
+                        .child(
+                            div()
+                                .p(px(12.))
+                                .text_size(px(text::XS))
+                                .line_height(px(text::XS_LINE))
+                                .child(SharedString::from(entry.notice_text.clone())),
+                        )
+                        .into_any_element()
                     };
                     div()
                         .flex()

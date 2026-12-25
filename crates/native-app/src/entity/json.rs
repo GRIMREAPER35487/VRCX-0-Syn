@@ -103,7 +103,7 @@ pub fn language_rows(profile: &Value) -> Vec<(String, String)> {
             String::new()
         };
         let name = if name.is_empty() {
-            crate::entity::text::language_name(&key)
+            crate::entity::instance::native_language_name(&key)
         } else {
             name
         };
@@ -275,6 +275,18 @@ mod tests {
 
         let favorite = json!({ "user": { "displayName": "Z" }, "id": "f" });
         assert_eq!(format_json_vars(&favorite)[0].0, "_hexDisplayName");
+    }
+
+    #[test]
+    fn language_tags_are_named_in_their_own_words() {
+        let rows = language_rows(&json!({ "tags": ["language_eng", "language_jpn"] }));
+        assert_eq!(
+            rows,
+            [
+                ("eng".to_string(), "English".to_string()),
+                ("jpn".to_string(), "日本語".to_string())
+            ]
+        );
     }
 
     #[test]

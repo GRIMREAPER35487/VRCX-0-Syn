@@ -239,7 +239,7 @@ impl LockScreen {
     }
 
     /// `runAction`: background mode or logout.
-    fn run_action(&mut self, action: Pending, window: &mut Window, cx: &mut Context<Self>) {
+    fn run_action(&mut self, action: Pending, cx: &mut Context<Self>) {
         if self.pending.is_some() {
             return;
         }
@@ -247,15 +247,28 @@ impl LockScreen {
         self.action_error.clear();
         cx.notify();
         match action {
-            // The native app has no tray to keep running in: the window is
-            // put away instead.
-            Pending::Background => {
-                window.minimize_window();
-                self.pending = None;
-                cx.notify();
-            }
+            Pending::Background => self.start_background(cx),
             Pending::Logout => self.logout(cx),
         }
+    }
+
+    /// `startBackgroundModeForCurrentSession`.
+    fn start_background(&mut self, cx: &mut Context<Self>) {
+        let Some(backend) = self.session.read(cx).backend.clone() else {
+            self.pending = None;
+            return;
+        };
+        let ctx = crate::platform::Ctx { backend };
+        let this = cx.weak_entity();
+        crate::platform::tray::start_background_then(&ctx, cx, move |result, cx| {
+            let _ = this.update(cx, |this, cx| {
+                this.pending = None;
+                if let Err(error) = result {
+                    this.action_error = failed_text(&error, cx);
+                }
+                cx.notify();
+            });
+        });
     }
 
     /// `logoutWithoutConfirmation`: `appVrchatAuthSessionEnd` with
@@ -511,8 +524,8 @@ impl Render for LockScreen {
                 .size(ButtonSize::Sm)
                 .loading(self.pending == Some(kind))
                 .disabled(busy)
-                .on_click(move |_, window, cx| {
-                    this.update(cx, |this, cx| this.run_action(kind, window, cx));
+                .on_click(move |_, _, cx| {
+                    this.update(cx, |this, cx| this.run_action(kind, cx));
                 })
         };
         let background = action(

@@ -26,8 +26,10 @@
 //!   pointer, then glides to the item's new place on drop (250ms `ease`, the
 //!   item hidden meanwhile);
 //! - on drop every item slides from where it was drawn to its new place;
-//! - a scroll area given with [`SortableState::scroll`] scrolls when the
-//!   pointer nears its edges (20% of its size, up to 10px every 5ms).
+//! - the scroll area around the list scrolls when the pointer nears its edges
+//!   (20% of its size, up to 10px every 5ms): the handle given with
+//!   [`SortableState::scroll`], else whatever cuts the list off, as if the
+//!   wheel turned under the pointer.
 //!
 //! Not done: the screen reader announcements (`DndContext`'s live region):
 //! GPUI has no live regions. The items are moved, not scaled
@@ -49,8 +51,8 @@ use crate::scale::px;
 use gpui::{
     canvas, deferred, div, point, prelude::*, AnyElement, App, Bounds, CursorStyle, DispatchPhase,
     Div, Element, ElementId, Entity, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollHandle,
-    SharedString, Size, StyleRefinement, Window,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point,
+    ScrollDelta, ScrollEvent, ScrollHandle, SharedString, Size, StyleRefinement, Window,
 };
 
 use crate::data_table::cubic_bezier;
@@ -606,9 +608,37 @@ impl SortableState {
     /// dnd-kit's auto-scroller for a pointer drag: inside 20% of the scroll
     /// area's edge, `10 * closeness` px every 5ms. Returns whether it moved.
     fn auto_scroll(&mut self) -> bool {
-        let (Some(handle), Some(drag)) = (self.scroll.clone(), self.drag.as_mut()) else {
+        let Some(handle) = self.scroll.clone() else {
             return false;
         };
+        let Some((dx, dy)) = self.scroll_step(handle.bounds()) else {
+            return false;
+        };
+        let max = handle.max_offset();
+        let before = handle.offset();
+        let mut offset = before;
+        offset.y = (offset.y - px(dy)).max(-max.y).min(px(0.));
+        offset.x = (offset.x - px(dx)).max(-max.x).min(px(0.));
+        handle.set_offset(offset);
+        offset != before
+    }
+
+    /// The same without a handle: a wheel turn under the pointer, for the
+    /// scroll container that shows only `visible` of the list's `area`.
+    fn auto_wheel(&mut self, area: Bounds<Pixels>, visible: Bounds<Pixels>) -> Option<ScrollEvent> {
+        let (dx, dy) = self.scroll_step(visible)?;
+        let (dx, dy) = toward_hidden(area, visible, dx, dy);
+        let position = self.drag.as_ref()?.pointer;
+        (dx != 0. || dy != 0.).then(|| ScrollEvent {
+            position,
+            delta: ScrollDelta::Pixels(point(px(-dx), px(-dy))),
+            ..Default::default()
+        })
+    }
+
+    /// How far to scroll `view` this frame, for where the pointer drag is.
+    fn scroll_step(&mut self, view: Bounds<Pixels>) -> Option<(f32, f32)> {
+        let drag = self.drag.as_mut()?;
         let now = Instant::now();
         let steps = now
             .saturating_duration_since(drag.scrolled_at)
@@ -616,37 +646,56 @@ impl SortableState {
             / 0.005;
         drag.scrolled_at = now;
         if drag.keyboard {
-            return false;
+            return None;
         }
-        let view = handle.bounds();
-        let p = drag.pointer;
-        let speed = |near: Pixels, size: Pixels| -> f32 {
-            let threshold = f32::from(size) * 0.2;
-            let d = f32::from(near);
-            if threshold <= 0. || !(0. ..threshold).contains(&d) {
-                0.
-            } else {
-                10. * ((threshold - d) / threshold).abs()
-            }
-        };
-        if !view.contains(&p) {
-            return false;
-        }
-        let dy = speed(view.bottom() - p.y, view.size.height)
-            - speed(p.y - view.top(), view.size.height);
-        let dx =
-            speed(view.right() - p.x, view.size.width) - speed(p.x - view.left(), view.size.width);
-        if dx == 0. && dy == 0. {
-            return false;
-        }
-        let max = handle.max_offset();
-        let before = handle.offset();
-        let mut offset = before;
-        offset.y = (offset.y - px(dy * steps.min(4.))).max(-max.y).min(px(0.));
-        offset.x = (offset.x - px(dx * steps.min(4.))).max(-max.x).min(px(0.));
-        handle.set_offset(offset);
-        offset != before
+        let (dx, dy) = edge_speed(view, drag.pointer);
+        (dx != 0. || dy != 0.).then(|| (dx * steps.min(4.), dy * steps.min(4.)))
     }
+}
+
+/// How fast a pointer at `p` scrolls `view` (positive: right and down).
+fn edge_speed(view: Bounds<Pixels>, p: Point<Pixels>) -> (f32, f32) {
+    if !view.contains(&p) {
+        return (0., 0.);
+    }
+    let speed = |near: Pixels, size: Pixels| -> f32 {
+        let threshold = f32::from(size) * 0.2;
+        let d = f32::from(near);
+        if threshold <= 0. || !(0. ..threshold).contains(&d) {
+            0.
+        } else {
+            10. * ((threshold - d) / threshold).abs()
+        }
+    };
+    let dy =
+        speed(view.bottom() - p.y, view.size.height) - speed(p.y - view.top(), view.size.height);
+    let dx = speed(view.right() - p.x, view.size.width) - speed(p.x - view.left(), view.size.width);
+    (dx, dy)
+}
+
+/// Keeps only the directions in which part of `area` is cut off by
+/// `visible`: there is nothing to scroll to otherwise.
+fn toward_hidden(area: Bounds<Pixels>, visible: Bounds<Pixels>, dx: f32, dy: f32) -> (f32, f32) {
+    let slack = px(0.5);
+    let keep = |d: f32, before: bool, after: bool| {
+        if (d < 0. && before) || (d > 0. && after) {
+            d
+        } else {
+            0.
+        }
+    };
+    (
+        keep(
+            dx,
+            area.left() < visible.left() - slack,
+            area.right() > visible.right() + slack,
+        ),
+        keep(
+            dy,
+            area.top() < visible.top() - slack,
+            area.bottom() > visible.bottom() + slack,
+        ),
+    )
 }
 
 /// `closestCenter`: the droppable whose centre is nearest `rect`'s.
@@ -994,23 +1043,34 @@ impl RenderOnce for SortableArea {
             let listen = state.clone();
             canvas(
                 move |bounds, _, cx| measure.update(cx, |s, _| s.area = Some(bounds)),
-                move |_, _, window, cx| {
+                move |bounds, _, window, cx| {
                     let (busy, scrolling) = {
                         let s = listen.read(cx);
                         (
                             s.pending.is_some() || s.drag.is_some(),
-                            s.drag.as_ref().is_some_and(|d| !d.keyboard) && s.scroll.is_some(),
+                            s.drag.as_ref().is_some_and(|d| !d.keyboard),
                         )
                     };
                     if !busy {
                         return;
                     }
                     if scrolling {
-                        listen.update(cx, |s, _| {
+                        let visible = window.content_mask().bounds;
+                        let wheel = listen.update(cx, |s, _| {
+                            if s.scroll.is_none() {
+                                return s.auto_wheel(bounds, visible);
+                            }
                             if s.auto_scroll() {
                                 s.update_over();
                             }
+                            None
                         });
+                        if let Some(event) = wheel {
+                            // Not while painting.
+                            window.defer(cx, move |window, cx| {
+                                let _ = window.dispatch_event(PlatformInput::Scroll(event), cx);
+                            });
+                        }
                         // Keep checking while the pointer rests near an edge.
                         window.request_animation_frame();
                     }
@@ -1418,6 +1478,19 @@ mod tests {
 
     fn ids(n: usize) -> Vec<SharedString> {
         (0..n).map(|i| SharedString::from(format!("{i}"))).collect()
+    }
+
+    #[test]
+    fn scrolls_only_near_an_edge_that_hides_the_list() {
+        let view = r(0., 0., 100., 100.);
+        assert_eq!(edge_speed(view, point(px(50.), px(50.))), (0., 0.));
+        assert_eq!(edge_speed(view, point(px(150.), px(50.))), (0., 0.));
+        let (dx, dy) = edge_speed(view, point(px(90.), px(10.)));
+        assert!(dx > 0. && dy < 0.);
+        // A row of columns wider than the view, at its left end.
+        let area = r(0., 0., 300., 100.);
+        assert_eq!(toward_hidden(area, view, 5., 5.), (5., 0.));
+        assert_eq!(toward_hidden(area, view, -5., -5.), (0., 0.));
     }
 
     #[test]

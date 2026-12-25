@@ -245,7 +245,8 @@ impl SettingsPage {
     }
 
     /// `openSetting` / `useSettingDeepLink`: clears the search, shows the
-    /// setting's tab and outlines its row for a few seconds.
+    /// setting's tab, opens its card, and scrolls to its row and outlines it
+    /// for a few seconds.
     pub fn open_setting(
         &mut self,
         entry: manifest::Entry,
@@ -254,6 +255,7 @@ impl SettingsPage {
     ) {
         self.clear_search(window, cx);
         self.show_tab(entry.tab, cx);
+        state::set_card_open(entry.card_id, true, cx);
         let id = entry.id.to_string();
         state::set_highlight(Some(id.clone()), cx);
         cx.spawn(async move |_, cx| {

@@ -244,6 +244,9 @@ pub fn finalize_data_dir_migration(
     })
 }
 
+/// Deletes what a move left in the old folder. The copies of replaced
+/// profiles (`.migrate-replaced-*`, in either folder) are the only ones of
+/// that data, so they are never deleted or counted.
 pub fn cleanup_migrated_data(
     control_dir: &Path,
     current_dir: &Path,
@@ -261,9 +264,6 @@ pub fn cleanup_migrated_data(
     };
     remove_carried_over_undo_log(&old_dir, current_dir, &mut report);
     remove_cleanup_manifest(&old_dir, &mut report)?;
-    if let Some(replaced_dir) = pending.replaced_dir.as_deref() {
-        remove_replaced_directory(Path::new(replaced_dir), current_dir, &mut report);
-    }
     match fs::remove_dir(&old_dir) {
         Ok(()) => {}
         Err(error)
@@ -301,19 +301,6 @@ pub fn cleanup_manifest_size(old_dir: &Path) -> Result<u64> {
         total = total
             .checked_add(path_size(&old_dir.join(name))?)
             .ok_or_else(|| Error::InvalidData("Cleanup size overflowed.".into()))?;
-    }
-    if let Ok(entries) = fs::read_dir(old_dir) {
-        for entry in entries.flatten() {
-            if entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(DATA_DIR_MIGRATION_REPLACED_PREFIX)
-            {
-                total = total
-                    .checked_add(path_size(&entry.path())?)
-                    .ok_or_else(|| Error::InvalidData("Cleanup size overflowed.".into()))?;
-            }
-        }
     }
     Ok(total)
 }
@@ -511,17 +498,6 @@ fn remove_cleanup_manifest(old_dir: &Path, report: &mut DataDirCleanupReport) ->
     {
         remove_for_cleanup(&old_dir.join(name), report);
     }
-    if let Ok(entries) = fs::read_dir(old_dir) {
-        for entry in entries.flatten() {
-            if entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with(DATA_DIR_MIGRATION_REPLACED_PREFIX)
-            {
-                remove_for_cleanup(&entry.path(), report);
-            }
-        }
-    }
     sync_directory_durable(old_dir)
 }
 
@@ -542,23 +518,6 @@ fn remove_carried_over_undo_log(
     if now.starts_with(&before) {
         remove_for_cleanup(&old, report);
     }
-}
-
-fn remove_replaced_directory(path: &Path, current_dir: &Path, report: &mut DataDirCleanupReport) {
-    let valid_name = path.file_name().is_some_and(|name| {
-        name.to_string_lossy()
-            .starts_with(DATA_DIR_MIGRATION_REPLACED_PREFIX)
-    });
-    let valid_parent = path
-        .parent()
-        .is_some_and(|parent| paths_match(parent, current_dir));
-    if !valid_name || !valid_parent {
-        report
-            .skipped
-            .push(format!("{}: invalid replaced directory", path.display()));
-        return;
-    }
-    remove_for_cleanup(path, report);
 }
 
 fn remove_for_cleanup(path: &Path, report: &mut DataDirCleanupReport) {

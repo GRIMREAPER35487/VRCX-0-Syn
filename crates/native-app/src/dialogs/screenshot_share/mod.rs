@@ -22,6 +22,7 @@ mod options;
 mod print_dialog;
 mod raster;
 mod service;
+mod shaping;
 mod share_dialog;
 mod state;
 mod targets_dialog;

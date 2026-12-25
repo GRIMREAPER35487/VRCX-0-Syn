@@ -289,7 +289,9 @@ impl GalleryPage {
                 .into_any_element()
         };
 
-        let bar = (!selected.is_empty()).then(|| {
+        // While a bulk delete runs the bar holds its progress and Cancel,
+        // whatever is selected.
+        let bar = (!selected.is_empty() || self.bulk_progress.is_some()).then(|| {
             self.selection_bar(
                 Bar {
                     tab,
@@ -429,7 +431,9 @@ impl GalleryPage {
                 .into_any_element()
         };
 
-        let bar = (!selected.is_empty()).then(|| {
+        // While a bulk delete runs the bar holds its progress and Cancel,
+        // whatever is selected.
+        let bar = (!selected.is_empty() || self.bulk_progress.is_some()).then(|| {
             self.selection_bar(
                 Bar {
                     tab,

@@ -171,7 +171,11 @@ pub struct ToolsPage {
     /// The stored nav layout and its pinned tool keys.
     pinned_cache: (String, HashSet<String>),
     loaded: bool,
+    /// When the page was last drawn or its statuses last arrived.
     last_render: Option<Instant>,
+    /// A status load is running; `statuses_stale` asks for one more after it.
+    statuses_loading: bool,
+    statuses_stale: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -223,6 +227,8 @@ impl ToolsPage {
             pinned_cache: (String::new(), HashSet::new()),
             loaded: false,
             last_render: None,
+            statuses_loading: false,
+            statuses_stale: false,
             _subscriptions: subscriptions,
         }
     }
@@ -303,13 +309,25 @@ impl ToolsPage {
 
     /// `refresh` of `useToolStatusSummaries` (the tools status event).
     fn refresh_statuses(&mut self, cx: &mut Context<Self>) {
+        if self.statuses_loading {
+            self.statuses_stale = true;
+            return;
+        }
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
+        self.statuses_loading = true;
         cx.spawn(async move |this, cx| {
             let raw = status::gather(backend).await;
             let _ = this.update(cx, |this, cx| {
                 this.raw = raw;
+                this.statuses_loading = false;
+                // The redraw below is not a return to the page, however long
+                // the load took.
+                this.last_render = Some(Instant::now());
+                if std::mem::take(&mut this.statuses_stale) {
+                    this.refresh_statuses(cx);
+                }
                 cx.notify();
             });
         })
@@ -494,7 +512,8 @@ impl Render for ToolsPage {
             if remounted {
                 self.refresh_recent(cx);
             }
-            if remounted || saved {
+            // A load already running covers a return to the page.
+            if saved || (remounted && !self.statuses_loading) {
                 self.refresh_statuses(cx);
             }
         }

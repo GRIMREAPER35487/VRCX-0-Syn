@@ -483,6 +483,7 @@ impl LaunchDialog {
         self.avatars.picker_open = !self.avatars.picker_open;
         self.avatars.highlighted = None;
         if self.avatars.picker_open {
+            self.avatars.scroll.set_offset(Default::default());
             let query = self.avatars.query.clone();
             query.update(cx, |s, cx| {
                 s.set_value("", window, cx);
@@ -520,6 +521,7 @@ impl LaunchDialog {
             (Some(i), true) => (i + 1) % count,
             (Some(i), false) => (i + count - 1) % count,
         });
+        self.avatars.follow.set(true);
         cx.notify();
     }
 
@@ -989,7 +991,15 @@ impl Render for LaunchDialog {
 
         let (avatar_value, _) = self.avatar_value(cx);
         let avatar_row = self.session.clone().update(cx, |s, cx| {
-            avatar_switch::render(&this, &self.avatars, s, &avatar_value, !busy.is_empty(), cx)
+            avatar_switch::render(
+                &this,
+                &self.avatars,
+                s,
+                &avatar_value,
+                !busy.is_empty(),
+                window,
+                cx,
+            )
         });
         // `sm:max-w-md` less the dialog's padding, the row's and the hint.
         let field_width = width_md(css_size(window.viewport_size())) - 32. - 30.;

@@ -55,7 +55,7 @@ use self::cells::{detail_cell, expanded_cell, filter_target, time_cell, type_cel
 use crate::entity::actions::toast;
 use crate::entity::table_prefs;
 use crate::entity::text::date_prefs;
-use crate::revisions::ConfigSeen;
+use crate::revisions::{ConfigSeen, Visit};
 use crate::session::Session;
 
 use self::table_store::TableStore;
@@ -204,6 +204,8 @@ pub struct FeedPage {
     tip_checked_for: Option<SharedString>,
     /// Columns mode (`FeedColumnsMode`) and the saved view mode.
     columns: Entity<columns::FeedColumns>,
+    /// Ends a route's table view once the page was left.
+    visit: Visit,
     _subs: Vec<Subscription>,
 }
 
@@ -322,6 +324,7 @@ impl FeedPage {
             tip_dismissed: false,
             tip_checked_for: None,
             columns: columns_view,
+            visit: Visit::new(Duration::ZERO),
             _subs: subs,
         };
         page.on_session(cx);
@@ -1128,29 +1131,7 @@ impl FeedPage {
                 query.is_empty() || crate::confusables::to_search_key(&n).contains(&query)
             })
         };
-        let mut items: Vec<ChipItem> = self
-            .scoped
-            .iter()
-            .filter(|id| matches(id))
-            .map(|id| ChipItem::new(id.clone(), name_of(id).unwrap_or_else(|| id.clone())))
-            .collect();
-        let mut more = 0;
-        for id in s.roster.order() {
-            if more >= MAX_CANDIDATES {
-                break;
-            }
-            if self.scoped.contains(id) || !matches(id) {
-                continue;
-            }
-            items.push(ChipItem::new(id.clone(), name_of(id).unwrap_or_default()));
-            more += 1;
-        }
-        // Chips for scoped users who are not friends keep their id.
-        for id in &self.scoped {
-            if !items.iter().any(|i| i.value.as_ref() == id) && name_of(id).is_none() {
-                items.push(ChipItem::new(id.clone(), id.clone()));
-            }
-        }
+        let items = candidate_items(&self.scoped, s.roster.order(), name_of, matches);
         self.search.update(cx, |st, cx| {
             st.set_items(items);
             cx.notify();
@@ -1931,6 +1912,30 @@ impl FeedPage {
     }
 }
 
+/// The search list: the scoped users matching the draft, up to
+/// [`MAX_CANDIDATES`] matching friends, then the other scoped users. Every
+/// scoped user stays listed, as a chip takes its label from the list.
+fn candidate_items(
+    scoped: &[String],
+    friends: &[String],
+    name_of: impl Fn(&str) -> Option<String>,
+    matches: impl Fn(&str) -> bool,
+) -> Vec<ChipItem> {
+    // A scoped user who is not a friend has only the id to show.
+    let item = |id: &String| ChipItem::new(id.clone(), name_of(id).unwrap_or_else(|| id.clone()));
+    let (first, last): (Vec<&String>, Vec<&String>) = scoped.iter().partition(|id| matches(id));
+    let more = friends
+        .iter()
+        .filter(|id| !scoped.contains(id) && matches(id))
+        .take(MAX_CANDIDATES);
+    first
+        .into_iter()
+        .chain(more)
+        .chain(last)
+        .map(item)
+        .collect()
+}
+
 /// `FriendAvatar` in the search list: the friend's image, or the name's
 /// first letter.
 fn friend_avatar(session: &Entity<Session>, id: &str, name: &str, cx: &mut App) -> AnyElement {
@@ -1976,10 +1981,18 @@ fn friend_avatar(session: &Entity<Session>, id: &str, name: &str, cx: &mut App) 
 
 impl Render for FeedPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Left and opened again: the saved view mode shows.
+        if self.visit.reopened() {
+            self.columns
+                .update(cx, |c, cx| c.show_table_for_visit(false, cx));
+        }
         // `?user=` (`readFeedRouteUserIds`), read once.
         if let Some(params) = crate::route_params::take("feed", cx) {
             let ids = route_user_ids(&params);
             if !ids.is_empty() {
+                // `feedView=table`: only the table follows the user scope.
+                self.columns
+                    .update(cx, |c, cx| c.show_table_for_visit(true, cx));
                 self.set_scope(ids, cx);
             }
         }
@@ -2034,6 +2047,16 @@ impl Render for FeedPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_scoped_friend_keeps_its_name_while_another_is_typed() {
+        let scoped = ["usr_a".to_string()];
+        let friends = ["usr_a".to_string(), "usr_b".to_string()];
+        let name_of = |id: &str| Some(if id == "usr_a" { "Alice" } else { "Bob" }.to_string());
+        let items = candidate_items(&scoped, &friends, name_of, |id| id == "usr_b");
+        let labels: Vec<&str> = items.iter().map(|i| i.label.as_ref()).collect();
+        assert_eq!(labels, ["Bob", "Alice"]);
+    }
 
     #[test]
     fn all_types_is_no_filter() {

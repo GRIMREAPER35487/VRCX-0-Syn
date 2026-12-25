@@ -18,9 +18,9 @@ mod rows;
 mod tracker;
 mod translation;
 
-#[cfg(feature = "harness")]
-pub use center::set_open;
-pub use center::{drawer, drawer_recent_local_count, hide_drawer_group_changes, install, toggle};
+pub use center::{
+    drawer, drawer_recent_local_count, hide_drawer_group_changes, install, set_open, toggle,
+};
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};

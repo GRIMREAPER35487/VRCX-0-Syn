@@ -19,9 +19,9 @@ use vrcx_0_native_kit::theme::{text, theme};
 use super::model::{active_columns, column_label, Config, INSTANCE_COLUMNS};
 use super::widget::{self, join_compact, Updater};
 use crate::entity::format::parse_time_ms as parse_ms;
+use crate::entity::instance::{language_detail, language_short_code};
 use crate::entity::json::s;
 use crate::entity::location::{access_label, Location};
-use crate::entity::text::language_name;
 use crate::player_list::platform_meta;
 use crate::roster::{locale_compare, Place};
 use crate::session::{now_ms, Session};
@@ -622,14 +622,8 @@ fn badge(row: &Row, cx: &App) -> AnyElement {
 
 fn language_badge(row_id: &str, key: &str, native: &str, cx: &App) -> AnyElement {
     let p = theme(cx).palette();
-    let code = key.to_uppercase();
-    let name = language_name(key);
-    let native = native.trim();
-    let tip = if !native.is_empty() && native != name {
-        format!("{name} \u{b7} {native} ({code})")
-    } else {
-        format!("{name} ({code})")
-    };
+    let code = language_short_code(key);
+    let tip = language_detail(key, native, cx);
     hint_tooltip(
         SharedString::from(format!("{row_id}-lang-{key}")),
         div()

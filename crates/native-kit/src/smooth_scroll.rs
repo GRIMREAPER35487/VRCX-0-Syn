@@ -66,6 +66,8 @@ const TAU_MS: f32 = 40.;
 struct Glide {
     /// Where the content is heading, while gliding.
     target: Option<f32>,
+    /// Where the last step left the content.
+    at: f32,
     /// When the last step ran.
     last: Option<Instant>,
 }
@@ -87,6 +89,19 @@ fn step(top: f32, target: f32, dt_ms: f32) -> Option<f32> {
     }
     let k = 1. - (-dt_ms.max(1.) / TAU_MS).exp();
     Some(top + gap * k)
+}
+
+/// The goal after the content moved on its own from `at` to `top`: a list
+/// measures rows above the view as it goes (all of them after a width
+/// change), which shifts every offset below them. The glide keeps the
+/// distance left, not the offset.
+fn rebase(goal: f32, at: f32, top: f32) -> f32 {
+    let moved = top - at;
+    if moved.abs() > 1. {
+        goal + moved
+    } else {
+        goal
+    }
 }
 
 /// An overlay (absolute, filling its parent) that eases wheel scrolling of
@@ -224,13 +239,12 @@ fn listen(
             .last
             .map(|t| now.duration_since(t).as_secs_f32() * 1000.)
             .unwrap_or(16.);
-        let next = step(target.top(), goal, dt);
-        glide.update(cx, |g, _| {
-            g.last = Some(now);
-            if next.is_none() {
-                g.target = None;
-            }
-        });
+        let top = target.top();
+        let goal = match target {
+            ScrollTarget::List(_) => rebase(goal, state.at, top),
+            ScrollTarget::Handle(_) => goal,
+        };
+        let next = step(top, goal, dt);
         match next {
             Some(top) => {
                 target.set(top);
@@ -238,6 +252,12 @@ fn listen(
             }
             None => target.set(goal),
         }
+        let at = target.top();
+        glide.update(cx, |g, _| {
+            g.last = Some(now);
+            g.at = at;
+            g.target = next.map(|_| goal);
+        });
     }
 
     let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
@@ -285,9 +305,11 @@ fn listen(
                 }
                 cx.set_global(WheelClaim(None));
                 let goal = (from + dy).clamp(0., max);
+                let at = target.top();
                 glide.update(cx, |g, _| {
                     if g.target.is_none() {
                         g.last = Some(Instant::now());
+                        g.at = at;
                     }
                     g.target = Some(goal);
                 });
@@ -406,6 +428,13 @@ mod tests {
             top(&inner)
         );
         assert_eq!(top(&outer), 0.);
+    }
+
+    #[test]
+    fn the_goal_follows_content_that_shifts() {
+        // Rows measured above pushed the view's offset down by 400.
+        assert_eq!(rebase(220., 320., 720.), 620.);
+        assert_eq!(rebase(220., 320., 320.), 220.);
     }
 
     #[test]

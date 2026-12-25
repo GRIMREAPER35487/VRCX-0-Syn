@@ -678,16 +678,18 @@ impl PresenceDialog {
         let Some(rule) = self.selected_rule().cloned() else {
             return;
         };
-        // `maxLength={32}`.
-        if matches!(field, Field::Description | Field::Pronouns) && value.chars().count() > 32 {
-            let cut: String = value.chars().take(32).collect();
-            let state = if field == Field::Description {
-                self.description.clone()
-            } else {
-                self.pronouns.clone()
-            };
-            set_text(&state, &cut, window, cx);
-            return;
+        // `maxLength={32}`: the field and the rule both get the cut text.
+        let mut value = value;
+        if matches!(field, Field::Description | Field::Pronouns) {
+            if let Some(cut) = over_limit_cut(&value) {
+                let state = if field == Field::Description {
+                    self.description.clone()
+                } else {
+                    self.pronouns.clone()
+                };
+                set_text(&state, &cut, window, cx);
+                value = cut;
+            }
         }
         match field {
             Field::Name => {
@@ -864,6 +866,12 @@ fn rule_id(rule: &Rule) -> String {
         .to_string()
 }
 
+/// The first 32 characters of a text longer than that.
+fn over_limit_cut(value: &str) -> Option<String> {
+    let (end, _) = value.char_indices().nth(32)?;
+    Some(value[..end].to_string())
+}
+
 /// Sets a field's text when it differs.
 fn set_text(state: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut App) {
     if state.read(cx).value().as_ref() == value {
@@ -964,6 +972,12 @@ fn shared(labels: impl IntoIterator<Item = impl Into<SharedString>>) -> Vec<Shar
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn long_texts_are_cut_to_32_characters() {
+        assert_eq!(over_limit_cut(&"é".repeat(32)), None);
+        assert_eq!(over_limit_cut(&"é".repeat(40)), Some("é".repeat(32)));
+    }
 
     #[test]
     fn times_are_hh_mm() {

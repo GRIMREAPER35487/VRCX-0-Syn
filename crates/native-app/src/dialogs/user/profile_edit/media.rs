@@ -48,6 +48,8 @@ pub(super) struct MediaPicker {
     color: Entity<InputState>,
     /// `showColorEditor`.
     show_color_editor: bool,
+    /// The saved banner colour the field and editor were last set from.
+    saved_color: String,
     /// Images uploaded or deleted elsewhere.
     gallery_seen: Seen,
     request: u64,
@@ -70,7 +72,11 @@ impl MediaPicker {
         };
         let color = input_state("#rrggbb", &initial, window, cx);
         let subs = vec![
-            cx.observe(&session, |_, _, cx| cx.notify()),
+            // The profile can arrive after the tab is built.
+            cx.observe_in(&session, window, |this, _, window, cx| {
+                this.follow_saved(window, cx);
+                cx.notify();
+            }),
             cx.observe(&color, |_, _, cx| cx.notify()),
         ];
         let mut this = Self {
@@ -81,12 +87,29 @@ impl MediaPicker {
             pending: String::new(),
             color,
             show_color_editor: !selection.color.is_empty(),
+            saved_color: selection.color,
             gallery_seen: Seen::new(Topic::Gallery),
             request: 0,
             _subs: subs,
         };
         this.load(cx);
         this
+    }
+
+    /// Takes a changed saved banner colour; other session changes keep what
+    /// is typed.
+    fn follow_saved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let selection = current_selection(self.banner(), &self.session.read(cx).current_user);
+        if selection.color == self.saved_color {
+            return;
+        }
+        self.saved_color = selection.color;
+        self.show_color_editor = !self.saved_color.is_empty();
+        if self.show_color_editor {
+            let color = self.saved_color.clone();
+            self.color
+                .update(cx, |s, cx| s.set_value(color, window, cx));
+        }
     }
 
     fn banner(&self) -> bool {

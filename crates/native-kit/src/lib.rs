@@ -69,6 +69,7 @@ pub fn init(mode: Mode, cx: &mut App) {
     ];
     cx.text_system().add_fonts(fonts).expect("Geist fonts");
     gpui_component::init(cx);
+    overlay::init(cx);
     cx.set_global(KitTheme::load(mode));
     theme::apply_component_theme(None, cx);
 }

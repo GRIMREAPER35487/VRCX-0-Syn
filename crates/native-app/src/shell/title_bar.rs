@@ -551,18 +551,15 @@ fn window_button(
 }
 
 impl Shell {
-    /// What the quick search does to jump to a page: sets the route.
+    /// What the quick search does to jump to a page or tool: the nav's own
+    /// [`Shell::select_entry`].
     pub(super) fn quick_search_navigate(
         &self,
         cx: &mut Context<Self>,
     ) -> crate::dialogs::quick_search::Navigate {
         let shell = cx.entity().downgrade();
         std::rc::Rc::new(move |key: &str, cx: &mut App| {
-            let key = key.to_string();
-            let _ = shell.update(cx, |shell, cx| {
-                shell.route = key.into();
-                cx.notify();
-            });
+            let _ = shell.update(cx, |shell, cx| shell.select_entry(key, cx));
         })
     }
 

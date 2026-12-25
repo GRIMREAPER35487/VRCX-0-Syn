@@ -15,7 +15,7 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::time::Duration;
 
 use gpui::{
@@ -399,6 +399,36 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     dialog.update(cx, |d, cx| d.load(window, cx));
 }
 
+/// The newest outcome revision that was toasted.
+static ANNOUNCED: AtomicU64 = AtomicU64::new(0);
+
+/// Whether `revision` is newer than every one claimed so far.
+fn claim(announced: &AtomicU64, revision: u64) -> bool {
+    announced.fetch_max(revision, Ordering::AcqRel) < revision
+}
+
+/// The outcome toast of `ProfileBackupDialogs`, once per outcome.
+fn announce(outcome: &Outcome, cx: &mut App) {
+    if !claim(&ANNOUNCED, outcome.revision) {
+        return;
+    }
+    if outcome.succeeded {
+        let title = t("profile_backup.backup_saved", cx);
+        toast(ToastKind::Success, title, cx);
+    } else {
+        let key = profile_backup_error_key(outcome.error_code.as_deref().unwrap_or(""));
+        toast(ToastKind::Error, t(key, cx), cx);
+    }
+}
+
+/// For the session to call on every `profileBackupStatus` event, so a backup
+/// that ends with the dialog closed is announced too.
+pub(crate) fn on_status_event(payload: &Value, cx: &mut App) {
+    if let Some(outcome) = Status::parse(payload).outcome {
+        announce(&outcome, cx);
+    }
+}
+
 fn status_value(h: &crate::settings::advanced_ops::Host) -> Value {
     serde_json::to_value(h.profile_backup().current_status()).unwrap_or(Value::Null)
 }
@@ -509,15 +539,9 @@ impl ProfileBackupDialog {
         if let Some(outcome) = next.outcome.clone() {
             if outcome.revision > self.notified_revision {
                 self.notified_revision = outcome.revision;
-                if outcome.succeeded {
-                    let title = t("profile_backup.backup_saved", cx);
-                    toast(ToastKind::Success, title, cx);
-                    if outcome.kind == "auto" {
-                        self.reload_settings(window, cx);
-                    }
-                } else {
-                    let key = profile_backup_error_key(outcome.error_code.as_deref().unwrap_or(""));
-                    toast(ToastKind::Error, t(key, cx), cx);
+                announce(&outcome, cx);
+                if outcome.succeeded && outcome.kind == "auto" {
+                    self.reload_settings(window, cx);
                 }
             }
         }
@@ -2069,6 +2093,15 @@ mod tests {
     use super::*;
     use chrono::NaiveDate;
     use std::path::Path;
+
+    #[test]
+    fn an_outcome_is_claimed_once() {
+        let announced = AtomicU64::new(0);
+        assert!(claim(&announced, 2));
+        assert!(!claim(&announced, 2));
+        assert!(!claim(&announced, 1));
+        assert!(claim(&announced, 3));
+    }
 
     #[test]
     fn error_codes_map_to_their_message_keys() {

@@ -4,7 +4,7 @@
 //! The shell draws [`overlay`] once per frame, last but for the dialogs
 //! and toasts. The overlay is a view that follows the runtime's lock state
 //! itself (a short poll of the runtime's snapshot, which also picks up the
-//! settings' and the side panel's request to open the setup dialog), so it
+//! side panel's and the tray's request to set up and engage the lock), so it
 //! needs nothing from the shell but that one call.
 
 mod actions;
@@ -263,6 +263,15 @@ impl Render for PrivacyLockHost {
         .with_priority(10_000)
         .into_any_element()
     }
+}
+
+/// Settings' Set / Change button: the lock code dialog without engaging the
+/// lock afterwards (`openPrivacyLockDialog()`).
+pub fn open_code_dialog(cx: &mut App) {
+    let Some(host) = cx.try_global::<HostGlobal>().map(|g| g.0.clone()) else {
+        return;
+    };
+    host.update(cx, |host, cx| host.open_setup(false, cx));
 }
 
 /// The harness's backend-free session: `user_id`'s lock state is unlocked

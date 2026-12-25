@@ -45,7 +45,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Mutex;
 
-use gpui::{div, prelude::*, AnyElement, App, Context, Entity, Subscription, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, Entity, EntityId, Subscription, Window};
 use serde_json::{json, Value};
 use vrcx_0_contracts::browse_history::BrowseHistoryEntityKind;
 use vrcx_0_contracts::feed::WorldFriendVisitsOutput;
@@ -104,17 +104,24 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
         && super::host::is_open(DIALOG_ID, cx)
         && cx
             .try_global::<ActiveWorld>()
-            .is_some_and(|active| active.0 == id)
+            .is_some_and(|active| active.id == id)
     {
         super::host::raise(DIALOG_ID, window, cx);
         return;
     }
     let seed = seed.filter(Value::is_object);
-    let active = id.clone();
+    let active_id = id.clone();
     let view = cx.new(|cx| {
         let mut dialog = WorldDialog::new(id, target, session, cx);
         dialog.world = seed.clone();
         dialog.seed = seed;
+        // The star shows before the load ends, and if it fails over a seed.
+        actions::sync_favorite_menu(
+            &dialog.favorite,
+            &dialog.profile_id,
+            dialog.world.as_ref(),
+            cx,
+        );
         dialog
     });
     {
@@ -136,6 +143,10 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
             cx,
         );
     }
+    let active = ActiveWorld {
+        id: active_id,
+        view: view.entity_id(),
+    };
     super::host::open(
         DIALOG_ID,
         view,
@@ -146,13 +157,24 @@ pub fn open_seeded(target: WorldTarget, seed: Option<Value>, window: &mut Window
         window,
         cx,
     );
-    cx.set_global(ActiveWorld(active));
+    cx.set_global(active);
 }
 
-/// The target of the world dialog opened last.
-struct ActiveWorld(String);
+/// The world dialog opened last: its target and its view.
+struct ActiveWorld {
+    id: String,
+    view: EntityId,
+}
 
 impl gpui::Global for ActiveWorld {}
+
+/// Whether `view` is still the open world dialog (covered or not).
+fn is_current(view: EntityId, cx: &App) -> bool {
+    super::host::is_open(DIALOG_ID, cx)
+        && cx
+            .try_global::<ActiveWorld>()
+            .is_some_and(|active| active.view == view)
+}
 
 // ------------------------------------------------------------ Helpers
 
@@ -261,6 +283,8 @@ pub struct WorldDialog {
     pub(super) tab: String,
     /// `actionStatus`: `idle` or the running action.
     pub(super) action_status: String,
+    /// The new instance form's lists are loading.
+    pub(super) new_instance_loading: bool,
     /// The instance records fetched per location (`useWorldDialogInstanceData`).
     pub(super) details: HashMap<String, Value>,
     requested: HashSet<String>,
@@ -349,6 +373,7 @@ impl WorldDialog {
             rating_busy: false,
             tab,
             action_status: "idle".into(),
+            new_instance_loading: false,
             details: HashMap::new(),
             requested: HashSet::new(),
             filter: Filter::default(),

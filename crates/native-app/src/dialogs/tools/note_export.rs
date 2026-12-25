@@ -11,10 +11,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, relative, AnyElement, App, AsyncApp, Context, Entity, FontWeight,
-    SharedString, Subscription, Window,
+    div, list, prelude::*, relative, AnyElement, App, AsyncApp, Context, Entity, FontWeight,
+    ListAlignment, ListState, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, Textarea, TextareaState};
+use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use serde_json::json;
 use vrcx_0_application::social::{
     NoteExportItemState, NoteExportItemStatus, NoteExportStartInput, NoteExportState,
@@ -28,6 +29,7 @@ use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::hint_tooltip;
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::super::chrome::width_3xl;
@@ -45,6 +47,8 @@ const DIALOG: &str = "tool-note-export";
 const NOTE_CHAR_LIMIT: usize = 256;
 const NOTE_CHAR_WARN: usize = 230;
 const LIMITATION_KEYS: [u32; 6] = [3, 4, 5, 6, 7, 8];
+/// More rows than this always overflow the dialog, so they are virtualized.
+const VIRTUAL_ROWS: usize = 30;
 /// How often a running export is read.
 const POLL: Duration = Duration::from_millis(500);
 
@@ -59,6 +63,29 @@ pub fn truncate_export_memo(value: &str) -> String {
         .chars()
         .take(NOTE_CHAR_LIMIT)
         .collect()
+}
+
+/// The memo and caret after a change to a memo that was `previous`, with the
+/// caret at byte `cursor` of `raw`. Over the limit, what was just typed or
+/// pasted is dropped (`maxLength`), then the end.
+fn fit_memo(previous: &str, raw: &str, cursor: usize) -> (String, usize) {
+    let text = normalize_export_memo(raw);
+    let length = text.chars().count();
+    let excess = length.saturating_sub(NOTE_CHAR_LIMIT);
+    let typed = length.saturating_sub(previous.chars().count());
+    let before = text.get(..cursor).unwrap_or(&text);
+    let start = match excess.min(typed) {
+        0 => before.len(),
+        cut => before
+            .char_indices()
+            .rev()
+            .nth(cut - 1)
+            .map_or(0, |(ix, _)| ix),
+    };
+    let kept = format!("{}{}", &before[..start], &text[before.len()..]);
+    let clean = truncate_export_memo(&kept);
+    let caret = start.min(clean.len());
+    (clean, caret)
 }
 
 /// `memoCounterClass`: the counter's colour by length.
@@ -146,6 +173,8 @@ struct Row {
 struct NoteExportDialog {
     session: Entity<Session>,
     rows: Vec<Row>,
+    /// The scroll position of a long list of `rows`, one item per row.
+    list: ListState,
     inputs: HashMap<String, Entity<TextareaState>>,
     subscriptions: Vec<Subscription>,
     loading: bool,
@@ -165,6 +194,7 @@ pub fn open(session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let dialog = cx.new(|_| NoteExportDialog {
         session: session.clone(),
         rows: Vec::new(),
+        list: ListState::new(0, ListAlignment::Top, px(400.)),
         inputs: HashMap::new(),
         subscriptions: Vec::new(),
         loading: false,
@@ -316,20 +346,28 @@ impl NoteExportDialog {
                     if !matches!(event, InputEvent::Change) {
                         return;
                     }
-                    let raw = state.read(cx).value().to_string();
-                    let clean = truncate_export_memo(&raw);
+                    let Some(row) = d.rows.iter_mut().find(|r| r.id == id) else {
+                        return;
+                    };
+                    let (raw, cursor) = {
+                        let s = state.read(cx);
+                        (s.value().to_string(), s.cursor())
+                    };
+                    let (clean, caret) = fit_memo(&row.memo, &raw, cursor);
                     if clean != raw {
                         let value = clean.clone();
-                        state.update(cx, |s, cx| s.set_value(value, window, cx));
+                        state.update(cx, |s, cx| {
+                            s.set_value(value, window, cx);
+                            s.set_selected_range(caret..caret, cx);
+                        });
                     }
-                    if let Some(row) = d.rows.iter_mut().find(|r| r.id == id) {
-                        row.memo = clean;
-                    }
+                    row.memo = clean;
                     cx.notify();
                 },
             ));
             self.inputs.insert(row.id.clone(), state);
         }
+        self.list.reset(rows.len());
         self.rows = rows;
     }
 
@@ -371,7 +409,13 @@ impl NoteExportDialog {
                 .collect();
             self.set_rows(rows, window, cx);
         } else {
-            self.rows.retain(|r| !succeeded.contains(r.id.as_str()));
+            // From the end, so the list keeps its place.
+            for ix in (0..self.rows.len()).rev() {
+                if succeeded.contains(self.rows[ix].id.as_str()) {
+                    self.rows.remove(ix);
+                    self.list.splice(ix..ix + 1, 0);
+                }
+            }
             self.inputs.retain(|id, _| !succeeded.contains(id.as_str()));
         }
         self.progress = (status.processed, status.total);
@@ -932,6 +976,47 @@ impl Render for NoteExportDialog {
                 .text_color(p.get("muted-foreground"))
                 .child(content)
                 .into_any_element()
+        } else if rows.len() > VIRTUAL_ROWS {
+            let cards = cx.processor(|d, ix: usize, _, cx| match d.rows.get(ix) {
+                Some(row) => div()
+                    .pb(px(8.))
+                    .pr(px(12.))
+                    .child(d.row_card(row, cx))
+                    .into_any_element(),
+                None => div().into_any_element(),
+            });
+            let thumb = p.get("border");
+            let bar = Scrollbar::new(&self.list)
+                .axis(ScrollbarAxis::Vertical)
+                .id("note-export-bar")
+                .mode(ScrollbarMode::Always)
+                .viewport_from_layout()
+                .styles(move |s| {
+                    let t = move |t: gpui_component::scroll::ScrollbarThumbStyle| {
+                        t.bg(thumb).width(px(7.)).inset(px(1.)).radius(px(3.5))
+                    };
+                    s.track(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                        .track_hover(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                        .track_active(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                        .thumb(t)
+                        .thumb_hover(t)
+                        .thumb_active(t)
+                });
+            let state = self.list.clone();
+            div()
+                .id("note-export-virtual-rows")
+                .relative()
+                .h(px(list_height))
+                .overflow_hidden()
+                .child(list(state.clone(), cards).size_full())
+                .child(div().absolute().inset_0().child(bar))
+                .child(smooth_wheel(
+                    "note-export-rows-smooth",
+                    ScrollTarget::List(state),
+                    window,
+                    cx,
+                ))
+                .into_any_element()
         } else {
             let cards: Vec<AnyElement> = rows.iter().map(|row| self.row_card(row, cx)).collect();
             ScrollArea::new("note-export-rows")
@@ -978,6 +1063,19 @@ mod tests {
         let long = "x".repeat(300);
         assert_eq!(truncate_export_memo(&long).chars().count(), 256);
         assert_eq!(truncate_export_memo("a\nb"), "a b");
+    }
+
+    #[test]
+    fn a_memo_keeps_its_caret_and_drops_what_overflows() {
+        assert_eq!(fit_memo("ab", "a\nb", 2), ("a b".into(), 2));
+        let full = "x".repeat(256);
+        let typed = format!("xy{}", "x".repeat(255));
+        assert_eq!(fit_memo(&full, &typed, 2), (full.clone(), 1));
+        // A memo that was already too long is cut at its end.
+        let long = "x".repeat(300);
+        let typed = format!("y{long}");
+        let (memo, caret) = fit_memo(&long, &typed, 1);
+        assert_eq!((memo.len(), caret), (256, 0));
     }
 
     #[test]

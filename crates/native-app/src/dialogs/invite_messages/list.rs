@@ -7,6 +7,7 @@ use std::rc::Rc;
 use gpui::{div, prelude::*, App, Context, Entity, Focusable as _, Subscription, Window};
 use gpui_component::input::{InputEvent, TextareaState};
 use vrcx_0_native_kit::components::{icon, spinner, Button, ButtonSize, ButtonVariant};
+use vrcx_0_native_kit::dates::TimeUnitLabels;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::input::text_area;
 use vrcx_0_native_kit::overlay::hint_tooltip;
@@ -20,6 +21,18 @@ use super::translator::{Translator, TranslatorProps};
 use crate::entity::actions::{error_text, toast};
 use crate::entity::format::over_limit;
 use crate::session::Session;
+
+/// The time units in the app's language (`getTimeUnitLabels`).
+fn unit_labels(cx: &App) -> TimeUnitLabels {
+    let unit = |name: &str| t(&format!("common.time_units.{name}"), cx).to_string();
+    TimeUnitLabels {
+        y: unit("y"),
+        d: unit("d"),
+        h: unit("h"),
+        m: unit("m"),
+        s: unit("s"),
+    }
+}
 
 type SelectFn = Rc<dyn Fn(&InviteMessageRow, &mut Window, &mut App)>;
 type SavedFn = Rc<dyn Fn(&InviteMessageRow, &mut App)>;
@@ -112,7 +125,7 @@ impl InviteList {
     /// `beginEdit`.
     fn begin_edit(&mut self, row: &InviteMessageRow, window: &mut Window, cx: &mut Context<Self>) {
         let now = self.messages.read(cx).now_ms;
-        if !cooldown_label(row.updated_at.as_ref(), now).is_empty() {
+        if !cooldown_label(row.updated_at.as_ref(), now, &unit_labels(cx)).is_empty() {
             toast(
                 ToastKind::Warning,
                 t(
@@ -390,7 +403,7 @@ impl InviteList {
         let slot = row.slot;
         let id = slot.max(0) as usize;
         let group = gpui::SharedString::from(format!("invite-row-{slot}"));
-        let cooldown = cooldown_label(row.updated_at.as_ref(), now);
+        let cooldown = cooldown_label(row.updated_at.as_ref(), now, &unit_labels(cx));
         let selected = props.selected_slot.get() == Some(slot);
         let disabled = props.disabled.get();
         let clickable = !disabled && (props.on_select.is_some() || props.allow_edit);

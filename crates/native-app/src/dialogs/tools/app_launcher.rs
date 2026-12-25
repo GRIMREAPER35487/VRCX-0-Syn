@@ -421,7 +421,13 @@ impl AppLauncherDialog {
     /// `setEditing({ ...entry, args: entry.args ?? '' })`, with the fields
     /// showing its values.
     fn select(&mut self, entry: AppLauncherEntry, window: &mut Window, cx: &mut Context<Self>) {
-        if self.fields_for != entry.id {
+        // A draft that could not be saved (an emptied name) is dropped for the
+        // saved entry, so the fields have to show it again.
+        let unsaved = self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.id == entry.id && normalize_entry(e.clone()).name.is_empty());
+        if self.fields_for != entry.id || unsaved {
             self.fields_for = entry.id.clone();
             let (name, args, delay) = (
                 entry.name.clone(),

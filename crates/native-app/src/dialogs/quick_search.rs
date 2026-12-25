@@ -1,9 +1,10 @@
 //! `QuickSearchDialog` (`src/components/sidebar/QuickSearchDialog.tsx`) with
 //! `QuickSearchProvider` (`components/layout/QuickSearchProvider.tsx`): the
 //! Ctrl+K palette. With no query it lists recently opened results and what
-//! can be searched; with one it lists direct access, pages, friends, own and
-//! favorite avatars and worlds, own and joined groups (`appQuickSearchQuery`,
-//! local rows first, then the remote ones). Choosing a result opens it.
+//! can be searched; with one it lists direct access, pages and tools,
+//! friends, own and favorite avatars and worlds, own and joined groups
+//! (`appQuickSearchQuery`, local rows first, then the remote ones) and
+//! settings. Choosing a result opens it.
 //!
 //! It opens on the app's dialog stack ([`super::host`]) as a popover dialog.
 
@@ -30,8 +31,10 @@ use vrcx_0_native_kit::theme::{radius_sm, text, theme};
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::user::{hex, image_url};
 use crate::entity::AppSession;
-use crate::nav::MenuItem;
+use crate::nav;
 use crate::session::Session;
+use crate::settings::manifest;
+use crate::tools::defs::TOOLS;
 
 const DIALOG_ID: &str = "quick-search";
 /// `sm:max-w-2xl`.
@@ -42,6 +45,10 @@ const NAV_RESULT_LIMIT: usize = 6;
 const USER_QUERY_MIN_LENGTH: usize = 1;
 /// `HISTORY_LIMIT`.
 const HISTORY_LIMIT: usize = 5;
+/// `SETTINGS_QUERY_MIN_LENGTH`.
+const SETTINGS_QUERY_MIN_LENGTH: usize = 2;
+/// `SETTINGS_RESULT_LIMIT`.
+const SETTINGS_RESULT_LIMIT: usize = 5;
 /// `useQuickSearchResults`'s debounce.
 const SEARCH_DELAY: Duration = Duration::from_millis(250);
 
@@ -297,6 +304,7 @@ enum RowKind {
     Direct(String),
     Nav(NavCommand),
     Entity(Entry),
+    Setting(manifest::Entry),
 }
 
 #[derive(Clone)]
@@ -309,6 +317,78 @@ impl Row {
     fn selectable(&self) -> bool {
         !matches!(self.kind, RowKind::Hint(..))
     }
+
+    /// What the row is, to find it again in a rebuilt list.
+    fn key(&self) -> (SharedString, String) {
+        let id = match &self.kind {
+            RowKind::Hint(icon, ..) => icon.to_string(),
+            RowKind::Clipboard(_) => "clipboard".to_string(),
+            RowKind::Direct(_) => "direct".to_string(),
+            RowKind::Nav(command) => command.key.clone(),
+            RowKind::Entity(entry) => format!("{}:{}", kind_name(entry.kind), entry.id),
+            RowKind::Setting(setting) => setting.id.to_string(),
+        };
+        (self.heading.clone(), id)
+    }
+}
+
+/// The row to highlight: the one the user chose while it is still listed,
+/// else the first that can be picked.
+fn selection(rows: &[Row], chosen: Option<&(SharedString, String)>) -> usize {
+    chosen
+        .and_then(|key| rows.iter().position(|r| r.key() == *key))
+        .or_else(|| rows.iter().position(Row::selectable))
+        .unwrap_or(0)
+}
+
+/// `useNavCommands`: every page (in the menu or not) and every tool whose
+/// label, description or key holds the query.
+fn nav_commands(
+    query: &str,
+    stored_dashboards: &str,
+    translate: impl Fn(&str) -> String,
+) -> Vec<NavCommand> {
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let pages = nav::all_definitions(stored_dashboards)
+        .into_iter()
+        .filter(|d| !nav::is_tool_key(&d.key))
+        .map(|d| {
+            let label = if d.custom_label {
+                d.label
+            } else {
+                translate(&d.label)
+            };
+            let keywords = format!("{label} {}", d.key);
+            let command = NavCommand {
+                key: d.key,
+                icon: nav::kebab(&d.icon),
+                label,
+            };
+            (keywords, command)
+        });
+    let tools = TOOLS.iter().map(|tool| {
+        let label = translate(tool.title_key);
+        let keywords = format!(
+            "{label} {} {} {}",
+            translate(tool.description_key),
+            tool.key,
+            tool.category.key()
+        );
+        let command = NavCommand {
+            key: format!("tool-{}", tool.key),
+            icon: nav::kebab(tool.nav_icon),
+            label,
+        };
+        (keywords, command)
+    });
+    pages
+        .chain(tools)
+        .filter(|(keywords, _)| keywords.to_lowercase().contains(query))
+        .map(|(_, command)| command)
+        .take(NAV_RESULT_LIMIT)
+        .collect()
 }
 
 #[derive(Default)]
@@ -356,6 +436,10 @@ struct QuickSearch {
     request: u64,
     rows: Vec<Row>,
     selected: usize,
+    /// The user moved the highlight since the query last changed.
+    picked: bool,
+    /// The query `rows` were built for.
+    built_query: String,
     scroll: ScrollHandle,
     scroll_to_selected: bool,
     focused: bool,
@@ -394,6 +478,8 @@ impl QuickSearch {
             request: 0,
             rows: Vec::new(),
             selected: 0,
+            picked: false,
+            built_query: String::new(),
             scroll: ScrollHandle::new(),
             scroll_to_selected: false,
             focused: false,
@@ -486,36 +572,15 @@ impl QuickSearch {
         .detach();
     }
 
-    /// `useNavCommands`: the pages whose label or key holds the query.
-    fn nav_commands(&self, query: &str, cx: &App) -> Vec<NavCommand> {
-        if query.is_empty() {
-            return Vec::new();
-        }
-        let s = self.session.read(cx);
-        let entries = s.nav.iter().flat_map(|item| match item {
-            MenuItem::Entry(e) => std::slice::from_ref(e).iter(),
-            MenuItem::Folder { children, .. } => children.iter(),
-        });
-        entries
-            .filter_map(|e| {
-                let label = if e.custom_label {
-                    e.label.clone()
-                } else {
-                    t(&e.label, cx).to_string()
-                };
-                let keywords = format!("{label} {}", e.key).to_lowercase();
-                keywords.contains(query).then(|| NavCommand {
-                    key: e.key.clone(),
-                    icon: e.icon.clone(),
-                    label,
-                })
-            })
-            .take(NAV_RESULT_LIMIT)
-            .collect()
-    }
-
     /// The flat list the dialog shows, as `QuickSearchDialog` orders it.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
+        // The slower results keep the row the user moved to.
+        self.picked &= self.built_query == self.query;
+        let chosen = self
+            .picked
+            .then(|| self.rows.get(self.selected).map(Row::key))
+            .flatten();
+        self.built_query = self.query.clone();
         let query = normalize(&self.query);
         let direct_input = self.query.trim().to_string();
         let mut rows: Vec<Row> = Vec::new();
@@ -586,12 +651,11 @@ impl QuickSearch {
             if can_direct {
                 group(direct_header, vec![RowKind::Direct(direct_input)]);
             }
+            let dashboards = &self.session.read(cx).dashboards_raw;
+            let commands = nav_commands(&query, dashboards, |key| t(key, cx).to_string());
             group(
                 t("side_panel.search_pages_and_tools", cx),
-                self.nav_commands(&query, cx)
-                    .into_iter()
-                    .map(RowKind::Nav)
-                    .collect(),
+                commands.into_iter().map(RowKind::Nav).collect(),
             );
             let f = &self.found;
             let lists: [(&str, &Vec<Entry>); 7] = [
@@ -609,9 +673,19 @@ impl QuickSearch {
                     items.iter().cloned().map(RowKind::Entity).collect(),
                 );
             }
+            if query.chars().count() >= SETTINGS_QUERY_MIN_LENGTH {
+                group(
+                    t("view.settings.header", cx),
+                    manifest::search(&self.query, cx)
+                        .into_iter()
+                        .take(SETTINGS_RESULT_LIMIT)
+                        .map(RowKind::Setting)
+                        .collect(),
+                );
+            }
         }
         self.rows = rows;
-        self.selected = self.rows.iter().position(Row::selectable).unwrap_or(0);
+        self.selected = selection(&self.rows, chosen.as_ref());
         self.scroll_to_selected = true;
         cx.notify();
     }
@@ -625,6 +699,7 @@ impl QuickSearch {
                 .find(|&i| self.rows[i].selectable())
         };
         if let Some(i) = next {
+            self.picked = true;
             self.selected = i;
             self.scroll_to_selected = true;
             cx.notify();
@@ -656,6 +731,16 @@ fn choose(this: &Entity<QuickSearch>, row: usize, window: &mut Window, cx: &mut 
         RowKind::Nav(command) => {
             super::host::close(DIALOG_ID, window, cx);
             navigate(&command.key, cx);
+        }
+        RowKind::Setting(setting) => {
+            super::host::close(DIALOG_ID, window, cx);
+            // `navigate(getSettingDeepLinkPath(entry.id))`.
+            crate::route_params::navigate_with(
+                "settings",
+                &[("tab", setting.tab), ("setting", setting.id)],
+                window,
+                cx,
+            );
         }
         RowKind::Entity(entry) => {
             super::host::close(DIALOG_ID, window, cx);
@@ -935,6 +1020,21 @@ impl QuickSearch {
                 };
                 (lead, content, None)
             }
+            RowKind::Setting(setting) => {
+                let place: Vec<String> = [
+                    manifest::tab_label_key(setting.tab),
+                    manifest::card(setting.card_id).map(|c| c.title_key),
+                ]
+                .into_iter()
+                .flatten()
+                .map(|key| t(key, cx).to_string())
+                .collect();
+                (
+                    row_icon("settings", 16., p).into_any_element(),
+                    two_line(t(setting.label_key, cx), place.join(" · ").into()),
+                    None,
+                )
+            }
         };
 
         let click = this.clone();
@@ -957,6 +1057,7 @@ impl QuickSearch {
                     .on_hover(move |hovered, _, cx| {
                         if *hovered {
                             hover.update(cx, |d, cx| {
+                                d.picked = true;
                                 if d.selected != index {
                                     d.selected = index;
                                     cx.notify();
@@ -1013,11 +1114,13 @@ pub(super) fn close(window: &mut Window, cx: &mut App) {
 /// (`setSearch({ open: true, query: value, retryInput: value })`). Jumping
 /// to a page goes through the shell's `navigate` hook.
 pub(super) fn reopen_with_retry(text: String, window: &mut Window, cx: &mut App) {
-    let navigate: Navigate = Rc::new(|key: &str, cx: &mut App| {
+    let handle = window.window_handle();
+    let navigate: Navigate = Rc::new(move |key: &str, cx: &mut App| {
         let key = key.to_string();
-        if let Some(handle) = cx.active_window() {
+        // A row is chosen inside the window's own update: run after it.
+        cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| actions::navigate(key, window, cx));
-        }
+        });
     });
     open_with(navigate, text.clone(), text, window, cx);
 }
@@ -1043,6 +1146,33 @@ mod tests {
             matched_name: true,
             user_colour: String::new(),
         }
+    }
+
+    #[test]
+    fn pages_and_tools_are_found_whether_or_not_they_are_in_the_menu() {
+        let keys = |query| -> Vec<String> {
+            nav_commands(query, "", |k| k.to_string())
+                .into_iter()
+                .map(|c| c.key)
+                .collect()
+        };
+        assert!(keys("registry-backup").contains(&"tool-registry-backup".to_string()));
+        assert!(keys("gallery").contains(&"tool-gallery".to_string()));
+        assert!(keys("feed").contains(&"feed".to_string()));
+        assert!(keys("").is_empty());
+    }
+
+    #[test]
+    fn the_chosen_row_stays_chosen_when_rows_arrive_above_it() {
+        let row = |id: &str| Row {
+            heading: "Friends".into(),
+            kind: RowKind::Entity(entry(id, Kind::Friend)),
+        };
+        let chosen = row("usr_b").key();
+        let rows = [row("usr_a"), row("usr_c"), row("usr_b")];
+        assert_eq!(selection(&rows, Some(&chosen)), 2);
+        assert_eq!(selection(&rows[..2], Some(&chosen)), 0);
+        assert_eq!(selection(&rows, None), 0);
     }
 
     #[test]

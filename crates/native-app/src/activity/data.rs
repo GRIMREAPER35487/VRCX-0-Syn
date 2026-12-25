@@ -18,6 +18,7 @@ use super::model::{self, normalize_companion_order, normalize_range, utc_offset_
 use super::{now_ms, ActivityPage, WorldInfo};
 use crate::dialogs::instance_invite::model::profile_icon;
 use crate::entity::user::image_url;
+use crate::mutual_graph::model::EMPTY_USER_ID;
 
 /// `AVATAR_LIMIT`.
 const AVATAR_LIMIT: i64 = 10;
@@ -607,26 +608,7 @@ impl ActivityPage {
                     })
                     .await
                     .flatten();
-                let list = rows.map(|out| {
-                    let mut seen = std::collections::HashSet::new();
-                    out.rows
-                        .iter()
-                        .map(|r| r.as_value())
-                        .filter_map(|r| {
-                            let text = |k: &str| {
-                                r.get(k).and_then(Value::as_str).unwrap_or("").to_string()
-                            };
-                            let rid = text("id");
-                            (!rid.is_empty() && seen.insert(rid.clone())).then(|| {
-                                let name = match text("displayName") {
-                                    n if n.is_empty() => rid.clone(),
-                                    n => n,
-                                };
-                                (rid, name, text("iconUrl"))
-                            })
-                        })
-                        .collect::<Vec<_>>()
-                });
+                let list = rows.map(|out| mutual_faces(out.rows.iter().map(|r| r.as_value())));
                 let _ = this.update(cx, |page, cx| {
                     if page.owner != owner {
                         return;
@@ -650,6 +632,24 @@ impl ActivityPage {
     }
 }
 
+/// The id, name and picture of each mutual friend, once each. Those who do
+/// not share who they are (`mutualFriendIdsOf`) are left out.
+fn mutual_faces<'a>(rows: impl Iterator<Item = &'a Value>) -> Vec<(String, String, String)> {
+    let mut seen = std::collections::HashSet::new();
+    rows.filter_map(|r| {
+        let text = |k: &str| r.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        let id = text("id");
+        (!id.is_empty() && id != EMPTY_USER_ID && seen.insert(id.clone())).then(|| {
+            let name = match text("displayName") {
+                n if n.is_empty() => id.clone(),
+                n => n,
+            };
+            (id, name, text("iconUrl"))
+        })
+    })
+    .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -660,5 +660,17 @@ mod tests {
         assert!(!outdated(5., 5., secs(10)));
         assert!(outdated(5., 6., secs(10)));
         assert!(outdated(5., 5., secs(60)));
+    }
+
+    #[test]
+    fn hidden_mutual_friends_are_left_out() {
+        let rows = [
+            serde_json::json!({ "id": EMPTY_USER_ID }),
+            serde_json::json!({ "id": "usr_a" }),
+            serde_json::json!({ "id": "usr_a" }),
+        ];
+        let faces = mutual_faces(rows.iter());
+        assert_eq!(faces.len(), 1);
+        assert_eq!(faces[0].1, "usr_a");
     }
 }

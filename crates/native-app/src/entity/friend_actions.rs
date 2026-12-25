@@ -15,6 +15,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 
 use super::actions::{self, toast};
+use super::json::response_json;
 use super::modal::{confirm, Confirm};
 use super::recent_action::{self, Action as RecentAction};
 use crate::roster::{Kind, Place, Presence};
@@ -294,14 +295,17 @@ pub fn request_invite(
             cx.spawn(async move |cx| {
                 let result = backend
                     .call_async(move |h| async move {
-                        h.vrchat_remote()
+                        let response = h
+                            .vrchat_remote()
                             .request_invite(user_id, RequestInviteRequest { request_slot: None })
                             .await
-                            .map_err(|e| e.to_string())
+                            .map_err(|e| e.to_string())?;
+                        // A rejected request is still `Ok` here.
+                        response_json(&response, "").map(|_| ())
                     })
                     .await;
                 cx.update(|cx| match result {
-                    Some(Ok(_)) => {
+                    Some(Ok(())) => {
                         recent_action::record(
                             &recent_session,
                             &recent_user,

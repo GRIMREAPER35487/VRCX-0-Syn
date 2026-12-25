@@ -513,20 +513,24 @@ impl Render for ChangelogDialog {
                         ),
                 )
                 .child(
-                    ScrollArea::new("changelog-notes")
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(24.))
-                                .pr(px(8.))
-                                .pt(px(1.))
-                                .children(shown)
-                                .child(older),
-                        ),
+                    // Each version has its own scroll, starting at the top.
+                    ScrollArea::new(SharedString::from(format!(
+                        "changelog-notes-{}",
+                        selected.as_deref().unwrap_or_default()
+                    )))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(24.))
+                            .pr(px(8.))
+                            .pt(px(1.))
+                            .children(shown)
+                            .child(older),
+                    ),
                 )
                 .into_any_element()
         };

@@ -659,10 +659,10 @@ impl FavoriteImportPage {
         status: StatusView,
         cx: &mut Context<Self>,
     ) -> bool {
+        // A newer run's watch stays: an earlier run's poll may still wake.
         let Some(mut watch) = self
             .watch
-            .take()
-            .filter(|w| w.run_id == run_id && w.session_id == session_id)
+            .take_if(|w| w.run_id == run_id && w.session_id == session_id)
         else {
             return false;
         };

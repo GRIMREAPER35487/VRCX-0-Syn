@@ -12,6 +12,7 @@ use gpui::{
 use gpui_component::input::InputState;
 use serde_json::{json, Map, Value};
 use vrcx_0_application::social::VrchatGroupUserGroupsInput;
+use vrcx_0_host_desktop::vrchat_registry::get_group_order;
 use vrcx_0_native_kit::components::icon;
 use vrcx_0_native_kit::entity_dialog::{entity_blank, entity_dialog_tab_content};
 use vrcx_0_native_kit::i18n::{t, t_count};
@@ -630,6 +631,8 @@ pub(super) struct GroupsTab {
     rows: Vec<Value>,
     fallback: Vec<Value>,
     loaded: bool,
+    /// Your in-game group order; empty for anyone else.
+    order: Vec<String>,
     limits: Limits,
     generation: u64,
     /// Groups changed: a join or leave, a kick or ban, representing one.
@@ -661,6 +664,7 @@ impl GroupsTab {
             rows: Vec::new(),
             fallback: Vec::new(),
             loaded: false,
+            order: Vec::new(),
             limits: Limits::default(),
             generation: 0,
             groups_seen: Seen::new(Topic::Groups),
@@ -714,7 +718,16 @@ impl GroupsTab {
         self.status = Status::Running;
         cx.notify();
         let user_id = self.user_id.clone();
+        let order_of = self.is_me.then(|| user_id.clone());
         cx.spawn(async move |this, cx| {
+            // A read that fails keeps the order shown.
+            let order = match order_of {
+                Some(id) => backend
+                    .call(move |_| get_group_order(&id).ok())
+                    .await
+                    .flatten(),
+                None => None,
+            };
             let result = backend
                 .call_async(move |h| async move {
                     let response = h
@@ -734,6 +747,9 @@ impl GroupsTab {
             let _ = this.update(cx, |tab, cx| {
                 if tab.generation != generation {
                     return;
+                }
+                if let Some(order) = order {
+                    tab.order = order;
                 }
                 match result {
                     Ok(rows) => {
@@ -823,14 +839,13 @@ impl Render for GroupsTab {
             )
         };
         let profile_groups: Vec<Value> = raw.iter().map(normalize_row).collect();
-        // `effectiveGroupSort`; the in-game order is not tracked natively,
-        // so it sorts by name as with an empty order.
+        // `effectiveGroupSort`: the in-game order is only yours.
         let sort = if !self.is_me && self.sort == 2 {
             0
         } else {
             self.sort
         };
-        let sorted = sort_rows(&profile_groups, sort, &[]);
+        let sorted = sort_rows(&profile_groups, sort, &self.order);
         let filtered = filter_rows(&sorted, &self.query);
         let searching = !self.query.trim().is_empty();
         let endpoint = self.session.read(cx).endpoint.clone();
@@ -1006,15 +1021,20 @@ impl GroupsTab {
 
 /// `UserDialogGroupsTab` for the dialog's user.
 pub(super) fn groups_tab(
-    d: &UserDialog,
+    d: &mut UserDialog,
     window: &mut Window,
     cx: &mut Context<UserDialog>,
 ) -> AnyElement {
-    let (session, user_id, is_me) = (d.session.clone(), d.user_id.clone(), d.is_current_user(cx));
-    let key = ElementId::Name(format!("user-dialog-groups-state:{user_id}").into());
-    let tab = window.use_keyed_state(key, cx, |window, cx| {
-        GroupsTab::new(session, user_id, is_me, window, cx)
-    });
+    let tab = match d.tab_views.groups.clone() {
+        Some(tab) => tab,
+        None => {
+            let (session, user_id, is_me) =
+                (d.session.clone(), d.user_id.clone(), d.is_current_user(cx));
+            let tab = cx.new(|cx| GroupsTab::new(session, user_id, is_me, window, cx));
+            d.tab_views.groups = Some(tab.clone());
+            tab
+        }
+    };
     // `profile` stands in until the first load lands.
     let profile = d.profile.clone().unwrap_or(Value::Null);
     tab.update(cx, |tab, cx| {
@@ -1026,4 +1046,24 @@ pub(super) fn groups_tab(
         }
     });
     tab.into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_game_sort_follows_the_stored_order_then_names() {
+        let rows = vec![
+            json!({ "groupId": "grp_a", "name": "Alpha" }),
+            json!({ "groupId": "grp_b", "name": "Beta" }),
+            json!({ "groupId": "grp_c", "name": "Cat" }),
+        ];
+        let order = ["grp_c".to_string(), "grp_b".to_string()];
+        let ids: Vec<String> = sort_rows(&rows, 2, &order)
+            .iter()
+            .map(group_id_for_row)
+            .collect();
+        assert_eq!(ids, ["grp_c", "grp_b", "grp_a"]);
+    }
 }

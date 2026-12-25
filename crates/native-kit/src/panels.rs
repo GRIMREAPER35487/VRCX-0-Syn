@@ -19,7 +19,7 @@ use gpui::{
     ScrollHandle, SharedString, StyleRefinement, Subscription, Task, Transformation, Window,
 };
 use gpui_base::{DialogHandle, MotionReveal};
-use gpui_component::input::{InputEvent, InputState};
+use gpui_component::input::{IndentInline, InputEvent, InputState, OutdentInline};
 
 use crate::components::{
     focus_for, icon, spinner_sized, tab_stop, tab_stop_with, text_sm, text_xs, tracked, Activate,
@@ -663,7 +663,17 @@ impl ResizableState {
     /// `delta`, a share of the group, from `start`.
     fn resize(&mut self, handle: usize, start: &[f32], delta: f32) {
         let (a, b) = (start[handle], start[handle + 1]);
-        let d = delta.clamp(self.min - a, b - self.min);
+        // More panels than the minimum has room for (11 rows of 10%): half
+        // an even share instead, so the handles still move.
+        let n = start.len() as f32;
+        let min = if self.min * n >= 1. {
+            0.5 / n
+        } else {
+            self.min
+        };
+        // A pair already under the minimum (rounding, a saved layout) stays
+        // put on that side; the range always holds 0.
+        let d = delta.clamp((min - a).min(0.), (b - min).max(0.));
         self.sizes = start.to_vec();
         self.sizes[handle] = a + d;
         self.sizes[handle + 1] = b - d;
@@ -1108,6 +1118,7 @@ struct ToastItem {
     opacity: Tween,
     content: Tween,
     action: Option<(SharedString, ToastAction)>,
+    keep_open_on_action: bool,
     close_button: bool,
     /// The swipe offset (right and down positive).
     dx: Tween,
@@ -1130,6 +1141,7 @@ pub struct ToastOptions {
     spinner: bool,
     timeout: Option<Duration>,
     action: Option<(SharedString, ToastAction)>,
+    keep_open_on_action: bool,
     close_button: bool,
 }
 
@@ -1146,6 +1158,7 @@ impl ToastOptions {
             spinner: false,
             timeout: (kind != ToastKind::Loading).then_some(TOAST_TIMEOUT),
             action: None,
+            keep_open_on_action: false,
             close_button: false,
         }
     }
@@ -1180,13 +1193,21 @@ impl ToastOptions {
         self.timeout = timeout;
         self
     }
-    /// `actionProps`: an `xs` button; the toast closes after `f` runs.
+    /// `actionProps`: an `xs` button; the toast closes after `f` runs, unless
+    /// [`keep_open_on_action`](Self::keep_open_on_action).
     pub fn action(
         mut self,
         label: impl Into<SharedString>,
         f: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.action = Some((label.into(), Rc::new(f)));
+        self
+    }
+    /// The web's `event.preventDefault()` in the action: the toast stays, for
+    /// an action that only asks first (cancelling keeps the offer). Close it
+    /// by its key once the work is done.
+    pub fn keep_open_on_action(mut self) -> Self {
+        self.keep_open_on_action = true;
         self
     }
     /// `data.closeButton`: a ghost `icon-xs` X.
@@ -1330,6 +1351,7 @@ impl Toaster {
             progress: options.progress,
             spinner: options.spinner,
             action: options.action,
+            keep_open_on_action: options.keep_open_on_action,
             close_button: options.close_button,
             dx: Tween::new(0., TOAST_MOVE, EASE_TOAST),
             dy: Tween::new(0., TOAST_MOVE, EASE_TOAST),
@@ -1373,6 +1395,7 @@ impl Toaster {
         t.progress = options.progress;
         t.spinner = options.spinner;
         t.action = options.action;
+        t.keep_open_on_action = options.keep_open_on_action;
         t.close_button = options.close_button;
         t.left = options.timeout;
         if t.key.is_none() {
@@ -1821,12 +1844,15 @@ impl RenderOnce for Toasts {
                     )
                     .children(item.action.clone().map(|(label, f)| {
                         let toaster = self.toaster.clone();
+                        let keep = item.keep_open_on_action;
                         swipe_ignored(
                             Button::new(("toast-action", id), label)
                                 .size(ButtonSize::Xs)
                                 .on_click(move |_, window, cx| {
                                     f(window, cx);
-                                    toaster.update(cx, |s, cx| s.dismiss(id, cx));
+                                    if !keep {
+                                        toaster.update(cx, |s, cx| s.dismiss(id, cx));
+                                    }
                                 }),
                         )
                     }))
@@ -2758,10 +2784,23 @@ impl RenderOnce for Combobox {
             )
         });
         let keys = self.state.clone();
+        let (tab, back_tab) = (self.state.clone(), self.state.clone());
         div()
             .id(self.id)
             .relative()
             .w(px(self.width))
+            // Tabbing away closes the list. Tab is a key binding, so no key
+            // listener hears it; the input's action passes here first.
+            .capture_action(move |_: &IndentInline, window, cx| {
+                if tab.read(cx).open {
+                    tab.update(cx, |s, cx| s.dismiss(window, cx));
+                }
+            })
+            .capture_action(move |_: &OutdentInline, window, cx| {
+                if back_tab.read(cx).open {
+                    back_tab.update(cx, |s, cx| s.dismiss(window, cx));
+                }
+            })
             .capture_key_down(move |ev: &KeyDownEvent, window, cx| {
                 match ev.keystroke.key.as_str() {
                     "down" | "up" => {
@@ -2792,11 +2831,6 @@ impl RenderOnce for Combobox {
                     "escape" if keys.read(cx).open => {
                         keys.update(cx, |s, cx| s.dismiss(window, cx));
                     }
-                    // Tabbing away closes the list; the key moves on.
-                    "tab" if keys.read(cx).open => {
-                        keys.update(cx, |s, cx| s.dismiss(window, cx));
-                        return;
-                    }
                     _ => return,
                 }
                 cx.stop_propagation();
@@ -2819,6 +2853,23 @@ impl RenderOnce for Combobox {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_resize_stops_at_the_minimum_and_never_panics() {
+        let mut s = ResizableState::new(vec![1., 1.]).min_size(10.);
+        s.resize(0, &[0.5, 0.5], -1.);
+        let sizes = s.sizes();
+        assert!((sizes[0] - 10.).abs() < 0.01 && (sizes[1] - 90.).abs() < 0.01);
+        // 11 rows of at least 10% do not fit.
+        let mut s = ResizableState::new(vec![1.; 11]).min_size(10.);
+        let start = s.sizes.clone();
+        s.resize(0, &start, 0.02);
+        assert!(s.sizes[0] > start[0] && s.sizes[1] < start[1]);
+        // Both neighbours under the minimum.
+        let mut s = ResizableState::new(vec![1., 1.]).min_size(10.);
+        s.resize(0, &[0.09, 0.09], 0.5);
+        assert_eq!(s.sizes, vec![0.09, 0.09]);
+    }
 
     #[test]
     fn toast_position_defaults_to_top_center() {

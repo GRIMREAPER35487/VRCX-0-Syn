@@ -39,8 +39,8 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use self::helpers::{
     build_matcher, entry_key, entry_to_text, merge_categories, merge_entries, newest_page_start,
     normalize_prefs, older_offset_after, older_page, prefs_json, tail_plan, toggle_category,
-    toggle_level, Prefs, TailPlan, FOLLOW_INTERVAL_MS, LOG_ROW_HEIGHT, PAGE_LIMIT, PREFS_KEY,
-    SEARCH_DEBOUNCE_MS, TAIL_LIMIT,
+    toggle_level, top_entry, Prefs, TailPlan, FOLLOW_INTERVAL_MS, LOG_ROW_HEIGHT, PAGE_LIMIT,
+    PREFS_KEY, SEARCH_DEBOUNCE_MS, TAIL_LIMIT,
 };
 use crate::entity::actions;
 use crate::revisions::{ConfigSeen, Visit};
@@ -431,8 +431,9 @@ impl VrchatLogPage {
             Ok(Some(read)) => read,
             Ok(None) => {
                 // Nothing older.
+                let anchor = self.anchor();
                 self.older_offset = None;
-                self.rebuild_list(None);
+                self.rebuild_list(anchor);
                 return;
             }
             Err(_) => {
@@ -496,10 +497,8 @@ impl VrchatLogPage {
     /// The top visible entry and how far into it the view is.
     fn anchor(&self) -> Anchor {
         let top = self.list.logical_scroll_top();
-        let ix = top.item_ix.checked_sub(self.older_shift())?;
-        self.entries
-            .get(ix)
-            .map(|e| (entry_key(e), top.offset_in_item))
+        let (ix, offset) = top_entry(top.item_ix, top.offset_in_item, self.older_shift());
+        self.entries.get(ix).map(|e| (entry_key(e), offset))
     }
 
     /// Lays the list out again for the current rows: at the end while

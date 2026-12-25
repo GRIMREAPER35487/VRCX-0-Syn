@@ -624,6 +624,8 @@ impl Pane {
 pub struct FeedColumns {
     session: Entity<Session>,
     active: bool,
+    /// A route asked for the table: shown instead, the saved mode kept.
+    table_for_visit: bool,
     /// The user changed the mode before the saved one was read.
     touched: bool,
     read_started: bool,
@@ -681,6 +683,7 @@ impl FeedColumns {
         let mut columns = Self {
             session,
             active: false,
+            table_for_visit: false,
             touched: false,
             read_started: false,
             ready: false,
@@ -704,8 +707,19 @@ impl FeedColumns {
         columns
     }
 
+    /// Whether the columns are the view shown.
     pub fn active(&self) -> bool {
-        self.active
+        self.active && !self.table_for_visit
+    }
+
+    /// Shows the table without saving `feedViewMode` (a route to a user's
+    /// feed), or goes back to the saved view.
+    pub(super) fn show_table_for_visit(&mut self, table: bool, cx: &mut Context<Self>) {
+        if self.table_for_visit != table {
+            self.table_for_visit = table;
+            self.on_session(cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn columns(&self) -> &[Column] {
@@ -722,7 +736,13 @@ impl FeedColumns {
 
     /// `FeedViewModeToggle`'s `onValueChange`: stored as `feedViewMode`.
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        // A choice in the toggle ends a route's table view.
+        let was_forced = std::mem::take(&mut self.table_for_visit);
         if self.active == active {
+            if was_forced {
+                self.on_session(cx);
+                cx.notify();
+            }
             return;
         }
         self.active = active;

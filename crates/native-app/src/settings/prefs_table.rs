@@ -303,17 +303,17 @@ pub const PREFS: &[PrefDef] = &[
         default: PrefDefault::Bool(false),
     },
     PrefDef {
-        key: "notificationTts",
+        key: "notificationTTS",
         config: "notificationTTS",
         default: PrefDefault::Str("Never"),
     },
     PrefDef {
-        key: "notificationTtsVoiceNative",
+        key: "notificationTTSVoiceNative",
         config: "notificationTTSVoiceNative",
         default: PrefDefault::Str(""),
     },
     PrefDef {
-        key: "notificationTtsVolume",
+        key: "notificationTTSVolume",
         config: "notificationTTSVolume",
         default: PrefDefault::Int(100),
     },
@@ -433,7 +433,7 @@ pub const PREFS: &[PrefDef] = &[
         default: PrefDefault::Bool(false),
     },
     PrefDef {
-        key: "relaunchVrchatAfterCrash",
+        key: "relaunchVRChatAfterCrash",
         config: "relaunchVRChatAfterCrash",
         default: PrefDefault::Bool(false),
     },
@@ -448,7 +448,7 @@ pub const PREFS: &[PrefDef] = &[
         default: PrefDefault::Bool(false),
     },
     PrefDef {
-        key: "autoSweepVrchatCache",
+        key: "autoSweepVRChatCache",
         config: "autoSweepVRChatCache",
         default: PrefDefault::Bool(false),
     },
@@ -533,12 +533,12 @@ pub const PREFS: &[PrefDef] = &[
         default: PrefDefault::Bool(false),
     },
     PrefDef {
-        key: "youtubeApi",
+        key: "youtubeAPI",
         config: "youtubeAPI",
         default: PrefDefault::Bool(false),
     },
     PrefDef {
-        key: "translationApi",
+        key: "translationAPI",
         config: "translationAPI",
         default: PrefDefault::Bool(false),
     },
@@ -553,17 +553,17 @@ pub const PREFS: &[PrefDef] = &[
         default: PrefDefault::Str(""),
     },
     PrefDef {
-        key: "translationApiModel",
+        key: "translationAPIModel",
         config: "translationAPIModel",
         default: PrefDefault::Str(""),
     },
     PrefDef {
-        key: "translationApiPrompt",
+        key: "translationAPIPrompt",
         config: "translationAPIPrompt",
         default: PrefDefault::Str(""),
     },
     PrefDef {
-        key: "translationApiReasoningEffort",
+        key: "translationAPIReasoningEffort",
         config: "translationAPIReasoningEffort",
         default: PrefDefault::Str(""),
     },
@@ -679,7 +679,7 @@ pub const PREFS: &[PrefDef] = &[
         default: PrefDefault::Str("relative"),
     },
     PrefDef {
-        key: "notificationTtsNameMode",
+        key: "notificationTTSNameMode",
         config: "notificationTTSNameMode",
         default: PrefDefault::Str("username"),
     },
@@ -724,7 +724,7 @@ pub const PREFS: &[PrefDef] = &[
         default: PrefDefault::Str("generic"),
     },
     PrefDef {
-        key: "translationApiType",
+        key: "translationAPIType",
         config: "translationAPIType",
         default: PrefDefault::Str("google"),
     },

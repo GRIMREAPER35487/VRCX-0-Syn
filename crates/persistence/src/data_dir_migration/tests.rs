@@ -454,6 +454,13 @@ fn cleanup_removes_only_manifest_entries_and_preserves_control_and_unknown_files
     ));
     fs::create_dir(&replaced)?;
     fs::write(replaced.join("old.db"), b"replaced")?;
+    // A copy kept when the old folder was itself the target of a move.
+    let earlier = old.join(format!(
+        "{DATA_DIR_MIGRATION_REPLACED_PREFIX}20260101-000000"
+    ));
+    fs::create_dir(&earlier)?;
+    fs::write(earlier.join("VRCX-0.sqlite3"), b"earlier")?;
+    assert_eq!(cleanup_manifest_size(&old)?, 2 + 6 + 5);
     let pending = DataDirCleanupPending {
         old_dir: old.to_string_lossy().into_owned(),
         bytes: 0,
@@ -467,11 +474,12 @@ fn cleanup_removes_only_manifest_entries_and_preserves_control_and_unknown_files
     let report = cleanup_migrated_data(&old, &current, &pending)?;
 
     assert!(report.skipped.is_empty());
-    assert_eq!(report.freed_bytes, 2 + 6 + 5 + 8);
+    assert_eq!(report.freed_bytes, 2 + 6 + 5);
     assert!(!old.join("VRCX-0.sqlite3").exists());
     assert!(!old.join("VRCX-0.json").exists());
     assert!(!old.join("ScreenshotThumbs").exists());
-    assert!(!replaced.exists());
+    assert_eq!(fs::read(replaced.join("old.db"))?, b"replaced");
+    assert_eq!(fs::read(earlier.join("VRCX-0.sqlite3"))?, b"earlier");
     assert_eq!(fs::read(old.join("unknown.txt"))?, b"unknown");
     assert_eq!(fs::read(old.join("VRCX-0.data-dir.json"))?, b"pointer");
     assert!(old.join(DATA_DIR_MIGRATION_JOURNAL_FILE_NAME).exists());

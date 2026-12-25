@@ -6,7 +6,7 @@
 //! The probe is the one every action returns (the `runThenRefreshStatus`
 //! read) or the newest `feedLoggerHealth` event, a finished
 //! `feedLoggerSync` reads the history again, and a sync's toasts come from
-//! its report.
+//! that event ([`on_sync_event`]), so automatic syncs show them too.
 //! The device login QR code is shown as its verification URL: the kit has
 //! no QR encoder.
 
@@ -34,7 +34,7 @@ use vrcx_0_native_kit::theme::{text, theme};
 
 use super::super::chrome::width_2xl;
 use super::super::host;
-use crate::entity::actions::toast;
+use crate::entity::actions::{toast, EntityActions};
 use crate::entity::modal::Confirm;
 use crate::revisions::{self, Topic};
 use crate::session::Session;
@@ -48,6 +48,70 @@ const DEVICE_LOGIN_POLL_TICKS: u32 = 3;
 
 /// `useOfflineRecordStore().riskAcknowledged`: kept for the whole run.
 static RISK_ACKNOWLEDGED: AtomicBool = AtomicBool::new(false);
+
+/// What a `feedLoggerSync` event tells the user.
+#[derive(Debug, PartialEq)]
+enum SyncNotice {
+    Backfilled(i64),
+    Skipped(i64),
+    Failed(Option<String>),
+}
+
+fn sync_notices(event: &Value) -> Vec<SyncNotice> {
+    let count = |key: &str| event.get(key).and_then(Value::as_i64).unwrap_or(0);
+    match event.get("state").and_then(Value::as_str) {
+        Some("finished") => [
+            SyncNotice::Backfilled(count("inserted")),
+            SyncNotice::Skipped(count("skipped")),
+        ]
+        .into_iter()
+        .filter(|n| !matches!(n, SyncNotice::Backfilled(0) | SyncNotice::Skipped(0)))
+        .collect(),
+        Some("failed") => {
+            let message = event.get("message").and_then(Value::as_str);
+            vec![SyncNotice::Failed(message.map(str::to_string))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// `handleFeedLoggerSyncEvent`'s toasts, for the session to call on every
+/// `feedLoggerSync` event.
+pub(crate) fn on_sync_event(event: &Value, cx: &mut App) {
+    for notice in sync_notices(event) {
+        let (kind, key, count) = match &notice {
+            SyncNotice::Backfilled(n) => (
+                ToastKind::Success,
+                "offline_record.toast.backfilled",
+                Some(*n),
+            ),
+            SyncNotice::Skipped(n) => {
+                (ToastKind::Warning, "offline_record.toast.skipped", Some(*n))
+            }
+            SyncNotice::Failed(_) => (
+                ToastKind::Error,
+                "offline_record.toast.backfill_failed",
+                None,
+            ),
+        };
+        let title = match count {
+            Some(n) => t_count(key, n, &[("count", n.to_string())], cx),
+            None => t(key, cx),
+        };
+        let detail = match notice {
+            SyncNotice::Failed(message) => message,
+            _ => None,
+        };
+        if let Some(toaster) = cx
+            .try_global::<EntityActions>()
+            .and_then(|a| a.toaster.clone())
+        {
+            toaster.update(cx, |toaster, cx| {
+                toaster.add(kind, title, detail.as_deref(), cx);
+            });
+        }
+    }
+}
 
 /// `FeedLoggerSettingsView`.
 struct Settings {
@@ -338,7 +402,8 @@ impl OfflineRecordDialog {
         .detach();
     }
 
-    /// The probe, and a sync's toasts (`handleFeedLoggerSyncEvent`).
+    /// The probe, and after a sync the account mismatch toast and the history
+    /// ([`on_sync_event`] toasts the rest).
     fn apply_outcome(&mut self, outcome: Outcome, window: &mut Window, cx: &mut Context<Self>) {
         self.set_probe(outcome.probe.as_ref(), window, cx);
         let Some(report) = outcome.sync else {
@@ -349,30 +414,8 @@ impl OfflineRecordDialog {
                 let title = t("offline_record.health.account_mismatch", cx).to_string();
                 toast(ToastKind::Error, title, cx);
             }
-            Some("synced") => {
-                let count = |key: &str| report.get(key).and_then(Value::as_i64).unwrap_or(0);
-                let (inserted, skipped) = (count("inserted"), count("framesWithoutBaseline"));
-                if inserted > 0 {
-                    let title = t_count(
-                        "offline_record.toast.backfilled",
-                        inserted,
-                        &[("count", inserted.to_string())],
-                        cx,
-                    )
-                    .to_string();
-                    toast(ToastKind::Success, title, cx);
-                    self.reload_history(cx);
-                }
-                if skipped > 0 {
-                    let title = t_count(
-                        "offline_record.toast.skipped",
-                        skipped,
-                        &[("count", skipped.to_string())],
-                        cx,
-                    )
-                    .to_string();
-                    toast(ToastKind::Warning, title, cx);
-                }
+            Some("synced") if report.get("inserted").and_then(Value::as_i64).unwrap_or(0) > 0 => {
+                self.reload_history(cx);
             }
             _ => {}
         }
@@ -663,4 +706,22 @@ impl Render for OfflineRecordDialog {
 
 pub(super) fn acknowledge_risk(acknowledged: bool) {
     RISK_ACKNOWLEDGED.store(acknowledged, Ordering::Relaxed);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn sync_events_report_entries_skips_and_failures() {
+        let finished = json!({ "state": "finished", "inserted": 2, "skipped": 0 });
+        assert_eq!(sync_notices(&finished), [SyncNotice::Backfilled(2)]);
+        let failed = json!({ "state": "failed", "message": "offline" });
+        assert_eq!(
+            sync_notices(&failed),
+            [SyncNotice::Failed(Some("offline".into()))]
+        );
+        assert!(sync_notices(&json!({ "state": "pulling", "frames": 1 })).is_empty());
+    }
 }

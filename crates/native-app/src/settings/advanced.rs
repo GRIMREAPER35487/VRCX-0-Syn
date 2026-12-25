@@ -79,9 +79,6 @@ enum Diagnostic {
     Tables,
 }
 
-/// Whether the native exe registers and handles `vrcx-0://` deep links.
-const NATIVE_HANDLES_DEEP_LINKS: bool = false;
-
 struct AdvancedTab {
     env: TabEnv,
     prefs: Prefs,
@@ -1162,7 +1159,7 @@ impl AdvancedTab {
                 prefs,
                 "advanced.storage.auto-sweep-cache",
                 t(&format!("{UI}.storage.cache_header"), cx),
-                "autoSweepVrchatCache",
+                "autoSweepVRChatCache",
                 cx,
             )
             .description(t(&format!("{UI}.storage.cache_description"), cx)),
@@ -1351,10 +1348,10 @@ impl AdvancedTab {
                         "advanced-deep-link-repair",
                         t(&format!("{BEHAVIOR}.deep_link_repair"), cx),
                     )
-                    // Disabled until the native exe handles `vrcx-0://`
-                    // links: repairing would point the scheme at it and
-                    // break deep links for the WebView build.
-                    .disabled(self.deep_link_repairing || !NATIVE_HANDLES_DEEP_LINKS)
+                    // The only thing that registers the scheme for this app,
+                    // so it takes the links from another install only when
+                    // asked to.
+                    .disabled(self.deep_link_repairing)
                     .on_click(move |_, _, cx| Self::repair_deep_link(&repair_this, cx)),
                 ),
             );

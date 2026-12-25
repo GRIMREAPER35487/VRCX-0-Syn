@@ -138,6 +138,12 @@ jobs:
                   path: ${{ env.DEV_DRIVE_WORKSPACE }}/target/cargo-timings/cargo-timing.html
                   if-no-files-found: ignore
 
+            # What the "Open source licenses" dialog lists; the installer
+            # puts it beside the exe.
+            - name: Generate the third-party notices
+              working-directory: ${{ env.DEV_DRIVE_WORKSPACE }}
+              run: node scripts/generate-third-party-licenses.ts "$(cygpath -aw "$OUT/licenses")"
+
             - name: Install NSIS
               run: |
                   if ! command -v makensis >/dev/null; then
@@ -153,6 +159,7 @@ jobs:
                   makensis -V2 \
                       "-DVERSION=$VERSION" \
                       "-DEXE=$(cygpath -aw "$OUT/release-fast/vrcx-0-native.exe")" \
+                      "-DLICENSES=$(cygpath -aw "$OUT/licenses")" \
                       "-DOUTFILE=$(cygpath -aw "$OUT/installer")\\$INSTALLER" \
                       crates/native-app/installer/vrcx-0-syn.nsi
 

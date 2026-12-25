@@ -2,16 +2,17 @@
 //! `InstanceActivityDateControls`, the search with its date range, the
 //! refresh button and the sort menu (`ToolbarViewMenu`).
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, AnyElement, Context, SharedString, Window};
+use gpui::{div, prelude::*, AnyElement, App, Context, SharedString, Window};
 use vrcx_0_contracts::social_aggregates::ResolvedUserRow;
 use vrcx_0_native_kit::calendar::{Calendar, Selection};
 use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Switch};
 use vrcx_0_native_kit::date_time_range::{DateTimeRangePicker, DateTimeRangeValue, PickerLabels};
 use vrcx_0_native_kit::dates::{
-    format_compact_date_time, format_date_filter, format_date_label, DateFilter,
+    format_compact_date_time, format_date_filter, format_date_label, DateFilter, DatePrefs,
 };
 use vrcx_0_native_kit::forms::label;
 use vrcx_0_native_kit::i18n::{t, t_with};
@@ -29,7 +30,9 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use super::data::{ms_to_naive, naive_to_ms, Mode, Range, SortKey, Source};
 use super::{InstanceHistoryPage, Scope, Status};
 use crate::confusables::to_search_key;
+use crate::dialogs::instance_history::rows::Memo;
 use crate::entity::text::date_prefs;
+use crate::session::Session;
 
 /// One row of the user picker (`TargetOption`).
 #[derive(Clone)]
@@ -39,6 +42,92 @@ struct TargetOption {
     icon_url: String,
     /// When a player found in the game log was last seen.
     subline: Option<String>,
+}
+
+/// What the picker's options are made from.
+#[derive(PartialEq)]
+struct OptionsKey {
+    roster_revision: u64,
+    current_user: String,
+    endpoint: String,
+    /// Your own picture.
+    own_icon: String,
+    /// The typed text, lowercased.
+    query: String,
+    /// The game log's players to add, by revision; `None` adds none.
+    seen: Option<u64>,
+    /// Dates and, through the locale, the fixed labels.
+    prefs: DatePrefs,
+}
+
+/// The options last built: with thousands of friends they are too many to
+/// clone and sort on each draw.
+#[derive(Clone, Default)]
+pub(super) struct OptionsCache(Rc<RefCell<Memo<OptionsKey, Vec<TargetOption>>>>);
+
+/// `targetOptions`: you first, then the others by name, then players only
+/// the game log knows.
+fn target_options(
+    s: &Session,
+    key: &OptionsKey,
+    players: &[ResolvedUserRow],
+    cx: &App,
+) -> Vec<TargetOption> {
+    let unnamed = t("view.instance_history.label.unnamed_user", cx).to_string();
+    let icon_of = |url: &str| crate::entity::user::image_url(url, 64, &key.endpoint);
+    let mut options: Vec<TargetOption> = Vec::new();
+    if !key.current_user.is_empty() {
+        options.push(TargetOption {
+            value: key.current_user.clone(),
+            label: t("view.instance_history.label.self", cx).to_string(),
+            icon_url: icon_of(&key.own_icon),
+            subline: None,
+        });
+    }
+    let mut others: Vec<TargetOption> = s
+        .roster
+        .friends
+        .values()
+        .filter(|f| !f.id.is_empty() && f.id != key.current_user)
+        .map(|f| TargetOption {
+            value: f.id.clone(),
+            label: if f.display_name.is_empty() {
+                unnamed.clone()
+            } else {
+                f.display_name.clone()
+            },
+            icon_url: icon_of(&f.icon_url),
+            subline: None,
+        })
+        .collect();
+    others.sort_by_cached_key(|o| o.label.to_lowercase());
+    options.extend(others);
+    if key.query.is_empty() {
+        return options;
+    }
+    let name_query = to_search_key(&key.query);
+    options.retain(|o| {
+        to_search_key(&o.label).contains(&name_query) || o.value.to_lowercase().contains(&key.query)
+    });
+    let listed = options.iter().map(|o| o.value.clone()).collect();
+    for (id, player) in unlisted_seen_players(players, listed, &name_query) {
+        let subline = (!player.last_seen.is_empty()).then(|| {
+            let date = format_date_filter(player.last_seen.as_str(), DateFilter::Date, &key.prefs);
+            t_with(
+                "view.instance_history.label.last_seen",
+                &[("date", date)],
+                cx,
+            )
+            .to_string()
+        });
+        options.push(TargetOption {
+            value: id,
+            label: player.display_name.clone(),
+            icon_url: String::new(),
+            subline,
+        });
+    }
+    options
 }
 
 /// The players of `targetOptions` found in the game log: those not listed
@@ -203,7 +292,7 @@ impl InstanceHistoryPage {
         let self_label = t("view.instance_history.label.self", cx).to_string();
         let active = scope.active_user.clone();
         let label = if !active.is_empty() && active == scope.current_user {
-            self_label.clone()
+            self_label
         } else {
             self.users
                 .name(&active, &session, cx)
@@ -217,85 +306,35 @@ impl InstanceHistoryPage {
                 .unwrap_or_else(|| t("view.instance_history.label.selected_user", cx).to_string())
         };
 
-        // `targetOptions`: you first, then the others by name, then players
-        // only the game log knows.
-        let query = self.target_query.trim().to_lowercase();
-        let unnamed = t("view.instance_history.label.unnamed_user", cx).to_string();
-        let mut options: Vec<TargetOption> = Vec::new();
-        {
+        let key = {
             let s = self.session.read(cx);
-            let icon_of = |url: &str| crate::entity::user::image_url(url, 64, &s.endpoint);
-            if !scope.current_user.is_empty() {
-                let own = [
-                    "userIcon",
-                    "profilePicOverride",
-                    "currentAvatarThumbnailImageUrl",
-                ]
-                .iter()
-                .find_map(|k| {
-                    s.current_user
-                        .get(*k)
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|v| !v.is_empty())
-                })
-                .unwrap_or("");
-                options.push(TargetOption {
-                    value: scope.current_user.clone(),
-                    label: self_label,
-                    icon_url: icon_of(own),
-                    subline: None,
-                });
+            let own_icon = [
+                "userIcon",
+                "profilePicOverride",
+                "currentAvatarThumbnailImageUrl",
+            ]
+            .iter()
+            .find_map(|k| {
+                s.current_user
+                    .get(*k)
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|v| !v.is_empty())
+            })
+            .unwrap_or("")
+            .to_string();
+            let add_seen = !self.seen_query.is_empty() && self.seen_players.0 == scope.current_user;
+            OptionsKey {
+                roster_revision: s.roster_revision,
+                current_user: scope.current_user.clone(),
+                endpoint: s.endpoint.clone(),
+                own_icon,
+                query: self.target_query.trim().to_lowercase(),
+                seen: add_seen.then_some(self.seen_revision),
+                prefs: date_prefs(s),
             }
-            let mut others: Vec<TargetOption> = s
-                .roster
-                .friends
-                .values()
-                .filter(|f| !f.id.is_empty() && f.id != scope.current_user)
-                .map(|f| TargetOption {
-                    value: f.id.clone(),
-                    label: if f.display_name.is_empty() {
-                        unnamed.clone()
-                    } else {
-                        f.display_name.clone()
-                    },
-                    icon_url: icon_of(&f.icon_url),
-                    subline: None,
-                })
-                .collect();
-            others.sort_by_key(|o| o.label.to_lowercase());
-            options.extend(others);
-        }
-        if !query.is_empty() {
-            let name_query = to_search_key(&query);
-            options.retain(|o| {
-                to_search_key(&o.label).contains(&name_query)
-                    || o.value.to_lowercase().contains(&query)
-            });
-            let (owner, players) = &self.seen_players;
-            if !self.seen_query.is_empty() && *owner == scope.current_user {
-                let listed = options.iter().map(|o| o.value.clone()).collect();
-                let prefs = date_prefs(self.session.read(cx));
-                for (id, player) in unlisted_seen_players(players, listed, &name_query) {
-                    let subline = (!player.last_seen.is_empty()).then(|| {
-                        let date =
-                            format_date_filter(player.last_seen.as_str(), DateFilter::Date, &prefs);
-                        t_with(
-                            "view.instance_history.label.last_seen",
-                            &[("date", date)],
-                            cx,
-                        )
-                        .to_string()
-                    });
-                    options.push(TargetOption {
-                        value: id,
-                        label: player.display_name.clone(),
-                        icon_url: String::new(),
-                        subline,
-                    });
-                }
-            }
-        }
-        let options = Rc::new(options);
+        };
+        let players = self.seen_players.1.clone();
+        let cache = self.target_options.clone();
 
         let input = self.target_search.clone();
         let empty_text = t("empty_state.search_no_results", cx);
@@ -310,6 +349,11 @@ impl InstanceHistoryPage {
         .align(Align::Start)
         .width(384.)
         .content(move |close, window, cx| {
+            // Built only while the picker is open.
+            let options = cache.0.borrow_mut().get(key, |key| {
+                let players: &[ResolvedUserRow] = if key.seen.is_some() { &players } else { &[] };
+                target_options(session.read(cx), key, players, cx)
+            });
             let p = theme(cx).palette().clone();
             let muted = p.get("muted-foreground");
             let body: AnyElement = if options.is_empty() {

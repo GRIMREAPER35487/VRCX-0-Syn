@@ -552,6 +552,7 @@ impl AssistantDialog {
             .child(div().max_w(px(192.)).truncate().child(model_label));
         let model = div()
             .relative()
+            .capture_any_mouse_down(cx.listener(|d, _, _, _| d.press_trigger(Menu::Model)))
             .child(hint_tooltip(
                 "assistant-health-tip",
                 model_button,
@@ -575,6 +576,7 @@ impl AssistantDialog {
             };
             div()
                 .relative()
+                .capture_any_mouse_down(cx.listener(|d, _, _, _| d.press_trigger(Menu::Effort)))
                 .child(hint_tooltip(
                     "assistant-effort-tip",
                     Button::new("assistant-effort", label)
@@ -634,6 +636,7 @@ impl AssistantDialog {
             .on_click(toggle(Menu::Mode, this.clone()));
         let mode = div()
             .relative()
+            .capture_any_mouse_down(cx.listener(|d, _, _, _| d.press_trigger(Menu::Mode)))
             .child(hint_tooltip(
                 "assistant-mode-tip",
                 mode_button,
@@ -730,6 +733,13 @@ impl AssistantDialog {
             .children(effort)
             .child(mode)
             .into_any_element()
+    }
+
+    /// Called for a press on `menu`'s trigger, before the menu hears of it.
+    fn press_trigger(&mut self, menu: Menu) {
+        if self.menu == Some(menu) {
+            self.menu_trigger_pressed = true;
+        }
     }
 
     /// `RuntimeModelSelect`'s list: the models by endpoint, filtered by the
@@ -840,7 +850,7 @@ fn menu_panel(
         .occlude()
         .on_mouse_down_out(move |_, _, cx| {
             let _ = this.update(cx, |d, cx| {
-                if d.menu.take().is_some() {
+                if !std::mem::take(&mut d.menu_trigger_pressed) && d.menu.take().is_some() {
                     cx.notify();
                 }
             });

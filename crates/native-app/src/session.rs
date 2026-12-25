@@ -499,6 +499,22 @@ pub enum MarkAllRowState {
     Failed,
 }
 
+/// Keeps what the profile endpoint gave (bio, links, banner) when the
+/// signed-in user's record is replaced by a newer one without it.
+fn keep_profile_fields(before: &Value, user: &mut Value) {
+    if before.get("id") != user.get("id") {
+        return;
+    }
+    let Some(user) = user.as_object_mut() else {
+        return;
+    };
+    for key in crate::dialogs::user::PROFILE_ENDPOINT_FIELDS {
+        if let (None, Some(value)) = (user.get(key), before.get(key)) {
+            user.insert(key.into(), value.clone());
+        }
+    }
+}
+
 impl Session {
     /// `startMarkAllSeen`.
     pub fn start_mark_all(&mut self) {
@@ -1364,7 +1380,8 @@ impl Session {
     /// `authenticatedSession`.
     fn apply_session(&mut self, session: &Value) {
         if let Some(user) = session.get("currentUserSnapshot").filter(|u| u.is_object()) {
-            self.current_user = user.clone();
+            let before = std::mem::replace(&mut self.current_user, user.clone());
+            keep_profile_fields(&before, &mut self.current_user);
         }
         if let Some(endpoint) = session
             .get("endpoint")
@@ -1792,6 +1809,12 @@ impl Session {
                             crate::platform::app_update::on_event(&name, &payload, &session, cx);
                         }
                         "authSessionExpired" => s.apply_auth_expired(&payload, cx),
+                        "feedLoggerSync" => {
+                            crate::dialogs::tools::offline_record::on_sync_event(&payload, cx)
+                        }
+                        "profileBackupStatus" => {
+                            crate::dialogs::tools::profile_backup::on_status_event(&payload, cx)
+                        }
                         "gameClientEvent" => {
                             game_client_toast(&payload, cx);
                             if debug_logging_needs_alert(&mut s.last_debug_logging_check, &payload)
@@ -2638,6 +2661,17 @@ mod event_tests {
         off.apply("realtimeFriendProjection", &changed);
         assert!(off.friend_log_changed);
         assert!(off.notified_menus.is_empty());
+    }
+
+    #[test]
+    fn a_new_snapshot_keeps_the_profile_fields_it_lacks() {
+        let before = json!({ "id": "usr_a", "bio": "hi", "status": "busy", "pronouns": "x" });
+        let mut user = json!({ "id": "usr_a", "pronouns": "y" });
+        keep_profile_fields(&before, &mut user);
+        assert_eq!(user, json!({ "id": "usr_a", "bio": "hi", "pronouns": "y" }));
+        let mut other = json!({ "id": "usr_b" });
+        keep_profile_fields(&before, &mut other);
+        assert_eq!(other, json!({ "id": "usr_b" }));
     }
 
     #[test]

@@ -157,6 +157,7 @@ impl RenderOnce for SidebarList {
                 }
             })
             .child(rows)
+            .child(state.size_hints())
             .child(crate::smooth_scroll::smooth_wheel(
                 (self.id.clone(), "smooth"),
                 crate::smooth_scroll::ScrollTarget::List(state.list.clone()),

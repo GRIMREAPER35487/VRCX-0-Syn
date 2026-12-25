@@ -31,7 +31,6 @@ pub struct Bulk {
     pub(super) role_ids: Vec<String>,
     pub(super) busy: bool,
     pub(super) progress: Option<(u32, u32)>,
-    pub(super) run: u64,
     /// The progress event that was there before the batch began.
     pub(super) baseline: Option<Value>,
     /// The note and the roles are cleared on the next draw.
@@ -46,17 +45,15 @@ impl Bulk {
             role_ids: Vec::new(),
             busy: false,
             progress: None,
-            run: 0,
             baseline: None,
             clear_pending: false,
         }
     }
 
-    /// The reset on a tab change (`resetKey`).
-    pub fn reset(&mut self) {
-        self.run += 1;
-        self.busy = false;
-        self.progress = None;
+    /// A tab change empties the note and the chosen roles. A running batch,
+    /// its progress and the selections stay (the web's `resetKey` is the
+    /// group, not the tab).
+    pub fn clear_form(&mut self) {
         self.role_ids.clear();
         self.clear_pending = true;
     }
@@ -116,12 +113,12 @@ impl Workspace {
         }
         let muted = theme(cx).palette().get("muted-foreground");
         let busy = self.bulk.busy;
-        let group = self.group.clone();
-        let can_assign = has_group_permission(&group, "group-roles-assign");
-        let can_manage = has_group_permission(&group, "group-members-manage");
-        let can_remove = has_group_permission(&group, "group-members-remove");
-        let can_ban = has_group_permission(&group, "group-bans-manage");
-        let role_ids = self.bulk.role_ids.clone();
+        let group = &self.group;
+        let can_assign = has_group_permission(group, "group-roles-assign");
+        let can_manage = has_group_permission(group, "group-members-manage");
+        let can_remove = has_group_permission(group, "group-members-remove");
+        let can_ban = has_group_permission(group, "group-bans-manage");
+        let role_ids = &self.bulk.role_ids;
 
         let mut badges = div().flex().flex_wrap().items_center().gap(px(6.)).child(
             div()
@@ -182,7 +179,7 @@ impl Workspace {
                     .icon("trash-2")
                     .disabled(busy)
                     .on_click(move |_, _, cx| {
-                        let _ = clear_page.update(cx, |w, cx| w.clear_selection(cx));
+                        let _ = clear_page.update(cx, |w, cx| w.clear_selection(tab, cx));
                     }),
             );
 
@@ -216,7 +213,7 @@ impl Workspace {
                 ));
             panel = panel.child(note_label);
 
-            let roles = role_names(&group);
+            let roles = role_names(group);
             if !roles.is_empty() {
                 let label = if role_ids.is_empty() {
                     t(
@@ -374,7 +371,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let rows = self.selected_rows();
+        let Some(tab) = self.active else {
+            return;
+        };
+        let rows: Vec<Value> = self.selected_rows().into_iter().cloned().collect();
         if self.bulk.busy || rows.is_empty() {
             return;
         }
@@ -408,7 +408,7 @@ impl Workspace {
             options,
             move |ok, _, cx| {
                 if ok {
-                    let _ = page.update(cx, |w, cx| w.start_bulk(kind, label, rows, cx));
+                    let _ = page.update(cx, |w, cx| w.start_bulk(tab, kind, label, rows, cx));
                 }
             },
             window,
@@ -418,6 +418,7 @@ impl Workspace {
 
     fn start_bulk(
         &mut self,
+        tab: Tab,
         kind: BulkKind,
         label: String,
         rows: Vec<Value>,
@@ -433,8 +434,6 @@ impl Workspace {
         if owner.is_empty() || endpoint != self.endpoint {
             return;
         }
-        self.bulk.run += 1;
-        let run = self.bulk.run;
         self.bulk.busy = true;
         self.bulk.baseline = self.session.read(cx).ancillary.get(PROGRESS_EVENT).cloned();
         self.bulk.progress = Some((0, rows.len() as u32));
@@ -481,7 +480,7 @@ impl Workspace {
             let _ = this.update(cx, |w, cx| {
                 let is_current = {
                     let s = w.session.read(cx);
-                    w.bulk.run == run && s.user_id == owner && s.endpoint == endpoint
+                    s.user_id == owner && s.endpoint == endpoint
                 };
                 let failed = t_with(
                     "dialog.group.toast.value_failed",
@@ -540,14 +539,12 @@ impl Workspace {
                     }
                     _ => {}
                 }
-                if w.bulk.run == run {
-                    w.bulk.busy = false;
-                    w.bulk.progress = None;
-                    if is_current {
-                        w.clear_selection(cx);
-                        w.groups_seen.mark();
-                        w.reload(cx);
-                    }
+                w.bulk.busy = false;
+                w.bulk.progress = None;
+                if is_current {
+                    w.clear_selection(tab, cx);
+                    w.groups_seen.mark();
+                    w.reload(cx);
                 }
                 cx.notify();
             });

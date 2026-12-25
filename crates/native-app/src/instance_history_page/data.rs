@@ -35,11 +35,25 @@ pub enum SortKey {
 
 /// A local wall time as epoch milliseconds (`new Date(y, m, d, ...)`).
 pub fn naive_to_ms(time: NaiveDateTime) -> f64 {
-    Local
-        .from_local_datetime(&time)
-        .earliest()
-        .map(|t| t.timestamp_millis() as f64)
-        .unwrap_or(0.)
+    first_valid_ms(time, |t| {
+        Local
+            .from_local_datetime(&t)
+            .earliest()
+            .map(|t| t.timestamp_millis())
+    })
+    .map(|ms| ms as f64)
+    .unwrap_or(0.)
+}
+
+/// `resolve`'s answer for `time`, or for the first quarter hour after it
+/// that exists: a clock change can skip a wall time (midnight in Chile,
+/// Lebanon or Cuba).
+fn first_valid_ms(
+    time: NaiveDateTime,
+    resolve: impl Fn(NaiveDateTime) -> Option<i64>,
+) -> Option<i64> {
+    // Two days: one zone once skipped a whole day.
+    (0..=2 * 24 * 4).find_map(|quarter| resolve(time + chrono::Duration::minutes(15 * quarter)))
 }
 
 /// Epoch milliseconds as a local wall time.
@@ -746,6 +760,19 @@ mod tests {
             events: vec![1],
             last_ts: 0,
         }
+    }
+
+    #[test]
+    fn a_skipped_wall_time_falls_forward() {
+        let day = NaiveDate::from_ymd_opt(2024, 9, 8).unwrap();
+        let midnight = day.and_hms_opt(0, 0, 0).unwrap();
+        let one = day.and_hms_opt(1, 0, 0).unwrap();
+        let resolve = |t: NaiveDateTime| (t >= one).then(|| t.and_utc().timestamp_millis());
+        assert_eq!(
+            first_valid_ms(midnight, resolve),
+            Some(one.and_utc().timestamp_millis())
+        );
+        assert_eq!(first_valid_ms(midnight, |_| None), None);
     }
 
     #[test]

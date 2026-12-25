@@ -27,6 +27,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::event_form::*;
 use super::gallery_field::GalleryField;
+use super::limits::{input_max_length, textarea_max_length};
 use super::{response_json, s, GroupDialog};
 use crate::dialogs::chrome::{band, width_2xl};
 use crate::entity::actions::toast;
@@ -271,6 +272,8 @@ impl EventEditor {
             s.set_value(form.description.clone(), window, cx)
         });
         cx.observe(&description, |_, _, cx| cx.notify()).detach();
+        input_max_length(&title, GROUP_EVENT_TITLE_MAX, window, cx).detach();
+        textarea_max_length(&description, GROUP_EVENT_DESCRIPTION_MAX, window, cx).detach();
 
         // `useSpokenLanguageSelection`: the options, then chosen keys the
         // options lack (as `KEY`).
@@ -290,11 +293,28 @@ impl EventEditor {
                 ChipItem::new(k.clone(), format!("{name} ({})", k.to_uppercase()))
             }),
         );
-        let selected: Vec<SharedString> = form.languages.iter().cloned().map(Into::into).collect();
+        let selected: Vec<SharedString> = form
+            .languages
+            .iter()
+            .take(GROUP_EVENT_LANGUAGE_LIMIT)
+            .cloned()
+            .map(Into::into)
+            .collect();
         let placeholder = t("dialog.user.label.languages", cx);
         let languages =
             cx.new(|cx| ChipsComboboxState::new(&placeholder, items, selected, window, cx));
         cx.observe(&languages, |_, _, cx| cx.notify()).detach();
+        // `PROFILE_LIST_LIMIT`: a pick past the limit is taken back.
+        let picker = languages.downgrade();
+        languages.update(cx, |state, _| {
+            state.on_change(move |mut selected, window, cx| {
+                if selected.len() <= GROUP_EVENT_LANGUAGE_LIMIT {
+                    return;
+                }
+                selected.truncate(GROUP_EVENT_LANGUAGE_LIMIT);
+                let _ = picker.update(cx, |state, cx| state.set_selected(selected, window, cx));
+            })
+        });
         let gallery = {
             let session = session.clone();
             let image = form.image_id.clone();

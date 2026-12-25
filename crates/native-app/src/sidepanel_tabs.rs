@@ -664,6 +664,8 @@ pub fn collection_rows<'a>(
 
 /// `WORLD_ROOMS_REFRESH_INTERVAL_MS`.
 const REFRESH: Duration = Duration::from_secs(5 * 60);
+/// How long a group's icon is kept: icons rarely change.
+const ICON_REFRESH: Duration = Duration::from_secs(60 * 60);
 
 /// A world's profile as the tab reads it.
 #[derive(Debug, PartialEq)]
@@ -692,7 +694,29 @@ pub struct WorldSlot {
 /// `useWorldRoomsQuery`: world profiles by id, refetched every five
 /// minutes while something reads them. Cheap to clone (shared).
 #[derive(Clone, Default)]
-pub struct WorldRooms(Rc<RefCell<HashMap<String, WorldSlot>>>);
+pub struct WorldRooms(
+    Rc<RefCell<HashMap<String, WorldSlot>>>,
+    Rc<RefCell<HashMap<String, IconSlot>>>,
+);
+
+/// Where a group's icon (`group.iconUrl`) stands.
+#[derive(Default)]
+struct IconSlot {
+    url: String,
+    /// When it may be read again: [`ICON_REFRESH`] after a success,
+    /// [`REFRESH`] after a failure.
+    next: Option<Instant>,
+    fetching: bool,
+}
+
+/// `iconUrl` of a group profile's response; `None` when it did not succeed.
+fn group_icon_url(status: i32, data: &str) -> Option<String> {
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    let json: Value = serde_json::from_str(data).ok()?;
+    Some(first_text(&json, &["iconUrl"]))
+}
 
 fn first_text(v: &Value, keys: &[&str]) -> String {
     keys.iter()
@@ -836,6 +860,55 @@ impl WorldRooms {
             }
         }
         self.0.borrow().get(world_id).cloned().unwrap_or_default()
+    }
+
+    /// The group's icon, empty until known.
+    fn group_icon(&self, group_id: &str, session: &Entity<Session>, cx: &mut App) -> String {
+        let backend = session.read(cx).backend.clone();
+        let (url, start) = {
+            let mut map = self.1.borrow_mut();
+            let slot = map.entry(group_id.to_string()).or_default();
+            let start = backend.is_some()
+                && !slot.fetching
+                && slot.next.is_none_or(|t| Instant::now() >= t);
+            slot.fetching |= start;
+            (slot.url.clone(), start)
+        };
+        if let Some(backend) = backend.filter(|_| start) {
+            let (store, weak, id) = (self.1.clone(), session.downgrade(), group_id.to_string());
+            cx.spawn(async move |cx| {
+                let lookup = id.clone();
+                let icon = backend
+                    .call_async(move |h| async move {
+                        let input = vrcx_0_application::social::VrchatGroupProfileInput {
+                            group_id: lookup,
+                            include_roles: false,
+                        };
+                        let response = h.groups().get(input).await.ok()?;
+                        group_icon_url(response.status, &response.data)
+                    })
+                    .await
+                    .flatten();
+                {
+                    let mut map = store.borrow_mut();
+                    let slot = map.entry(id).or_default();
+                    slot.fetching = false;
+                    let wait = if icon.is_some() {
+                        ICON_REFRESH
+                    } else {
+                        REFRESH
+                    };
+                    slot.next = Some(Instant::now() + wait);
+                    // A failed re-read keeps the icon already shown.
+                    if let Some(icon) = icon {
+                        slot.url = icon;
+                    }
+                }
+                let _ = weak.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }
+        url
     }
 
     /// `WorldRoomsTabRail`'s count: nothing while the profile is pending.
@@ -1139,6 +1212,7 @@ fn room_item(
     room: &RoomRow,
     population: Option<Population>,
     info: Option<&WorldInfo>,
+    store: &WorldRooms,
     world_id: &str,
     focus: FocusHandle,
     session: &Entity<Session>,
@@ -1213,7 +1287,13 @@ fn room_item(
         };
         EntityAvatar::new(EntityKind::World, cover).into_any_element()
     } else {
-        EntityAvatar::new(EntityKind::Group, "").into_any_element()
+        let icon = store.group_icon(&group_id, session, cx);
+        let icon = if icon.is_empty() {
+            icon
+        } else {
+            image_url(&icon, 128, &session.read(cx).endpoint)
+        };
+        EntityAvatar::new(EntityKind::Group, icon).into_any_element()
     };
     let key = format!("{world_id}-{}", room.location);
     let open: vrcx_0_native_kit::components::Activate = {
@@ -1403,12 +1483,13 @@ impl Render for WorldRoomsTab {
                 let _ = tab.update(cx, |_, cx| cx.notify());
             })
         };
-        let (rows, session, world_id, list_state, info) = (
+        let (rows, session, world_id, list_state, info, store) = (
             self.rows.clone(),
             self.session.clone(),
             self.world_id.clone(),
             self.list.clone(),
             slot.info,
+            self.store.clone(),
         );
         SidebarList::new(
             SharedString::from(format!("world-rooms-list-{}", self.world_id)),
@@ -1436,6 +1517,7 @@ impl Render for WorldRoomsTab {
                                 _ => None,
                             },
                             info.as_deref(),
+                            &store,
                             &world_id,
                             focus,
                             &session,
@@ -1459,6 +1541,17 @@ impl Render for WorldRoomsTab {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_icon_is_read_only_from_a_successful_answer() {
+        let body = r#"{"iconUrl":"https://x/i.png"}"#;
+        assert_eq!(
+            group_icon_url(200, body).as_deref(),
+            Some("https://x/i.png")
+        );
+        assert_eq!(group_icon_url(200, "{}").as_deref(), Some(""));
+        assert_eq!(group_icon_url(429, body), None);
+    }
 
     #[test]
     fn saving_the_editor_keeps_changes_made_elsewhere() {

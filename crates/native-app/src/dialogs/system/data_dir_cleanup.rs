@@ -15,6 +15,9 @@ use crate::entity::modal::{confirm, Confirm};
 use crate::session::Session;
 use crate::settings::advanced_ops;
 
+/// The cleanup offer's toast.
+const CLEANUP_TOAST_ID: &str = "data-dir-cleanup";
+
 /// `REPROMPT_INTERVAL_MS`.
 const REPROMPT_INTERVAL_MS: i64 = 3 * 24 * 60 * 60 * 1000;
 
@@ -160,6 +163,11 @@ fn confirm_and_cleanup(
                 cx.update(|cx| {
                     // Settings > Advanced shows what is pending.
                     if report.is_ok() {
+                        if let Some(toaster) = toaster(cx) {
+                            toaster.update(cx, |toaster, cx| {
+                                toaster.dismiss_key(CLEANUP_TOAST_ID, cx)
+                            });
+                        }
                         crate::revisions::bump(crate::revisions::Topic::ToolsStatus, cx);
                     }
                     match report {
@@ -217,6 +225,9 @@ fn show_cleanup_offer(session: &Entity<Session>, pending: Pending, cx: &mut App)
     .timeout(None)
     // `position: 'bottom-right'`.
     .position(ToastPosition::BottomRight)
+    .key(CLEANUP_TOAST_ID)
+    // The action only asks first: cancelling keeps the offer.
+    .keep_open_on_action()
     .action(
         t_with(
             "data_dir_migration.cleanup.action_with_size",

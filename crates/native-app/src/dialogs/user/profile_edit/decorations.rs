@@ -11,6 +11,7 @@ use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Wind
 use serde_json::{json, Value};
 use vrcx_0_application::media::InventoryItemsCollectInput;
 use vrcx_0_application::remote::ProfileDecorationEquipSlot;
+use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::EmptyVariant;
 use vrcx_0_native_kit::page::{empty_state, loading_state};
@@ -40,6 +41,8 @@ pub(super) struct Decorations {
     items: [Vec<Value>; 3],
     /// `isReady`.
     ready: bool,
+    /// The first read failed: the pickers offer a retry.
+    failed: bool,
     /// `pendingKey`: the tile (or background) whose request is out.
     pub pending: String,
     /// `appearanceOverrides`: `Some(Some(item))` an equip, `Some(None)` an
@@ -64,6 +67,7 @@ impl Decorations {
             session,
             items: Default::default(),
             ready: false,
+            failed: false,
             pending: String::new(),
             overrides: Default::default(),
             seen: Seen::new(Topic::Inventory),
@@ -101,6 +105,9 @@ impl Decorations {
         };
         self.request += 1;
         let request = self.request;
+        if std::mem::take(&mut self.failed) {
+            cx.notify();
+        }
         cx.spawn(async move |this, cx| {
             let result: Result<Vec<Value>, String> = backend
                 .call_async(|h| async move {
@@ -140,6 +147,7 @@ impl Decorations {
                         }
                     }
                     Err(message) => {
+                        d.failed = !d.ready;
                         let title = error_text(&message, "dialog.inventory.failed_to_load", cx);
                         toast(ToastKind::Error, title, cx);
                     }
@@ -297,6 +305,23 @@ pub(super) fn slot_picker(
     cx: &App,
 ) -> AnyElement {
     let d = decorations.read(cx);
+    if d.failed {
+        let retry = decorations.clone();
+        return empty_state(
+            t("dialog.inventory.failed_to_load", cx),
+            None,
+            EmptyVariant::Bare,
+            cx,
+        )
+        .min_h(px(192.))
+        .child(
+            Button::new("profile-decoration-retry", t("common.action.retry", cx))
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .on_click(move |_, _, cx| retry.update(cx, |d, cx| d.refresh(cx))),
+        )
+        .into_any_element();
+    }
     if !d.ready() {
         return loading_state("profile-decoration-loading", "", EmptyVariant::Bare, cx)
             .min_h(px(192.))

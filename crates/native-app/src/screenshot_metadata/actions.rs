@@ -240,6 +240,8 @@ impl ScreenshotMetadataPage {
 
     /// `resetSearchResults`: back to the viewer or the gallery.
     pub(super) fn reset_search_results(&mut self, clear_query: bool) {
+        // The search box must drop its old text too (`sync_combo`).
+        self.combo_text_stale |= clear_query;
         self.search_rows.clear();
         self.search_images.clear();
         self.without_people = 0;

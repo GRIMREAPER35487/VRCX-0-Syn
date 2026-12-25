@@ -3,7 +3,8 @@
 //! planned move: the new folder, the mode radios (keep data, use the data
 //! already there, start fresh), the space summary and warnings, then
 //! `appRequestDataDirMigration`, its progress (the runtime's status, polled)
-//! and "Restart now". Only the start button begins a move.
+//! and "Restart now". Only the start button begins a move. Once a move has
+//! closed the database, restarting is the only way on.
 
 use std::time::Duration;
 
@@ -71,11 +72,13 @@ struct MigrationDialog {
     phase: Option<String>,
     percent: Option<u64>,
     submitting: bool,
+    /// The move closed the database: the dialog stays until the restart.
+    restart_required: bool,
     closed: bool,
 }
 
 /// Opens the dialog for `plan` (`useDataDirMigrationStore.openDialog`).
-/// `closed` runs once the dialog is gone: a move asked for with "Restart
+/// `closed` runs once the dialog is gone: a folder switched to with "Restart
 /// later" is pending from then on.
 pub fn open_then(
     session: &Entity<Session>,
@@ -109,19 +112,28 @@ pub fn open_then(
         phase: None,
         percent: None,
         submitting: false,
+        restart_required: false,
         closed: false,
     });
     let footer_dialog = dialog.clone();
     let close_dialog = dialog.clone();
     let mut spec = host::DialogSpec::popover(width_lg).footer(move |_, cx| {
-        // Escape, the backdrop and the X are ignored while the move runs.
-        let running = footer_dialog.read(cx).running();
-        host::set_busy(DIALOG, running, cx);
+        // Escape, the backdrop and the X are ignored while the move runs and
+        // while the database is closed.
+        let busy = footer_dialog.read(cx).busy();
+        host::set_busy(DIALOG, busy, cx);
         footer(&footer_dialog, cx)
     });
     spec.on_close = Some(Box::new(move |_, cx| {
-        close_dialog.update(cx, |d, _| d.closed = true);
+        let restart = close_dialog.update(cx, |d, _| {
+            d.closed = true;
+            d.restart_required
+        });
         closed(cx);
+        // Signing out closes even a busy dialog.
+        if restart {
+            cx.restart();
+        }
     }));
     host::open(DIALOG, dialog, spec, window, cx);
 }
@@ -138,6 +150,11 @@ impl MigrationDialog {
 
     fn running(&self) -> bool {
         self.submitting || self.move_running()
+    }
+
+    /// The dialog must not be dismissed.
+    fn busy(&self) -> bool {
+        self.running() || self.restart_required
     }
 
     fn completed(&self) -> bool {
@@ -173,6 +190,11 @@ fn accepted(outcome: &Value) -> bool {
     outcome.get("accepted").and_then(Value::as_bool) == Some(true)
 }
 
+/// Whether the move left the database closed (see `data_dir_request`).
+fn database_closed(outcome: &Value) -> bool {
+    outcome.get("databaseClosed").and_then(Value::as_bool) == Some(true)
+}
+
 /// `dataDirMigrationErrorKey` of an outcome's `error.code`.
 fn error_text(outcome: &Value, cx: &App) -> String {
     match outcome
@@ -186,7 +208,8 @@ fn error_text(outcome: &Value, cx: &App) -> String {
 }
 
 /// Reads the runtime's status every 400 ms until the move is no longer
-/// running (the TSX gets the same from the status event).
+/// running (the TSX gets the same from the status event). It runs beside the
+/// request, which only returns once the copy is over.
 fn poll(dialog: Entity<MigrationDialog>, cx: &mut App) {
     let session = dialog.read(cx).session.clone();
     advanced_ops::call(
@@ -194,11 +217,12 @@ fn poll(dialog: Entity<MigrationDialog>, cx: &mut App) {
         advanced_ops::data_dir_status,
         move |result, cx| {
             let keep_polling = dialog.update(cx, |d, cx| {
-                if let Ok(status) = &result {
+                // A read that comes in after the outcome is out of date.
+                if let (true, Ok(status)) = (d.running(), &result) {
                     d.apply_status(status);
                 }
                 cx.notify();
-                !d.closed && d.move_running()
+                !d.closed && d.running()
             });
             if keep_polling {
                 cx.spawn(async move |cx| {
@@ -225,26 +249,34 @@ fn start(dialog: &Entity<MigrationDialog>, cx: &mut App) {
     };
     dialog.update(cx, |d, cx| {
         d.submitting = true;
+        d.state = "idle".into();
+        d.phase = None;
+        d.percent = None;
         cx.notify();
     });
+    host::set_busy(DIALOG, true, cx);
     let dialog = dialog.clone();
+    let polled = dialog.clone();
     advanced_ops::call(
         &session,
         move |host| advanced_ops::data_dir_request(host, path, mode),
         move |result, cx| {
-            dialog.update(cx, |d, cx| {
+            let busy = dialog.update(cx, |d, cx| {
                 d.submitting = false;
+                if let Ok(outcome) = &result {
+                    if let Some(status) = outcome.get("status") {
+                        d.apply_status(status);
+                    }
+                    d.restart_required = database_closed(outcome);
+                }
                 cx.notify();
+                d.busy()
             });
+            host::set_busy(DIALOG, busy, cx);
             match result {
                 Ok(outcome) => {
-                    if let Some(status) = outcome.get("status") {
-                        dialog.update(cx, |d, _| d.apply_status(status));
-                    }
                     if !accepted(&outcome) {
                         toast(ToastKind::Error, error_text(&outcome, cx), cx);
-                    } else {
-                        poll(dialog, cx);
                     }
                 }
                 Err(error) => toast(ToastKind::Error, error, cx),
@@ -252,6 +284,7 @@ fn start(dialog: &Entity<MigrationDialog>, cx: &mut App) {
         },
         cx,
     );
+    poll(polled, cx);
 }
 
 /// `cancelMigration`.
@@ -282,6 +315,7 @@ fn cancel(dialog: &Entity<MigrationDialog>, cx: &mut App) {
 fn footer(dialog: &Entity<MigrationDialog>, cx: &App) -> AnyElement {
     let d = dialog.read(cx);
     let (running, completed, can_start) = (d.running(), d.completed(), d.can_start());
+    let restart_required = d.restart_required;
     let copying = d.phase.as_deref() == Some("copying");
     let cancelling = d.cancelling();
     let start_key = match d.mode {
@@ -308,6 +342,14 @@ fn footer(dialog: &Entity<MigrationDialog>, cx: &App) -> AnyElement {
                 .variant(ButtonVariant::Outline)
                 .disabled(!copying || cancelling)
                 .on_click(move |_, _, cx| cancel(&cancel_dialog, cx)),
+            )
+            .into_any_element();
+    }
+    if restart_required {
+        return bar
+            .child(
+                Button::new("data-dir-go", t("data_dir_migration.restart_now", cx))
+                    .on_click(|_, _, cx| cx.restart()),
             )
             .into_any_element();
     }
@@ -356,7 +398,14 @@ impl Render for MigrationDialog {
         let p = theme(cx).palette().clone();
         let running = self.running();
         let completed = self.completed();
-        let (title_key, description_key) = if completed {
+        // A failed move that left the database closed.
+        let stranded = self.restart_required && !completed && !running;
+        let (title_key, description_key) = if stranded {
+            (
+                "data_dir_migration.completed_title",
+                "data_dir_migration.error.pointerCommitFailed",
+            )
+        } else if completed {
             (
                 "data_dir_migration.completed_title",
                 "data_dir_migration.completed_description",
@@ -402,7 +451,7 @@ impl Render for MigrationDialog {
                     .text_size(px(text::SM))
                     .child(path_for_display(Some(&self.target_path))),
             );
-        if !running && !completed && self.target_state == "foreignContent" {
+        if !running && !completed && !stranded && self.target_state == "foreignContent" {
             folder = folder.child(
                 div()
                     .text_size(px(text::XS))
@@ -457,7 +506,7 @@ impl Render for MigrationDialog {
             body = body.child(status);
         }
 
-        if !running && !completed {
+        if !running && !completed && !stranded {
             let modes = [
                 ("migrate", "data_dir_migration.mode.migrate"),
                 if self.target_state == "existingProfile" {
@@ -615,5 +664,20 @@ impl Render for MigrationDialog {
             body = body.child(details);
         }
         body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn reads_the_outcome_flags() {
+        let outcome = json!({ "accepted": true, "databaseClosed": true });
+        assert!(accepted(&outcome));
+        assert!(database_closed(&outcome));
+        assert!(!database_closed(&json!({ "databaseClosed": false })));
+        assert!(!database_closed(&json!({})));
     }
 }

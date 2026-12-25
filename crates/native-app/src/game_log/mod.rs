@@ -15,7 +15,7 @@ mod table;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{Local, NaiveDateTime, SecondsFormat, TimeZone, Utc};
 use gpui::{
@@ -70,6 +70,9 @@ const SORT_IDS: [&str; 2] = ["created_at", "type"];
 const ROUTE: &str = "game-log";
 /// How often the page checks whether it was left.
 const LEAVE_CHECK: Duration = Duration::from_secs(15);
+/// A page not painted for this long is not on screen (two checks, each of
+/// which makes a shown page paint).
+const HIDDEN_AFTER: Duration = Duration::from_secs(30);
 
 /// `GAME_LOG_SESSION_HEAD_QUERY_LIMIT`.
 const HEAD_QUERY_LIMIT: usize = 3;
@@ -287,6 +290,8 @@ pub struct GameLogPage {
     saved_seen: ConfigSeen,
     /// Records deleted or imported.
     log_seen: Seen,
+    /// When the page was last drawn (on its route or in a dashboard).
+    last_paint: Instant,
     _subs: Vec<Subscription>,
 }
 
@@ -393,6 +398,7 @@ impl GameLogPage {
             inputs_for: SessionInputs::default(),
             saved_seen,
             log_seen: Seen::new(Topic::GameLog),
+            last_paint: Instant::now(),
             _subs: subs,
         };
         page.on_session(cx);
@@ -1036,8 +1042,8 @@ impl GameLogPage {
         self.list.set_rows(keys, format!("gl-{}", self.reset_key));
     }
 
-    /// Off the game log page: keep only the first page of sessions
-    /// (`sessionLimit` back to its default, as the web page's unmount).
+    /// Off screen: keep only the first page of sessions (`sessionLimit`
+    /// back to its default, as the web page's unmount).
     fn drop_sessions_when_left(&mut self, cx: &mut Context<Self>) {
         if self.session_limit <= SESSION_PAGE_SIZE && self.sessions.len() <= SESSION_PAGE_SIZE {
             return;
@@ -1046,7 +1052,13 @@ impl GameLogPage {
             .try_global::<crate::platform::main_window::RouteReader>()
             .map(|reader| reader.0.clone())
             .and_then(|read| read(cx));
-        if route.as_deref() == Some(ROUTE) || self.load == Load::Running {
+        // A dashboard panel shows this page under another route.
+        if route.as_deref() == Some(ROUTE)
+            || self.load == Load::Running
+            || self.last_paint.elapsed() <= HIDDEN_AFTER
+        {
+            // A page still on screen paints again before the next check.
+            cx.notify();
             return;
         }
         self.session_limit = SESSION_PAGE_SIZE;
@@ -1979,6 +1991,7 @@ impl GameLogPage {
 
 impl Render for GameLogPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.last_paint = Instant::now();
         // The other game log view wrote the saved filters or layout.
         if self.prefs_ready && self.saved_seen.changed() {
             self.read_saved(cx);

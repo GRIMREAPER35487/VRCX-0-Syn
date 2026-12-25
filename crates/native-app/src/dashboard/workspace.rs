@@ -5,14 +5,16 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, point, prelude::*, AnyElement, App, BoxShadow, Context, FontWeight, Hsla, SharedString,
-    Window,
+    div, point, prelude::*, AnyElement, App, BoxShadow, Context, Div, FontWeight, Hsla,
+    ScrollEvent, ScrollHandle, SharedString, Window,
 };
+use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::layout::ScrollArea;
 use vrcx_0_native_kit::overlay::{hint_tooltip, Tooltip};
 use vrcx_0_native_kit::scale::{css, px};
+use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
 use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 
 use super::model::{
@@ -34,6 +36,58 @@ const ASIDE_WIDTH: f32 = 320.;
 enum Layout {
     Single,
     Split(Direction),
+}
+
+/// The scroll offset after a wheel move of `delta`; offsets run from 0 down
+/// to `-max`.
+fn wheel_offset(offset: f32, delta: f32, max: f32) -> f32 {
+    (offset + delta).clamp(-max.max(0.), 0.)
+}
+
+/// The kit's `ScrollArea` (vertical) on a handle of the editor's own, which
+/// the panels' inert layers scroll too.
+fn editor_scroll(
+    id: &'static str,
+    handle: &ScrollHandle,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut App,
+) -> Div {
+    let thumb = theme(cx).palette().get("border");
+    let smooth = smooth_wheel(
+        SharedString::from(format!("{id}-smooth")),
+        ScrollTarget::Handle(handle.clone()),
+        window,
+        cx,
+    );
+    let bar = Scrollbar::new(handle)
+        .axis(ScrollbarAxis::Vertical)
+        .id(SharedString::from(format!("{id}-bar")))
+        .mode(ScrollbarMode::Always)
+        .viewport_from_layout()
+        .styles(|s| {
+            let t = move |t: gpui_component::scroll::ScrollbarThumbStyle| {
+                t.bg(thumb).width(px(7.)).inset(px(1.)).radius(px(3.5))
+            };
+            s.track(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                .track_hover(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                .track_active(|t| t.bg(gpui::transparent_black()).width(px(10.)))
+                .thumb(t)
+                .thumb_hover(t)
+                .thumb_active(t)
+        });
+    div()
+        .relative()
+        .child(
+            div()
+                .id(id)
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(handle)
+                .child(content),
+        )
+        .child(smooth)
+        .child(div().absolute().inset_0().child(bar))
 }
 
 /// `LayoutPreview`: the miniature of a layout, in `color`.
@@ -218,12 +272,14 @@ impl DashboardPage {
     // ------------------------------------------------------------ Rows
 
     /// `DashboardEditorCanvasPanel`.
+    #[allow(clippy::too_many_arguments)]
     fn canvas_panel(
         &mut self,
         row: usize,
         index: usize,
         panel: Option<Panel>,
         selected: bool,
+        scroll: &ScrollHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -280,6 +336,23 @@ impl DashboardPage {
                     .rounded(radius_lg())
                     // Over the live preview: its links and menus stay inert.
                     .occlude()
+                    // It also hides the canvas from the wheel. The canvas'
+                    // easing sits above it; what that leaves to the viewport
+                    // (touchpads, shift, reduced motion) is applied here.
+                    .on_scroll({
+                        let scroll = scroll.clone();
+                        cx.listener(move |_, ev: &ScrollEvent, _, cx| {
+                            if ev.delta.precise() || ev.modifiers.shift || cx.reduce_motion() {
+                                let delta = ev.delta.pixel_delta(gpui::px(100. / 3.));
+                                let delta = f32::from(delta.y);
+                                let offset = scroll.offset();
+                                let max = f32::from(scroll.max_offset().y);
+                                let y = wheel_offset(f32::from(offset.y), delta, max);
+                                scroll.set_offset(point(offset.x, gpui::px(y)));
+                                cx.notify();
+                            }
+                        })
+                    })
                     .cursor_pointer()
                     .hover(|s| s.bg(p.alpha("accent", 40.)))
                     .on_click(cx.listener(move |page, _, window, cx| {
@@ -425,6 +498,7 @@ impl DashboardPage {
     fn editor_row(
         &mut self,
         index: usize,
+        scroll: &ScrollHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -494,8 +568,15 @@ impl DashboardPage {
         }
         for (panel_index, panel) in panels.into_iter().enumerate() {
             let is_selected = selected == Some((index, panel_index));
-            canvas =
-                canvas.child(self.canvas_panel(index, panel_index, panel, is_selected, window, cx));
+            canvas = canvas.child(self.canvas_panel(
+                index,
+                panel_index,
+                panel,
+                is_selected,
+                scroll,
+                window,
+                cx,
+            ));
         }
 
         div()
@@ -700,6 +781,10 @@ impl DashboardPage {
         if let Some((row, index)) = self.pending_selector.take() {
             self.open_selector(row, index, window, cx);
         }
+        let scroll = window
+            .use_keyed_state("dashboard-editor-scroll", cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
         let mut canvas = div()
             .flex()
             .flex_col()
@@ -709,7 +794,7 @@ impl DashboardPage {
             .pb(px(12.))
             .child(self.add_row_control(0, cx));
         for index in 0..self.editor.edit_rows.len() {
-            let row = self.editor_row(index, window, cx);
+            let row = self.editor_row(index, &scroll, window, cx);
             canvas = canvas.child(row).child(self.add_row_control(index + 1, cx));
         }
         let aside = self.settings_aside(cx);
@@ -721,12 +806,11 @@ impl DashboardPage {
                 .min_h_0()
                 .gap(px(12.))
                 .child(
-                    ScrollArea::new("dashboard-editor-canvas")
+                    editor_scroll("dashboard-editor-canvas", &scroll, canvas, window, cx)
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .pr(px(4.))
-                        .child(canvas),
+                        .pr(px(4.)),
                 )
                 .child(
                     ScrollArea::new("dashboard-editor-aside")
@@ -737,19 +821,30 @@ impl DashboardPage {
                 )
                 .into_any_element()
         } else {
-            ScrollArea::new("dashboard-editor-narrow")
+            let content = div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .w_full()
+                .child(canvas)
+                .child(aside);
+            editor_scroll("dashboard-editor-narrow", &scroll, content, window, cx)
                 .flex_1()
                 .min_h_0()
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .w_full()
-                        .child(canvas)
-                        .child(aside),
-                )
                 .into_any_element()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wheel_offset;
+
+    #[test]
+    fn the_wheel_stays_inside_the_canvas() {
+        assert_eq!(wheel_offset(0., -40., 300.), -40.);
+        assert_eq!(wheel_offset(0., 40., 300.), 0.);
+        assert_eq!(wheel_offset(-290., -40., 300.), -300.);
+        assert_eq!(wheel_offset(0., -40., 0.), 0.);
     }
 }

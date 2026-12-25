@@ -10,6 +10,8 @@
 //!   size hint ([`RemoteImage::size_hint`]), rounded up to a step
 //!   ([`decode_step`]), and the decode shrinks to it (animation frames
 //!   too). The cache key is the source plus that step.
+//! - The fullscreen viewer alone asks for the original size
+//!   ([`full_image_state`]) and frees it itself ([`release_full_image`]).
 //! - Decoded images stay in memory up to a byte budget; the least recently
 //!   drawn are dropped (and freed on the GPU) past it, never one drawn in
 //!   the last [`RECENT`].
@@ -62,6 +64,11 @@ pub const RECENT: Duration = Duration::from_secs(2);
 const STEPS: [u32; 7] = [32, 64, 128, 256, 512, 1024, 2048];
 /// The longest side any still image keeps, hinted or not.
 const MAX_SIDE: u32 = 2048;
+/// The step of [`full_image_state`]: the image as it is.
+const FULL_STEP: u32 = u32::MAX;
+/// The longest side a full image keeps: past every VRChat screenshot (8K)
+/// and within the GPU's texture limit.
+const FULL_MAX_SIDE: u32 = 8192;
 /// An animation larger than this once shrunk keeps only its first frame.
 const ANIMATION_BUDGET: usize = 32 * 1024 * 1024;
 /// Files kept in the disk cache; the oldest go past it.
@@ -248,7 +255,37 @@ pub fn image_state_hinted(
     window: &mut Window,
     cx: &mut App,
 ) -> ImageState {
-    let key = key_for(source, hint, window);
+    state_of(key_for(source, hint, window), window, cx)
+}
+
+/// `source` at its own size (up to [`FULL_MAX_SIDE`]), for the fullscreen
+/// viewer. Kept outside the memory budget: give it back with
+/// [`release_full_image`] when it is no longer shown.
+pub fn full_image_state(source: &SharedString, window: &mut Window, cx: &mut App) -> ImageState {
+    let key = Key {
+        source: source.clone(),
+        step: FULL_STEP,
+    };
+    state_of(key, window, cx)
+}
+
+/// Frees what [`full_image_state`] loaded for `source`, on the GPU too. A
+/// load still running is thrown away when it ends.
+pub fn release_full_image(source: &SharedString, cx: &mut App) {
+    if !cx.has_global::<RemoteImages>() {
+        return;
+    }
+    let key = Key {
+        source: source.clone(),
+        step: FULL_STEP,
+    };
+    if let Some(Entry::Ready { image, .. }) = cx.global_mut::<RemoteImages>().entries.remove(&key) {
+        // Deferred: a window being updated right now would be skipped.
+        cx.defer(move |cx| cx.drop_image(image, None));
+    }
+}
+
+fn state_of(key: Key, window: &mut Window, cx: &mut App) -> ImageState {
     let images = store(cx);
     images.clock += 1;
     let now = images.clock;
@@ -340,6 +377,10 @@ fn start_load(key: Key, cx: &mut App) {
         let result = task.await;
         cx.update(|cx| {
             let images = cx.global_mut::<RemoteImages>();
+            // Released while loading, or already loaded by a later request.
+            if matches!(images.entries.get(&key), None | Some(Entry::Ready { .. })) {
+                return;
+            }
             images.clock += 1;
             let entry = match result {
                 Ok(image) => Entry::Ready {
@@ -385,6 +426,9 @@ fn evict(cx: &mut App) {
     let mut ready: Vec<(u64, Key, usize, Instant)> = images
         .entries
         .iter()
+        // A full image is its viewer's to free, and must not push out the
+        // page's thumbnails.
+        .filter(|(key, _)| key.step != FULL_STEP)
         .filter_map(|(key, entry)| match entry {
             Entry::Ready {
                 last_used,
@@ -563,9 +607,12 @@ fn decode_animation(bytes: &[u8], step: u32) -> Option<RenderImage> {
 
 /// How much to scale a `w`x`h` image for `step` (`<= 1`): its shorter side
 /// down to the step (cover-fit stays sharp), its longer side within
-/// [`MAX_SIDE`].
+/// [`MAX_SIDE`]; [`FULL_STEP`] only within [`FULL_MAX_SIDE`].
 fn shrink_factor(w: u32, h: u32, step: u32) -> f32 {
     let (short, long) = (w.min(h).max(1) as f32, w.max(h).max(1) as f32);
+    if step == FULL_STEP {
+        return (FULL_MAX_SIDE as f32 / long).min(1.);
+    }
     let mut factor = (MAX_SIDE as f32 / long).min(1.);
     if step > 0 {
         factor = factor.min(step as f32 / short);
@@ -918,6 +965,14 @@ pub fn is_failed(source: &str, cx: &App) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_full_image_keeps_its_own_size() {
+        assert_eq!(shrink_factor(3840, 2160, 0), 2048. / 3840.);
+        assert_eq!(shrink_factor(3840, 2160, FULL_STEP), 1.);
+        assert_eq!(shrink_factor(7680, 4320, FULL_STEP), 1.);
+        assert_eq!(shrink_factor(16384, 100, FULL_STEP), 0.5);
+    }
 
     const PNG_1X1: &[u8] = &[
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,

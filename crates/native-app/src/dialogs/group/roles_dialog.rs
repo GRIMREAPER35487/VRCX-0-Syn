@@ -27,7 +27,7 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 use vrcx_0_runtime_host_desktop::DesktopRuntimeHostState;
 
-use super::limits::{fetch_config, group_config_limits};
+use super::limits::{fetch_config, group_config_limits, input_max_length, textarea_max_length};
 use super::role_rules::*;
 use super::{response_json, s, GroupDialog};
 use crate::dialogs::chrome::width_5xl;
@@ -93,6 +93,8 @@ impl RolesDialog {
         cx.observe(&name, |_, _, cx| cx.notify()).detach();
         let description = textarea_state("", window, cx);
         cx.observe(&description, |_, _, cx| cx.notify()).detach();
+        input_max_length(&name, GROUP_ROLE_NAME_MAX, window, cx).detach();
+        textarea_max_length(&description, GROUP_ROLE_DESCRIPTION_MAX, window, cx).detach();
         let mut this = Self {
             group,
             roles: Vec::new(),

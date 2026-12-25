@@ -191,8 +191,12 @@ pub struct InstanceHistoryPage {
     seen_query: String,
     /// The players the game log last found (`seenPlayersQuery.data`) and the
     /// account they belong to.
-    seen_players: (String, Vec<ResolvedUserRow>),
+    seen_players: (String, Rc<Vec<ResolvedUserRow>>),
+    /// Bumped when `seen_players` is replaced.
+    seen_revision: u64,
     seen_generation: u64,
+    /// The user picker's options, kept between openings.
+    target_options: toolbar::OptionsCache,
     /// `pickedSeenPlayer`: the id and name of the row last picked.
     picked_player: Option<(String, String)>,
     range: RangeState,
@@ -318,8 +322,10 @@ impl InstanceHistoryPage {
             target_search,
             target_query: String::new(),
             seen_query: String::new(),
-            seen_players: (String::new(), Vec::new()),
+            seen_players: (String::new(), Rc::default()),
+            seen_revision: 0,
             seen_generation: 0,
+            target_options: Default::default(),
             picked_player: None,
             range: RangeState::none(),
             sort_key: SortKey::Date,
@@ -383,6 +389,17 @@ impl InstanceHistoryPage {
             } else {
                 user_id
             };
+        }
+        // A user or a search with no day is the web's Search mode with fresh
+        // state: an earlier search or date range must not filter the list.
+        let no_day = request.day.as_ref().is_none_or(|d| d.is_empty());
+        if no_day && (has_user || has_search) {
+            self.mode = Mode::Search;
+            self.pending_visit = None;
+            if has_user {
+                self.range = RangeState::none();
+            }
+            self.clear_search(window, cx);
         }
         if let Some(search) = request.search.filter(|s| !s.is_empty()) {
             self.query = search.clone();
@@ -449,7 +466,8 @@ impl InstanceHistoryPage {
                 .unwrap_or_default();
             let _ = this.update(cx, |s, cx| {
                 if s.seen_generation == generation {
-                    s.seen_players = (owner, rows);
+                    s.seen_players = (owner, Rc::new(rows));
+                    s.seen_revision += 1;
                     cx.notify();
                 }
             });

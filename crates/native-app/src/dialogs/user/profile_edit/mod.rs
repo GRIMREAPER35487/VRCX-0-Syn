@@ -6,7 +6,9 @@
 //! The details save through `saveSelfProfileDetails`: the bio and links in one
 //! profile update, the pronouns in a user update, then the language tags.
 //! Nothing is sent until a button or tile is clicked; the editor reads your
-//! own appearance profile once when it opens.
+//! own appearance profile once when it opens. The details wait for it: the
+//! signed-in user's record has no bio or links, and saving over ones that
+//! were never read would delete them.
 
 mod background;
 mod colors;
@@ -25,9 +27,11 @@ use vrcx_0_native_kit::components::{Button, ButtonSize, ButtonVariant, Tabs};
 use vrcx_0_native_kit::forms::{field, label};
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::input::{input_state, text_area, textarea_state, TextInput};
-use vrcx_0_native_kit::layout::ScrollArea;
+use vrcx_0_native_kit::layout::{EmptyVariant, ScrollArea};
 use vrcx_0_native_kit::overlay::hint_tooltip;
-use vrcx_0_native_kit::page::{page_back_button, page_title, page_toolbar};
+use vrcx_0_native_kit::page::{
+    empty_state, loading_state, page_back_button, page_title, page_toolbar,
+};
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
@@ -76,6 +80,14 @@ impl Applied {
     }
 }
 
+/// Whether the details were read from the profile endpoint.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Load {
+    Loading,
+    Ready,
+    Failed,
+}
+
 fn dialog_height(viewport: gpui::Size<gpui::Pixels>) -> f32 {
     (f32::from(viewport.height) * 0.85).min(720.)
 }
@@ -93,6 +105,7 @@ pub struct ProfileEditDialog {
     /// `useVrchatConfigStore`'s config, for the language options.
     config: Option<Value>,
     original: Details,
+    load: Load,
     saving: bool,
 }
 
@@ -150,10 +163,52 @@ impl ProfileEditDialog {
             links,
             config: None,
             original,
+            load: Load::Loading,
             saving: false,
         };
         this.load_config(cx);
+        this.load_profile(window, cx);
         this
+    }
+
+    /// Reads your own profile and fills the details from it.
+    fn load_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (backend, user_id) = {
+            let s = self.session.read(cx);
+            (s.backend.clone(), s.user_id.to_string())
+        };
+        if backend.is_none() || user_id.is_empty() {
+            self.load = Load::Ready;
+            return;
+        }
+        self.load = Load::Loading;
+        cx.notify();
+        let session = self.session.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = service::fetch_appearance(backend, user_id.clone()).await;
+            let _ = cx.update(|window, cx| {
+                // Another account can have signed in meanwhile.
+                let current = session.read(cx).user_id.as_ref() == user_id;
+                let appearance = result.ok().filter(|a| a.is_object() && current);
+                if let Some(appearance) = &appearance {
+                    session.update(cx, |s, cx| {
+                        service::merge_appearance(&mut s.current_user, appearance);
+                        cx.notify();
+                    });
+                }
+                let _ = this.update(cx, |d, cx| {
+                    if appearance.is_some() {
+                        d.load = Load::Ready;
+                        d.original = read_details(&d.session.read(cx).current_user);
+                        d.reset_draft(window, cx);
+                    } else {
+                        d.load = Load::Failed;
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
     }
 
     /// One input per saved link, and at least one empty input.
@@ -246,15 +301,14 @@ impl ProfileEditDialog {
 
     /// `resetSelfProfileDetailsDraft`.
     fn reset_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let original = read_details(&self.session.read(cx).current_user);
+        let original = self.original.clone();
         self.bio
             .update(cx, |s, cx| s.set_value(original.bio.clone(), window, cx));
         self.pronouns.update(cx, |s, cx| {
             s.set_value(original.pronouns.clone(), window, cx)
         });
         self.links = Self::link_states(&original, window, cx);
-        self.languages = original.languages.clone();
-        self.original = original;
+        self.languages = original.languages;
         cx.notify();
     }
 
@@ -280,7 +334,7 @@ impl ProfileEditDialog {
 
     /// `saveSelfProfileDetails`.
     fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
+        if self.saving || self.load != Load::Ready {
             return;
         }
         let draft = self.draft(cx);
@@ -530,6 +584,35 @@ impl ProfileEditDialog {
     /// The Details tab.
     fn details_tab(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let this = cx.entity();
+        match self.load {
+            Load::Ready => {}
+            Load::Loading => {
+                return loading_state(
+                    "profile-edit-loading",
+                    t("dialog.user.loading.loading", cx),
+                    EmptyVariant::Page,
+                    cx,
+                )
+                .into_any_element();
+            }
+            Load::Failed => {
+                return empty_state(
+                    t("common.error.failed_to_load_data", cx),
+                    None,
+                    EmptyVariant::Page,
+                    cx,
+                )
+                .child(
+                    Button::new("profile-edit-retry", t("common.action.retry", cx))
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Sm)
+                        .on_click(move |_, window, cx| {
+                            this.update(cx, |d, cx| d.load_profile(window, cx))
+                        }),
+                )
+                .into_any_element();
+            }
+        }
         let saving = self.saving;
         let draft = self.draft(cx);
         let changed = draft != self.original;
@@ -746,9 +829,6 @@ pub fn open(window: &mut Window, cx: &mut App) {
     if session.read(cx).current_user.get("id").is_none() {
         return;
     }
-    // The appearance fields (media, background) come from the profile
-    // endpoint; the editor shows them once they are read.
-    service::refresh_appearance(&session, |_, _| {}, cx);
     let state = cx.new(|cx| ProfileEditDialog::new(session, window, cx));
     let mut spec =
         DialogSpec::popover(|viewport| DIALOG_WIDTH.min(f32::from(viewport.width) - 32.));

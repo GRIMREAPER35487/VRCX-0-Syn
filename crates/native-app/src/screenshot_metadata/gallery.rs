@@ -1035,7 +1035,6 @@ impl ScreenshotMetadataPage {
                         let wanted = this
                             .album_facets(world)
                             .get(index)
-                            .filter(|f| this.thumb(&f.cover_path).is_none())
                             .map(|f| f.cover_path.clone());
                         if let Some(path) = wanted {
                             this.request_thumbnail(&path, cx);

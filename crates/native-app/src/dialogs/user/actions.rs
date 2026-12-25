@@ -25,7 +25,7 @@ use super::{s, UserDialog};
 use crate::entity::actions::{copy_text, error_text, toast};
 use crate::entity::favorite_menu::{FavoriteKind, FavoriteMenu, FavoriteMenuStyle};
 use crate::entity::friend_actions;
-use crate::entity::json::is_vrc_plus;
+use crate::entity::json::{is_vrc_plus, response_json};
 use crate::entity::modal::{confirm, Confirm};
 use crate::entity::recent_action::{self, Action as RecentAction};
 use crate::revisions::{self, Topic};
@@ -823,11 +823,13 @@ pub(super) fn request_invite(this: &Entity<UserDialog>, window: &mut Window, cx:
             run(
                 &this,
                 move |h| async move {
-                    h.vrchat_remote()
+                    let response = h
+                        .vrchat_remote()
                         .request_invite(user_id, RequestInviteRequest { request_slot: None })
                         .await
-                        .map(|_| ())
-                        .map_err(|e| e.to_string())
+                        .map_err(|e| e.to_string())?;
+                    // A rejected request is still `Ok` here.
+                    response_json(&response, "").map(|_| ())
                 },
                 move |result, cx| match result {
                     Ok(()) => {
@@ -1223,7 +1225,8 @@ pub(super) fn request_invite_with_message(
                                 .request_invite_photo(user_id, params, image_data)
                                 .await
                         };
-                        response.map(|_| ()).map_err(|e| e.to_string())
+                        let response = response.map_err(|e| e.to_string())?;
+                        response_json(&response, "").map(|_| ())
                     })
                     .await
                     .unwrap_or_else(|| Err("runtime stopped".into())),

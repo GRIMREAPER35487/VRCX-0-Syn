@@ -386,9 +386,9 @@ impl FriendListPage {
         }
     }
 
-    /// The saved layout (`readPersistedFriendListState`) and, the first
-    /// time, the page size preference. A `reread` starts from the default
-    /// layout, so that a reset elsewhere shows.
+    /// The saved layout (`readPersistedFriendListState`): its page size, or
+    /// the preference when none is stored. A `reread` starts from the
+    /// default layout, so that a reset elsewhere shows.
     fn read_layout(&mut self, reread: bool, cx: &mut Context<Self>) {
         if !reread {
             let size = self.start_page_size(cx);
@@ -403,7 +403,16 @@ impl FriendListPage {
             let _ = this.update(cx, |page, cx| {
                 let layout = raw.map(|r| SavedLayout::parse(&r)).unwrap_or_default();
                 let bulk = page.shared.borrow().bulk;
+                let default_size = page.start_page_size(cx);
+                let size = layout.page_size.map_or(default_size, |n| {
+                    let sizes = page.page_sizes(cx);
+                    table_prefs::resolve_page_size(Some(n as i64), &sizes, default_size)
+                });
                 page.table.update(cx, |t, _| {
+                    // Only a change: setting it goes back to the first page.
+                    if t.rows_per_page() != size {
+                        t.set_page_size(size);
+                    }
                     if reread {
                         t.reset_layout();
                         // The checkbox column follows the bulk mode.
@@ -443,6 +452,7 @@ impl FriendListPage {
             locked: t.order_locked(),
             order: table.column_order,
             sizing: table.column_sizing,
+            page_size: table.page_size,
         }
     }
 

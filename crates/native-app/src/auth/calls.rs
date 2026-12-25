@@ -144,6 +144,24 @@ pub(super) fn failure_message(
     }
 }
 
+/// Whether the answer to `attempt` is still handled, and if so whether it is
+/// a QR sign-in's. A success overtaken by the session getting its user
+/// (`overtaken`) is still reported, once.
+fn answer_for(
+    attempt: u64,
+    current: u64,
+    busy: &Busy,
+    overtaken: Option<&(u64, Busy)>,
+    authenticated: bool,
+) -> Option<bool> {
+    if attempt == current {
+        return Some(*busy == Busy::Device);
+    }
+    overtaken
+        .filter(|(waiting, _)| authenticated && *waiting == attempt)
+        .map(|(_, busy)| *busy == Busy::Device)
+}
+
 impl LoginPage {
     /// `validateLoginForm` then `executeManualLogin`.
     pub(crate) fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -213,6 +231,8 @@ impl LoginPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // `onCancelAutoLogin`: the form stops the countdown.
+        auto_login::cancel_pending(cx);
         self.failure = None;
         self.manual = true;
         self.expired_account = false;
@@ -285,15 +305,22 @@ impl LoginPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if attempt != self.attempt {
+        let authenticated = matches!(state, Some(LoginSessionState::Authenticated { .. }));
+        // `executeDeviceLogin`: a QR sign-in's answer.
+        let Some(device) = answer_for(
+            attempt,
+            self.attempt,
+            &self.busy,
+            self.overtaken.as_ref(),
+            authenticated,
+        ) else {
             return;
-        }
+        };
+        self.overtaken = None;
         let Some(state) = state else {
             let message = t("view.auth.toast.failed_to_authenticate", cx);
             return self.fail(message, cx);
         };
-        // `executeDeviceLogin`: a QR sign-in's answer.
-        let device = self.busy == Busy::Device;
         match state {
             LoginSessionState::Authenticated { session, snapshot } => {
                 if let Some(snapshot) = snapshot {
@@ -311,8 +338,7 @@ impl LoginPage {
                 self.device = None;
                 self.qr = QrView::Closed;
                 self.busy = Busy::Finishing;
-                self.password
-                    .update(cx, |i, cx| i.set_value("", window, cx));
+                self.clear_form(window, cx);
                 let message = match self.saved_name.take() {
                     Some(name) => t_with(
                         "view.auth.dynamic.authenticated_and_prepared_the_session_for_value",
@@ -499,5 +525,30 @@ impl LoginPage {
             });
         })
         .detach();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_success_the_session_overtook_is_still_answered() {
+        let qr = Some((3, Busy::Device));
+        assert_eq!(answer_for(3, 4, &Busy::Idle, qr.as_ref(), true), Some(true));
+        let typed = Some((3, Busy::Submitting));
+        assert_eq!(
+            answer_for(3, 4, &Busy::Idle, typed.as_ref(), true),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn other_late_answers_are_ignored() {
+        let typed = Some((3, Busy::Submitting));
+        assert_eq!(answer_for(3, 4, &Busy::Idle, typed.as_ref(), false), None);
+        assert_eq!(answer_for(2, 4, &Busy::Idle, typed.as_ref(), true), None);
+        assert_eq!(answer_for(3, 4, &Busy::Idle, None, true), None);
+        assert_eq!(answer_for(4, 4, &Busy::Device, None, false), Some(true));
     }
 }

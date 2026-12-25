@@ -270,12 +270,12 @@ fn dialog_header(title: SharedString, description: String, cx: &App) -> gpui::Di
 // ---------------------------------------------------------------- Names
 
 /// `rowDisplayedSearchText`: the date as shown, the creator's name and
-/// the group's.
+/// the group's. Only names already known: a search asks for none.
 pub(crate) fn displayed_text(
     row: &InstanceRow,
     session: &Entity<Session>,
     users: &UserNames,
-    cx: &mut App,
+    cx: &App,
 ) -> String {
     let prefs = date_prefs(session.read(cx));
     let date = format_date_time(row.created_at.as_str(), &ROW_DATE_FORMAT, &prefs, None, "");
@@ -283,14 +283,17 @@ pub(crate) fn displayed_text(
     let owner_name = if owner.is_empty() {
         String::new()
     } else {
-        users.name(&owner, session, cx).unwrap_or_default()
+        users.known(&owner, session, cx).unwrap_or_default()
     };
     let group = row.owner_group_id();
     let group_name = if group.is_empty() {
         String::new()
     } else {
-        let names = session.read(cx).names.clone();
-        names.group(&group, session, cx).unwrap_or_default()
+        session
+            .read(cx)
+            .names
+            .known_group(&group)
+            .unwrap_or_default()
     };
     [date, owner_name, group_name]
         .into_iter()
@@ -306,34 +309,43 @@ pub(crate) fn displayed_text(
 pub struct UserNames(Rc<RefCell<HashMap<String, Lookup>>>);
 
 impl UserNames {
+    /// The display name if it is already known; never asks for it.
+    pub fn known(&self, user_id: &str, session: &Entity<Session>, cx: &App) -> Option<String> {
+        if user_id.is_empty() {
+            return None;
+        }
+        let s = session.read(cx);
+        if s.user_id.as_ref() == user_id {
+            if let Some(name) = s
+                .current_user
+                .get("displayName")
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())
+            {
+                return Some(name.to_string());
+            }
+        }
+        if let Some(friend) = s.roster.friends.get(user_id) {
+            if !friend.display_name.is_empty() {
+                return Some(friend.display_name.clone());
+            }
+        }
+        match self.0.borrow().get(user_id) {
+            Some(Lookup::Known(name)) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
     /// The user's display name once known; the first call starts the fetch.
     pub fn name(&self, user_id: &str, session: &Entity<Session>, cx: &mut App) -> Option<String> {
         if user_id.is_empty() {
             return None;
         }
-        {
-            let s = session.read(cx);
-            if s.user_id.as_ref() == user_id {
-                if let Some(name) = s
-                    .current_user
-                    .get("displayName")
-                    .and_then(Value::as_str)
-                    .filter(|n| !n.is_empty())
-                {
-                    return Some(name.to_string());
-                }
-            }
-            if let Some(friend) = s.roster.friends.get(user_id) {
-                if !friend.display_name.is_empty() {
-                    return Some(friend.display_name.clone());
-                }
-            }
+        if let Some(name) = self.known(user_id, session, cx) {
+            return Some(name);
         }
-        if let Some(found) = self.0.borrow().get(user_id) {
-            return match found {
-                Lookup::Known(name) => Some(name.clone()),
-                _ => None,
-            };
+        if self.0.borrow().contains_key(user_id) {
+            return None;
         }
         self.0
             .borrow_mut()
@@ -1019,17 +1031,17 @@ impl InstanceHistory {
         if query.is_empty() {
             return sorted;
         }
-        // Looked up on every draw: this starts the fetches, and a name that
-        // arrives or changes makes a new key.
+        // Looked up on every draw, so a name that arrives or changes makes a
+        // new key. Nothing is fetched here: one search could ask for hundreds.
         let ids = self.ids.get(rows_rev, |_| name_ids(&self.rows));
         let mut owners = Vec::with_capacity(ids.0.len());
         for id in &ids.0 {
-            owners.push(self.users.name(id, &self.session, cx));
+            owners.push(self.users.known(id, &self.session, cx));
         }
         let names = self.session.read(cx).names.clone();
         let mut groups = Vec::with_capacity(ids.1.len());
         for id in &ids.1 {
-            groups.push(names.group(id, &self.session, cx));
+            groups.push(names.known_group(id));
         }
         let key = SearchKey {
             rows_rev,

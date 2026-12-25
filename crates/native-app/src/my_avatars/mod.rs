@@ -28,6 +28,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
+use vrcx_0_contracts::vrchat_api::VrchatResponse;
 use vrcx_0_native_kit::components::{Button, ButtonVariant};
 use vrcx_0_native_kit::data_table::{DataTableState, Sort};
 use vrcx_0_native_kit::i18n::t;
@@ -39,6 +40,7 @@ use self::model::{
     Avatar, Density, Filters, PlatformFilter, ReleaseFilter, Source, ViewMode, COLUMN_IDS,
 };
 use self::parts::Dispatch;
+use crate::entity::json::response_json;
 use crate::entity::table_prefs;
 use crate::revisions::{self, ConfigSeen, Seen, Topic, Visit};
 use crate::session::Session;
@@ -790,8 +792,7 @@ async fn fetch_licensed(h: Host) -> Result<Vec<Avatar>, String> {
             .licensed_avatars(LICENSED_PAGE_SIZE, page * LICENSED_PAGE_SIZE)
             .await
             .map_err(|e| e.to_string())?;
-        let json: Value = serde_json::from_str(&response.data).unwrap_or(Value::Null);
-        let rows = json.as_array().cloned().unwrap_or_default();
+        let rows = licensed_rows(&response)?;
         let count = rows.len();
         for mut row in rows {
             if let Some(map) = row.as_object_mut() {
@@ -806,6 +807,13 @@ async fn fetch_licensed(h: Host) -> Result<Vec<Avatar>, String> {
         }
     }
     Ok(out)
+}
+
+/// One page of the licensed avatars; a refused request is an error, not an
+/// empty (and so last) page.
+fn licensed_rows(response: &VrchatResponse) -> Result<Vec<Value>, String> {
+    let json = response_json(response, "VRChat licensed avatar request failed")?;
+    Ok(json.as_array().cloned().unwrap_or_default())
 }
 
 impl Render for MyAvatarsPage {
@@ -925,5 +933,22 @@ mod tests {
         let by_name = Some(("name".to_string(), false));
         assert!(grid_is_stale(&Some(None), &by_name, 2, 2));
         assert!(grid_is_stale(&Some(by_name.clone()), &by_name, 2, 3));
+    }
+
+    #[test]
+    fn a_refused_licensed_page_is_an_error_not_an_empty_one() {
+        let page = |status, data: &str| {
+            licensed_rows(&VrchatResponse {
+                status,
+                data: data.into(),
+            })
+        };
+        assert_eq!(page(200, "[{}]").map(|rows| rows.len()), Ok(1));
+        assert_eq!(page(200, "[]").map(|rows| rows.len()), Ok(0));
+        assert_eq!(
+            page(429, r#"{"error":{"message":"slow down"}}"#),
+            Err("slow down".to_string())
+        );
+        assert!(page(500, "").is_err());
     }
 }

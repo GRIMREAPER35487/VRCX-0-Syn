@@ -505,8 +505,8 @@ fn create_button(target: &Target, cx: &gpui::App) -> AnyElement {
         .into_any_element()
 }
 
-/// `GroupGalleryPanel`'s buttons: new gallery (managers of the group), edit
-/// and delete (managers of this gallery), add image (who may submit).
+/// `GroupGalleryPanel`'s buttons: new gallery and delete (managers of the
+/// group), edit (managers of this gallery), add image (who may submit).
 fn gallery_toolbar(
     access: Option<&gallery_editor::Access>,
     gallery: &Value,
@@ -541,28 +541,30 @@ fn gallery_toolbar(
     if gallery_editor::can_manage(access, gallery) {
         any = true;
         let (edit_target, edit_gallery) = (target.clone(), gallery.clone());
+        row = row.child(
+            Button::new("group-gallery-edit", t("dialog.group.gallery.edit", cx))
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .icon("pencil")
+                .disabled(busy)
+                .on_click(move |_, window, cx| {
+                    gallery_editor::open_form(&edit_target, Some(&edit_gallery), window, cx)
+                }),
+        );
+    }
+    // Only group-wide gallery managers delete a gallery.
+    if access.manage_all {
         let (del_target, del_gallery) = (target.clone(), gallery.clone());
-        row = row
-            .child(
-                Button::new("group-gallery-edit", t("dialog.group.gallery.edit", cx))
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .icon("pencil")
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        gallery_editor::open_form(&edit_target, Some(&edit_gallery), window, cx)
-                    }),
-            )
-            .child(
-                Button::new("group-gallery-delete", t("dialog.group.gallery.delete", cx))
-                    .variant(ButtonVariant::Outline)
-                    .size(ButtonSize::Sm)
-                    .icon("trash-2")
-                    .disabled(busy)
-                    .on_click(move |_, window, cx| {
-                        gallery_editor::remove_gallery(&del_target, &del_gallery, window, cx)
-                    }),
-            );
+        row = row.child(
+            Button::new("group-gallery-delete", t("dialog.group.gallery.delete", cx))
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .icon("trash-2")
+                .disabled(busy)
+                .on_click(move |_, window, cx| {
+                    gallery_editor::remove_gallery(&del_target, &del_gallery, window, cx)
+                }),
+        );
     }
     any.then(|| row.into_any_element())
 }

@@ -443,7 +443,7 @@ impl ScreenshotMetadataPage {
                     page.world_facets = worlds;
                 }
                 // The search box's choices follow.
-                page.combo_synced = (usize::MAX, usize::MAX);
+                page.combo_synced = None;
                 albums_changed();
                 cx.notify();
             },
