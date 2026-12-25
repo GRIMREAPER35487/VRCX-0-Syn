@@ -204,7 +204,7 @@ pub fn share_options(
                         .min_w_0()
                         .gap(px(2.))
                         .child(title)
-                        .children(hint.map(&small_muted)),
+                        .children(hint.map(small_muted)),
                 )
                 .child(
                     Switch::new(id, checked)

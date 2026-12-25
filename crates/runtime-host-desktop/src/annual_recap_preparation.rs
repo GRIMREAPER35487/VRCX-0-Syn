@@ -204,6 +204,18 @@ mod tests {
         }
     }
 
+    /// Waits until a build has looked at the screenshot index. A fixed time
+    /// is too short on a busy machine.
+    async fn index_was_read(readiness: &Readiness) {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while readiness.scan_requests.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("the build never looked at the screenshot index");
+    }
+
     impl AnnualRecapReadiness for Readiness {
         fn database_available(&self) -> bool {
             self.database.load(Ordering::SeqCst)
@@ -256,9 +268,9 @@ mod tests {
             let readiness = readiness.clone();
             tokio::spawn(async move { build(&preparation, "usr_a", &readiness, false).await })
         };
-        tokio::time::sleep(Duration::from_millis(40)).await;
+        index_was_read(&readiness).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
         assert!(!waiting.is_finished());
-        assert!(readiness.scan_requests.load(Ordering::SeqCst) > 0);
 
         readiness.screenshots.store(true, Ordering::SeqCst);
         assert_eq!(waiting.await.unwrap().unwrap(), "usr_a");
@@ -293,7 +305,7 @@ mod tests {
             let readiness = readiness.clone();
             tokio::spawn(async move { build(&preparation, "usr_a", &readiness, false).await })
         };
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        index_was_read(&readiness).await;
         assert_eq!(readiness.rescans.load(Ordering::SeqCst), 0);
         readiness.unreachable.store(false, Ordering::SeqCst);
 
