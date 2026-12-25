@@ -17,6 +17,7 @@ mod density;
 mod dialogs;
 mod export;
 mod load;
+pub use load::avatar_refreshed;
 mod model;
 mod ops;
 mod rail;
@@ -233,6 +234,8 @@ pub struct FavoritesPage {
     worlds_seen: Seen,
     /// Your avatars edited or deleted, or the history cleared elsewhere.
     avatars_seen: Seen,
+    /// The last avatar refreshed in its dialog that was taken over.
+    refreshed_avatar: u64,
     visit: Visit,
     /// The avatar the history was last read for.
     history_avatar: String,
@@ -392,6 +395,7 @@ impl FavoritesPage {
             order_seen: ConfigSeen::default().storage(ORDER_REVISION_KEY),
             worlds_seen: Seen::new(Topic::Worlds),
             avatars_seen: Seen::new(Topic::Avatars),
+            refreshed_avatar: load::latest_refreshed_avatar(cx),
             visit: Visit::preloaded(std::time::Duration::from_secs(60)),
             history_avatar,
             history_delay: None,
@@ -686,7 +690,13 @@ impl Render for FavoritesPage {
         {
             self.refresh_details(cx);
         }
-        if (avatars || reopened) && self.kind == Kind::Avatar {
+        let refreshed = load::latest_refreshed_avatar(cx);
+        let since = std::mem::replace(&mut self.refreshed_avatar, refreshed);
+        let refreshed = refreshed != since;
+        if refreshed && self.take_refreshed_avatars(since, cx) {
+            cx.defer_in(window, |page, _, cx| page.rebuild(cx));
+        }
+        if (avatars || reopened || refreshed) && self.kind == Kind::Avatar {
             self.reload_history(cx);
         }
         if let Some(density) = DENSITY.lock().ok().and_then(|d| d[kind_slot(self.kind)]) {

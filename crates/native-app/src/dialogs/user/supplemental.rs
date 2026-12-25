@@ -12,6 +12,7 @@ use vrcx_0_application::social::VrchatGroupUserGroupsInput;
 
 use super::worlds_tab::response_json;
 use super::{current_avatar, s, Relationship, TabCounts, UserDialog};
+use crate::revisions::{revision, Topic};
 
 /// `getFriendStatus`'s keys.
 const FRIEND_STATUS_KEYS: [&str; 3] = ["incomingRequest", "isFriend", "outgoingRequest"];
@@ -179,6 +180,12 @@ impl UserDialog {
             "avatarReleaseStatus": "all",
             "includeMutualFriends": !me && !opt_out,
             "force": force,
+            "groupsRevision": revision(Topic::Groups) as u32,
+            "ownContentRevision": if me {
+                revision(Topic::Worlds).wrapping_add(revision(Topic::Avatars)) as u32
+            } else {
+                0
+            },
         });
         cx.spawn(async move |this, cx| {
             let counts = backend

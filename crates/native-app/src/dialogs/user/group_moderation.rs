@@ -295,11 +295,13 @@ impl GroupModerationDialog {
         self.kick_busy = group.group_id.clone();
         cx.notify();
         let task = self.run_action(group.group_id.clone(), "kick", cx);
+        let target = self.target_id.clone();
         cx.spawn(async move |this, cx| {
             let result = task.await;
             // Announced even if the dialog was closed meanwhile.
             cx.update(|cx| match &result {
                 Ok(()) => {
+                    crate::revisions::note_members(&group.group_id, [target.as_str()]);
                     crate::revisions::bump(crate::revisions::Topic::Groups, cx);
                     let text = t_with(
                         "dialog.user.group_moderation.kick_success",
@@ -341,6 +343,7 @@ impl GroupModerationDialog {
             let result = task.await;
             cx.update(|cx| match &result {
                 Ok(()) => {
+                    crate::revisions::note_members(&group.group_id, [target.as_str()]);
                     crate::revisions::bump(crate::revisions::Topic::Groups, cx);
                     let value = if group.name.is_empty() {
                         [group.group_id.as_str(), target.as_str()]

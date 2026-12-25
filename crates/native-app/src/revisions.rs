@@ -62,6 +62,66 @@ static TOPIC_REVISIONS: [AtomicU64; TOPICS] = [const { AtomicU64::new(0) }; TOPI
 /// The revision of every config or storage key written so far.
 static KEY_REVISIONS: LazyLock<Mutex<HashMap<String, u64>>> = LazyLock::new(Mutex::default);
 
+/// The group members whose place in a group changed, `(group, user)`, with
+/// the number of the change. A roster too large to read again as a whole
+/// reads only these.
+#[derive(Default)]
+struct MemberChanges {
+    latest: u64,
+    by_member: HashMap<(String, String), u64>,
+}
+
+static MEMBER_CHANGES: LazyLock<Mutex<MemberChanges>> = LazyLock::new(Mutex::default);
+
+fn member_changes() -> std::sync::MutexGuard<'static, MemberChanges> {
+    MEMBER_CHANGES
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// These members' roles changed, or they left, were kicked or banned. Call it
+/// right before the [`bump`] of [`Topic::Groups`].
+pub fn note_members<S: Into<String>>(group_id: &str, user_ids: impl IntoIterator<Item = S>) {
+    let mut changes = member_changes();
+    changes.latest += 1;
+    let latest = changes.latest;
+    for user_id in user_ids {
+        changes
+            .by_member
+            .insert((group_id.to_string(), user_id.into()), latest);
+    }
+}
+
+/// The member changes a view has seen.
+#[derive(Debug)]
+pub struct MembersSeen(u64);
+
+impl MembersSeen {
+    pub fn new() -> Self {
+        Self(member_changes().latest)
+    }
+
+    /// The members changed since the last call.
+    pub fn take(&mut self) -> Vec<(String, String)> {
+        let changes = member_changes();
+        let since = std::mem::replace(&mut self.0, changes.latest);
+        if since == changes.latest {
+            return Vec::new();
+        }
+        changes
+            .by_member
+            .iter()
+            .filter(|(_, change)| **change > since)
+            .map(|(member, _)| member.clone())
+            .collect()
+    }
+}
+
+/// The current revision of a topic, for a copy kept outside the views.
+pub fn revision(topic: Topic) -> u64 {
+    topic_revision(topic)
+}
+
 fn topic_revision(topic: Topic) -> u64 {
     TOPIC_REVISIONS[topic as usize].load(Ordering::Acquire)
 }
@@ -267,6 +327,23 @@ mod tests {
             min_age: Duration::from_secs(30),
         };
         assert!(built_at_startup.reopened_at(1, at(300)));
+    }
+
+    #[test]
+    fn member_changes_are_told_once_and_by_member() {
+        let mine = |mut list: Vec<(String, String)>| {
+            // Other tests may note members too.
+            list.retain(|(group, _)| group == "grp_revisions_test");
+            list.sort();
+            list.into_iter().map(|(_, user)| user).collect::<Vec<_>>()
+        };
+        note_members("grp_revisions_test", ["usr_before"]);
+        let mut seen = MembersSeen::new();
+        assert!(mine(seen.take()).is_empty());
+        note_members("grp_revisions_test", ["usr_b", "usr_a"]);
+        note_members("grp_revisions_test", ["usr_a"]);
+        assert_eq!(mine(seen.take()), ["usr_a", "usr_b"]);
+        assert!(mine(seen.take()).is_empty());
     }
 
     #[test]

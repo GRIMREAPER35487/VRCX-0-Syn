@@ -438,7 +438,10 @@ impl Workspace {
         self.bulk.baseline = self.session.read(cx).ancillary.get(PROGRESS_EVENT).cloned();
         self.bulk.progress = Some((0, rows.len() as u32));
 
-        let targets: Vec<Value> = batch_targets(&kind, &self.bulk.role_ids, &rows)
+        let targets = batch_targets(&kind, &self.bulk.role_ids, &rows);
+        let target_ids: Vec<String> = targets.iter().map(|(id, _)| id.to_string()).collect();
+        let group_id = self.group_id.clone();
+        let targets: Vec<Value> = targets
             .into_iter()
             .map(|(user_id, role_ids)| json!({ "userId": user_id, "roleIds": role_ids }))
             .collect();
@@ -471,10 +474,12 @@ impl Workspace {
                 .await
                 .unwrap_or_else(|| Err("The runtime stopped.".to_string()));
             // Announced once for the batch, even if the workspace was left.
-            let changed = result
-                .as_ref()
-                .is_ok_and(|batch| batch.get("succeeded").and_then(Value::as_u64) > Some(0));
+            // A member who got only some of the roles counts too.
+            let changed = result.as_ref().is_ok_and(|batch| {
+                batch.get("appliedOperations").and_then(Value::as_u64) > Some(0)
+            });
             if changed {
+                crate::revisions::note_members(&group_id, target_ids);
                 cx.update(|cx| crate::revisions::bump(crate::revisions::Topic::Groups, cx));
             }
             let _ = this.update(cx, |w, cx| {

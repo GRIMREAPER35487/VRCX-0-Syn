@@ -1,6 +1,6 @@
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_util::future::BoxFuture;
 use futures_util::stream::{self, StreamExt};
@@ -128,9 +128,26 @@ struct UserDialogTabCountsCacheKey {
     include_mutual_friends: bool,
 }
 
+/// What the counts were read at: they are read again once it moved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct CountRevisions {
+    /// Moves with a group joined, left or moderated: only the group count.
+    groups: u32,
+    /// Moves with your own worlds and avatars: every count.
+    own_content: u32,
+}
+
+#[derive(Clone)]
+struct CachedTabCounts {
+    counts: UserDialogTabCountsOutput,
+    revisions: CountRevisions,
+    /// Storing a new group count must not keep the others any longer.
+    loaded_at: Instant,
+}
+
 #[derive(Clone)]
 pub struct UserDialogTabCountsRuntime {
-    cache: Cache<UserDialogTabCountsCacheKey, Arc<UserDialogTabCountsOutput>>,
+    cache: Cache<UserDialogTabCountsCacheKey, Arc<CachedTabCounts>>,
 }
 
 impl UserDialogTabCountsRuntime {
@@ -143,30 +160,63 @@ impl UserDialogTabCountsRuntime {
         }
     }
 
-    async fn resolve<F, Fut>(
+    #[allow(clippy::too_many_arguments)]
+    async fn resolve<F, Fut, G, GroupsFut>(
         &self,
         key: UserDialogTabCountsCacheKey,
         force: bool,
+        revisions: CountRevisions,
         include_mutual_friends: bool,
         include_avatars: bool,
         load: F,
+        recount_groups: G,
     ) -> Result<UserDialogTabCountsOutput>
     where
         F: FnOnce() -> Fut,
         Fut: Future<Output = Result<UserDialogTabCountsOutput>>,
+        G: FnOnce() -> GroupsFut,
+        GroupsFut: Future<Output = Result<usize>>,
     {
-        if force {
+        let outdated = |cached: &CachedTabCounts| {
+            cached.revisions.own_content != revisions.own_content
+                || cached.loaded_at.elapsed() >= TAB_COUNTS_CACHE_TTL
+        };
+        if force || self.cache.get(&key).await.is_some_and(|c| outdated(&c)) {
             self.cache.invalidate(&key).await;
         }
-        let counts = self
+        let cached = self
             .cache
-            .try_get_with(key.clone(), async move { load().await.map(Arc::new) })
+            .try_get_with(key.clone(), async move {
+                let loaded_at = Instant::now();
+                load().await.map(|counts| {
+                    Arc::new(CachedTabCounts {
+                        counts,
+                        revisions,
+                        loaded_at,
+                    })
+                })
+            })
             .await
             .map_err(|error| Error::Custom(error.to_string()))?;
-        if !counts.is_complete(include_mutual_friends, include_avatars) {
+        let mut current = (*cached).clone();
+        if current.revisions.groups != revisions.groups {
+            // Unknown when the read fails; the next open tries again.
+            current.counts.groups = resolved_count("groups", recount_groups().await);
+            if current.counts.groups.is_some() {
+                current.revisions.groups = revisions.groups;
+                self.cache
+                    .insert(key.clone(), Arc::new(current.clone()))
+                    .await;
+            }
+            return Ok(current.counts);
+        }
+        if !current
+            .counts
+            .is_complete(include_mutual_friends, include_avatars)
+        {
             self.cache.invalidate(&key).await;
         }
-        Ok((*counts).clone())
+        Ok(current.counts)
     }
 }
 
@@ -198,10 +248,16 @@ pub async fn get_user_dialog_tab_counts(
         avatar_release_status: avatar_release_status.as_str().to_string(),
         include_mutual_friends: input.include_mutual_friends,
     };
+    let revisions = CountRevisions {
+        groups: input.groups_revision,
+        own_content: input.own_content_revision,
+    };
+    let recount = (deps.clone(), scope.clone(), target_user_id.clone());
     runtime
         .resolve(
             key,
             input.force,
+            revisions,
             input.include_mutual_friends,
             include_avatars,
             move || async move {
@@ -214,6 +270,10 @@ pub async fn get_user_dialog_tab_counts(
                     include_avatars,
                 )
                 .await
+            },
+            move || async move {
+                let (deps, scope, target_user_id) = recount;
+                count_groups(&deps, &scope, &target_user_id).await
             },
         )
         .await
@@ -420,6 +480,12 @@ pub struct UserDialogTabCountsInput {
     pub include_mutual_friends: bool,
     #[serde(default)]
     pub force: bool,
+    /// Moves when a group membership changed: the group count is read again.
+    #[serde(default)]
+    pub groups_revision: u32,
+    /// Moves when your own worlds or avatars changed (on your own dialog).
+    #[serde(default)]
+    pub own_content_revision: u32,
 }
 
 fn default_avatar_release_status() -> AvatarReleaseStatus {
@@ -666,6 +732,8 @@ mod tests {
                     avatar_release_status: AvatarReleaseStatus::Private,
                     include_mutual_friends: true,
                     force: false,
+                    groups_revision: 0,
+                    own_content_revision: 0,
                 },
             )
         };
@@ -727,6 +795,8 @@ mod tests {
                 avatar_release_status: AvatarReleaseStatus::Private,
                 include_mutual_friends: false,
                 force: false,
+                groups_revision: 0,
+                own_content_revision: 0,
             },
         )
         .await
@@ -887,10 +957,18 @@ mod tests {
             let loaded_counts = expected.clone();
             assert_eq!(
                 runtime
-                    .resolve(key.clone(), force, true, true, move || async move {
-                        calls.fetch_add(1, Ordering::SeqCst);
-                        Ok(loaded_counts)
-                    })
+                    .resolve(
+                        key.clone(),
+                        force,
+                        CountRevisions::default(),
+                        true,
+                        true,
+                        move || async move {
+                            calls.fetch_add(1, Ordering::SeqCst);
+                            Ok(loaded_counts)
+                        },
+                        || async { unreachable!("no group changed") },
+                    )
                     .await
                     .unwrap(),
                 expected
@@ -898,5 +976,59 @@ mod tests {
         }
 
         assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_group_change_recounts_only_groups_and_own_content_everything() {
+        let runtime = UserDialogTabCountsRuntime::new();
+        let key = UserDialogTabCountsCacheKey {
+            auth_generation: 7,
+            current_user_id: "usr_self".into(),
+            endpoint: "https://api.example.test".into(),
+            target_user_id: "usr_self".into(),
+            avatar_release_status: "all".into(),
+            include_mutual_friends: false,
+        };
+        let loads = AtomicUsize::new(0);
+        let recounts = AtomicUsize::new(0);
+        let read = |groups, own_content, group_reply: Result<usize>| {
+            runtime.resolve(
+                key.clone(),
+                false,
+                CountRevisions {
+                    groups,
+                    own_content,
+                },
+                false,
+                true,
+                || async {
+                    loads.fetch_add(1, Ordering::SeqCst);
+                    Ok(UserDialogTabCountsOutput {
+                        mutual_friends: None,
+                        groups: Some(1),
+                        worlds: Some(2),
+                        favorite_worlds: Some(3),
+                        avatars: Some(4),
+                    })
+                },
+                || async {
+                    recounts.fetch_add(1, Ordering::SeqCst);
+                    group_reply
+                },
+            )
+        };
+
+        assert_eq!(read(1, 1, Ok(9)).await.unwrap().groups, Some(1));
+        // A failed recount is unknown and tried again.
+        let failed = read(2, 1, Err(Error::Custom("down".into()))).await.unwrap();
+        assert_eq!((failed.groups, failed.worlds), (None, Some(2)));
+        assert_eq!(read(2, 1, Ok(5)).await.unwrap().groups, Some(5));
+        assert_eq!(read(2, 1, Ok(9)).await.unwrap().groups, Some(5));
+        assert_eq!(loads.load(Ordering::SeqCst), 1);
+        assert_eq!(recounts.load(Ordering::SeqCst), 2);
+
+        read(2, 2, Ok(9)).await.unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 2);
+        assert_eq!(recounts.load(Ordering::SeqCst), 2);
     }
 }

@@ -54,7 +54,7 @@ use self::rows::{
 };
 use crate::entity::actions::{self, toast};
 use crate::mutual_graph::context::GraphContext;
-use crate::revisions::{ConfigSeen, Seen, Topic};
+use crate::revisions::{ConfigSeen, MembersSeen, Seen, Topic};
 use crate::roster::{locale_compare, Place};
 use crate::session::{now_ms, Session};
 
@@ -151,6 +151,8 @@ struct GroupRoles {
     members: HashMap<(String, String), Option<Vec<String>>>,
     members_requested: HashSet<(String, String)>,
     queue: VecDeque<(String, String)>,
+    /// How often a member changed: a lookup sent before is dropped.
+    changes: HashMap<(String, String), u32>,
     inflight: usize,
     /// `getUserGroups` for the picker: id, name, icon url.
     options: Vec<(String, String, String)>,
@@ -159,11 +161,22 @@ struct GroupRoles {
 
 impl GroupRoles {
     /// Your groups or one of their rosters changed: reads the group list and
-    /// the roster again. The players' role ids are kept (one request each);
-    /// the group's Refresh reads those.
-    fn groups_changed(&mut self) {
+    /// the roster again. The players' role ids are kept (one request each)
+    /// but for the `members` that changed, whose old ones stay shown until
+    /// the new ones arrive.
+    fn groups_changed(&mut self, members: Vec<(String, String)>) {
         self.options_for.clear();
         self.roster_requested.clear();
+        for member in members {
+            if self.members_requested.remove(&member) {
+                self.queue.retain(|queued| *queued != member);
+                *self.changes.entry(member).or_default() += 1;
+            }
+        }
+    }
+
+    fn change_of(&self, member: &(String, String)) -> u32 {
+        self.changes.get(member).copied().unwrap_or_default()
     }
 }
 
@@ -208,6 +221,7 @@ pub struct PlayerListPage {
     notes_seen: Seen,
     worlds_seen: Seen,
     groups_seen: Seen,
+    members_seen: MembersSeen,
     /// Whether the group roles column was shown when last looked at.
     roles_shown: bool,
     /// Stored profile links by user id, and the load they were read for.
@@ -311,6 +325,7 @@ impl PlayerListPage {
             notes_seen: Seen::new(Topic::Notes),
             worlds_seen: Seen::new(Topic::Worlds),
             groups_seen: Seen::new(Topic::Groups),
+            members_seen: MembersSeen::new(),
             roles_shown: false,
             bio_links: HashMap::new(),
             bio_links_for: String::new(),
@@ -1121,7 +1136,8 @@ impl PlayerListPage {
             self.profile_queue.clear();
         }
         if groups {
-            self.roles.groups_changed();
+            let members = self.members_seen.take();
+            self.roles.groups_changed(members);
         }
         if notes || groups {
             cx.defer_in(window, |page, _, cx| page.rebuild(cx));
@@ -1222,6 +1238,7 @@ impl PlayerListPage {
                 break;
             };
             self.roles.inflight += 1;
+            let change = self.roles.change_of(&(group.clone(), user.clone()));
             let backend = backend.clone();
             cx.spawn(async move |this, cx| {
                 let key = (group.clone(), user.clone());
@@ -1241,7 +1258,9 @@ impl PlayerListPage {
                 let _ = this.update(cx, |page, cx| {
                     page.roles.inflight = page.roles.inflight.saturating_sub(1);
                     // A lookup that failed stays unknown (no retry).
-                    page.roles.members.insert(key, ids);
+                    if page.roles.change_of(&key) == change {
+                        page.roles.members.insert(key, ids);
+                    }
                     page.rebuild(cx);
                 });
             })
@@ -1870,9 +1889,28 @@ mod tests {
         roles.roster_requested.insert(key.0.clone());
         roles.members_requested.insert(key.clone());
         roles.members.insert(key.clone(), None);
-        roles.groups_changed();
+        roles.groups_changed(Vec::new());
         assert!(roles.roster_requested.is_empty());
         assert!(roles.members_requested.contains(&key));
         assert!(roles.members.contains_key(&key));
+    }
+
+    #[test]
+    fn a_changed_member_is_looked_up_again_and_older_replies_dropped() {
+        let changed = ("grp_1".to_string(), "usr_1".to_string());
+        let other = ("grp_1".to_string(), "usr_2".to_string());
+        let unknown = ("grp_1".to_string(), "usr_3".to_string());
+        let mut roles = GroupRoles::default();
+        for key in [&changed, &other] {
+            roles.members_requested.insert(key.clone());
+            roles.members.insert(key.clone(), Some(Vec::new()));
+        }
+        let sent = roles.change_of(&changed);
+        roles.groups_changed(vec![changed.clone(), unknown.clone()]);
+        assert!(!roles.members_requested.contains(&changed));
+        assert!(roles.members.contains_key(&changed), "shown until then");
+        assert_ne!(roles.change_of(&changed), sent);
+        assert!(roles.members_requested.contains(&other));
+        assert_eq!(roles.change_of(&unknown), 0);
     }
 }

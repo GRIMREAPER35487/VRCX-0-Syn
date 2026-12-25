@@ -208,13 +208,22 @@ pub(super) fn refresh(this: &Entity<AvatarDialog>, cx: &mut App) {
         let result = request.await;
         cx.update(|cx| {
             match &result {
-                Ok(_) => toast_ok("dialog.avatar.success.avatar_refreshed", cx),
+                Ok(avatar) => {
+                    // The favorites hold their own copy of the card.
+                    crate::favorites::avatar_refreshed(avatar, cx);
+                    let me = session.read(cx).user_id.clone();
+                    if !me.is_empty() && s(Some(avatar), "authorId") == me.as_ref() {
+                        revisions::bump(Topic::Avatars, cx);
+                    }
+                    toast_ok("dialog.avatar.success.avatar_refreshed", cx)
+                }
                 Err(e) => toast_failed(e, "dialog.avatar.toast.failed_to_refresh_avatar", cx),
             }
             settle(&weak, cx, |d, cx| {
                 let Ok(avatar) = result else {
                     return;
                 };
+                d.avatars_seen.mark();
                 d.apply_update(avatar);
                 d.detail.clear();
                 d.read_cache();

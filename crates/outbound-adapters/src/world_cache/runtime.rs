@@ -26,6 +26,9 @@ const WORLD_RESOLVE_FAILURE_CAPACITY: u64 = 32;
 
 pub struct WorldCache {
     working: Cache<String, Arc<CachedWorld>>,
+    /// Held from the check of what is known to the write of the new record,
+    /// so the memory and the database end with the same one.
+    writes: Mutex<()>,
     db: Arc<DatabaseService>,
     inflight: Mutex<HashMap<WorldResolveKey, Weak<tokio::sync::Mutex<()>>>>,
     failures: Cache<WorldResolveKey, ()>,
@@ -63,6 +66,7 @@ impl WorldCache {
                 .max_capacity(capacity)
                 .time_to_live(working_ttl)
                 .build(),
+            writes: Mutex::new(()),
             db,
             inflight: Mutex::new(HashMap::new()),
             failures: Cache::builder()
@@ -109,14 +113,7 @@ impl WorldCache {
         if !is_meaningful_world_name(&summary.name) {
             return Ok(None);
         }
-        self.working.insert(
-            world_id,
-            Arc::new(CachedWorld {
-                summary: summary.clone(),
-                card_fields: None,
-            }),
-        );
-        Ok(Some(summary))
+        Ok(Some(self.keep_from_db(summary)))
     }
 
     pub fn get_cached_card_payload(&self, world_id: &str) -> Option<Value> {
@@ -139,18 +136,31 @@ impl WorldCache {
             .filter(|summary| is_meaningful_world_name(&summary.name))
             .collect::<Vec<_>>();
         for summary in &summaries {
-            if self.working.get(&summary.id).is_some() {
-                continue;
-            }
-            self.working.insert(
-                summary.id.clone(),
-                Arc::new(CachedWorld {
-                    summary: summary.clone(),
-                    card_fields: None,
-                }),
-            );
+            self.keep_from_db(summary.clone());
         }
         Ok(summaries)
+    }
+
+    /// Keeps a database row in memory unless a record arrived since it was
+    /// read; returns the one kept.
+    fn keep_from_db(&self, summary: WorldSummaryOutput) -> WorldSummaryOutput {
+        self.working
+            .entry(summary.id.clone())
+            .or_insert_with(|| {
+                Arc::new(CachedWorld {
+                    summary,
+                    card_fields: None,
+                })
+            })
+            .into_value()
+            .summary
+            .clone()
+    }
+
+    fn lock_writes(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.writes
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     pub fn hydrate_from_payload(&self, world_value: &Value) -> Option<String> {
@@ -159,6 +169,7 @@ impl WorldCache {
     }
 
     pub fn hydrate_summary_from_payload(&self, world_value: &Value) -> Option<WorldSummaryOutput> {
+        let _writes = self.lock_writes();
         let (summary, entry) = self.hydrate_summary_from_payload_with_entry(world_value)?;
         if let Some(entry) = entry {
             let world_id = summary.id.clone();
@@ -170,6 +181,7 @@ impl WorldCache {
     }
 
     pub fn store_from_payload(&self, world_value: &Value) -> crate::Result<Option<String>> {
+        let _writes = self.lock_writes();
         let Some((summary, entry)) = self.hydrate_summary_from_payload_with_entry(world_value)
         else {
             return Ok(None);
@@ -180,6 +192,8 @@ impl WorldCache {
         Ok(Some(summary.name))
     }
 
+    /// Call it with the writes locked. A payload older than the record known
+    /// (its request was answered late) changes nothing.
     fn hydrate_summary_from_payload_with_entry(
         &self,
         world_value: &Value,
@@ -190,6 +204,11 @@ impl WorldCache {
         }
         let name = world_name(world_value)?;
         let summary = world_summary(world_value, world_id.clone(), name.clone());
+        if let Some(known) = self.working.get(&world_id) {
+            if is_older(&summary.updated_at, &known.summary.updated_at) {
+                return Some((known.summary.clone(), None));
+            }
+        }
         self.working.insert(
             world_id.clone(),
             Arc::new(CachedWorld {
@@ -221,6 +240,7 @@ impl WorldCache {
         &self,
         world_values: impl IntoIterator<Item = &'a Value>,
     ) -> Vec<Option<Value>> {
+        let _writes = self.lock_writes();
         let mut pending = Vec::new();
         let payloads = world_values
             .into_iter()
@@ -422,13 +442,7 @@ impl WorldCache {
             Ok(Some(summary)) => {
                 let image_url = summary_image_url(&summary);
                 if is_meaningful_world_name(&summary.name) {
-                    self.working.insert(
-                        world_id.to_string(),
-                        Arc::new(CachedWorld {
-                            summary,
-                            card_fields: None,
-                        }),
-                    );
+                    self.keep_from_db(summary);
                 }
                 image_url
             }
@@ -540,6 +554,13 @@ impl vrcx_0_application_core::WorldCachePort for WorldCache {
     fn hydrate_response(&self, response: &vrcx_0_contracts::VrchatResponse) {
         WorldCache::hydrate_response(self, response);
     }
+}
+
+/// Whether `incoming` is a world's earlier `updated_at` than `known`. False
+/// when either is missing or no date.
+fn is_older(incoming: &str, known: &str) -> bool {
+    let date = |text: &str| chrono::DateTime::parse_from_rfc3339(text).ok();
+    matches!((date(incoming), date(known)), (Some(incoming), Some(known)) if incoming < known)
 }
 
 fn world_summary(value: &Value, id: String, name: String) -> WorldSummaryOutput {

@@ -405,15 +405,12 @@ impl Workspace {
 
     /// A ban import finished, with or without its dialog still open.
     fn note_ban_import(&mut self, cx: &mut Context<Self>) {
-        let run = self
-            .session
-            .read(cx)
-            .ancillary
-            .get("groupBanImportStatus")
-            .and_then(|status| ban_import::finished_run(status, &self.group_id));
-        let Some(run) = run.filter(|run| *run != self.import_run) else {
+        let status = self.session.read(cx).ancillary.get("groupBanImportStatus");
+        let run = status.and_then(|status| ban_import::finished_run(status, &self.group_id));
+        let Some((status, run)) = status.zip(run.filter(|run| *run != self.import_run)) else {
             return;
         };
+        ban_import::note_banned(status, &self.group_id);
         self.import_run = run.to_string();
         crate::revisions::bump(Topic::Groups, cx);
     }
@@ -880,6 +877,7 @@ impl Workspace {
         let acted_group = group_id.clone();
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let member = uid.clone();
             let result = backend
                 .call_async(move |h| async move { run_action(h, key, group_id, uid).await })
                 .await
@@ -887,6 +885,7 @@ impl Workspace {
             // Announced even if the workspace was left meanwhile.
             if result.is_ok() {
                 cx.update(|cx| {
+                    crate::revisions::note_members(&acted_group, [member]);
                     crate::revisions::bump(Topic::Groups, cx);
                     if tab == Tab::Requests {
                         join_counts::invalidate_group(&acted_group, cx);

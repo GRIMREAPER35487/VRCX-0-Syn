@@ -12,7 +12,7 @@ use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 
 use super::collections;
-use super::data::{has_displayable_detail, DetailsStatus};
+use super::data::{has_displayable_detail, DetailsStatus, FavData};
 use super::model::{normalize_sort_value, Source};
 use super::{bulk, FavoritesPage, Kind, LoadStatus, COACHMARK_CONFIG_KEY};
 use crate::backend::Backend;
@@ -165,6 +165,61 @@ fn read_profiles(session: Entity<Session>, backend: Backend, generation: u64, cx
         }
     })
     .detach();
+}
+
+/// The avatars read again in their dialog, which the pages holding their own
+/// copy take over, numbered in the order they came.
+#[derive(Default)]
+struct RefreshedAvatars {
+    latest: u64,
+    by_id: HashMap<String, (u64, Value)>,
+}
+
+impl Global for RefreshedAvatars {}
+
+/// An avatar was read again elsewhere: every favorites page shows it so.
+pub fn avatar_refreshed(avatar: &Value, cx: &mut App) {
+    let id = avatar.get("id").and_then(Value::as_str).unwrap_or_default();
+    if id.is_empty() || !has_displayable_detail(Some(avatar)) {
+        return;
+    }
+    let refreshed = cx.default_global::<RefreshedAvatars>();
+    refreshed.latest += 1;
+    refreshed
+        .by_id
+        .insert(id.to_string(), (refreshed.latest, avatar.clone()));
+    cx.refresh_windows();
+}
+
+pub(super) fn latest_refreshed_avatar(cx: &App) -> u64 {
+    cx.try_global::<RefreshedAvatars>().map_or(0, |r| r.latest)
+}
+
+/// Puts `avatar` over the copies held of it. A favorite with none yet (VRChat
+/// did not list it) gets it as the cached one. True when anything changed.
+fn take_refreshed_avatar(data: &mut FavData, id: &str, avatar: &Value) -> bool {
+    let mut held = false;
+    for copies in [&mut data.details, &mut data.avatar_fallbacks] {
+        if let Some(copy) = copies.get_mut(id) {
+            match (copy.as_object_mut(), avatar.as_object()) {
+                (Some(copy), Some(avatar)) => {
+                    copy.extend(avatar.iter().map(|(k, v)| (k.clone(), v.clone())));
+                }
+                _ => *copy = avatar.clone(),
+            }
+            held = true;
+        }
+    }
+    let shown = || {
+        collections::avatar_detail_ids(Kind::Avatar, &data.favorite_avatar_ids, &data.local_members)
+            .iter()
+            .any(|shown| shown.trim() == id)
+    };
+    if !held && shown() {
+        data.avatar_fallbacks.insert(id.to_string(), avatar.clone());
+        held = true;
+    }
+    held
 }
 
 /// The avatar favorites whose details were read, or are being read.
@@ -662,6 +717,8 @@ impl FavoritesPage {
             self.rebuild(cx);
         }
         let nothing_remote = covered || requested.is_empty();
+        // An avatar refreshed while this read runs is newer than its reply.
+        let refreshed_before = latest_refreshed_avatar(cx);
         cx.spawn(async move |this, cx| {
             let input = json!({
                 "kind": kind.key(),
@@ -698,7 +755,10 @@ impl FavoritesPage {
                         }
                     }
                     match &hydrated {
-                        Some(Ok(output)) => page.apply_details(output),
+                        Some(Ok(output)) => {
+                            page.apply_details(output);
+                            page.take_refreshed_avatars(refreshed_before, cx);
+                        }
                         _ => {
                             page.data.details_status = DetailsStatus::Ready;
                             if let Some(Err(message)) = &hydrated {
@@ -757,11 +817,29 @@ impl FavoritesPage {
                         .into_iter()
                         .filter(|(_, v)| has_displayable_detail(Some(v)))
                         .collect();
+                    page.take_refreshed_avatars(refreshed_before, cx);
                     page.rebuild(cx);
                 }
             });
         })
         .detach();
+    }
+
+    /// Takes over the avatars refreshed after number `since`.
+    pub(super) fn take_refreshed_avatars(&mut self, since: u64, cx: &App) -> bool {
+        if self.kind != Kind::Avatar {
+            return false;
+        }
+        let Some(refreshed) = cx.try_global::<RefreshedAvatars>() else {
+            return false;
+        };
+        let mut changed = false;
+        for (id, (number, avatar)) in &refreshed.by_id {
+            if *number > since {
+                changed |= take_refreshed_avatar(&mut self.data, id, avatar);
+            }
+        }
+        changed
     }
 
     /// Takes a hydrate output (`mapDetailsById`, `mapAvailabilityById`).
@@ -820,6 +898,25 @@ mod tests {
         assert!(read.covers(&["avtr_b".to_string()]));
         assert!(read.covers(&[]));
         assert!(!read.covers(&["avtr_c".to_string()]));
+    }
+
+    #[test]
+    fn a_refreshed_avatar_replaces_every_copy_held_of_it() {
+        let old = json!({ "id": "avtr_a", "name": "Old", "thumbnailImageUrl": "x", "kept": 1 });
+        let new = json!({ "id": "avtr_a", "name": "New", "thumbnailImageUrl": "y" });
+        let mut data = FavData::default();
+        data.details.insert("avtr_a".into(), old.clone());
+        data.avatar_fallbacks.insert("avtr_a".into(), old);
+        assert!(take_refreshed_avatar(&mut data, "avtr_a", &new));
+        for copy in [&data.details["avtr_a"], &data.avatar_fallbacks["avtr_a"]] {
+            assert_eq!((&copy["name"], &copy["kept"]), (&json!("New"), &json!(1)));
+        }
+
+        // Not a favorite: nothing is kept.
+        assert!(!take_refreshed_avatar(&mut data, "avtr_b", &detail("B")));
+        data.favorite_avatar_ids.push("avtr_b".into());
+        assert!(take_refreshed_avatar(&mut data, "avtr_b", &detail("B")));
+        assert_eq!(data.avatar_fallbacks["avtr_b"]["name"], "B");
     }
 
     #[test]

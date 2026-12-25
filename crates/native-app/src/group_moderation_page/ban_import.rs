@@ -48,6 +48,21 @@ pub(super) fn finished_run<'a>(status: &'a Value, group_id: &str) -> Option<&'a 
     status.get("runId").and_then(Value::as_str)
 }
 
+/// Tells the other screens whom a run into `group_id` banned.
+pub(super) fn note_banned(status: &Value, group_id: &str) {
+    crate::revisions::note_members(group_id, banned_ids(status));
+}
+
+fn banned_ids(status: &Value) -> impl Iterator<Item = &str> {
+    status
+        .get("items")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|item| item.get("state").and_then(Value::as_str) == Some("succeeded"))
+        .filter_map(|item| item.get("userId").and_then(Value::as_str))
+}
+
 struct BanImportDialog {
     session: Entity<Session>,
     group_id: String,
@@ -209,6 +224,7 @@ impl BanImportDialog {
             )
             .to_string();
             if num("succeeded") > 0 {
+                note_banned(status, &self.group_id);
                 let on_imported = self.on_imported.clone();
                 on_imported(cx);
             }
@@ -447,6 +463,11 @@ mod tests {
 
     #[test]
     fn only_a_finished_run_of_this_group_with_bans_counts() {
+        let items = json!({ "items": [
+            { "userId": "usr_a", "state": "succeeded" },
+            { "userId": "usr_b", "state": "failed" },
+        ] });
+        assert_eq!(banned_ids(&items).collect::<Vec<_>>(), ["usr_a"]);
         let status = |state: &str, succeeded: u64| json!({"runId": "run_1", "groupId": "grp_1", "status": state, "succeeded": succeeded});
         assert_eq!(
             finished_run(&status("completed", 2), "grp_1"),

@@ -266,6 +266,9 @@ impl RolesDialog {
             // again either way.
             cx.update(|cx| {
                 group.update(cx, |g, cx| {
+                    // Your own roles are edited here too.
+                    let me = g.current_user_id(cx);
+                    crate::revisions::note_members(&g.group_id, [me]);
                     g.announce(cx);
                     // Members reread once the group has its new roles.
                     super::members_tab::roles_changed(g);

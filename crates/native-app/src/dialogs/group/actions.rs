@@ -227,6 +227,10 @@ fn perform_then<F, Fut>(
                     }
                 };
                 // The change went through whatever the refresh says.
+                if then.bump_my_groups {
+                    let me = d.current_user_id(cx);
+                    crate::revisions::note_members(&d.group_id, [me]);
+                }
                 d.announce(cx);
                 d.group_request += 1;
                 if then.bump_my_groups {

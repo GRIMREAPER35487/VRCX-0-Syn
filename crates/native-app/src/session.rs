@@ -1245,14 +1245,7 @@ impl Session {
         {
             self.friend_count = friends.len();
         }
-        // `initializeRealtimeTransport`: connected once the realtime step is
-        // ready with a transport epoch.
-        let realtime = payload.pointer("/realtime/status").and_then(Value::as_str);
-        if payload
-            .get("realtimeTransport")
-            .is_some_and(|t| !t.is_null())
-            && realtime == Some("ready")
-        {
+        if phase_connected(payload) {
             if !self.ws_connected {
                 self.status.last_connected_ms = payload.get("updatedAt").map_or(0., epoch_ms);
                 if self.status.last_connected_ms == 0. {
@@ -2147,6 +2140,16 @@ impl Session {
     }
 }
 
+/// `initializeRealtimeTransport`: connected once the realtime step is ready
+/// with a transport epoch. The event that announces a lost socket still
+/// carries both, and says since when it is gone.
+fn phase_connected(payload: &Value) -> bool {
+    let set = |path: &str| payload.pointer(path).is_some_and(|v| !v.is_null());
+    set("/realtimeTransport")
+        && !set("/realtimeHealth/disconnectedAt")
+        && payload.pointer("/realtime/status").and_then(Value::as_str) == Some("ready")
+}
+
 /// The topics whose views hold rows of the signed-in account.
 const ACCOUNT_TOPICS: [Topic; 14] = [
     Topic::Avatars,
@@ -2679,6 +2682,29 @@ mod event_tests {
         let mut other = json!({ "id": "usr_b" });
         keep_profile_fields(&before, &mut other);
         assert_eq!(other, json!({ "id": "usr_b" }));
+    }
+
+    #[test]
+    fn a_lost_socket_is_not_shown_as_connected() {
+        let mut phase = json!({
+            "phase": "ready",
+            "userId": "usr_1",
+            "realtime": { "status": "ready" },
+            "realtimeTransport": { "generation": 1 },
+            "realtimeHealth": { "interrupted": false, "disconnectedAt": null },
+        });
+        let mut s = Session::default();
+        s.apply_phase(&phase);
+        assert!(s.ws_connected);
+
+        s.apply("realtimeWsStatus", &json!({ "status": "disconnected" }));
+        phase["realtimeHealth"]["disconnectedAt"] = json!("2026-12-25T10:00:00.000Z");
+        s.apply_phase(&phase);
+        assert!(!s.ws_connected);
+
+        phase["realtimeHealth"]["disconnectedAt"] = Value::Null;
+        s.apply_phase(&phase);
+        assert!(s.ws_connected);
     }
 
     #[test]
