@@ -57,6 +57,7 @@ impl FriendListPage {
         let user = current.map(|(user, _)| user).unwrap_or_default();
         if user != self.loaded_user {
             self.loaded_user = user.clone();
+            self.built_for = (u64::MAX, 0);
             self.stats_key.clear();
             self.stats_names.clear();
             self.sources.stats.clear();
@@ -83,6 +84,21 @@ impl FriendListPage {
         if self.favorites_only && !self.favorites_loaded(cx) {
             self.favorites_only = false;
         }
+        // Ready before the page is first opened.
+        if self.built_for.0 == u64::MAX && self.session.read(cx).roster.loaded {
+            self.follow_roster(cx);
+        }
+        self.watch_mutual_run(cx);
+        cx.notify();
+    }
+
+    /// The rows for the roster as it is now. Asked when the page is drawn: a
+    /// friend event comes every second or so, and most find the page hidden.
+    pub(super) fn follow_roster(&mut self, cx: &mut Context<Self>) {
+        let s = self.session.read(cx);
+        if !s.ready() || s.preferences.is_null() || self.loaded_user != s.user_id.as_str() {
+            return;
+        }
         let extras_changed = self.refresh_extras(cx);
         let revision = {
             let s = self.session.read(cx);
@@ -95,10 +111,8 @@ impl FriendListPage {
             self.built_for = revision;
             self.rebuild_rows(cx);
             self.fill_new_friends(cx);
+            self.refresh_stats(cx);
         }
-        self.refresh_stats(cx);
-        self.watch_mutual_run(cx);
-        cx.notify();
     }
 
     /// A friend added while the app runs has no record in the baseline: its

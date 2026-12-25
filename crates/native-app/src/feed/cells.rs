@@ -287,7 +287,7 @@ fn user_menu(
         && friend_actions::can_invite_self(
             &location,
             &s_.user_id,
-            &friend_actions::friend_ids(s_),
+            |id| s_.roster.friends.contains_key(id),
             &s_.group_instances,
         );
     let hidden = friend_actions::feed_hidden_users(s_).contains(&user_id);

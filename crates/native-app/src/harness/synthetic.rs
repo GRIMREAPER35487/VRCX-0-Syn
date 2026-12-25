@@ -824,6 +824,149 @@ pub fn events() -> Vec<(String, Value)> {
     ]
 }
 
+/// The signed-in user of a `--big` run.
+pub fn big_user(roster: &[Value]) -> Value {
+    let ids = |state: Option<&str>| {
+        roster
+            .iter()
+            .filter(|f| state.is_none_or(|s| f["state"] == s))
+            .map(|f| f["id"].clone())
+            .collect::<Vec<_>>()
+    };
+    let mut user = current_user();
+    user["friends"] = ids(None).into();
+    user["onlineFriends"] = ids(Some("online")).into();
+    user["activeFriends"] = ids(Some("active")).into();
+    user["offlineFriends"] = ids(Some("offline")).into();
+    user
+}
+
+/// The backend's roster of a `--big` run: `FriendBaselineEntry` by user id.
+pub fn big_friends(roster: &[Value]) -> Value {
+    let entries = roster.iter().map(|f| {
+        let mut entry = big_record(f);
+        entry["state"] = f["state"].clone();
+        entry["location"] = f["location"].clone();
+        entry["platform"] = "standalonewindows".into();
+        (f["id"].as_str().unwrap_or_default().to_string(), entry)
+    });
+    Value::Object(entries.collect())
+}
+
+fn big_record(f: &Value) -> Value {
+    json!({
+        "id": f["id"], "displayName": f["displayName"], "username": "",
+        "status": if f["state"] == "offline" { json!("offline") } else { f["status"].clone() },
+        "statusDescription": f["statusDescription"], "iconUrl": "", "isFriend": true,
+        "last_activity": f["lastSeen"], "last_login": f["lastSeen"],
+        "last_platform": "standalonewindows", "date_joined": "2021-03-01",
+        "$trustClass": "x-tag-trusted", "tags": [], "bio": "",
+    })
+}
+
+fn big_view(f: &Value) -> Value {
+    match f["state"].as_str() {
+        Some("online") => online(
+            f["location"].as_str().unwrap_or("private"),
+            "2026-12-08T09:30:00.000Z",
+        ),
+        Some("active") => active(),
+        _ => offline(),
+    }
+}
+
+/// [`events`] with the roster and favorites of a `--big` run.
+pub fn big_events(roster: &[Value]) -> Vec<(String, Value)> {
+    let map = |f: fn(&Value) -> Value| {
+        let entries = roster
+            .iter()
+            .map(|r| (r["id"].as_str().unwrap_or_default().to_string(), f(r)));
+        Value::Object(entries.collect())
+    };
+    let user = big_user(roster);
+    let mut phase = phase();
+    let baseline = &mut phase["friendBaseline"];
+    baseline["count"] = roster.len().into();
+    baseline["snapshot"]["friendsById"] = map(big_record);
+    baseline["snapshot"]["presenceById"] = map(|f| entry(big_view(f)));
+    baseline["snapshot"]["ordering"] = json!({
+        "onlineIds": user["onlineFriends"], "activeIds": user["activeFriends"],
+        "offlineIds": user["offlineFriends"],
+    });
+    let id = |i: usize| roster[i % roster.len()]["id"].clone();
+    // Four full groups of 150 on VRChat; twenty local ones of 100, as the
+    // `big_profile` example stored them.
+    let remote: Vec<(String, Vec<Value>)> = (0..4)
+        .map(|g| {
+            (
+                format!("group_{g}"),
+                (0..150).map(|i| id(g * 150 + i)).collect(),
+            )
+        })
+        .collect();
+    let favorites = &mut phase["favoritesBaseline"]["snapshot"];
+    favorites["favoriteFriendIds"] = remote.iter().flat_map(|(_, ids)| ids.clone()).collect();
+    favorites["groupedFavoriteFriendIdsByGroupKey"] = remote
+        .iter()
+        .map(|(key, ids)| (key.clone(), Value::from(ids.clone())))
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    favorites["favoriteFriendGroups"] = remote
+        .iter()
+        .map(|(key, ids)| {
+            json!({ "assign": true, "key": key, "type": "friend", "name": key,
+                    "displayName": format!("VRChat {key}"), "capacity": 150,
+                    "count": ids.len(), "visibility": "private" })
+        })
+        .collect();
+    favorites["localFriendFavorites"] = (0..20)
+        .map(|g| {
+            let ids: Vec<Value> = (0..100).map(|i| id((g * 131 + i) % 1_400)).collect();
+            ((g + 1).to_string(), Value::from(ids))
+        })
+        .collect::<serde_json::Map<_, _>>()
+        .into();
+    favorites["localFriendFavoriteGroups"] = (0..20)
+        .map(|g| {
+            json!({ "id": g + 1, "kind": "friend", "name": format!("Local friends {g}"),
+                    "shared": false })
+        })
+        .collect();
+    events()
+        .into_iter()
+        .filter(|(name, _)| name != "realtimeFriendProjection")
+        .map(|(name, payload)| match name.as_str() {
+            "authenticatedRuntimePhase" => (name, std::mem::take(&mut phase)),
+            "authenticatedSessionProjection" => {
+                let mut payload = payload;
+                payload["session"]["currentUserSnapshot"] = user.clone();
+                (name, payload)
+            }
+            _ => (name, payload),
+        })
+        .collect()
+}
+
+/// A friend moving to another friend's instance, as the websocket reports it.
+pub fn big_move(roster: &[Value], n: usize) -> (String, Value) {
+    let online: Vec<&Value> = roster.iter().filter(|f| f["state"] == "online").collect();
+    let who = online[n * 7 % online.len()];
+    let to = online[n * 13 % online.len()];
+    let mut moved = who.clone();
+    moved["location"] = to["location"].clone();
+    (
+        "realtimeFriendProjection".into(),
+        json!({
+            "generation": 2, "baselineRevision": 1, "removals": [],
+            "patches": [{ "userId": who["id"], "record": big_record(who),
+                          "presence": entry(big_view(&moved)) }],
+        }),
+    )
+}
+
+pub const BIG_ENDPOINT: &str = ENDPOINT;
+pub const BIG_WEBSOCKET: &str = WEBSOCKET;
+
 /// Page state that does not come through an event. A backend session
 /// loads `instanceJoinHistoryStore` (`loadInstanceJoinHistory`) from the game
 /// log; here the first and last joins of the friends' other instances are

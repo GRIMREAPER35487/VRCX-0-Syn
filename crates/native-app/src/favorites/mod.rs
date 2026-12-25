@@ -218,6 +218,8 @@ pub struct FavoritesPage {
     pub(crate) export_requested: bool,
     pub(crate) focus: FocusHandle,
     roster_revision: u64,
+    /// The roster moved on since the view was built.
+    roster_changed: bool,
     /// `Session::favorites_revision` last seen.
     favorites_revision: u64,
     /// `reconcilePendingFavoriteRevision`: the debounced silent refresh
@@ -335,11 +337,9 @@ impl FavoritesPage {
                 let revision = session.read(cx).roster_revision;
                 if revision != page.roster_revision {
                     page.roster_revision = revision;
-                    if page.kind == Kind::Friend {
-                        page.rebuild(cx);
-                        // Someone unfriended needs their profile.
-                        page.fetch_unknown_users(cx);
-                    }
+                    // Rebuilt when the page is drawn: a friend event comes
+                    // every second or so, and most find the page hidden.
+                    page.roster_changed = page.kind == Kind::Friend;
                 }
                 cx.notify();
             }),
@@ -384,6 +384,7 @@ impl FavoritesPage {
             export_requested: false,
             focus: cx.focus_handle(),
             roster_revision,
+            roster_changed: false,
             favorites_revision,
             pending_refresh: None,
             details_seq: 0,
@@ -461,6 +462,12 @@ impl FavoritesPage {
     /// (`useFavoritesViewData`), then keeps the selected group, the
     /// selection and the list consistent with them.
     pub(crate) fn rebuild(&mut self, cx: &mut Context<Self>) {
+        self.rebuild_view(cx);
+        cx.notify();
+    }
+
+    fn rebuild_view(&mut self, cx: &mut Context<Self>) {
+        self.roster_changed = false;
         {
             let s = self.session.read(cx);
             let tr = Self::translate(cx);
@@ -487,7 +494,6 @@ impl FavoritesPage {
         if !self.can_save_order() {
             self.editing_order = false;
         }
-        cx.notify();
     }
 
     /// `useFavoritesSelectedGroupSync`.
@@ -659,6 +665,11 @@ impl FavoritesPage {
 
 impl Render for FavoritesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.roster_changed {
+            self.rebuild_view(cx);
+            // Someone unfriended needs their profile.
+            self.fetch_unknown_users(cx);
+        }
         // `?export=1` (`useFavoriteExportDeepLink`), read once. The dialog
         // opens once the favorites have loaded, like the toolbar's Export.
         let route = format!("favorite-{}s", self.kind.key());

@@ -85,11 +85,11 @@ pub fn run_child(options: Options) -> i32 {
                     })
                 }
             };
-            // Off screen, never focused, no taskbar button: the harness runs
-            // while the PC is in use. It draws its own scene; nothing reads
-            // the screen.
+            // On the harness's own desktop (`own_desktop`), never focused: it
+            // runs while the PC is in use. It draws its own scene; nothing
+            // reads the screen.
             let bounds = Bounds {
-                origin: point(gpui::px(-20000.), gpui::px(-20000.)),
+                origin: point(gpui::px(0.), gpui::px(0.)),
                 size: size(gpui::px(1550.), gpui::px(910.)),
             };
             let window = cx
@@ -103,7 +103,7 @@ pub fn run_child(options: Options) -> i32 {
                         }),
                         focus: false,
                         show: true,
-                        kind: gpui::WindowKind::PopUp,
+                        kind: gpui::WindowKind::Normal,
                         is_movable: false,
                         // Draw at full rate while unfocused, so a case's
                         // frame is current when it is captured.
@@ -259,7 +259,7 @@ fn screenshot_name(index: usize, name: &str) -> String {
     format!("{index:03}-{safe}.png")
 }
 
-fn apply(case: &Case, session: &Entity<Session>, window: &mut Window, cx: &mut App) {
+pub(super) fn apply(case: &Case, session: &Entity<Session>, window: &mut Window, cx: &mut App) {
     let navigate = |route: &str, window: &mut Window, cx: &mut App| {
         crate::entity::actions::navigate(route.to_string(), window, cx)
     };
@@ -292,7 +292,7 @@ fn apply(case: &Case, session: &Entity<Session>, window: &mut Window, cx: &mut A
 }
 
 /// Back to the feed, signed in, at 100%, with nothing open.
-fn reset(session: &Entity<Session>, live: bool, window: &mut Window, cx: &mut App) {
+pub(super) fn reset(session: &Entity<Session>, live: bool, window: &mut Window, cx: &mut App) {
     crate::dialogs::host::close_all(window, cx);
     crate::dialogs::shortcuts::close(window, cx);
     crate::notifications::set_open(false, cx);

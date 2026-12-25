@@ -476,6 +476,7 @@ impl FriendListPage {
 impl Render for FriendListPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.reload_changed(cx);
+        self.follow_roster(cx);
         let toolbar = self.toolbar(cx);
         let (loaded, roster_error) = {
             let s = self.session.read(cx);

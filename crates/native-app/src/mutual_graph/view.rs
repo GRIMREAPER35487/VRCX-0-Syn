@@ -4,10 +4,12 @@
 //! renderer).
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    quad, size, Background, BorderStyle, Bounds, Corners, Edges, PathBuilder, Pixels, Point, Window,
+    canvas, prelude::*, quad, size, Background, BorderStyle, Bounds, Context, Corners, Edges,
+    FillRule, PathBuilder, PathStyle, Pixels, Point, Window,
 };
 use vrcx_0_native_kit::scale::{css, px};
 
@@ -341,7 +343,7 @@ pub fn hit_test(
 // ------------------------------------------------------------------ Frame
 
 /// What a frame is drawn from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub camera: Camera,
     pub hovered: Option<usize>,
@@ -445,6 +447,63 @@ fn point_of(origin: Point<Pixels>, x: f64, y: f64) -> Point<Pixels> {
     Point::new(origin.x + px(x as f32), origin.y + px(y as f32))
 }
 
+/// What [`paint_stage`] draws for one set of inputs, as a view of its own.
+/// Placed with [`gpui::Entity::cached`], the drawing is kept while the
+/// inputs stay the same: a big graph takes far longer to paint than the rest
+/// of the window, which redraws on every friend event.
+pub struct StagePainting {
+    scene: Rc<Scene>,
+    frame: Frame,
+    dark: bool,
+    curvature: f64,
+    /// The nodes drawn with a picture.
+    images: Vec<usize>,
+}
+
+impl StagePainting {
+    pub fn new(
+        scene: Rc<Scene>,
+        frame: Frame,
+        dark: bool,
+        curvature: f64,
+        images: Vec<usize>,
+    ) -> Self {
+        Self {
+            scene,
+            frame,
+            dark,
+            curvature,
+            images,
+        }
+    }
+
+    /// Whether `other` paints the same.
+    pub fn same(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.scene, &other.scene)
+            && self.frame == other.frame
+            && self.dark == other.dark
+            && self.curvature == other.curvature
+            && self.images == other.images
+    }
+}
+
+impl Render for StagePainting {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let (scene, frame, curvature) = (self.scene.clone(), self.frame, self.curvature);
+        let (theme, images) = (GraphTheme::new(self.dark), self.images.clone());
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let has_image = |i: usize| images.binary_search(&i).is_ok();
+                paint_stage(
+                    &scene, &frame, &theme, curvature, &has_image, bounds, window,
+                );
+            },
+        )
+        .size_full()
+    }
+}
+
 /// Paints the background, the edges (by colour class, hovered links last)
 /// and the nodes (low z first).
 pub fn paint_stage(
@@ -504,11 +563,16 @@ pub fn paint_stage(
     for layer in &layers {
         // Group by (cross, incident) to share a colour.
         for (cross, incident) in [(false, false), (true, false), (false, true), (true, true)] {
-            let mut path = PathBuilder::stroke(px(if cross {
+            // Filled ribbons, not strokes: outlining tens of thousands of
+            // strokes takes longer than the rest of the frame.
+            let mut path = PathBuilder::fill().with_style(PathStyle::Fill(gpui::FillOptions {
+                fill_rule: FillRule::NonZero,
+            }));
+            let half = f64::from(if cross {
                 CROSS_EDGE_SIZE
             } else {
                 INTRA_EDGE_SIZE
-            }));
+            }) / 2.;
             let mut any = false;
             for e in layer {
                 let (s, t) = scene.graph.links[*e];
@@ -518,22 +582,31 @@ pub fn paint_stage(
                     continue;
                 }
                 let (a, b) = (screen[s], screen[t]);
-                path.move_to(point_of(origin, a.0, a.1));
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let length = dx.hypot(dy);
+                if length < f64::EPSILON {
+                    continue;
+                }
+                let (nx, ny) = (dy / length * half, -dx / length * half);
+                let at =
+                    |p: (f64, f64), side: f64| point_of(origin, p.0 + nx * side, p.1 + ny * side);
+                path.move_to(at(a, 1.));
                 if curvature > 0. {
                     // `pathCurved`: the control point stands off the middle
                     // of the link by `curvature` of its length.
-                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
                     let control = (
                         (a.0 + b.0) / 2. + dy * curvature,
                         (a.1 + b.1) / 2. - dx * curvature,
                     );
-                    path.curve_to(
-                        point_of(origin, b.0, b.1),
-                        point_of(origin, control.0, control.1),
-                    );
+                    path.curve_to(at(b, 1.), at(control, 1.));
+                    path.line_to(at(b, -1.));
+                    path.curve_to(at(a, -1.), at(control, -1.));
                 } else {
-                    path.line_to(point_of(origin, b.0, b.1));
+                    path.line_to(at(b, 1.));
+                    path.line_to(at(b, -1.));
+                    path.line_to(at(a, -1.));
                 }
+                path.close();
                 any = true;
             }
             if !any {
@@ -550,31 +623,38 @@ pub fn paint_stage(
         .map(|i| (i, node_look(scene, frame, theme, &lit, i, has_image(i))))
         .collect();
     looks.sort_by_key(|(_, look)| look.z);
-    for (i, look) in looks {
-        let (x, y) = screen[i];
-        let r = look.radius;
-        if x + r < 0. || y + r < 0. || x - r > w || y - r > h {
-            continue;
+    // One layer: placed one by one, thousands of overlapping quads are each
+    // looked up against all the others.
+    window.paint_layer(|window| {
+        for (i, look) in looks {
+            let ((x, y), r) = (screen[i], look.radius);
+            if x + r < 0. || y + r < 0. || x - r > w || y - r > h {
+                continue;
+            }
+            paint_node(&look, scene.hollow[i], point_of(origin, x, y), window);
         }
-        let hollow = scene.hollow[i];
-        let ring = if hollow {
-            r * (NODE_RING_SIZE + 0.24)
-        } else {
-            r * NODE_RING_SIZE
-        };
-        let node_bounds = Bounds::new(
-            point_of(origin, x - r, y - r),
-            size(px((r * 2.) as f32), px((r * 2.) as f32)),
-        );
-        window.paint_quad(quad(
-            node_bounds,
-            Corners::all(px(r as f32)),
-            Background::from(hsla(look.fill)),
-            Edges::all(px(ring as f32)),
-            hsla(look.border),
-            BorderStyle::default(),
-        ));
-    }
+    });
+}
+
+fn paint_node(look: &NodeLook, hollow: bool, centre: Point<Pixels>, window: &mut Window) {
+    let r = look.radius;
+    let ring = if hollow {
+        r * (NODE_RING_SIZE + 0.24)
+    } else {
+        r * NODE_RING_SIZE
+    };
+    let node_bounds = Bounds::new(
+        point_of(centre, -r, -r),
+        size(px((r * 2.) as f32), px((r * 2.) as f32)),
+    );
+    window.paint_quad(quad(
+        node_bounds,
+        Corners::all(px(r as f32)),
+        Background::from(hsla(look.fill)),
+        Edges::all(px(ring as f32)),
+        hsla(look.border),
+        BorderStyle::default(),
+    ));
 }
 
 // ------------------------------------------------------------------- Labels

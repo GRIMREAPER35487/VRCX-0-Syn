@@ -21,6 +21,7 @@ use super::model::{
     EXCLUDED_FRIENDS_KEY,
 };
 use crate::revisions::{ConfigSeen, Seen, Topic};
+use crate::roster::{Friend, Roster};
 use crate::session::Session;
 
 /// How often a [`GraphContext`] asks whether its copies are old: it is not
@@ -137,6 +138,25 @@ pub struct GraphContext {
     _subscription: Subscription,
 }
 
+/// `useMutualFriendLabels`: the name a friend goes by in the graph.
+pub(super) fn friend_label<'a>(id: &'a str, friend: &'a Friend) -> &'a str {
+    [friend.display_name.as_str(), friend.username.as_str(), id]
+        .into_iter()
+        .find(|name| !name.is_empty())
+        .unwrap_or("")
+}
+
+/// Whether `labels` still names every friend: asked on every friend event,
+/// so nothing is copied.
+pub(super) fn labels_current(roster: &Roster, labels: &HashMap<String, String>) -> bool {
+    labels.len() == roster.friends.len()
+        && roster.friends.iter().all(|(id, f)| {
+            labels
+                .get(id)
+                .is_some_and(|label| label == friend_label(id, f))
+        })
+}
+
 impl GraphContext {
     pub fn new(
         session: Entity<Session>,
@@ -245,18 +265,10 @@ impl GraphContext {
     // ------------------------------------------------------------ Session
 
     fn friend_labels(&self, cx: &App) -> HashMap<String, String> {
-        self.session
-            .read(cx)
-            .roster
-            .friends
+        let friends = &self.session.read(cx).roster.friends;
+        friends
             .iter()
-            .map(|(id, f)| {
-                let label = [f.display_name.as_str(), f.username.as_str(), id.as_str()]
-                    .into_iter()
-                    .find(|s| !s.is_empty())
-                    .unwrap_or("");
-                (id.clone(), label.to_string())
-            })
+            .map(|(id, f)| (id.clone(), friend_label(id, f).to_string()))
             .collect()
     }
 
@@ -289,9 +301,9 @@ impl GraphContext {
         }
         if revision != self.roster_revision {
             self.roster_revision = revision;
-            let labels = self.friend_labels(cx);
-            if labels != self.labels {
-                self.labels = labels;
+            let current = labels_current(&self.session.read(cx).roster, &self.labels);
+            if !current {
+                self.labels = self.friend_labels(cx);
                 changed = true;
             }
         }

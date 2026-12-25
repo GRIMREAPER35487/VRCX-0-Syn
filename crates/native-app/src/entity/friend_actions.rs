@@ -5,8 +5,6 @@
 //! boop dialog's opener), and hiding users from the feed
 //! (`add/removeFeedHiddenUserPreference`).
 
-use std::collections::HashSet;
-
 use gpui::{App, Entity, Window};
 use serde_json::Value;
 use vrcx_0_application::remote::RequestInviteRequest;
@@ -67,7 +65,7 @@ pub fn can_invite(location: &str, user_id: &str, last_location: &str, instances:
 pub fn can_invite_self(
     location: &str,
     user_id: &str,
-    friends: &HashSet<String>,
+    is_friend: impl Fn(&str) -> bool,
     instances: &[Value],
 ) -> bool {
     let Some(l) = open_instance(location, instances) else {
@@ -79,7 +77,7 @@ pub fn can_invite_self(
     if l.access_type == "invite" || l.access_type == "invite+" {
         return false;
     }
-    if l.access_type == "friends" && (l.user_id.is_empty() || !friends.contains(&l.user_id)) {
+    if l.access_type == "friends" && (l.user_id.is_empty() || !is_friend(&l.user_id)) {
         return false;
     }
     true
@@ -125,11 +123,6 @@ pub fn can_send_invite(session: &Session) -> bool {
             &location,
             &session.group_instances,
         )
-}
-
-/// The friend ids (`friendsById`), for [`can_invite_self`].
-pub fn friend_ids(session: &Session) -> HashSet<String> {
-    session.roster.friends.keys().cloned().collect()
 }
 
 /// `useFeedFriendActions.sendFeedFriendInvite`: confirm, then invite
@@ -408,7 +401,12 @@ pub fn friend_menu(
     let s = session.read(cx);
     let place = Place::parse(location);
     // `canJoin` and `canUseFriendLocation`.
-    let can_use = can_invite_self(location, &s.user_id, &friend_ids(s), &s.group_instances);
+    let can_use = can_invite_self(
+        location,
+        &s.user_id,
+        |id| s.roster.friends.contains_key(id),
+        &s.group_instances,
+    );
     let can_invite = can_send_invite(s);
     let is_me = user_id == s.user_id.as_ref();
     // `isActionRecent(friend.id, 'Invite' | 'Request Invite')`.
@@ -519,11 +517,11 @@ mod tests {
         assert!(can_invite(&hidden, me, &hidden, &[]));
         assert!(!can_invite("offline", me, "", &[]));
 
-        let bob: HashSet<String> = ["usr_bob".to_string()].into();
-        assert!(can_invite_self(&public, me, &HashSet::new(), &[]));
-        assert!(can_invite_self(&friends, me, &bob, &[]));
-        assert!(!can_invite_self(&friends, me, &HashSet::new(), &[]));
-        assert!(!can_invite_self(&invite, me, &bob, &[]));
-        assert!(can_invite_self(&mine, me, &HashSet::new(), &[]));
+        let bob = "usr_bob";
+        assert!(can_invite_self(&public, me, |_| false, &[]));
+        assert!(can_invite_self(&friends, me, |id| id == bob, &[]));
+        assert!(!can_invite_self(&friends, me, |_| false, &[]));
+        assert!(!can_invite_self(&invite, me, |id| id == bob, &[]));
+        assert!(can_invite_self(&mine, me, |_| false, &[]));
     }
 }

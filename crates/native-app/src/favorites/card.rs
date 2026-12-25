@@ -161,7 +161,7 @@ fn card_menu_entries(env: &CardEnv, item: &Item, cx: &App) -> Vec<MenuEntry> {
         && friend_actions::can_invite_self(
             &friend_location,
             &s.user_id,
-            &friend_actions::friend_ids(s),
+            |id| s.roster.friends.contains_key(id),
             &s.group_instances,
         );
     let is_me = item.id == me;

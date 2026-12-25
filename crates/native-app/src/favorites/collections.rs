@@ -1,7 +1,7 @@
 //! `favoritesCollectionsState.ts`: the id lists the page asks the backend
 //! to hydrate, built from the remote favourites and the local groups.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::model::normalize_entity_id;
 use super::Kind;
@@ -59,17 +59,27 @@ impl RemoteFavorite {
 }
 
 /// Pushes the trimmed `id` unless it is blank or already there.
-fn push_unique(ids: &mut Vec<String>, id: &str) {
-    let id = id.trim();
-    if !id.is_empty() && !ids.iter().any(|known| known == id) {
-        ids.push(id.to_string());
-    }
+/// Trimmed ids, each once, in the order they came.
+#[derive(Default)]
+struct UniqueIds {
+    ids: Vec<String>,
+    seen: HashSet<String>,
 }
 
-fn add_ids(ids: &mut Vec<String>, by_group: &HashMap<String, Vec<String>>, order: &[String]) {
-    for key in order {
-        for id in by_group.get(key).into_iter().flatten() {
-            push_unique(ids, id);
+impl UniqueIds {
+    fn push(&mut self, id: &str) {
+        let id = id.trim();
+        if !id.is_empty() && !self.seen.contains(id) {
+            self.seen.insert(id.to_string());
+            self.ids.push(id.to_string());
+        }
+    }
+
+    fn add_groups(&mut self, by_group: &HashMap<String, Vec<String>>, order: &[String]) {
+        for key in order {
+            for id in by_group.get(key).into_iter().flatten() {
+                self.push(id);
+            }
         }
     }
 }
@@ -90,10 +100,10 @@ pub fn friend_fact_ids(
     if kind != Kind::Friend {
         return Vec::new();
     }
-    let mut ids = Vec::new();
-    add_ids(&mut ids, remote_by_group, &sorted_keys(remote_by_group));
-    add_ids(&mut ids, local_by_group, &sorted_keys(local_by_group));
-    ids
+    let mut ids = UniqueIds::default();
+    ids.add_groups(remote_by_group, &sorted_keys(remote_by_group));
+    ids.add_groups(local_by_group, &sorted_keys(local_by_group));
+    ids.ids
 }
 
 /// `buildFavoriteAvatarDetailIds`.
@@ -105,12 +115,12 @@ pub fn avatar_detail_ids(
     if kind != Kind::Avatar {
         return Vec::new();
     }
-    let mut ids: Vec<String> = Vec::new();
+    let mut ids = UniqueIds::default();
     for id in favorite_avatar_ids {
-        push_unique(&mut ids, id);
+        ids.push(id);
     }
-    add_ids(&mut ids, local_by_group, &sorted_keys(local_by_group));
-    ids
+    ids.add_groups(local_by_group, &sorted_keys(local_by_group));
+    ids.ids
 }
 
 /// `buildFavoriteAvatarTags`: unique group tags of the avatar favourites.
@@ -168,14 +178,14 @@ pub fn remote_group_entity_ids(
     if group_key.is_empty() || kind == Kind::Friend {
         return Vec::new();
     }
-    let mut ids: Vec<String> = Vec::new();
+    let mut ids = UniqueIds::default();
     for favorite in remote {
         if !favorite.matches(kind) || favorite.group_key.trim() != group_key {
             continue;
         }
-        push_unique(&mut ids, &favorite.favorite_id);
+        ids.push(&favorite.favorite_id);
     }
-    ids
+    ids.ids
 }
 
 #[cfg(test)]

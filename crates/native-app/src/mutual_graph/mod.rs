@@ -36,7 +36,7 @@ use std::time::Instant;
 
 use gpui::{
     canvas, div, prelude::*, App, Context, Entity, FocusHandle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ScrollEvent, SharedString, Subscription, Window,
+    MouseMoveEvent, MouseUpEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -49,6 +49,7 @@ use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::theme::theme;
 
 use self::community::{assign, hsla, GraphTheme};
+use self::context::{friend_label, labels_current};
 use self::fetch::{FetchStatus, Outcome, Progress};
 use self::label_placement::{place_node_labels, LabelPlacementNode, LabelSide, Viewport};
 use self::layout::{fallback_layout, node_sizes, run_layout, LayoutRequest, MIN_NODE_SIZE};
@@ -59,7 +60,8 @@ use self::model::{
 };
 use self::stage::Stage;
 use self::view::{
-    choose_labels, lit_set, node_look, paint_stage, Camera, Frame, Scene, Transition, SELECTION_MS,
+    choose_labels, lit_set, node_look, Camera, Frame, Scene, StagePainting, Transition,
+    SELECTION_MS,
 };
 use crate::entity::actions::{open_user, toast};
 use crate::entity::modal::{confirm, Confirm};
@@ -174,6 +176,7 @@ pub struct MutualGraphPage {
     assignment: community::Assignment,
     filtered: Graph,
     scene: Option<Rc<Scene>>,
+    painting: Option<Entity<StagePainting>>,
     layout_keyed: Option<LayoutKeyed>,
     layout_running: bool,
     layout_generation: u64,
@@ -253,6 +256,7 @@ impl MutualGraphPage {
             assignment: community::Assignment::default(),
             filtered: Graph::default(),
             scene: None,
+            painting: None,
             layout_keyed: None,
             layout_running: false,
             layout_generation: 0,
@@ -315,9 +319,9 @@ impl MutualGraphPage {
         }
         if revision != self.roster_revision {
             self.roster_revision = revision;
-            let labels = self.friend_labels(cx);
-            if labels != self.labels {
-                self.labels = labels;
+            let current = labels_current(&self.session.read(cx).roster, &self.labels);
+            if !current {
+                self.labels = self.friend_labels(cx);
                 if self.status == SnapshotStatus::Ready {
                     self.refresh_graph(cx);
                 }
@@ -330,18 +334,10 @@ impl MutualGraphPage {
 
     /// `useMutualFriendLabels`.
     fn friend_labels(&self, cx: &App) -> HashMap<String, String> {
-        self.session
-            .read(cx)
-            .roster
-            .friends
+        let friends = &self.session.read(cx).roster.friends;
+        friends
             .iter()
-            .map(|(id, f)| {
-                let label = [f.display_name.as_str(), f.username.as_str(), id.as_str()]
-                    .into_iter()
-                    .find(|s| !s.is_empty())
-                    .unwrap_or("");
-                (id.clone(), label.to_string())
-            })
+            .map(|(id, f)| (id.clone(), friend_label(id, f).to_string()))
             .collect()
     }
 
@@ -1138,26 +1134,16 @@ impl MutualGraphPage {
         // Node pictures for the hovered node and its neighbours.
         let images = self.hover_images(&scene, &frame, &lit, cx);
         let curvature = self.layout.edge_curvature;
-        {
-            let (scene, theme, images) = (scene.clone(), graph_theme.clone(), images.clone());
-            let paint = canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    paint_stage(
-                        &scene,
-                        &frame,
-                        &theme,
-                        curvature,
-                        &|i| images.contains_key(&i),
-                        bounds,
-                        window,
-                    );
-                },
-            )
-            .absolute()
-            .size_full();
-            stage = stage.child(paint);
-        }
+        let mut pictured: Vec<usize> = images.keys().copied().collect();
+        pictured.sort_unstable();
+        let next = StagePainting::new(scene.clone(), frame, dark, curvature, pictured);
+        let painting = match self.painting.take() {
+            Some(kept) if kept.read(cx).same(&next) => kept,
+            // A new view: nothing kept of the old one applies.
+            _ => cx.new(|_| next),
+        };
+        self.painting = Some(painting.clone());
+        stage = stage.child(painting.cached(StyleRefinement::default().absolute().size_full()));
         if w > 0. && h > 0. {
             stage = self.overlays(
                 window,

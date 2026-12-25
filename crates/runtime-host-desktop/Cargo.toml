@@ -9,6 +9,8 @@ description = "Desktop runtime composition"
 default = []
 steamvr-overlay = ["vrcx-0-overlay-runtime/steamvr-overlay"]
 openxr-overlay = ["vrcx-0-overlay-runtime/openxr-overlay"]
+# `DesktopRuntimeHostState::harness_sign_in`, for the UI harness only.
+harness = []
 test-utils = [
     "vrcx-0-application/test-utils",
     "vrcx-0-application-core/test-utils",

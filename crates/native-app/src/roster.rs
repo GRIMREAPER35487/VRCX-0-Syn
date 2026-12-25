@@ -377,48 +377,40 @@ pub fn status_of(value: &str) -> &'static str {
     }
 }
 
-/// `sortStatus`: join me, active, ask me, busy, offline; unknowns tie.
+/// `sortStatus`: join me, active, ask me, busy, offline, then the
+/// unknown ones (which tie with everything in the WebView; `sort_by` may refuse
+/// that with a panic).
 pub fn sort_status(a: &str, b: &str) -> Ordering {
     let rank = |s: &str| match s {
-        "join me" => Some(0),
-        "active" => Some(1),
-        "ask me" => Some(2),
-        "busy" => Some(3),
-        "offline" => Some(4),
-        _ => None,
+        "join me" => 0,
+        "active" => 1,
+        "ask me" => 2,
+        "busy" => 3,
+        "offline" => 4,
+        _ => 5,
     };
-    match (rank(a), rank(b)) {
-        (Some(x), Some(y)) => x.cmp(&y),
-        _ => Ordering::Equal,
-    }
+    rank(a).cmp(&rank(b))
 }
 
 /// `String.prototype.localeCompare` as ICU's root collation orders plain
 /// names: case-insensitively first, then lower case before upper.
 pub fn locale_compare(a: &str, b: &str) -> Ordering {
-    let fold = |s: &str| s.chars().flat_map(char::to_lowercase).collect::<String>();
-    fold(a).cmp(&fold(b)).then_with(|| b.cmp(a))
-}
-
-/// `compareActivityValues` on strings: later first, empty first of all.
-fn compare_activity(a: &str, b: &str) -> Ordering {
-    if a < b || (!a.is_empty() && b.is_empty()) {
-        return Ordering::Greater;
-    }
-    if a > b || (a.is_empty() && !b.is_empty()) {
-        return Ordering::Less;
-    }
-    Ordering::Equal
-}
-
-fn compare_activity_ms(a: f64, b: f64) -> Ordering {
-    if a < b {
-        Ordering::Greater
-    } else if a > b {
-        Ordering::Less
+    // No copies: a big roster is sorted several times per friend event.
+    let folded = if a.is_ascii() && b.is_ascii() {
+        let fold = |b: u8| b.to_ascii_lowercase();
+        a.bytes().map(fold).cmp(b.bytes().map(fold))
     } else {
-        Ordering::Equal
-    }
+        let left = a.chars().flat_map(char::to_lowercase);
+        left.cmp(b.chars().flat_map(char::to_lowercase))
+    };
+    folded.then_with(|| b.cmp(a))
+}
+
+/// `compareActivityValues` on strings: later first, empty last. (The WebView
+/// puts an empty value after the other one whichever side it is on, which
+/// `sort_by` may refuse with a panic.)
+fn compare_activity(a: &str, b: &str) -> Ordering {
+    b.cmp(a)
 }
 
 /// The comparator `getFriendsSortFunction(methods, context)` builds.
@@ -483,61 +475,50 @@ fn compare_by(
             }
         }
         "Sort by Last Active" => {
-            if is_online(a) && is_online(b) {
-                let since = |f: &Friend| f.presence.online_since_ms.unwrap_or(0.);
-                let (x, y) = (since(a), since(b));
-                if x != 0. && y != 0. && x == y {
-                    return compare_activity(&a.last_login, &b.last_login);
+            // Two values compare only within one kind: the online ones, by
+            // when they came online, go first.
+            match (is_online(a), is_online(b)) {
+                (true, true) => {
+                    let since = |f: &Friend| f.presence.online_since_ms.unwrap_or(0.);
+                    let (x, y) = (since(a), since(b));
+                    y.total_cmp(&x).then_with(|| {
+                        if x == 0. {
+                            return Ordering::Equal;
+                        }
+                        compare_activity(&a.last_login, &b.last_login)
+                    })
                 }
-                return compare_activity_ms(x, y);
+                (false, false) => compare_activity(&last_active(a), &last_active(b)),
+                (x, y) => y.cmp(&x),
             }
-            compare_activity(&last_active(a), &last_active(b))
         }
         // `lastSeen` comes from the friend log; without it every friend
         // ties, as the WebView does before that loads.
         "Sort by Last Seen" => Ordering::Equal,
         "Sort by Time in Instance" => {
-            let pending = |f: &Friend| f.presence.kind == Kind::PendingOffline;
-            if pending(a) != pending(b) {
-                return if pending(a) {
-                    Ordering::Greater
-                } else {
-                    Ordering::Less
-                };
-            }
-            if a.presence.kind != Kind::Online || b.presence.kind != Kind::Online {
-                return Ordering::Equal;
-            }
-            // `compareByLocationAt(b, a, stayStart(b), stayStart(a))`.
-            let traveling = |f: &Friend| f.presence.place().is_some_and(|p| p.is_traveling);
-            let (bt, at) = (traveling(b), traveling(a));
-            if bt != at {
-                return if bt {
-                    Ordering::Greater
-                } else {
-                    Ordering::Less
-                };
-            }
-            if bt {
-                return Ordering::Equal;
-            }
-            match (stay_since(&b.id), stay_since(&a.id)) {
-                (Some(x), Some(y)) if x < y => Ordering::Less,
-                (Some(x), Some(y)) if x > y => Ordering::Greater,
-                _ => Ordering::Equal,
-            }
+            // Travelling, then the latest arrival first; those that do not
+            // compare (no known time, not online, leaving) come after.
+            let key = |f: &Friend| {
+                let since = stay_since(&f.id).filter(|since| !since.is_nan());
+                match f.presence.kind {
+                    Kind::Online if f.presence.place().is_some_and(|p| p.is_traveling) => (0, 0.),
+                    Kind::Online => since.map_or((2, 0.), |since| (1, since)),
+                    Kind::PendingOffline => (4, 0.),
+                    _ => (3, 0.),
+                }
+            };
+            let ((x, a_since), (y, b_since)) = (key(a), key(b));
+            x.cmp(&y).then_with(|| b_since.total_cmp(&a_since))
         }
         "Sort by Location" => {
+            // Only the online ones compare: they go first.
             if !is_online(a) || !is_online(b) {
-                return Ordering::Equal;
+                return is_online(b).cmp(&is_online(a));
             }
-            let tag = |f: &Friend| {
-                f.presence
-                    .place()
-                    .map(|p| p.tag.clone())
-                    .unwrap_or_default()
-            };
-            locale_compare(&tag(a), &tag(b))
+            fn tag(f: &Friend) -> &str {
+                f.presence.place().map_or("", |p| p.tag.as_str())
+            }
+            locale_compare(tag(a), tag(b))
         }
         _ => Ordering::Equal,
     }
@@ -912,7 +893,8 @@ pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location:
 
     // Same-instance groups (`buildSameInstanceFriendGroups`).
     let groups = if prefs.group_by_instance {
-        same_instance_groups(&sorted(all.clone()), roster, current_location)
+        let placed = all.iter().copied().filter(|f| has_location(f, roster));
+        same_instance_groups(&sorted(placed.collect()), roster, current_location)
     } else {
         Vec::new()
     };
@@ -1041,6 +1023,20 @@ pub fn build_rows(roster: &Roster, prefs: &Prefs, query: &str, current_location:
     rows
 }
 
+/// The location the game log knows for a friend, else "".
+fn game_log_location<'a>(f: &Friend, roster: &'a Roster) -> &'a str {
+    roster
+        .location_times
+        .get(&f.id)
+        .filter(|t| t.source == "gameLog")
+        .map_or("", |t| t.location.as_str())
+}
+
+/// Whether [`same_instance_groups`] can place a friend at all.
+fn has_location(f: &Friend, roster: &Roster) -> bool {
+    f.presence.kind == Kind::Online || !game_log_location(f, roster).is_empty()
+}
+
 /// `buildSameInstanceFriendGroups` (without the current user, so another
 /// instance needs two friends; ours needs one).
 fn same_instance_groups<'a>(
@@ -1049,28 +1045,34 @@ fn same_instance_groups<'a>(
     current_location: &str,
 ) -> Vec<(String, Vec<&'a Friend>, bool)> {
     let mut groups: Vec<(String, Vec<&'a Friend>)> = Vec::new();
+    // Each location's group, `None` when it is not a real instance: a
+    // location is parsed once.
+    let mut group_of: HashMap<String, Option<usize>> = HashMap::new();
     for f in sorted {
-        let time = roster.location_times.get(&f.id);
-        let local = time
-            .filter(|t| t.source == "gameLog")
-            .map(|t| t.location.clone())
-            .unwrap_or_default();
+        let local = game_log_location(f, roster);
         if local.is_empty() && f.presence.kind != Kind::Online {
             continue;
         }
         let location = if !local.is_empty() {
-            local
-        } else if let Some(t) = time {
-            t.location.clone()
+            Cow::Borrowed(local)
+        } else if let Some(t) = roster.location_times.get(&f.id) {
+            Cow::Borrowed(t.location.as_str())
         } else {
-            f.presence.live_instance_tag(true)
+            Cow::Owned(f.presence.live_instance_tag(true))
         };
-        if !Place::parse(&location).is_real_instance {
-            continue;
-        }
-        match groups.iter_mut().find(|(l, _)| *l == location) {
-            Some((_, list)) => list.push(f),
-            None => groups.push((location, vec![f])),
+        let group = match group_of.get(location.as_ref()) {
+            Some(group) => *group,
+            None => {
+                let group = Place::parse(&location).is_real_instance.then(|| {
+                    groups.push((location.to_string(), Vec::new()));
+                    groups.len() - 1
+                });
+                group_of.insert(location.into_owned(), group);
+                group
+            }
+        };
+        if let Some(group) = group {
+            groups[group].1.push(f);
         }
     }
     let mut out: Vec<(String, Vec<&Friend>, bool)> = groups
@@ -1275,6 +1277,80 @@ mod tests {
             .map(|f| f.id.clone())
             .collect();
         assert_eq!(ids, ["usr_just_left", "usr_earlier", "usr_startup"]);
+    }
+
+    /// `sort_by` panics on an order that contradicts itself.
+    #[test]
+    fn every_sort_method_is_a_total_order() {
+        let mut seed = 7u64;
+        let mut random = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        let mut roster = Roster::default();
+        let patches: Vec<Value> = (0..60)
+            .map(|i| {
+                let kind = ["online", "active", "offline", "pendingOffline"][random(4) as usize];
+                let status = ["join me", "active", "ask me", "busy", "", "offline"];
+                let place = ["", "private", "traveling", "wrld_1:1", "wrld_2:2"];
+                let (id, name) = (format!("usr_{i}"), format!("Name {}", random(20)));
+                let mut patch = friend(
+                    &id,
+                    &name,
+                    status[random(6) as usize],
+                    kind,
+                    place[random(5) as usize],
+                );
+                for field in ["last_activity", "last_login"] {
+                    patch["record"][field] = match random(3) {
+                        0 => json!(""),
+                        n => json!(format!("2024-01-0{n}T00:00:00.000Z")),
+                    };
+                }
+                if random(2) == 0 {
+                    patch["presence"]["view"]["sinceMs"] = json!(random(4) * 1000);
+                }
+                patch
+            })
+            .collect();
+        roster.apply_projection(&json!({ "patches": patches }));
+        let friends: Vec<&Friend> = roster.friends.values().collect();
+        let stay = |id: &str| match id.len() + id.as_bytes()[id.len() - 1] as usize % 3 {
+            5 => None,
+            n => Some(n as f64),
+        };
+        for method in [
+            "Sort Alphabetically",
+            "Sort Private to Bottom",
+            "Sort by Status",
+            "Sort by Last Active",
+            "Sort by Last Seen",
+            "Sort by Time in Instance",
+            "Sort by Location",
+        ] {
+            let order = |a: &Friend, b: &Friend| compare_by(method, a, b, &stay);
+            for a in &friends {
+                for b in &friends {
+                    assert_eq!(order(a, b), order(b, a).reverse(), "{method}");
+                    for c in &friends {
+                        if order(a, b).is_le() && order(b, c).is_le() {
+                            assert!(order(a, c).is_le(), "{method}: {a:?} {b:?} {c:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn names_compare_by_letter_then_case() {
+        assert_eq!(locale_compare("abc", "ABD"), Ordering::Less);
+        assert_eq!(locale_compare("a", "A"), Ordering::Less);
+        assert_eq!(locale_compare("\u{c9}a", "\u{e9}B"), Ordering::Less);
+        assert_eq!(locale_compare("z", "\u{e9}"), Ordering::Less);
+        assert_eq!(locale_compare("Same", "Same"), Ordering::Equal);
     }
 
     #[test]

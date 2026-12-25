@@ -2,7 +2,6 @@
 //! (or the dense one-line item) with the location, the status description,
 //! the instance timer, the hover menu and the right-click menu.
 
-use std::collections::HashSet;
 use std::rc::Rc;
 
 use gpui::{
@@ -46,8 +45,6 @@ pub struct CardCtx {
     pub can_send_invite: bool,
     /// `isBoopingEnabled`.
     pub can_boop: bool,
-    /// `friendsById`'s ids, for the self-invite rule.
-    pub friend_ids: Rc<HashSet<String>>,
     /// `showFriendsLocationsPeopleAvatarFrame`.
     pub show_frame: bool,
     /// `showFriendsLocationsPeopleNameplate`.
@@ -444,7 +441,12 @@ pub fn friend_card(
         place.is_real_instance
             && !place.world_id.is_empty()
             && !place.instance_id.is_empty()
-            && friend_actions::can_invite_self(&loc, &s.user_id, &ctx.friend_ids, &[])
+            && friend_actions::can_invite_self(
+                &loc,
+                &s.user_id,
+                |id| s.roster.friends.contains_key(id),
+                &[],
+            )
     };
     let target_world = !location.world_id.is_empty();
     let name = if friend.display_name.is_empty() {

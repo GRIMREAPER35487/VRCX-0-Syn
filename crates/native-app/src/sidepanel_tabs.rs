@@ -27,7 +27,7 @@ use vrcx_0_native_kit::virtual_list::VirtualListState;
 
 use crate::confusables::to_search_key;
 use crate::entity::actions::{self, WorldTarget};
-use crate::entity::friend_actions::{can_invite_self, friend_ids};
+use crate::entity::friend_actions::can_invite_self;
 use crate::entity::hover_card::Population;
 use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::image_url;
@@ -1272,7 +1272,12 @@ fn room_item(
     });
     let can_use = {
         let s = session.read(cx);
-        can_invite_self(&room.location, &s.user_id, &friend_ids(s), &[])
+        can_invite_self(
+            &room.location,
+            &s.user_id,
+            |id| s.roster.friends.contains_key(id),
+            &[],
+        )
     };
     let badge = place
         .is_real_instance

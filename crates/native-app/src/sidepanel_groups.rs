@@ -28,7 +28,7 @@ use vrcx_0_native_kit::theme::{radius_lg, radius_md, text, theme};
 use vrcx_0_native_kit::virtual_list::VirtualListState;
 
 use crate::entity::actions;
-use crate::entity::friend_actions::{can_invite_self, friend_ids};
+use crate::entity::friend_actions::can_invite_self;
 use crate::entity::user::image_url;
 use crate::revisions::{Seen, Topic};
 use crate::roster::{locale_compare, Place};
@@ -673,7 +673,7 @@ fn instance_row(
             && can_invite_self(
                 &location,
                 &s.user_id,
-                &friend_ids(s),
+                |id| s.roster.friends.contains_key(id),
                 std::slice::from_ref(
                     instance
                         .get("instance")

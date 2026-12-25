@@ -117,7 +117,6 @@ pub struct FriendsLocationsPage {
     /// The list's width, measured while drawing.
     width: f32,
     texts: Rc<Texts>,
-    friend_ids: Rc<HashSet<String>>,
     populations: Populations,
     /// The page's own preferences, which the other friends locations view
     /// writes too.
@@ -171,7 +170,6 @@ impl FriendsLocationsPage {
             built: None,
             width: 0.,
             texts: Rc::new(Texts::load(cx)),
-            friend_ids: Rc::default(),
             populations: Populations::default(),
             saved_seen: ConfigSeen::new(&[
                 "FriendLocationShowSameInstance",
@@ -412,7 +410,6 @@ impl FriendsLocationsPage {
                 texts: &texts,
             })
         };
-        let friend_ids = Rc::new(friend_actions::friend_ids(self.session.read(cx)));
         let keys: Vec<SharedString> = derived
             .rows
             .iter()
@@ -434,7 +431,6 @@ impl FriendsLocationsPage {
         self.has_visible = derived.has_visible_sections;
         self.is_loading = derived.is_loading;
         self.texts = Rc::new(texts);
-        self.friend_ids = friend_ids;
         self.built = Some(key);
     }
 
@@ -602,7 +598,6 @@ impl FriendsLocationsPage {
             current_user_id: user_id,
             can_send_invite,
             can_boop,
-            friend_ids: self.friend_ids.clone(),
             show_frame,
             show_nameplate,
         };
