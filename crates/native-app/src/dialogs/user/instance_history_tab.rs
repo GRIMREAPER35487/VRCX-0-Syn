@@ -38,6 +38,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use super::parts::call;
 use super::UserDialog;
+use crate::dialogs::group::windowed_rows;
 use crate::dialogs::instance_history::details::DetailsPanel;
 use crate::dialogs::instance_history::rows::{format_count, matches_search, InstanceRow, LIMIT};
 use crate::dialogs::instance_history::{displayed_text, UserNames};
@@ -54,6 +55,8 @@ const CREATOR_W: f32 = 128.;
 const TIME_W: f32 = 64.;
 const ACTIONS_W: f32 = 96.;
 const COLUMN_GAP: f32 = 12.;
+/// `min-h-9`.
+const ROW_HEIGHT: f32 = 36.;
 /// `max-h-[33rem]`.
 const LIST_MAX_HEIGHT: f32 = 528.;
 /// `DATA_TABLE_EMPTY_VALUE`.
@@ -98,7 +101,7 @@ enum Status {
 }
 
 /// One visit: the row and the game log events it groups.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Visit {
     uid: u64,
     row: InstanceRow,
@@ -113,7 +116,8 @@ pub(super) struct HistoryTab {
     search: Entity<InputState>,
     query: String,
     status: Status,
-    rows: Vec<Visit>,
+    /// Newest first.
+    rows: Vec<Rc<Visit>>,
     next_uid: u64,
     detail: Option<(u64, Entity<DetailsPanel>)>,
     users: UserNames,
@@ -121,6 +125,16 @@ pub(super) struct HistoryTab {
     /// Game log deletes and imports made elsewhere.
     seen: Seen,
     _subs: Vec<Subscription>,
+}
+
+/// `sortPreviousInstanceRows(rows, 'date', true)`.
+fn newest_first(rows: Vec<Rc<Visit>>) -> Vec<Rc<Visit>> {
+    let mut dated: Vec<(f64, Rc<Visit>)> = rows
+        .into_iter()
+        .map(|visit| (visit.row.created_ms(), visit))
+        .collect();
+    dated.sort_by(|(a, _), (b, _)| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
+    dated.into_iter().map(|(_, visit)| visit).collect()
 }
 
 impl HistoryTab {
@@ -201,7 +215,7 @@ impl HistoryTab {
                         for r in rows.into_iter().rev() {
                             let uid = tab.next_uid;
                             tab.next_uid += 1;
-                            visits.push(Visit {
+                            visits.push(Rc::new(Visit {
                                 uid,
                                 row: InstanceRow {
                                     id: 0,
@@ -213,7 +227,7 @@ impl HistoryTab {
                                     time: r.time,
                                 },
                                 events: r.events,
-                            });
+                            }));
                         }
                         tab.set_rows(visits, cx);
                         tab.status = Status::Ready;
@@ -239,12 +253,24 @@ impl HistoryTab {
 
     /// `onRowsChange` / `setPreviousInstances`: the rows, and the cached
     /// count the Info tab reads.
-    fn set_rows(&mut self, rows: Vec<Visit>, cx: &mut Context<Self>) {
+    fn set_rows(&mut self, rows: Vec<Rc<Visit>>, cx: &mut Context<Self>) {
         let count = rows.len();
-        self.rows = rows;
+        self.rows = newest_first(rows);
+        self.ask_names(cx);
         let user_id = self.user_id.clone();
         COUNTS.with(|c| c.borrow_mut().insert(user_id, count));
         self.dialog.update(cx, |_, cx| cx.notify());
+    }
+
+    /// Asks for every row's creator once: the search matches known names
+    /// only, and rows away from the viewport are not drawn, so do not ask.
+    fn ask_names(&self, cx: &mut App) {
+        let names = self.session.read(cx).names.clone();
+        for visit in &self.rows {
+            self.users
+                .name(&visit.row.owner_user_id(), &self.session, cx);
+            names.group(&visit.row.owner_group_id(), &self.session, cx);
+        }
     }
 
     /// `openDetails`.
@@ -265,7 +291,7 @@ impl HistoryTab {
 
     /// `deleteRow` (`variant === 'user'`): confirm, then
     /// `deleteGameLogInstance({ location, events })`.
-    fn delete_row(this: &Entity<Self>, visit: Visit, window: &mut Window, cx: &mut App) {
+    fn delete_row(this: &Entity<Self>, visit: Rc<Visit>, window: &mut Window, cx: &mut App) {
         let location = visit.row.location();
         if location.is_empty() {
             return;
@@ -323,7 +349,7 @@ impl HistoryTab {
                             revisions::bump(Topic::GameLog, cx);
                             this.update(cx, |tab, cx| {
                                 tab.seen.mark();
-                                let rows: Vec<Visit> =
+                                let rows: Vec<Rc<Visit>> =
                                     tab.rows.iter().filter(|r| r.uid != uid).cloned().collect();
                                 tab.set_rows(rows, cx);
                                 if tab.detail.as_ref().is_some_and(|(d, _)| *d == uid) {
@@ -414,7 +440,7 @@ impl HistoryTab {
     }
 
     /// One `InstanceHistoryListRow`.
-    fn list_row(&self, index: usize, visit: &Visit, cx: &mut Context<Self>) -> AnyElement {
+    fn list_row(&self, index: usize, visit: &Rc<Visit>, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let row = &visit.row;
         let key = row.key(index);
@@ -494,7 +520,7 @@ impl HistoryTab {
             .flex()
             .items_center()
             .gap(px(COLUMN_GAP))
-            .min_h(px(36.))
+            .min_h(px(ROW_HEIGHT))
             .px(px(8.))
             .rounded(radius_md())
             .text_size(px(text::XS))
@@ -612,28 +638,21 @@ impl HistoryTab {
     }
 
     /// `DialogInstanceHistoryList`.
-    fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let query = self.query.trim().to_string();
-        let visits = self.rows.clone();
-        let mut matched: Vec<Visit> = if query.is_empty() {
-            visits
+        let matched: Vec<Rc<Visit>> = if query.is_empty() {
+            self.rows.clone()
         } else {
-            visits
-                .into_iter()
+            self.rows
+                .iter()
                 .filter(|v| {
                     let displayed = displayed_text(&v.row, &self.session, &self.users, cx);
                     matches_search(&v.row, &query, &displayed)
                 })
+                .cloned()
                 .collect()
         };
-        // `sortPreviousInstanceRows(rows, 'date', true)`.
-        matched.sort_by(|a, b| {
-            b.row
-                .created_ms()
-                .partial_cmp(&a.row.created_ms())
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
         let capped = matched.len() > LIMIT;
         // `isTruncated`: the loaded history hit its limit.
         let truncated = !self.user_id.is_empty() && self.rows.len() >= LIMIT;
@@ -689,14 +708,18 @@ impl HistoryTab {
                     true,
                 ))
                 .child(div().w(px(ACTIONS_W)).flex_none());
-            let rows: Vec<AnyElement> = matched
-                .iter()
-                .take(LIMIT)
-                .enumerate()
-                .map(|(i, visit)| self.list_row(i, visit, cx))
-                .collect();
+            let count = matched.len().min(LIMIT);
             // Header, rows and the `pb-1` / border.
-            let height = (32. + rows.len() as f32 * 36. + 6.).min(LIST_MAX_HEIGHT);
+            let height = (32. + count as f32 * ROW_HEIGHT + 6.).min(LIST_MAX_HEIGHT);
+            let this = cx.entity();
+            let rows = windowed_rows(
+                "user-history-list",
+                count,
+                ROW_HEIGHT,
+                move |i, _, cx| this.update(cx, |tab, cx| tab.list_row(i, &matched[i], cx)),
+                window,
+                cx,
+            );
             div()
                 .flex()
                 .flex_col()
@@ -710,7 +733,7 @@ impl HistoryTab {
                     ScrollArea::new("user-history-rows")
                         .flex_1()
                         .min_h_0()
-                        .child(div().px(px(4.)).pb(px(4.)).children(rows)),
+                        .child(div().px(px(4.)).pb(px(4.)).child(rows)),
                 )
                 .into_any_element()
         };
@@ -793,7 +816,7 @@ impl Render for HistoryTab {
                     panel.update(cx, |p, _| p.set_max_height(max));
                     panel.clone().into_any_element()
                 }
-                None => self.list(cx),
+                None => self.list(window, cx),
             },
         };
         entity_dialog_tab_content("user-dialog-instance-history", window, cx)
@@ -830,5 +853,31 @@ mod tests {
         assert_eq!(cached_count("usr_unknown"), 0);
         COUNTS.with(|c| c.borrow_mut().insert("usr_a".into(), 3));
         assert_eq!(cached_count("usr_a"), 3);
+    }
+
+    #[test]
+    fn visits_sort_newest_first_and_keep_ties_in_order() {
+        let visit = |uid: u64, created_at: &str| {
+            Rc::new(Visit {
+                uid,
+                row: InstanceRow {
+                    id: 0,
+                    created_at: created_at.into(),
+                    location: String::new(),
+                    world_id: String::new(),
+                    world_name: String::new(),
+                    group_name: String::new(),
+                    time: 0,
+                },
+                events: Vec::new(),
+            })
+        };
+        let rows = newest_first(vec![
+            visit(1, "2024-01-01T00:00:00Z"),
+            visit(2, "2024-03-01T00:00:00Z"),
+            visit(3, "2024-01-01T00:00:00Z"),
+        ]);
+        let uids: Vec<u64> = rows.iter().map(|v| v.uid).collect();
+        assert_eq!(uids, [2, 1, 3]);
     }
 }

@@ -25,10 +25,11 @@ use super::context::{build_hint, load_layout_settings, GraphContext, CONFIG_SETT
 use super::label_placement::{place_node_labels, LabelPlacementNode, LabelSide, Viewport};
 use super::layout::{fallback_layout, node_sizes, run_layout, LayoutRequest};
 use super::model::{truncate_label, Graph, LayoutKey, LayoutSettings, Node, LAYOUT_DEFAULTS};
+use super::painting::{StageLook, StagePainter};
 use super::panels::snap;
 use super::stage::Stage;
 use super::strangers::mutual_friend_ids_of;
-use super::view::{choose_labels, lit_set, node_look, paint_stage, Camera, Frame, Scene};
+use super::view::{choose_labels, lit_set, node_look, Camera, Frame, Scene};
 use super::{measure_label, LayoutKeyed};
 use crate::entity::actions::open_user;
 use crate::revisions::ConfigSeen;
@@ -144,6 +145,7 @@ pub struct EgoGraph {
     layout_running: bool,
     layout_generation: u64,
     stage: Stage,
+    painter: StagePainter,
     label_sides: Option<(LabelKey, Rc<HashMap<usize, LabelSide>>)>,
     _subscriptions: Vec<Subscription>,
 }
@@ -181,11 +183,14 @@ impl EgoGraph {
             layout_running: false,
             layout_generation: 0,
             stage: Stage::new(),
+            painter: StagePainter::default(),
             label_sides: None,
             _subscriptions: subscriptions,
         };
         graph.set_rows(rows, cx);
         graph.on_session(cx);
+        cx.on_release(|graph, cx| graph.painter.release(cx))
+            .detach();
         graph
     }
 
@@ -594,7 +599,8 @@ impl EgoGraph {
         let Some(scene) = self.scene.clone() else {
             return stage.into_any_element();
         };
-        let graph_theme = GraphTheme::new(theme(cx).is_dark());
+        let dark = theme(cx).is_dark();
+        let graph_theme = GraphTheme::new(dark);
         let frame = Frame {
             camera: self.stage.camera,
             hovered: self.stage.hovered.filter(|i| *i < scene.graph.nodes.len()),
@@ -607,27 +613,15 @@ impl EgoGraph {
         let (w, h) = self.stage.size();
         let projection = frame.camera.projection(scene.bounds, w, h);
         let lit = lit_set(&scene, frame.hovered);
-        let curvature = self.layout.edge_curvature;
-        {
-            let (scene, graph_theme) = (scene.clone(), graph_theme.clone());
-            let paint = canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| {
-                    paint_stage(
-                        &scene,
-                        &frame,
-                        &graph_theme,
-                        curvature,
-                        &|_| false,
-                        bounds,
-                        window,
-                    );
-                },
-            )
-            .absolute()
-            .size_full();
-            stage = stage.child(paint);
-        }
+        let look = StageLook {
+            scene: scene.clone(),
+            frame,
+            dark,
+            curvature: self.layout.edge_curvature,
+            images: Vec::new(),
+            size: (w, h),
+        };
+        stage = stage.children(self.painter.layers(look, window, cx));
         if w > 0. && h > 0. {
             stage = self.overlays(
                 window,

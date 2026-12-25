@@ -1235,7 +1235,7 @@ impl FriendLogPage {
             let Some(row) = ordered.borrow().get(ix).cloned() else {
                 return div().into_any_element();
             };
-            let p = theme(cx).palette().clone();
+            let p = theme(cx).palette();
             let muted = p.get("muted-foreground");
             let owner = shared.owner.borrow().clone();
             let key = row.key(&owner);
@@ -1278,12 +1278,11 @@ impl FriendLogPage {
                 });
             }
             // `LogFilterContextMenu` on the row.
-            let target = filter_target(&row, cx);
             let cmds = commands.clone();
             ContextMenu::deferred(
                 SharedString::from(format!("fl-menu-{key}")),
                 line,
-                move |_, cx| log_filter_entries(&target, &cmds, cx),
+                move |_, cx| log_filter_entries(&filter_target(&row, cx), &cmds, cx),
             )
             .width(224.)
             .into_any_element()

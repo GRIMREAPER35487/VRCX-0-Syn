@@ -2,8 +2,11 @@
 //! instance (`WorldInstanceRow`): the title, the language, the
 //! `InstanceActionBar` and the users in it.
 
+use std::rc::Rc;
+
 use gpui::{div, prelude::*, AnyElement, App, Entity, FontWeight, SharedString, Window};
-use serde_json::{json, Value};
+use serde_json::Value;
+use vrcx_0_core::location::instance_parts;
 use vrcx_0_native_kit::components::{icon, Badge, BadgeVariant};
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::overlay::{hint_tooltip, MenuEntry, MenuItem};
@@ -12,6 +15,7 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::{actions, num, s, strings, WorldDialog};
+use crate::dialogs::group::cached;
 use crate::entity::actions::open_user;
 use crate::entity::instance::{
     language_badges, language_name, language_rows, ActionVariant, InstanceActionBar,
@@ -23,25 +27,53 @@ use crate::entity::user::{
     image_url, person_icon, status_dot, trust_color, AvatarSize, UserListItem,
 };
 use crate::names::Lookup;
-use crate::roster::{Kind, Place};
+use crate::roster::{Kind, Place, Roster};
 use crate::session::Session;
 
 /// One user shown under an instance.
 #[derive(Clone)]
-struct Tile {
+pub(super) struct Tile {
     id: String,
     name: String,
     icon: String,
     friend: bool,
 }
 
+/// The friends in the world's instances, each with their location: kept until
+/// the roster or the world changes, since finding them walks every friend.
+pub(super) type FriendsHere = Option<((u64, String), Rc<Vec<(String, Tile)>>)>;
+
+fn friends_here(roster: &Roster, world_id: &str) -> Vec<(String, Tile)> {
+    // Insertion order (`Object.keys(friendsById)`), not the map's.
+    roster
+        .order()
+        .iter()
+        .filter_map(|id| roster.friends.get(id))
+        .filter(|f| !matches!(f.presence.kind, Kind::Offline | Kind::PendingOffline))
+        .filter_map(|friend| {
+            let location = friend.presence.location_tag_ref(true, true);
+            let (world, _) = instance_parts(location)?;
+            (world == world_id).then(|| {
+                let tile = Tile {
+                    id: friend.id.clone(),
+                    name: friend.display_name.clone(),
+                    icon: friend.icon_url.clone(),
+                    friend: true,
+                };
+                (location.to_string(), tile)
+            })
+        })
+        .collect()
+}
+
 /// `WorldDialogInstanceRow`.
-#[derive(Clone)]
 struct Row {
     location: String,
+    /// `location`, parsed.
+    place: Place,
     /// The listed occupant count (`n_users`).
     listed: f64,
-    detail: Option<Value>,
+    detail: Option<Rc<Value>>,
     tiles: Vec<Tile>,
     friends: usize,
     current: bool,
@@ -52,28 +84,28 @@ struct Row {
 
 impl Row {
     fn category(&self) -> String {
-        s(self.detail.as_ref(), "categoryId").to_string()
+        s(self.detail.as_deref(), "categoryId").to_string()
     }
     fn vibes(&self) -> Vec<String> {
-        strings(self.detail.as_ref(), "vibeIds")
+        strings(self.detail.as_deref(), "vibeIds")
     }
     fn languages(&self) -> Vec<String> {
-        strings(self.detail.as_ref(), "languagesIso639")
+        strings(self.detail.as_deref(), "languagesIso639")
     }
 }
 
-pub(super) fn same_instance(a: &str, b: &str) -> bool {
+/// `isSameInstanceLocation`: the same world and instance. Compares the text
+/// only, since the friend walks call this per friend.
+pub(crate) fn same_instance(a: &str, b: &str) -> bool {
+    let (a, b) = (a.trim(), b.trim());
     if a.is_empty() || b.is_empty() {
         return false;
     }
     if a == b {
         return true;
     }
-    let (a, b) = (Place::parse(a), Place::parse(b));
-    !a.world_id.is_empty()
-        && a.world_id == b.world_id
-        && !a.instance_id.is_empty()
-        && a.instance_id == b.instance_id
+    let parts = instance_parts(a);
+    parts.is_some() && parts == instance_parts(b)
 }
 
 /// `resolveInstanceRows` entry locations: `slimInstances` first, else
@@ -148,34 +180,15 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
 
     let mut locations = listed(d);
     // Friends in instances of this world that the world does not list.
-    let mut friend_at: Vec<(String, Tile)> = Vec::new();
-    // Insertion order (`Object.keys(friendsById)`), not the map's.
-    let roster = &session.roster;
-    for friend in roster
-        .order()
-        .iter()
-        .filter_map(|id| roster.friends.get(id))
-    {
-        if matches!(friend.presence.kind, Kind::Offline | Kind::PendingOffline) {
-            continue;
+    let friend_at = cached(
+        &mut d.friends_here.borrow_mut(),
+        (session.roster_revision, world_id),
+        |(_, world_id)| friends_here(&session.roster, world_id),
+    );
+    for (location, _) in friend_at.iter() {
+        if !locations.iter().any(|(l, _)| same_instance(l, location)) {
+            locations.push((location.trim().to_string(), 0.));
         }
-        let location = friend.presence.location_tag(true, true);
-        let place = Place::parse(&location);
-        if !place.is_real_instance || place.world_id != world_id || place.instance_id.is_empty() {
-            continue;
-        }
-        if !locations.iter().any(|(l, _)| same_instance(l, &location)) {
-            locations.push((place.tag.if_empty(&location), 0.));
-        }
-        friend_at.push((
-            location,
-            Tile {
-                id: friend.id.clone(),
-                name: friend.display_name.clone(),
-                icon: friend.icon_url.clone(),
-                friend: true,
-            },
-        ));
     }
     // The dialog's own instance location, when the world does not list it.
     if d.target.contains(':') && !locations.iter().any(|(l, _)| same_instance(l, &d.target)) {
@@ -185,15 +198,20 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
         }
     }
 
-    let mut rows: Vec<(usize, Row)> = locations
+    let mut rows: Vec<(usize, bool, Row)> = locations
         .into_iter()
         .enumerate()
         .map(|(index, (location, count))| {
             let detail = d
                 .details
-                .iter()
-                .find(|(k, _)| same_instance(k, &location))
-                .map(|(_, v)| v.clone());
+                .get(&location)
+                .or_else(|| {
+                    d.details
+                        .iter()
+                        .find(|(k, _)| same_instance(k, &location))
+                        .map(|(_, v)| v)
+                })
+                .cloned();
             let mut tiles: Vec<Tile> = Vec::new();
             let push = |tile: Tile, tiles: &mut Vec<Tile>| {
                 if !tile.id.is_empty() && !tiles.iter().any(|t| t.id == tile.id) {
@@ -211,9 +229,9 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
                     let friend = session.roster.friends.get(&id);
                     // A friend elsewhere is not here.
                     if let Some(f) = friend {
-                        let at = f.presence.location_tag(true, true);
+                        let at = f.presence.location_tag_ref(true, true);
                         if matches!(f.presence.kind, Kind::Offline | Kind::PendingOffline)
-                            || (!at.is_empty() && !same_instance(&at, &location))
+                            || (!at.is_empty() && !same_instance(at, &location))
                         {
                             continue;
                         }
@@ -236,7 +254,7 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
                     );
                 }
             }
-            for (at, tile) in &friend_at {
+            for (at, tile) in friend_at.iter() {
                 if same_instance(at, &location) {
                     push(tile.clone(), &mut tiles);
                 }
@@ -285,7 +303,7 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
                 .iter()
                 .filter(|t| session.roster.friends.contains_key(&t.id))
                 .count();
-            let det = detail.as_ref();
+            let det = detail.as_deref();
             let known = |keys: &[&str]| {
                 keys.iter()
                     .filter_map(|k| det.and_then(|v| v.get(*k)))
@@ -312,11 +330,16 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
                 })
                 .or((world_capacity > 0.).then_some(world_capacity));
             let closed = !s(det, "closedAt").is_empty();
+            let place = Place::parse(&location);
+            let blocked = (!age_verified && place.age_gate)
+                || (world_capacity > 0. && count >= world_capacity);
             (
                 index,
+                blocked,
                 Row {
                     current: same_instance(&location, &current_game),
                     location,
+                    place,
                     listed: count,
                     detail,
                     tiles,
@@ -329,40 +352,22 @@ fn build_rows(d: &WorldDialog, cx: &App) -> Vec<Row> {
         })
         .collect();
 
-    let blocked = |row: &Row| {
-        let place = Place::parse(&row.location);
-        (!age_verified && place.age_gate) || (world_capacity > 0. && row.listed >= world_capacity)
-    };
-    rows.sort_by(|(ia, a), (ib, b)| {
+    rows.sort_by(|(ia, blocked_a, a), (ib, blocked_b, b)| {
         b.current
             .cmp(&a.current)
             .then(b.friends.cmp(&a.friends))
-            .then(blocked(a).cmp(&blocked(b)))
+            .then(blocked_a.cmp(blocked_b))
             .then(b.listed.total_cmp(&a.listed))
             .then(ia.cmp(ib))
     });
-    rows.into_iter().map(|(_, r)| r).collect()
-}
-
-trait IfEmpty {
-    fn if_empty(self, other: &str) -> String;
-}
-
-impl IfEmpty for String {
-    fn if_empty(self, other: &str) -> String {
-        if self.is_empty() {
-            other.to_string()
-        } else {
-            self
-        }
-    }
+    rows.into_iter().map(|(_, _, r)| r).collect()
 }
 
 /// `filterWorldInstanceRows`.
-fn filtered(rows: Vec<Row>, d: &WorldDialog, me: &str) -> Vec<Row> {
+fn filtered<'a>(rows: &'a [Row], d: &WorldDialog, me: &str) -> Vec<&'a Row> {
     let f = &d.filter;
     let world_capacity = num(d.world.as_ref(), "capacity");
-    rows.into_iter()
+    rows.iter()
         .filter(|row| {
             if !f.category_id.is_empty() && row.category() != f.category_id {
                 return false;
@@ -419,7 +424,7 @@ fn toggle_value(list: &[String], value: &str, on: bool) -> Vec<String> {
 /// instance name, then the group name.
 fn row_title(row: &Row, d: &WorldDialog, cx: &mut App) -> AnyElement {
     let p = theme(cx).palette().clone();
-    let place = Place::parse(&row.location);
+    let place = &row.place;
     let me = d.current_user_id(cx);
     let access = access_label(&place.access_type_name, cx);
     let mut label = if access.is_empty() {
@@ -440,7 +445,7 @@ fn row_title(row: &Row, d: &WorldDialog, cx: &mut App) -> AnyElement {
             Lookup::Missing => place.group_id.clone(),
         }
     };
-    let display_name = s(row.detail.as_ref(), "displayName").to_string();
+    let display_name = s(row.detail.as_deref(), "displayName").to_string();
     let vibe_name = |id: &str| {
         d.create_options
             .as_ref()
@@ -469,7 +474,7 @@ fn row_title(row: &Row, d: &WorldDialog, cx: &mut App) -> AnyElement {
         .gap(px(6.))
         .children(region_code_badge(
             SharedString::from(format!("world-dialog-region-{}", row.location)),
-            &resolve_region(&place),
+            &resolve_region(place),
             cx,
         ))
         .when(!me.is_empty() && me == place.user_id, |el| {
@@ -560,7 +565,7 @@ fn creators_to_fetch(rows: &[Row], d: &WorldDialog, session: &Session) -> Vec<St
     rows.iter()
         .filter(|row| !row.tiles.is_empty())
         .filter_map(|row| {
-            let id = Place::parse(&row.location).user_id;
+            let id = row.place.user_id.clone();
             (!id.is_empty()
                 && !row.tiles.iter().any(|t| t.id == id)
                 && !session.roster.friends.contains_key(&id)
@@ -578,8 +583,7 @@ fn user_tiles(row: &Row, index: usize, d: &WorldDialog, cx: &App) -> Option<AnyE
     let session = d.session.read(cx);
     let p = theme(cx).palette().clone();
     let endpoint = session.endpoint.clone();
-    let place = Place::parse(&row.location);
-    let creator = (!place.user_id.is_empty()).then(|| place.user_id.clone());
+    let creator = (!row.place.user_id.is_empty()).then(|| row.place.user_id.clone());
     let mut tiles = row.tiles.clone();
     // The creator first (`showCreator`): shown whenever anyone in the row
     // is, with the known record, the instance's seed or the fetched profile.
@@ -645,7 +649,7 @@ fn instance_row(
     let title = row_title(row, d, cx);
     // `WorldInstanceLanguage`: the first badge's language and "+N", with
     // every badge's tooltip.
-    let language_rows = language_rows(row.detail.as_ref(), &|k| language_name(k, cx));
+    let language_rows = language_rows(row.detail.as_deref(), &|k| language_name(k, cx));
     let badges = language_badges(
         &language_rows,
         &|languages| {
@@ -680,10 +684,9 @@ fn instance_row(
             .join(" \u{b7} ");
         (label, tooltip)
     });
-    let place = Place::parse(&row.location);
     let target = InstanceTarget {
         location: row.location.clone(),
-        short_name: place.short_name,
+        short_name: row.place.short_name.clone(),
         world_name,
         ..InstanceTarget::default()
     };
@@ -692,7 +695,10 @@ fn instance_row(
         SharedString::from(format!("world-dialog-instance-bar-{}", row.location)),
         target,
     )
-    .instance(row.detail.as_ref().map(|r| json!({ "ref": r })))
+    .instance(row.detail.as_deref().map(|r| {
+        let wrapped = [("ref".to_string(), r.clone())];
+        Value::Object(wrapped.into_iter().collect())
+    }))
     .friend_count(row.friends)
     .counts(row.players, row.capacity)
     .info_at_start()
@@ -768,11 +774,12 @@ pub(super) fn instances_tab(
     // `useWorldDialogInstanceData`: the instance records of the rows.
     let wanted: Vec<String> = all
         .iter()
-        .map(|r| r.location.clone())
-        .filter(|l| {
-            let place = Place::parse(l);
+        .filter(|r| {
+            let place = &r.place;
             place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty()
         })
+        .filter(|r| !d.requested.contains(&r.location))
+        .map(|r| r.location.clone())
         .collect();
     if !wanted.is_empty() {
         let this = this.clone();
@@ -804,7 +811,7 @@ pub(super) fn instances_tab(
     .count();
     let has_menu =
         active > 0 || !categories.is_empty() || !vibes.is_empty() || !languages.is_empty();
-    let visible = filtered(all.clone(), d, &me);
+    let visible = filtered(&all, d, &me);
 
     let patch = |this: &Entity<WorldDialog>, f: Box<dyn Fn(&mut super::Filter)>| {
         let this = this.clone();
@@ -1038,4 +1045,26 @@ pub(super) fn instances_tab(
     .child(toolbar)
     .child(body)
     .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn instances_match_by_world_and_instance() {
+        // `instanceId` is the whole tag after the world, so a different
+        // access suffix is a different instance (`isSameInstanceLocation`).
+        assert!(!same_instance("wrld_a:1~hidden(usr_x)", "wrld_a:1"));
+        assert!(same_instance(
+            " wrld_a:1~hidden(usr_x)",
+            "wrld_a:1~hidden(usr_x)"
+        ));
+        assert!(!same_instance("wrld_a:1", "wrld_a:2"));
+        assert!(!same_instance("", "wrld_a:1"));
+        assert!(same_instance("wrld_a:1", "wrld_a:1"));
+        assert!(same_instance("wrld_a:1&shortName=abc", "wrld_a:1"));
+        assert!(!same_instance("wrld_a", "wrld_a&shortName=abc"));
+        assert!(!same_instance("local:1", "local:1&shortName=abc"));
+    }
 }

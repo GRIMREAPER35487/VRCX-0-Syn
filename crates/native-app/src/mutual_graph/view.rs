@@ -1,17 +1,9 @@
 //! The stage: the laid-out scene, its camera (pan and zoom), the hover and
-//! selection transitions, hit testing, label choice and the paint of
-//! edges and nodes (`mutualFriendsSigmaGraph.ts`'s reducers and sigma's
-//! renderer).
+//! selection transitions, hit testing, the look of the nodes and label
+//! choice (`mutualFriendsSigmaGraph.ts`'s reducers and sigma's renderer).
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::time::Instant;
-
-use gpui::{
-    canvas, prelude::*, quad, size, Background, BorderStyle, Bounds, Context, Corners, Edges,
-    FillRule, PathBuilder, PathStyle, Pixels, Point, Window,
-};
-use vrcx_0_native_kit::scale::{css, px};
 
 use super::community::{fade, hsla, mix, Assignment, GraphTheme, Rgba};
 use super::label_placement::LabelSide;
@@ -28,15 +20,10 @@ pub const LABEL_DENSITY: f64 = 0.7;
 /// `LABEL_FONT_SIZE` and `LABEL_MARGIN`.
 pub const LABEL_FONT: f32 = 14.;
 pub const LABEL_MARGIN: f64 = 5.;
-const NODE_RING_SIZE: f64 = 0.1;
 const HOVER_IMAGE_NODE_SIZE: f64 = 12.;
 const SELECTED_SIZE_SCALE: f64 = 0.35;
 const HOVER_SIZE_SCALE: f64 = 0.55;
 const NODE_DIM_STRENGTH: f32 = 0.9;
-const EDGE_DIM_STRENGTH: f32 = 0.85;
-const INTRA_EDGE_SIZE: f32 = 0.4;
-const CROSS_EDGE_SIZE: f32 = 0.75;
-const INTRA_EDGE_MUTE_STRENGTH: f32 = 0.82;
 /// `HOVER_ENTER_DURATION`, `HOVER_LEAVE_DURATION`, `SELECTION_DURATION` (ms).
 pub const HOVER_ENTER_MS: f32 = 140.;
 pub const HOVER_LEAVE_MS: f32 = 110.;
@@ -69,11 +56,12 @@ pub struct Scene {
 impl Scene {
     /// `buildSigmaGraph` for a graph whose base positions are known.
     pub fn new(
-        graph: Graph,
+        mut graph: Graph,
         assignment: &Assignment,
         base_positions: Vec<(f64, f64)>,
         settings: &LayoutSettings,
     ) -> Self {
+        shuffle(&mut graph.links);
         let community: Vec<i64> = graph
             .nodes
             .iter()
@@ -158,9 +146,30 @@ impl Scene {
         };
     }
 
+    /// Whether the links of `other` are drawn the same.
+    pub fn same_links(&self, other: &Self) -> bool {
+        self.bounds == other.bounds
+            && self.positions == other.positions
+            && self.sizes == other.sizes
+            && self.cross == other.cross
+            && self.graph.links == other.graph.links
+    }
+
     /// The community colour of node `i`.
     pub fn base_color(&self, i: usize, theme: &GraphTheme) -> Rgba {
         theme.community_color(self.community[i], self.named[i])
+    }
+}
+
+/// Mixes `items`, always the same way: the first of them, however many are
+/// taken, are then a fair sample.
+fn shuffle<T>(items: &mut [T]) {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    for i in (1..items.len()).rev() {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        items.swap(i, (state % (i as u64 + 1)) as usize);
     }
 }
 
@@ -423,238 +432,6 @@ pub fn lit_set(scene: &Scene, hovered: Option<usize>) -> Vec<bool> {
         }
     }
     lit
-}
-
-/// An edge's colour class: `(cross, incident)`.
-fn edge_color(theme: &GraphTheme, frame: &Frame, cross: bool, incident: bool) -> Rgba {
-    let base = if cross { theme.edge_cross } else { theme.edge };
-    let resting = if frame.cross_only && !cross {
-        mix(base, theme.background, INTRA_EDGE_MUTE_STRENGTH)
-    } else {
-        base
-    };
-    if frame.dim == 0. {
-        return resting;
-    }
-    if incident {
-        mix(base, theme.edge_active, frame.dim)
-    } else {
-        mix(resting, theme.background, frame.dim * EDGE_DIM_STRENGTH)
-    }
-}
-
-fn point_of(origin: Point<Pixels>, x: f64, y: f64) -> Point<Pixels> {
-    Point::new(origin.x + px(x as f32), origin.y + px(y as f32))
-}
-
-/// What [`paint_stage`] draws for one set of inputs, as a view of its own.
-/// Placed with [`gpui::Entity::cached`], the drawing is kept while the
-/// inputs stay the same: a big graph takes far longer to paint than the rest
-/// of the window, which redraws on every friend event.
-pub struct StagePainting {
-    scene: Rc<Scene>,
-    frame: Frame,
-    dark: bool,
-    curvature: f64,
-    /// The nodes drawn with a picture.
-    images: Vec<usize>,
-}
-
-impl StagePainting {
-    pub fn new(
-        scene: Rc<Scene>,
-        frame: Frame,
-        dark: bool,
-        curvature: f64,
-        images: Vec<usize>,
-    ) -> Self {
-        Self {
-            scene,
-            frame,
-            dark,
-            curvature,
-            images,
-        }
-    }
-
-    /// Whether `other` paints the same.
-    pub fn same(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.scene, &other.scene)
-            && self.frame == other.frame
-            && self.dark == other.dark
-            && self.curvature == other.curvature
-            && self.images == other.images
-    }
-}
-
-impl Render for StagePainting {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let (scene, frame, curvature) = (self.scene.clone(), self.frame, self.curvature);
-        let (theme, images) = (GraphTheme::new(self.dark), self.images.clone());
-        canvas(
-            |_, _, _| {},
-            move |bounds, _, window, _| {
-                let has_image = |i: usize| images.binary_search(&i).is_ok();
-                paint_stage(
-                    &scene, &frame, &theme, curvature, &has_image, bounds, window,
-                );
-            },
-        )
-        .size_full()
-    }
-}
-
-/// Paints the background, the edges (by colour class, hovered links last)
-/// and the nodes (low z first).
-pub fn paint_stage(
-    scene: &Scene,
-    frame: &Frame,
-    theme: &GraphTheme,
-    curvature: f64,
-    has_image: &dyn Fn(usize) -> bool,
-    bounds: Bounds<Pixels>,
-    window: &mut Window,
-) {
-    window.paint_quad(quad(
-        bounds,
-        Corners::all(px(0.)),
-        Background::from(hsla(theme.background)),
-        Edges::all(px(0.)),
-        hsla(theme.background),
-        BorderStyle::default(),
-    ));
-    if scene.graph.nodes.is_empty() {
-        return;
-    }
-    let (w, h) = (
-        f64::from(css(bounds.size.width)),
-        f64::from(css(bounds.size.height)),
-    );
-    let projection = frame.camera.projection(scene.bounds, w, h);
-    let screen: Vec<(f64, f64)> = scene
-        .positions
-        .iter()
-        .map(|p| projection.project(*p))
-        .collect();
-    let origin = bounds.origin;
-    let lit = lit_set(scene, frame.hovered);
-
-    // Edges: three layers (z 0 intra, 1 cross, 2 incident), each drawn per
-    // colour class in one path.
-    let mut layers: [Vec<usize>; 3] = Default::default();
-    for (e, (s, t)) in scene.graph.links.iter().enumerate() {
-        let incident = frame.hovered.is_some_and(|hv| hv == *s || hv == *t) && frame.dim > 0.;
-        let z = if incident {
-            2
-        } else {
-            usize::from(scene.cross[e])
-        };
-        let (a, b) = (screen[*s], screen[*t]);
-        // Off the stage on one side: skipped.
-        if (a.0 < 0. && b.0 < 0.)
-            || (a.1 < 0. && b.1 < 0.)
-            || (a.0 > w && b.0 > w)
-            || (a.1 > h && b.1 > h)
-        {
-            continue;
-        }
-        layers[z].push(e);
-    }
-    for layer in &layers {
-        // Group by (cross, incident) to share a colour.
-        for (cross, incident) in [(false, false), (true, false), (false, true), (true, true)] {
-            // Filled ribbons, not strokes: outlining tens of thousands of
-            // strokes takes longer than the rest of the frame.
-            let mut path = PathBuilder::fill().with_style(PathStyle::Fill(gpui::FillOptions {
-                fill_rule: FillRule::NonZero,
-            }));
-            let half = f64::from(if cross {
-                CROSS_EDGE_SIZE
-            } else {
-                INTRA_EDGE_SIZE
-            }) / 2.;
-            let mut any = false;
-            for e in layer {
-                let (s, t) = scene.graph.links[*e];
-                let is_incident =
-                    frame.hovered.is_some_and(|hv| hv == s || hv == t) && frame.dim > 0.;
-                if scene.cross[*e] != cross || is_incident != incident {
-                    continue;
-                }
-                let (a, b) = (screen[s], screen[t]);
-                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-                let length = dx.hypot(dy);
-                if length < f64::EPSILON {
-                    continue;
-                }
-                let (nx, ny) = (dy / length * half, -dx / length * half);
-                let at =
-                    |p: (f64, f64), side: f64| point_of(origin, p.0 + nx * side, p.1 + ny * side);
-                path.move_to(at(a, 1.));
-                if curvature > 0. {
-                    // `pathCurved`: the control point stands off the middle
-                    // of the link by `curvature` of its length.
-                    let control = (
-                        (a.0 + b.0) / 2. + dy * curvature,
-                        (a.1 + b.1) / 2. - dx * curvature,
-                    );
-                    path.curve_to(at(b, 1.), at(control, 1.));
-                    path.line_to(at(b, -1.));
-                    path.curve_to(at(a, -1.), at(control, -1.));
-                } else {
-                    path.line_to(at(b, 1.));
-                    path.line_to(at(b, -1.));
-                    path.line_to(at(a, -1.));
-                }
-                path.close();
-                any = true;
-            }
-            if !any {
-                continue;
-            }
-            if let Ok(path) = path.build() {
-                window.paint_path(path, hsla(edge_color(theme, frame, cross, incident)));
-            }
-        }
-    }
-
-    // Nodes, by z.
-    let mut looks: Vec<(usize, NodeLook)> = (0..scene.graph.nodes.len())
-        .map(|i| (i, node_look(scene, frame, theme, &lit, i, has_image(i))))
-        .collect();
-    looks.sort_by_key(|(_, look)| look.z);
-    // One layer: placed one by one, thousands of overlapping quads are each
-    // looked up against all the others.
-    window.paint_layer(|window| {
-        for (i, look) in looks {
-            let ((x, y), r) = (screen[i], look.radius);
-            if x + r < 0. || y + r < 0. || x - r > w || y - r > h {
-                continue;
-            }
-            paint_node(&look, scene.hollow[i], point_of(origin, x, y), window);
-        }
-    });
-}
-
-fn paint_node(look: &NodeLook, hollow: bool, centre: Point<Pixels>, window: &mut Window) {
-    let r = look.radius;
-    let ring = if hollow {
-        r * (NODE_RING_SIZE + 0.24)
-    } else {
-        r * NODE_RING_SIZE
-    };
-    let node_bounds = Bounds::new(
-        point_of(centre, -r, -r),
-        size(px((r * 2.) as f32), px((r * 2.) as f32)),
-    );
-    window.paint_quad(quad(
-        node_bounds,
-        Corners::all(px(r as f32)),
-        Background::from(hsla(look.fill)),
-        Edges::all(px(ring as f32)),
-        hsla(look.border),
-        BorderStyle::default(),
-    ));
 }
 
 // ------------------------------------------------------------------- Labels
@@ -967,6 +744,28 @@ mod tests {
             None,
         );
         assert!(labels.iter().any(|l| l.node == 2));
+    }
+
+    #[test]
+    fn the_same_graph_draws_the_same_links_under_new_names() {
+        let graph = |label: &str| Graph {
+            nodes: vec![node("a", 3), node("b", 2), node("c", 2), node(label, 1)],
+            links: vec![(0, 1), (0, 2), (1, 2), (0, 3)],
+        };
+        let positions = vec![(0., 0.), (100., 0.), (-100., 50.), (30., 30.)];
+        let scene = |label: &str| {
+            let graph = graph(label);
+            let assignment = assign(&graph, 9);
+            Scene::new(graph, &assignment, positions.clone(), &LAYOUT_DEFAULTS)
+        };
+        let first = scene("d");
+        assert!(first.same_links(&scene("e")));
+        let mut links = first.graph.links.clone();
+        links.sort_unstable();
+        assert_eq!(links, vec![(0, 1), (0, 2), (0, 3), (1, 2)]);
+        let mut moved = scene("d");
+        moved.positions[1].0 += 1.;
+        assert!(!first.same_links(&moved));
     }
 
     #[test]

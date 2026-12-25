@@ -865,6 +865,7 @@ struct WindowedGrid {
     state: Entity<GridState>,
     len: usize,
     columns: u16,
+    gap: f32,
     unsettled: Rc<Cell<bool>>,
     cell: Cells,
 }
@@ -899,8 +900,39 @@ pub(crate) fn windowed_grid(
         state,
         len,
         columns,
+        gap: TILE_GAP,
         unsettled,
         cell: Box::new(cell),
+    }
+    .into_any_element()
+}
+
+/// [`windowed_grid`] with one full-width column and no gap: `len` rows of
+/// about `height`, built only near the clip.
+pub(crate) fn windowed_rows(
+    key: impl Into<ElementId>,
+    len: usize,
+    height: f32,
+    row: impl Fn(usize, &mut Window, &mut App) -> AnyElement + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let state = window.use_keyed_state(key, cx, |_, _| GridState::default());
+    state.update(cx, |s, _| {
+        let measured_at = (1, s.width.to_bits(), zoom().to_bits());
+        if s.measured_at != measured_at {
+            s.measured_at = measured_at;
+            s.heights.clear();
+        }
+        s.heights.resize(len, f32::from(px(height)));
+    });
+    WindowedGrid {
+        state,
+        len,
+        columns: 1,
+        gap: 0.,
+        unsettled: Rc::default(),
+        cell: Box::new(row),
     }
     .into_any_element()
 }
@@ -924,7 +956,7 @@ impl Element for WindowedGrid {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let height = total_height(&self.state.read(cx).heights, f32::from(px(TILE_GAP)));
+        let height = total_height(&self.state.read(cx).heights, f32::from(px(self.gap)));
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = gpui::px(height).into();
@@ -954,7 +986,7 @@ impl Element for WindowedGrid {
             (std::mem::take(&mut s.heights), resized)
         });
         let mut drawn = Vec::new();
-        let gap = f32::from(px(TILE_GAP));
+        let gap = f32::from(px(self.gap));
         let changed = walk_rows(&mut heights, gap, lo, hi, |row, top| {
             let mut cells = Vec::new();
             for index in row_items(row, usize::from(self.columns), self.len) {
@@ -965,7 +997,7 @@ impl Element for WindowedGrid {
                 .grid()
                 .grid_cols(self.columns)
                 .items_start()
-                .gap(px(TILE_GAP))
+                .gap(px(self.gap))
                 .children(cells)
                 .into_any_element();
             let available = size(

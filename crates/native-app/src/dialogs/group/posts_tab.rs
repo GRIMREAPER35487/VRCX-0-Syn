@@ -160,10 +160,10 @@ impl GroupDialog {
 
 /// `filterGroupPosts`: the posts whose title, text or author id holds the
 /// query.
-fn filter_posts(rows: &[Value], query: &str) -> Vec<Value> {
+fn filter_posts<'a>(rows: &'a [Value], query: &str) -> Vec<&'a Value> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
-        return rows.to_vec();
+        return rows.iter().collect();
     }
     rows.iter()
         .filter(|post| {
@@ -175,7 +175,6 @@ fn filter_posts(rows: &[Value], query: &str) -> Vec<Value> {
                     .contains(&query)
             })
         })
-        .cloned()
         .collect()
 }
 
@@ -370,7 +369,7 @@ impl GroupDialog {
 fn post_list(
     d: &GroupDialog,
     this: &Entity<GroupDialog>,
-    rows: &[Value],
+    rows: &[&Value],
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -382,14 +381,12 @@ fn post_list(
         .year(Numeric::Numeric)
         .month(MonthStyle::Long)
         .day(Numeric::Numeric);
+    let now = parse_date(&chrono::Utc::now().to_rfc3339());
     let mut children: Vec<AnyElement> = Vec::new();
-    for (index, post) in rows.iter().enumerate() {
+    let mut previous = String::new();
+    for (index, &post) in rows.iter().enumerate() {
         let created = s(Some(post), "createdAt");
         let key = day_key(created);
-        let previous = index
-            .checked_sub(1)
-            .map(|i| day_key(s(Some(&rows[i]), "createdAt")))
-            .unwrap_or_default();
         if !key.is_empty() && key != previous {
             children.push(
                 div()
@@ -405,8 +402,9 @@ fn post_list(
                     .into_any_element(),
             );
         }
+        previous = key;
         children.push(post_card(
-            d, this, index, post, &roles, can_manage, window, cx,
+            d, this, index, post, &roles, can_manage, now, window, cx,
         ));
     }
     div()
@@ -426,6 +424,7 @@ fn post_card(
     post: &Value,
     roles: &HashMap<String, String>,
     can_manage: bool,
+    now: Option<jiff::Timestamp>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -467,17 +466,16 @@ fn post_card(
 
     // The meta line: author, age, edited, editor.
     let relative = |value: &str| {
-        parse_date(&chrono::Utc::now().to_rfc3339())
-            .map(|now| {
-                format_relative_time(
-                    value,
-                    now,
-                    &prefs.locale(),
-                    RelativeStyle::Long,
-                    MinUnit::Second,
-                )
-            })
-            .unwrap_or_default()
+        now.map(|now| {
+            format_relative_time(
+                value,
+                now,
+                &prefs.locale(),
+                RelativeStyle::Long,
+                MinUnit::Second,
+            )
+        })
+        .unwrap_or_default()
     };
     let mut meta: Vec<AnyElement> = Vec::new();
     meta.extend(user_button(

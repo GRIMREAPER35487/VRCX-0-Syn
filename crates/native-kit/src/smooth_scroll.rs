@@ -8,13 +8,15 @@
 //! the smallest hovered one that can still move takes the notch (claimed in
 //! the capture phase), so an inner list wins over the page around it.
 
+use std::cell::Cell;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::scale::px;
 use gpui::{
     canvas, div, point, prelude::*, App, DispatchPhase, Div, Element, ElementId, Global,
-    HitboxBehavior, HitboxId, ListState, ScrollEvent, ScrollHandle, Stateful, Window,
+    HitboxBehavior, HitboxId, ListState, Pixels, Point, ScrollEvent, ScrollHandle, Stateful,
+    Window,
 };
 
 /// What a [`smooth_wheel`] overlay scrolls.
@@ -79,6 +81,26 @@ struct Glide {
 #[derive(Default)]
 struct WheelClaim(Option<(HitboxId, f32, Instant)>);
 impl Global for WheelClaim {}
+
+/// How long after a scroll step a frame still counts as scrolling.
+const SCROLLING: Duration = Duration::from_millis(100);
+
+thread_local! {
+    /// The last scroll step, and where the pointer scrolled.
+    static LAST_SCROLL: Cell<Option<(Instant, Point<Pixels>)>> = const { Cell::new(None) };
+}
+
+/// Something is scrolling, by wheel or touchpad.
+pub fn scrolling() -> bool {
+    LAST_SCROLL
+        .get()
+        .is_some_and(|(at, _)| at.elapsed() < SCROLLING)
+}
+
+/// Where the pointer was for the last scroll event.
+pub fn scroll_position() -> Option<Point<Pixels>> {
+    LAST_SCROLL.get().map(|(_, position)| position)
+}
 
 /// The next scroll position from `top` toward `target` after `dt_ms`;
 /// `None` once there.
@@ -245,6 +267,7 @@ fn listen(
             ScrollTarget::Handle(_) => goal,
         };
         let next = step(top, goal, dt);
+        LAST_SCROLL.set(LAST_SCROLL.get().map(|(_, position)| (now, position)));
         match next {
             Some(top) => {
                 target.set(top);
@@ -263,11 +286,13 @@ fn listen(
     let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
     let area = f32::from(bounds.size.width) * f32::from(bounds.size.height);
     let id = hitbox.id;
+    let view = window.current_view();
     window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
         if ev.delta.precise() || ev.modifiers.shift || cx.reduce_motion() {
             // Touchpads (and reduced motion) scroll directly; stop
             // any glide so the two don't fight.
             if phase == DispatchPhase::Bubble && hitbox.should_handle_scroll(window) {
+                LAST_SCROLL.set(Some((Instant::now(), ev.position)));
                 glide.update(cx, |g, _| g.target = None);
             }
             return;
@@ -313,8 +338,10 @@ fn listen(
                     }
                     g.target = Some(goal);
                 });
+                LAST_SCROLL.set(Some((Instant::now(), ev.position)));
                 cx.stop_propagation();
-                window.refresh();
+                // Only the scrolled view: a refresh would redraw every other.
+                cx.notify(view);
             }
         }
     });

@@ -4,6 +4,7 @@
 
 mod nav;
 mod nav_peek;
+pub mod part;
 mod status_bar;
 mod title_bar;
 
@@ -81,6 +82,7 @@ pub struct Shell {
     folders: HashMap<String, bool>,
     main: AnyElementFactory,
     side: AnyElementFactory,
+    parts: part::Parts,
     toaster: Entity<vrcx_0_native_kit::panels::Toaster>,
     /// The side panel resizer is being dragged.
     resizing: bool,
@@ -255,6 +257,7 @@ impl Shell {
             folders: HashMap::new(),
             main,
             side,
+            parts: part::Parts::new(cx),
             resizing: false,
             nav_resizing: false,
             nav_peek: Default::default(),
@@ -723,7 +726,6 @@ impl Render for Shell {
                 });
             });
         }
-        let main = (self.main)(&self.route, window, cx);
         // Sidebar window mode: only the side panel, full width, no nav
         // (`AppShellLayout`'s `sidebarWindowMode`). Leaving the route the
         // mode was entered on restores the normal window
@@ -734,7 +736,9 @@ impl Render for Shell {
         }
         self.sidebar_last_route = self.route.clone();
         self.sync_nav_peek(cx);
-        let side = (right_open || sidebar).then(|| (self.side)(&self.route, window, cx));
+        self.sync_parts(sidebar, cx);
+        let main = self.parts.draw(part::Kind::Main, cx);
+        let side = (right_open || sidebar).then(|| self.parts.draw(part::Kind::Side, cx));
         // `--vrcx-0-main-content-gutter` / `-radius` / `--vrcx-0-side-panel-
         // resizer-width`: a theme's size hooks, else the defaults.
         let gutter = metric("vrcx-0-main-content-gutter", GUTTER);
@@ -883,8 +887,12 @@ impl Render for Shell {
         let (nav, nav_peek) = if sidebar {
             (None, None)
         } else {
-            let (nav, peek) = self.nav(window, cx);
-            (Some(nav), peek)
+            let nav = self.parts.draw(part::Kind::Nav, cx);
+            if self.nav_peeking(cx) {
+                (Some(nav::rail()), Some(nav))
+            } else {
+                (Some(nav), None)
+            }
         };
         let nav_resizer = self.nav_resizer(cx);
         let shell = cx.entity().downgrade();
@@ -1000,7 +1008,7 @@ impl Render for Shell {
             .bg(p.get("vrcx-0-app-surface"))
             .text_color(p.get("foreground"))
             .children(crate::themes::background_layer(window, cx))
-            .child(self.title_bar(window, cx))
+            .child(self.parts.draw(part::Kind::Title, cx))
             .child(
                 div()
                     .relative()
@@ -1030,13 +1038,11 @@ impl Render for Shell {
                     .children(nav_peek)
                     .children(nav_resizer.filter(|_| !sidebar)),
             )
-            .child(self.status_bar(window, cx))
+            .child(self.parts.draw(part::Kind::Status, cx))
             .children(crate::notifications::drawer(window, cx))
             .children(crate::privacy_lock::overlay(&self.session, window, cx))
             .children(self.collapsed_hints(window, cx))
-            .children(crate::dialogs::host::host(window, cx))
-            .children(crate::dialogs::shortcuts::host(cx))
-            .children(crate::entity::modal::modal_host(window, cx))
+            .child(self.parts.draw(part::Kind::Dialogs, cx))
             .child(vrcx_0_native_kit::panels::Toasts::new(&self.toaster))
     }
 }

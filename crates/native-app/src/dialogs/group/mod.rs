@@ -66,7 +66,7 @@ pub(super) use crate::entity::json::{response_json, s, strings};
 use crate::revisions::{Seen, Topic};
 use crate::session::Session;
 /// The windowed tile grid and cache the user dialog's Mutual tab shares.
-pub(crate) use members_tab::{cached, windowed_grid};
+pub(crate) use members_tab::{cached, windowed_grid, windowed_rows};
 
 /// The group dialog's id on the dialog stack. A newer `openGroupDialog`
 /// replaces the open one (the web keeps a breadcrumb trail).
@@ -350,6 +350,8 @@ pub struct GroupDialog {
     history: history_tab::HistoryState,
     store: store_tab::StoreState,
     instances: instances_tab::InstancesState,
+    /// Bumped on every session change, for what is derived from it.
+    session_epoch: u64,
     /// `profileMediaOpen`: the banner and icon panel, while it is shown.
     media: Option<profile_media::MediaState>,
     _session: Subscription,
@@ -362,7 +364,10 @@ impl GroupDialog {
         session: Entity<Session>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let sub = cx.observe(&session, |_, _, cx| cx.notify());
+        let sub = cx.observe(&session, |d, _, cx| {
+            d.session_epoch += 1;
+            cx.notify();
+        });
         let tab = LAST_TAB
             .lock()
             .map(|t| t.clone())
@@ -396,6 +401,7 @@ impl GroupDialog {
             history: Default::default(),
             store: Default::default(),
             instances: Default::default(),
+            session_epoch: 0,
             media: None,
             _session: sub,
         };

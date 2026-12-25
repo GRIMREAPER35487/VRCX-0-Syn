@@ -17,7 +17,7 @@ use vrcx_0_native_kit::images::RemoteImage;
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
-use super::card::{decorated_avatar, AvatarSpec};
+use super::card::{decorated_avatar, redraw_when_over, AvatarSpec, Wakes};
 use super::model::{DensityConfig, WorldGroup, WorldInstance};
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::hover_card::{instance_counts, Population};
@@ -85,15 +85,16 @@ impl Populations {
         notify: Rc<dyn Fn(&mut App)>,
         cx: &mut App,
     ) -> Pop {
-        let place = Place::parse(location);
-        if !place.is_real_instance || place.world_id.is_empty() || place.instance_id.is_empty() {
-            return Pop::Missing;
-        }
+        // Only a real instance gets an entry, so a kept one needs no parsing.
         let previous = self.0.borrow().get(location).copied();
         if let Some(entry) = previous {
             if is_fresh(&entry, friend_count, entry.at.elapsed()) {
                 return entry.pop;
             }
+        }
+        let place = Place::parse(location);
+        if !place.is_real_instance || place.world_id.is_empty() || place.instance_id.is_empty() {
+            return Pop::Missing;
         }
         let Some(backend) = session.read(cx).backend.clone() else {
             return Pop::Missing;
@@ -150,9 +151,9 @@ impl Populations {
 }
 
 /// What the worlds view shares.
-#[derive(Clone)]
 pub struct WorldCtx {
     pub session: Entity<Session>,
+    pub wakes: Wakes,
     pub density: DensityConfig,
     pub populations: Populations,
     /// Redraws the page.
@@ -172,16 +173,25 @@ pub fn chip_columns(width: f32) -> usize {
 fn friend_chip(
     ctx: &WorldCtx,
     friend: &Friend,
-    favorite: bool,
     two_line: bool,
     id: &str,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    let (endpoint, recently) = {
+    let p = theme(cx).palette();
+    let (surface, hover_bg, chip_bg) = (
+        p.get("object-surface"),
+        p.get("state-hover-surface"),
+        p.alpha("foreground", 4.),
+    );
+    let (foreground, muted) = (p.get("foreground"), p.get("muted-foreground"));
+    let (endpoint, recently, favorite) = {
         let s = ctx.session.read(cx);
-        (s.endpoint.clone(), s.recently_online(&friend.id))
+        (
+            s.endpoint.clone(),
+            s.recently_online(&friend.id),
+            s.roster.favorites.contains(friend.id.trim()),
+        )
     };
     let id = SharedString::from(format!("{id}:{}", friend.id));
     let hovered = window.use_keyed_state(
@@ -190,12 +200,7 @@ fn friend_chip(
         |_, _| false,
     );
     if let Some(left) = recently {
-        let session = ctx.session.downgrade();
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(left).await;
-            let _ = session.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+        redraw_when_over(&ctx.wakes, &friend.id, left, &ctx.session, cx);
     }
     let traveling = !friend.presence.traveling_tag().is_empty();
     let active = *hovered.read(cx) || recently.is_some() || traveling;
@@ -217,11 +222,7 @@ fn friend_chip(
             active,
             avatar_size: size,
             nameplate_radius: 6.,
-            backdrop: p.get("object-surface").blend(if *hovered.read(cx) {
-                p.get("state-hover-surface")
-            } else {
-                p.alpha("foreground", 4.)
-            }),
+            backdrop: surface.blend(if *hovered.read(cx) { hover_bg } else { chip_bg }),
             session: &ctx.session,
             endpoint: &endpoint,
         },
@@ -229,7 +230,6 @@ fn friend_chip(
         cx,
     );
     let (user_id, name) = (friend.id.clone(), friend.display_name.clone());
-    let hover_bg = p.get("state-hover-surface");
     let chip = div()
         .id(SharedString::from(format!("{id}-chip")))
         .relative()
@@ -243,7 +243,7 @@ fn friend_chip(
         .pl(px(4.))
         .pr(px(12.))
         .rounded(px(6.))
-        .bg(p.alpha("foreground", 4.))
+        .bg(chip_bg)
         .cursor_pointer()
         .hover(move |s| s.bg(hover_bg))
         .when(pending, |el| el.opacity(0.6))
@@ -275,12 +275,12 @@ fn friend_chip(
                         .min_w(px(0.))
                         .text_size(px(text::SM))
                         .line_height(px(16.))
-                        .text_color(p.get("foreground"))
+                        .text_color(foreground)
                         .children(traveling.then(|| {
                             vrcx_0_native_kit::components::spinner_sized(
                                 SharedString::from(format!("{id}-spin")),
                                 12.,
-                                p.get("foreground"),
+                                foreground,
                             )
                         }))
                         .child(
@@ -301,7 +301,7 @@ fn friend_chip(
                         .truncate()
                         .text_size(px(text::XS))
                         .line_height(px(16.))
-                        .text_color(p.get("muted-foreground"))
+                        .text_color(muted)
                         .child(status)
                 })),
         );
@@ -335,20 +335,11 @@ pub fn friend_chips(
     cx: &mut App,
 ) -> AnyElement {
     let columns = chip_columns(width);
-    let favorites = ctx.session.read(cx).roster.favorites.clone();
     let mut rows = div().flex().flex_col().gap(px(CHIP_GAP)).min_w(px(0.));
     for chunk in friends.chunks(columns) {
         let mut row = div().flex().gap(px(CHIP_GAP)).min_w(px(0.));
         for friend in chunk {
-            row = row.child(friend_chip(
-                ctx,
-                friend,
-                favorites.contains(friend.id.trim()),
-                two_line,
-                id,
-                window,
-                cx,
-            ));
+            row = row.child(friend_chip(ctx, friend, two_line, id, window, cx));
         }
         rows = rows.child(row);
     }
@@ -362,12 +353,12 @@ fn visited_badge(
     cx: &App,
     session: &Entity<Session>,
 ) -> Option<AnyElement> {
-    let key = instance_location_key(location)?;
     let s = session.read(cx);
+    let key = instance_location_key(location)?;
+    let at = s.last_joined_at.get(&key).copied().filter(|a| *a > 0.)?;
     if instance_location_key(&s.current_location).as_deref() == Some(key.as_str()) {
         return None;
     }
-    let at = s.last_joined_at.get(&key).copied().filter(|a| *a > 0.)?;
     let now = crate::session::now_ms();
     let elapsed = (now - at).max(0.);
     if elapsed > VISITED_TTL_MS {
@@ -430,10 +421,9 @@ fn instance_row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    let muted = p.get("muted-foreground");
-    let foreground = p.get("foreground");
-    let place = Place::parse(&instance.location);
+    let p = theme(cx).palette();
+    let (muted, foreground) = (p.get("muted-foreground"), p.get("foreground"));
+    let place = &instance.place;
     let id = SharedString::from(format!("{id}:{}", instance.location));
     let label = [
         access_label(&place.access_type_name, cx),
@@ -616,7 +606,9 @@ pub fn world_section(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
+    let (muted, foreground) = (p.get("muted-foreground"), p.get("foreground"));
+    let (thumb_bg, thumb_border) = (p.get("muted"), p.alpha("foreground", 10.));
     let id = format!("world:{}", group.world_id);
     let names = ctx.session.read(cx).names.clone();
     let lookup = names.world_lookup(&group.world_id, &ctx.session, cx);
@@ -650,7 +642,7 @@ pub fn world_section(
             .flex()
             .items_center()
             .justify_center()
-            .child(icon("globe", 20., p.get("muted-foreground")))
+            .child(icon("globe", 20., muted))
     };
     let thumb_el: AnyElement = match thumbnail.filter(|u| !u.is_empty()) {
         Some(url) => RemoteImage::new(image_url(&url, 256, &endpoint))
@@ -699,9 +691,9 @@ pub fn world_section(
                 .rounded(px(8.))
                 .w(px(thumb_width))
                 .h(px(thumb_height))
-                .bg(p.get("muted"))
+                .bg(thumb_bg)
                 .border_1()
-                .border_color(p.alpha("foreground", 10.))
+                .border_color(thumb_border)
                 .cursor_pointer()
                 .on_click(open.clone())
                 .child(thumb_el),
@@ -729,7 +721,7 @@ pub fn world_section(
                                 .text_size(px(text::SM))
                                 .line_height(px(20.))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(p.get("foreground"))
+                                .text_color(foreground)
                                 .on_click(open)
                                 .child(name_el),
                         )
@@ -744,7 +736,7 @@ pub fn world_section(
                                 )[1]))
                                 .text_size(px(text::XS))
                                 .line_height(px(text::XS_LINE))
-                                .text_color(p.get("muted-foreground"))
+                                .text_color(muted)
                                 .child(t_count(
                                     "view.friends_locations.world_instances",
                                     group.instances.len() as i64,

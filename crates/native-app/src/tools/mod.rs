@@ -14,7 +14,7 @@ pub mod defs;
 pub mod status;
 mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -159,6 +159,9 @@ pub struct ToolsPage {
     /// `useNavigationCacheStore.toolRows`: a row's detail list is open
     /// unless set to false.
     rows_open: HashMap<String, bool>,
+    /// The tool whose menu opened last: it stays drawn wherever the pointer
+    /// and the scroll go.
+    menu_opened: Rc<Cell<Option<&'static str>>>,
     sortable: Entity<SortableState>,
     scroll: ScrollHandle,
     /// The top (window y) of each section, measured while drawing.
@@ -219,6 +222,7 @@ impl ToolsPage {
             raw: Raw::default(),
             events: Default::default(),
             rows_open: HashMap::new(),
+            menu_opened: Rc::default(),
             sortable,
             scroll: ScrollHandle::new(),
             section_tops: Rc::new(RefCell::new(HashMap::new())),

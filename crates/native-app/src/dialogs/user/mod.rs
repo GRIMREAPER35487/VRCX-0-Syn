@@ -46,6 +46,8 @@ pub(crate) mod vrchat_account;
 mod worlds_tab;
 
 pub(super) use crate::entity::json::s;
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, SharedString, Subscription, Window};
@@ -213,6 +215,8 @@ pub struct UserDialog {
     /// user the roster and profile do not know, their profile.
     pub(super) owner_id: String,
     pub(super) owner_user: Option<Value>,
+    /// The friends in the presence instance, from the last frame.
+    here: RefCell<Option<(location_panel::HereKey, Rc<location_panel::Here>)>>,
     /// The profile's current avatar was already looked up.
     avatar_hydrated: bool,
     /// The signed-in user's record as last seen, on your own dialog.
@@ -447,6 +451,7 @@ impl UserDialog {
             friended_log: String::new(),
             owner_id: String::new(),
             owner_user: None,
+            here: RefCell::default(),
             avatar_hydrated: false,
             current_seen,
             game_log_seen: Seen::new(Topic::GameLog),

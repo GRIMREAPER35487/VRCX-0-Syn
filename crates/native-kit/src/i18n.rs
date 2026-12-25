@@ -71,7 +71,7 @@ pub fn normalize_locale(language: &str) -> &'static str {
         .unwrap_or("en")
 }
 
-type Table = HashMap<String, String>;
+type Table = HashMap<String, SharedString>;
 
 fn flatten(value: &serde_json::Value, prefix: &mut String, out: &mut Table) {
     match value {
@@ -87,10 +87,10 @@ fn flatten(value: &serde_json::Value, prefix: &mut String, out: &mut Table) {
             }
         }
         serde_json::Value::String(text) => {
-            out.insert(prefix.clone(), text.clone());
+            out.insert(prefix.clone(), text.into());
         }
         other => {
-            out.insert(prefix.clone(), other.to_string());
+            out.insert(prefix.clone(), other.to_string().into());
         }
     }
 }
@@ -198,11 +198,17 @@ impl Translations {
         self.locale
     }
 
-    fn lookup(&self, key: &str) -> Option<&str> {
-        self.table
-            .get(key)
-            .or_else(|| english().get(key))
-            .map(String::as_str)
+    fn lookup(&self, key: &str) -> Option<&SharedString> {
+        self.table.get(key).or_else(|| english().get(key))
+    }
+
+    /// [`text`](Self::text) with nothing to fill in: the stored string, not
+    /// a copy of it.
+    fn plain(&self, key: &str) -> SharedString {
+        match self.lookup(key) {
+            Some(text) => text.clone(),
+            None => key.into(),
+        }
     }
 
     /// The text for `key`, its plural form for `count` when given, with
@@ -224,9 +230,10 @@ impl Translations {
                     if form != "other" {
                         keys.push(format!("{key}_other"));
                     }
-                    keys.iter().find_map(|k| table.get(k).map(String::as_str))
+                    keys.iter()
+                        .find_map(|k| table.get(k).map(SharedString::as_str))
                 }),
-            None => self.lookup(key),
+            None => self.lookup(key).map(SharedString::as_str),
         };
         let Some(template) = template else {
             return key.to_string();
@@ -287,7 +294,7 @@ pub fn current_locale(cx: &App) -> &'static str {
 
 /// `t(key)`.
 pub fn t(key: &str, cx: &App) -> SharedString {
-    translations(cx).text(key, None, &[]).into()
+    translations(cx).plain(key)
 }
 
 /// `t(key, { name: value, … })`.
@@ -351,6 +358,9 @@ mod tests {
         assert_eq!(en.text("no.such.key", None, &[]), "no.such.key");
         let de = Translations::new("de");
         assert_ne!(de.text("nav_tooltip.feed", None, &[]), "");
+        for key in ["nav_tooltip.feed", "no.such.key", ""] {
+            assert_eq!(de.plain(key), de.text(key, None, &[]), "{key}");
+        }
         // Every locale file parses.
         for code in LOCALES {
             assert!(!Translations::new(code).table.is_empty(), "{code}");

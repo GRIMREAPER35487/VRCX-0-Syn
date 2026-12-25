@@ -6,6 +6,7 @@
 //! instance, by name, with how long each has been there.
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, SharedString, Window};
@@ -18,10 +19,12 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, theme};
 
 use super::{s, UserDialog};
+use crate::dialogs::group::cached;
+use crate::dialogs::world::same_instance;
 use crate::entity::actions::open_user;
 use crate::entity::json::first_text;
 use crate::entity::user::{image_url, person_icon, status_dot, trust_color, UserListItem};
-use crate::roster::{trust_of, Friend, Kind, LocationTime, Place, Trust};
+use crate::roster::{trust_of, Friend, Kind, LocationTime, Place, Roster, Trust};
 
 /// `hasGroupIdPrefix`.
 pub(super) fn is_group_id(id: &str) -> bool {
@@ -61,25 +64,8 @@ pub(super) fn resolve_owner_id(
     first_text(candidates)
 }
 
-/// `isSameInstanceLocation`: the same world and instance.
-pub(super) fn same_instance(a: &str, b: &str) -> bool {
-    let (a, b) = (a.trim(), b.trim());
-    if a.is_empty() || b.is_empty() {
-        return false;
-    }
-    if a == b {
-        return true;
-    }
-    let (a, b) = (Place::parse(a), Place::parse(b));
-    !a.world_id.is_empty()
-        && a.world_id == b.world_id
-        && !a.instance_id.is_empty()
-        && a.instance_id == b.instance_id
-}
-
 /// One user in the list.
-#[derive(Clone)]
-pub(super) struct Member {
+struct Member {
     id: String,
     name: String,
     icon: String,
@@ -132,55 +118,127 @@ fn sort_members(members: &mut [Member]) {
     members.sort_by_key(|m| m.name.to_lowercase());
 }
 
-/// `buildUserDialogLocationUsers` for `location`: the owner first, then the
-/// signed-in user (when in that instance) and the friends in it.
-pub(super) fn members(d: &UserDialog, location: &str, cx: &App) -> Vec<Member> {
+/// The roster's part of the panel, kept until the roster or the shown
+/// location changes: finding it walks every friend.
+pub(super) struct Here {
+    /// The friends whose location is the shown one (the action bar's count).
+    pub friend_count: usize,
+    /// The online friends in the instance, by name, less the owner and the
+    /// signed-in user.
+    members: Vec<Member>,
+}
+
+/// What [`Here`] was built from.
+#[derive(PartialEq)]
+pub(super) struct HereKey {
+    roster_revision: u64,
+    location: String,
+    owner_id: String,
+    me_id: String,
+}
+
+impl Here {
+    fn new(roster: &Roster, key: &HereKey) -> Self {
+        let mut members = Vec::new();
+        let mut friend_count = 0;
+        for friend in roster.friends.values() {
+            let presence = &friend.presence;
+            if presence
+                .location
+                .as_ref()
+                .is_some_and(|l| l.tag == key.location)
+            {
+                friend_count += 1;
+            }
+            if friend.id != key.owner_id
+                && friend.id != key.me_id
+                && presence.kind == Kind::Online
+                && same_instance(presence.location_tag_ref(true, false), &key.location)
+            {
+                members.push(Member::from_friend(friend, false));
+            }
+        }
+        sort_members(&mut members);
+        Self {
+            friend_count,
+            members,
+        }
+    }
+}
+
+/// The friends at `location`, from the last frame while nothing changed.
+pub(super) fn here(d: &UserDialog, location: &str, cx: &App) -> Rc<Here> {
     let session = d.session.read(cx);
-    let me_id = session.user_id.to_string();
-    let owner_id = d.owner_id.clone();
-    let owner_user = !owner_id.is_empty() && !is_group_id(&owner_id);
-    let mut others: Vec<Member> = Vec::new();
-    // The signed-in user, when the game (or their presence) is in it.
+    let key = HereKey {
+        roster_revision: session.roster_revision,
+        location: location.to_string(),
+        owner_id: d.owner_id.clone(),
+        me_id: session.user_id.to_string(),
+    };
+    cached(&mut d.here.borrow_mut(), key, |key| {
+        Here::new(&session.roster, key)
+    })
+}
+
+/// The signed-in user, when the game (or their presence) is in `location`
+/// and they are not its owner.
+fn me_member(d: &UserDialog, location: &str, cx: &App) -> Option<Member> {
+    let session = d.session.read(cx);
+    let me_id: &str = &session.user_id;
+    if me_id.is_empty() || me_id == d.owner_id {
+        return None;
+    }
+    let user = Some(&session.current_user);
     let my_location = if session.current_location.trim().is_empty() {
-        first_text([
-            s(Some(&session.current_user), "$locationTag"),
-            s(Some(&session.current_user), "location"),
-        ])
+        first_text([s(user, "$locationTag"), s(user, "location")])
     } else {
         session.current_location.clone()
     };
-    let me_here = !me_id.is_empty() && same_instance(&my_location, location);
-    if me_here && me_id != owner_id {
-        others.push(Member::from_record(&session.current_user, &me_id, false));
+    same_instance(&my_location, location)
+        .then(|| Member::from_record(&session.current_user, me_id, false))
+}
+
+/// The instance's owner, when it is a user.
+fn owner_member(d: &UserDialog, cx: &App) -> Option<Member> {
+    let owner_id = &d.owner_id;
+    if owner_id.is_empty() || is_group_id(owner_id) {
+        return None;
     }
-    for friend in session.roster.friends.values() {
-        if friend.id == owner_id || friend.id == me_id || friend.presence.kind != Kind::Online {
-            continue;
-        }
-        if same_instance(&friend.presence.location_tag(true, false), location) {
-            others.push(Member::from_friend(friend, false));
-        }
+    let session = d.session.read(cx);
+    if let Some(friend) = session.roster.friends.get(owner_id) {
+        return Some(Member::from_friend(friend, true));
     }
-    sort_members(&mut others);
-    let mut rows = Vec::with_capacity(others.len() + 1);
-    if owner_user {
-        let owner = if let Some(friend) = session.roster.friends.get(&owner_id) {
-            Member::from_friend(friend, true)
-        } else if owner_id == me_id {
-            Member::from_record(&session.current_user, &owner_id, true)
-        } else if let Some(profile) = d
-            .profile
+    let record = if owner_id.as_str() == &*session.user_id {
+        Some(&session.current_user)
+    } else {
+        d.profile
             .as_ref()
             .filter(|p| s(Some(*p), "id") == owner_id)
             .or(d.owner_user.as_ref())
-        {
-            Member::from_record(profile, &owner_id, true)
-        } else {
-            Member::from_record(&Value::Null, &owner_id, true)
-        };
-        rows.push(owner);
+    };
+    Some(Member::from_record(
+        record.unwrap_or(&Value::Null),
+        owner_id,
+        true,
+    ))
+}
+
+/// `buildUserDialogLocationUsers`: the owner first, then the signed-in user
+/// and the friends by name (the user before a friend of the same name).
+fn arrange<'a>(
+    friends: &'a [Member],
+    me: Option<&'a Member>,
+    owner: Option<&'a Member>,
+) -> Vec<&'a Member> {
+    let mut rows: Vec<&Member> = friends.iter().collect();
+    if let Some(me) = me {
+        let name = me.name.to_lowercase();
+        let at = rows.partition_point(|m| m.name.to_lowercase() < name);
+        rows.insert(at, me);
     }
-    rows.extend(others);
+    if let Some(owner) = owner {
+        rows.insert(0, owner);
+    }
     rows
 }
 
@@ -239,29 +297,24 @@ fn duration(
 /// `showInstanceDuration`), `-mx-2 max-h-60 min-h-10 overflow-auto`.
 pub(super) fn users_list(
     d: &UserDialog,
+    here: &Here,
     location: &str,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let rows = members(d, location, cx);
+    let (me, owner) = (me_member(d, location, cx), owner_member(d, cx));
+    let rows = arrange(&here.members, me.as_ref(), owner.as_ref());
     if rows.is_empty() {
         return None;
     }
     let p = theme(cx).palette().clone();
-    let (prefs, endpoint, times) = {
-        let session = d.session.read(cx);
-        (
-            session.preferences.clone(),
-            session.endpoint.clone(),
-            session.roster.location_times.clone(),
-        )
-    };
     let creator_label: SharedString = t("dialog.user.info.instance_creator", cx);
+    let session = d.session.read(cx);
+    let roster = &session.roster;
     let cells: Vec<AnyElement> = rows
         .iter()
         .enumerate()
         .map(|(index, member)| {
-            let friend = d.session.read(cx).roster.friends.get(&member.id).cloned();
             let mut item = UserListItem::new(
                 SharedString::from(format!("user-dialog-location-user-{index}")),
                 if member.name.is_empty() {
@@ -271,11 +324,15 @@ pub(super) fn users_list(
                 },
             )
             .user_id(member.id.clone())
-            .name_color(trust_color(member.trust, &prefs));
+            .name_color(trust_color(member.trust, &session.preferences));
             if !member.icon.is_empty() {
-                item = item.image(image_url(&member.icon, 64, &endpoint));
+                item = item.image(image_url(&member.icon, 64, &session.endpoint));
             }
-            if let Some(friend) = friend.as_ref().filter(|_| member.friend) {
+            let friend = member
+                .friend
+                .then(|| roster.friends.get(&member.id))
+                .flatten();
+            if let Some(friend) = friend {
                 item = item.dot(status_dot(&friend.presence, &friend.status, &p));
             }
             if member.creator {
@@ -287,7 +344,7 @@ pub(super) fn users_list(
                     ))
                     .subline(div().truncate().child(creator_label.clone()));
             } else {
-                item = item.subline(duration(member, location, &times, cx));
+                item = item.subline(duration(member, location, &roster.location_times, cx));
             }
             let (id, name) = (member.id.clone(), member.name.clone());
             item.on_open(move |_, window, cx| open_user((id.clone(), name.clone()), window, cx))
@@ -409,24 +466,9 @@ mod tests {
         assert!(!is_group_id("usr_x"));
     }
 
-    #[test]
-    fn instances_match_by_world_and_instance() {
-        // `instanceId` is the whole tag after the world, so a different
-        // access suffix is a different instance (`isSameInstanceLocation`).
-        assert!(!same_instance("wrld_a:1~hidden(usr_x)", "wrld_a:1"));
-        assert!(same_instance(
-            " wrld_a:1~hidden(usr_x)",
-            "wrld_a:1~hidden(usr_x)"
-        ));
-        assert!(!same_instance("wrld_a:1", "wrld_a:2"));
-        assert!(!same_instance("", "wrld_a:1"));
-        assert!(same_instance("wrld_a:1", "wrld_a:1"));
-    }
-
-    #[test]
-    fn members_sort_by_name_ignoring_case() {
-        let make = |name: &str| Member {
-            id: name.into(),
+    fn make(id: &str, name: &str) -> Member {
+        Member {
+            id: id.into(),
             name: name.into(),
             icon: String::new(),
             creator: false,
@@ -434,10 +476,29 @@ mod tests {
             status: String::new(),
             status_description: String::new(),
             trust: Trust::Untrusted,
-        };
-        let mut rows = vec![make("beta"), make("Alpha"), make("charlie")];
+        }
+    }
+
+    #[test]
+    fn members_sort_by_name_ignoring_case() {
+        let mut rows = vec![make("1", "beta"), make("2", "Alpha"), make("3", "charlie")];
         sort_members(&mut rows);
         let names: Vec<_> = rows.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, ["Alpha", "beta", "charlie"]);
+    }
+
+    #[test]
+    fn the_owner_leads_and_you_sort_among_the_friends() {
+        let friends = [make("a", "Alpha"), make("b", "beta"), make("c", "charlie")];
+        let (me, owner) = (make("me", "Beta"), make("own", "zulu"));
+        let ids = |rows: Vec<&Member>| -> Vec<String> {
+            rows.into_iter().map(|m| m.id.clone()).collect()
+        };
+        assert_eq!(
+            ids(arrange(&friends, Some(&me), Some(&owner))),
+            ["own", "a", "me", "b", "c"]
+        );
+        assert_eq!(ids(arrange(&friends, None, None)), ["a", "b", "c"]);
+        assert_eq!(ids(arrange(&[], Some(&me), None)), ["me"]);
     }
 }

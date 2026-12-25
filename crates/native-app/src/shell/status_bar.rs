@@ -1471,6 +1471,24 @@ fn toggle_button_colored(
         .child(icon(name, 16., color))
 }
 
+/// The ancillary state [`Shell::status_toggles`] draws.
+const TOGGLE_KEYS: [&str; 6] = [
+    "gameProcessSnapshot",
+    "desktopWidgetState",
+    "chatboxConfig",
+    "chatboxState",
+    "notificationDoNotDisturbState",
+    "gameIsolationState",
+];
+
+/// A copy of only `keys` of the ancillary state, which also holds large
+/// values the status bar never draws.
+fn picked(anc: &Value, keys: &[&str]) -> Value {
+    keys.iter()
+        .filter_map(|key| Some((key.to_string(), anc.get(key)?.clone())))
+        .collect()
+}
+
 fn flag(anc: &Value, pointer: &str) -> bool {
     anc.pointer(pointer)
         .and_then(Value::as_bool)
@@ -1540,7 +1558,7 @@ impl Shell {
     fn status_toggles(&self, sidebar: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (anc, signed_in) = {
             let s = self.session.read(cx);
-            (s.ancillary.clone(), !s.user_id.is_empty())
+            (picked(&s.ancillary, &TOGGLE_KEYS), !s.user_id.is_empty())
         };
         let available = anc
             .get("gameProcessSnapshot")
@@ -1689,13 +1707,12 @@ impl Shell {
     /// (the blinking sync / success icon) and the "pulling / writing" label.
     fn offline_record_indicator(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
-        let (user_id, anc) = {
+        let (user_id, sync) = {
             let s = self.session.read(cx);
-            (s.user_id.to_string(), s.ancillary.clone())
+            (s.user_id.to_string(), offline_sync(&s.ancillary, now_ms()))
         };
         let probe = crate::platform::background_tasks::feed_probe();
         let (mut icon_name, mut level, message) = offline_indicator(probe.as_ref(), &user_id);
-        let sync = offline_sync(&anc, now_ms());
         // `syncOutcome === 'failed'` marks the icon as an error (unless the
         // recorder is not in use).
         if icon_name != "cloud-off" && sync.failed {
@@ -1862,13 +1879,55 @@ impl Shell {
             }
         });
         let trigger = status_card("sb-chatbox-card", button, card, Self::card_labels(cx));
-        let mut entries: Vec<MenuEntry> =
-            vec![Item::new(t("view.tools.chatbox.pages.enabled", cx))
-                .checked(status_enabled)
-                .disabled(busy)
-                .on_select({
+        let manual_afk = status.as_ref().is_some_and(|s| flag(s, "/manualAfk"));
+        // `ContextMenuContent className="w-64"`.
+        ContextMenu::deferred("sb-chatbox-menu", trigger, move |_, cx| {
+            let mut entries: Vec<MenuEntry> =
+                vec![Item::new(t("view.tools.chatbox.pages.enabled", cx))
+                    .checked(status_enabled)
+                    .disabled(busy)
+                    .on_select({
+                        let (ctx, failed) = (ctx.clone(), failed.clone());
+                        move |_, cx| {
+                            run_update(
+                                &ctx,
+                                BUSY_CHATBOX,
+                                "chatboxConfig",
+                                failed.clone(),
+                                None,
+                                false,
+                                move |h| h.chatbox().set_status_enabled(!status_enabled),
+                                cx,
+                            )
+                        }
+                    })
+                    .into()];
+            let pages = config
+                .get("pages")
+                .and_then(Value::as_array)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            if !pages.is_empty() {
+                entries.push(MenuEntry::Separator);
+                entries.push(MenuEntry::Label(t("status_bar.chatbox_pages", cx)));
+                for (index, page) in pages.iter().enumerate() {
+                    let id = page
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    let page_enabled = flag(page, "/enabled");
                     let (ctx, failed) = (ctx.clone(), failed.clone());
-                    move |_, cx| {
+                    let summary = page_summary(page);
+                    let mut item = Item::new(t_with(
+                        "view.tools.chatbox.pages.page",
+                        &[("index", (index + 1).to_string())],
+                        cx,
+                    ))
+                    .checked(page_enabled)
+                    .disabled(busy || !status_enabled)
+                    .on_select(move |_, cx| {
+                        let id = id.clone();
                         run_update(
                             &ctx,
                             BUSY_CHATBOX,
@@ -1876,89 +1935,49 @@ impl Shell {
                             failed.clone(),
                             None,
                             false,
-                            move |h| h.chatbox().set_status_enabled(!status_enabled),
+                            move |h| h.chatbox().set_page_enabled(&id, !page_enabled),
                             cx,
                         )
+                    });
+                    if !summary.is_empty() {
+                        item = item.trailing_text(summary);
                     }
-                })
-                .into()];
-        let pages = config
-            .get("pages")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        if !pages.is_empty() {
-            entries.push(MenuEntry::Separator);
-            entries.push(MenuEntry::Label(t("status_bar.chatbox_pages", cx)));
-            for (index, page) in pages.iter().enumerate() {
-                let id = page
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                let page_enabled = flag(page, "/enabled");
-                let (ctx, failed) = (ctx.clone(), failed.clone());
-                let summary = page_summary(page);
-                let mut item = Item::new(t_with(
-                    "view.tools.chatbox.pages.page",
-                    &[("index", (index + 1).to_string())],
-                    cx,
-                ))
-                .checked(page_enabled)
-                .disabled(busy || !status_enabled)
-                .on_select(move |_, cx| {
-                    let id = id.clone();
-                    run_update(
-                        &ctx,
-                        BUSY_CHATBOX,
-                        "chatboxConfig",
-                        failed.clone(),
-                        None,
-                        false,
-                        move |h| h.chatbox().set_page_enabled(&id, !page_enabled),
-                        cx,
-                    )
-                });
-                if !summary.is_empty() {
-                    item = item.trailing_text(summary);
+                    entries.push(item.into());
                 }
-                entries.push(item.into());
             }
-        }
-        entries.push(MenuEntry::Separator);
-        let manual_afk = status.as_ref().is_some_and(|s| flag(s, "/manualAfk"));
-        entries.push(
-            Item::new(t("view.tools.chatbox.afk.go_afk", cx))
-                .checked(manual_afk)
-                .on_select({
-                    let session = self.session.clone();
-                    move |_, cx| {
-                        if let Some(backend) = session.read(cx).backend.clone() {
-                            cx.spawn(async move |_| {
-                                let _ = backend
-                                    .call(move |h| h.chatbox().set_manual_afk(!manual_afk))
-                                    .await;
-                            })
-                            .detach();
+            entries.push(MenuEntry::Separator);
+            entries.push(
+                Item::new(t("view.tools.chatbox.afk.go_afk", cx))
+                    .checked(manual_afk)
+                    .on_select({
+                        let session = ctx.session.clone();
+                        move |_, cx| {
+                            if let Some(backend) = session.read(cx).backend.clone() {
+                                cx.spawn(async move |_| {
+                                    let _ = backend
+                                        .call(move |h| h.chatbox().set_manual_afk(!manual_afk))
+                                        .await;
+                                })
+                                .detach();
+                            }
                         }
-                    }
-                })
-                .into(),
-        );
-        entries.push(MenuEntry::Separator);
-        let shell = ctx.shell;
-        entries.push(
-            Item::new(t("status_bar.chatbox_open", cx))
-                .on_select(move |_, cx| {
-                    let _ = shell.update(cx, |shell, cx| shell.select_entry("tool-chatbox", cx));
-                })
-                .into(),
-        );
-        // `ContextMenuContent className="w-64"`.
-        ContextMenu::new("sb-chatbox-menu", trigger)
-            .entries(entries)
-            .width(256.)
-            .into_any_element()
+                    })
+                    .into(),
+            );
+            entries.push(MenuEntry::Separator);
+            let shell = ctx.shell.clone();
+            entries.push(
+                Item::new(t("status_bar.chatbox_open", cx))
+                    .on_select(move |_, cx| {
+                        let _ =
+                            shell.update(cx, |shell, cx| shell.select_entry("tool-chatbox", cx));
+                    })
+                    .into(),
+            );
+            entries
+        })
+        .width(256.)
+        .into_any_element()
     }
 
     /// `DoNotDisturbMenu`: the mode dropdown (the web opens it above the
@@ -2684,8 +2703,13 @@ fn local_utc_hour() -> i32 {
 }
 
 /// `TIMEZONE_OPTIONS`: UTC-12 to UTC+14.
-fn timezone_labels() -> Vec<String> {
-    (-12..=14).map(format_utc_hour).collect()
+fn timezone_labels() -> &'static [SharedString] {
+    static LABELS: OnceLock<Vec<SharedString>> = OnceLock::new();
+    LABELS.get_or_init(|| {
+        (-12..=14)
+            .map(|hour| format_utc_hour(hour).into())
+            .collect()
+    })
 }
 
 /// `formatAppUptime`: `HH:MM:SS`, the hours not wrapped.
@@ -3119,7 +3143,6 @@ impl Shell {
                 .unwrap_or_else(|| default_clocks(local_utc_hour()))
         };
         let now = now_ms();
-        let labels = timezone_labels();
         (0..usize::from(count.min(3)))
             .map(|index| {
                 let offset = offsets[index];
@@ -3144,7 +3167,7 @@ impl Shell {
                 .max_height(240.)
                 .label(t("status_bar.timezone", cx))
                 .radio_group(
-                    labels.clone(),
+                    timezone_labels().iter().cloned(),
                     Some((offset + 12) as usize),
                     move |chosen, _, cx| {
                         set_clock_timezone(&session, index, chosen as i32 - 12, cx)
@@ -3179,8 +3202,7 @@ impl Shell {
     /// link. The tooltip shows the track's thumbnail.
     fn now_playing_segment(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = theme(cx).palette().clone();
-        let anc = self.session.read(cx).ancillary.clone();
-        let np = anc.get("nowPlaying")?;
+        let np = self.session.read(cx).ancillary.get("nowPlaying").cloned()?;
         let text = |k: &str| {
             np.get(k)
                 .and_then(Value::as_str)
@@ -3193,7 +3215,7 @@ impl Shell {
         let display_name = text("displayName");
         let thumbnail = text("thumbnailUrl");
         let paused = np.get("paused").and_then(Value::as_bool).unwrap_or(false);
-        let progress = now_playing_progress(np, now_ms());
+        let progress = now_playing_progress(&np, now_ms());
         let lead = icon(
             if paused { "pause" } else { "music" },
             12.,
@@ -3285,7 +3307,13 @@ impl Shell {
         let tasks = crate::platform::background_tasks::snapshot();
         let (anc, user_id) = {
             let s = self.session.read(cx);
-            (s.ancillary.clone(), s.user_id.to_string())
+            (
+                picked(
+                    &s.ancillary,
+                    &["friendProfileLoadStatus", "mutualGraphFetchStatus"],
+                ),
+                s.user_id.to_string(),
+            )
         };
         let mut out = Vec::new();
         let mut push = |id: &'static str,
@@ -3590,6 +3618,20 @@ mod segment_tests {
         );
         assert_eq!(parse_clock_offset_at(&json!("Etc/UTC"), winter), 0);
         assert_eq!(parse_clock_offset_at(&json!("UTC+abc"), winter), 0);
+    }
+
+    #[test]
+    fn picked_copies_only_the_keys_asked_for() {
+        let anc = json!({ "nowPlaying": { "url": "a" }, "large": [1, 2, 3] });
+        assert_eq!(
+            picked(&anc, &["nowPlaying", "absent"]),
+            json!({ "nowPlaying": { "url": "a" } })
+        );
+        assert_eq!(picked(&anc, &["absent"]), json!({}));
+        assert_eq!(
+            picked(&Value::Null, &["nowPlaying"]).get("nowPlaying"),
+            None
+        );
     }
 
     #[test]

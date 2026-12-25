@@ -14,7 +14,7 @@
 //! (palette and Louvain), [`layout`] (ForceAtlas2, noverlap, community
 //! separation), [`label_placement`] (label sides without overlaps),
 //! [`strangers`] (circles of non-friends), [`view`] (scene, camera, hit
-//! test, paint), [`fetch`] (the
+//! test), [`painting`] (the links and nodes on the stage), [`fetch`] (the
 //! backend calls and the fetch status) and [`panels`] (HUD, legend, node
 //! card, settings sheet, stage overlays).
 
@@ -25,7 +25,9 @@ mod fetch;
 mod label_placement;
 mod layout;
 pub mod model;
+mod painting;
 mod panels;
+mod raster;
 mod stage;
 pub mod strangers;
 mod view;
@@ -36,7 +38,7 @@ use std::time::Instant;
 
 use gpui::{
     canvas, div, prelude::*, App, Context, Entity, FocusHandle, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ScrollEvent, SharedString, StyleRefinement, Subscription, Window,
+    MouseMoveEvent, MouseUpEvent, ScrollEvent, SharedString, Subscription, Window,
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
@@ -55,13 +57,14 @@ use self::label_placement::{place_node_labels, LabelPlacementNode, LabelSide, Vi
 use self::layout::{fallback_layout, node_sizes, run_layout, LayoutRequest, MIN_NODE_SIZE};
 use self::model::{
     apply_view_filters, build_base_graph, build_exclude_picker_options, clamp_number,
-    normalize_ids, FriendInfo, Graph, LayoutKey, LayoutSettings, PickerOption, Snapshot,
-    ViewFilters, EXCLUDED_FRIENDS_KEY, LAYOUT_DEFAULTS, MIN_DEGREE_MAX, MIN_DEGREE_MIN,
+    count_isolated, count_unknown, normalize_ids, Coverage, FriendInfo, Graph, IsolatedCounts,
+    LayoutKey, LayoutSettings, PickerOption, Snapshot, ViewFilters, EXCLUDED_FRIENDS_KEY,
+    LAYOUT_DEFAULTS, MIN_DEGREE_MAX, MIN_DEGREE_MIN,
 };
+use self::painting::{StageLook, StagePainter};
 use self::stage::Stage;
 use self::view::{
-    choose_labels, lit_set, node_look, Camera, Frame, Scene, StagePainting, Transition,
-    SELECTION_MS,
+    choose_labels, lit_set, node_look, Camera, Frame, Scene, Transition, SELECTION_MS,
 };
 use crate::entity::actions::{open_user, toast};
 use crate::entity::modal::{confirm, Confirm};
@@ -142,6 +145,13 @@ struct ExcludeKey {
     user_id: String,
 }
 
+/// The legend's coverage and what it was counted from.
+struct CoverageCache {
+    snapshot: u64,
+    friend_ids: Vec<String>,
+    coverage: Rc<Coverage>,
+}
+
 pub struct MutualGraphPage {
     session: Entity<Session>,
     user_id: String,
@@ -154,6 +164,7 @@ pub struct MutualGraphPage {
     snapshot_revision: u64,
     /// The exclude picker's options, kept between frames.
     exclude_cache: Option<(ExcludeKey, Rc<Vec<PickerOption>>)>,
+    coverage_cache: Option<CoverageCache>,
     status: SnapshotStatus,
     detail: String,
     load_generation: u64,
@@ -173,10 +184,13 @@ pub struct MutualGraphPage {
     labels: HashMap<String, String>,
     roster_revision: u64,
     base: Graph,
+    /// Counted from `base`, for the legend.
+    isolated: IsolatedCounts,
+    unknown: usize,
     assignment: community::Assignment,
     filtered: Graph,
     scene: Option<Rc<Scene>>,
-    painting: Option<Entity<StagePainting>>,
+    painter: StagePainter,
     layout_keyed: Option<LayoutKeyed>,
     layout_running: bool,
     layout_generation: u64,
@@ -238,6 +252,7 @@ impl MutualGraphPage {
             snapshot: Snapshot::default(),
             snapshot_revision: 0,
             exclude_cache: None,
+            coverage_cache: None,
             status: SnapshotStatus::Idle,
             detail: String::new(),
             load_generation: 0,
@@ -253,10 +268,12 @@ impl MutualGraphPage {
             labels: HashMap::new(),
             roster_revision: u64::MAX,
             base: Graph::default(),
+            isolated: IsolatedCounts::default(),
+            unknown: 0,
             assignment: community::Assignment::default(),
             filtered: Graph::default(),
             scene: None,
-            painting: None,
+            painter: StagePainter::default(),
             layout_keyed: None,
             layout_running: false,
             layout_generation: 0,
@@ -434,6 +451,8 @@ impl MutualGraphPage {
     /// lays it out again when its structure or the layout settings changed.
     fn refresh_graph(&mut self, cx: &mut Context<Self>) {
         self.base = build_base_graph(&self.snapshot, &self.labels, &self.excluded);
+        self.isolated = count_isolated(&self.base);
+        self.unknown = count_unknown(&self.base);
         let palette_len = GraphTheme::new(true).palette.len();
         self.assignment = assign(&self.base, palette_len);
         let (filtered, _) =
@@ -1133,17 +1152,17 @@ impl MutualGraphPage {
 
         // Node pictures for the hovered node and its neighbours.
         let images = self.hover_images(&scene, &frame, &lit, cx);
-        let curvature = self.layout.edge_curvature;
         let mut pictured: Vec<usize> = images.keys().copied().collect();
         pictured.sort_unstable();
-        let next = StagePainting::new(scene.clone(), frame, dark, curvature, pictured);
-        let painting = match self.painting.take() {
-            Some(kept) if kept.read(cx).same(&next) => kept,
-            // A new view: nothing kept of the old one applies.
-            _ => cx.new(|_| next),
+        let look = StageLook {
+            scene: scene.clone(),
+            frame,
+            dark,
+            curvature: self.layout.edge_curvature,
+            images: pictured,
+            size: (w, h),
         };
-        self.painting = Some(painting.clone());
-        stage = stage.child(painting.cached(StyleRefinement::default().absolute().size_full()));
+        stage = stage.children(self.painter.layers(look, window, cx));
         if w > 0. && h > 0. {
             stage = self.overlays(
                 window,

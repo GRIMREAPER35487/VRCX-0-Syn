@@ -14,6 +14,7 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use serde_json::{json, Value};
+use vrcx_0_core::location::is_real_instance;
 use vrcx_0_native_kit::components::{tab_stop_with, Ring};
 use vrcx_0_native_kit::i18n::{t, t_count};
 use vrcx_0_native_kit::images::{EntityAvatar, EntityKind, RemoteImage};
@@ -523,7 +524,7 @@ fn same_instance_groups<'a>(
         } else {
             f.presence.live_instance_tag(true)
         };
-        if !Place::parse(&location).is_real_instance {
+        if !is_real_instance(&location) {
             continue;
         }
         match groups.iter_mut().find(|(l, _)| *l == location) {
@@ -739,6 +740,10 @@ fn finite(v: Option<&Value>) -> Option<f64> {
 
 /// `worldInstanceKey`: `world:instance` for a real instance of the world.
 fn instance_key(location: &str, world_id: &str) -> Option<String> {
+    // Most friends are elsewhere: nothing to parse for them.
+    if !location.contains(world_id) {
+        return None;
+    }
     let place = Place::parse(location);
     (place.is_real_instance && !place.instance_id.is_empty() && place.world_id == world_id)
         .then(|| format!("{}:{}", place.world_id, place.instance_id))

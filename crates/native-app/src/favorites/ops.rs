@@ -4,6 +4,7 @@
 //! `useFavoritesItemActions`, `useLocalFavoriteCustomOrder`).
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use gpui::{Context, Focusable, SharedString, Window};
 use serde_json::{json, Value};
@@ -415,7 +416,7 @@ impl FavoritesPage {
                 match result {
                     Ok(output) => {
                         let removed = bulk::bulk_remove_successful_keys(&output);
-                        page.selected.retain(|k| !removed.contains(k));
+                        Rc::make_mut(&mut page.selected).retain(|k| !removed.contains(k));
                         let count_of =
                             |key: &str| output.get(key).and_then(Value::as_u64).unwrap_or_default();
                         let (succeeded, failed) = (count_of("succeeded"), count_of("failed"));
@@ -601,7 +602,7 @@ impl FavoritesPage {
             .unwrap_or_default();
         if succeeded > 0 {
             let done: HashSet<String> = transfer::successful_keys(&results).into_iter().collect();
-            self.selected.retain(|k| !done.contains(k));
+            Rc::make_mut(&mut self.selected).retain(|k| !done.contains(k));
         }
         let summary = transfer::summarize(&results);
         let notices = Self::transfer_notices(&summary, cx);

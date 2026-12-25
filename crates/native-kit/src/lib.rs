@@ -31,6 +31,7 @@ pub mod page;
 pub mod panels;
 pub mod qr;
 pub mod scale;
+mod scoped;
 pub mod sidebar;
 pub mod sidebar_list;
 pub mod smooth_scroll;

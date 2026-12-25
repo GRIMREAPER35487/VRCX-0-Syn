@@ -27,10 +27,10 @@ use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::date_time_range::{DateTimeRangePicker, DateTimeRangeValue, PickerLabels};
 use vrcx_0_native_kit::dates::{
     format_clock, format_compact_date_time, format_date_filter, local_day_key, DateFilter,
-    DateValue,
+    DatePrefs, DateValue,
 };
 use vrcx_0_native_kit::i18n::t;
-use vrcx_0_native_kit::images::RemoteImage;
+use vrcx_0_native_kit::images::{image_state_hinted, RemoteImage};
 use vrcx_0_native_kit::layout::{Empty, EmptyVariant};
 use vrcx_0_native_kit::overlay::{hint_tooltip, Align, MenuItem};
 use vrcx_0_native_kit::page::{
@@ -41,7 +41,7 @@ use vrcx_0_native_kit::page::{
 use vrcx_0_native_kit::panels::ToastKind;
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::smooth_scroll::{smooth_wheel, ScrollTarget};
-use vrcx_0_native_kit::theme::{text, theme};
+use vrcx_0_native_kit::theme::{text, theme, Palette};
 use vrcx_0_native_kit::tile::TileShell;
 
 use crate::entity::actions::{self, AvatarTarget, WorldTarget};
@@ -61,6 +61,13 @@ const GRID_GAP: f32 = 8.;
 const HEADING_HEIGHT: f32 = 32.;
 /// The media box of `.object-row__media` (`w-16`).
 const MEDIA_WIDTH: f32 = 64.;
+/// How far past the viewport rows are drawn, and past that only have their
+/// images loaded: every scroll frame draws the rows again.
+const DRAWN_MARGIN: f32 = 120.;
+const IMAGE_MARGIN: f32 = 520.;
+/// How close to a row the pointer has to be for its hover-only button to be
+/// built, so it is there by the time the pointer is.
+const POINTER_MARGIN: f32 = 80.;
 
 /// Bumped after [`record`] stored something; the page merges the newest
 /// entries in when next drawn.
@@ -227,6 +234,19 @@ fn build_rows(items: &[BrowseHistoryItemOutput], columns: usize) -> (Vec<Positio
         })
         .collect();
     (positioned, top)
+}
+
+/// The stretch of the list within `margin` of the viewport. A scroll left
+/// past the end by a shrunken list counts from the end it will clamp to.
+fn stretch(scroll_top: f32, viewport: f32, total: f32, margin: f32) -> (f32, f32) {
+    let top = scroll_top.min((total - viewport).max(0.));
+    (top - margin, scroll_top + viewport + margin)
+}
+
+impl Positioned {
+    fn touches(&self, (start, end): (f32, f32)) -> bool {
+        self.top + self.height >= start && self.top <= end
+    }
 }
 
 /// What the positioned rows were built from.
@@ -878,10 +898,22 @@ impl BrowseHistoryPage {
             .into_any_element()
     }
 
-    /// `BrowseHistoryCard`.
-    fn card(&self, ix: usize, cx: &mut Context<Self>) -> AnyElement {
-        let item = self.items[ix].clone();
-        let p = theme(cx).palette().clone();
+    /// The image a card draws (empty: none).
+    fn card_image(&self, ix: usize, cx: &gpui::App) -> SharedString {
+        let endpoint = &self.session.read(cx).endpoint;
+        crate::entity::user::image_url(&self.items[ix].image_url, 128, endpoint).into()
+    }
+
+    /// `BrowseHistoryCard`. `pointer_near`: the pointer may be over it.
+    fn card(
+        &self,
+        ix: usize,
+        pointer_near: bool,
+        p: &Palette,
+        prefs: &DatePrefs,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let item = Rc::new(self.items[ix].clone());
         let (muted, muted_fg) = (p.get("muted"), p.get("muted-foreground"));
         let removing = self
             .removing
@@ -890,8 +922,7 @@ impl BrowseHistoryPage {
         let group: SharedString = format!("{name}-g").into();
         let kind_icon_name = kind_icon(item.entity_kind);
 
-        let endpoint = self.session.read(cx).endpoint.clone();
-        let image = crate::entity::user::image_url(&item.image_url, 128, &endpoint);
+        let image = self.card_image(ix, cx);
         let fallback = div()
             .size_full()
             .flex()
@@ -935,8 +966,7 @@ impl BrowseHistoryPage {
         } else {
             item.title.clone()
         };
-        let prefs = date_prefs(self.session.read(cx));
-        let mut meta = format_clock(item.last_viewed_at.as_str(), &prefs, false);
+        let mut meta = format_clock(item.last_viewed_at.as_str(), prefs, false);
         if item.view_count > 1 {
             meta.push_str(&format!(" · ×{}", item.view_count));
         }
@@ -985,21 +1015,21 @@ impl BrowseHistoryPage {
             .child(media)
             .child(body);
 
-        let page = cx.entity().downgrade();
-        let remove_item = item;
-        let remove = hint_tooltip(
-            format!("{name}-rm-tip"),
-            Button::new(format!("{name}-rm"), "")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .icon("x")
-                .text_color(muted_fg)
-                .on_click(move |_, _, cx| {
-                    let item = remove_item.clone();
-                    let _ = page.update(cx, |p, cx| p.remove_item(&item, cx));
-                }),
-            t("browse_history.actions.remove", cx),
-        );
+        let remove = pointer_near.then(|| {
+            let page = cx.entity().downgrade();
+            hint_tooltip(
+                format!("{name}-rm-tip"),
+                Button::new(format!("{name}-rm"), "")
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::IconSm)
+                    .icon("x")
+                    .text_color(muted_fg)
+                    .on_click(move |_, _, cx| {
+                        let _ = page.update(cx, |p, cx| p.remove_item(&item, cx));
+                    }),
+                t("browse_history.actions.remove", cx),
+            )
+        });
         // `object-row__context-action`: shown while the card is hovered.
         let action = div()
             .absolute()
@@ -1010,7 +1040,7 @@ impl BrowseHistoryPage {
             .items_center()
             .opacity(0.)
             .group_hover(group.clone(), |s| s.opacity(1.))
-            .child(remove);
+            .children(remove);
 
         let tile = TileShell::new(SharedString::from(name), false, cx)
             .group(group)
@@ -1055,16 +1085,35 @@ impl BrowseHistoryPage {
         }
 
         // `getVisibleKnownSizeRows`.
-        let overscan = 520f32.max(viewport);
-        let start = (scroll_top - overscan).max(0.);
-        let end = scroll_top + viewport + overscan;
+        let loaded = stretch(scroll_top, viewport, total, IMAGE_MARGIN.max(viewport));
+        // Tab reaches the buttons of the rows around, so all are built then.
+        let keyboard = window.last_input_was_keyboard();
+        let drawn = if keyboard {
+            loaded
+        } else {
+            // The measured height is the last frame's: the list may have grown.
+            let room = css(window.viewport_size().height - bounds.origin.y);
+            stretch(scroll_top, viewport.max(room), total, DRAWN_MARGIN)
+        };
+        let pointer = css(window.mouse_position().y - bounds.origin.y) + scroll_top;
+        let pointer = (pointer - POINTER_MARGIN, pointer + POINTER_MARGIN);
         let yesterday = local_day_key(DateValue::Millis(crate::session::now_ms() - 86_400_000.));
         let prefs = date_prefs(self.session.read(cx));
         let muted = p.get("muted-foreground");
 
         let mut visible: Vec<AnyElement> = Vec::new();
         for (ix, pos) in rows.iter().enumerate() {
-            if !(pos.top + pos.height >= start && pos.top <= end) {
+            if !pos.touches(drawn) {
+                if let Row::Cards { items } = &pos.row {
+                    if pos.touches(loaded) {
+                        for &i in items {
+                            let image = self.card_image(i, cx);
+                            if !image.is_empty() {
+                                image_state_hinted(&image, Some(MEDIA_WIDTH), window, cx);
+                            }
+                        }
+                    }
+                }
                 continue;
             }
             let el = match &pos.row {
@@ -1098,8 +1147,11 @@ impl BrowseHistoryPage {
                         .into_any_element()
                 }
                 Row::Cards { items } => {
-                    let mut cells: Vec<AnyElement> =
-                        items.iter().map(|&i| self.card(i, cx)).collect();
+                    let near = keyboard || pos.touches(pointer);
+                    let mut cells: Vec<AnyElement> = items
+                        .iter()
+                        .map(|&i| self.card(i, near, &p, &prefs, cx))
+                        .collect();
                     // Grid cells keep the column width in a short row.
                     while cells.len() < columns {
                         cells.push(div().flex_1().min_w(px(0.)).into_any_element());
@@ -1315,6 +1367,21 @@ mod tests {
             assert!(!Rc::ptr_eq(&last, &built));
             last = built;
         }
+    }
+
+    #[test]
+    fn a_stretch_follows_the_scroll_and_a_shrunken_list() {
+        assert_eq!(stretch(1000., 500., 5000., 100.), (900., 1600.));
+        // Scrolled past the end: the rows it clamps back to are in.
+        assert_eq!(stretch(1000., 500., 900., 100.), (300., 1600.));
+        assert_eq!(stretch(0., 500., 200., 100.), (-100., 600.));
+        let row = Positioned {
+            row: Row::Cards { items: vec![0] },
+            top: 100.,
+            height: 72.,
+        };
+        assert!(row.touches((172., 200.)) && row.touches((0., 100.)));
+        assert!(!row.touches((173., 200.)) && !row.touches((0., 99.)));
     }
 
     #[test]

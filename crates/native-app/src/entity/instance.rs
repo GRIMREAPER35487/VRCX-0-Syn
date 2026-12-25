@@ -5,6 +5,7 @@
 //! `useInstanceActionBarController` is [`BarState`] plus the pure checks
 //! below.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
@@ -61,9 +62,9 @@ pub struct ActionTarget {
     pub launch_location: String,
     pub invite_location: String,
     pub instance_location: String,
-    pub launch: Place,
-    pub invite: Place,
-    pub instance: Place,
+    pub launch: Rc<Place>,
+    pub invite: Rc<Place>,
+    pub instance: Rc<Place>,
     pub short_name: String,
     pub launch_token: String,
     pub world_name: String,
@@ -83,9 +84,18 @@ impl ActionTarget {
         let launch_location = pick(&target.launch_location, &base);
         let invite_location = pick(&target.invite_location, &base);
         let instance_location = pick(&target.instance_location, &base);
-        let launch = Place::parse(&launch_location);
-        let invite = Place::parse(&invite_location);
-        let instance = Place::parse(&instance_location);
+        // Mostly one location three times: parsed once.
+        let launch = Rc::new(Place::parse(&launch_location));
+        let invite = if invite_location == launch_location {
+            launch.clone()
+        } else {
+            Rc::new(Place::parse(&invite_location))
+        };
+        let instance = if instance_location == launch_location {
+            launch.clone()
+        } else {
+            Rc::new(Place::parse(&instance_location))
+        };
         let short_name = [
             target.short_name.trim(),
             launch.short_name.as_str(),
@@ -696,7 +706,7 @@ pub enum Busy {
 /// (refreshed, renamed or closed in place).
 pub struct BarState {
     busy: Busy,
-    info: Option<Value>,
+    info: Option<Rc<Value>>,
     /// The `instance` input and location this state was made for; a change
     /// resets `info` (`setInstanceInfo(resolveInstanceSource(instance))`).
     seed: (Option<Value>, String, String),
@@ -704,14 +714,13 @@ pub struct BarState {
 
 impl BarState {
     fn sync(&mut self, instance: Option<&Value>, location: &str, endpoint: &str) {
-        let seed = (
-            instance.cloned(),
-            location.to_string(),
-            endpoint.to_string(),
-        );
-        if self.seed != seed {
-            self.info = instance.and_then(instance_source);
-            self.seed = seed;
+        if self.seed.0.as_ref() != instance || !self.current(location, endpoint) {
+            self.info = instance.and_then(instance_source).map(Rc::new);
+            self.seed = (
+                instance.cloned(),
+                location.to_string(),
+                endpoint.to_string(),
+            );
         }
     }
     fn current(&self, location: &str, endpoint: &str) -> bool {
@@ -918,7 +927,7 @@ fn run_instance_request(
                 s.busy = Busy::None;
                 if let Ok(json) = &result {
                     if s.current(&location, &endpoint) && json.is_object() {
-                        s.info = instance_source(json);
+                        s.info = instance_source(json).map(Rc::new);
                     }
                 }
                 cx.notify();
@@ -1006,7 +1015,7 @@ impl RenderOnce for InstanceActionBar {
         let Some(session) = cx.try_global::<super::AppSession>().map(|s| s.0.clone()) else {
             return div().into_any_element();
         };
-        let target = ActionTarget::build(&self.target);
+        let target = Rc::new(ActionTarget::build(&self.target));
         if target.instance_location.is_empty()
             && target.launch_location.is_empty()
             && target.invite_location.is_empty()
@@ -1037,7 +1046,7 @@ impl RenderOnce for InstanceActionBar {
             let s = state.read(cx);
             (s.busy, s.info.clone())
         };
-        let info_ref = info.as_ref();
+        let info_ref = info.as_deref();
         let count = user_count(info_ref);
         let resolved_count = count.or(self.player_count);
         let cap = capacity(info_ref).or(self.capacity).unwrap_or(0.);
@@ -1056,8 +1065,7 @@ impl RenderOnce for InstanceActionBar {
         let can_launch = self.show_launch && target.real_launch();
         let can_open = can_launch && game_running;
         let any_busy = busy != Busy::None;
-        let p = theme(cx).palette().clone();
-        let muted = p.get("muted-foreground");
+        let muted = theme(cx).palette().get("muted-foreground");
         let id = self.id.clone();
         let mut buttons: Vec<AnyElement> = Vec::new();
 
@@ -1260,7 +1268,7 @@ impl RenderOnce for InstanceActionBar {
                     let on_linked: crate::dialogs::calendar_link::OnLinked =
                         std::rc::Rc::new(move |record: &Value, cx: &mut App| {
                             state.update(cx, |s, cx| {
-                                s.info = instance_source(record);
+                                s.info = instance_source(record).map(Rc::new);
                                 cx.notify();
                             });
                         });
@@ -1302,7 +1310,7 @@ impl RenderOnce for InstanceActionBar {
                         .and_then(|f| f(location.clone(), window, cx))
                     {
                         state.update(cx, |s, cx| {
-                            s.info = instance_source(&record);
+                            s.info = instance_source(&record).map(Rc::new);
                             cx.notify();
                         });
                         actions::toast(
@@ -1504,7 +1512,7 @@ impl RenderOnce for InstanceActionBar {
                 Tooltip::new(child_id(&id, "info"), row, "")
                     .intent()
                     .max_width(Some(384.))
-                    .content(move |_, cx| info_tooltip(info.as_ref(), joined_at_ms, cx))
+                    .content(move |_, cx| info_tooltip(info.as_deref(), joined_at_ms, cx))
                     .into_any_element()
             });
             let calendar_id = s(info_ref, "calendarEntryId");

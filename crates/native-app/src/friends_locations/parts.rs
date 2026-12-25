@@ -16,7 +16,6 @@ use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{radius_md, text, theme};
 
 use super::derive::{HeaderInfo, HEADER_HEIGHT};
-use super::model::is_same_instance_location;
 use crate::entity::location::Location;
 use crate::session::Session;
 
@@ -51,19 +50,17 @@ pub fn empty(title: String, description: String, cx: &App) -> AnyElement {
 /// `FriendsLocationsSectionHeader`: a layers icon, the instance (or the
 /// title), a "you are here" badge and the count, and World and Group
 /// buttons on the right.
-#[allow(clippy::too_many_arguments)]
 pub fn section_header(
     id: &str,
     info: &HeaderInfo,
-    current_location: &str,
     top_gap: f32,
     session: &Entity<Session>,
     on_world: Callback,
     on_group: Callback,
     cx: &App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
-    let is_instance = !info.raw_location.is_empty() && !info.key.starts_with("instance:offline");
+    let p = theme(cx).palette();
+    let is_instance = info.is_instance;
     let title: AnyElement = if is_instance {
         Location::new(
             SharedString::from(format!("{id}-location")),
@@ -78,7 +75,6 @@ pub fn section_header(
     } else {
         div().child(info.title.clone()).into_any_element()
     };
-    let here = is_instance && is_same_instance_location(&info.raw_location, current_location);
     let show_world = !info.world_id.is_empty() && info.display_instance_info;
     let show_group = !info.group_id.is_empty();
     let buttons = (show_world || show_group).then(|| {
@@ -150,8 +146,8 @@ pub fn section_header(
                                 .text_color(p.get("foreground"))
                                 .child(title),
                         )
-                        .children(here.then(|| current_instance_badge(cx)))
-                        .child(count_badge(info.count, &p)),
+                        .children(info.here.then(|| current_instance_badge(cx)))
+                        .child(count_badge(info.count, p)),
                 )
                 .children(buttons),
         )
@@ -167,7 +163,7 @@ pub fn group_header(
     on_toggle: Callback,
     cx: &App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
+    let p = theme(cx).palette();
     let hover = p.get("state-hover-surface");
     div()
         .w_full()
@@ -197,7 +193,7 @@ pub fn group_header(
                         .text_color(p.get("foreground"))
                         .child(info.title.clone()),
                 )
-                .child(count_badge(info.count, &p))
+                .child(count_badge(info.count, p))
                 .child(icon(
                     if info.collapsed {
                         "chevron-right"

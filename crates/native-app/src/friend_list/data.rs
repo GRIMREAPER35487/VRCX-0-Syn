@@ -13,8 +13,7 @@ use vrcx_0_core::OwnerId;
 use vrcx_0_native_kit::data_table::{Sort, TableLayout};
 
 use super::rows::{
-    aggregate_user_stats, build_row, filter_rows, normalize_id, Bio, Extra, FriendRow, Stats,
-    UserStatsRow,
+    aggregate_user_stats, filter_rows, normalize_id, update_rows, Bio, Extra, Stats, UserStatsRow,
 };
 use super::state::{self, SavedLayout, COLUMN_IDS};
 use super::{hidden_columns, sort_of, FriendListPage, LAYOUT_KEY};
@@ -58,7 +57,7 @@ impl FriendListPage {
         if user != self.loaded_user {
             self.loaded_user = user.clone();
             self.built_for = (u64::MAX, 0);
-            self.stats_key.clear();
+            self.stats_asked.clear();
             self.stats_names.clear();
             self.sources.stats.clear();
             self.sources.bios.clear();
@@ -104,12 +103,20 @@ impl FriendListPage {
             let s = self.session.read(cx);
             (s.roster_revision, s.roster.favorites.len())
         };
-        if !extras_changed && revision.0 != self.built_for.0 {
-            self.refresh_patched(cx);
-        }
+        // Rows built before the records or the user changed are of no use.
+        let all = extras_changed || self.built_for.0 == u64::MAX;
+        let patched = if !extras_changed && revision.0 != self.built_for.0 {
+            self.refresh_patched(cx)
+        } else {
+            HashSet::new()
+        };
         if extras_changed || revision != self.built_for {
             self.built_for = revision;
-            self.rebuild_rows(cx);
+            if all {
+                self.rebuild_rows(cx);
+            } else {
+                self.update_rows(&patched, cx);
+            }
             self.fill_new_friends(cx);
             self.refresh_stats(cx);
         }
@@ -266,9 +273,9 @@ impl FriendListPage {
     }
 
     /// A live profile update changes records in place, which the baseline's
-    /// signature does not show: the changed ones are read again. The rows are
-    /// rebuilt by the caller.
-    fn refresh_patched(&mut self, cx: &App) {
+    /// signature does not show: the changed ones are read again. Returns their
+    /// ids, whose rows the caller builds again.
+    fn refresh_patched(&mut self, cx: &App) -> HashSet<String> {
         let changed = {
             let s = self.session.read(cx);
             let Some(map) = s
@@ -276,10 +283,11 @@ impl FriendListPage {
                 .pointer("/friendBaseline/snapshot/friendsById")
                 .and_then(Value::as_object)
             else {
-                return;
+                return HashSet::new();
             };
             changed_records(map, &self.sources.extras, &self.record_marks)
         };
+        let mut ids = HashSet::new();
         for (id, mark, mut record) in changed {
             if let Some(old) = self.sources.extras.get(&id) {
                 // A friend added since the baseline has only what its
@@ -287,37 +295,41 @@ impl FriendListPage {
                 keep_known(&mut record, old, self.filled.contains(&id));
             }
             self.record_marks.insert(id.clone(), mark);
+            ids.insert(id.clone());
             self.sources.extras.insert(id, record);
         }
+        ids
     }
 
     /// `rosterRows`: the roster in its order with the sources applied, then
-    /// the filtered rows.
+    /// the filtered rows. Every row is built: call it when the sources
+    /// changed.
     pub(super) fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
-        let rows: Vec<FriendRow> = {
-            let roster = &self.session.read(cx).roster;
-            roster
-                .order()
-                .iter()
-                .filter_map(|id| roster.friends.get(id))
-                .map(|friend| build_row(friend, &self.sources))
-                .collect()
-        };
-        self.roster_rows = rows;
+        self.roster_rows.clear();
+        self.update_rows(&HashSet::new(), cx);
+    }
+
+    /// The rows after a change of the roster: only those of the friends that
+    /// changed and of `patched` are built again.
+    fn update_rows(&mut self, patched: &HashSet<String>, cx: &mut Context<Self>) {
+        let roster = &self.session.read(cx).roster;
+        let friends = roster
+            .order()
+            .iter()
+            .filter_map(|id| roster.friends.get(id));
+        self.roster_rows = update_rows(friends, &self.sources, &self.roster_rows, patched);
         self.sync_table(cx);
     }
 
     /// `filteredRows` into the table, and the selection kept to the rows
     /// that are still listed.
     pub(super) fn sync_table(&mut self, cx: &mut Context<Self>) {
-        let favorites: HashSet<String> = self
-            .session
-            .read(cx)
-            .roster
-            .favorites
-            .iter()
-            .map(|id| normalize_id(id))
-            .collect();
+        let favorites: HashSet<String> = if self.favorites_only {
+            let favorites = &self.session.read(cx).roster.favorites;
+            favorites.iter().map(|id| normalize_id(id)).collect()
+        } else {
+            HashSet::new()
+        };
         let rows = filter_rows(
             &self.roster_rows,
             self.favorites_only,
@@ -328,9 +340,11 @@ impl FriendListPage {
             &self.notes,
         );
         {
-            let visible: HashSet<String> = rows.iter().map(FriendRow::key).collect();
             let mut shared = self.shared.borrow_mut();
-            shared.selected.retain(|id| visible.contains(id));
+            if !shared.selected.is_empty() {
+                let visible: HashSet<String> = rows.iter().map(|row| row.key()).collect();
+                shared.selected.retain(|id| visible.contains(id));
+            }
         }
         self.filtered = rows.len();
         self.table.update(cx, |t, _| t.set_rows(rows));
@@ -383,7 +397,7 @@ impl FriendListPage {
         let graph = self.mutual_seen.changed();
         if (logs || graph) && !self.loaded_user.is_empty() {
             // With no friend's stats known, all are read again.
-            self.stats_key.clear();
+            self.stats_asked.clear();
             self.stats_names.clear();
             self.refresh_stats(cx);
         }
@@ -393,7 +407,7 @@ impl FriendListPage {
         // Opened again: the stats and stored bios are read again (local
         // reads), the old values staying until they arrive.
         if self.visit.reopened() && !self.loaded_user.is_empty() {
-            self.stats_key.clear();
+            self.stats_asked.clear();
             self.stats_names.clear();
             self.refresh_stats(cx);
             self.load_bios(self.loaded_user.clone(), cx);
@@ -582,17 +596,20 @@ impl FriendListPage {
     /// (debounced), the stats of the added and renamed friends are read and
     /// those of removed friends dropped.
     fn refresh_stats(&mut self, cx: &mut Context<Self>) {
-        let mut friends = self.roster_friends(cx);
-        let mut key_parts: Vec<String> = friends
+        let roster = &self.session.read(cx).roster;
+        let names = roster
+            .order()
             .iter()
-            .map(|(id, name)| format!("{id}:{name}"))
-            .collect();
-        key_parts.sort();
-        let key = key_parts.join("\u{1}");
-        if key == self.stats_key || self.loaded_user.is_empty() || key.is_empty() {
+            .filter_map(|id| roster.friends.get(id))
+            .map(|f| (f.id.as_str(), f.display_name.as_str()));
+        if self.loaded_user.is_empty() || same_names(names, &self.stats_asked) {
             return;
         }
-        self.stats_key = key.clone();
+        let mut friends = self.roster_friends(cx);
+        if friends.is_empty() {
+            return;
+        }
+        self.stats_asked = friends.iter().cloned().collect();
         let (changed, removed) = changed_stats(&friends, &self.stats_names);
         if !removed.is_empty() {
             for id in &removed {
@@ -609,22 +626,21 @@ impl FriendListPage {
         let request = self.stats_request;
         let user = self.loaded_user.clone();
         friends.sort();
-        self.spawn_stats(user, friends, request, Some(key), cx);
+        self.spawn_stats(user, friends, request, true, cx);
     }
 
-    /// Reads the stats once the debounce has passed (`delay`) or at once.
+    /// Reads the stats once the debounce has passed (`debounce`) or at once.
     fn spawn_stats(
         &mut self,
         user: String,
         friends: Vec<(String, String)>,
         request: u64,
-        key: Option<String>,
+        debounce: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(backend) = self.session.read(cx).backend.clone() else {
             return;
         };
-        let debounce = key.is_some();
         cx.spawn(async move |this, cx| {
             if debounce {
                 cx.background_executor().timer(STATS_DEBOUNCE).await;
@@ -695,7 +711,7 @@ impl FriendListPage {
             self.stats_request += 1;
             let request = self.stats_request;
             let user = self.loaded_user.clone();
-            self.spawn_stats(user, friends, request, None, cx);
+            self.spawn_stats(user, friends, request, false, cx);
         } else if status.get("status").and_then(Value::as_str) == Some("error") {
             self.handled_mutual_run = run;
         }
@@ -923,6 +939,21 @@ fn newest_status(event: Option<&Value>, local: Option<&Value>) -> Option<Value> 
     }
 }
 
+/// Whether `friends` (id, name) are the ones of `asked`, each once.
+fn same_names<'a>(
+    friends: impl Iterator<Item = (&'a str, &'a str)>,
+    asked: &HashMap<String, String>,
+) -> bool {
+    let mut count = 0;
+    for (id, name) in friends {
+        if asked.get(id).map(String::as_str) != Some(name) {
+            return false;
+        }
+        count += 1;
+    }
+    count == asked.len()
+}
+
 /// The friends (id, name) whose stats are not loaded under that name, and
 /// the loaded ids that are no longer friends.
 fn changed_stats(
@@ -1027,6 +1058,19 @@ mod tests {
             [pair("usr_a", "Renamed"), pair("usr_c", "Charlie")]
         );
         assert_eq!(removed, ["usr_b"]);
+    }
+
+    #[test]
+    fn stats_are_asked_for_again_when_a_friend_or_a_name_changes() {
+        let asked = HashMap::from([
+            ("a".to_string(), "Alice".to_string()),
+            ("b".to_string(), "Bob".to_string()),
+        ]);
+        let same = |friends: &[(&str, &str)]| super::same_names(friends.iter().copied(), &asked);
+        assert!(same(&[("b", "Bob"), ("a", "Alice")]));
+        assert!(!same(&[("a", "Alice"), ("b", "Bobby")]));
+        assert!(!same(&[("a", "Alice")]));
+        assert!(!same(&[("a", "Alice"), ("b", "Bob"), ("c", "Cara")]));
     }
 
     #[test]

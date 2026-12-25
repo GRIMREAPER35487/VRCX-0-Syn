@@ -62,8 +62,6 @@ impl Shell {
             self.clear_peek_timers();
             self.nav_peek.peeking = false;
         }
-        // Rebuilt by this frame's open menus.
-        self.nav_peek.menu_open.set(false);
     }
 
     fn clear_peek_timers(&mut self) {

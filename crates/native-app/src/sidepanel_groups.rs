@@ -60,7 +60,7 @@ enum GRow {
     },
     Instance {
         key: String,
-        instance: Value,
+        instance: Rc<Value>,
     },
     Message(String),
     Skeleton(usize),
@@ -180,6 +180,11 @@ fn group_name(v: Option<&Value>, group_id: &str) -> String {
         .to_string()
 }
 
+/// The group's name by the first of its instances.
+fn first_name(rows: &[Rc<Value>], group_id: &str) -> String {
+    group_name(rows.first().map(|v| &**v), group_id)
+}
+
 /// `resolveGroupIconUrl`.
 fn group_icon(v: &Value) -> String {
     let group = if truthy(v.pointer("/group")) {
@@ -224,8 +229,8 @@ fn group_icon(v: &Value) -> String {
 }
 
 /// `groupInstances`: instances by group id, in `order`, then by name.
-fn grouped(instances: &[&Value], order: &[String]) -> Vec<(String, Vec<Value>)> {
-    let mut groups: Vec<(String, Vec<Value>)> = Vec::new();
+fn grouped(instances: &[&Rc<Value>], order: &[String]) -> Vec<(String, Vec<Rc<Value>>)> {
+    let mut groups: Vec<(String, Vec<Rc<Value>>)> = Vec::new();
     for instance in instances {
         let id = instance_group_id(instance);
         if id.is_empty() {
@@ -246,7 +251,7 @@ fn grouped(instances: &[&Value], order: &[String]) -> Vec<(String, Vec<Value>)> 
             (Some(_), None) => std::cmp::Ordering::Less,
             (None, Some(_)) => std::cmp::Ordering::Greater,
             (None, None) => {
-                let (an, bn) = (group_name(a_rows.first(), a), group_name(b_rows.first(), b));
+                let (an, bn) = (first_name(a_rows, a), first_name(b_rows, b));
                 locale_compare(&an, &bn).then_with(|| a.cmp(b))
             }
         }
@@ -316,6 +321,8 @@ pub struct GroupsTab {
     filter: Entity<InputState>,
     list: VirtualListState,
     rows: Rc<RefCell<Vec<GRow>>>,
+    /// `groupInstances`, as [`GroupsTab::sync_instances`] last copied them.
+    instances: Vec<Rc<Value>>,
     collapsed: HashSet<String>,
     saved: Vec<SavedCollection>,
     /// The user the saved collections were requested for.
@@ -348,6 +355,7 @@ impl GroupsTab {
             filter,
             list: VirtualListState::new(49.),
             rows: Rc::default(),
+            instances: Vec::new(),
             collapsed: HashSet::new(),
             saved: Vec::new(),
             saved_for: None,
@@ -417,26 +425,38 @@ impl GroupsTab {
         cx.notify();
     }
 
+    /// Copies the session's instances when they differ from the copies the
+    /// rows share: a frame then only compares them.
+    fn sync_instances(&mut self, cx: &App) {
+        let latest = &self.session.read(cx).group_instances;
+        let same = latest.len() == self.instances.len()
+            && latest.iter().zip(&self.instances).all(|(a, b)| *a == **b);
+        if !same {
+            self.instances = latest.iter().cloned().map(Rc::new).collect();
+        }
+    }
+
     /// `virtualRows`.
-    fn build_rows(&self, query: &str, cx: &mut Context<Self>) -> Vec<GRow> {
+    fn build_rows(&mut self, query: &str, cx: &mut Context<Self>) -> Vec<GRow> {
+        self.sync_instances(cx);
         let query = crate::roster::normalize_query(query);
         let session = self.session.clone();
-        let (instances, order, status, error, age_visible) = {
+        let (order, status, error, age_visible) = {
             let s = session.read(cx);
             (
-                s.group_instances.clone(),
                 s.group_order.clone(),
                 s.group_instances_status.clone(),
                 s.group_instances_error.clone(),
                 s.pref_bool("isAgeGatedInstancesVisible", true),
             )
         };
-        let visible: Vec<&Value> = instances
+        let visible: Vec<&Rc<Value>> = self
+            .instances
             .iter()
             .filter(|i| is_open(i) && (age_visible || !is_age_gated(i)))
             .collect();
         let groups = grouped(&visible, &order);
-        let by_id: HashMap<&str, &Vec<Value>> = groups
+        let by_id: HashMap<&str, &Vec<Rc<Value>>> = groups
             .iter()
             .map(|(id, rows)| (id.as_str(), rows))
             .collect();
@@ -450,7 +470,10 @@ impl GroupsTab {
             names
                 .group(id, &session, cx)
                 .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| group_name(by_id.get(id).and_then(|r| r.first()), id))
+                .unwrap_or_else(|| {
+                    let rows = by_id.get(id).map(|rows| rows.as_slice());
+                    first_name(rows.unwrap_or_default(), id)
+                })
         };
         let matches = |name: &str| {
             query.is_empty() || crate::confusables::to_search_key(name).contains(&query)
@@ -468,11 +491,9 @@ impl GroupsTab {
                 collections.push((collection, ids));
             }
         }
-        let others: Vec<&(String, Vec<Value>)> = groups
+        let others: Vec<&(String, Vec<Rc<Value>>)> = groups
             .iter()
-            .filter(|(id, rows)| {
-                !saved_ids.contains(id.as_str()) && matches(&group_name(rows.first(), id))
-            })
+            .filter(|(id, rows)| !saved_ids.contains(id.as_str()) && matches(&first_name(rows, id)))
             .collect();
 
         if !query.is_empty() && collections.is_empty() && others.is_empty() {
@@ -524,7 +545,7 @@ impl GroupsTab {
             rows.push(GRow::Header {
                 key: format!("group:{group_id}"),
                 group_id: group_id.clone(),
-                name: group_name(list.first(), group_id),
+                name: first_name(list, group_id),
                 count: list.len(),
                 collapsed,
             });
@@ -631,7 +652,7 @@ fn header_row(
 /// and the location; right click for the launch modes and self invite.
 fn instance_row(
     key: &str,
-    instance: &Value,
+    instance: &Rc<Value>,
     focus: gpui::FocusHandle,
     session: &Entity<Session>,
     window: &mut Window,
@@ -693,19 +714,15 @@ fn instance_row(
     };
     let open: vrcx_0_native_kit::components::Activate = {
         let (gid, title) = (group_id, name.clone());
-        // `seedData: instance?.group || instance`.
-        let seed = instance
-            .get("group")
-            .filter(|g| g.is_object())
-            .unwrap_or(instance)
-            .clone();
+        let instance = instance.clone();
         Rc::new(move |window, cx| {
-            crate::dialogs::group::open_seeded(
-                (gid.clone(), title.clone()),
-                Some(seed.clone()),
-                window,
-                cx,
-            )
+            // `seedData: instance?.group || instance`.
+            let seed = instance
+                .get("group")
+                .filter(|g| g.is_object())
+                .unwrap_or(&instance)
+                .clone();
+            crate::dialogs::group::open_seeded((gid.clone(), title.clone()), Some(seed), window, cx)
         })
     };
     let row = div()

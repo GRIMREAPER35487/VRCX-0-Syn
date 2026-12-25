@@ -17,12 +17,15 @@ use vrcx_0_native_kit::theme::{radius_md, text, text_features, theme};
 
 use super::parts::call;
 use super::UserDialog;
+use crate::dialogs::group::windowed_rows;
 use crate::entity::text::date_prefs;
 use crate::feed::cells::{detail_cell, type_cell};
 use crate::session::Session;
 
 /// `USER_DIALOG_FEED_LIMIT`.
 pub(super) const FEED_LIMIT: i64 = 50;
+/// `min-h-9`.
+const ROW_HEIGHT: f32 = 36.;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Status {
@@ -110,6 +113,72 @@ impl FeedTab {
             });
         })
         .detach();
+    }
+}
+
+impl FeedTab {
+    /// One feed row; only those near the viewport are built.
+    fn row(&self, i: usize, cx: &App) -> AnyElement {
+        let Some(row) = self.rows.get(i) else {
+            return div().into_any_element();
+        };
+        let p = theme(cx).palette().clone();
+        let muted = p.get("muted-foreground");
+        let prefs = date_prefs(self.session.read(cx));
+        let created = row.created_at.as_deref().unwrap_or_default();
+        let compact = format_compact_date_time(created, &prefs);
+        let compact = if compact.is_empty() {
+            "-".to_string()
+        } else {
+            compact
+        };
+        let long = format_date_filter(created, DateFilter::Long, &prefs);
+        let kind = row.r#type.as_deref().unwrap_or_default();
+        let hover = p.get("state-hover-surface");
+        div()
+            .id(("user-feed-row", i))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .min_h(px(ROW_HEIGHT))
+            .px(px(8.))
+            .rounded(radius_md())
+            .text_size(px(text::XS))
+            .hover(move |s| s.bg(hover))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(112.))
+                    .text_color(muted)
+                    .font_features(text_features(&["tnum"]))
+                    .child(hint_tooltip(
+                        ("user-feed-time", i),
+                        div().truncate().child(compact),
+                        long,
+                    )),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(112.))
+                    .min_w_0()
+                    .child(type_cell(kind, cx)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(p.alpha("foreground", 80.))
+                    .child(detail_cell(
+                        SharedString::from(format!("user-feed-detail-{i}")),
+                        row,
+                        &self.session,
+                        None,
+                        cx,
+                    )),
+            )
+            .into_any_element()
     }
 }
 
@@ -222,68 +291,15 @@ impl Render for FeedTab {
                 ))
                 .into_any_element(),
             Status::Ready => {
-                let prefs = date_prefs(self.session.read(cx));
-                let rows: Vec<AnyElement> = self
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .map(|(i, row)| {
-                        let created = row.created_at.clone().unwrap_or_default();
-                        let compact = format_compact_date_time(created.as_str(), &prefs);
-                        let compact = if compact.is_empty() {
-                            "-".to_string()
-                        } else {
-                            compact
-                        };
-                        let long = format_date_filter(created.as_str(), DateFilter::Long, &prefs);
-                        let kind = row.r#type.clone().unwrap_or_default();
-                        let hover = p.get("state-hover-surface");
-                        div()
-                            .id(("user-feed-row", i))
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .min_h(px(36.))
-                            .px(px(8.))
-                            .rounded(radius_md())
-                            .text_size(px(text::XS))
-                            .hover(move |s| s.bg(hover))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(112.))
-                                    .text_color(muted)
-                                    .font_features(text_features(&["tnum"]))
-                                    .child(hint_tooltip(
-                                        ("user-feed-time", i),
-                                        div().truncate().child(compact),
-                                        long,
-                                    )),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .w(px(112.))
-                                    .min_w_0()
-                                    .child(type_cell(&kind, cx)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(p.alpha("foreground", 80.))
-                                    .child(detail_cell(
-                                        SharedString::from(format!("user-feed-detail-{i}")),
-                                        row,
-                                        &self.session,
-                                        None,
-                                        cx,
-                                    )),
-                            )
-                            .into_any_element()
-                    })
-                    .collect();
+                let this = cx.entity();
+                let rows = windowed_rows(
+                    "user-feed-rows",
+                    self.rows.len(),
+                    ROW_HEIGHT,
+                    move |i, _, cx| this.update(cx, |tab, cx| tab.row(i, cx)),
+                    window,
+                    cx,
+                );
                 div()
                     .flex()
                     .flex_col()
@@ -301,7 +317,7 @@ impl Render for FeedTab {
                             .border_1()
                             .border_color(p.get("border"))
                             .p(px(4.))
-                            .children(rows),
+                            .child(rows),
                     )
                     .child(
                         div()

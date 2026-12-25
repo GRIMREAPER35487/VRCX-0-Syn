@@ -9,6 +9,7 @@ use gpui::{App, Entity, Window};
 use serde_json::Value;
 use vrcx_0_application::remote::RequestInviteRequest;
 use vrcx_0_application::social::{NotificationActionStatus, NotificationInstanceInviteInput};
+use vrcx_0_core::location::LocationRef;
 use vrcx_0_native_kit::i18n::t;
 use vrcx_0_native_kit::panels::ToastKind;
 
@@ -16,7 +17,7 @@ use super::actions::{self, toast};
 use super::json::response_json;
 use super::modal::{confirm, Confirm};
 use super::recent_action::{self, Action as RecentAction};
-use crate::roster::{Kind, Place, Presence};
+use crate::roster::Place;
 use crate::session::Session;
 
 fn closed(location: &str, instances: &[Value]) -> bool {
@@ -34,11 +35,11 @@ fn closed(location: &str, instances: &[Value]) -> bool {
 }
 
 /// The parsed `location` when it is a concrete instance that is not closed.
-fn open_instance(location: &str, instances: &[Value]) -> Option<Place> {
+fn open_instance<'a>(location: &'a str, instances: &[Value]) -> Option<LocationRef<'a>> {
     if location.is_empty() {
         return None;
     }
-    let l = Place::parse(location);
+    let l = LocationRef::parse(location);
     let concrete = l.is_real_instance && !l.world_id.is_empty() && !l.instance_id.is_empty();
     (concrete && !closed(location, instances)).then_some(l)
 }
@@ -50,7 +51,7 @@ pub fn can_invite(location: &str, user_id: &str, last_location: &str, instances:
     };
     if l.access_type == "public"
         || l.access_type == "group"
-        || (!user_id.is_empty() && l.user_id == user_id)
+        || (!user_id.is_empty() && l.user_id == Some(user_id))
     {
         return true;
     }
@@ -71,56 +72,63 @@ pub fn can_invite_self(
     let Some(l) = open_instance(location, instances) else {
         return false;
     };
-    if !user_id.is_empty() && l.user_id == user_id {
+    if !user_id.is_empty() && l.user_id == Some(user_id) {
         return true;
     }
     if l.access_type == "invite" || l.access_type == "invite+" {
         return false;
     }
-    if l.access_type == "friends" && (l.user_id.is_empty() || !is_friend(&l.user_id)) {
-        return false;
-    }
-    true
+    let owner = l.user_id.unwrap_or_default();
+    l.access_type != "friends" || (!owner.is_empty() && is_friend(owner))
 }
 
 /// `resolveInviteLocation`: the game's instance while it runs (the
 /// current user's location tag as a fallback), else the current user's
 /// instance when they are online in a real one.
 pub fn invite_location(session: &Session) -> String {
-    let user = &session.current_user;
-    let own_tag = user
-        .get("$locationTag")
+    invite_location_ref(session).to_string()
+}
+
+fn invite_location_ref(session: &Session) -> &str {
+    if session.game_running {
+        game_location(&session.current_location, &session.current_user)
+    } else {
+        presence_location(&session.current_user)
+    }
+}
+
+/// The game's instance, else the current user's location tag.
+fn game_location<'a>(current: &'a str, user: &'a Value) -> &'a str {
+    let current = current.trim();
+    if !current.is_empty() && current != "traveling" {
+        return current;
+    }
+    user.get("$locationTag")
         .or_else(|| user.get("location"))
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim()
-        .to_string();
-    if session.game_running {
-        let current = session.current_location.trim();
-        if !current.is_empty() && current != "traveling" {
-            return current.to_string();
-        }
-        return own_tag;
-    }
-    let presence = user
-        .get("$presence")
-        .filter(|v| v.is_object())
-        .map(Presence::from_view)
-        .unwrap_or(Presence::OFFLINE);
-    match (presence.kind, presence.location) {
-        (Kind::Online, Some(place)) if place.is_real_instance => place.tag,
-        _ => String::new(),
-    }
+}
+
+/// The real instance an online user's `$presence` names, else "". Read in
+/// place: rows ask this while they draw.
+fn presence_location(user: &Value) -> &str {
+    user.get("$presence")
+        .filter(|p| p.get("kind").and_then(Value::as_str) == Some("online"))
+        .and_then(|p| p.get("place")?.get("location"))
+        .filter(|l| l.get("isRealInstance").and_then(Value::as_bool) == Some(true))
+        .and_then(|l| l.get("tag")?.as_str())
+        .unwrap_or("")
 }
 
 /// `useCurrentInviteContext().canSendInvite`.
 pub fn can_send_invite(session: &Session) -> bool {
-    let location = invite_location(session);
+    let location = invite_location_ref(session);
     !location.is_empty()
         && can_invite(
-            &location,
+            location,
             &session.user_id,
-            &location,
+            location,
             &session.group_instances,
         )
 }
@@ -523,5 +531,29 @@ mod tests {
         assert!(!can_invite_self(&friends, me, |_| false, &[]));
         assert!(!can_invite_self(&invite, me, |id| id == bob, &[]));
         assert!(can_invite_self(&mine, me, |_| false, &[]));
+    }
+
+    #[test]
+    fn the_invite_location_is_the_game_or_an_online_presence() {
+        use serde_json::json;
+        use vrcx_0_core::location::parse_location;
+
+        let tag = format!("{W}:12345");
+        let user = json!({ "$locationTag": " tagged ", "location": "other" });
+        assert_eq!(game_location(" here ", &user), "here");
+        assert_eq!(game_location("traveling", &user), "tagged");
+        assert_eq!(game_location("", &json!({ "location": "other" })), "other");
+        assert_eq!(game_location("", &Value::Null), "");
+
+        let present = |kind: &str, tag: &str| {
+            json!({ "$presence": { "kind": kind, "place": {
+                "location": serde_json::to_value(parse_location(tag)).unwrap()
+            } } })
+        };
+        assert_eq!(presence_location(&present("online", &tag)), tag);
+        assert_eq!(presence_location(&present("pendingOffline", &tag)), "");
+        assert_eq!(presence_location(&present("online", "private")), "");
+        assert_eq!(presence_location(&json!({ "$presence": "online" })), "");
+        assert_eq!(presence_location(&Value::Null), "");
     }
 }

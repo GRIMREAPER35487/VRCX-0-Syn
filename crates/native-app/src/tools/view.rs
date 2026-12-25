@@ -2,13 +2,16 @@
 //! the section rail, the quick access card with its recent tools, and one
 //! card per category with its tool rows.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    canvas, div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString,
-    WeakEntity, Window,
+    canvas, div, prelude::*, AnyElement, App, Bounds, Context, Div, Entity, FontWeight, Pixels,
+    SharedString, Stateful, WeakEntity, Window,
 };
 use gpui_component::scroll::{Scrollbar, ScrollbarAxis, ScrollbarMode};
 use vrcx_0_native_kit::components::{
-    dashed_border, icon, Button, ButtonSize, ButtonVariant, Switch, SwitchSize,
+    dashed_border, icon, Button, ButtonSize, ButtonVariant, Expandable, Switch, SwitchSize,
 };
 use vrcx_0_native_kit::dates::{format_date_time, DateOptions, FormatStyle};
 use vrcx_0_native_kit::i18n::{t, t_count, t_with};
@@ -42,6 +45,9 @@ const COLUMN_GAP: f32 = 24.;
 const TILE_MIN: f32 = 160.;
 const TILE_GAP: f32 = 12.;
 const TILE_PADDING: f32 = 12.;
+/// How close to a row the pointer has to be for its hover-only menu button
+/// to be drawn, so it is there by the time the pointer is.
+const POINTER_MARGIN: f32 = 80.;
 
 fn category_section_id(category: Category) -> String {
     format!("tools-section-{}", category.key())
@@ -53,6 +59,17 @@ struct Ctx {
     session: Entity<Session>,
     p: Palette,
     editing: bool,
+    menu_opened: Rc<Cell<Option<&'static str>>>,
+}
+
+impl Ctx {
+    /// Whether a part of `key`'s row is drawn that need not be otherwise:
+    /// Tab must find the controls out of view, and a menu that opened keeps
+    /// its trigger.
+    fn kept(&self, key: &'static str) -> impl Fn(&Window) -> bool + 'static {
+        let opened = self.menu_opened.clone();
+        move |window| window.last_input_was_keyboard() || opened.get() == Some(key)
+    }
 }
 
 /// One tool with its labels and state.
@@ -78,6 +95,59 @@ fn tool_icon(tool: &Tool) -> String {
 }
 
 // ------------------------------------------------------------- pieces
+
+/// A box, sized by the caller, that lays `el` out and draws it only when
+/// `wanted` says so: every scroll frame draws the page again.
+fn drawn_if(
+    el: impl IntoElement,
+    wanted: impl FnOnce(Bounds<Pixels>, &Window) -> bool + 'static,
+) -> impl IntoElement + Styled {
+    let el = el.into_any_element();
+    canvas(
+        move |bounds, window, cx| {
+            wanted(bounds, window).then(|| {
+                let mut el = div()
+                    .flex()
+                    .flex_col()
+                    .w(bounds.size.width)
+                    .h(bounds.size.height)
+                    .child(el)
+                    .into_any_element();
+                el.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
+                el
+            })
+        },
+        |_, el, window, cx| {
+            if let Some(mut el) = el {
+                el.paint(window, cx);
+            }
+        },
+    )
+}
+
+/// The trigger of a tool's menu, noting on the page when the menu opens.
+#[derive(IntoElement)]
+struct MenuTrigger {
+    trigger: Tipped<Button>,
+    key: &'static str,
+    opened: Rc<Cell<Option<&'static str>>>,
+}
+
+impl Expandable for MenuTrigger {
+    fn expanded(mut self, expanded: bool) -> Self {
+        if expanded {
+            self.opened.set(Some(self.key));
+        }
+        self.trigger = self.trigger.expanded(expanded);
+        self
+    }
+}
+
+impl RenderOnce for MenuTrigger {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.trigger
+    }
+}
 
 /// `ToolStatusLabel`.
 fn status_label(ctx: &Ctx, summary: &Summary) -> Option<AnyElement> {
@@ -180,7 +250,11 @@ fn actions_menu(ctx: &Ctx, item: &Item, group: &str, cx: &App) -> AnyElement {
     let (page, quick) = (ctx.page.clone(), item.quick);
     let mut menu = DropdownMenu::new(
         SharedString::from(format!("tools-menu-{group}-{key}")),
-        trigger,
+        MenuTrigger {
+            trigger,
+            key,
+            opened: ctx.menu_opened.clone(),
+        },
     )
     .align(Align::End)
     .width(224.)
@@ -429,19 +503,32 @@ fn tool_row(ctx: &Ctx, item: &Item, state: &Entity<SortableState>, cx: &App) -> 
                     d.child(icon("panel-left", 16., p.get("muted-foreground")))
                 }),
         )
-        .child(
-            div()
+        .child({
+            let slot = div()
                 .flex()
                 .flex_none()
                 .size(px(24.))
                 .items_center()
-                .justify_center()
-                .child(if ctx.editing {
-                    edit_button(ctx, item, false, cx)
-                } else {
-                    actions_menu(ctx, item, &group, cx)
-                }),
-        )
+                .justify_center();
+            if ctx.editing {
+                slot.child(edit_button(ctx, item, false, cx))
+                    .into_any_element()
+            } else {
+                let kept = ctx.kept(key);
+                drawn_if(
+                    slot.child(actions_menu(ctx, item, &group, cx)),
+                    move |bounds, window| {
+                        let y = window.mouse_position().y;
+                        let margin = px(POINTER_MARGIN);
+                        let near = y >= bounds.top() - margin && y <= bounds.bottom() + margin;
+                        kept(window) || near
+                    },
+                )
+                .flex_none()
+                .size(px(24.))
+                .into_any_element()
+            }
+        })
         .child(
             div()
                 .flex()
@@ -452,11 +539,26 @@ fn tool_row(ctx: &Ctx, item: &Item, state: &Entity<SortableState>, cx: &App) -> 
                 .child(detail_cell),
         );
 
+    // The rows out of view keep their boxes only.
+    let in_view = |el: Stateful<Div>, height: f32| {
+        let kept = ctx.kept(key);
+        drawn_if(el, move |bounds, window| {
+            kept(window) || bounds.intersects(&window.content_mask().bounds)
+        })
+        .flex_none()
+        .w_full()
+        .h(px(height))
+        .into_any_element()
+    };
     let mut container = div()
         .flex()
         .flex_col()
         .when(dragging, |d| d.opacity(0.5))
-        .child(row);
+        .child(if ctx.editing {
+            row.into_any_element()
+        } else {
+            in_view(row, 36.)
+        });
     if show_items {
         let mut list = div()
             .flex()
@@ -468,7 +570,7 @@ fn tool_row(ctx: &Ctx, item: &Item, state: &Entity<SortableState>, cx: &App) -> 
             let page = ctx.page.clone();
             let action = sub.action.clone();
             let click = open_tool(ctx, key);
-            list = list.child(
+            list = list.child(in_view(
                 div()
                     .id(SharedString::from(format!("tools-item-{key}-{index}")))
                     .group(SharedString::from(group.clone()))
@@ -545,7 +647,8 @@ fn tool_row(ctx: &Ctx, item: &Item, state: &Entity<SortableState>, cx: &App) -> 
                             .group_hover(SharedString::from(group), |s| s.opacity(1.))
                             .child(icon("chevron-right", 16., p.alpha("muted-foreground", 50.))),
                     ),
-            );
+                32.,
+            ));
         }
         container = container.child(list);
     }
@@ -939,6 +1042,7 @@ impl ToolsPage {
             session: self.session.clone(),
             p: p.clone(),
             editing: self.editing,
+            menu_opened: self.menu_opened.clone(),
         };
         let statuses = self.summaries(cx);
         let pinned = self.pinned(cx).clone();

@@ -1678,7 +1678,7 @@ impl FeedPage {
                         .into_any_element()
                 }
                 Entry::Row(i) => {
-                    let Some(row) = rows.borrow().get(i).cloned() else {
+                    let Some(row) = rows.borrow().get(i).cloned().map(Rc::new) else {
                         return div().into_any_element();
                     };
                     let key = row_id(&row);
@@ -1791,12 +1791,14 @@ impl FeedPage {
                         );
                     }
                     // `LogFilterContextMenu` on the row.
-                    let target = filter_target(&row, session.read(cx), cx);
-                    let cmds = commands.clone();
+                    let (cmds, sess, menu_row) = (commands.clone(), session.clone(), row.clone());
                     let line = ContextMenu::deferred(
                         SharedString::from(format!("feed-menu-{key}")),
                         line,
-                        move |_, cx| log_filter_entries(&target, &cmds, cx),
+                        move |_, cx| {
+                            let target = filter_target(&menu_row, sess.read(cx), cx);
+                            log_filter_entries(&target, &cmds, cx)
+                        },
                     )
                     .width(224.);
                     div()

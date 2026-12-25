@@ -1064,7 +1064,7 @@ impl InstanceHistory {
     }
 
     /// `DialogInstanceHistoryList`.
-    fn list(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    fn list(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let query = self.query.trim().to_string();
         let matched = self.matched(&query, cx);
@@ -1141,13 +1141,16 @@ impl InstanceHistory {
                         .child(t("table.previous_instances.time", cx)),
                 )
                 .child(div().w(px(ACTIONS_W)).flex_none());
-            let rows: Vec<AnyElement> = matched
-                .iter()
-                .take(rows::LIMIT)
-                .enumerate()
-                .map(|(i, row)| self.list_row(i, row, cx))
-                .collect();
-            let row_count = rows.len();
+            let row_count = matched.len().min(rows::LIMIT);
+            let this = cx.entity();
+            let rows = crate::dialogs::group::windowed_rows(
+                "ih-list",
+                row_count,
+                36.,
+                move |i, _, cx| this.update(cx, |view, cx| view.list_row(i, &matched[i], cx)),
+                window,
+                cx,
+            );
             // Header, rows and the `pb-1` / border.
             let height = (32. + row_count as f32 * 36. + 6.).min(LIST_MAX_HEIGHT);
             div()
@@ -1163,7 +1166,7 @@ impl InstanceHistory {
                     ScrollArea::new("ih-rows")
                         .flex_1()
                         .min_h_0()
-                        .child(div().px(px(4.)).pb(px(4.)).children(rows)),
+                        .child(div().px(px(4.)).pb(px(4.)).child(rows)),
                 )
                 .into_any_element()
         };
@@ -1203,7 +1206,7 @@ impl Render for InstanceHistory {
                 panel.update(cx, |p, _| p.set_max_height(body_max));
                 panel.clone().into_any_element()
             }
-            None => self.list(cx),
+            None => self.list(window, cx),
         };
         if self.embedded {
             return div().flex().flex_col().w_full().min_w_0().child(body);

@@ -8,7 +8,7 @@ use gpui::{div, prelude::*, AnyElement, App, Context, ElementId, Entity, SharedS
 use vrcx_0_native_kit::components::{icon, Button, ButtonSize, ButtonVariant};
 use vrcx_0_native_kit::dates::{format_date_filter, DateFilter, DatePrefs, DateValue};
 use vrcx_0_native_kit::i18n::{active_locale, t, t_with};
-use vrcx_0_native_kit::overlay::{Side, Tooltip};
+use vrcx_0_native_kit::overlay::{tooltip_text, Side, Tooltip};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
@@ -83,8 +83,12 @@ impl RenderOnce for TimestampText {
         if !self.tooltip || empty {
             return div().child(shown).into_any_element();
         }
-        let long = format_date_filter(DateValue::Text(&self.value), DateFilter::Long, &prefs);
-        Tooltip::new(self.id, div().child(shown), long)
+        let value = self.value;
+        Tooltip::new(self.id, div().child(shown), "")
+            .content(move |_, _| {
+                let value = DateValue::Text(&value);
+                tooltip_text(format_date_filter(value, DateFilter::Long, &prefs))
+            })
             .side(self.side)
             .intent()
             .into_any_element()

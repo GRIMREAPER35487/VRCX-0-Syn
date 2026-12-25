@@ -1485,11 +1485,6 @@ fn body_item<T: 'static>(
             let cells = with_gutter(gutter, total - v.gutter, cells);
             let on_click = look.on_click.clone();
             let expands = look.detail.is_some() && look.can_expand.as_ref().is_none_or(|f| f(row));
-            let menu = look
-                .menu
-                .as_ref()
-                .map(|f| f(row, cx))
-                .filter(|m| !m.is_empty());
             let e = state.clone();
             let line = div()
                 .id(("row", index))
@@ -1515,13 +1510,16 @@ fn body_item<T: 'static>(
                     })
                 })
                 .children(cells);
-            match menu {
-                Some(entries) => ContextMenu::new(("row-menu", index), line)
-                    .width(224.)
-                    .entries(entries)
-                    // Another row may be at `index` before one is chosen.
-                    .keep_entries()
-                    .into_any_element(),
+            match look.menu.clone() {
+                Some(menu) => {
+                    let rows = v.rows.clone();
+                    // Kept: another row may be at `index` before one is
+                    // chosen.
+                    ContextMenu::new(("row-menu", index), line)
+                        .width(224.)
+                        .entries_on_open(move |cx| menu(&rows[index], cx))
+                        .into_any_element()
+                }
                 None => line.into_any_element(),
             }
         }
@@ -1825,7 +1823,7 @@ fn header_cell<T: 'static>(
             window,
             cx,
         ));
-    let menu = column_menu(id, c, can_sort, entity).child_of(cell);
+    let menu = column_menu(id, c, can_sort, entity, cell);
     (v.widths[c], menu.into_any_element())
 }
 
@@ -1881,25 +1879,18 @@ pub(crate) fn live_header<T: 'static>(
     let measure = surface_measure(entity.read(cx).surface_width.clone())
         .absolute()
         .size_full();
-    layout_menu(
-        ContextMenu::new(
-            keyed(id, "header-menu"),
-            div()
-                .relative()
-                .flex()
-                .w_full()
-                .h(px(v.density.header))
-                .text_color(p.get("vrcx-0-table-header-foreground"))
-                .font_weight(FontWeight::MEDIUM)
-                .map(text_xs)
-                .child(measure)
-                .children(header_cells)
-                .child(pointer_tracker(entity)),
-        ),
-        entity,
-        cx,
-    )
-    .into_any_element()
+    let header = div()
+        .relative()
+        .flex()
+        .w_full()
+        .h(px(v.density.header))
+        .text_color(p.get("vrcx-0-table-header-foreground"))
+        .font_weight(FontWeight::MEDIUM)
+        .map(text_xs)
+        .child(measure)
+        .children(header_cells)
+        .child(pointer_tracker(entity));
+    header_menu(id, header, entity).into_any_element()
 }
 
 impl<T: 'static> RenderOnce for DataTable<T> {
@@ -2017,22 +2008,16 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             total - v.gutter,
             lay_out_cells(header_cells, &v.drag),
         );
-        let header = layout_menu(
-            ContextMenu::new(
-                keyed(&id, "header-menu"),
-                div()
-                    .relative()
-                    .flex()
-                    .w(px(total))
-                    .h(px(v.density.header))
-                    .text_color(p.get("vrcx-0-table-header-foreground"))
-                    .font_weight(FontWeight::MEDIUM)
-                    .map(text_xs)
-                    .children(header_cells),
-            ),
-            &entity,
-            cx,
-        );
+        let header = div()
+            .relative()
+            .flex()
+            .w(px(total))
+            .h(px(v.density.header))
+            .text_color(p.get("vrcx-0-table-header-foreground"))
+            .font_weight(FontWeight::MEDIUM)
+            .map(text_xs)
+            .children(header_cells);
+        let header = header_menu(&id, header, &entity);
         let header = div().flex_none().child(header).child(
             div()
                 .w(px(total))
@@ -2079,15 +2064,17 @@ impl<T: 'static> RenderOnce for DataTable<T> {
             }
             let e = entity.clone();
             let pal = p.clone();
+            // One for all the rows of the frame: they are drawn before
+            // anything can change the state.
+            let mut view = None;
             let rows = list(list_state.clone(), move |position, window, cx| {
-                let (v, open) = {
-                    let s = e.read(cx);
-                    (s.view(), s.expanded.contains(&s.order[position]))
-                };
+                let s = e.read(cx);
+                let open = s.expanded.contains(&s.order[position]);
+                let v: &View<T> = view.get_or_insert_with(|| s.view());
                 let open = open && look.detail.is_some();
                 let last = position + 1 == v.order.len();
                 let row = body_item(
-                    &v,
+                    v,
                     &e,
                     BodyItem::Row(position),
                     position,
@@ -2101,7 +2088,7 @@ impl<T: 'static> RenderOnce for DataTable<T> {
                     return row;
                 }
                 let detail = body_item(
-                    &v,
+                    v,
                     &e,
                     BodyItem::Detail(position),
                     position,
@@ -2291,21 +2278,36 @@ impl<T: 'static> RenderOnce for DataTable<T> {
     }
 }
 
+/// The header's own context menu (`w-56`): the layout items.
+fn header_menu<T: 'static>(
+    table: &ElementId,
+    header: Div,
+    state: &Entity<DataTableState<T>>,
+) -> ContextMenu {
+    let state = state.clone();
+    ContextMenu::deferred(keyed(table, "header-menu"), header, move |_, cx| {
+        let mut entries = Vec::new();
+        layout_entries(&mut entries, &state, cx);
+        entries
+    })
+    .width(224.)
+}
+
 /// The menu items `TableLayoutContextMenuItems` adds: the column list
 /// (`ContextMenuCheckboxItem`s that leave the menu open), then "Reset
 /// columns".
-fn layout_menu<T: 'static>(
-    mut menu: ContextMenu,
+fn layout_entries<T: 'static>(
+    entries: &mut Vec<MenuEntry>,
     state: &Entity<DataTableState<T>>,
     cx: &App,
-) -> ContextMenu {
+) {
     let s = state.read(cx);
     let mut any = false;
     for (c, col) in s.columns.iter().enumerate().filter(|(_, col)| col.hideable) {
         any = true;
         let e = state.clone();
         let shown = !s.hidden[c];
-        menu = menu.entry(
+        entries.push(
             MenuItem::new(col.label.text(cx))
                 .checked(shown)
                 .keep_open()
@@ -2314,11 +2316,12 @@ fn layout_menu<T: 'static>(
                         s.set_hidden(c, shown);
                         cx.notify();
                     })
-                }),
+                })
+                .into(),
         );
     }
     if any {
-        menu = menu.separator();
+        entries.push(MenuEntry::Separator);
     }
     // "Lock column order" (a checkbox; unlike the column list, choosing
     // it closes the menu, as the web's does), then
@@ -2330,7 +2333,7 @@ fn layout_menu<T: 'static>(
         } else {
             t("table.label.lock_column_order", cx)
         };
-        menu = menu.entry(
+        entries.push(
             MenuItem::new(label)
                 .checked(locked)
                 .on_select(move |_, cx| {
@@ -2338,11 +2341,12 @@ fn layout_menu<T: 'static>(
                         s.set_order_locked(!locked);
                         cx.notify();
                     })
-                }),
+                })
+                .into(),
         );
     }
     let e = state.clone();
-    menu.width(224.).entry(
+    entries.push(
         MenuItem::new(t("table.action.reset_columns", cx))
             .inset()
             .on_select(move |_, cx| {
@@ -2350,142 +2354,111 @@ fn layout_menu<T: 'static>(
                     s.reset_layout();
                     cx.notify();
                 })
-            }),
-    )
+            })
+            .into(),
+    );
 }
 
-/// A column's context menu (`TableColumnContextMenu`, `w-56`): sort
-/// ascending / descending / clear, move left / right, hide, then the
-/// layout items.
-struct ColumnMenu<T: 'static> {
-    can_sort: bool,
-    id: ElementId,
-    column: usize,
-    state: Entity<DataTableState<T>>,
-}
-
+/// A header cell in its column's context menu (`TableColumnContextMenu`,
+/// `w-56`).
 fn column_menu<T: 'static>(
     table: &ElementId,
     column: usize,
     can_sort: bool,
     state: &Entity<DataTableState<T>>,
-) -> ColumnMenu<T> {
-    ColumnMenu {
-        can_sort,
-        id: ElementId::NamedChild(Arc::new(table.clone()), format!("menu-{column}").into()),
-        column,
-        state: state.clone(),
-    }
+    cell: impl IntoElement,
+) -> ContextMenu {
+    let id = ElementId::NamedChild(Arc::new(table.clone()), format!("menu-{column}").into());
+    let state = state.clone();
+    ContextMenu::deferred(id, cell, move |_, cx| {
+        column_entries(column, can_sort, &state, cx)
+    })
+    .width(224.)
 }
 
-impl<T: 'static> ColumnMenu<T> {
-    fn child_of(self, cell: impl IntoElement) -> ContextMenuHolder<T> {
-        ContextMenuHolder {
-            menu: self,
-            cell: cell.into_any_element(),
+/// Sort ascending / descending / clear, move left / right, hide, then the
+/// layout items.
+fn column_entries<T: 'static>(
+    c: usize,
+    can_sort: bool,
+    state: &Entity<DataTableState<T>>,
+    cx: &App,
+) -> Vec<MenuEntry> {
+    let s = state.read(cx);
+    let col = &s.columns[c];
+    let mut entries: Vec<MenuEntry> = Vec::new();
+    if can_sort && col.sortable {
+        let sorted = s.sort.filter(|(sc, _)| *sc == c).map(|(_, d)| d);
+        let item = |label: SharedString, to: Option<Sort>| {
+            let e = state.clone();
+            MenuItem::new(label).on_select(move |_, cx| {
+                e.update(cx, |s, cx| {
+                    s.set_sort(c, to);
+                    cx.notify();
+                })
+            })
+        };
+        entries.push(
+            item(t("table.action.sort_ascending", cx), Some(Sort::Asc))
+                .checked(sorted == Some(Sort::Asc))
+                .into(),
+        );
+        entries.push(
+            item(t("table.action.sort_descending", cx), Some(Sort::Desc))
+                .checked(sorted == Some(Sort::Desc))
+                .into(),
+        );
+        entries.push(
+            item(t("table.action.clear_sort", cx), None)
+                .inset()
+                .disabled(sorted.is_none())
+                .into(),
+        );
+    }
+    // `canMove`: Move left/right only while the order can change.
+    let movable = col.movable && s.can_reorder();
+    if (movable || col.hideable) && !entries.is_empty() {
+        entries.push(MenuEntry::Separator);
+    }
+    if movable {
+        for (label, to) in [
+            (t("table.action.move_column_left", cx), s.adjacent(c, -1)),
+            (t("table.action.move_column_right", cx), s.adjacent(c, 1)),
+        ] {
+            let e = state.clone();
+            entries.push(
+                MenuItem::new(label)
+                    .disabled(to.is_none())
+                    .on_select(move |_, cx| {
+                        if let Some(to) = to {
+                            e.update(cx, |s, cx| {
+                                s.move_column(c, to);
+                                cx.notify();
+                            })
+                        }
+                    })
+                    .into(),
+            );
         }
     }
-}
-
-#[derive(IntoElement)]
-struct ContextMenuHolder<T: 'static> {
-    menu: ColumnMenu<T>,
-    cell: AnyElement,
-}
-
-impl<T: 'static> RenderOnce for ContextMenuHolder<T> {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let ColumnMenu {
-            id,
-            column: c,
-            can_sort,
-            state,
-        } = self.menu;
-        let s = state.read(cx);
-        let col = &s.columns[c];
-        let mut menu = ContextMenu::new(id, self.cell);
-        let mut groups = 0;
-        if can_sort && col.sortable {
-            let sorted = s.sort.filter(|(sc, _)| *sc == c).map(|(_, d)| d);
-            let item = |label: SharedString, to: Option<Sort>, e: Entity<DataTableState<T>>| {
-                MenuItem::new(label).on_select(move |_, cx| {
+    if col.hideable {
+        let e = state.clone();
+        entries.push(
+            MenuItem::new(t("table.action.hide_column", cx))
+                .on_select(move |_, cx| {
                     e.update(cx, |s, cx| {
-                        s.set_sort(c, to);
+                        s.set_hidden(c, true);
                         cx.notify();
                     })
                 })
-            };
-            menu = menu
-                .entry(
-                    item(
-                        t("table.action.sort_ascending", cx),
-                        Some(Sort::Asc),
-                        state.clone(),
-                    )
-                    .checked(sorted == Some(Sort::Asc)),
-                )
-                .entry(
-                    item(
-                        t("table.action.sort_descending", cx),
-                        Some(Sort::Desc),
-                        state.clone(),
-                    )
-                    .checked(sorted == Some(Sort::Desc)),
-                )
-                .entry(
-                    item(t("table.action.clear_sort", cx), None, state.clone())
-                        .inset()
-                        .disabled(sorted.is_none()),
-                );
-            groups += 1;
-        }
-        // `canMove`: Move left/right only while the order can change.
-        let movable = col.movable && s.can_reorder();
-        let (left, right) = if movable {
-            (s.adjacent(c, -1), s.adjacent(c, 1))
-        } else {
-            (None, None)
-        };
-        if movable || col.hideable {
-            if groups > 0 {
-                menu = menu.separator();
-            }
-            if movable {
-                for (label, to) in [
-                    (t("table.action.move_column_left", cx), left),
-                    (t("table.action.move_column_right", cx), right),
-                ] {
-                    let e = state.clone();
-                    menu = menu.entry(MenuItem::new(label).disabled(to.is_none()).on_select(
-                        move |_, cx| {
-                            if let Some(to) = to {
-                                e.update(cx, |s, cx| {
-                                    s.move_column(c, to);
-                                    cx.notify();
-                                })
-                            }
-                        },
-                    ));
-                }
-            }
-            if col.hideable {
-                let e = state.clone();
-                menu = menu.entry(MenuItem::new(t("table.action.hide_column", cx)).on_select(
-                    move |_, cx| {
-                        e.update(cx, |s, cx| {
-                            s.set_hidden(c, true);
-                            cx.notify();
-                        })
-                    },
-                ));
-            }
-            groups += 1;
-        }
-        if groups > 0 {
-            menu = menu.separator();
-        }
-        layout_menu(menu, &state, cx)
+                .into(),
+        );
     }
+    if !entries.is_empty() {
+        entries.push(MenuEntry::Separator);
+    }
+    layout_entries(&mut entries, state, cx);
+    entries
 }
 
 /// `DataTableColumnDragHandle`: a `ghost icon-xs` grip (`GripVertical`,

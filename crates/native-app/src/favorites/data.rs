@@ -467,7 +467,7 @@ pub fn remote_items_by_group(
                     )
                 })
                 .collect();
-            by_group.insert(group.key.clone(), sort_items(&items, sort));
+            by_group.insert(group.key.clone(), sort_items(items, sort));
         }
         return by_group;
     }
@@ -566,7 +566,7 @@ pub fn remote_items_by_group(
     }
 
     for items in by_group.values_mut() {
-        *items = sort_items(items, sort);
+        *items = sort_items(std::mem::take(items), sort);
     }
     by_group
 }
@@ -643,7 +643,7 @@ pub fn local_items_by_group(
                 .collect()
         };
         with_custom_index(&mut items, data.custom_order.get(&group.key));
-        by_group.insert(group.key.clone(), sort_items(&items, sort));
+        by_group.insert(group.key.clone(), sort_items(items, sort));
     }
     by_group
 }
@@ -698,8 +698,6 @@ pub struct View {
     pub remote_items: HashMap<String, Vec<Item>>,
     pub local_items: HashMap<String, Vec<Item>>,
     pub history_items: Vec<Item>,
-    /// Remote then local items, in group order.
-    pub all_items: Vec<Item>,
 }
 
 /// Builds the view of `data` for `kind`.
@@ -710,13 +708,6 @@ pub fn build_view(ctx: &Ctx, data: &FavData, sort: SortValue) -> View {
     let remote_items = remote_items_by_group(ctx, data, &remote_groups, sort);
     let local_items = local_items_by_group(ctx, data, &local_groups, sort);
     let history_items = avatar_history_items(ctx, data);
-    let all_items = remote_groups
-        .iter()
-        .filter_map(|g| remote_items.get(&g.key))
-        .chain(local_groups.iter().filter_map(|g| local_items.get(&g.key)))
-        .flatten()
-        .cloned()
-        .collect();
     View {
         remote_groups,
         local_groups,
@@ -724,11 +715,20 @@ pub fn build_view(ctx: &Ctx, data: &FavData, sort: SortValue) -> View {
         remote_items,
         local_items,
         history_items,
-        all_items,
     }
 }
 
 impl View {
+    /// Remote then local items, in group order.
+    pub fn all_items(&self) -> impl Iterator<Item = &Item> {
+        let remote = self.remote_groups.iter();
+        let local = self.local_groups.iter();
+        remote
+            .filter_map(move |g| self.remote_items.get(&g.key))
+            .chain(local.filter_map(move |g| self.local_items.get(&g.key)))
+            .flatten()
+    }
+
     /// The groups of a source.
     pub fn groups(&self, source: Source) -> &[GroupView] {
         match source {
@@ -763,13 +763,18 @@ impl View {
 
 /// `filteredItems`: the items matching a search of at least three
 /// characters (`tag` searches a world's author tags).
-pub fn search_items(all: &[Item], kind: Kind, tag_mode: bool, query: &str) -> Vec<Item> {
+pub fn search_items<'a>(
+    all: impl IntoIterator<Item = &'a Item>,
+    kind: Kind,
+    tag_mode: bool,
+    query: &str,
+) -> Vec<Item> {
     let needle = normalize_search_value(query);
     if needle.chars().count() < 3 {
         return Vec::new();
     }
     let name_needle = to_search_key(&needle);
-    all.iter()
+    all.into_iter()
         .filter(|item| {
             if kind == Kind::World && tag_mode {
                 return item.tags.iter().any(|tag| {

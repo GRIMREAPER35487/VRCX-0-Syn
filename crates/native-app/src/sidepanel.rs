@@ -4,7 +4,7 @@
 //! offline) and the tab rail.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use vrcx_0_native_kit::smooth_scroll::SmoothScroll;
 
@@ -36,7 +36,7 @@ use crate::entity::location::{access_label, region_badge};
 use crate::entity::user::{image_url, status_dot, trust_color, UserStatusAvatar};
 use crate::entity::UserHoverCard;
 use crate::revisions::{ConfigSeen, Seen, Topic};
-use crate::roster::{self, Friend, Kind, Place, Prefs, Row};
+use crate::roster::{self, Friend, Kind, LocationTime, Place, Prefs, Row};
 use crate::session::Session;
 use crate::settings::fields::locale_changed;
 use crate::sidepanel_groups::GroupsTab;
@@ -176,10 +176,13 @@ pub struct SidePanel {
     groups: Option<Entity<GroupsTab>>,
     /// Who the Groups tab last refreshed instances for, and when.
     groups_refreshed: Option<(SharedString, std::time::Instant)>,
-    world_tabs: std::collections::HashMap<String, Entity<WorldRoomsTab>>,
+    world_tabs: HashMap<String, Entity<WorldRoomsTab>>,
     world_rooms: WorldRooms,
     /// Worlds edited in their dialog.
     worlds_seen: Seen,
+    models: Rc<RefCell<RowModels>>,
+    counts: RosterCounts,
+    pulses: Pulses,
     _subs: Vec<Subscription>,
 }
 
@@ -233,6 +236,9 @@ impl SidePanel {
             world_tabs: Default::default(),
             world_rooms: WorldRooms::default(),
             worlds_seen: Seen::new(Topic::Worlds),
+            models: Rc::default(),
+            counts: RosterCounts::default(),
+            pulses: Pulses::default(),
             _subs: subs,
         };
         this.load_prefs(cx);
@@ -667,6 +673,144 @@ fn row_key(ix: usize, row: &Row) -> SharedString {
 
 // ---------------------------------------------------------------- Helpers
 
+/// The friends whose "just came online" moment has a redraw waiting at its
+/// end, so the frames drawn meanwhile do not each start another.
+type Pulses = Rc<RefCell<HashSet<String>>>;
+
+/// Counts of the roster the rail draws, kept until the roster or the
+/// favourites change.
+#[derive(Default)]
+struct RosterCounts {
+    revision: u64,
+    online: Option<usize>,
+    /// By source groups ([`tabs::collection_count`]).
+    collections: HashMap<Vec<String>, usize>,
+}
+
+impl RosterCounts {
+    fn sync(&mut self, revision: u64) {
+        if self.revision != revision {
+            *self = Self {
+                revision,
+                ..Self::default()
+            };
+        }
+    }
+
+    fn online(&mut self, session: &Session) -> usize {
+        self.sync(session.roster_revision);
+        *self.online.get_or_insert_with(|| {
+            session
+                .roster
+                .friends
+                .values()
+                .filter(|f| f.presence.section() == roster::Section::Online)
+                .count()
+        })
+    }
+
+    fn collection(&mut self, sources: &[String], session: &Session) -> usize {
+        self.sync(session.roster_revision);
+        if let Some(count) = self.collections.get(sources) {
+            return *count;
+        }
+        let count = tabs::collection_count(sources, &session.roster);
+        self.collections.insert(sources.to_vec(), count);
+        count
+    }
+}
+
+/// What a friend's row draws of the roster, worked out once per change.
+struct RowModel {
+    friend: Friend,
+    name: SharedString,
+    description: SharedString,
+    /// The friend's entry in `location_times` this was made from.
+    time: Option<LocationTime>,
+    /// `resolveFriendRowLocationState`: where the friend is, by our game's
+    /// log when it knows, else by the API.
+    location: String,
+    from_game_log: bool,
+    traveling: bool,
+    /// `location`, or where a traveling friend is going when known.
+    place: Place,
+}
+
+impl RowModel {
+    fn new(friend: &Friend, time: Option<&LocationTime>) -> Self {
+        let local = time
+            .filter(|t| t.source == "gameLog")
+            .map(|t| t.location.as_str())
+            .unwrap_or_default();
+        let from_game_log = !local.is_empty();
+        let location = if from_game_log {
+            local.to_string()
+        } else if friend.presence.kind == Kind::Active {
+            String::new()
+        } else {
+            friend.presence.location_tag(false, false)
+        };
+        let traveling = location == "traveling";
+        let going_to = if traveling {
+            friend.presence.traveling_tag()
+        } else {
+            String::new()
+        };
+        Self {
+            name: friend.shown_name().to_string().into(),
+            description: friend.status_description.clone().into(),
+            friend: friend.clone(),
+            time: time.cloned(),
+            from_game_log,
+            traveling,
+            place: Place::parse(location_target(&location, &going_to)),
+            location,
+        }
+    }
+}
+
+/// The [`RowModel`]s of the rows drawn lately, by friend.
+#[derive(Default)]
+struct RowModels {
+    revision: u64,
+    models: HashMap<String, Rc<RowModel>>,
+}
+
+impl RowModels {
+    /// Far more than are on screen at once.
+    const MAX: usize = 256;
+
+    fn get(&mut self, id: &str, session: &Session) -> Option<Rc<RowModel>> {
+        if self.revision != session.roster_revision {
+            self.revision = session.roster_revision;
+            self.models.clear();
+        }
+        // The times that come with the startup snapshot leave the revision
+        // as it was, so an entry is also checked against its friend's time.
+        let time = session.roster.location_times.get(id);
+        if let Some(model) = self.models.get(id) {
+            if model.time.as_ref() == time {
+                return Some(model.clone());
+            }
+        }
+        let model = Rc::new(RowModel::new(session.roster.friends.get(id)?, time));
+        if self.models.len() >= Self::MAX {
+            self.models.clear();
+        }
+        self.models.insert(id.to_string(), model.clone());
+        Some(model)
+    }
+}
+
+/// The location a line shows: where a traveling friend is going when known.
+fn location_target<'a>(tag: &'a str, traveling_to: &'a str) -> &'a str {
+    if tag == "traveling" && !traveling_to.is_empty() {
+        traveling_to
+    } else {
+        tag
+    }
+}
+
 /// `StaticSidebarLocation` / `getLocationText`: the region badge, then
 /// "World · Access", "Private", "Traveling" or "Offline" (age-gated
 /// instances: a lock and "Age restricted").
@@ -676,13 +820,18 @@ pub(crate) fn location_line(
     session: &Entity<Session>,
     cx: &mut App,
 ) -> AnyElement {
+    let place = Place::parse(location_target(tag, traveling_to));
+    place_line(&place, tag == "traveling", session, cx)
+}
+
+/// [`location_line`] for a location already parsed.
+fn place_line(
+    place: &Place,
+    traveling: bool,
+    session: &Entity<Session>,
+    cx: &mut App,
+) -> AnyElement {
     let p = theme(cx).palette().clone();
-    let target = if tag == "traveling" && !traveling_to.is_empty() {
-        traveling_to
-    } else {
-        tag
-    };
-    let place = Place::parse(target);
     let s = session.read(cx);
     let age_visible = s.pref_bool("isAgeGatedInstancesVisible", true);
     if place.age_gate && !age_visible {
@@ -731,7 +880,7 @@ pub(crate) fn location_line(
         .flex()
         .items_center()
         .min_w(px(0.))
-        .when(tag == "traveling", |el| {
+        .when(traveling, |el| {
             el.child(
                 div()
                     .mr(px(4.))
@@ -789,17 +938,17 @@ fn location_timer(since_ms: Option<f64>, traveling: bool, p: &Palette) -> AnyEle
 #[allow(clippy::too_many_arguments)]
 fn friend_row(
     row_id: SharedString,
-    friend: &Friend,
+    model: &Rc<RowModel>,
     grouped: bool,
     compact: bool,
-    since_ms: Option<f64>,
-    local_location: &str,
+    pulses: &Pulses,
     focus: FocusHandle,
     session: &Entity<Session>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
+    let friend = &model.friend;
     let s = session.read(cx);
     let endpoint = s.endpoint.clone();
     let name_color = trust_color(friend.trust, &s.preferences);
@@ -809,44 +958,28 @@ fn friend_row(
 
     // `resolveFriendRowLocationState`.
     let presence = &friend.presence;
-    let api_location = if presence.kind == Kind::Active {
-        String::new()
-    } else {
-        presence.location_tag(false, false)
-    };
-    let location = if local_location.is_empty() {
-        api_location
-    } else {
-        local_location.to_string()
-    };
-    let parsed = Place::parse(&location);
-    let traveling = location == "traveling";
-    let menu_location = location.clone();
-    let traveling_to = if traveling {
-        presence.traveling_tag()
-    } else {
-        String::new()
-    };
+    let traveling = model.traveling;
     let pending_offline = presence.kind == Kind::PendingOffline;
     let active_or_offline = matches!(
         presence.section(),
         roster::Section::Active | roster::Section::Offline
-    ) && local_location.is_empty();
+    ) && !model.from_game_log;
     let timer = grouped && !active_or_offline;
-    let show_location = !location.is_empty()
+    let show_location = !model.location.is_empty()
         && !pending_offline
         && !timer
-        && (!active_or_offline || parsed.is_real_instance || traveling);
+        && (!active_or_offline || model.place.is_real_instance || traveling);
 
     let subline: Option<AnyElement> = if timer {
+        let since_ms = model.time.as_ref().and_then(|t| t.since_ms);
         Some(location_timer(since_ms, traveling, &p))
     } else if show_location {
-        Some(location_line(&location, &traveling_to, session, cx))
+        Some(place_line(&model.place, traveling, session, cx))
     } else {
-        let text: String = if pending_offline {
-            t("side_panel.pending_offline", cx).into()
+        let text = if pending_offline {
+            t("side_panel.pending_offline", cx)
         } else {
-            friend.status_description.clone()
+            model.description.clone()
         };
         (!text.is_empty()).then(|| div().truncate().child(text).into_any_element())
     };
@@ -869,10 +1002,12 @@ fn friend_row(
         cx,
         |_, _| false,
     );
-    if let Some(left) = recently {
-        let session = session.downgrade();
+    if let Some(left) = recently.filter(|_| pulses.borrow_mut().insert(friend.id.clone())) {
+        let (session, pulses, id) = (session.downgrade(), pulses.clone(), friend.id.clone());
         cx.spawn(async move |cx| {
             cx.background_executor().timer(left).await;
+            // A moment that began again meanwhile gets its own redraw.
+            pulses.borrow_mut().remove(&id);
             let _ = session.update(cx, |_, cx| cx.notify());
         })
         .detach();
@@ -965,7 +1100,7 @@ fn friend_row(
                         .line_height(px(name_line))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(name_color)
-                        .child(friend.shown_name().to_string()),
+                        .child(model.name.clone()),
                 )
                 .when_some(subline, |el, sub| {
                     el.child(
@@ -980,17 +1115,13 @@ fn friend_row(
                 }),
         )
         .on_click({
-            let (id, name) = (friend.id.clone(), friend.shown_name().to_string());
-            move |_: &ClickEvent, window, cx| {
-                crate::entity::actions::open_user((id.clone(), name.clone()), window, cx)
-            }
+            let model = model.clone();
+            move |_: &ClickEvent, window, cx| open_row(&model, window, cx)
         });
     // Focusable for the arrow keys; Enter opens the profile.
     let open: vrcx_0_native_kit::components::Activate = {
-        let (id, name) = (friend.id.clone(), friend.shown_name().to_string());
-        Rc::new(move |window, cx| {
-            crate::entity::actions::open_user((id.clone(), name.clone()), window, cx)
-        })
+        let model = model.clone();
+        Rc::new(move |window, cx| open_row(&model, window, cx))
     };
     let row = tab_stop_with(
         row,
@@ -1012,16 +1143,18 @@ fn friend_row(
     };
     // `FriendActionItems` on right click.
     let row = {
-        let (id, name, sess) = (
-            friend.id.clone(),
-            friend.shown_name().to_string(),
-            session.clone(),
-        );
+        let (model, sess) = (model.clone(), session.clone());
         ContextMenu::deferred(
             SharedString::from(format!("{row_id}-menu")),
             row,
             move |_, cx| {
-                crate::entity::friend_actions::friend_menu(&id, &name, &menu_location, &sess, cx)
+                crate::entity::friend_actions::friend_menu(
+                    &model.friend.id,
+                    &model.name,
+                    &model.location,
+                    &sess,
+                    cx,
+                )
             },
         )
         .width(224.)
@@ -1032,6 +1165,12 @@ fn friend_row(
         row,
     )
     .into_any_element()
+}
+
+/// Opens the profile of a row's friend.
+fn open_row(model: &RowModel, window: &mut Window, cx: &mut App) {
+    let target = (model.friend.id.clone(), model.name.to_string());
+    crate::entity::actions::open_user(target, window, cx)
 }
 
 /// `PENDING_OFFLINE_BLINK` (`usePendingOfflineBlink`): `dimBlink(child,
@@ -1687,20 +1826,29 @@ impl SidePanel {
         tabs::visible_tabs(&self.layout)
     }
 
+    fn settings_view(&self, cx: &App) -> SettingsView {
+        let s = self.session.read(cx);
+        SettingsView {
+            prefs: self.prefs.clone(),
+            extra: self.extra.clone(),
+            advanced_open: self.advanced_open,
+            refreshing: self.refreshing,
+            selected: self.resolved_groups(cx),
+            groups: s.favorite_group_items.clone(),
+            favorites_loaded: s.roster.loaded,
+        }
+    }
+
     /// The tab rail: `w-9 py-1.5 gap-0.5`, a tab per visible layout item
     /// (Friends with the online count, Groups, favourite collections and
     /// world rooms), the custom-tabs `+`, and the settings button at the
     /// bottom. Right click a tab to hide it or configure the tabs.
-    fn rail(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn rail(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = theme(cx).palette().clone();
         let (online, total, groups) = {
             let s = self.session.read(cx);
             (
-                s.roster
-                    .friends
-                    .values()
-                    .filter(|f| f.presence.section() == roster::Section::Online)
-                    .count(),
+                self.counts.online(s),
                 s.roster.friends.len(),
                 s.group_instance_count,
             )
@@ -1725,7 +1873,7 @@ impl SidePanel {
                     format!("{label} {groups}").into(),
                 ),
                 TabKind::Favorites { sources, .. } => {
-                    let count = tabs::collection_count(sources, &self.session.read(cx).roster);
+                    let count = self.counts.collection(sources, self.session.read(cx));
                     (
                         rail_content(glyph(), Some(count.to_string())),
                         format!("{label} {count}").into(),
@@ -1827,20 +1975,6 @@ impl SidePanel {
                 let _ = plus_panel.update(cx, |p, cx| p.open_custom_tabs(window, cx));
             });
         let panel = cx.entity();
-        let view = {
-            let s = self.session.read(cx);
-            let groups = s.favorite_group_items.clone();
-            let favorites_loaded = s.roster.loaded;
-            SettingsView {
-                prefs: self.prefs.clone(),
-                extra: self.extra.clone(),
-                advanced_open: self.advanced_open,
-                refreshing: self.refreshing,
-                selected: self.resolved_groups(cx),
-                groups,
-                favorites_loaded,
-            }
-        };
         let trigger = Tipped::new(
             "rail-settings-tip",
             Button::new("rail-settings", "")
@@ -1855,6 +1989,7 @@ impl SidePanel {
             .width(288.)
             .align(Align::End)
             .content(move |close, window, cx| {
+                let view = panel.read(cx).settings_view(cx);
                 div().p(px(2.)).child(settings_content(
                     view,
                     panel,
@@ -1940,10 +2075,12 @@ impl Render for SidePanel {
         let p = theme(cx).palette().clone();
         let header = crate::sidepanel_self::header(&self.session, window, cx);
 
-        let (rows, session, panel) = (
+        let (rows, session, panel, models, pulses) = (
             self.rows.clone(),
             self.session.clone(),
             cx.entity().downgrade(),
+            self.models.clone(),
+            self.pulses.clone(),
         );
         let compact = self.prefs.compact_rows;
         let list_state = self.list.clone();
@@ -1957,20 +2094,13 @@ impl Render for SidePanel {
                           window: &mut Window,
                           cx: &mut App| {
                 let focus = list_state.row_focus(&row_id, cx);
-                let s = session.read(cx);
-                let Some(friend) = s.roster.friends.get(&id).cloned() else {
+                let model = models.borrow_mut().get(&id, session.read(cx));
+                let Some(model) = model else {
                     return div().into_any_element();
                 };
-                let time = s.roster.location_times.get(&id);
-                let since = time.and_then(|t| t.since_ms);
-                let local = time
-                    .filter(|t| t.source == "gameLog")
-                    .map(|t| t.location.clone())
-                    .unwrap_or_default();
                 friend_row(
-                    row_id, &friend, grouped, compact, since, &local, focus, &session, window, cx,
+                    row_id, &model, grouped, compact, &pulses, focus, &session, window, cx,
                 )
-                .into_any_element()
             };
             let row = match row {
                 PanelRow::Row(row) => row,
@@ -2065,8 +2195,8 @@ impl Render for SidePanel {
                 tab.into_any_element()
             }
             Some(TabKind::Favorites { sources, .. }) => {
-                let roster = &self.session.read(cx).roster;
-                let empty = roster.loaded && tabs::collection_count(&sources, roster) == 0;
+                let s = self.session.read(cx);
+                let empty = s.roster.loaded && self.counts.collection(&sources, s) == 0;
                 let message = empty.then(|| {
                     div().px(px(6.)).pt(px(4.)).child(sidebar_message(
                         t(
@@ -2255,6 +2385,56 @@ mod row_tests {
                 "friend:online:a",
             ]
         );
+    }
+
+    #[test]
+    fn row_models_follow_the_roster_and_the_location_times() {
+        let mut session = fake_session();
+        let mut models = RowModels::default();
+        let first = models.get(ARIA, &session).unwrap();
+        assert_eq!(first.name, "Aria Vale");
+        assert_eq!(first.location, INSTANCE);
+        assert!(first.place.is_real_instance && !first.from_game_log);
+        assert!(Rc::ptr_eq(&first, &models.get(ARIA, &session).unwrap()));
+        assert!(models.get("usr_nobody", &session).is_none());
+
+        // A time alone, as the startup snapshot brings it: same revision.
+        let time = LocationTime {
+            location: "wrld_b:1".into(),
+            since_ms: Some(5.),
+            source: "gameLog".into(),
+        };
+        session
+            .roster
+            .location_times
+            .insert(ARIA.to_string(), time.clone());
+        let timed = models.get(ARIA, &session).unwrap();
+        assert_eq!(timed.location, "wrld_b:1");
+        assert_eq!(timed.place.world_id, "wrld_b");
+        assert_eq!(timed.time, Some(time));
+        assert!(timed.from_game_log);
+
+        session.roster.friends.get_mut(ARIA).unwrap().display_name = "Aria".into();
+        session.roster_revision += 1;
+        assert_eq!(models.get(ARIA, &session).unwrap().name, "Aria");
+    }
+
+    #[test]
+    fn roster_counts_follow_the_revision() {
+        let mut session = fake_session();
+        session
+            .roster
+            .local_favorites
+            .insert("1".into(), vec![ARIA.into()]);
+        let sources = ["local:1".to_string()];
+        let mut counts = RosterCounts::default();
+        assert_eq!(counts.online(&session), 2);
+        assert_eq!(counts.collection(&sources, &session), 1);
+
+        session.roster.friends.remove(ARIA);
+        session.roster_revision += 1;
+        assert_eq!(counts.online(&session), 1);
+        assert_eq!(counts.collection(&sources, &session), 0);
     }
 
     #[gpui::test]

@@ -40,9 +40,10 @@ use vrcx_0_native_kit::page::{
 };
 use vrcx_0_native_kit::scale::{css, px};
 use vrcx_0_native_kit::sidebar_list::SidebarList;
+use vrcx_0_native_kit::theme::theme;
 use vrcx_0_native_kit::virtual_list::VirtualListState;
 
-use self::card::{friend_card, CardCtx};
+use self::card::{friend_card, short_units, CardColors, CardCtx, CardModels, Wakes};
 use self::derive::{derive, grid_columns, Derived, Input, Texts, VRow};
 use self::model::{parse_config_array, Density, KnownNames, Segment, ViewMode, WorldGroup};
 use self::parts::{empty, group_header, section_header, Callback};
@@ -109,7 +110,13 @@ pub struct FriendsLocationsPage {
     prefs_read_at: Option<Instant>,
     collapsed: HashSet<String>,
     list: VirtualListState,
-    rows: Rc<RefCell<Vec<VRow>>>,
+    rows: Rc<RefCell<Vec<Rc<VRow>>>>,
+    /// What the cards drawn since `rows` were built are made of.
+    models: CardModels,
+    wakes: Wakes,
+    /// The roster's world and group ids, read at this roster revision for a
+    /// search.
+    search_ids: Option<(u64, Vec<String>, Vec<String>)>,
     segments: Vec<(Segment, usize)>,
     has_visible: bool,
     is_loading: bool,
@@ -164,6 +171,9 @@ impl FriendsLocationsPage {
             collapsed: HashSet::new(),
             list: VirtualListState::new(100.),
             rows: Rc::default(),
+            models: CardModels::default(),
+            wakes: Wakes::default(),
+            search_ids: None,
             segments: Vec::new(),
             has_visible: false,
             is_loading: true,
@@ -344,18 +354,30 @@ impl FriendsLocationsPage {
         // A search also matches world and group names, so it asks for those
         // no card has shown yet.
         if self.search_text.trim().chars().count() > 1 {
-            let (names, worlds, groups) = {
-                let s = self.session.read(cx);
-                let (worlds, groups): (Vec<_>, Vec<_>) = s
+            if self
+                .search_ids
+                .as_ref()
+                .is_none_or(|(at, ..)| *at != revision)
+            {
+                let (worlds, groups): (HashSet<_>, HashSet<_>) = self
+                    .session
+                    .read(cx)
                     .roster
                     .friends
                     .values()
                     .map(|friend| self::model::friend_location_target(friend, ""))
                     .map(|target| (target.world_id, target.group_id))
                     .unzip();
-                (s.names.clone(), worlds, groups)
-            };
-            names.fetch_unknown(&worlds, &groups, &self.session, cx);
+                self.search_ids = Some((
+                    revision,
+                    worlds.into_iter().collect(),
+                    groups.into_iter().collect(),
+                ));
+            }
+            if let Some((_, worlds, groups)) = &self.search_ids {
+                let names = self.session.read(cx).names.clone();
+                names.fetch_unknown(worlds, groups, &self.session, cx);
+            }
         }
         // Names that arrive while searching can add matches.
         let names = if self.search_text.trim().is_empty() {
@@ -383,13 +405,14 @@ impl FriendsLocationsPage {
             return;
         }
         let texts = Texts::load(cx);
-        let derived: Derived = {
+        let (rows, segments, has_visible, is_loading) = {
             let s = self.session.read(cx);
-            let names = s.names.clone();
-            derive(&Input {
+            let world = |id: &str| s.names.known_world(id);
+            let group = |id: &str| s.names.known_group(id);
+            let input = Input {
                 names: KnownNames {
-                    world: &|id| names.known_world(id),
-                    group: &|id| names.known_group(id),
+                    world: &world,
+                    group: &group,
                 },
                 roster: &s.roster,
                 segment: self.segment,
@@ -408,10 +431,17 @@ impl FriendsLocationsPage {
                 columns,
                 density,
                 texts: &texts,
-            })
+            };
+            let Derived {
+                rows,
+                segments,
+                has_visible_sections,
+                is_loading,
+                ..
+            } = derive(&input);
+            (rows, segments, has_visible_sections, is_loading)
         };
-        let keys: Vec<SharedString> = derived
-            .rows
+        let keys: Vec<SharedString> = rows
             .iter()
             .map(|r| SharedString::from(r.key().to_string()))
             .collect();
@@ -425,11 +455,12 @@ impl FriendsLocationsPage {
             self.show_same,
             self.show_favs
         );
-        *self.rows.borrow_mut() = derived.rows;
+        *self.rows.borrow_mut() = rows.into_iter().map(Rc::new).collect();
+        self.models.borrow_mut().clear();
         self.list.set_rows(keys, reset);
-        self.segments = derived.segments;
-        self.has_visible = derived.has_visible_sections;
-        self.is_loading = derived.is_loading;
+        self.segments = segments;
+        self.has_visible = has_visible;
+        self.is_loading = is_loading;
         self.texts = Rc::new(texts);
         self.built = Some(key);
     }
@@ -566,43 +597,30 @@ impl FriendsLocationsPage {
             self.width,
             self.density.config(),
         );
-        let (
-            user_id,
-            can_send_invite,
-            can_boop,
-            show_frame,
-            show_nameplate,
-            worlds_frame,
-            worlds_plate,
-            location,
-        ) = {
-            let s = self.session.read(cx);
-            (
-                s.user_id.to_string(),
-                friend_actions::can_send_invite(s),
-                s.current_user
-                    .get("isBoopingEnabled")
-                    .and_then(|v| v.as_bool())
-                    .unwrap_or(false),
-                s.pref_bool("showFriendsLocationsPeopleAvatarFrame", true),
-                s.pref_bool("showFriendsLocationsPeopleNameplate", false),
-                s.pref_bool("showFriendsLocationsWorldsAvatarFrame", true),
-                s.pref_bool("showFriendsLocationsWorldsNameplate", true),
-                friend_actions::invite_location(s),
-            )
-        };
+        let s = self.session.read(cx);
         let card_ctx = CardCtx {
             session: session.clone(),
             density,
             texts: self.texts.clone(),
-            current_user_id: user_id,
-            can_send_invite,
-            can_boop,
-            show_frame,
-            show_nameplate,
+            models: self.models.clone(),
+            wakes: self.wakes.clone(),
+            names: s.names.clone(),
+            endpoint: s.endpoint.clone(),
+            current_user_id: s.user_id.to_string(),
+            can_send_invite: friend_actions::can_send_invite(s),
+            can_boop: s
+                .current_user
+                .get("isBoopingEnabled")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            show_frame: s.pref_bool("showFriendsLocationsPeopleAvatarFrame", true),
+            show_nameplate: s.pref_bool("showFriendsLocationsPeopleNameplate", false),
+            short_units: short_units(cx),
+            colors: CardColors::load(cx),
         };
         let world_ctx = WorldCtx {
             session: session.clone(),
+            wakes: self.wakes.clone(),
             density,
             populations: self.populations.clone(),
             notify: {
@@ -611,8 +629,8 @@ impl FriendsLocationsPage {
                     let _ = page.update(cx, |_, cx| cx.notify());
                 })
             },
-            show_frame: worlds_frame,
-            show_nameplate: worlds_plate,
+            show_frame: s.pref_bool("showFriendsLocationsWorldsAvatarFrame", true),
+            show_nameplate: s.pref_bool("showFriendsLocationsWorldsNameplate", true),
         };
         let content_width = (width - 8.).max(0.);
         SidebarList::new(
@@ -628,24 +646,25 @@ impl FriendsLocationsPage {
                         let _ = page.update(cx, |p, cx| p.toggle_group(&group_key, cx));
                     })
                 };
-                match row {
+                match &*row {
                     VRow::GroupHeader { key, top_gap, info } => group_header(
                         SharedString::from(key),
-                        &info,
-                        top_gap,
+                        info,
+                        *top_gap,
                         toggle(info.group_key.clone(), &page),
                         cx,
                     ),
                     VRow::Header { key, top_gap, info } => {
                         let on_world: Callback = {
-                            let (target, title) = (
-                                model::world_dialog_target(&info.raw_location, &info.world_id),
+                            let (location, world_id, title) = (
+                                info.raw_location.clone(),
+                                info.world_id.clone(),
                                 info.title.clone(),
                             );
                             Rc::new(move |window, cx| {
                                 actions::open_world(
                                     WorldTarget {
-                                        target: target.clone(),
+                                        target: model::world_dialog_target(&location, &world_id),
                                         title: title.clone(),
                                         ..WorldTarget::default()
                                     },
@@ -660,12 +679,10 @@ impl FriendsLocationsPage {
                                 actions::open_group((group_id.clone(), String::new()), window, cx)
                             })
                         };
-                        section_header(
-                            &key, &info, &location, top_gap, &session, on_world, on_group, cx,
-                        )
+                        section_header(key, info, *top_gap, &session, on_world, on_group, cx)
                     }
                     VRow::Divider { height, .. } => div()
-                        .h(px(height))
+                        .h(px(*height))
                         .w_full()
                         .flex()
                         .items_center()
@@ -680,7 +697,7 @@ impl FriendsLocationsPage {
                         display_instance_info,
                         friends,
                     } => {
-                        let gap = density.grid_gap;
+                        let (gap, grid_row_height) = (density.grid_gap, *grid_row_height);
                         let mut grid = div()
                             .flex()
                             .gap(px(gap))
@@ -689,31 +706,31 @@ impl FriendsLocationsPage {
                             .p(px(1.))
                             .overflow_hidden();
                         let count = friends.len();
-                        for friend in &friends {
+                        for friend in friends {
                             grid = grid.child(div().flex_1().min_w(px(0.)).h_full().child(
                                 friend_card(
                                     &card_ctx,
                                     friend,
-                                    mode,
-                                    display_instance_info,
-                                    &key,
+                                    *mode,
+                                    *display_instance_info,
+                                    key,
                                     window,
                                     cx,
                                 ),
                             ));
                         }
-                        for _ in count..columns {
+                        for _ in count..*columns {
                             grid = grid.child(div().flex_1().min_w(px(0.)));
                         }
                         div()
                             .w_full()
                             .h(px(grid_row_height + gap + top_gap))
-                            .pt(px(top_gap))
+                            .pt(px(*top_gap))
                             .child(grid)
                             .into_any_element()
                     }
                     VRow::World { group, first, .. } => {
-                        world_row(&world_ctx, &group, first, content_width, window, cx)
+                        world_row(&world_ctx, group, *first, content_width, window, cx)
                     }
                     VRow::Chips { key, friends } => {
                         let two_line = density.world_chip_lines == 2;
@@ -722,9 +739,9 @@ impl FriendsLocationsPage {
                             .pt(px(8.))
                             .child(friend_chips(
                                 &world_ctx,
-                                &friends,
+                                friends,
                                 two_line,
-                                &key,
+                                key,
                                 content_width,
                                 window,
                                 cx,
@@ -803,15 +820,13 @@ fn world_row(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let p = vrcx_0_native_kit::theme::theme(cx).palette().clone();
+    let border = theme(cx).palette().alpha("border", 60.);
     div()
         .w_full()
         .pt(px(if first { 4. } else { 16. }))
         .pb(px(16.))
         .px(px(4.))
-        .when(!first, |el| {
-            el.border_t_1().border_color(p.alpha("border", 60.))
-        })
+        .when(!first, |el| el.border_t_1().border_color(border))
         .child(world_section(ctx, group, width - 8., window, cx))
         .into_any_element()
 }

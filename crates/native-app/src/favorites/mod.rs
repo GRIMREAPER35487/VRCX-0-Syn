@@ -188,7 +188,7 @@ pub struct FavoritesPage {
     /// The stored group still to be selected once it exists.
     pub(crate) restore: Option<(Source, String)>,
     pub(crate) restore_pending: bool,
-    pub(crate) selected: HashSet<String>,
+    pub(crate) selected: Rc<HashSet<String>>,
     pub(crate) last_selected: Option<String>,
     pub(crate) editing_order: bool,
     pub(crate) refreshing: bool,
@@ -206,6 +206,8 @@ pub struct FavoritesPage {
     pub(crate) new_group: Entity<InputState>,
     pub(crate) list: ListState,
     pub(crate) list_keys: Vec<String>,
+    /// The content `list_keys` was read from.
+    pub(crate) list_content: Rc<Vec<Item>>,
     /// What the grid's scroll position belongs to, and its column width.
     pub(crate) list_context: String,
     pub(crate) list_col_w: f32,
@@ -360,7 +362,7 @@ impl FavoritesPage {
             group_key: String::new(),
             restore: None,
             restore_pending: true,
-            selected: HashSet::new(),
+            selected: Rc::default(),
             last_selected: None,
             editing_order: false,
             refreshing: false,
@@ -374,6 +376,7 @@ impl FavoritesPage {
             new_group,
             list: ListState::new(0, gpui::ListAlignment::Top, gpui::px(360.)),
             list_keys: Vec::new(),
+            list_content: Rc::default(),
             list_context: String::new(),
             list_col_w: 0.,
             content_width: 0.,
@@ -482,7 +485,7 @@ impl FavoritesPage {
         }
         self.sync_group(cx);
         let items = if self.search_active() {
-            data::search_items(&self.view.all_items, self.kind, self.tag_mode, &self.query)
+            data::search_items(self.view.all_items(), self.kind, self.tag_mode, &self.query)
         } else {
             self.view
                 .selected_items(self.source, &self.group_key)
@@ -490,7 +493,9 @@ impl FavoritesPage {
         };
         self.content = Rc::new(items);
         let keys: HashSet<&str> = self.content.iter().map(|i| i.key.as_str()).collect();
-        self.selected.retain(|k| keys.contains(k.as_str()));
+        if !self.selected.is_empty() {
+            Rc::make_mut(&mut self.selected).retain(|k| keys.contains(k.as_str()));
+        }
         if !self.can_save_order() {
             self.editing_order = false;
         }
@@ -592,11 +597,12 @@ impl FavoritesPage {
             }
             None => vec![key.to_string()],
         };
+        let selected = Rc::make_mut(&mut self.selected);
         for k in range {
             if checked {
-                self.selected.insert(k);
+                selected.insert(k);
             } else {
-                self.selected.remove(&k);
+                selected.remove(&k);
             }
         }
         self.last_selected = Some(key.to_string());
@@ -608,13 +614,13 @@ impl FavoritesPage {
             self.clear_selection(cx);
             return;
         }
-        self.selected = self.content.iter().map(|i| i.key.clone()).collect();
+        self.selected = Rc::new(self.content.iter().map(|i| i.key.clone()).collect());
         self.last_selected = self.content.last().map(|i| i.key.clone());
         cx.notify();
     }
 
     pub(crate) fn clear_selection(&mut self, cx: &mut Context<Self>) {
-        self.selected.clear();
+        self.selected = Rc::default();
         self.last_selected = None;
         cx.notify();
     }
@@ -677,7 +683,7 @@ impl Render for FavoritesPage {
             self.export_requested |= params.get("export").map(String::as_str) == Some("1");
         }
         if self.export_requested
-            && (!self.view.all_items.is_empty() || matches!(self.status, LoadStatus::Ready))
+            && (self.view.all_items().next().is_some() || matches!(self.status, LoadStatus::Ready))
         {
             self.export_requested = false;
             self.open_export(window, cx);

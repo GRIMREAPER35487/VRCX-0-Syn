@@ -132,6 +132,14 @@ fn frame(window: WindowHandle<Root>, cx: &mut AsyncApp) {
     frames.push(start.elapsed());
 }
 
+/// Saves the frame last drawn as `<name>.png`.
+fn shot(window: WindowHandle<Root>, out: &Path, name: &str, cx: &mut AsyncApp) {
+    let image = window.update(cx, |_, window, _| window.render_to_image());
+    if let Ok(Ok(image)) = image {
+        let _ = image.save(out.join(format!("{}.png", name.replace(':', "_"))));
+    }
+}
+
 static FRAMES: Mutex<Vec<Duration>> = Mutex::new(Vec::new());
 
 async fn watch(cx: &mut AsyncApp) {
@@ -405,30 +413,47 @@ async fn drive(
         });
         let ready = settle(step.start, window, cx).await;
         step.end(&name, "open", ready, &out);
-        let shot = window.update(cx, |_, window, _| window.render_to_image());
-        if let Ok(Ok(image)) = shot {
-            let _ = image.save(out.join(format!("{}.png", name.replace(':', "_"))));
-        }
+        shot(window, &out, &name, cx);
 
+        // Drawing every part each frame first, then as the app scrolls.
+        for (all, kind) in [(true, "scroll-all"), (false, "scroll")] {
+            crate::shell::part::DRAW_ALL.store(all, std::sync::atomic::Ordering::Relaxed);
+            let step = Step::start();
+            for i in 0..40 {
+                let _ = window.update(cx, |_, window, cx| {
+                    let event = ScrollEvent {
+                        position: point(px(800.), px(500.)),
+                        // A mouse wheel's, four notches at once: down, up past
+                        // the start, and down a little, which leaves the
+                        // graph half zoomed.
+                        delta: ScrollDelta::Lines(point(
+                            0.,
+                            if (12..34).contains(&i) { 12. } else { -12. },
+                        )),
+                        ..Default::default()
+                    };
+                    window.dispatch_event(PlatformInput::Scroll(event), cx);
+                });
+                frame(window, cx);
+                cx.background_executor()
+                    .timer(Duration::from_millis(16))
+                    .await;
+            }
+            step.end(&name, kind, None, &out);
+        }
+        // The last frame, with the parts a scroll keeps.
+        shot(window, &out, &format!("{name}_scrolled"), cx);
+
+        // What comes back once the scroll ends.
         let step = Step::start();
-        for i in 0..40 {
-            let _ = window.update(cx, |_, window, cx| {
-                let event = ScrollEvent {
-                    position: point(px(800.), px(500.)),
-                    delta: ScrollDelta::Pixels(point(
-                        px(0.),
-                        px(if i < 30 { -400. } else { 400. }),
-                    )),
-                    ..Default::default()
-                };
-                window.dispatch_event(PlatformInput::Scroll(event), cx);
-            });
+        for _ in 0..30 {
             frame(window, cx);
             cx.background_executor()
                 .timer(Duration::from_millis(16))
                 .await;
         }
-        step.end(&name, "scroll", None, &out);
+        step.end(&name, "rest", None, &out);
+        shot(window, &out, &format!("{name}_rest"), cx);
 
         let step = Step::start();
         for i in 0..100 {

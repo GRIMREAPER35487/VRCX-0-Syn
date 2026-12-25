@@ -20,6 +20,7 @@
 //! `scripts/export-date-formats.mjs` (`data/date-formats.json`); the ignored
 //! `matches_intl_reference` test replays its reference cases.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -641,9 +642,32 @@ fn fill(p: &Pattern, dt: DateTime) -> String {
 /// (the zone already applied). `None` for an option set the app never uses
 /// (not in the data).
 pub fn format_wall_time(dt: DateTime, options: &DateOptions, locale: &str) -> Option<String> {
-    let intl = &data().intl;
-    let patterns = &intl[locale_key(intl, locale)];
-    patterns.get(&options.key()).map(|p| fill(p, dt))
+    pattern(options, locale).map(|p| fill(p, dt))
+}
+
+/// The most option sets [`pattern`] remembers.
+const PATTERNS_KEPT: usize = 32;
+
+/// The pattern of an option set in a locale. The data never changes, so the
+/// ones in use are remembered: every row of a log looks the same few up on
+/// each frame, and the keys are built from strings.
+fn pattern(options: &DateOptions, locale: &str) -> Option<&'static Pattern> {
+    type Found = (DateOptions, String, Option<&'static Pattern>);
+    thread_local! {
+        static FOUND: RefCell<Vec<Found>> = const { RefCell::new(Vec::new()) };
+    }
+    FOUND.with_borrow_mut(|found| {
+        if let Some((_, _, p)) = found.iter().find(|(o, l, _)| o == options && l == locale) {
+            return *p;
+        }
+        let intl = &data().intl;
+        let p = intl[locale_key(intl, locale)].get(&options.key());
+        if found.len() == PATTERNS_KEPT {
+            found.clear();
+        }
+        found.push((*options, locale.to_string(), p));
+        p
+    })
 }
 
 /// `formatDateTimeValue(value, options, { locale, fallback })` in the
@@ -1789,10 +1813,16 @@ mod tests {
         assert_eq!(format_wall_time(dt, &o, "ja").unwrap(), "午後03:07");
         // Unknown option sets have no pattern.
         assert!(format_wall_time(dt, &DateOptions::new().second(Numeric::Numeric), "en").is_none());
-        // Every key round-trips.
-        for patterns in data().intl.values() {
-            for key in patterns.keys() {
-                assert_eq!(&DateOptions::from_key(key).unwrap().key(), key);
+        // Every key round-trips, and is found again once remembered (more
+        // sets than are kept).
+        for (locale, patterns) in &data().intl {
+            for (key, value) in patterns {
+                let options = DateOptions::from_key(key).unwrap();
+                assert_eq!(&options.key(), key);
+                for _ in 0..2 {
+                    let found = pattern(&options, locale).expect("known");
+                    assert!(std::ptr::eq(found, value), "{locale} {key}");
+                }
             }
         }
     }

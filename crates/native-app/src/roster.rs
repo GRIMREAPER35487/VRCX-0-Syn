@@ -10,7 +10,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
-use vrcx_0_core::location::parse_location;
+use vrcx_0_core::location::{is_real_instance, LocationRef};
 
 use crate::confusables::to_search_key;
 
@@ -75,9 +75,27 @@ impl Place {
 
     /// `parseLocation(tag)`.
     pub fn parse(tag: &str) -> Self {
-        let parsed = parse_location(tag);
-        let v = serde_json::to_value(&parsed).unwrap_or(Value::Null);
-        Self::from_value(&v).unwrap_or_default()
+        let parsed = LocationRef::parse(tag);
+        let id = |id: Option<&str>| id.unwrap_or_default().to_string();
+        Self {
+            tag: parsed.tag.to_string(),
+            is_offline: parsed.is_offline,
+            is_private: parsed.is_private,
+            is_traveling: parsed.is_traveling,
+            is_real_instance: parsed.is_real_instance,
+            world_id: parsed.world_id.to_string(),
+            instance_id: parsed.instance_id.to_string(),
+            access_type_name: parsed.access_type_name.to_string(),
+            access_type: parsed.access_type.to_string(),
+            user_id: id(parsed.user_id),
+            region: parsed.region.to_string(),
+            group_id: id(parsed.group_id),
+            strict: parsed.strict,
+            age_gate: parsed.age_gate,
+            instance_name: parsed.instance_name.to_string(),
+            short_name: parsed.short_name.to_string(),
+            group_access_type: id(parsed.group_access_type),
+        }
     }
 }
 
@@ -141,11 +159,17 @@ impl Presence {
 
     /// `presenceLocationTag`.
     pub fn location_tag(&self, prefer_traveling: bool, require_instance: bool) -> String {
+        self.location_tag_ref(prefer_traveling, require_instance)
+            .to_string()
+    }
+
+    /// [`Presence::location_tag`] without the copy, for loops over the roster.
+    pub fn location_tag_ref(&self, prefer_traveling: bool, require_instance: bool) -> &str {
         let Some(location) = self.place() else {
-            return if require_instance { "" } else { "offline" }.into();
+            return if require_instance { "" } else { "offline" };
         };
         if location.is_private {
-            return if require_instance { "" } else { "private" }.into();
+            return if require_instance { "" } else { "private" };
         }
         if location.is_traveling {
             if let Some(to) = self
@@ -153,17 +177,17 @@ impl Presence {
                 .as_ref()
                 .filter(|t| prefer_traveling && t.is_real_instance)
             {
-                return to.tag.clone();
+                return &to.tag;
             }
-            return if require_instance { "" } else { "traveling" }.into();
+            return if require_instance { "" } else { "traveling" };
         }
-        if !location.is_real_instance {
-            return String::new();
+        if !location.is_real_instance
+            || (require_instance
+                && (location.world_id.is_empty() || location.instance_id.is_empty()))
+        {
+            return "";
         }
-        if require_instance && (location.world_id.is_empty() || location.instance_id.is_empty()) {
-            return String::new();
-        }
-        location.tag.clone()
+        &location.tag
     }
 
     /// `presenceTravelingTag`.
@@ -551,6 +575,9 @@ pub struct Roster {
     order: Vec<String>,
     /// The backend's section order.
     sections: [Vec<String>; 3],
+    /// `sections` then `order`, each id once: what [`Roster::ordering`] walks.
+    /// [`Roster::merge_order`] follows every change to those two.
+    merged: Vec<String>,
     pub location_times: HashMap<String, LocationTime>,
     /// `favoriteFriendIds` and the local favourites.
     pub favorites: HashSet<String>,
@@ -584,11 +611,25 @@ impl Roster {
         }
         let ids = |k: &str| string_array(snapshot.pointer(&format!("/ordering/{k}")));
         self.sections = [ids("onlineIds"), ids("activeIds"), ids("offlineIds")];
+        self.merge_order();
         self.loaded = true;
+    }
+
+    fn merge_order(&mut self) {
+        let mut placed: HashSet<&str> = HashSet::with_capacity(self.order.len());
+        self.merged = self
+            .sections
+            .iter()
+            .flatten()
+            .chain(&self.order)
+            .filter(|id| placed.insert(id.as_str()))
+            .cloned()
+            .collect();
     }
 
     /// `realtimeFriendProjection`: record/presence patches and removals.
     pub fn apply_projection(&mut self, payload: &Value) {
+        let mut order_changed = false;
         for patch in payload
             .get("patches")
             .and_then(Value::as_array)
@@ -618,6 +659,7 @@ impl Roster {
             };
             if let Some(friend) = next {
                 if !self.friends.contains_key(&friend.id) {
+                    order_changed = true;
                     self.order.push(friend.id.clone());
                 }
                 self.friends.insert(friend.id.clone(), friend);
@@ -635,6 +677,10 @@ impl Roster {
                 .unwrap_or_else(|| str_field(removal, "userId"));
             self.friends.remove(&id);
             self.order.retain(|o| o != &id);
+            order_changed = true;
+        }
+        if order_changed {
+            self.merge_order();
         }
         if let Some(times) = payload
             .get("locationTimeSnapshot")
@@ -747,19 +793,13 @@ impl Roster {
     /// the section their presence puts them now.
     pub fn ordering(&self) -> [Vec<&Friend>; 3] {
         let mut buckets: [Vec<&Friend>; 3] = [Vec::new(), Vec::new(), Vec::new()];
-        let mut placed: HashSet<&str> = HashSet::new();
-        let ids = self.sections.iter().flatten().chain(self.order.iter());
-        for id in ids {
-            if let Some(f) = self.friends.get(id) {
-                if placed.insert(f.id.as_str()) {
-                    let i = match f.presence.section() {
-                        Section::Online => 0,
-                        Section::Active => 1,
-                        Section::Offline => 2,
-                    };
-                    buckets[i].push(f);
-                }
-            }
+        for f in self.merged.iter().filter_map(|id| self.friends.get(id)) {
+            let i = match f.presence.section() {
+                Section::Online => 0,
+                Section::Active => 1,
+                Section::Offline => 2,
+            };
+            buckets[i].push(f);
         }
         buckets
     }
@@ -1041,36 +1081,32 @@ fn has_location(f: &Friend, roster: &Roster) -> bool {
 /// instance needs two friends; ours needs one).
 fn same_instance_groups<'a>(
     sorted: &[&'a Friend],
-    roster: &Roster,
+    roster: &'a Roster,
     current_location: &str,
 ) -> Vec<(String, Vec<&'a Friend>, bool)> {
     let mut groups: Vec<(String, Vec<&'a Friend>)> = Vec::new();
     // Each location's group, `None` when it is not a real instance: a
     // location is parsed once.
-    let mut group_of: HashMap<String, Option<usize>> = HashMap::new();
+    let mut group_of: HashMap<&str, Option<usize>> = HashMap::new();
     for f in sorted {
         let local = game_log_location(f, roster);
         if local.is_empty() && f.presence.kind != Kind::Online {
             continue;
         }
         let location = if !local.is_empty() {
-            Cow::Borrowed(local)
+            local
         } else if let Some(t) = roster.location_times.get(&f.id) {
-            Cow::Borrowed(t.location.as_str())
+            t.location.as_str()
         } else {
-            Cow::Owned(f.presence.live_instance_tag(true))
+            // `live_instance_tag`: only online friends get here.
+            f.presence.location_tag_ref(true, true)
         };
-        let group = match group_of.get(location.as_ref()) {
-            Some(group) => *group,
-            None => {
-                let group = Place::parse(&location).is_real_instance.then(|| {
-                    groups.push((location.to_string(), Vec::new()));
-                    groups.len() - 1
-                });
-                group_of.insert(location.into_owned(), group);
-                group
-            }
-        };
+        let group = *group_of.entry(location).or_insert_with(|| {
+            is_real_instance(location).then(|| {
+                groups.push((location.to_string(), Vec::new()));
+                groups.len() - 1
+            })
+        });
         if let Some(group) = group {
             groups[group].1.push(f);
         }
@@ -1090,6 +1126,7 @@ fn same_instance_groups<'a>(
 mod tests {
     use super::*;
     use serde_json::json;
+    use vrcx_0_core::location::parse_location;
 
     fn friend(id: &str, name: &str, status: &str, kind: &str, tag: &str) -> Value {
         json!({ "userId": id, "record": { "id": id, "displayName": name, "status": status },
@@ -1361,5 +1398,91 @@ mod tests {
         assert_eq!(p.location_tag(false, false), "traveling");
         assert_eq!(p.traveling_tag(), "wrld_1:5");
         assert_eq!(Presence::OFFLINE.location_tag(false, false), "offline");
+    }
+
+    #[test]
+    fn parsing_gives_what_the_presence_json_gives() {
+        const WORLD: &str = "wrld_4cf554b4-430c-4f8f-b53e-1f294eed230b";
+        let instances = [
+            "",
+            ":",
+            ":12345",
+            ":1:2",
+            ":12345~region(use)",
+            ":12345~region(future)",
+            ":12345~region(eu",
+            ":12345~region",
+            ":12345~private(usr_a)",
+            ":12345~private(usr_a)~canRequestInvite~region(jp)",
+            ":12345~private",
+            ":12345~friends(usr_a)~region(eu)",
+            ":12345~hidden(usr_a)~region(usw)~nonce(x)",
+            ":12345~hidden(usr_a)~private(usr_b)~friends(usr_c)~group(grp_d)",
+            ":12345~group(grp_a)~groupAccessType(members)",
+            ":12345~group(grp_a)~groupAccessType(plus)~region(us)",
+            ":12345~group(grp_a)~groupAccessType(public)~ageGate",
+            ":12345~group(grp_a)~groupAccessType(future)",
+            ":12345~groupAccessType(plus)",
+            ":a name longer than twenty-four bytes~strict~ageGate~canRequestInvite",
+        ];
+        let mut tags: Vec<String> = [
+            "",
+            " ",
+            ":",
+            "offline",
+            " offline ",
+            "OFFLINE",
+            "offline:offline",
+            "private",
+            "private:private",
+            "traveling",
+            "traveling:traveling",
+            "Traveling",
+            "local",
+            "local:12345",
+            "LOCAL:1",
+            "loc\u{e9}l:1",
+            "wrld_short&shortName=a:b",
+        ]
+        .iter()
+        .map(|tag| tag.to_string())
+        .collect();
+        for instance in instances {
+            tags.push(format!("{WORLD}{instance}"));
+            tags.push(format!("  {WORLD}{instance}&shortName=ab12cd34 "));
+        }
+        for tag in tags {
+            let json = serde_json::to_value(parse_location(&tag)).unwrap();
+            assert_eq!(Some(Place::parse(&tag)), Place::from_value(&json), "{tag}");
+        }
+    }
+
+    #[test]
+    fn ordering_follows_friends_that_come_and_go() {
+        let mut roster = Roster::default();
+        roster.apply_baseline(&json!({
+            "friendsById": {
+                "usr_a": { "id": "usr_a" }, "usr_b": { "id": "usr_b" }, "usr_c": { "id": "usr_c" }
+            },
+            // `usr_d` is ordered before its record arrives; `usr_a` twice.
+            "ordering": { "offlineIds": ["usr_d", "usr_b", "usr_a", "usr_a"] }
+        }));
+        let ids = |roster: &Roster| -> Vec<String> {
+            let [_, _, offline] = roster.ordering();
+            offline.iter().map(|f| f.id.clone()).collect()
+        };
+        assert_eq!(ids(&roster), ["usr_b", "usr_a", "usr_c"]);
+        roster.apply_projection(&json!({ "patches": [
+            friend("usr_d", "Dan", "", "offline", ""),
+            friend("usr_e", "Eve", "", "offline", ""),
+        ]}));
+        assert_eq!(ids(&roster), ["usr_d", "usr_b", "usr_a", "usr_c", "usr_e"]);
+        roster.apply_projection(&json!({ "removals": ["usr_b", { "userId": "usr_c" }] }));
+        assert_eq!(ids(&roster), ["usr_d", "usr_a", "usr_e"]);
+        roster.apply_projection(&json!({ "patches": [
+            friend("usr_c", "Cat", "", "offline", ""),
+            friend("usr_b", "Bob", "", "offline", ""),
+        ]}));
+        assert_eq!(ids(&roster), ["usr_d", "usr_b", "usr_a", "usr_e", "usr_c"]);
     }
 }

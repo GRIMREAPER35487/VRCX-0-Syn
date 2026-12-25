@@ -430,7 +430,7 @@ pub struct SessionFriend {
 pub fn session_friends(
     events: &[Event],
     favorites: &HashSet<String>,
-    friends: &HashSet<String>,
+    is_friend: impl Fn(&str) -> bool,
 ) -> Vec<SessionFriend> {
     let mut seen: HashSet<String> = HashSet::new();
     let mut out: Vec<SessionFriend> = Vec::new();
@@ -446,7 +446,7 @@ pub fn session_friends(
             )],
         };
         for (user_id, name) in members {
-            if user_id.is_empty() || !friends.contains(&user_id) || !seen.insert(user_id.clone()) {
+            if user_id.is_empty() || !is_friend(&user_id) || !seen.insert(user_id.clone()) {
                 continue;
             }
             out.push(SessionFriend {

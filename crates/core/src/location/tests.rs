@@ -581,3 +581,93 @@ fn concrete_instance_needs_a_world_and_an_instance_after_core_filtering() {
         assert!(!is_concrete_instance(location), "{location}");
     }
 }
+
+#[test]
+fn one_pass_over_the_segments_matches_the_instance_id_accessors() {
+    use vrchat_location::InstanceKind;
+
+    let segments = [
+        "~private(usr_p)",
+        "~friends(usr_f)",
+        "~hidden(usr_h)",
+        "~group(grp_g)",
+        "~groupAccessType(plus)",
+        "~canRequestInvite",
+        "~strict",
+        "~ageGate~region(eu)",
+        "~private~region()",
+    ];
+    for mask in 0..1u32 << segments.len() {
+        let mut instance_id = String::from("12345");
+        for (i, segment) in segments.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                instance_id.push_str(segment);
+            }
+        }
+        let tag = format!("wrld_a:{instance_id}");
+        let parsed = LocationRef::parse(&tag);
+        let instance = InstanceId::parse(&instance_id);
+        let (access_type, owner) = match instance.kind() {
+            InstanceKind::Private { owner_id } if instance.can_request_invite() => {
+                ("invite+", Some(owner_id))
+            }
+            InstanceKind::Private { owner_id } => ("invite", Some(owner_id)),
+            InstanceKind::Friends { owner_id } => ("friends", Some(owner_id)),
+            InstanceKind::Hidden { owner_id } => ("friends+", Some(owner_id)),
+            InstanceKind::Group { .. } => ("group", None),
+            _ => ("public", None),
+        };
+        assert_eq!(parsed.access_type, access_type, "{tag}");
+        assert_eq!(
+            parsed.user_id,
+            owner.map(Option::unwrap_or_default),
+            "{tag}"
+        );
+        assert_eq!(parsed.instance_name, instance.name(), "{tag}");
+        assert_eq!(
+            parsed.region,
+            instance.region().unwrap_or_default(),
+            "{tag}"
+        );
+        assert_eq!(
+            parsed.group_access_type,
+            instance.group_access_type(),
+            "{tag}"
+        );
+        assert_eq!(
+            parsed.can_request_invite,
+            instance.can_request_invite(),
+            "{tag}"
+        );
+        assert_eq!(parsed.strict, instance.strict(), "{tag}");
+        assert_eq!(parsed.age_gate, instance.age_gate(), "{tag}");
+    }
+}
+
+#[test]
+fn instance_parts_are_the_parsed_world_and_instance() {
+    for tag in [
+        "",
+        ":",
+        "offline",
+        "OFFLINE",
+        "private:private",
+        "Traveling:traveling",
+        "local:1",
+        "LOCAL:1",
+        "loca",
+        "loc\u{e9}l:1",
+        "wrld_a",
+        "wrld_a:",
+        ":1",
+        "  wrld_a:12345~region(jp)  ",
+        "wrld_a:1~hidden(usr_a)&shortName=ab12",
+        "wrld_a:1:2",
+        "wrld_short&shortName=a:b",
+    ] {
+        let parsed = parse_location(tag);
+        let expected = (!parsed.world_id.is_empty() && !parsed.instance_id.is_empty())
+            .then_some((parsed.world_id.as_str(), parsed.instance_id.as_str()));
+        assert_eq!(instance_parts(tag), expected, "{tag}");
+    }
+}

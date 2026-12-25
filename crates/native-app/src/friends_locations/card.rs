@@ -2,14 +2,17 @@
 //! (or the dense one-line item) with the location, the status description,
 //! the instance timer, the hover menu and the right-click menu.
 
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, Hsla,
+    div, prelude::*, AnyElement, App, ClickEvent, ElementId, Entity, FocusHandle, FontWeight, Hsla,
     SharedString, Window,
 };
 use vrcx_0_native_kit::components::{
-    tab_stop_with, Activate, Button, ButtonSize, ButtonVariant, Ring,
+    tab_stop_with, Activate, Button, ButtonSize, ButtonVariant, Expandable, Ring,
 };
 use vrcx_0_native_kit::dates::{time_to_text, TimeUnitLabels};
 use vrcx_0_native_kit::i18n::t;
@@ -22,8 +25,7 @@ use vrcx_0_native_kit::theme::{radius_md, text, theme};
 use super::derive::Texts;
 use super::model::{
     friend_group_name, friend_location_target, location_target, resolve_location_summary,
-    summarize_location, world_dialog_target, CardLayout, ContentMode, DensityConfig, KnownNames,
-    Tr,
+    summarize_location, world_dialog_target, CardLayout, ContentMode, DensityConfig, Tr,
 };
 use crate::entity::actions::{self, WorldTarget};
 use crate::entity::decorations::{profile_avatar_frame, profile_nameplate};
@@ -31,15 +33,25 @@ use crate::entity::friend_actions;
 use crate::entity::location::Location;
 use crate::entity::user::{image_url, status_dot, UserStatusAvatar};
 use crate::entity::UserHoverCard;
+use crate::names::Names;
 use crate::roster::{Friend, Kind, LocationTime, Place, Section};
 use crate::session::Session;
 
+/// The cards' [`CardModel`]s by friend, for one build of the page's rows.
+pub type CardModels = Rc<RefCell<HashMap<String, Rc<CardModel>>>>;
+
+/// The friends whose just-came-online highlight already has a redraw coming.
+pub type Wakes = Rc<RefCell<HashSet<String>>>;
+
 /// What every card of a page shares.
-#[derive(Clone)]
 pub struct CardCtx {
     pub session: Entity<Session>,
     pub density: DensityConfig,
     pub texts: Rc<Texts>,
+    pub models: CardModels,
+    pub wakes: Wakes,
+    pub names: Names,
+    pub endpoint: String,
     pub current_user_id: String,
     /// `canSendInvite`.
     pub can_send_invite: bool,
@@ -49,13 +61,70 @@ pub struct CardCtx {
     pub show_frame: bool,
     /// `showFriendsLocationsPeopleNameplate`.
     pub show_nameplate: bool,
+    /// `common.time_units_short.*`.
+    pub short_units: TimeUnitLabels,
+    pub colors: CardColors,
+}
+
+/// The palette entries a card is painted with, read once per frame.
+pub struct CardColors {
+    surface: Hsla,
+    surface_hover: Hsla,
+    border: Hsla,
+    foreground: Hsla,
+    muted: Hsla,
+}
+
+impl CardColors {
+    pub fn load(cx: &App) -> Self {
+        let p = theme(cx).palette();
+        Self {
+            surface: p.get("object-surface"),
+            surface_hover: p.get("object-surface-hover"),
+            border: p.get("border"),
+            foreground: p.get("foreground"),
+            muted: p.get("muted-foreground"),
+        }
+    }
+}
+
+/// `common.time_units_short.*`.
+pub fn short_units(cx: &App) -> TimeUnitLabels {
+    TimeUnitLabels {
+        y: t("common.time_units_short.y", cx).to_string(),
+        d: t("common.time_units_short.d", cx).to_string(),
+        h: t("common.time_units_short.h", cx).to_string(),
+        m: t("common.time_units_short.m", cx).to_string(),
+        s: t("common.time_units_short.s", cx).to_string(),
+    }
+}
+
+/// Redraws once `user_id` no longer counts as just come online (`left` from
+/// now). One timer per friend, however many frames are drawn meanwhile.
+pub(super) fn redraw_when_over(
+    wakes: &Wakes,
+    user_id: &str,
+    left: Duration,
+    session: &Entity<Session>,
+    cx: &App,
+) {
+    if !wakes.borrow_mut().insert(user_id.to_string()) {
+        return;
+    }
+    let (wakes, user_id, session) = (wakes.clone(), user_id.to_string(), session.downgrade());
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(left).await;
+        wakes.borrow_mut().remove(&user_id);
+        let _ = session.update(cx, |_, cx| cx.notify());
+    })
+    .detach();
 }
 
 /// Where the card says its friend is (`FriendsLocationCardItem` and the
 /// first lines of `FriendLocationCard`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CardLocation {
-    /// `location.label`.
+    /// `location.label`; empty for a world, whose name the card looks up.
     pub label: String,
     /// `target.rawLocation`.
     pub raw: String,
@@ -73,12 +142,7 @@ pub struct CardLocation {
 }
 
 /// The card's location model.
-pub fn card_location(
-    friend: &Friend,
-    time: Option<&LocationTime>,
-    tr: Option<Tr>,
-    names: KnownNames,
-) -> CardLocation {
+pub fn card_location(friend: &Friend, time: Option<&LocationTime>, tr: Option<Tr>) -> CardLocation {
     let local = time
         .filter(|t| t.source == "gameLog")
         .map(|t| t.location.trim().to_string())
@@ -117,12 +181,8 @@ pub fn card_location(
         })
         .and_then(|t| t.since_ms);
     CardLocation {
-        label: if summary.label.is_empty() {
-            (names.world)(&target.world_id).unwrap_or_default()
-        } else {
-            summary.label
-        },
-        raw: target.raw_location.clone(),
+        label: summary.label,
+        raw: target.raw_location,
         world_id: target.world_id,
         group_hint: if local.is_empty() {
             friend_group_name(Some(friend))
@@ -134,6 +194,94 @@ pub fn card_location(
         traveling_to,
         is_traveling,
         epoch,
+    }
+}
+
+/// What a card shows and offers that only its friend decides. Parsing the
+/// locations is most of a card's cost, so the page keeps these between frames
+/// ([`CardModels`]); its rows' next build drops them all.
+pub struct CardModel {
+    /// Where the game log or the realtime events had the friend.
+    time: Option<LocationTime>,
+    /// The signed-in user.
+    me: SharedString,
+    friend_id: SharedString,
+    display_name: SharedString,
+    status_description: SharedString,
+    location: CardLocation,
+    /// The instance is a real one the signed-in user may invite themselves to.
+    usable: bool,
+    /// The location the launch actions use, trimmed, and its short name.
+    launch_location: String,
+    short_name: String,
+    /// The world dialog's target; empty without a world.
+    world_target: String,
+}
+
+impl CardModel {
+    fn new(
+        friend: &Friend,
+        time: Option<&LocationTime>,
+        me: &SharedString,
+        is_friend: impl Fn(&str) -> bool,
+        tr: Option<Tr>,
+    ) -> Self {
+        let location = card_location(friend, time, tr);
+        let instance = if location.local.is_empty() {
+            friend.presence.live_instance_tag(false)
+        } else {
+            location.local.clone()
+        };
+        let launch_location = location.raw.trim().to_string();
+        Self {
+            time: time.cloned(),
+            me: me.clone(),
+            friend_id: friend.id.clone().into(),
+            display_name: friend.display_name.clone().into(),
+            status_description: friend.status_description.clone().into(),
+            usable: friend_actions::can_invite_self(&instance, me, is_friend, &[]),
+            short_name: Place::parse(&launch_location).short_name,
+            world_target: if location.world_id.is_empty() {
+                String::new()
+            } else {
+                world_dialog_target(&location.raw, &location.world_id)
+            },
+            launch_location,
+            location,
+        }
+    }
+
+    /// The model kept for `friend`, or a new one.
+    fn of(ctx: &CardCtx, friend: &Friend, cx: &App) -> Rc<Self> {
+        let s = ctx.session.read(cx);
+        let time = s.roster.location_times.get(&friend.id);
+        let kept = ctx.models.borrow().get(&friend.id).cloned();
+        if let Some(kept) = kept.filter(|m| m.time.as_ref() == time && m.me == s.user_id) {
+            return kept;
+        }
+        let tr = |key: &str, params: &[(&str, String)]| ctx.texts.get(key, params);
+        let model = Rc::new(Self::new(
+            friend,
+            time,
+            &s.user_id,
+            |id| s.roster.friends.contains_key(id),
+            Some(&tr),
+        ));
+        ctx.models
+            .borrow_mut()
+            .insert(friend.id.clone(), model.clone());
+        model
+    }
+
+    /// `location.label`, or the world's name once it is known.
+    fn label(&self, names: &Names) -> String {
+        if self.location.label.is_empty() && !self.location.world_id.is_empty() {
+            names
+                .known_world(&self.location.world_id)
+                .unwrap_or_default()
+        } else {
+            self.location.label.clone()
+        }
     }
 }
 
@@ -152,15 +300,12 @@ pub fn timer_text(epoch: f64, now: f64, short: bool, short_labels: &TimeUnitLabe
 }
 
 /// What a card's menus do.
-#[derive(Clone)]
 struct CardActions {
     session: Entity<Session>,
+    names: Names,
+    model: Rc<CardModel>,
     user_id: String,
     name: String,
-    raw_location: String,
-    short_name: String,
-    /// The world dialog's target and title, when there is a world.
-    world: Option<(String, String)>,
     use_location: bool,
     send_invite: bool,
     request_invite: bool,
@@ -173,17 +318,40 @@ impl CardActions {
     }
 
     fn open_world(&self, window: &mut Window, cx: &mut App) {
-        if let Some((target, title)) = self.world.clone() {
-            actions::open_world(
-                WorldTarget {
-                    target,
-                    title,
-                    ..WorldTarget::default()
-                },
-                window,
-                cx,
-            );
+        if self.model.world_target.is_empty() {
+            return;
         }
+        actions::open_world(
+            WorldTarget {
+                target: self.model.world_target.clone(),
+                title: self.model.label(&self.names).trim().to_string(),
+                ..WorldTarget::default()
+            },
+            window,
+            cx,
+        );
+    }
+}
+
+/// The "more" button, telling its card whether its menu is open.
+struct MoreTrigger {
+    button: Tipped<Button>,
+    open: Rc<Cell<bool>>,
+}
+
+impl IntoElement for MoreTrigger {
+    type Element = <Tipped<Button> as IntoElement>::Element;
+
+    fn into_element(self) -> Self::Element {
+        self.button.into_element()
+    }
+}
+
+impl Expandable for MoreTrigger {
+    fn expanded(mut self, expanded: bool) -> Self {
+        self.open.set(expanded);
+        self.button = self.button.expanded(expanded);
+        self
     }
 }
 
@@ -203,7 +371,7 @@ fn item(
 /// The hover menu (`cardActions`) and the right-click menu share the user,
 /// world, self-invite and invite rows; the right-click one adds the launch
 /// modes.
-fn menu_entries(a: &CardActions, context: bool, cx: &App) -> Vec<MenuEntry> {
+fn menu_entries(a: &Rc<CardActions>, context: bool, cx: &App) -> Vec<MenuEntry> {
     let mut entries = Vec::new();
     {
         let a = a.clone();
@@ -219,15 +387,15 @@ fn menu_entries(a: &CardActions, context: bool, cx: &App) -> Vec<MenuEntry> {
         entries.push(item(
             t("view.friend_list.label.world", cx),
             Some("globe"),
-            a.world.is_none(),
+            a.model.world_target.is_empty(),
             move |window, cx| a2.open_world(window, cx),
         ));
     }
     entries.push(MenuEntry::Separator);
     {
         let (location, short, session) = (
-            a.raw_location.clone(),
-            a.short_name.clone(),
+            a.model.launch_location.clone(),
+            a.model.short_name.clone(),
             a.session.clone(),
         );
         entries.push(item(
@@ -253,7 +421,7 @@ fn menu_entries(a: &CardActions, context: bool, cx: &App) -> Vec<MenuEntry> {
             (false, "dialog.launch.tile.vr", "rectangle-goggles"),
             (true, "dialog.launch.tile.desktop", "monitor"),
         ] {
-            let (location, short) = (a.raw_location.clone(), a.short_name.clone());
+            let (location, short) = (a.model.launch_location.clone(), a.model.short_name.clone());
             entries.push(item(
                 t(key, cx),
                 Some(glyph),
@@ -267,8 +435,8 @@ fn menu_entries(a: &CardActions, context: bool, cx: &App) -> Vec<MenuEntry> {
     }
     {
         let (location, short, session) = (
-            a.raw_location.clone(),
-            a.short_name.clone(),
+            a.model.launch_location.clone(),
+            a.model.short_name.clone(),
             a.session.clone(),
         );
         entries.push(item(
@@ -333,7 +501,7 @@ pub(super) fn decorated_avatar(
     window: &mut Window,
     cx: &mut App,
 ) -> (UserStatusAvatar, Option<AnyElement>) {
-    let p = theme(cx).palette().clone();
+    let dot = status_dot(&friend.presence, &friend.status, theme(cx).palette());
     let AvatarSpec {
         id,
         show_frame,
@@ -383,12 +551,21 @@ pub(super) fn decorated_avatar(
         })
         .flatten();
     let mut avatar =
-        UserStatusAvatar::sized(image_url(&friend.icon_url, 64, endpoint), avatar_size)
-            .dot(status_dot(&friend.presence, &friend.status, &p));
+        UserStatusAvatar::sized(image_url(&friend.icon_url, 64, endpoint), avatar_size).dot(dot);
     if let Some(frame) = frame {
         avatar = avatar.frame(frame);
     }
     (avatar, nameplate)
+}
+
+/// A card's own state while it is drawn.
+struct CardState {
+    hovered: bool,
+    /// The pointer has been over it since it scrolled into view.
+    pointed: bool,
+    focus: FocusHandle,
+    /// Its "more" menu was open when last drawn.
+    menu_open: Rc<Cell<bool>>,
 }
 
 /// `FriendsLocationCardItem` and `FriendLocationCard`.
@@ -401,95 +578,54 @@ pub fn friend_card(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let p = theme(cx).palette().clone();
     let density = ctx.density;
     let dense = density.layout == CardLayout::Item;
+    // Names the card within the list; the ids inside it only need to differ
+    // from each other.
     let id = SharedString::from(format!("{row_key}:{}", friend.id));
 
-    // The location.
-    let (time, endpoint, recently, names) = {
-        let s = ctx.session.read(cx);
-        (
-            s.roster.location_times.get(&friend.id).cloned(),
-            s.endpoint.clone(),
-            s.recently_online(&friend.id),
-            s.names.clone(),
-        )
-    };
-    let tr_fn = |key: &str, params: &[(&str, String)]| ctx.texts.get(key, params);
-    let location = card_location(
-        friend,
-        time.as_ref(),
-        Some(&tr_fn),
-        KnownNames {
-            world: &|id| names.known_world(id),
-            group: &|id| names.known_group(id),
-        },
-    );
+    let model = CardModel::of(ctx, friend, cx);
+    let location = &model.location;
+    let recently = ctx.session.read(cx).recently_online(&friend.id);
     let is_current = friend.id.trim() == ctx.current_user_id.trim();
+    let target_world = !location.world_id.is_empty();
 
     // Capabilities (`FriendsLocationCardItem`).
-    let live_tag = friend.presence.live_instance_tag(false);
-    let usable = {
-        let loc = if location.local.is_empty() {
-            live_tag
-        } else {
-            location.local
-        };
-        let place = Place::parse(&loc);
-        let s = ctx.session.read(cx);
-        place.is_real_instance
-            && !place.world_id.is_empty()
-            && !place.instance_id.is_empty()
-            && friend_actions::can_invite_self(
-                &loc,
-                &s.user_id,
-                |id| s.roster.friends.contains_key(id),
-                &[],
-            )
-    };
-    let target_world = !location.world_id.is_empty();
-    let name = if friend.display_name.is_empty() {
-        friend.username.clone()
-    } else {
-        friend.display_name.clone()
-    };
-    let launch_location = location.raw.trim().to_string();
-    let short_name = Place::parse(&launch_location).short_name;
-    let actions = CardActions {
+    let actions = Rc::new(CardActions {
         session: ctx.session.clone(),
+        names: ctx.names.clone(),
+        model: model.clone(),
         user_id: friend.id.trim().to_string(),
-        name,
-        raw_location: launch_location,
-        short_name,
-        world: target_world.then(|| {
-            (
-                world_dialog_target(&location.raw, &location.world_id),
-                location.label.trim().to_string(),
-            )
-        }),
-        use_location: !is_current && usable,
+        name: if friend.display_name.is_empty() {
+            friend.username.clone()
+        } else {
+            friend.display_name.clone()
+        },
+        use_location: !is_current && model.usable,
         send_invite: !is_current && ctx.can_send_invite,
         request_invite: !is_current,
         boop: !is_current && ctx.can_boop,
-    };
+    });
 
     // Decorations play while hovered, just online or traveling.
-    let hovered = window.use_keyed_state(
-        SharedString::from(format!("{id}-hover-state")),
-        cx,
-        |_, _| false,
-    );
-    let hover_now = *hovered.read(cx);
+    let state = window.use_keyed_state((ElementId::from(id.clone()), "card"), cx, |_, cx| {
+        CardState {
+            hovered: false,
+            pointed: false,
+            focus: cx.focus_handle(),
+            menu_open: Rc::default(),
+        }
+    });
+    let (hover_now, pointed, focus, menu_open) = {
+        let s = state.read(cx);
+        (s.hovered, s.pointed, s.focus.clone(), s.menu_open.clone())
+    };
     if let Some(left) = recently {
-        let session = ctx.session.downgrade();
-        cx.spawn(async move |cx| {
-            cx.background_executor().timer(left).await;
-            let _ = session.update(cx, |_, cx| cx.notify());
-        })
-        .detach();
+        redraw_when_over(&ctx.wakes, &friend.id, left, &ctx.session, cx);
     }
     let active = hover_now || recently.is_some() || location.is_traveling;
+    let colors = &ctx.colors;
+    let (muted, foreground) = (colors.muted, colors.foreground);
     let (avatar, nameplate) = decorated_avatar(
         friend,
         AvatarSpec {
@@ -499,37 +635,42 @@ pub fn friend_card(
             active,
             avatar_size: density.avatar_size,
             nameplate_radius: 8.,
-            backdrop: p.get(if hover_now {
-                "object-surface-hover"
+            backdrop: if hover_now {
+                colors.surface_hover
             } else {
-                "object-surface"
-            }),
+                colors.surface
+            },
             session: &ctx.session,
-            endpoint: &endpoint,
+            endpoint: &ctx.endpoint,
         },
         window,
         cx,
     );
-    let avatar_node = UserHoverCard::new(
-        SharedString::from(format!("{id}-avatar-hover")),
-        friend.id.clone(),
-        avatar,
-    );
+    let avatar_node = UserHoverCard::new("avatar-hover", model.friend_id.clone(), avatar);
 
     // Texts.
     let pending_offline = friend.presence.kind == Kind::PendingOffline;
-    let status_text = if pending_offline {
-        t("side_panel.pending_offline", cx).to_string()
-    } else {
-        friend.status_description.clone()
-    };
-    let show_status =
-        mode != ContentMode::Identity && density.show_status_description && !status_text.is_empty();
-    let offline_label = location.label.trim().eq_ignore_ascii_case("offline");
-    let show_location_info = mode == ContentMode::Full
-        && display_instance_info
-        && (!location.value.is_empty() || (!location.label.is_empty() && !offline_label));
-    let (muted, foreground) = (p.get("muted-foreground"), p.get("foreground"));
+    let status_node: Option<AnyElement> = (mode != ContentMode::Identity
+        && density.show_status_description)
+        .then(|| {
+            if pending_offline {
+                t("side_panel.pending_offline", cx)
+            } else {
+                model.status_description.clone()
+            }
+        })
+        .filter(|text| !text.is_empty())
+        .map(|text| {
+            div()
+                .min_w(px(0.))
+                .w_full()
+                .text_size(px(text::XS))
+                .line_height(px(20.))
+                .text_color(muted)
+                .line_clamp(density.status_line_clamp.max(1))
+                .child(text)
+                .into_any_element()
+        });
 
     let title = div()
         .flex()
@@ -543,8 +684,8 @@ pub fn friend_card(
                 .max_w_full()
                 .overflow_hidden()
                 .child(UserHoverCard::new(
-                    SharedString::from(format!("{id}-title-hover")),
-                    friend.id.clone(),
+                    "title-hover",
+                    model.friend_id.clone(),
                     div()
                         .min_w(px(0.))
                         .truncate()
@@ -552,107 +693,108 @@ pub fn friend_card(
                         .line_height(px(20.))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(foreground)
-                        .child(friend.display_name.clone()),
+                        .child(model.display_name.clone()),
                 )),
         )
         .children(location.epoch.map(|epoch| {
-            let labels = TimeUnitLabels {
-                y: t("common.time_units_short.y", cx).to_string(),
-                d: t("common.time_units_short.d", cx).to_string(),
-                h: t("common.time_units_short.h", cx).to_string(),
-                m: t("common.time_units_short.m", cx).to_string(),
-                s: t("common.time_units_short.s", cx).to_string(),
-            };
             div()
                 .flex_none()
                 .text_size(px(text::XS))
                 .line_height(px(16.))
                 .text_color(muted)
-                .child(timer_text(epoch, crate::session::now_ms(), dense, &labels))
+                .child(timer_text(
+                    epoch,
+                    crate::session::now_ms(),
+                    dense,
+                    &ctx.short_units,
+                ))
         }));
 
-    let location_node: Option<AnyElement> = show_location_info.then(|| {
-        let inner: AnyElement = if location.value.is_empty() {
-            div().child(location.label.clone()).into_any_element()
-        } else {
-            let mut node = Location::new(
-                SharedString::from(format!("{id}-location")),
-                location.value.clone(),
-                &ctx.session,
-            )
-            .hint(location.label.clone())
-            .group_hint(location.group_hint.clone())
-            .link(target_world);
-            if let Some(to) = location.traveling_to.clone() {
-                node = node.traveling(to);
-            }
-            // `stopPropagation`: a click on the location is not the card's.
-            div()
-                .id(SharedString::from(format!("{id}-location-stop")))
-                .on_click(|_: &ClickEvent, _, cx| cx.stop_propagation())
-                .child(node)
-                .into_any_element()
-        };
-        div()
-            .min_w(px(0.))
-            .w_full()
-            .overflow_hidden()
-            .text_size(px(text::XS))
-            .line_height(px(16.))
-            .text_color(if dense { muted } else { foreground })
-            .line_clamp(density.location_line_clamp.max(1))
-            .child(inner)
-            .into_any_element()
-    });
-    let status_node: Option<AnyElement> = show_status.then(|| {
-        div()
-            .min_w(px(0.))
-            .w_full()
-            .text_size(px(text::XS))
-            .line_height(px(20.))
-            .text_color(muted)
-            .line_clamp(density.status_line_clamp.max(1))
-            .child(status_text.clone())
-            .into_any_element()
-    });
-
-    // The hover "more" menu: a transparent button until the card is
-    // hovered, so the open menu survives the pointer leaving.
-    let more_button = Button::new(SharedString::from(format!("{id}-more")), "")
-        .variant(if hover_now {
-            ButtonVariant::Secondary
-        } else {
-            ButtonVariant::Ghost
+    let location_node: Option<AnyElement> = (mode == ContentMode::Full && display_instance_info)
+        .then(|| model.label(&ctx.names))
+        .filter(|label| {
+            let offline_label = label.trim().eq_ignore_ascii_case("offline");
+            !location.value.is_empty() || (!label.is_empty() && !offline_label)
         })
-        .size(ButtonSize::IconXsMd)
-        .icon("ellipsis")
-        .text_color(if hover_now {
-            foreground
-        } else {
-            gpui::transparent_black()
+        .map(|label| {
+            let inner: AnyElement = if location.value.is_empty() {
+                div().child(label).into_any_element()
+            } else {
+                let mut node = Location::new("location", location.value.clone(), &ctx.session)
+                    .hint(label)
+                    .group_hint(location.group_hint.clone())
+                    .link(target_world);
+                if let Some(to) = location.traveling_to.clone() {
+                    node = node.traveling(to);
+                }
+                // `stopPropagation`: a click on the location is not the card's.
+                div()
+                    .id("location-stop")
+                    .on_click(|_: &ClickEvent, _, cx| cx.stop_propagation())
+                    .child(node)
+                    .into_any_element()
+            };
+            div()
+                .min_w(px(0.))
+                .w_full()
+                .overflow_hidden()
+                .text_size(px(text::XS))
+                .line_height(px(16.))
+                .text_color(if dense { muted } else { foreground })
+                .line_clamp(density.location_line_clamp.max(1))
+                .child(inner)
+                .into_any_element()
         });
-    let dropdown = DropdownMenu::new(
-        SharedString::from(format!("{id}-more-menu")),
-        Tipped::new(
-            SharedString::from(format!("{id}-more-tip")),
-            more_button,
-            t("accessibility.more", cx),
+
+    // The hover "more" menu. Its button is transparent until the card is
+    // hovered, so it is built only where someone can use it: once the pointer
+    // has been there (its tooltip outlasts the hover), with the keyboard (Tab
+    // reaches it; the first key press redraws before it is handled) or touch,
+    // and while the menu is open.
+    let card_actions = (pointed
+        || menu_open.get()
+        || window.last_input_was_keyboard()
+        || window.last_input_was_touch()
+        || focus.contains_focused(window, cx))
+    .then(|| {
+        let more_button = Button::new("more", "")
+            .variant(if hover_now {
+                ButtonVariant::Secondary
+            } else {
+                ButtonVariant::Ghost
+            })
+            .size(ButtonSize::IconXsMd)
+            .icon("ellipsis")
+            .text_color(if hover_now {
+                foreground
+            } else {
+                gpui::transparent_black()
+            });
+        let dropdown = DropdownMenu::deferred(
+            "more-menu",
+            MoreTrigger {
+                button: Tipped::new("more-tip", more_button, t("accessibility.more", cx))
+                    .side(Side::Top),
+                open: menu_open,
+            },
+            {
+                let actions = actions.clone();
+                move |_, cx| menu_entries(&actions, false, cx)
+            },
         )
-        .side(Side::Top),
-    )
-    .align(Align::End)
-    .width(224.)
-    .entries(menu_entries(&actions, false, cx));
-    let card_actions = div()
-        .id(SharedString::from(format!("{id}-actions")))
-        .absolute()
-        .top(px(density.card_padding))
-        .right(px(density.card_padding))
-        .flex()
-        .items_center()
-        .gap(px(2.))
-        .on_click(|_: &ClickEvent, _, cx| cx.stop_propagation())
-        .child(dropdown);
+        .align(Align::End)
+        .width(224.);
+        div()
+            .id("actions")
+            .absolute()
+            .top(px(density.card_padding))
+            .right(px(density.card_padding))
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .on_click(|_: &ClickEvent, _, cx| cx.stop_propagation())
+            .child(dropdown)
+    });
 
     let padding = density.card_padding;
     let gap = density.card_gap;
@@ -727,25 +869,26 @@ pub fn friend_card(
     };
 
     let card = div()
-        .id(ElementId::from(id.clone()))
+        .id("card")
         .relative()
         .w_full()
         .h_full()
         .overflow_hidden()
         .rounded(px(8.))
         .border_1()
-        .border_color(p.get("border"))
-        .bg(p.get("object-surface"))
+        .border_color(colors.border)
+        .bg(colors.surface)
         .cursor_pointer()
         .hover({
-            let hover = p.get("object-surface-hover");
+            let hover = colors.surface_hover;
             move |s| s.bg(hover)
         })
         .when(pending_offline, |el| el.opacity(0.6))
         .on_hover(move |over, _, cx| {
-            hovered.update(cx, |h, cx| {
-                if *h != *over {
-                    *h = *over;
+            state.update(cx, |s, cx| {
+                if s.hovered != *over {
+                    s.hovered = *over;
+                    s.pointed = true;
                     cx.notify();
                 }
             })
@@ -756,55 +899,33 @@ pub fn friend_card(
         })
         .children(nameplate)
         .child(body)
-        .child(card_actions);
+        .children(card_actions);
 
     // Focusable: Enter opens the profile (`onKeyDown`).
-    let focus = window
-        .use_keyed_state(SharedString::from(format!("{id}-focus")), cx, |_, cx| {
-            cx.focus_handle()
-        })
-        .read(cx)
-        .clone();
     let open: Activate = {
         let actions = actions.clone();
         Rc::new(move |window, cx| actions.open_user(window, cx))
     };
-    let card = tab_stop_with(
-        card,
-        focus,
-        Ring::standard(&p),
-        radius_md(),
-        Some(open),
-        window,
-    );
+    let ring = Ring::standard(theme(cx).palette());
+    let card = tab_stop_with(card, focus, ring, radius_md(), Some(open), window);
 
     let card = if pending_offline {
-        crate::sidepanel::pending_offline_blink(
-            SharedString::from(format!("{id}-pending-blink")),
-            card,
-            &ctx.session,
-            cx,
-        )
+        crate::sidepanel::pending_offline_blink("pending-blink", card, &ctx.session, cx)
     } else {
         card.into_any_element()
     };
 
-    let menu_actions = actions;
-    ContextMenu::deferred(
-        SharedString::from(format!("{id}-menu")),
-        card,
-        move |_, cx| menu_entries(&menu_actions, true, cx),
-    )
-    // `w-max min-w-56`.
-    .min_width(224.)
-    .fill()
-    .into_any_element()
+    ContextMenu::deferred(id, card, move |_, cx| menu_entries(&actions, true, cx))
+        // `w-max min-w-56`.
+        .min_width(224.)
+        .fill()
+        .into_any_element()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::friends_locations::model::tests::{friend, NO_NAMES};
+    use crate::friends_locations::model::tests::friend;
 
     fn time(location: &str, since: f64, source: &str) -> LocationTime {
         LocationTime {
@@ -818,7 +939,7 @@ mod tests {
     fn a_game_log_location_beats_the_presence() {
         let f = friend("usr_a", "online", "private");
         let t = time("wrld_1:2", 5., "gameLog");
-        let loc = card_location(&f, Some(&t), None, NO_NAMES);
+        let loc = card_location(&f, Some(&t), None);
         assert_eq!(loc.local, "wrld_1:2");
         assert_eq!(loc.value, "wrld_1:2");
         assert_eq!(loc.world_id, "wrld_1");
@@ -830,7 +951,7 @@ mod tests {
     #[test]
     fn a_traveling_friend_shows_the_destination() {
         let f = friend("usr_a", "traveling", "wrld_9:3");
-        let loc = card_location(&f, None, None, NO_NAMES);
+        let loc = card_location(&f, None, None);
         assert_eq!(loc.value, "traveling");
         assert_eq!(loc.traveling_to.as_deref(), Some("wrld_9:3"));
         assert!(loc.is_traveling);
@@ -841,19 +962,43 @@ mod tests {
     #[test]
     fn active_friends_have_no_location_value() {
         let f = friend("usr_a", "active", "");
-        assert_eq!(card_location(&f, None, None, NO_NAMES).value, "");
+        assert_eq!(card_location(&f, None, None).value, "");
     }
 
     #[test]
     fn the_timer_needs_a_live_entry() {
         let f = friend("usr_a", "active", "");
         let t = time("wrld_1:2", 5., "realtime");
-        assert_eq!(card_location(&f, Some(&t), None, NO_NAMES).epoch, None);
+        assert_eq!(card_location(&f, Some(&t), None).epoch, None);
         let online = friend("usr_a", "online", "wrld_1:2");
-        assert_eq!(
-            card_location(&online, Some(&t), None, NO_NAMES).epoch,
-            Some(5.)
-        );
+        assert_eq!(card_location(&online, Some(&t), None).epoch, Some(5.));
+    }
+
+    #[test]
+    fn a_card_offers_what_the_instance_allows() {
+        let me = SharedString::from("usr_me");
+        let model = |tag: &str, time: Option<&LocationTime>, owner_is_friend: bool| {
+            let f = friend("usr_a", "online", tag);
+            CardModel::new(&f, time, &me, |_| owner_is_friend, None)
+        };
+        let public = model("wrld_1:2~region(eu)", None, false);
+        assert!(public.usable);
+        assert_eq!(public.world_target, "wrld_1:2~region(eu)");
+        assert_eq!(public.launch_location, "wrld_1:2~region(eu)");
+        assert_eq!(public.location.label, "");
+        let friends_only = "wrld_1:2~friends(usr_owner)";
+        assert!(!model(friends_only, None, false).usable);
+        assert!(model(friends_only, None, true).usable);
+        let private = model("private", None, true);
+        assert!(!private.usable);
+        assert_eq!(private.world_target, "");
+        assert_eq!(private.location.label, "Private");
+        // Seen in our instance: its location counts.
+        let seen = time("wrld_3:4", 5., "gameLog");
+        let private = model("private", Some(&seen), false);
+        assert!(private.usable);
+        assert_eq!(private.world_target, "wrld_3:4");
+        assert_eq!(private.time, Some(seen));
     }
 
     #[test]

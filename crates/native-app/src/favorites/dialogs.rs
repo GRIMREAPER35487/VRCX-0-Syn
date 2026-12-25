@@ -42,7 +42,7 @@ fn group_count(group: &GroupView) -> String {
 impl FavoritesPage {
     /// `exportCurrentFavorites`.
     pub(crate) fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view.all_items.is_empty() {
+        if self.view.all_items().next().is_none() {
             toast(
                 ToastKind::Error,
                 t("view.favorite.empty.no_favorites_available_to_export", cx),

@@ -245,9 +245,8 @@ pub fn clamp_side_panel_width(width: Option<f32>) -> f32 {
 
 /// `instanceLocationKey`: `world:instance` for a real instance.
 pub fn instance_location_key(location: &str) -> Option<String> {
-    let place = crate::roster::Place::parse(location.trim());
-    (place.is_real_instance && !place.world_id.is_empty() && !place.instance_id.is_empty())
-        .then(|| format!("{}:{}", place.world_id, place.instance_id))
+    vrcx_0_core::location::instance_parts(location)
+        .map(|(world_id, instance_id)| format!("{world_id}:{instance_id}"))
 }
 
 /// `handleGameClientEvent`: a `notification` becomes a toast (title, message
@@ -1180,6 +1179,7 @@ impl Session {
                         s.roster.apply_projection(
                             &serde_json::json!({ "locationTimeSnapshot": times }),
                         );
+                        s.roster_revision += 1;
                     }
                     if let Some(status) = status {
                         s.apply_vrc_status(&status);
@@ -1877,6 +1877,11 @@ impl Session {
                 if ok.is_err() {
                     break;
                 }
+                // Unfocused (VRChat is in front): what comes in during the
+                // next moment is drawn together, not one frame an event.
+                if events.is_empty() && cx.update(|cx| cx.active_window().is_none()) {
+                    cx.background_executor().timer(UNFOCUSED_PACE).await;
+                }
             }
         })
         .detach();
@@ -2149,6 +2154,10 @@ fn phase_connected(payload: &Value) -> bool {
         && !set("/realtimeHealth/disconnectedAt")
         && payload.pointer("/realtime/status").and_then(Value::as_str) == Some("ready")
 }
+
+/// The least time between two redraws for runtime events while no window of
+/// ours has the focus.
+const UNFOCUSED_PACE: std::time::Duration = std::time::Duration::from_millis(33);
 
 /// The topics whose views hold rows of the signed-in account.
 const ACCOUNT_TOPICS: [Topic; 14] = [

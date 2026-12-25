@@ -39,10 +39,14 @@ mod visit_history_tab;
 /// The language picker and its options, shared with the group dialog's
 /// profile editor (`ProfileLanguagesField`).
 pub(crate) use instance_model::language_items;
+/// Shared with the user dialog's presence panel.
+pub(crate) use instances_tab::same_instance;
 pub(crate) use new_instance::multi_select;
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::rc::Rc;
 use std::sync::Mutex;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, EntityId, Subscription, Window};
@@ -286,8 +290,9 @@ pub struct WorldDialog {
     /// The new instance form's lists are loading.
     pub(super) new_instance_loading: bool,
     /// The instance records fetched per location (`useWorldDialogInstanceData`).
-    pub(super) details: HashMap<String, Value>,
+    pub(super) details: HashMap<String, Rc<Value>>,
     requested: HashSet<String>,
+    friends_here: RefCell<instances_tab::FriendsHere>,
     pub(super) filter: Filter,
     /// `WorldSidebarPinButton`: whether the world is pinned, once read.
     pub(super) pinned: Option<bool>,
@@ -376,6 +381,7 @@ impl WorldDialog {
             new_instance_loading: false,
             details: HashMap::new(),
             requested: HashSet::new(),
+            friends_here: RefCell::default(),
             filter: Filter::default(),
             pinned: None,
             layout_seen: ConfigSeen::new(&[crate::sidepanel_tabs::LAYOUT_KEY]),
@@ -787,7 +793,7 @@ impl WorldDialog {
                 },
                 move |d, instance, cx| {
                     if let Some(instance) = instance {
-                        d.details.insert(key, instance);
+                        d.details.insert(key, Rc::new(instance));
                         cx.notify();
                     }
                 },

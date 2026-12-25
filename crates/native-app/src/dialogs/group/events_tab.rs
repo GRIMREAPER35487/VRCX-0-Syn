@@ -12,6 +12,7 @@
 //! and Delete open it or its confirm.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui::{div, prelude::*, AnyElement, App, Context, Entity, FontWeight, SharedString, Window};
 use serde_json::{Map, Value};
@@ -262,10 +263,10 @@ impl GroupDialog {
 
     /// `toggleGroupEventFollow`: `followGroupEvent`, then the row takes the
     /// response and the new follow state.
-    fn toggle_event_follow(&mut self, event: Value, cx: &mut Context<Self>) {
-        let id = event_id(&event);
+    fn toggle_event_follow(&mut self, event: &Value, cx: &mut Context<Self>) {
+        let id = event_id(event);
         let group_id = {
-            let own = event_group_id(&event);
+            let own = event_group_id(event);
             if own.is_empty() {
                 self.group_id.clone()
             } else {
@@ -275,7 +276,7 @@ impl GroupDialog {
         if id.is_empty() || group_id.is_empty() {
             return;
         }
-        let next = !is_followed_by_user(&event);
+        let next = !is_followed_by_user(event);
         let (call_group, call_event) = (group_id.clone(), id.clone());
         self.run_change(
             cx,
@@ -406,22 +407,20 @@ fn event_end_ms(event: &Value) -> i64 {
 
 /// `splitGroupEvents`: events that have not ended (by start) and those that
 /// have (latest end first).
-fn split_events(rows: &[Value], now: i64) -> (Vec<Value>, Vec<Value>) {
-    let (mut upcoming, mut past): (Vec<Value>, Vec<Value>) = rows
-        .iter()
-        .cloned()
-        .partition(|event| event_end_ms(event) >= now);
-    upcoming.sort_by_key(|e| event_time_ms(s(Some(e), "startsAt")));
-    past.sort_by_key(|e| std::cmp::Reverse(event_end_ms(e)));
+fn split_events(rows: &[Value], now: i64) -> (Vec<&Value>, Vec<&Value>) {
+    let (mut upcoming, mut past): (Vec<&Value>, Vec<&Value>) =
+        rows.iter().partition(|event| event_end_ms(event) >= now);
+    upcoming.sort_by_cached_key(|e| event_time_ms(s(Some(*e), "startsAt")));
+    past.sort_by_cached_key(|e| std::cmp::Reverse(event_end_ms(e)));
     (upcoming, past)
 }
 
 /// `buildEventSeries`: events with the same group and title (any case), in
 /// order of first appearance.
-fn build_series(events: &[Value]) -> Vec<Vec<Value>> {
+fn build_series(events: &[&Value]) -> Vec<Vec<Value>> {
     let mut order: Vec<String> = Vec::new();
     let mut series: HashMap<String, Vec<Value>> = HashMap::new();
-    for event in events {
+    for &event in events {
         let key = format!(
             "{}:{}",
             event_group_id(event),
@@ -466,10 +465,10 @@ pub(super) fn events_tab(
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
     let now = now_ms();
-    let rows = d.events.rows.clone();
+    let rows = &d.events.rows;
     let loading = d.events.status == Status::Running;
     let can_manage = d.view(cx).can_manage_calendar;
-    let (upcoming, past) = split_events(&rows, now);
+    let (upcoming, past) = split_events(rows, now);
 
     // The toolbar.
     let refresh_this = this.clone();
@@ -556,7 +555,7 @@ pub(super) fn events_tab(
     }
     if !rows.is_empty() {
         let upcoming_series = build_series(&upcoming);
-        let past_series: Vec<Vec<Value>> = past.iter().map(|e| vec![e.clone()]).collect();
+        let past_series: Vec<Vec<Value>> = past.iter().map(|e| vec![(*e).clone()]).collect();
         body.push(
             div()
                 .flex()
@@ -675,8 +674,8 @@ fn event_row(
     let askme = p.get("status-askme");
     let prefs = date_prefs(d.session.read(cx));
     let endpoint = d.session.read(cx).endpoint.clone();
-    let group = d.group.clone();
-    let group_name = s(group.as_ref(), "name").to_string();
+    let group = d.group.as_ref();
+    let group_name = s(group, "name").to_string();
 
     let selected_index = d
         .events
@@ -685,7 +684,7 @@ fn event_row(
         .copied()
         .unwrap_or_else(|| default_occurrence_index(events, now))
         .min(events.len() - 1);
-    let event = events[selected_index].clone();
+    let event = Rc::new(events[selected_index].clone());
     // `followingIds.has(getEventId(event))`: the rows carry the state.
     let following = is_followed_by_user(&event);
     let is_series = events.len() > 1;
@@ -714,7 +713,7 @@ fn event_row(
     };
 
     // The thumbnail: `aspect-video w-24`.
-    let thumbnail_url = event_image(&event, group.as_ref(), 256, &endpoint);
+    let thumbnail_url = event_image(&event, group, 256, &endpoint);
     let thumbnail = div()
         .flex_none()
         .w(px(96.))
@@ -896,10 +895,7 @@ fn event_row(
             .size(ButtonSize::IconXsMd)
             .icon("star")
             .when(following, |b| b.text_color(askme))
-            .on_click(move |_, _, cx| {
-                let event = event.clone();
-                this.update(cx, |d, cx| d.toggle_event_follow(event, cx))
-            }),
+            .on_click(move |_, _, cx| this.update(cx, |d, cx| d.toggle_event_follow(&event, cx))),
             follow_label,
         )
     };
@@ -1034,10 +1030,10 @@ fn event_row(
 
     // `GroupEventHoverCard`.
     let card_event = event;
-    let card_group = group;
     let card_name = group_name;
     let card_prefs = prefs;
-    let card_endpoint = endpoint;
+    let banner = event_image(&card_event, group, 512, &endpoint);
+    let icon_url = image_url(s(group, "iconUrl"), 64, &endpoint);
     HoverCard::new(
         SharedString::from(format!("group-dialog-event-hover-{key}")),
         card,
@@ -1054,11 +1050,11 @@ fn event_row(
     .content(move |_, cx| {
         hover_card_content(
             &card_event,
-            card_group.as_ref(),
             &card_name,
+            banner.clone(),
+            &icon_url,
             following,
             &card_prefs,
-            &card_endpoint,
             cx,
         )
     })
@@ -1068,19 +1064,17 @@ fn event_row(
 /// `GroupEventHoverCardContent`.
 fn hover_card_content(
     event: &Value,
-    group: Option<&Value>,
     group_name: &str,
+    banner: String,
+    icon_url: &str,
     following: bool,
     prefs: &DatePrefs,
-    endpoint: &str,
     cx: &mut App,
 ) -> AnyElement {
     let p = theme(cx).palette().clone();
     let muted = p.get("muted-foreground");
     let askme = p.get("status-askme");
     let now = now_ms();
-    let banner = event_image(event, group, 512, endpoint);
-    let icon_url = image_url(s(group, "iconUrl"), 64, endpoint);
     let title = display_title(event, cx);
     let description = s(Some(event), "description").trim().to_string();
     let access = match s(Some(event), "accessType") {
@@ -1142,7 +1136,7 @@ fn hover_card_content(
                                     .overflow_hidden()
                                     .rounded(px(4.))
                                     .child(
-                                        RemoteImage::new(icon_url.clone())
+                                        RemoteImage::new(icon_url.to_string())
                                             .size_hint(16.)
                                             .rounded(4.),
                                     ),
@@ -1265,7 +1259,7 @@ pub(super) fn events_summary(
     };
     let now = now_ms();
     let (upcoming, past) = split_events(&d.events.rows, now);
-    let rows: Vec<Value> = upcoming.into_iter().chain(past).take(3).collect();
+    let rows: Vec<&Value> = upcoming.into_iter().chain(past).take(3).collect();
     if rows.is_empty() {
         if d.events.status == Status::Running {
             return note(
@@ -1288,7 +1282,7 @@ pub(super) fn events_summary(
         return note(t("dialog.group.overview.no_recent_events", cx).into_any_element());
     }
     let cards: Vec<AnyElement> = rows
-        .iter()
+        .into_iter()
         .enumerate()
         .map(|(index, event)| {
             let key = format!("summary:{}:{index}", event_id(event));
@@ -1345,9 +1339,9 @@ mod tests {
             event("old2", "2026-01-05T10:00:00Z", "2026-01-05T11:00:00Z"),
         ];
         let (upcoming, past) = split_events(&rows, now);
-        let titles = |v: &[Value]| {
+        let titles = |v: &[&Value]| {
             v.iter()
-                .map(|e| s(Some(e), "title").to_string())
+                .map(|e| s(Some(*e), "title").to_string())
                 .collect::<Vec<_>>()
         };
         assert_eq!(titles(&upcoming), ["a", "b"]);
@@ -1356,12 +1350,12 @@ mod tests {
 
     #[test]
     fn series_group_by_title_in_order() {
-        let rows = vec![
+        let rows = [
             event("Movie", "2026-01-11T10:00:00Z", ""),
             event("Other", "2026-01-11T11:00:00Z", ""),
             event("movie ", "2026-01-18T10:00:00Z", ""),
         ];
-        let series = build_series(&rows);
+        let series = build_series(&rows.iter().collect::<Vec<_>>());
         assert_eq!(series.len(), 2);
         assert_eq!(series[0].len(), 2);
     }

@@ -33,7 +33,7 @@ use vrcx_0_native_kit::page::{loading_state, page_body, page_scaffold};
 use vrcx_0_native_kit::scale::px;
 use vrcx_0_native_kit::theme::{text, theme};
 
-use self::rows::{FriendRow, Sources};
+use self::rows::{Row, Sources};
 use self::state::{COLUMN_IDS, HIDEABLE};
 use crate::entity::actions as entity_actions;
 use crate::entity::table_prefs;
@@ -60,7 +60,7 @@ struct Shared {
 pub struct FriendListPage {
     session: Entity<Session>,
     search: Entity<InputState>,
-    table: Entity<DataTableState<FriendRow>>,
+    table: Entity<DataTableState<Row>>,
     shared: Rc<RefCell<Shared>>,
     /// `useFriendListFilters`.
     query: String,
@@ -71,7 +71,7 @@ pub struct FriendListPage {
     memos: HashMap<String, String>,
     notes: HashMap<String, String>,
     /// The roster rows and the rows the filters keep.
-    roster_rows: Vec<FriendRow>,
+    roster_rows: Vec<Row>,
     filtered: usize,
     /// What the rows were last built from.
     built_for: (u64, usize),
@@ -90,8 +90,9 @@ pub struct FriendListPage {
     mutual_seen: Seen,
     /// The user the memos, notes and bios were read for.
     loaded_user: String,
-    /// The friends the stats were requested for (`friendsKey`).
-    stats_key: String,
+    /// The friends the stats were requested for, with their names
+    /// (`friendsKey`).
+    stats_asked: HashMap<String, String>,
     /// The friends whose stats are loaded, with the name they had.
     stats_names: HashMap<String, String>,
     /// `isFriendProfileLoadActive`.
@@ -175,7 +176,7 @@ impl FriendListPage {
             friend_log_seen: Seen::new(Topic::FriendLog),
             mutual_seen: Seen::new(Topic::MutualGraph),
             loaded_user: String::new(),
-            stats_key: String::new(),
+            stats_asked: HashMap::new(),
             stats_names: HashMap::new(),
             profile_load_active: false,
             stats_request: 0,
@@ -202,10 +203,10 @@ impl FriendListPage {
         session: &Entity<Session>,
         shared: &Rc<RefCell<Shared>>,
         cx: &mut Context<Self>,
-    ) -> Vec<Column<FriendRow>> {
+    ) -> Vec<Column<Row>> {
         let page = cx.entity().downgrade();
         let blank = |id: &'static str, size: f32| {
-            Column::new(id, "", size, |_: &FriendRow| SharedString::default())
+            Column::new(id, "", size, |_: &Row| SharedString::default())
         };
         let sel_shared = shared.clone();
         let sel_page = page.clone();
@@ -262,7 +263,7 @@ impl FriendListPage {
                 "friendNumber",
                 ColumnLabel::Key("table.friendList.no"),
                 100.,
-                |r: &FriendRow| SharedString::from(r.friend_number.to_string()),
+                |r: &Row| SharedString::from(r.friend_number.to_string()),
             )
             .desc_first()
             .always_shown()
@@ -272,7 +273,7 @@ impl FriendListPage {
                 "avatar",
                 ColumnLabel::Key("table.friendList.avatar"),
                 90.,
-                |_: &FriendRow| SharedString::default(),
+                |_: &Row| SharedString::default(),
             )
             .min(90.)
             .max(90.)
@@ -282,7 +283,7 @@ impl FriendListPage {
                 "displayName",
                 ColumnLabel::Key("table.friendList.displayName"),
                 200.,
-                |r: &FriendRow| SharedString::from(r.display_name.clone()),
+                |r: &Row| SharedString::from(r.display_name.clone()),
             )
             .unsortable()
             .always_shown()
@@ -293,7 +294,7 @@ impl FriendListPage {
                 "rank",
                 ColumnLabel::Key("table.friendList.rank"),
                 140.,
-                |r: &FriendRow| SharedString::from(r.trust_level.clone()),
+                |r: &Row| SharedString::from(r.trust_level.clone()),
             )
             .compare(|a, b| {
                 a.trust_sort
@@ -305,7 +306,7 @@ impl FriendListPage {
                 "status",
                 ColumnLabel::Key("table.friendList.status"),
                 220.,
-                |r: &FriendRow| SharedString::from(rows::status_sort_rank(r).to_string()),
+                |r: &Row| SharedString::from(rows::status_sort_rank(r).to_string()),
             )
             .compare(|a, b| {
                 rows::status_sort_rank(a)
@@ -317,7 +318,7 @@ impl FriendListPage {
                 "language",
                 ColumnLabel::Key("table.friendList.language"),
                 160.,
-                |r: &FriendRow| {
+                |r: &Row| {
                     SharedString::from(
                         r.languages
                             .iter()
@@ -332,7 +333,7 @@ impl FriendListPage {
                 "bioLink",
                 ColumnLabel::Key("table.friendList.bioLink"),
                 140.,
-                |r: &FriendRow| SharedString::from(r.bio_links.join("\u{0}")),
+                |r: &Row| SharedString::from(r.bio_links.join("\u{0}")),
             )
             .unsortable()
             .cell(|row, _, _, cx| cells::bio_links(row, cx)),
@@ -340,7 +341,7 @@ impl FriendListPage {
                 "joinCount",
                 ColumnLabel::Key("table.friendList.joinCount"),
                 120.,
-                |r: &FriendRow| SharedString::from(r.join_count.to_string()),
+                |r: &Row| SharedString::from(r.join_count.to_string()),
             )
             .compare(move |a, b| num(a.join_count, b.join_count))
             .cell(|row, _, _, _| cells::join_count(row)),
@@ -348,7 +349,7 @@ impl FriendListPage {
                 "timeTogether",
                 ColumnLabel::Key("table.friendList.timeTogether"),
                 150.,
-                |r: &FriendRow| SharedString::from(r.time_spent.to_string()),
+                |r: &Row| SharedString::from(r.time_spent.to_string()),
             )
             .compare(move |a, b| num(a.time_spent, b.time_spent))
             .cell(|row, _, _, _| cells::time_together(row)),
@@ -356,7 +357,7 @@ impl FriendListPage {
                 "lastSeen",
                 ColumnLabel::Key("table.friendList.lastSeen"),
                 180.,
-                |r: &FriendRow| SharedString::from(r.last_seen.clone()),
+                |r: &Row| SharedString::from(r.last_seen.clone()),
             )
             .cell(|row, _, _, cx| {
                 cells::timestamp(format!("fl-seen-{}", row.key()), &row.last_seen, cx)
@@ -365,7 +366,7 @@ impl FriendListPage {
                 "mutualFriends",
                 ColumnLabel::Key("table.friendList.mutualFriends"),
                 140.,
-                |r: &FriendRow| SharedString::from(r.mutual_count.to_string()),
+                |r: &Row| SharedString::from(r.mutual_count.to_string()),
             )
             .compare(move |a, b| num(a.mutual_count, b.mutual_count))
             .cell(|row, _, _, cx| cells::mutual_friends(row, cx)),
@@ -373,7 +374,7 @@ impl FriendListPage {
                 "lastActivity",
                 ColumnLabel::Key("table.friendList.lastActivity"),
                 200.,
-                |r: &FriendRow| SharedString::from(r.last_activity.clone()),
+                |r: &Row| SharedString::from(r.last_activity.clone()),
             )
             .cell(|row, _, _, cx| {
                 cells::timestamp(format!("fl-act-{}", row.key()), &row.last_activity, cx)
@@ -382,7 +383,7 @@ impl FriendListPage {
                 "lastLogin",
                 ColumnLabel::Key("table.friendList.lastLogin"),
                 200.,
-                |r: &FriendRow| SharedString::from(r.last_login.clone()),
+                |r: &Row| SharedString::from(r.last_login.clone()),
             )
             .cell(|row, _, _, cx| {
                 cells::timestamp(format!("fl-login-{}", row.key()), &row.last_login, cx)
@@ -391,14 +392,14 @@ impl FriendListPage {
                 "dateJoined",
                 ColumnLabel::Key("table.friendList.dateJoined"),
                 140.,
-                |r: &FriendRow| SharedString::from(r.date_joined.clone()),
+                |r: &Row| SharedString::from(r.date_joined.clone()),
             )
             .cell(|row, _, _, cx| cells::date_joined(row, cx)),
             Column::new(
                 "unfriend",
                 ColumnLabel::Key("table.friendList.unfriend"),
                 100.,
-                |_: &FriendRow| SharedString::default(),
+                |_: &Row| SharedString::default(),
             )
             .min(100.)
             .max(100.)
@@ -541,7 +542,7 @@ fn shown_on_page(total: usize, page: usize, size: usize) -> usize {
 }
 
 /// The ids of the columns in the column menu, for the saved layout.
-fn hidden_columns(table: &DataTableState<FriendRow>) -> Vec<String> {
+fn hidden_columns(table: &DataTableState<Row>) -> Vec<String> {
     COLUMN_IDS
         .iter()
         .enumerate()
@@ -551,7 +552,7 @@ fn hidden_columns(table: &DataTableState<FriendRow>) -> Vec<String> {
 }
 
 /// The current sort as the saved layout holds it.
-fn sort_of(table: &DataTableState<FriendRow>) -> Option<(String, bool)> {
+fn sort_of(table: &DataTableState<Row>) -> Option<(String, bool)> {
     table
         .sorting()
         .map(|(id, sort)| (id.to_string(), sort == Sort::Desc))

@@ -11,7 +11,7 @@ use vrcx_0_core::OwnerId;
 use vrcx_0_native_kit::i18n::{t, t_with};
 use vrcx_0_native_kit::panels::ToastKind;
 
-use super::rows::{normalize_id, FriendRow};
+use super::rows::{normalize_id, Row};
 use super::{friends_text, FriendListPage};
 use crate::entity::actions::toast;
 use crate::entity::modal::{confirm, Confirm};
@@ -30,7 +30,7 @@ impl FriendListPage {
     /// `confirmDeleteFriend`: asks, then `deleteFriendById`.
     pub(super) fn confirm_delete_friend(
         &mut self,
-        friend: FriendRow,
+        friend: Row,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -41,7 +41,7 @@ impl FriendListPage {
         let description = if friend.display_name.is_empty() {
             id.clone()
         } else {
-            friend.display_name
+            friend.display_name.clone()
         };
         let options = Confirm {
             details: String::new(),
@@ -157,7 +157,7 @@ impl FriendListPage {
             return;
         }
         let selected = self.shared.borrow().selected.clone();
-        let rows: Vec<FriendRow> = self
+        let rows: Vec<Row> = self
             .table
             .read(cx)
             .rows()
@@ -208,7 +208,7 @@ impl FriendListPage {
     /// The body of `bulkUnfriendSelected` after the confirmation.
     fn run_bulk_unfriend(
         &mut self,
-        rows: Vec<FriendRow>,
+        rows: Vec<Row>,
         owner: String,
         endpoint: String,
         cx: &mut Context<Self>,
@@ -395,7 +395,7 @@ impl FriendListPage {
         let friend_ids: Vec<String> = self
             .roster_rows
             .iter()
-            .map(FriendRow::key)
+            .map(|row| row.key())
             .filter(|id| !id.is_empty())
             .collect();
         if friend_ids.is_empty() {

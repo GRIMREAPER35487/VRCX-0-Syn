@@ -168,6 +168,11 @@ pub fn route_changed() {
     ROUTE_VISITS.fetch_add(1, Ordering::AcqRel);
 }
 
+/// How many times the shell opened another page.
+pub fn route_visits() -> u64 {
+    ROUTE_VISITS.load(Ordering::Acquire)
+}
+
 /// Whether a routed page was opened again. The web loads a page's data each
 /// time it is mounted; the native pages live as long as the window, so one
 /// that shows data VRChat (or another program) can change asks this in

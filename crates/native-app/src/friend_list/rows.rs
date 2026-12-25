@@ -4,6 +4,7 @@
 //! them and the status ranking.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use serde_json::Value;
 
@@ -48,7 +49,24 @@ pub struct FriendRow {
     pub mutual_opted_out: bool,
 }
 
+/// A row as the page and its table share it.
+pub type Row = Rc<FriendRow>;
+
 impl FriendRow {
+    /// Whether everything [`build_row`] takes from `friend` is as it was.
+    fn is_of(&self, friend: &Friend) -> bool {
+        self.id == friend.id
+            && self.presence.as_ref() == Some(&friend.presence)
+            && self.status == friend.status
+            && self.status_description == friend.status_description
+            && self.last_activity == friend.last_activity
+            && self.last_login == friend.last_login
+            && self.trust == Some(friend.trust)
+            && self.display_name == friend.display_name
+            && self.username == friend.username
+            && self.icon_url == friend.icon_url
+    }
+
     /// `normalizeFriendListId`.
     pub fn key(&self) -> String {
         normalize_id(&self.id)
@@ -363,6 +381,24 @@ pub fn build_row(friend: &Friend, sources: &Sources) -> FriendRow {
     }
 }
 
+/// The rows of `friends`, in their order: the ones of `old` where neither
+/// the friend nor its sources (`changed`: the ids whose did) are different,
+/// the others built.
+pub fn update_rows<'a>(
+    friends: impl Iterator<Item = &'a Friend>,
+    sources: &Sources,
+    old: &[Row],
+    changed: &HashSet<String>,
+) -> Vec<Row> {
+    let old: HashMap<&str, &Row> = old.iter().map(|row| (row.id.as_str(), row)).collect();
+    friends
+        .map(|friend| match old.get(friend.id.as_str()) {
+            Some(row) if row.is_of(friend) && !changed.contains(&friend.id) => Rc::clone(row),
+            _ => Rc::new(build_row(friend, sources)),
+        })
+        .collect()
+}
+
 // ------------------------------------------------------------------ Status
 
 /// `userStatusSortRank` of a row: join me, active (online), ask me, busy,
@@ -486,14 +522,14 @@ pub fn matches_search(
 
 /// `filterFriendListRows`.
 pub fn filter_rows(
-    roster: &[FriendRow],
+    roster: &[Row],
     favorites_only: bool,
     favorites: &HashSet<String>,
     query: &str,
     active_filters: &HashSet<String>,
     memos: &HashMap<String, String>,
     notes: &HashMap<String, String>,
-) -> Vec<FriendRow> {
+) -> Vec<Row> {
     roster
         .iter()
         .filter(|friend| {
@@ -599,11 +635,13 @@ mod tests {
 
     #[test]
     fn favorites_only_and_search_combine() {
-        let row = |id: &str, name: &str, status: &str| FriendRow {
-            id: id.into(),
-            display_name: name.into(),
-            status_description: status.into(),
-            ..Default::default()
+        let row = |id: &str, name: &str, status: &str| {
+            Rc::new(FriendRow {
+                id: id.into(),
+                display_name: name.into(),
+                status_description: status.into(),
+                ..Default::default()
+            })
         };
         let rows = [
             row("usr_1", "Ava", "Quest worlds"),
@@ -614,12 +652,65 @@ mod tests {
         let empty = HashMap::new();
         let ids = |q: &str, scope: &[&str]| -> Vec<String> {
             filter_rows(&rows, true, &favorites, q, &filters(scope), &empty, &empty)
-                .into_iter()
-                .map(|r| r.id)
+                .iter()
+                .map(|r| r.id.clone())
                 .collect()
         };
         assert_eq!(ids("quest", &["status"]), ["usr_1", "usr_3"]);
         assert!(ids("ben", &["displayName"]).is_empty());
+    }
+
+    #[test]
+    fn only_rows_whose_friend_or_sources_changed_are_built_again() {
+        let friend = |id: &str, status: &str| Friend {
+            id: id.into(),
+            display_name: id.into(),
+            username: String::new(),
+            status: status.into(),
+            status_description: String::new(),
+            icon_url: String::new(),
+            last_activity: String::new(),
+            last_login: String::new(),
+            trust: Trust::Known,
+            is_friend: true,
+            nameplate: String::new(),
+            icon_frame: String::new(),
+            profile_effect: String::new(),
+            presence: online(),
+        };
+        let mut sources = Sources::default();
+        let none = HashSet::new();
+        let before = [
+            friend("a", "busy"),
+            friend("b", "busy"),
+            friend("c", "busy"),
+        ];
+        let old = update_rows(before.iter(), &sources, &[], &none);
+        // `a` moved to the end, `b` got a bio, `c` a status, `d` is new.
+        let after = [
+            friend("b", "busy"),
+            friend("c", "active"),
+            friend("d", "busy"),
+            friend("a", "busy"),
+        ];
+        let bio = Extra {
+            bio: "new".into(),
+            ..Default::default()
+        };
+        sources.extras.insert("b".into(), bio);
+        let new = update_rows(after.iter(), &sources, &old, &filters(&["b"]));
+        let ids: Vec<&str> = new.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c", "d", "a"]);
+        assert_eq!(new[0].bio, "new");
+        assert_eq!(new[1].status, "active");
+        assert!(Rc::ptr_eq(&new[3], &old[0]));
+
+        let moved = Friend {
+            presence: Presence::OFFLINE,
+            ..friend("a", "busy")
+        };
+        let rows = update_rows([moved].iter(), &sources, &new, &none);
+        assert_eq!(rows[0].presence, Some(Presence::OFFLINE));
     }
 
     #[test]
